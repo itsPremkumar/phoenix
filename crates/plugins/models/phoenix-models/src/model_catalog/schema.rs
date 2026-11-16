@@ -1,8 +1,3 @@
-//! The strict `models/catalog.v1.json` schema.
-//! `schemaVersion` must be exactly `1`; an entry carrying a `headers`
-//! key is invalid (request headers live in the compiled transport
-//! templates).
-
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
@@ -20,16 +15,12 @@ pub struct ModelCatalogV1 {
     pub models: Vec<Model>,
 }
 
-/// How an invalid entry is handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidEntries {
-    /// Remote refresh: drop bad entries, keep the rest.
     SkipInvalid,
-    /// Bundled/strict loads: one bad entry rejects the payload.
     Reject,
 }
 
-/// The strict catalog entry schema (TS `strictObject`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CatalogModelSchema {
@@ -68,12 +59,6 @@ struct CatalogEnvelope {
     models: Vec<serde_json::Value>,
 }
 
-/// Parse a catalog payload against the strict schema.
-///
-/// # Errors
-///
-/// Fails on an unsupported `schemaVersion`, an empty or oversized `models`
-/// list, invalid entries, duplicates, or no surviving entry.
 pub fn parse_model_catalog(
     value: &serde_json::Value,
     policy: InvalidEntries,
@@ -94,8 +79,6 @@ pub fn parse_model_catalog(
     if models.is_empty() || models.len() > MAX_MODEL_CATALOG_MODELS {
         return Err("Invalid model catalog model count".into());
     }
-    // The envelope accepts only the declared keys (schemaVersion literal +
-    // the models array); unknown top-level keys are not rejected (TS parity).
     let envelope: CatalogEnvelope = serde_json::from_value(value.clone())
         .map_err(|_| "Invalid model catalog entry".to_string())?;
     let _ = envelope.models.len();
@@ -244,7 +227,6 @@ mod tests {
     }
 
     #[test]
-    // Golden equality is the contract: cacheWrite must round-trip the fixture's exact 1.25.
     #[allow(clippy::float_cmp)]
     fn parses_a_valid_entry() {
         let parsed = parse_model_catalog(&catalog(vec![entry(&json!({}))]), InvalidEntries::Reject)

@@ -1,14 +1,11 @@
-//! Anthropic prompt-cache pricing helpers.
-
 use crate::types::Model;
 
-pub type AnthropicCacheDuration = &'static str; // "5m" | "1h"
+pub type AnthropicCacheDuration = &'static str;
 
 pub const ANTHROPIC_CACHE_READ_COST_MULTIPLIER: f64 = 0.1;
 pub const ANTHROPIC_FIVE_MINUTE_CACHE_WRITE_COST_MULTIPLIER: f64 = 1.25;
 pub const ANTHROPIC_ONE_HOUR_CACHE_WRITE_COST_MULTIPLIER: f64 = 2.0;
 
-/// Anthropic `cache_creation` usage block carried on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AnthropicCacheCreationUsage {
     #[serde(rename = "ephemeral_5m_input_tokens", default)]
@@ -57,7 +54,6 @@ pub fn get_anthropic_cache_write_cost(
     let Some(creation) = cache_creation else {
         return get_anthropic_cache_costs(input_cost, duration).1;
     };
-    // Token counts sit far below f64's 2^53 exact-integer range; the cost math is f64 by design.
     #[allow(clippy::cast_precision_loss)]
     let five_minute_tokens = creation.ephemeral_5m_input_tokens as f64;
     #[allow(clippy::cast_precision_loss)]
@@ -82,7 +78,6 @@ mod tests {
             ephemeral_5m_input_tokens: 1000,
             ephemeral_1h_input_tokens: 3000,
         };
-        // TS formula: inputCost * (5m*1.25 + 1h*2) / total = 10*(1250+6000)/4000 = 18.125.
         let cost = get_anthropic_cache_write_cost(10.0, "5m", Some(&usage));
         assert!((cost - 18.125).abs() < 1e-9);
     }

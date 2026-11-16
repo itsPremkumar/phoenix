@@ -1,5 +1,3 @@
-//! Feedback evidence, opportunity records, and durable learning decisions.
-
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

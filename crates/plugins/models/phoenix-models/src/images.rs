@@ -1,21 +1,11 @@
-//! Image generation: an OpenAI-compatible `/v1/images/generations` transport.
-//!
-//! Phoenix's model layer is text/chat; this module adds the one non-text generation
-//! surface that has a stable, widely implemented contract, so a provider that serves
-//! images can be used without inventing a Phoenix-specific protocol.
-
 use phoenix_core::{PhoenixError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// An input image for an edit request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageSource {
-    /// The encoded image bytes.
     pub bytes: Vec<u8>,
-    /// The name sent in the multipart part.
     pub file_name: String,
-    /// The part's media type, e.g. `image/png`.
     pub media_type: String,
 }
 
@@ -33,26 +23,17 @@ impl ImageSource {
     }
 }
 
-/// A request for one or more images.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageRequest {
-    /// The upstream image model.
     pub model: String,
-    /// What the image should show, or how it should be edited.
     pub prompt: String,
-    /// The requested size, e.g. `1024x1024`.
     pub size: Option<String>,
-    /// How many images to generate.
     pub count: u32,
-    /// Whether the provider should not use its safety filter.
     pub skip_safety_filter: bool,
-    /// An image to edit. When set, the transport uses `/images/edits` and sends multipart
-    /// instead of the JSON generation body.
     pub source: Option<ImageSource>,
 }
 
 impl ImageRequest {
-    /// A request with the default settings.
     pub fn new(model: impl Into<String>, prompt: impl Into<String>) -> Self {
         Self {
             model: model.into(),
@@ -64,12 +45,10 @@ impl ImageRequest {
         }
     }
 
-    /// Whether this request edits an existing image.
     pub fn is_edit(&self) -> bool {
         self.source.is_some()
     }
 
-    /// The JSON body the provider receives for a generation.
     pub fn body(&self) -> Value {
         let mut body = json!({
             "model": self.model,
@@ -85,12 +64,6 @@ impl ImageRequest {
         body
     }
 
-    /// The multipart body the provider receives for an edit. The returned content type
-    /// carries the boundary.
-    ///
-    /// Framing delegates to the workspace-canonical
-    /// [`phoenix_utils::multipart::multipart_body`]; the field order and the
-    /// quote-stripped filename match what this method always produced.
     pub fn multipart_body(&self) -> Result<(String, Vec<u8>)> {
         let Some(source) = &self.source else {
             return Err(PhoenixError::Invalid(
@@ -116,19 +89,14 @@ impl ImageRequest {
     }
 }
 
-/// One generated image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedImage {
-    /// The inline base64 payload, when the provider returned one.
     pub data_base64: Option<String>,
-    /// The URL, when the provider returned one instead.
     pub url: Option<String>,
-    /// The provider's revision, when it reports one.
     pub revised_prompt: Option<String>,
 }
 
 impl GeneratedImage {
-    /// A data URL for the image, when the provider returned inline data.
     pub fn data_url(&self, media_type: &str) -> Option<String> {
         self.data_base64
             .as_ref()
@@ -136,11 +104,9 @@ impl GeneratedImage {
     }
 }
 
-/// The provider's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ImageResponse {
     pub images: Vec<GeneratedImage>,
-    /// The provider's raw answer, kept for diagnostics.
     pub raw: Value,
 }
 
@@ -160,7 +126,6 @@ struct RawImage {
     revised_prompt: Option<String>,
 }
 
-/// Parse a provider's answer.
 pub fn parse_response(value: Value) -> Result<ImageResponse> {
     let raw: RawImageResponse = serde_json::from_value(value.clone()).map_err(|error| {
         PhoenixError::provider("image", format!("cannot read the image response: {error}"))

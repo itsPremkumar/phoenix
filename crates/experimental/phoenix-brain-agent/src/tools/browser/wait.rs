@@ -1,5 +1,3 @@
-//! browser_wait — Wait for a CSS selector to appear or a fixed delay.
-
 use super::manager::BrowserManager;
 use crate::tools::error::Result;
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -62,7 +60,6 @@ impl Tool for BrowserWaitTool {
         let timeout_secs = input["timeout_secs"].as_u64().unwrap_or(10);
         let delay_secs = input["delay_secs"].as_u64();
 
-        // Fixed delay mode
         if let Some(secs) = delay_secs
             && selector.is_none()
         {

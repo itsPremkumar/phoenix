@@ -1,12 +1,3 @@
-//! Distilled profiles: the standing summary of a subject.
-//!
-//! A profile is what Letta calls core memory and what a dossier is to a person: the
-//! short, always-fresh summary of one subject — a user, an agent, a bot, a project —
-//! built from the facts the graph has accumulated. Facts append (deduplicated);
-//! the summary is re-distilled by dreaming, by a model when one is configured and
-//! by an extractive fallback when one is not, so a profile is never blocked on an
-//! API being reachable.
-
 use crate::cognition_engine::graph::CognitionLlm;
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{
@@ -17,10 +8,6 @@ fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// Append one fact, distilled from free text, to a subject's profile.
-///
-/// The fact is deduplicated on its text, so re-ingesting the same episode does not
-/// stack the same sentence twice.
 pub async fn distill_from_text(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -38,7 +25,6 @@ pub async fn distill_from_text(
     distill_from_facts(repo, owner, subject, kind, vec![fact]).await
 }
 
-/// Append facts (deduplicated) to a subject's profile.
 pub async fn distill_from_facts(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -65,11 +51,6 @@ pub async fn distill_from_facts(
     Ok(profile)
 }
 
-/// Re-distill a subject's summary.
-///
-/// With a model: a standing summary in the model's own words, capped at sixty
-/// words. Without one: the first fact stands in, with a count of what else is
-/// known. Both are honest — the fallback says what it is.
 pub async fn summarize(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -118,7 +99,6 @@ fn extractive_summary(profile: &ProfileRecord) -> String {
     }
 }
 
-/// Load a subject's profile, creating an empty one when absent.
 pub async fn load(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -128,7 +108,6 @@ pub async fn load(
     repo.upsert_profile(owner, subject, kind).await
 }
 
-/// Render profiles for a prompt: one block per subject, budget-trimmed.
 pub fn render(profiles: &[ProfileRecord], budget_bytes: usize) -> String {
     let mut out = String::new();
     for profile in profiles {
@@ -142,8 +121,6 @@ pub fn render(profiles: &[ProfileRecord], budget_bytes: usize) -> String {
             block.push_str(&format!("- {}\n", fact.text.trim()));
         }
         if out.len() + block.len() > budget_bytes {
-            // A single block larger than the whole budget still renders its head,
-            // trimmed on a char boundary, so a subject is never silently absent.
             if block_start == 0 && budget_bytes > 4 {
                 let mut end = block.len().min(budget_bytes);
                 while !block.is_char_boundary(end) {

@@ -1,5 +1,3 @@
-//! HTTP API handlers for Company OS plugin.
-
 use axum::{
     extract::{Path, State},
     http::StatusCode,

@@ -1,31 +1,14 @@
-//! The two bounded proposals.
-//!
-//! A proposal is a hypothesis and the condition that would prove it wrong. Alpha makes
-//! two of them: one *general* — an invariant that should hold whatever the task is —
-//! and one *scoped* to the task or to the domain. Both are bounded: a proposal that
-//! cannot be falsified is not a proposal, so a hypothesis without a falsification
-//! condition is refused rather than recorded.
-//!
-//! The pair is checked before it is used. Two general proposals, or two scoped ones, or
-//! a scoped proposal that names no task and no domain, are all mistakes that a reader
-//! would otherwise have to discover later.
-
 use serde::{Deserialize, Serialize};
 
-/// The scope a proposal is made in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalScope {
-    /// An invariant that holds whatever the task is.
     General,
-    /// A claim about one task.
     Task,
-    /// A claim about one domain.
     Domain,
 }
 
 impl ProposalScope {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ProposalScope::General => "general",
@@ -34,30 +17,22 @@ impl ProposalScope {
         }
     }
 
-    /// Whether the scope names something.
     pub fn is_scoped(self) -> bool {
         !matches!(self, ProposalScope::General)
     }
 }
 
-/// One proposal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
-    /// The proposal's identifier.
     pub id: String,
-    /// The scope the proposal is made in.
     pub scope: ProposalScope,
-    /// What the proposal claims.
     pub hypothesis: String,
-    /// The observation that would prove it wrong.
     pub falsification: String,
-    /// The task or the domain a scoped proposal is about.
     #[serde(default)]
     pub target: Option<String>,
 }
 
 impl Proposal {
-    /// A new proposal.
     pub fn new(
         id: impl Into<String>,
         scope: ProposalScope,
@@ -73,13 +48,11 @@ impl Proposal {
         }
     }
 
-    /// The proposal's target.
     pub fn with_target(mut self, target: impl Into<String>) -> Self {
         self.target = Some(target.into());
         self
     }
 
-    /// Why the proposal is not usable, if it is not.
     pub fn validate(&self) -> Result<(), String> {
         if self.id.trim().is_empty() {
             return Err("a proposal needs an identifier".into());
@@ -110,22 +83,17 @@ impl Proposal {
     }
 }
 
-/// The two proposals, one general and one scoped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposalPair {
-    /// The general proposal.
     pub general: Proposal,
-    /// The scoped proposal.
     pub scoped: Proposal,
 }
 
 impl ProposalPair {
-    /// A new pair.
     pub fn new(general: Proposal, scoped: Proposal) -> Self {
         Self { general, scoped }
     }
 
-    /// Why the pair is not usable, if it is not.
     pub fn validate(&self) -> Result<(), String> {
         self.general.validate()?;
         self.scoped.validate()?;
@@ -142,20 +110,15 @@ impl ProposalPair {
     }
 }
 
-/// How an observation bears on a proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalVerdict {
-    /// The observation supports the hypothesis.
     Supported,
-    /// The observation is the falsification condition: the hypothesis is wrong.
     Falsified,
-    /// The observation bears on the hypothesis in neither direction.
     Undetermined,
 }
 
 impl ProposalVerdict {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ProposalVerdict::Supported => "supported",
@@ -165,12 +128,6 @@ impl ProposalVerdict {
     }
 }
 
-/// Judge a proposal against an observation.
-///
-/// The falsification condition is matched as a phrase. A condition that is matched means
-/// the hypothesis is wrong — that is what a falsification condition is for. An
-/// observation that matches nothing leaves the proposal where it was: neither
-/// supported nor proved wrong.
 pub fn judge(proposal: &Proposal, observation: &str) -> ProposalVerdict {
     let condition = proposal.falsification.trim().to_lowercase();
     let observation = observation.trim().to_lowercase();
@@ -186,7 +143,6 @@ pub fn judge(proposal: &Proposal, observation: &str) -> ProposalVerdict {
     }
 }
 
-/// Judge both proposals of a pair against one observation.
 pub fn judge_pair(pair: &ProposalPair, observation: &str) -> (ProposalVerdict, ProposalVerdict) {
     (
         judge(&pair.general, observation),

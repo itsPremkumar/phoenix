@@ -1,78 +1,43 @@
-//! Terminal detection utilities.
-//!
-//! This module feeds terminal metadata into OpenTelemetry user-agent logging and into
-//! terminal-specific configuration choices in the TUI. Detection only reads the
-//! environment; it must not execute helpers selected by an untrusted PATH.
-
 use std::sync::OnceLock;
 
-/// Structured terminal identification data.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalInfo {
-    /// The detected terminal name category.
     pub name: TerminalName,
-    /// The `TERM_PROGRAM` value when provided by the terminal.
     pub term_program: Option<String>,
-    /// The terminal version string when available.
     pub version: Option<String>,
-    /// The `TERM` value when falling back to capability strings.
     pub term: Option<String>,
-    /// Multiplexer metadata when a terminal multiplexer is active.
     pub multiplexer: Option<Multiplexer>,
 }
 
-/// Known terminal name categories derived from environment variables.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalName {
-    /// Apple Terminal (Terminal.app).
     AppleTerminal,
-    /// Ghostty terminal emulator.
     Ghostty,
-    /// iTerm2 terminal emulator.
     Iterm2,
-    /// Warp terminal emulator.
     WarpTerminal,
-    /// Visual Studio Code integrated terminal.
     VsCode,
-    /// WezTerm terminal emulator.
     WezTerm,
-    /// kitty terminal emulator.
     Kitty,
-    /// Alacritty terminal emulator.
     Alacritty,
-    /// KDE Konsole terminal emulator.
     Konsole,
-    /// GNOME Terminal emulator.
     GnomeTerminal,
-    /// VTE backend terminal.
     Vte,
-    /// Windows Terminal emulator.
     WindowsTerminal,
-    /// Dumb terminal (TERM=dumb).
     Dumb,
-    /// Unknown or missing terminal identification.
     Unknown,
 }
 
-/// Detected terminal multiplexer metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Multiplexer {
-    /// tmux terminal multiplexer.
     Tmux {
-        /// tmux version string when `TERM_PROGRAM=tmux` is available.
-        ///
-        /// This is derived from `TERM_PROGRAM_VERSION`.
         version: Option<String>,
     },
-    /// zellij terminal multiplexer.
     Zellij {
-        /// Zellij version string when ZELLIJ_VERSION is available.
         version: Option<String>,
     },
 }
 
 impl TerminalInfo {
-    /// Creates terminal metadata from detected fields.
     fn new(
         name: TerminalName,
         term_program: Option<String>,
@@ -89,7 +54,6 @@ impl TerminalInfo {
         }
     }
 
-    /// Creates terminal metadata from a `TERM_PROGRAM` match.
     fn from_term_program(
         name: TerminalName,
         term_program: String,
@@ -100,12 +64,11 @@ impl TerminalInfo {
             name,
             Some(term_program),
             version,
-            /*term*/ None,
+             None,
             multiplexer,
         )
     }
 
-    /// Creates terminal metadata from a known terminal name and optional version.
     fn from_name(
         name: TerminalName,
         version: Option<String>,
@@ -113,14 +76,13 @@ impl TerminalInfo {
     ) -> Self {
         Self::new(
             name,
-            /*term_program*/ None,
+             None,
             version,
-            /*term*/ None,
+             None,
             multiplexer,
         )
     }
 
-    /// Creates terminal metadata from a `TERM` capability value.
     fn from_term(term: String, multiplexer: Option<Multiplexer>) -> Self {
         let name = match term.as_str() {
             "dumb" => TerminalName::Dumb,
@@ -130,25 +92,23 @@ impl TerminalInfo {
         };
         Self::new(
             name,
-            /*term_program*/ None,
-            /*version*/ None,
+             None,
+             None,
             Some(term),
             multiplexer,
         )
     }
 
-    /// Creates terminal metadata for unknown terminals.
     fn unknown(multiplexer: Option<Multiplexer>) -> Self {
         Self::new(
             TerminalName::Unknown,
-            /*term_program*/ None,
-            /*version*/ None,
-            /*term*/ None,
+             None,
+             None,
+             None,
             multiplexer,
         )
     }
 
-    /// Formats the terminal info as a User-Agent token.
     fn user_agent_token(&self) -> String {
         let raw = if let Some(program) = self.term_program.as_ref() {
             match self.version.as_ref().filter(|v| !v.is_empty()) {
@@ -183,7 +143,6 @@ impl TerminalInfo {
         sanitize_header_value(raw)
     }
 
-    /// Returns whether the active terminal multiplexer is Zellij.
     pub fn is_zellij(&self) -> bool {
         matches!(self.multiplexer, Some(Multiplexer::Zellij { .. }))
     }
@@ -191,30 +150,22 @@ impl TerminalInfo {
 
 static TERMINAL_INFO: OnceLock<TerminalInfo> = OnceLock::new();
 
-/// Environment variable access used by terminal detection.
-///
-/// This trait exists to allow faking the environment in tests.
 trait Environment {
-    /// Returns an environment variable when set.
     fn var(&self, name: &str) -> Option<String>;
 
-    /// Returns whether an environment variable is set.
     fn has(&self, name: &str) -> bool {
         self.var(name).is_some()
     }
 
-    /// Returns a non-empty environment variable.
     fn var_non_empty(&self, name: &str) -> Option<String> {
         self.var(name).and_then(none_if_whitespace)
     }
 
-    /// Returns whether an environment variable is set and non-empty.
     fn has_non_empty(&self, name: &str) -> bool {
         self.var_non_empty(name).is_some()
     }
 }
 
-/// Reads environment variables from the running process.
 struct ProcessEnvironment;
 
 impl Environment for ProcessEnvironment {
@@ -230,27 +181,16 @@ impl Environment for ProcessEnvironment {
     }
 }
 
-/// Returns a sanitized terminal identifier for User-Agent strings.
 pub fn user_agent() -> String {
     terminal_info().user_agent_token()
 }
 
-/// Returns structured terminal metadata for the current process.
 pub fn terminal_info() -> TerminalInfo {
     TERMINAL_INFO
         .get_or_init(|| detect_terminal_info_from_env(&ProcessEnvironment))
         .clone()
 }
 
-/// Detects structured terminal metadata from an injectable environment.
-///
-/// Detection order favors explicit identifiers before falling back to capability strings:
-/// - `TERM_PROGRAM` (plus `TERM_PROGRAM_VERSION`) drives the detected terminal name,
-///   except when it identifies tmux rather than the underlying terminal.
-///   This means `TERM_PROGRAM` can mask later probes (for example `WT_SESSION`).
-/// - Next, terminal-specific variables (WEZTERM, iTerm2, kitty, etc.) are checked.
-///   `TERM_SESSION_ID` is not terminal-specific and cannot identify Apple Terminal.
-/// - Finally, `TERM` is used as the capability fallback.
 fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     let multiplexer = detect_multiplexer(env);
 
@@ -263,7 +203,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     }
 
     if env.has_non_empty("GHOSTTY_RESOURCES_DIR") {
-        return TerminalInfo::from_name(TerminalName::Ghostty, /*version*/ None, multiplexer);
+        return TerminalInfo::from_name(TerminalName::Ghostty,  None, multiplexer);
     }
 
     if env.has("WEZTERM_VERSION") {
@@ -272,7 +212,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     }
 
     if env.has("ITERM_SESSION_ID") || env.has("ITERM_PROFILE") || env.has("ITERM_PROFILE_NAME") {
-        return TerminalInfo::from_name(TerminalName::Iterm2, /*version*/ None, multiplexer);
+        return TerminalInfo::from_name(TerminalName::Iterm2,  None, multiplexer);
     }
 
     if env.has("KITTY_WINDOW_ID")
@@ -281,7 +221,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
             .map(|term| term.contains("kitty"))
             .unwrap_or(false)
     {
-        return TerminalInfo::from_name(TerminalName::Kitty, /*version*/ None, multiplexer);
+        return TerminalInfo::from_name(TerminalName::Kitty,  None, multiplexer);
     }
 
     if env.has("ALACRITTY_SOCKET")
@@ -292,7 +232,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     {
         return TerminalInfo::from_name(
             TerminalName::Alacritty,
-            /*version*/ None,
+             None,
             multiplexer,
         );
     }
@@ -305,7 +245,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     if env.has("GNOME_TERMINAL_SCREEN") {
         return TerminalInfo::from_name(
             TerminalName::GnomeTerminal,
-            /*version*/ None,
+             None,
             multiplexer,
         );
     }
@@ -318,7 +258,7 @@ fn detect_terminal_info_from_env(env: &dyn Environment) -> TerminalInfo {
     if env.has("WT_SESSION") {
         return TerminalInfo::from_name(
             TerminalName::WindowsTerminal,
-            /*version*/ None,
+             None,
             multiplexer,
         );
     }
@@ -362,14 +302,10 @@ fn tmux_version_from_env(env: &dyn Environment) -> Option<String> {
     env.var_non_empty("TERM_PROGRAM_VERSION")
 }
 
-/// Sanitizes a terminal token for use in User-Agent headers.
-///
-/// Invalid header characters are replaced with underscores.
 fn sanitize_header_value(value: String) -> String {
     value.replace(|c| !is_valid_header_value_char(c), "_")
 }
 
-/// Returns whether a character is allowed in User-Agent header values.
 fn is_valid_header_value_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/'
 }
@@ -411,7 +347,3 @@ fn none_if_whitespace(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
 }
 
-// NOTE: the original phoenix-terminal-detection crate declared
-// `#[cfg(test)] #[path = "terminal_tests.rs"] mod tests;` but the file was
-// never committed (verified in git history), so its test target never
-// compiled. The dangling declaration was removed when the crate moved here.

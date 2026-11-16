@@ -1,18 +1,3 @@
-//! The mixture of agents: one question, several models, one honest report.
-//!
-//! A mixture asks the same question of several models and reports what each of them said.
-//! Two properties make it useful rather than decorative:
-//!
-//! * **The answers are independent.** Each model is asked on its own; no model sees another's
-//!   answer, so agreement between them is evidence and disagreement is a signal.
-//! * **A failure is a perspective.** A model that could not answer is reported as a failed
-//!   perspective with its reason, never dropped. A summary that silently omits the model
-//!   that failed would overstate the agreement.
-//!
-//! Before the answers are aggregated, the text is redacted: the mixture is a place where
-//! answers from several systems meet, and a secret that one of them echoed must not reach
-//! the others.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,25 +5,17 @@ use phoenix_core::redact;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// One model's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Perspective {
-    /// The model that answered.
     pub model: String,
-    /// The answer.
     pub content: String,
-    /// Whether the model answered at all.
     pub ok: bool,
-    /// Why the model could not answer, when it could not.
     pub error: Option<String>,
-    /// The number of tokens the answer used, when the provider reported it.
     pub tokens: Option<u32>,
-    /// Wall-clock time from dispatch until this model answered or failed.
     pub duration_ms: u64,
 }
 
 impl Perspective {
-    /// The JSON shape of a perspective.
     pub fn to_json(&self) -> Value {
         json!({
             "model": self.model,
@@ -51,25 +28,17 @@ impl Perspective {
     }
 }
 
-/// The report of one mixture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mixture {
-    /// The question that was asked.
     pub question: String,
-    /// What each model said.
     pub perspectives: Vec<Perspective>,
-    /// The models that answered.
     pub answered: usize,
-    /// The models that could not answer.
     pub failed: usize,
-    /// The redactions that were applied before the answers were aggregated.
     pub redactions: Vec<String>,
-    /// Wall-clock time for the parallel candidate fan-out.
     pub total_duration_ms: u64,
 }
 
 impl Mixture {
-    /// The JSON shape of the report.
     pub fn to_json(&self) -> Value {
         json!({
             "question": self.question,
@@ -85,7 +54,6 @@ impl Mixture {
         })
     }
 
-    /// The report as text: each perspective in its own block, the failures included.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for perspective in &self.perspectives {
@@ -113,10 +81,6 @@ impl Mixture {
     }
 }
 
-/// The model fan-out.
-///
-/// The mixture asks the question of every model in `models` and collects the answers. The
-/// calls run concurrently, but each one is independent: no answer is shared.
 pub struct MixtureEngine {
     models: Vec<String>,
     router: Arc<crate::router::ModelRouter>,
@@ -124,7 +88,6 @@ pub struct MixtureEngine {
 }
 
 impl MixtureEngine {
-    /// Build the engine over a list of model ids.
     pub fn new(models: Vec<String>, router: Arc<crate::router::ModelRouter>) -> Self {
         Self {
             models,
@@ -133,12 +96,10 @@ impl MixtureEngine {
         }
     }
 
-    /// The models the mixture asks.
     pub fn models(&self) -> &[String] {
         &self.models
     }
 
-    /// Ask the question of every model.
     pub async fn run(&self, question: &str) -> Mixture {
         let started = Instant::now();
         let (question, mut redactions) = redact(question.trim());
@@ -183,8 +144,6 @@ impl MixtureEngine {
                     });
                 }
                 Err(error) => {
-                    // A model that could not answer is a perspective too: it is reported
-                    // with its reason rather than left out.
                     let (error, kinds) = redact(&error.to_string());
                     for kind in kinds {
                         if !redactions.iter().any(|held| held == &kind) {

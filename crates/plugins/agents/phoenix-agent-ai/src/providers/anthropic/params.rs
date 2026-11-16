@@ -1,5 +1,3 @@
-//! Anthropic Messages request params assembly.
-
 use serde_json::{json, Map, Value};
 
 use crate::providers::anthropic::convert::{convert_messages, convert_tools};
@@ -10,7 +8,6 @@ use crate::providers::anthropic::{
 use crate::types::{Context, Model};
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn build_params(
     model: &Model,
@@ -39,7 +36,6 @@ pub(crate) fn build_params(
     );
     params.insert("stream".into(), json!(true));
 
-    // For OAuth tokens, we MUST include Claude Code identity.
     if is_oauth_token {
         let mut system = vec![json!({
             "type": "text",
@@ -79,8 +75,6 @@ pub(crate) fn build_params(
         params.insert("system".into(), json!([entry]));
     }
 
-    // Temperature is incompatible with extended thinking (adaptive or budget-based), and always-on
-    // models reject sampling params outright.
     if let Some(temperature) = base.temperature {
         if options.map(|options| options.thinking_enabled) != Some(Some(true))
             && !is_always_on_adaptive_thinking_model(&model.id)
@@ -103,7 +97,6 @@ pub(crate) fn build_params(
         }
     }
 
-    // Configure thinking mode: adaptive, budget-based, or explicitly disabled.
     if model.reasoning {
         if options.map(|options| options.thinking_enabled) == Some(Some(true)) {
             let display = options
@@ -193,8 +186,6 @@ mod tests {
         (params["thinking"].clone(), params["output_config"].clone())
     }
 
-    /// Discussion #3710: Haiku 5.x rejects `thinking.type: "enabled"` with a 400 and needs
-    /// adaptive thinking with an effort, in both the dashed and dotted id spellings.
     #[test]
     fn haiku_5_requests_adaptive_thinking() {
         for model_id in ["claude-haiku-5-5", "claude-haiku-5.5"] {
@@ -209,7 +200,6 @@ mod tests {
         }
     }
 
-    /// Haiku 4.5 still takes budget-based thinking.
     #[test]
     fn haiku_4_5_keeps_budget_thinking() {
         assert_eq!(

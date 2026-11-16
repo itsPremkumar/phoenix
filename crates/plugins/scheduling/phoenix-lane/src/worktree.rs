@@ -1,5 +1,3 @@
-//! Worktree provisioning owned by Runtime (not Fleet) — #4176 / #4016.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,16 +6,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use chrono::DateTime;
 
-/// Spec for an isolated worktree + branch for a lane.
 #[derive(Debug, Clone)]
 pub struct WorktreeProvision {
-    /// Git repository root (must contain `.git`).
     pub repo_root: PathBuf,
-    /// Branch to create (from `base_ref`).
     pub branch: String,
-    /// Directory for the new worktree (created by `git worktree add`).
     pub path: PathBuf,
-    /// Base ref to branch from (default `HEAD`).
     pub base_ref: Option<String>,
 }
 
@@ -27,9 +20,6 @@ pub struct ProvisionedWorktree {
     pub branch: String,
 }
 
-/// Refuse `path` when an existing component between `root` and `path` is a
-/// link. A path outside `root` (an explicit `--worktree-path`) is the caller's
-/// own choice and is not checked.
 fn reject_linked_below(root: &Path, path: &Path) -> Result<()> {
     let Ok(relative) = path.strip_prefix(root) else {
         return Ok(());
@@ -54,7 +44,6 @@ fn reject_linked_below(root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Create a git worktree + branch for a lane.
 pub fn provision_worktree(spec: &WorktreeProvision) -> Result<ProvisionedWorktree> {
     if spec.branch.trim().is_empty() {
         bail!("worktree branch must not be empty");
@@ -63,20 +52,14 @@ pub fn provision_worktree(spec: &WorktreeProvision) -> Result<ProvisionedWorktre
         bail!("repo root does not exist: {}", spec.repo_root.display());
     }
     let base = spec.base_ref.as_deref().unwrap_or("HEAD");
-    // A leading '-' would be parsed as a `git worktree add` option.
     if spec.branch.starts_with('-') || base.starts_with('-') {
         bail!("worktree branch and base ref must not start with '-'");
     }
     if let Some(parent) = spec.path.parent() {
-        // The default location is `<repo>/.codewhale/lanes/<id>`: a link on
-        // the way down from the repository would send the checkout elsewhere.
         reject_linked_below(&spec.repo_root, parent)?;
         fs::create_dir_all(parent)
             .with_context(|| format!("create worktree parent {}", parent.display()))?;
     }
-    // Capture git output instead of inheriting the caller's terminal. Runtime
-    // callers include the raw-mode TUI launch screen, where even one inherited
-    // progress/error line corrupts the alternate-screen buffer.
     let output = Command::new("git")
         .current_dir(&spec.repo_root)
         .args([
@@ -106,13 +89,6 @@ pub fn provision_worktree(spec: &WorktreeProvision) -> Result<ProvisionedWorktre
     })
 }
 
-/// Remove a worktree when TTL has expired (or immediately when TTL is 0).
-///
-/// `stopped_at` is RFC3339. When `ttl_secs` is `None`, no cleanup is performed.
-///
-/// Removal only ever touches a path that git identifies as a managed worktree
-/// of its own repository (#5824); anything else — a stale or malformed record
-/// pointing at an unrelated directory — is left untouched.
 pub fn remove_worktree_if_expired(
     worktree_path: &Path,
     ttl_secs: Option<u64>,
@@ -140,14 +116,9 @@ pub fn remove_worktree_if_expired(
         }
     }
 
-    // Ask the worktree what it is before deleting it: once the directory is
-    // gone, neither its branch nor its repository is recoverable from the path.
     let Some(details) = worktree_details(worktree_path) else {
         return Ok(());
     };
-    // #5824: a stale or malformed record must not turn TTL cleanup into an
-    // unbounded recursive delete. Removal proceeds only for a path that git
-    // itself identifies as a managed worktree of `details.repo_root`.
     if !is_managed_worktree(worktree_path, &details) {
         tracing::debug!(
             "skipped TTL cleanup of {}: git does not identify it as a managed worktree",
@@ -156,7 +127,6 @@ pub fn remove_worktree_if_expired(
         return Ok(());
     }
 
-    // Best-effort: git worktree remove --force, then rm -rf.
     let removed = Command::new("git")
         .current_dir(&details.repo_root)
         .args([
@@ -168,14 +138,10 @@ pub fn remove_worktree_if_expired(
         .status()
         .is_ok_and(|status| status.success());
     if !removed && worktree_path.exists() && is_managed_worktree(worktree_path, &details) {
-        // Re-verified immediately before the fallback: the directory may have
-        // been swapped for an unrelated one between identification and removal.
         fs::remove_dir_all(worktree_path)
             .with_context(|| format!("remove worktree {}", worktree_path.display()))?;
     }
     if !removed {
-        // The directory is gone but git still has it registered, and
-        // `git worktree add` refuses a path it already knows about.
         let _ = Command::new("git")
             .current_dir(&details.repo_root)
             .args(["worktree", "prune"])
@@ -187,14 +153,9 @@ pub fn remove_worktree_if_expired(
     Ok(())
 }
 
-/// What a lane worktree is: which repository owns it, which branch it has
-/// checked out (`None` when detached), and every worktree that repository
-/// lists.
 struct WorktreeDetails {
     repo_root: PathBuf,
     branch: Option<String>,
-    /// The worktrees the owning repository lists; a candidate path must
-    /// resolve to one of these before cleanup may delete anything (#5824).
     worktrees: Vec<PathBuf>,
 }
 
@@ -211,7 +172,6 @@ fn worktree_details(worktree_path: &Path) -> Option<WorktreeDetails> {
         .filter_map(|line| line.strip_prefix("worktree "))
         .map(PathBuf::from)
         .collect();
-    // The main worktree is listed first, so its path is the repository root.
     let repo_root = worktrees.first().cloned()?;
 
     let branch = Command::new("git")
@@ -230,18 +190,6 @@ fn worktree_details(worktree_path: &Path) -> Option<WorktreeDetails> {
     })
 }
 
-/// Whether git identifies `worktree_path` itself as a managed worktree of the
-/// repository in `details` (#5824). Two checks, both required:
-///
-/// - the candidate resolves to a worktree the owning repository lists, and
-/// - the worktree is a *linked* one: its `.git` file names the registration
-///   the owning repository keeps beneath `<repo>/.git/worktrees/`.
-///
-/// Repository roots (whose `.git` is a directory with no registration) and
-/// plain subdirectories of a repo (which are not listed as worktrees) fail
-/// here and are never candidates for recursive deletion. Paths are
-/// canonicalized on both sides so symlinks (macOS `/tmp` -> `/private/tmp`)
-/// and relative records cannot smuggle a different directory past the check.
 fn is_managed_worktree(worktree_path: &Path, details: &WorktreeDetails) -> bool {
     let Ok(candidate) = fs::canonicalize(worktree_path) else {
         return false;
@@ -278,18 +226,6 @@ fn is_managed_worktree(worktree_path: &Path, details: &WorktreeDetails) -> bool 
     fs::canonicalize(registration).is_ok_and(|resolved| resolved.starts_with(registrations))
 }
 
-/// Delete the branch a removed lane worktree was on.
-///
-/// Lane branch names are derived from the user's launch name (`codex/{slug}`),
-/// not from a UUID, so leaving the branch behind makes reusing that name fail
-/// with "branch already exists" — a worktree directory that no longer exists
-/// still blocking a legitimate lane.
-///
-/// This uses `branch -d`, not `-D`: a lane branch with nothing on it beyond
-/// its base is merged and deletes cleanly, which is the case that was broken.
-/// A branch carrying unmerged commits is someone's work, and a TTL timer is
-/// not a mandate to throw it away — that one is kept, and the name stays taken
-/// until a human decides otherwise.
 fn delete_lane_branch(repo_root: &Path, branch: &str) {
     let output = Command::new("git")
         .current_dir(repo_root)
@@ -440,7 +376,6 @@ pub(crate) mod tests {
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
         init_repo(&repo);
-        // With `--` before the positionals, git reads this as a path.
         let provisioned = provision_worktree(&WorktreeProvision {
             repo_root: repo.clone(),
             branch: "codex/lane-dash-path".into(),
@@ -464,10 +399,6 @@ pub(crate) mod tests {
 
     #[test]
     fn expired_cleanup_deletes_the_branch_so_the_lane_name_is_reusable() {
-        // #4731: cleanup removed the worktree directory but left the branch.
-        // Lane branches are named from the user's launch name, so reusing that
-        // name then failed with "branch already exists" — pointing at a
-        // worktree that no longer existed.
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
@@ -490,16 +421,12 @@ pub(crate) mod tests {
             "an unused lane branch must not outlive its worktree"
         );
 
-        // The whole point: the same launch name provisions again.
         provision_worktree(&spec).expect("re-provisioning the same lane name must succeed");
         assert!(wt_path.join("README").is_file());
     }
 
     #[test]
     fn expired_cleanup_keeps_a_branch_with_unmerged_work() {
-        // A TTL timer is not a mandate to discard commits. The worktree goes;
-        // the branch carrying work stays, and the name stays taken until a
-        // human decides otherwise.
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
@@ -539,9 +466,6 @@ pub(crate) mod tests {
 
     #[test]
     fn ttl_cleanup_never_deletes_a_plain_directory() {
-        // #5824: a stale or malformed record pointing at an unrelated
-        // directory must not turn TTL cleanup into an unbounded recursive
-        // delete just because the TTL is zero.
         let dir = tempdir().unwrap();
         let precious = dir.path().join("not-a-worktree");
         fs::create_dir_all(precious.join("nested")).unwrap();
@@ -560,8 +484,6 @@ pub(crate) mod tests {
 
     #[test]
     fn ttl_cleanup_never_deletes_inside_an_unrelated_repository() {
-        // Git commands succeed from within a subdirectory of some unrelated
-        // repo, but that repo does not list the subdirectory as a worktree.
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
@@ -580,9 +502,6 @@ pub(crate) mod tests {
 
     #[test]
     fn ttl_cleanup_never_deletes_a_repository_root() {
-        // The main worktree of a repo is not a linked lane worktree: its
-        // `.git` is a directory with no registration beneath
-        // `.git/worktrees/`. A record pointing there must not wipe a repo.
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
@@ -598,10 +517,6 @@ pub(crate) mod tests {
 
     #[test]
     fn ttl_cleanup_leaves_a_path_swapped_after_provisioning_intact() {
-        // The record was written when the path was a managed worktree; by the
-        // time cleanup runs, the directory has been replaced by an unrelated
-        // one. Deletion must see the path as it is now, not as the record
-        // claims it was.
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
@@ -629,9 +544,6 @@ pub(crate) mod tests {
 
     #[test]
     fn managed_identity_holds_for_a_real_worktree_and_fails_after_a_swap() {
-        // The gate that guards the window between identification and removal:
-        // it must accept the worktree git provisioned and refuse the same
-        // path once its contents no longer resolve to that worktree.
         let dir = tempdir().unwrap();
         let repo = dir.path().join("repo");
         fs::create_dir_all(&repo).unwrap();

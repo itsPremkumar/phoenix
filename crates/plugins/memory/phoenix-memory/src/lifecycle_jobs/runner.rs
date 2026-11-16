@@ -1,5 +1,3 @@
-//! Orchestrates bounded lifecycle jobs over the canonical repository substrate.
-
 use std::sync::Arc;
 
 use crate::context::UNTRUSTED_PREFIX;
@@ -9,10 +7,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// Blackboard section reserved for durable lifecycle watermarks.
 pub const LIFECYCLE_WATERMARK_SECTION: &str = "_lifecycle_watermark";
 
-/// Durable watermark persisted in the canonical blackboard after each owner pass.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LifecycleWatermark {
     #[serde(default)]
@@ -29,11 +25,6 @@ pub struct LifecycleWatermark {
     pub last_report: LifecyclePassReport,
 }
 
-/// Optional synthesis seam for background reflection passes.
-///
-/// Any candidate insight returned by an implementation is verified against
-/// source records wrapped with [`UNTRUSTED_PREFIX`] via [`ClaimGrounder`]
-/// before being committed at low trust.
 #[async_trait]
 pub trait LifecycleSynthesizer: Send + Sync {
     async fn synthesize_reflection(
@@ -44,9 +35,6 @@ pub trait LifecycleSynthesizer: Send + Sync {
     ) -> Result<String, String>;
 }
 
-/// Concrete grounded synthesizer that strips [`UNTRUSTED_PREFIX`] framing and
-/// extracts a concise, evidence-backed insight from observed records and traced
-/// queries so [`ClaimGrounder`] can deterministically verify support.
 #[derive(Debug, Clone, Default)]
 pub struct GroundedExtractiveSynthesizer;
 
@@ -91,8 +79,6 @@ impl LifecycleSynthesizer for GroundedExtractiveSynthesizer {
     }
 }
 
-/// Check whether at least `min_new_episodes` active episodic records were created
-/// after the last recorded `_lifecycle_watermark.last_pass_at` for `(owner, workspace)`.
 pub async fn should_trigger_reactive_pass(
     repository: Arc<dyn MemoryRepository>,
     owner: &str,
@@ -140,7 +126,6 @@ pub async fn should_trigger_reactive_pass(
     Ok(new_count >= threshold)
 }
 
-/// Counts from one owner-scoped lifecycle pass.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LifecyclePassReport {
     #[serde(default)]
@@ -165,8 +150,6 @@ pub struct LifecyclePassReport {
     pub watermark_saved: bool,
 }
 
-/// Read the latest durable lifecycle watermark for `(owner, workspace)` from
-/// the canonical blackboard without opening a parallel store.
 pub async fn read_owner_watermark(
     repository: Arc<dyn MemoryRepository>,
     owner: &str,
@@ -198,8 +181,6 @@ pub async fn read_owner_watermark(
     Ok(None)
 }
 
-/// Run bounded deterministic jobs using the owner-bound repository and its
-/// shared SurrealDB substrate. No alternate storage is opened.
 pub async fn run_owner_pass(
     repository: Arc<dyn MemoryRepository>,
     owner: &str,
@@ -208,7 +189,6 @@ pub async fn run_owner_pass(
     run_owner_pass_with_synthesizer(repository, owner, workspace, None).await
 }
 
-/// Run bounded lifecycle jobs with an optional grounded reflection synthesizer.
 pub async fn run_owner_pass_with_synthesizer(
     repository: Arc<dyn MemoryRepository>,
     owner: &str,

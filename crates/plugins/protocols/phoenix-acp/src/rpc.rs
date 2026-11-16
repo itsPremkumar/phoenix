@@ -1,44 +1,32 @@
-//! The JSON-RPC 2.0 envelope and the newline-delimited framing.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{code, AcpError};
 
-/// A JSON-RPC 2.0 request from a client.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Request {
-    /// The request id. A notification has none.
     #[serde(default)]
     pub id: Option<Value>,
-    /// The method name.
     pub method: String,
-    /// The parameters.
     #[serde(default)]
     pub params: Value,
 }
 
 impl Request {
-    /// Whether the request is a notification (no id, no response expected).
     pub fn is_notification(&self) -> bool {
         self.id.is_none()
     }
 }
 
-/// A JSON-RPC 2.0 response.
 #[derive(Debug, Clone, Serialize)]
 pub struct Response {
-    /// The id of the request this answers.
     pub id: Value,
-    /// The result, when the call succeeded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
-    /// The error, when the call failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ResponseError>,
 }
 
-/// A JSON-RPC 2.0 error object.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResponseError {
     pub code: i32,
@@ -57,7 +45,6 @@ impl From<AcpError> for ResponseError {
     }
 }
 
-/// A JSON-RPC 2.0 notification.
 #[derive(Debug, Clone, Serialize)]
 pub struct Notification {
     pub method: String,
@@ -65,7 +52,6 @@ pub struct Notification {
 }
 
 impl Notification {
-    /// Build a notification.
     pub fn new(method: impl Into<String>, params: Value) -> Self {
         Self {
             method: method.into(),
@@ -74,15 +60,11 @@ impl Notification {
     }
 }
 
-/// A message the server writes to the client.
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum Outbound {
-    /// A response to a client request.
     Response(Response),
-    /// A notification.
     Notification(Notification),
-    /// A request to the client.
     Request {
         id: Value,
         method: String,
@@ -91,7 +73,6 @@ pub enum Outbound {
 }
 
 impl Outbound {
-    /// A successful response.
     pub fn ok(id: Value, result: Value) -> Self {
         Outbound::Response(Response {
             id,
@@ -100,7 +81,6 @@ impl Outbound {
         })
     }
 
-    /// A failed response.
     pub fn err(id: Value, error: AcpError) -> Self {
         Outbound::Response(Response {
             id,
@@ -109,12 +89,10 @@ impl Outbound {
         })
     }
 
-    /// A notification.
     pub fn notify(method: impl Into<String>, params: Value) -> Self {
         Outbound::Notification(Notification::new(method, params))
     }
 
-    /// A request to the client.
     pub fn request(id: Value, method: impl Into<String>, params: Value) -> Self {
         Outbound::Request {
             id,
@@ -124,12 +102,9 @@ impl Outbound {
     }
 }
 
-/// A message the client sends.
 #[derive(Debug, Clone)]
 pub enum Incoming {
-    /// A request or a notification.
     Request(Request),
-    /// The client's answer to a server-initiated request.
     Response {
         id: Value,
         result: Option<Value>,
@@ -137,11 +112,6 @@ pub enum Incoming {
     },
 }
 
-/// Parse one line into a message.
-///
-/// A line that is not a JSON object is a parse error; a line that is an object without a
-/// `method` is an invalid request — unless it carries a `result` or an `error`, in which
-/// case it is the client's answer to a request Phoenix sent.
 pub fn parse_message(line: &str) -> Result<Incoming, (Option<Value>, AcpError)> {
     let value: Value = match serde_json::from_str(line) {
         Ok(value) => value,
@@ -191,10 +161,6 @@ pub fn parse_message(line: &str) -> Result<Incoming, (Option<Value>, AcpError)> 
     }))
 }
 
-/// Parse one line into a request.
-///
-/// A line that is not a JSON object is a parse error; a line that is an object without a
-/// `method` is an invalid request.
 pub fn parse_request(line: &str) -> Result<Request, (Option<Value>, AcpError)> {
     match parse_message(line)? {
         Incoming::Request(request) => Ok(request),

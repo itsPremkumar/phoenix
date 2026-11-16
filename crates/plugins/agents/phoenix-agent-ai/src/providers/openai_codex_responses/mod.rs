@@ -1,7 +1,3 @@
-//! `OpenAI` Codex Responses streaming provider (`openai-codex-responses`): the `ChatGPT` backend
-//! Codex endpoint over WebSocket (session-cached connections with connection-anchored continuation
-//! deltas, SSE fallback on transport failures) and plain SSE.
-
 use serde_json::{json, Map, Value};
 
 use crate::env_api_keys::get_env_api_key;
@@ -50,7 +46,6 @@ pub(crate) mod websocket;
 
 pub const API_OPENAI_CODEX_RESPONSES: &str = "openai-codex-responses";
 
-/// Provider-native options.
 #[derive(Clone, Default)]
 pub struct OpenAICodexResponsesOptions {
     pub base: StreamOptions,
@@ -72,9 +67,8 @@ impl OpenAICodexResponsesOptions {
     }
 }
 
-/// `textVerbosity` request option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
+#[allow(dead_code)]
 pub enum CodexTextVerbosity {
     Low,
     Medium,
@@ -91,7 +85,6 @@ impl CodexTextVerbosity {
     }
 }
 
-/// `reasoningSummary` option; the TS also accepts raw string forms ("on"/"off"/null).
 fn reasoning_summary_value(summary: Option<ReasoningSummary>) -> &'static str {
     match summary {
         Some(ReasoningSummary::Auto) | None => "auto",
@@ -142,8 +135,6 @@ pub fn stream_openai_codex_responses(
                 } else {
                     StopReason::Error
                 };
-                // The TS provider surfaces `error.message` verbatim (including the usage-limit
-                // friendly text), not the classified stream-failure rewrite other providers apply.
                 output.error_message = Some(error.to_string());
                 record_stream_failure(
                     (&model.provider, &model.id, &model.api),
@@ -162,7 +153,6 @@ pub fn stream_openai_codex_responses(
     reader
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
@@ -228,8 +218,6 @@ async fn run_stream(
 
     if transport != Transport::Sse && !websocket_disabled_for_session {
         let mut websocket_started = false;
-        // Retry a stale previous_response_id once on a fresh connection (the failed attempt's
-        // cleanup dropped the cached one); the retry resends the full request body.
         let mut chain_reset_retried = false;
         loop {
             let attempt = run_websocket_attempt(
@@ -260,24 +248,18 @@ async fn run_stream(
                         .signal
                         .as_ref()
                         .is_some_and(tokio_util::sync::CancellationToken::is_cancelled);
-                    // Only reset the chain while nothing was streamed yet: after the first event
-                    // the retry would duplicate "start"/content events.
                     if !aborted
                         && !websocket_started
                         && !chain_reset_retried
                         && is_stale_codex_continuation_error(&error)
                     {
                         chain_reset_retried = true;
-                        // A failed attempt may have supplied response metadata before rejecting the
-                        // continuation; do not retain that dead anchor (TS #2374).
                         output.response_id = None;
                         continue;
                     }
                     if aborted || error.is_non_transport_error() {
                         return Err(error.into_provider_error());
                     }
-                    // Aborts and non-transport errors were handled above; only transport failures
-                    // reach the SSE fallback.
                     let transport_error = match &error {
                         CodexStreamError::Transport(transport) => transport,
                         CodexStreamError::Api(_) | CodexStreamError::Protocol(_) => {
@@ -329,8 +311,6 @@ async fn run_stream(
         on_response(
             crate::types::ProviderResponse {
                 status: response.status,
-                // Collected into the ordered map: the hook payload can serialize, and the HTTP
-                // header arrival order is not a stable serialization order.
                 headers: response.headers.clone().into_iter().collect(),
             },
             model,
@@ -359,15 +339,10 @@ async fn run_stream(
     Ok(())
 }
 
-/// Whether one parsed Codex WebSocket event can produce assistant output: lifecycle,
-/// telemetry, and vendor metadata stay internal and never mark the attempt user-visible.
 fn is_codex_visible_response_event(event: &Value) -> bool {
     let Some(event_type) = event.get("type").and_then(Value::as_str) else {
         return false;
     };
-    // `response.done` normalizes to `response.completed` before the TS classifier sees a mapped
-    // event, so the raw-type check here must accept it too (a terminal-only stream still starts
-    // visibly).
     event_type == "response.completed"
         || event_type == "response.done"
         || event_type == "response.incomplete"
@@ -378,9 +353,7 @@ fn is_codex_visible_response_event(event: &Value) -> bool {
         || event_type.starts_with("response.function_")
 }
 
-/// One WebSocket attempt.
 #[allow(clippy::too_many_arguments)]
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 async fn run_websocket_attempt(
     model: &Model,
@@ -405,8 +378,6 @@ async fn run_websocket_attempt(
         options.base.transport,
         Some(Transport::WebsocketCached | Transport::Auto) | None
     );
-    // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false"). WebSocket
-    // continuation still works via connection-scoped previous_response_id state.
     let full_body = body;
     let continuation = if use_cached_context && connection.cached {
         take_continuation_for(
@@ -447,14 +418,10 @@ async fn run_websocket_attempt(
         };
         let mut start_emitted = false;
         let mut processor = ResponsesStreamProcessor::new(model, output, writer, hooks);
-        // The TS catch settles partial tool calls before the error event carries the message.
         let streamed: Result<(), CodexStreamError> = async {
             while let Some(event) = events.recv().await {
                 match event {
                     websocket::WorkerEvent::Event(event) => {
-                        // Codex can emit lifecycle, telemetry, or vendor metadata before rejecting
-                        // a stale continuation; keep the attempt retryable until a visible event
-                        // arrives.
                         if !start_emitted && is_codex_visible_response_event(&event) {
                             start_emitted = true;
                             *websocket_started = true;
@@ -534,13 +501,10 @@ async fn run_websocket_attempt(
     }
 }
 
-/// Rebuild an `AssistantMessage` as a `Message` for continuation-item conversion (the TS passes `{
-/// messages: [output] }` directly).
 fn assistant_as_message(output: &AssistantMessage) -> crate::types::Message {
     crate::types::Message::Assistant(output.clone())
 }
 
-/// SSE decoding + shared processor with codex hooks.
 async fn run_sse_stream(
     response: &mut HttpResponse,
     model: &Model,
@@ -557,7 +521,6 @@ async fn run_sse_stream(
         })),
     };
     let mut processor = ResponsesStreamProcessor::new(model, output, writer, hooks);
-    // The TS catch settles partial tool calls before the error event carries the message.
     let stream_result: Result<(), ProviderError> = async {
         let mut decoder = SseDecoder::new();
         loop {
@@ -708,7 +671,6 @@ fn service_tier_str(tier: ServiceTier) -> &'static str {
     }
 }
 
-/// Wire name for a thinking level (matches `ModelThinkingLevel` serde).
 fn thinking_level_wire_name(level: ModelThinkingLevel) -> &'static str {
     match level {
         ModelThinkingLevel::Off => "off",
@@ -721,7 +683,6 @@ fn thinking_level_wire_name(level: ModelThinkingLevel) -> &'static str {
     }
 }
 
-/// Debug name for the transport in diagnostics.
 fn transport_debug_name(transport: Transport) -> &'static str {
     match transport {
         Transport::Sse => "sse",
@@ -779,7 +740,6 @@ pub fn stream_simple_openai_codex_responses(
     stream_openai_codex_responses(model, context, Some(&stream_options))
 }
 
-/// Registry provider for the `openai-codex-responses` API.
 pub struct OpenAICodexResponsesProvider;
 
 impl Provider for OpenAICodexResponsesProvider {
@@ -812,8 +772,6 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    /// The user-facing text for a failed codex stream is the verbatim error message; the
-    /// raw-`fetch` connection failure surfaces the runtime's own refused-connect text.
     #[test]
     fn codex_error_message_shapes() {
         let usage_limit =
@@ -886,9 +844,6 @@ mod tests {
         }
     }
 
-    /// Replay a codex wire turn that issues one function call and return the recorded assistant
-    /// message. `item_id` omits the `fc_` item id, the degenerate shape that produced the
-    /// `[ApiParam][invalid_id]` rejection on the follow-up turn.
     fn replay_codex_tool_call_turn(model: &Model, item_id: Option<&str>) -> AssistantMessage {
         let function_call_item = |arguments: &str| {
             let mut item = Map::new();
@@ -1041,13 +996,10 @@ mod tests {
             .unwrap_or_else(|| panic!("missing function_call item in {items:?}"))
     }
 
-    /// The follow-up request replays the recorded rows and every input item carries valid ids (the
-    /// dogfood bug sent `input[2].id: ""`, rejected with `[ApiParam][invalid_id]`).
     #[test]
     fn codex_tool_call_followup_request_carries_valid_ids() {
         let model = codex_wire_model();
         let output = replay_codex_tool_call_turn(&model, Some("fc_123"));
-        // The recorded rows carry the `call_id|item_id` encoding and the streamed arguments.
         let tool_call = match output.content.last() {
             Some(crate::types::AssistantContent::ToolCall(tool_call)) => tool_call,
             other => panic!("expected a recorded tool call, got {other:?}"),
@@ -1066,9 +1018,6 @@ mod tests {
         assert_eq!(function_call.get("call_id"), Some(&json!("call_abc")));
     }
 
-    /// Degenerate wire shape: `function_call` items without an `fc_` item id. The recorded tool
-    /// call id carries an empty item segment; the follow-up request must omit the `id` key (never
-    /// `id: ""`).
     #[test]
     fn codex_followup_omits_missing_item_id_instead_of_sending_empty() {
         let model = codex_wire_model();
@@ -1088,7 +1037,6 @@ mod tests {
         assert_eq!(function_call.get("call_id"), Some(&json!("call_abc")));
     }
 
-    // TS #2374: the stale-chain retry gate arms on real output only.
     #[test]
     fn codex_visible_event_classifier() {
         let visible = [
@@ -1123,13 +1071,9 @@ mod tests {
                 "{event_type} must stay internal"
             );
         }
-        // A missing type is not output.
         assert!(!is_codex_visible_response_event(&json!({ "other": 1 })));
     }
 
-    /// A mock Codex websocket server: one listener serving connections sequentially,
-    /// each answering its scripted requests; the `response.create` bodies are captured so
-    /// tests can assert the continuation anchoring.
     struct ScriptedCodexServer {
         port: u16,
         sent_bodies: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
@@ -1155,9 +1099,6 @@ mod tests {
                 "content_index": 0,
                 "delta": text,
             }),
-            // No `output_index` on the done item (the recorded-turn shape): the processor retires
-            // the slot keyed by the done event's own index before reading it back, so a done event
-            // carrying one would skip the item's text-signature capture.
             json!({
                 "type": "response.output_item.done",
                 "item": { "type": "message", "id": message_id, "role": "assistant", "status": "completed", "content": [{ "type": "output_text", "text": text }] },
@@ -1177,7 +1118,6 @@ mod tests {
         vec![json!({ "type": "error", "code": code, "message": message })]
     }
 
-    /// Read one masked websocket frame from the client (the request body).
     async fn read_client_frame(
         socket: &mut tokio::net::TcpStream,
     ) -> anyhow::Result<Option<(u8, Vec<u8>)>> {
@@ -1203,7 +1143,6 @@ mod tests {
         if masked {
             socket.read_exact(&mut mask).await?;
         }
-        // The mocked client frame's wire length (u64) is the vec's usize sizing; test frames are tiny.
         #[allow(clippy::cast_possible_truncation)]
         let mut payload = vec![0u8; length as usize];
         socket.read_exact(&mut payload).await?;
@@ -1215,7 +1154,6 @@ mod tests {
         Ok(Some((opcode, payload)))
     }
 
-    /// Write one unmasked websocket text frame (server -> client events).
     async fn write_server_frame(
         socket: &mut tokio::net::TcpStream,
         payload: &Value,
@@ -1224,7 +1162,6 @@ mod tests {
         let body = serde_json::to_string(payload)?;
         let mut frame = vec![0x81u8];
         let length = body.len();
-        // The guards bound the wire length fields (< 126 for u8, < 65_536 for u16).
         #[allow(clippy::cast_possible_truncation)]
         if length < 126 {
             frame.push(length as u8);
@@ -1240,9 +1177,6 @@ mod tests {
         Ok(())
     }
 
-    /// Spawn the scripted server: `scripts[connection][request]` is the event list the server
-    /// answers that request with. A connection whose scripts are exhausted is held until the client
-    /// closes it.
     async fn spawn_scripted_codex_server(scripts: Vec<Vec<Vec<Value>>>) -> ScriptedCodexServer {
         use base64::Engine as _;
         use sha1::Digest as _;
@@ -1288,8 +1222,6 @@ mod tests {
                         .expect("mock write");
                     let mut request_number = 0usize;
                     loop {
-                        // One frame per iteration: requests answer their script in order; a close
-                        // frame ends the connection (answered, so the close handshake completes).
                         let Some((opcode, payload)) = read_client_frame(&mut socket).await? else {
                             break;
                         };
@@ -1304,8 +1236,6 @@ mod tests {
                             for event in script {
                                 write_server_frame(&mut socket, event).await?;
                             }
-                            // A script that ends in an error closes the connection: the client's
-                            // read loop needs the close to finish its terminal bookkeeping.
                             let ends_in_error = script
                                 .last()
                                 .and_then(|event| event.get("type"))
@@ -1369,8 +1299,6 @@ mod tests {
         }
     }
 
-    /// The follow-up turn's context: the full conversation (the first user row, the first assistant
-    /// row, then the new user row).
     fn codex_followup_context(first: &AssistantMessage, text: &str) -> Context {
         Context {
             system_prompt: Some("You are a helpful assistant.".to_string()),
@@ -1391,7 +1319,6 @@ mod tests {
         }
     }
 
-    /// The first text block of a streamed assistant message.
     fn codex_message_text(message: &AssistantMessage) -> Option<String> {
         message.content.iter().find_map(|content| match content {
             crate::types::AssistantContent::Text(text) => Some(text.text.clone()),
@@ -1399,14 +1326,9 @@ mod tests {
         })
     }
 
-    /// Lifecycle and vendor metadata events before a stale `previous_response_id` rejection
-    /// keep the attempt retryable; the provider retries once on a fresh socket with the full
-    /// request body.
     #[tokio::test]
     async fn recovers_stale_chain_after_metadata_events() {
         let server = spawn_scripted_codex_server(vec![
-            // Connection 1: request 1 completes (the cached chain anchor), request 2 rejects the
-            // stale continuation after metadata events.
             vec![
                 codex_response_events("resp_1", "msg_1", "Hello"),
                 vec![
@@ -1421,7 +1343,6 @@ mod tests {
                     .remove(0),
                 ],
             ],
-            // Connection 2: the chain-reset retry on a fresh socket.
             vec![codex_response_events("resp_2", "msg_2", "Done")],
         ])
         .await;
@@ -1478,12 +1399,9 @@ mod tests {
             bodies[2].get("previous_response_id").is_none(),
             "the retry sends the full context without the dead anchor: {bodies:?}"
         );
-        // The metadata-supplied stale response id must not survive into the surfaced message.
         assert_eq!(second.response_id.as_deref(), Some("resp_2"));
     }
 
-    /// The second half of the TS #2374 fix: when the chain-reset retry also fails, the surfaced
-    /// error carries no dead continuation anchor.
     #[tokio::test]
     async fn retry_failure_surfaces_no_stale_response_id() {
         let server = spawn_scripted_codex_server(vec![
@@ -1537,10 +1455,6 @@ mod tests {
         );
     }
 
-    /// A reused session WebSocket serves each request under that request's own abort signal
-    /// (#3618). The first request's token fires when its stream is dropped; the follow-up turn on
-    /// the same connection must still complete, chain onto the first response, and carry the same
-    /// session cache key.
     #[tokio::test]
     async fn reused_connection_follow_up_ignores_the_first_requests_cancelled_signal() {
         let server = spawn_scripted_codex_server(vec![vec![
@@ -1561,7 +1475,6 @@ mod tests {
         .result()
         .await;
         assert_eq!(codex_message_text(&first).as_deref(), Some("Hello"));
-        // The session layer cancels a finished request's token when its stream is dropped.
         first_signal.cancel();
 
         let mut second_options = codex_test_options(&server, &session_id);

@@ -1,5 +1,3 @@
-//! Goal contracts and evidence checks stored in native SurrealDB records.
-
 use crate::{
     GoalAssessment, GoalAssessmentIteration, GoalContract, GoalContractRepository, GoalIntegrity,
 };

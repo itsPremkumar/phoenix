@@ -1,5 +1,3 @@
-//! `phoenix serve` — the local HTTP server (default command).
-
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,8 +27,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if config.database.engine != DatabaseEngine::Surreal {
         return Err("Phoenix's runtime requires database.engine = \"surreal\"; the SQLite fallback has been removed".into());
     }
-    // In release builds, the host owns the external loopback database process and
-    // rewrites only this in-memory connection setting. The guard lives until serve exits.
     let _surreal_sidecar = super::surreal_sidecar::start(&mut config)?;
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
@@ -59,9 +55,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
     }
-    // Reconcile work owned by a previous process before accepting new requests.
-    // A tool invocation that was still pending when the process stopped may already have taken
-    // effect outside the process, so it is marked indeterminate instead of being replayed.
     let interrupted_tools = tool_ledger_repository
         .mark_pending_tool_invocations_indeterminate()
         .await?;
@@ -80,9 +73,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             "reconciled runs interrupted by an earlier process stop"
         );
     }
-    // Lease recovery must use the selected durable task backend. The supervisor's
-    // legacy periodic pass is SQLite-backed; keep SurrealDB leases recoverable
-    // through the same repository that claims and settles those tasks.
     let recovered_task_leases = task_repository.recover_expired_task_leases().await?;
     if recovered_task_leases > 0 {
         tracing::warn!(
@@ -91,13 +81,10 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let listener = tokio::net::TcpListener::bind(&address).await?;
-    // The model router reports one usage observation per provider request; the sink folds each
-    // into durable run accounting.
     let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories(
         usage_repository.clone(),
         store.repositories().ownership.clone(),
     ));
-    // The provider capture is opt-in and always redacted.
     let capture = phoenix_models::build_capture(&config);
     let models = match capture.as_ref() {
         Some((sink, redactor)) => phoenix_models::ModelRouter::build_with_capture(
@@ -119,8 +106,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             "graph.enabled is true but phoenix.knowledge.graph is explicitly disabled".into(),
         );
     }
-    // Construct the optional graph capability once, before plugin composition, so its
-    // lifecycle-managed service and API routes share the same engine and datastore handle.
     let graph_engine = if config.graph.enabled {
         let engine = build_graph_engine(&config, &repos, &models)
             .await
@@ -133,18 +118,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    // The feature configuration controls whether cognition is requested at all;
-    // the plugin activation is the operator's final switch for the SurrealDB
-    // plugin-backed implementation. Missing plugin configuration keeps the
-    // existing feature default (enabled).
     let cognition_plugin_enabled = config
         .plugins
         .get(phoenix_memory::cognition_engine::CognitionPlugin::ID)
         .map(|activation| activation.enabled)
         .unwrap_or(true);
-    // The durable agent harness (phoenix.durable): opt-in via [plugins."phoenix.durable"].
-    // SurrealDB is its only persistent backend (ADR-012); settings come from the
-    // plugin's TOML settings and the model client adapts the router built above.
     let mut host_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
     host_plugins.push(Arc::new(phoenix_models::ModelCatalogPlugin::new(
         &config,
@@ -185,10 +163,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .plugins
         .contains_key(phoenix_graph_engine::GraphPlugin::ID)
     {
-        // Preserve an explicit plugin activation entry in the inventory even when the
-        // graph feature is off. Disabled entries do not open a datastore; an explicitly
-        // enabled plugin without graph configuration fails during activation with a clear
-        // error instead of being silently ignored as unknown configuration.
         host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::disabled()));
     }
     let messages_repo = Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
@@ -359,8 +333,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(kanban_plugin);
     host_plugins.push(projects_plugin);
     host_plugins.push(messages_plugin);
-    // The group chat plugin owns its own tool: the multi-agent room surface is
-    // registered by the plugin that declares it, under its own id.
     host_plugins.push(Arc::new(
         phoenix_groupchat::GroupChatPlugin::new().with_repository(repos.group_graph()),
     ));
@@ -391,9 +363,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.extend(phoenix_memory::MemoryPlugin::builtin_plugins(
         (*memory_service).clone(),
     )?);
-    // The swarm adapter shares the already-open primary SurrealDB handle. It does not
-    // open a second endpoint/database; swarm sessions, leases and messages use Phoenix's
-    // selected namespace/database and the same connection lifecycle.
     {
         let EngineRepos::Surreal(repositories) = &repos;
         let swarm_store = Arc::new(
@@ -503,8 +472,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             service,
         )?);
     }
-    // Register one shared automation service before composition so its plugin owns both the
-    // service and route. Attach its runtime executor once the composed tool registry is ready.
     let automation_service = Arc::new(
         phoenix_scheduler::automations::AutomationService::new(repos.automations())
             .with_preflight(phoenix_scheduler::automations::local_endpoints(&config)),
@@ -516,7 +483,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with(
         &config,
         store.clone(),
-        /*ignore_rules*/ false,
+         false,
         host_plugins,
     )
     .await
@@ -546,8 +513,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let bot_repository = plugin_host
         .service::<phoenix_bot::BotDirectory>(phoenix_bot::BotDirectoryPlugin::SERVICE)?
         .repository();
-    // The plugin mounted (and therefore activated) above; re-acquire the
-    // harness handle for the API surface and the supervised host loop.
     let durable_harness = match &durable_plugin {
         Some(plugin) => Some(plugin.try_harness().await.map_err(|error| {
             anyhow::anyhow!("phoenix.durable activated without a live harness: {error}")
@@ -657,10 +622,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &["routes.register"],
     )
     .await?;
-    // The run read model (active runs, run detail, messages, children, events,
-    // the SSE stream, and the tool invocation ledger) is plugin-owned by the
-    // agent family. The legacy `/api/runs*` host routes stay as compatibility
-    // adapters that call the same plugin-owned response builders.
     setup::mount_additional_plugin(
         &mut plugin_host,
         &mut plugin_statuses,
@@ -674,9 +635,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &["routes.register"],
     )
     .await?;
-    // The stateful-agent service is resolved from this host's plugin lifecycle on both
-    // database paths. The plugin uses the primary SurrealDB connection where available; an
-    // explicit plugin disable removes the feature from this host composition.
     let letta_plugin_enabled = config
         .plugins
         .get(phoenix_memory::letta::LettaPlugin::ID)
@@ -788,8 +746,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     tracing::info!("startup checkpoint 1: background workers spawned");
-    // The scheduler and the HTTP API share one automation service, so a job the API runs is
-    // recorded exactly like a job the scheduler runs.
     automation_service.set_executor(build_automation_executor_with_repositories(
         &config,
         store.clone(),
@@ -810,10 +766,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         cancellation.clone(),
     );
     tracing::info!("startup checkpoint 3: automation scheduler spawned");
-    // Durable `[scheduler]` jobs need a ticking worker: the API and the UI can create and
-    // list them, but without this loop a created job would sit inert forever. The worker
-    // shares the API's scheduled-job repository, so a job the API created is dispatched
-    // exactly like one created before startup.
     let scheduled_jobs_worker = {
         let EngineRepos::Surreal(surreal_repos) = &repos;
         let scheduler_config = phoenix_scheduler::SchedulerConfig {
@@ -861,14 +813,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             config.orchestrator.max_concurrency,
             Duration::from_secs(300),
         )?;
-        // The collaboration mode decides how a task is worked on.
         let collaboration =
             phoenix_orchestrator::CollaborationMode::parse(&config.orchestrator.collaboration)
                 .map_err(|error| error.to_string())?;
         scheduler = scheduler.with_collaboration(collaboration);
         tracing::info!(mode = collaboration.as_str(), "collaboration mode");
-        // A guardian review must approve a task's result before the task completes. The
-        // reviewer is fail-closed: an unreachable or unparseable answer parks the task.
         if config.orchestrator.guardian {
             let reviewer_models = models.clone();
             let reviewer = std::sync::Arc::new(phoenix_orchestrator::guardian::ModelReviewer::new(
@@ -911,10 +860,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(repository) => agent.with_scorecard_repository(repository),
             None => agent,
         };
-        // The acceptance verifier is a lifecycle-managed provider for the host's `verifier`
-        // seam; this host composes it like any other plugin. An explicit plugin disable
-        // leaves the subagent verification worker out entirely instead of letting model
-        // prose certify task success.
         let executor = match plugin_host
             .service::<phoenix_orchestrator::acceptance::AcceptanceTaskVerifier>(
                 phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::SERVICE,
@@ -958,10 +903,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    // The goal-driven autopilot: enrolled goals are reconnoitered, planned,
-    // staffed and supervised without operator babysitting. Off by default; it
-    // never widens tool or permission surfaces, and the fleet kill switch
-    // freezes it exactly like it freezes task claims.
     let autopilot_engine = if config.autonomy.enabled {
         let autopilot_agent = phoenix_agent::AgentRunner::new(
             store.clone(),
@@ -1015,9 +956,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         graph,
         letta,
         memory_service,
-        // The goal autopilot. Without this the engine runs but cannot be reached:
-        // enrolling a goal is the one call that puts a goal under its care, and
-        // the route that makes the call could not find the engine.
         autopilot: autopilot_engine.clone(),
         durable: durable_harness
             .clone()
@@ -1033,11 +971,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Some(external) => plugin_health_checker.merge(external),
         None => plugin_health_checker,
     });
-    // Plugin-contributed API routes: each surface was contributed by its owning plugin through
-    // the kernel's `api.routes` seam during activation. The host keeps mount authority and
-    // validates identity, namespace and router type before the surface joins the composition.
-    // A required surface that cannot be mounted aborts startup; an optional one leaves the
-    // plugin visibly failed in the status inventory instead of silently healthy.
     for contribution in plugin_host.route_contributions() {
         let plugin_id = contribution.plugin_id().to_owned();
         let required = contribution.required();
@@ -1061,29 +994,8 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
     repos.configure_extras(&mut extras);
 
-    // The graph engine route surface is contributed by its lifecycle-managed plugin through the
-    // kernel's `api.routes` seam during activation.
-
-    // The proactive and superagent route surfaces are contributed by their lifecycle-managed
-    // plugins through the kernel's `api.routes` seam during activation. The engine handle is
-    // still read from the activated plugin here for the supervised ticket worker below.
     let proactive_engine = proactive_plugin.engine().await;
 
-    // Governance and workforce route surfaces are contributed by their lifecycle-managed
-    // plugins through the kernel's `api.routes` seam during activation.
-
-    // Mount Fleet Plugin routes
-    // The fleet, code intelligence, messaging channels and evolution route surfaces are
-    // contributed by their lifecycle-managed plugins through the kernel's `api.routes` seam
-    // during activation.
-
-    // The Company OS route surface is contributed by its lifecycle-managed plugin through the
-    // kernel's `api.routes` seam during activation.
-
-    // Messages, kanban and projects route surfaces are contributed by their lifecycle-managed
-    // plugins through the kernel's `api.routes` seam during activation.
-
-    // Build shared autonomous AgentRunner with full tool and repository access
     let autonomous_agent = phoenix_agent::AgentRunner::new(
         store.clone(),
         config.clone(),
@@ -1101,8 +1013,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     .with_tool_ledger_repository(tool_ledger_repository.clone())
     .with_audit_repository(audit_repository.clone());
 
-    // Select the canonical loop through its reversible plugin service. The
-    // assignment adapter never falls back to an auxiliary completion summary.
     setup::mount_additional_plugin(
         &mut plugin_host,
         &mut plugin_statuses,
@@ -1164,7 +1074,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None => checker,
     });
 
-    // Spawn supervised autonomous TicketWorker loop for proactive Kanban execution
     let proactive_ticket_worker = spawn_proactive_ticket_worker(
         kanban_service.clone(),
         proactive_engine.clone(),
@@ -1174,7 +1083,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         cancellation.clone(),
     );
 
-    // Spawn supervised Capability Ledger background execution worker
     if let Some(ledger) = extras.capability_ledger.clone() {
         spawn_capability_ledger_worker(
             ledger,
@@ -1186,10 +1094,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     tracing::info!("startup checkpoint 5: extras configured");
-    // Bind the JCode-inspired control-plane features into the runtime lifecycle
-    // and start the supervisor that enforces background-run budgets and
-    // reconciles interrupted runs. On the SQLite path every accessor returns
-    // `None`, so the control plane (and its supervisor) are a safe no-op there.
     let control_plane = std::sync::Arc::new(
         phoenix_orchestrator::ControlPlane::new("local")
             .with_plan_evolution(repos.plan_evolution())
@@ -1352,12 +1256,6 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Build an automation service while injecting both durable schedules and agent memory.
-///
-/// The executor still receives the host runtime store for the operations whose repositories
-/// have not yet been ported; memory, scheduler and run writes use their explicit backends —
-/// the ones the serve runtime selected, so an automation lands in the same database as the
-/// rest of the installation.
 #[allow(clippy::too_many_arguments)]
 pub fn build_automation_service_with_repositories(
     config: &Config,
@@ -1397,11 +1295,6 @@ pub fn build_automation_service_with_repositories(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Build the background-work agent over the server's repositories.
-///
-/// The automation executor and the scheduled-jobs worker share one construction: a real
-/// [`phoenix_agent::AgentRunner`] with the same durable repositories the chat surface uses,
-/// so unattended turns are persisted, budgeted and audited exactly like attended ones.
 fn build_background_agent(
     config: &Config,
     store: &phoenix_storage_surrealdb::Store,
@@ -1421,9 +1314,6 @@ fn build_background_agent(
             .with_run_repository(run_repository)
             .with_task_repository(task_repository)
             .with_tool_ledger_repository(tool_ledger_repository);
-    // Standard server composition injects the selected audit backend through the lifecycle
-    // host. Retain this repository adapter for compatibility callers that build the agent
-    // without a plugin-composed audit recorder.
     if tools
         .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
         .is_none()
@@ -1471,15 +1361,6 @@ fn build_automation_executor_with_repositories(
     executor
 }
 
-/// Spawn a background worker that is restarted when it fails.
-///
-/// A worker that dies takes its job with it: the automation scheduler stops firing,
-/// the memory stops being maintained, and nothing says so. The failure is loud in a
-/// log that nobody reads, and the service looks perfectly healthy while it is missing
-/// half of what it is for.
-///
-/// The wrapper restarts a failed worker after a short delay, and the delay grows, so
-/// a worker that is broken by something outside Phoenix does not spin.
 fn spawn_supervised<F>(
     name: &'static str,
     shutdown: tokio_util::sync::CancellationToken,
@@ -1497,8 +1378,6 @@ where
             let result = std::panic::AssertUnwindSafe(worker()).catch_unwind().await;
             attempt = attempt.saturating_add(1);
             if result.is_ok() {
-                // The worker returned on its own. A worker that is supposed to run
-                // until the service stops should not return, so this is a failure too.
                 tracing::error!(
                     worker = name,
                     attempt,
@@ -1520,11 +1399,6 @@ where
     })
 }
 
-/// Spawn the automation scheduler.
-///
-/// The scheduler wakes every few seconds, claims the jobs that are due, runs them and records
-/// the outcome. A job that keeps failing is auto-disabled by the service, so the loop cannot
-/// spin forever.
 fn spawn_automation_scheduler(
     service: phoenix_scheduler::automations::AutomationService,
     tick_seconds: u64,
@@ -1560,19 +1434,8 @@ fn spawn_automation_scheduler(
     ))
 }
 
-/// The bounded output a scheduled job records on its run history.
 const SCHEDULED_JOB_DETAIL_BYTES: usize = 2_000;
 
-/// Spawn the durable scheduled-jobs worker.
-///
-/// The `[scheduler]` jobs are durable rows with fenced, at-most-once occurrences:
-/// `claim_due` advances the job and stamps the occurrence before the worker sees it, so a
-/// second tick never dispatches the same instant twice, and an occurrence that came due
-/// while the service was down is reported by the claim rather than backfilled. Each claimed
-/// prompt runs as a real agent turn through the same [`phoenix_agent::AgentRunner`] the
-/// chat surface uses — persisted, budgeted and audited — in a thread derived from the job
-/// id, so runs never contaminate each other and the history still accumulates per job.
-/// The outcome, with bounded output text, is recorded on the job's run history.
 fn spawn_scheduled_jobs_worker(
     scheduler: phoenix_scheduler::Scheduler,
     agent: phoenix_agent::AgentRunner,
@@ -1583,8 +1446,6 @@ fn spawn_scheduled_jobs_worker(
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let tick_seconds = tick_seconds.clamp(1, 3600);
-    // Zero means no limit in the config; an unattended turn still needs a bound, so an
-    // unset timeout falls back to the automation executor's cap.
     let timeout = if timeout_seconds > 0 {
         Duration::from_secs(timeout_seconds as u64)
     } else {
@@ -1643,7 +1504,6 @@ fn spawn_scheduled_jobs_worker(
                                         continue;
                                     }
                                 };
-                                // The per-job thread keeps one job's history in one place.
                                 let thread_id = crate::automation_runtime::deterministic_thread_id(
                                     &format!("scheduled-job: {}", job.id),
                                 );
@@ -1738,7 +1598,6 @@ fn spawn_scheduled_jobs_worker(
     ))
 }
 
-/// Create the per-job thread a scheduled prompt runs in, when it does not exist yet.
 async fn ensure_scheduled_thread(
     store: &phoenix_storage_surrealdb::Store,
     thread_id: phoenix_core::ThreadId,
@@ -1762,7 +1621,6 @@ async fn ensure_scheduled_thread(
         .map_err(|error| error.to_string())
 }
 
-/// Clamp text to a byte budget on a UTF-8 character boundary.
 fn bounded_text(text: &str, budget: usize) -> String {
     if text.len() <= budget {
         return text.to_string();
@@ -2066,12 +1924,6 @@ fn spawn_capability_ledger_worker(
     });
 }
 
-/// Spawn the memory maintenance pass.
-///
-/// The pass expires the records that outlived their window, merges the duplicates, distils the
-/// strong episodes into facts, promotes the reinforced short-term records and detects the
-/// contradictions. It is opt-in: consolidation is a write, and a write the operator did not ask
-/// for is a write the operator did not want.
 fn spawn_memory_maintenance(
     config: &Config,
     consolidation: phoenix_memory::ConsolidationService,
@@ -2119,9 +1971,6 @@ fn spawn_memory_maintenance(
     });
 }
 
-/// Run the canonical substrate's bounded cognition lifecycle jobs under host
-/// supervision and the already owner-bound repository. This pass never
-/// enumerates owners or trusts a workspace as an authorization boundary.
 fn spawn_memory_lifecycle(
     config: &Config,
     repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
@@ -2183,9 +2032,6 @@ fn spawn_memory_lifecycle(
                             continue;
                         }
                     }
-                    // One bounded pass per explicitly scheduled owner. The
-                    // pass never enumerates owners from data; a workspace
-                    // is not an authorization boundary.
                     let synth =
                         phoenix_memory::lifecycle_jobs::runner::GroundedExtractiveSynthesizer;
                     match phoenix_memory::lifecycle_jobs::runner::run_owner_pass_with_synthesizer(
@@ -2323,17 +2169,6 @@ fn spawn_proactive_signal_worker(
     });
 }
 
-/// Spawn the memory sentinel.
-///
-/// The sentinel is the memory subsystem repairing itself: it rebuilds the
-/// full-text index where it has drifted, re-embeds the records whose vector came
-/// from a model that is no longer configured, expires the records that outlived
-/// their window, clears the working-memory slots that were never cleared, and
-/// retires the experiences that stopped working.
-///
-/// It never removes a live record and never invents one. Every write it makes is
-/// either a rebuild of something derived from the records or a mark of something
-/// that has expired.
 fn spawn_memory_sentinel(
     config: &Config,
     sentinel: phoenix_memory::Sentinel,
@@ -2411,12 +2246,6 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
     });
 }
 
-/// Which backing store serves each durable seam of the runtime.
-///
-/// SurrealDB is the primary engine: one opened engine binds every owner-scoped
-/// adapter, so threads, transcripts, runs, tasks, goals, memory, approvals,
-/// identity, usage, audit, automations and the scheduled jobs all persist in the
-/// same database. There is no alternate engine or independently opened facade.
 enum EngineRepos {
     Surreal(Arc<phoenix_storage_surrealdb::SurrealRepositories>),
 }
@@ -2454,7 +2283,6 @@ impl EngineRepos {
         }
     }
 
-    /// The transcript-search backend, when the engine supplies one of its own.
     fn session_search(
         &self,
     ) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>> {
@@ -2541,14 +2369,12 @@ impl EngineRepos {
         }
     }
 
-    /// The operator's model configuration and routines for the bots.
     fn bot_config(&self) -> Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         match self {
             Self::Surreal(repos) => repos.bot_config.clone(),
         }
     }
 
-    /// The agent-to-agent messages, which are a bot's inbox.
     fn agent_messages(&self) -> Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository> {
         match self {
             Self::Surreal(repos) => repos.agent_messages.clone(),
@@ -2597,7 +2423,6 @@ impl EngineRepos {
         }
     }
 
-    /// The group graph: rooms, members, and their transcripts.
     fn group_graph(&self) -> Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         match self {
             Self::Surreal(repos) => repos.group_graph.clone(),
@@ -2634,16 +2459,12 @@ impl EngineRepos {
         }
     }
 
-    /// The turn scorecard store, when the engine supplies one.
     fn scorecard(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>> {
         match self {
             Self::Surreal(repos) => Some(repos.scorecards.clone()),
         }
     }
 
-    /// Fill every durable repository seam on the API extras.
-    ///
-    /// Every seam binds its adapter over the already-open primary engine.
     fn configure_extras(&self, extras: &mut phoenix_api::Extras) {
         extras.company_os_repository = self.company_os();
         extras.memory_repository = Some(self.memory());
@@ -2668,8 +2489,6 @@ impl EngineRepos {
         extras.audit_repository = Some(self.audit());
         match self {
             Self::Surreal(repos) => {
-                // The Alpha-parity capability ledger: one durable, owner-scoped store for
-                // every capability route added for frontend parity.
                 extras.capability_ledger = Some(repos.capability_ledger.clone());
                 extras.conversation_repository = Some(repos.conversations.clone());
                 extras.context_window_repository = Some(repos.context_windows.clone());
@@ -2750,8 +2569,6 @@ impl phoenix_graph_engine::GraphLlm for ModelRouterGraphLlm {
     }
 }
 
-/// Build graph retrieval over the primary datastore's existing handle.
-/// Embedded directories must not be reopened by a second engine.
 async fn build_graph_engine(
     _config: &Config,
     repos: &EngineRepos,
@@ -2864,8 +2681,6 @@ mod scheduled_jobs_worker_tests {
         }
     }
 
-    /// A due job is claimed at most once, a real agent turn succeeds through the provider
-    /// seam, and the durable occurrence retains the run ID and bounded result.
     #[tokio::test]
     async fn a_due_scheduled_job_is_claimed_attempted_and_finished() {
         let owner = "scheduled-worker-test";
@@ -2944,8 +2759,6 @@ mod scheduled_jobs_worker_tests {
         let request = phoenix_scheduler::JobRequest {
             name: "worker-loop-test".to_string(),
             prompt: "report one line of status".to_string(),
-            // A one-shot a few seconds out: the first tick after that instant claims it,
-            // a claimed one-shot is completed, and exactly one occurrence ever fires.
             schedule: (chrono::Utc::now() + chrono::Duration::seconds(5))
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             model: None,
@@ -2970,7 +2783,6 @@ mod scheduled_jobs_worker_tests {
         )
         .expect("worker handle");
 
-        // Wait for the worker's first tick to claim, attempt and finish the occurrence.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
         let runs = loop {
             let runs = scheduler.list_runs(&job.id, 5).await.expect("run history");
@@ -2989,7 +2801,6 @@ mod scheduled_jobs_worker_tests {
         shutdown.cancel();
         let _ = worker.await;
 
-        // Exactly one terminal occurrence: the claim is at-most-once.
         let terminal: Vec<_> = runs
             .iter()
             .filter(|run| run.status == "succeeded" || run.status == "failed")
@@ -3026,8 +2837,6 @@ mod scheduled_jobs_worker_tests {
             abandoned_runs[0].status, "interrupted",
             "worker startup makes an abandoned claim visible"
         );
-        // The per-job thread exists, so a real turn could run and a later occurrence
-        // would find its history.
         let thread_id = crate::automation_runtime::deterministic_thread_id(&format!(
             "scheduled-job: {}",
             job.id
@@ -3036,7 +2845,6 @@ mod scheduled_jobs_worker_tests {
             store.get_thread(thread_id).await.expect("thread").is_some(),
             "the per-job thread was created"
         );
-        // The job advanced past the claimed instant instead of staying due.
         let updated = scheduler.get_job(&job.id).await.expect("job").expect("job");
         assert_ne!(
             updated.last_status.as_deref(),
@@ -3045,8 +2853,6 @@ mod scheduled_jobs_worker_tests {
         );
     }
 
-    /// Host shutdown cancels a provider stream already in flight and durably finishes the
-    /// occurrence as interrupted instead of letting the abandoned turn run detached.
     #[tokio::test]
     async fn shutdown_cancels_an_in_flight_scheduled_turn() {
         let owner = "scheduled-worker-cancel-test";

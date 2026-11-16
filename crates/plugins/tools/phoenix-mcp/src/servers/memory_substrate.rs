@@ -1,21 +1,3 @@
-//! `memory_substrate` — the Wave-5 MCP surface of Phoenix's canonical memory.
-//!
-//! The seven tools mirror the in-process `phoenix-memory` tools
-//! (`memory_remember / recall / context / reflect / forget / upload / inspect`)
-//! but are backed **directly** by
-//! `storage_backend::memory_substrate::MemorySubstrate` — one canonical
-//! `memory_item` table, pillar/category/tri-temporal stamps, HNSW + BM25 hybrid
-//! recall, `recalled` trace edges and `linked_to` associations.
-//!
-//! The server is lazy: the embedded SurrealDB engine is opened on the first
-//! tool call, not at construction, because the bundled-server factory is a plain
-//! `fn() -> Self`. `PHOENIX_MEMORY_OWNER` selects the owner partition (default
-//! `mcp`), so a single MCP client cannot read another principal's rows; the
-//! owner is never a tool argument.
-//!
-//! Recall writes one `recalled` edge per hit: the metamemory trace layer is not
-//! a separate log, it is part of the same graph that ranks and decays records.
-
 use std::sync::Arc;
 
 use rmcp::{
@@ -57,7 +39,6 @@ fn required<'a>(value: &'a str, field: &str) -> Result<&'a str, ErrorData> {
     }
 }
 
-/// The owner partition this server is bound to, from the environment.
 fn owner() -> String {
     std::env::var("PHOENIX_MEMORY_OWNER")
         .ok()
@@ -66,27 +47,17 @@ fn owner() -> String {
         .unwrap_or_else(|| "mcp".to_string())
 }
 
-// ---------------------------------------------------------------------------
-// Tool arguments — every optional field is serde-defaulted (repo rule).
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RememberParams {
-    /// The fact, experience or instruction to store.
     pub content: String,
-    /// Trust stream: authoritative | experiential | elaboration | reflection | consolidation.
     #[serde(default = "default_pillar")]
     pub pillar: String,
-    /// Canonical category: episodic | identity | knowledge | context | instructions | uncertainty | procedural | case | summary.
     #[serde(default = "default_category")]
     pub category: String,
-    /// Optional fine-grained Phoenix memory taxonomy type.
     #[serde(default)]
     pub memory_type: Option<String>,
-    /// Subject key used for reconciliation matching ("same subject, different content").
     #[serde(default)]
     pub about: Option<String>,
-    /// Calibration confidence in [0, 1]; below the floor the record becomes uncertainty.
     #[serde(default = "default_confidence")]
     pub confidence: f64,
 }
@@ -103,9 +74,7 @@ fn default_confidence() -> f64 {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RecallParams {
-    /// The query text; the BM25 half is skipped when blank.
     pub query: String,
-    /// Maximum hits (1..=50).
     #[serde(default = "default_limit")]
     pub limit: usize,
 }
@@ -116,167 +85,120 @@ fn default_limit() -> usize {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ContextParams {
-    /// Maximum working-context records to return.
     #[serde(default = "default_limit")]
     pub limit: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ReflectParams {
-    /// The topic to synthesize a reflection about.
     pub topic: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RecordParams {
-    /// Phoenix's own record id (the key of `memory_item:<id>`).
     pub record_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct UploadParams {
-    /// Document title, kept as the record's `source_ref`.
     pub title: String,
-    /// The document text (authoritative pillar).
     pub content: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RecallAtParams {
-    /// Memory scope (defaults to `"global"`).
     pub scope: Option<String>,
-    /// RFC3339 timestamp for SurrealKV `VERSION $at` time-travel recall.
     pub at_rfc3339: String,
-    /// Maximum records to return (default 10).
     pub limit: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct HandoffContextParams {
-    /// The `project_handoff` record id whose grounded GraphRAG context to fetch.
     pub handoff_record_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CompanyProjectSearchParams {
-    /// Search target: `"company"` (Company OS docs) or `"project"` (Project decisions).
     pub target: String,
-    /// Search query text (matched via BM25 + DISKANN `search::rrf`).
     pub query: String,
-    /// Maximum hits to return (default 10).
     pub limit: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TracePathParams {
-    /// Starting `memory_item` record id.
     pub from_record_id: String,
-    /// Optional target `memory_item` record id for shortest-path lookup.
     pub to_record_id: Option<String>,
-    /// Max traversal depth (1..5, default 3) when `to_record_id` is omitted.
     pub max_depth: Option<u8>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct KgGlobalSearchParams {
-    /// Broad thematic query across hierarchical Leiden `graph_community` summaries.
     pub query: String,
-    /// Maximum community summaries to return (default 8).
     pub limit: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct KgResolveEntityParams {
-    /// Entity name or alias to resolve against `graph_entity`.
     pub name: String,
-    /// Maximum candidate entities to return (default 10).
     pub limit: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectLockParams {
-    /// Project key / record id.
     pub project_key: String,
-    /// Resource path or identifier to lock atomically.
     pub resource: String,
-    /// Bot identifier requesting the lock.
     pub holder_bot: String,
-    /// Optional reason/detail for the lock.
     pub detail: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WorkingMemoryPutParams {
-    /// Memory scope (defaults to `"global"`).
     pub scope: Option<String>,
-    /// Agent identifier owning the scratchpad entry.
     pub agent_id: String,
-    /// Scratchpad key.
     pub key: String,
-    /// Scratchpad content.
     pub content: String,
-    /// Execution step counter (defaults to `0`).
     pub step: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WorkingMemoryListParams {
-    /// Memory scope (defaults to `"global"`).
     pub scope: Option<String>,
-    /// Agent identifier owning the scratchpad entries.
     pub agent_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WorkingMemoryPromoteParams {
-    /// Memory scope (defaults to `"global"`).
     pub scope: Option<String>,
-    /// Agent identifier owning the scratchpad entry.
     pub agent_id: String,
-    /// Scratchpad key to promote into durable `MemorySubstrate`.
     pub key: String,
-    /// Confidence score (0.0..=1.0, defaults to `0.75`).
     pub confidence: Option<f32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct BucketPutParams {
-    /// File key inside `phoenix_local_files` bucket.
     pub key: String,
-    /// UTF-8 file contents to store.
     pub content: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct BucketGetParams {
-    /// File key inside `phoenix_local_files` bucket.
     pub key: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct KgPprReasonParams {
-    /// Seed `memory_item` record ids to run HippoRAG Personalized PageRank from.
     pub seed_record_ids: Vec<String>,
-    /// Maximum top-ranked associative nodes to return (1..=10, default 8).
     pub limit: Option<usize>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct KgUpsertEntityParams {
-    /// Memory/project scope (defaults to `"global"`).
     pub scope: Option<String>,
-    /// Canonical entity name (e.g. `"Phoenix API"`).
     pub canonical_name: String,
-    /// Controlled ontology type (`person`, `bot`, `project`, `company`, `file`, `symbol`, `concept`, `decision`, `service`).
     pub entity_type: String,
-    /// Known aliases for entity resolution.
     #[serde(default)]
     pub aliases: Vec<String>,
 }
-
-// ---------------------------------------------------------------------------
-// The server
-// ---------------------------------------------------------------------------
 
 struct State {
     substrate: tokio::sync::OnceCell<MemorySubstrate>,
@@ -285,7 +207,6 @@ struct State {
 }
 
 impl State {
-    /// Open the embedded engine and apply the substrate DDL exactly once.
     async fn substrate(&self) -> Result<&MemorySubstrate, ErrorData> {
         self.substrate
             .get_or_try_init(|| async {
@@ -312,7 +233,6 @@ impl State {
     }
 }
 
-/// The MCP server over Phoenix's canonical memory substrate, SurrealMX working memory, and buckets.
 #[derive(Clone)]
 pub struct SubstrateMemoryServer {
     tool_router: ToolRouter<Self>,
@@ -327,7 +247,6 @@ impl Default for SubstrateMemoryServer {
 
 #[tool_router(router = tool_router)]
 impl SubstrateMemoryServer {
-    /// Build a lazy server bound to `PHOENIX_MEMORY_OWNER` (default `mcp`).
     pub fn new() -> Self {
         Self {
             tool_router: Self::tool_router(),
@@ -339,8 +258,6 @@ impl SubstrateMemoryServer {
         }
     }
 
-    /// Store one assertion on the canonical record. Conflicts are never
-    /// silently blended: use `memory_inspect` to see reconciliation edges.
     #[tool(
         name = "memory_remember",
         description = "Remember one fact, experience or instruction in Phoenix's canonical memory substrate"
@@ -366,8 +283,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "record_id": id, "stored": true }))
     }
 
-    /// Hybrid recall (BM25 + HNSW + graph + reinforcement) in one query, with
-    /// a `recalled` trace edge written for every returned hit.
     #[tool(
         name = "memory_recall",
         description = "Hybrid recall over Phoenix memory: BM25 text, HNSW vectors, graph associations and reinforcement"
@@ -399,7 +314,6 @@ impl SubstrateMemoryServer {
         json(&hits)
     }
 
-    /// The active working set (`category = 'context'`), newest first.
     #[tool(
         name = "memory_context",
         description = "Read the active working-context records for the current task"
@@ -426,8 +340,6 @@ impl SubstrateMemoryServer {
         json(&records)
     }
 
-    /// Synthesize a LOW-trust reflection from recalled records and persist it.
-    /// Reflections cite experience; they never outrank it.
     #[tool(
         name = "memory_reflect",
         description = "Synthesize a low-trust reflection from recent recalled memories and store it"
@@ -472,7 +384,6 @@ impl SubstrateMemoryServer {
         }))
     }
 
-    /// Soft-forget: `state = 'forgotten'`, never a row delete (audit survives).
     #[tool(
         name = "memory_forget",
         description = "Soft-forget one memory record; the row is never deleted so its provenance survives"
@@ -491,7 +402,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "record_id": id, "forgotten": forgotten }))
     }
 
-    /// Authoritative document ingestion (the `authoritative` trust pillar).
     #[tool(
         name = "memory_upload",
         description = "Ingest an authoritative document into Phoenix memory with its title as provenance"
@@ -519,8 +429,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "record_id": id, "pillar": "authoritative" }))
     }
 
-    /// Provenance inspection: the record, its recent `recalled` traces and its
-    /// `linked_to` associations — memory about memory, in one view.
     #[tool(
         name = "memory_inspect",
         description = "Inspect one memory record's provenance, recent recall traces and graph associations"
@@ -554,7 +462,6 @@ impl SubstrateMemoryServer {
         }))
     }
 
-    /// Time-travel recall via SurrealKV `VERSION $at`.
     #[tool(
         name = "memory_recall_at",
         description = "Point-in-time memory recall using SurrealKV VERSION $at (inspect what was believed at an RFC3339 timestamp)"
@@ -575,7 +482,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "hits": hits }))
     }
 
-    /// Single-query GraphRAG traversal for a `project_handoff`.
     #[tool(
         name = "handoff_context",
         description = "Fetch grounded MemorySubstrate context and 1-hop linked_to neighbors for a project_handoff"
@@ -598,7 +504,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "context": context }))
     }
 
-    /// Hybrid BM25 + DISKANN `search::rrf` across Company OS docs or Project decisions.
     #[tool(
         name = "company_project_search",
         description = "Hybrid BM25 + DISKANN search::rrf across Company OS documents or Project decisions"
@@ -633,7 +538,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "hits": hits }))
     }
 
-    /// Recursive multi-hop GraphRAG traversal or shortest-path lookup across `linked_to`.
     #[tool(
         name = "memory_trace_path",
         description = "Trace multi-hop linked_to context ({1..N}) or find the shortest path ({..+shortest}) between two memory_item records"
@@ -660,7 +564,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "deep_context": context }))
     }
 
-    /// Global Search over hierarchical Leiden `graph_community` summaries (`DISKANN` + `BM25`).
     #[tool(
         name = "kg_global_search",
         description = "Global thematic search over hierarchical Leiden graph_community summaries using BM25 + DISKANN search::rrf"
@@ -684,7 +587,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "communities": hits }))
     }
 
-    /// Resolve a canonical entity or alias against `graph_entity`.
     #[tool(
         name = "kg_resolve_entity",
         description = "Resolve an entity name or alias against canonical graph_entity records"
@@ -708,7 +610,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "candidates": candidates }))
     }
 
-    /// Atomic resource lock acquisition for multi-bot Project collaboration.
     #[tool(
         name = "project_lock_acquire",
         description = "Atomically acquire a project_lock for a resource; raises project_conflict on contention"
@@ -739,7 +640,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "acquired": acquired }))
     }
 
-    /// Write or update a zero-disk SurrealMX (`mem://`) hot working-memory entry.
     #[tool(
         name = "working_memory_put",
         description = "Store an ephemeral scratchpad entry in SurrealMX (mem://) hot working memory"
@@ -760,7 +660,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "stored": true, "scope": scope, "agent_id": agent_id, "key": key, "step": step }))
     }
 
-    /// List SurrealMX (`mem://`) hot working-memory entries for an agent.
     #[tool(
         name = "working_memory_list",
         description = "List ephemeral SurrealMX (mem://) hot working-memory entries for an agent"
@@ -780,7 +679,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "entries": entries }))
     }
 
-    /// Promote a SurrealMX hot working-memory entry into durable `MemorySubstrate`.
     #[tool(
         name = "working_memory_promote",
         description = "Promote a SurrealMX hot working-memory entry into durable SurrealKV MemorySubstrate"
@@ -803,7 +701,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "promoted": memory_id.is_some(), "memory_id": memory_id }))
     }
 
-    /// Store text/artifact bytes into SurrealDB 4.0 `DEFINE BUCKET` (`phoenix_local_files`).
     #[tool(
         name = "bucket_put_file",
         description = "Store file content in SurrealDB 4.0 DEFINE BUCKET (phoenix_local_files)"
@@ -825,7 +722,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "pointer": pointer }))
     }
 
-    /// Read text/artifact bytes from SurrealDB 4.0 `DEFINE BUCKET` (`phoenix_local_files`).
     #[tool(
         name = "bucket_get_file",
         description = "Read file content from SurrealDB 4.0 DEFINE BUCKET (phoenix_local_files)"
@@ -844,7 +740,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "found": content.is_some(), "content": content }))
     }
 
-    /// Run HippoRAG Personalized PageRank over the 2-hop SurrealDB associative graph.
     #[tool(
         name = "kg_ppr_reason",
         description = "Run HippoRAG Personalized PageRank (PPR) over SurrealDB associative edges from seed memory_item ids"
@@ -874,7 +769,6 @@ impl SubstrateMemoryServer {
         json(&serde_json::json!({ "hits": hits }))
     }
 
-    /// Upsert a knowledge-graph entity through the 3-stage Entity Resolution gate.
     #[tool(
         name = "kg_upsert_entity",
         description = "Insert or merge a graph_entity through the 3-stage ER gate (>=0.90 merge, 0.75..0.90 uncertain edge)"

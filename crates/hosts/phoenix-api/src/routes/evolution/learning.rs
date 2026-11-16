@@ -1,12 +1,3 @@
-//! The learning routes: the feedback ledger, the decision cache and the belief store.
-//!
-//! These three answer the same question from three directions: **what has this runtime
-//! learned?** The ledger records what happened, the cache remembers what was already
-//! computed, and the belief store holds what the agent takes to be true.
-//!
-//! None of them changes anything on its own. The ledger is evidence for the
-//! self-evolution subsystem, and the promotion gate still decides.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,7 +11,6 @@ use phoenix_storage_surrealdb::FeedbackKind;
 
 use crate::AppState;
 
-/// The learning routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/feedback", get(list_feedback).post(record_feedback))
@@ -33,17 +23,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/epistemic/contradictions", get(list_contradictions))
 }
 
-/// The query of `GET /api/feedback`.
 #[derive(Debug, Deserialize)]
 pub struct FeedbackQuery {
-    /// `tool_exec`, `user_correction`, `provider_error` or `self_heal`.
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The body of `POST /api/feedback`.
 #[derive(Debug, Deserialize)]
 pub struct RecordFeedback {
     pub kind: String,
@@ -61,17 +48,14 @@ pub struct RecordFeedback {
     pub thread_id: Option<String>,
 }
 
-/// The query of `GET /api/epistemic/beliefs`.
 #[derive(Debug, Deserialize)]
 pub struct BeliefsQuery {
-    /// `verified`, `inferred`, `uncertain` or `contradicted`.
     #[serde(default)]
     pub confidence: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The ledger.
 async fn list_feedback(
     State(state): State<AppState>,
     Query(query): Query<FeedbackQuery>,
@@ -107,7 +91,6 @@ async fn list_feedback(
     .into_response()
 }
 
-/// Record a ledger entry.
 async fn record_feedback(
     State(state): State<AppState>,
     Json(body): Json<RecordFeedback>,
@@ -142,7 +125,6 @@ async fn record_feedback(
     }
 }
 
-/// The counts.
 async fn feedback_stats(State(state): State<AppState>) -> Response {
     match state.learning().feedback_stats(30).await {
         Ok(stats) => Json(json!({
@@ -163,7 +145,6 @@ async fn feedback_stats(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The patterns the evolution subsystem should look at.
 async fn feedback_opportunities(State(state): State<AppState>) -> Response {
     match state.learning().feedback_opportunities(30).await {
         Ok(opportunities) => Json(json!({
@@ -185,12 +166,9 @@ async fn feedback_opportunities(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The stored decisions.
 async fn list_decisions(State(state): State<AppState>) -> Response {
     match state.learning().list_decisions(200).await {
         Ok(decisions) => Json(json!({
-            // The decisions store has no operator-facing mode or capacity knobs
-            // in this configuration; the fields stay in the contract as null.
             "mode": serde_json::Value::Null,
             "capacity": serde_json::Value::Null,
             "decisions": decisions.iter().map(|decision| json!({
@@ -212,7 +190,6 @@ async fn list_decisions(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Forget the stored decisions.
 async fn clear_decisions(State(state): State<AppState>) -> Response {
     match state.learning().clear_decisions().await {
         Ok(removed) => Json(json!({"removed": removed})).into_response(),
@@ -224,7 +201,6 @@ async fn clear_decisions(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The beliefs.
 async fn list_beliefs(
     State(state): State<AppState>,
     Query(query): Query<BeliefsQuery>,
@@ -257,7 +233,6 @@ async fn list_beliefs(
     }
 }
 
-/// Record that a belief was recalled.
 async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) -> Response {
     match state.learning().touch_belief(&key).await {
         Ok(true) => Json(json!({"key": key, "touched": true})).into_response(),
@@ -274,7 +249,6 @@ async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) ->
     }
 }
 
-/// The contradicted beliefs.
 async fn list_contradictions(State(state): State<AppState>) -> Response {
     let contradicted = Confidence::Contradicted.as_str();
     match state

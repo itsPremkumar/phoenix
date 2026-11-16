@@ -1,60 +1,14 @@
-//! The frontmatter of a memory file.
-//!
-//! A memory file is Markdown with a small header. The header is not decoration: it
-//! carries the two things the runtime needs to know about a file before it decides
-//! what to do with it — what the memory is *called*, and what it is *for*.
-//!
-//! ```text
-//! ---
-//! name: persona
-//! description: Who I am, what I value, and how I approach working with people.
-//! ---
-//! I am a Phoenix agent. I remember durable preferences and improve with use.
-//! ```
-//!
-//! # The two formats
-//!
-//! * **v2** (`memfs-v2`) is the current format. It has exactly two keys, `name` and
-//!   `description`, and both are required. A file that does not carry them is refused.
-//! * **legacy** is the older format, which also carried `read_only` and `limit`.
-//!
-//! # The protected-field rule
-//!
-//! In the legacy format `read_only` and `limit` are **protected**: the agent may not
-//! set them, change them, or remove them. They are the operator's settings, not the
-//! agent's, and a field an agent can raise its own limit through is not a limit.
-//!
-//! The same idea survives into v2 in a different shape: in v2 the runtime owns the
-//! limits (they live in the constraints configuration), so a file carries no limit at
-//! all. What the agent writes is the *content* of a memory, never the rules that
-//! govern it.
-//!
-//! # Why the parser is not a YAML parser
-//!
-//! The header is a flat list of `key: value` lines and nothing else. A general YAML
-//! parser would accept structures this format does not have, and a value whose
-//! *meaning* depends on how it was written — `limit: 010` is a string in YAML and a
-//! number in a loose parser — would then mean two different things to two readers.
-//! The parser here reads exactly the format it documents, and refuses everything else
-//! with a message that says which key was wrong.
-
 use std::collections::BTreeMap;
 
-/// The frontmatter of a memory file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Frontmatter {
-    /// The name of the memory. In v2 this is required.
     pub name: Option<String>,
-    /// What the memory is for. In v2 this is required.
     pub description: Option<String>,
-    /// Whether the file may be changed by the agent. A protected field.
     pub read_only: Option<bool>,
-    /// The character limit on the file. A protected field.
     pub limit: Option<usize>,
 }
 
 impl Frontmatter {
-    /// The keys this format allows, in the order they are reported.
     pub fn allowed_keys(format: Format) -> &'static [&'static str] {
         match format {
             Format::V2 => &["name", "description"],
@@ -62,10 +16,6 @@ impl Frontmatter {
         }
     }
 
-    /// Render the frontmatter as the lines that go between the `---` markers.
-    ///
-    /// The rendered order is fixed, so the same block always produces the same bytes
-    /// and a diff of the memory filesystem is readable.
     pub fn render(&self, format: Format) -> String {
         let mut lines = Vec::new();
         match format {
@@ -96,17 +46,13 @@ impl Frontmatter {
     }
 }
 
-/// The frontmatter dialect a file uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    /// The current format: `name` and `description`, both required.
     V2,
-    /// The older format, which also carried the protected `read_only` and `limit`.
     Legacy,
 }
 
 impl Format {
-    /// The format's name, for error messages.
     pub fn as_str(self) -> &'static str {
         match self {
             Format::V2 => "memfs-v2",
@@ -115,29 +61,17 @@ impl Format {
     }
 }
 
-/// The result of reading a file's frontmatter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {
-    /// The frontmatter that was read.
     pub frontmatter: Frontmatter,
-    /// The body of the file, with the frontmatter removed.
     pub body: String,
-    /// The problems found, if any.
     pub errors: Vec<String>,
 }
 
-/// Read the frontmatter of a file.
-///
-/// The frontmatter is the first block of the file, opened by a `---` line and closed
-/// by the next `---` line. A file with no frontmatter at all is an error in both
-/// formats: a memory file without a name cannot be addressed, and one without a
-/// description cannot be placed.
 pub fn parse(path: &str, content: &str, format: Format) -> Parsed {
     let mut errors = Vec::new();
 
     if format == Format::V2 && path.rsplit('/').next() == Some("MEMORY.md") {
-        // The index is not a memory. It is the table of contents for the ones that
-        // are, and an index with a header of its own would be listed in itself.
         if content.lines().next() == Some("---") {
             errors.push(format!("{path}: MEMORY.md must not have frontmatter"));
         }
@@ -173,14 +107,10 @@ pub fn parse(path: &str, content: &str, format: Format) -> Parsed {
     let mut frontmatter = Frontmatter::default();
     let mut seen: Vec<String> = Vec::new();
 
-    // `closing` is a position within the skip(1) iterator, so the closing `---`
-    // sits at absolute index `closing + 1`; the keys span indices 1..=closing.
     for line in lines.iter().take(closing + 1).skip(1) {
         if line.is_empty() {
             continue;
         }
-        // The legacy format allows a description to run over several lines, so an
-        // indented line continues the previous value. The v2 format does not.
         if format == Format::Legacy && (line.starts_with(' ') || line.starts_with('\t')) {
             if let Some(key) = seen.last().map(|value| value.as_str()) {
                 let continuation = line.trim();
@@ -263,7 +193,6 @@ pub fn parse(path: &str, content: &str, format: Format) -> Parsed {
     }
 }
 
-/// The mutable slot a frontmatter key writes into.
 fn value_mut<'a>(frontmatter: &'a mut Frontmatter, key: &str) -> Option<&'a mut String> {
     match key {
         "name" => frontmatter.name.as_mut(),
@@ -272,11 +201,6 @@ fn value_mut<'a>(frontmatter: &'a mut Frontmatter, key: &str) -> Option<&'a mut 
     }
 }
 
-/// Check that an edit to a file did not touch a protected field.
-///
-/// The check compares the *previous* file's protected value with the *new* file's, so
-/// an agent cannot widen its own limits. A file that did not exist before has no
-/// protected value to keep, so it may not set one either.
 pub fn validate_protected(
     path: &str,
     previous: Option<&str>,
@@ -320,17 +244,11 @@ pub fn validate_protected(
     errors
 }
 
-/// Read a scalar key out of a legacy file's frontmatter.
-///
-/// This deliberately does not parse YAML. The protected-field decision must depend on
-/// the bytes that are actually there, not on how a YAML implementation would read
-/// them, because the two can disagree and a permission decision must not.
 fn legacy_value(content: &str, key: &str) -> String {
     let lines: Vec<&str> = content.split('\n').collect();
     let Some(end) = lines.iter().skip(1).position(|line| *line == "---") else {
         return String::new();
     };
-    // `end` is relative to skip(1); the closing `---` is at absolute index end + 1.
     lines
         .iter()
         .take(end + 1)
@@ -341,7 +259,6 @@ fn legacy_value(content: &str, key: &str) -> String {
         .join("\n")
 }
 
-/// The frontmatter of every file in a tree, keyed by path.
 pub fn collect(trees: &BTreeMap<String, String>, format: Format) -> BTreeMap<String, Parsed> {
     trees
         .iter()

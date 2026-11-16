@@ -1,8 +1,4 @@
-//! Durable, bounded task scheduling primitives.
 #![allow(unused_imports, unused_variables, dead_code)]
-//!
-//! The scheduler arbitrates task claims and leases. Task execution remains owned by
-//! the agent runtime; a claim alone never marks a task complete.
 
 use std::time::Duration;
 
@@ -50,8 +46,6 @@ pub use phoenix_core::SpecialistRole;
 const MAX_PREREQUISITE_CONTEXT_BYTES: usize = 32 * 1024 - 128;
 const MAX_PREREQUISITE_RESULT_CHARS: usize = 4096;
 
-/// Per-specialist caps are always merged with host, goal, and bot budgets using the
-/// most restrictive value for each dimension. Focus profiles never grant tool access.
 fn specialist_budget(role: Option<&str>) -> Option<Budget> {
     let (tokens, cost, steps, tool_calls, wall_clock) =
         match role.and_then(phoenix_core::SpecialistRole::parse) {
@@ -73,11 +67,6 @@ fn specialist_budget(role: Option<&str>) -> Option<Budget> {
     })
 }
 
-/// Build the inspection graph of a persisted goal plan.
-///
-/// The mapping from stored rows onto the analysis model is kept next to the analysis so the API,
-/// the CLI and the tests all see the same node and edge semantics. It reads rows only; it never
-/// changes state.
 pub fn inspect_goal_plan(
     tasks: &[phoenix_storage_surrealdb::TaskGraphRow],
     dependency_edges: &[(String, String)],
@@ -97,7 +86,6 @@ pub fn inspect_goal_plan(
     let mut edges = dependency_edges
         .iter()
         .map(|(task_id, depends_on)| graph::PlanEdge {
-            // The stored relation is `(task_id, depends_on)`; the analysis wants source -> target.
             from: depends_on.clone(),
             to: task_id.clone(),
             condition: None,
@@ -128,22 +116,18 @@ pub fn inspect_goal_plan(
     graph::analyze_plan(&nodes, &edges)
 }
 
-/// Result accepted from a trusted executor/verifier pair. Model text alone is not evidence.
 #[derive(Debug, Clone)]
 pub struct VerifiedTaskResult {
     pub result: String,
     pub evidence: Value,
 }
 
-/// Either complete from measured evidence or stop in a durable review state.
 #[derive(Debug, Clone)]
 pub enum TaskExecutionOutcome {
     Verified(VerifiedTaskResult),
     AwaitingVerification { result: String, report: Value },
 }
 
-/// Performs task work and independently decides whether its acceptance conditions passed.
-/// Implementations must treat the claim and all agent output as untrusted input.
 #[async_trait]
 pub trait TaskExecutor: Send + Sync + 'static {
     async fn execute_and_verify(
@@ -153,7 +137,6 @@ pub trait TaskExecutor: Send + Sync + 'static {
     ) -> Result<TaskExecutionOutcome>;
 }
 
-/// Independently checks an agent result against the task's acceptance conditions.
 #[async_trait]
 pub trait TaskVerifier: Send + Sync + 'static {
     async fn verify(
@@ -164,25 +147,18 @@ pub trait TaskVerifier: Send + Sync + 'static {
     ) -> Result<TaskExecutionOutcome>;
 }
 
-/// Connects Phoenix's Rust agent lifecycle to an application-owned verifier. When a task is
-/// assigned to a bot profile, the executor re-checks dispatchability and specializes the runner
-/// with the bot's model, budget and identity before executing.
 pub struct AgentTaskExecutor {
     agent: AgentRunner,
     verifier: std::sync::Arc<dyn TaskVerifier>,
     store: Store,
-    /// Optional backend-neutral task reads. SQLite remains the compatibility fallback.
     task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
-    /// Event source used to recover the last durable checkpoint for swarm tasks.
     swarm_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>,
-    /// SurrealDB provenance used to validate checkpoint artifact references before retry.
     artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     swarm_budgets: std::sync::Arc<
         std::sync::Mutex<
             std::collections::HashMap<String, std::sync::Arc<phoenix_core::BudgetTracker>>,
         >,
     >,
-    /// How a task is worked on. `pair` adds a dedicated reviewer over the worker's result.
     collaboration: CollaborationMode,
 }
 
@@ -206,7 +182,6 @@ impl AgentTaskExecutor {
         }
     }
 
-    /// Read task assignment and execution policy through the shared repository.
     pub fn with_task_repository(
         mut self,
         repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
@@ -215,7 +190,6 @@ impl AgentTaskExecutor {
         self
     }
 
-    /// Read swarm lifecycle and checkpoint events through the selected persistence backend.
     pub fn with_swarm_repository(
         mut self,
         repository: std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>,
@@ -224,7 +198,6 @@ impl AgentTaskExecutor {
         self
     }
 
-    /// Verify checkpoint artifact references against the selected durable provenance backend.
     pub fn with_artifact_repository(
         mut self,
         repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>,
@@ -233,7 +206,6 @@ impl AgentTaskExecutor {
         self
     }
 
-    /// Select the collaboration mode.
     pub fn with_collaboration(mut self, mode: CollaborationMode) -> Self {
         self.collaboration = mode;
         self
@@ -372,9 +344,6 @@ impl AgentTaskExecutor {
         Ok(None)
     }
 
-    /// Clone the base runner for the bot assigned to this task, or the base runner unchanged
-    /// when the task is unassigned. Assigned tasks whose bot or swarm is currently blocked fail
-    /// closed instead of executing without the profile's narrowings.
     async fn specialized_runner(&self, task_id: TaskId) -> Result<AgentRunner> {
         let base_runner = match &self.task_repository {
             Some(repository) => self.agent.clone().with_task_repository(repository.clone()),
@@ -411,8 +380,6 @@ impl AgentTaskExecutor {
                 soul: base_runner.bot_profile_soul(&bot)?,
                 toolsets: serde_json::from_str(&bot.toolsets)
                     .unwrap_or_else(|_| vec!["<invalid-toolsets>".into()]),
-                // `None` means "inherit the host's catalog"; the profile narrowing is only
-                // applied when the durable profile carries it.
                 allowed_subagents: None,
                 allowed_skills: None,
                 temperature: None,
@@ -461,9 +428,6 @@ impl AgentTaskExecutor {
         Ok(runner)
     }
 
-    /// Pass bounded direct-prerequisite outputs to dependent work, adapting Swarms-RS's
-    /// sequential workflow behavior (`structs/sequential_workflow.rs`) while keeping results
-    /// explicitly untrusted. Upstream attribution and license are in `THIRD_PARTY_NOTICES.md`.
     async fn add_prerequisite_context(&self, claim: &TaskClaim) -> Result<TaskClaim> {
         let task_id = parse_claim_task_id(claim)?;
         let dependencies = self.completed_task_dependency_results(task_id).await?;
@@ -474,7 +438,7 @@ impl AgentTaskExecutor {
 
         let dependency_count = dependencies.len();
         let mut items = Vec::with_capacity(dependencies.len());
-        let mut encoded_items_bytes: usize = 2; // JSON array brackets
+        let mut encoded_items_bytes: usize = 2;
         let checkpoint_bytes = checkpoint
             .as_ref()
             .and_then(|value| serde_json::to_vec(value).ok())
@@ -517,12 +481,6 @@ impl AgentTaskExecutor {
         Ok(enriched)
     }
 
-    /// Run a second agent over the worker's result and require it to approve.
-    ///
-    /// The reviewer is a separate turn with the reviewer role: it sees the task, the
-    /// acceptance criteria and the worker's report, and it must answer with an explicit
-    /// approval. An unusable answer is a rejection, so the pair mode never completes a task
-    /// on silence.
     async fn review_with_second_worker(
         &self,
         claim: &TaskClaim,
@@ -584,9 +542,6 @@ impl TaskExecutor for AgentTaskExecutor {
         let output = runner
             .execute_claimed_task_cancellable(&enriched_claim, worker_id, cancellation.clone())
             .await?;
-        // In the `pair` mode a second agent reviews the worker's result before the
-        // deterministic verifier runs. The reviewer must approve; anything else parks the
-        // task for an operator.
         if self.collaboration.needs_reviewer() {
             let review = self
                 .review_with_second_worker(&enriched_claim, &output, cancellation.clone())
@@ -607,7 +562,6 @@ impl TaskExecutor for AgentTaskExecutor {
     }
 }
 
-/// The text of an agent message row.
 fn output_text(row: &MessageRow) -> String {
     let parts: Vec<phoenix_core::ContentPart> =
         serde_json::from_str(&row.parts).unwrap_or_default();
@@ -637,16 +591,13 @@ enum ClaimOutcome {
     Cancelled,
 }
 
-/// A shared SQLite-backed task scheduler with a global active-lease ceiling.
 #[derive(Clone)]
 pub struct TaskScheduler {
     tasks: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
     store: Option<Store>,
     max_concurrency: usize,
     lease_duration: Duration,
-    /// Optional reviewer that must approve a task before it may complete.
     guardian: Option<std::sync::Arc<dyn GuardianReviewer>>,
-    /// How a scheduled task is worked on.
     collaboration: CollaborationMode,
 }
 
@@ -670,7 +621,6 @@ impl TaskScheduler {
         })
     }
 
-    /// Build the task scheduler against an explicitly selected durable repository.
     pub fn with_repository(
         repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
         max_concurrency: usize,
@@ -694,30 +644,24 @@ impl TaskScheduler {
         })
     }
 
-    /// Select the collaboration mode. `pair` adds a reviewer over the worker's result.
     pub fn with_collaboration(mut self, mode: CollaborationMode) -> Self {
         self.collaboration = mode;
         self
     }
 
-    /// The configured collaboration mode.
     pub fn collaboration(&self) -> CollaborationMode {
         self.collaboration
     }
 
-    /// Install a guardian reviewer. With one installed, a task only completes after the
-    /// reviewer approves its result; a rejection parks the task for an operator.
     pub fn with_guardian(mut self, guardian: std::sync::Arc<dyn GuardianReviewer>) -> Self {
         self.guardian = Some(guardian);
         self
     }
 
-    /// Whether a guardian review is installed.
     pub fn has_guardian(&self) -> bool {
         self.guardian.is_some()
     }
 
-    /// Claim the next eligible task. Calls across workers share the database lease cap.
     pub async fn claim(&self, worker_id: &str) -> Result<Option<TaskClaim>> {
         self.tasks
             .claim_next_task(
@@ -728,14 +672,12 @@ impl TaskScheduler {
             .await
     }
 
-    /// Extend a claim only if the worker still owns an unexpired lease.
     pub async fn heartbeat(&self, task_id: TaskId, worker_id: &str) -> Result<Option<String>> {
         self.tasks
             .renew_task_lease(task_id, worker_id, self.lease_duration.as_secs())
             .await
     }
 
-    /// Release a failed attempt, retrying within the task's persisted attempt budget.
     pub async fn fail(&self, task_id: TaskId, worker_id: &str, reason: &str) -> Result<()> {
         self.tasks
             .fail_task_claim(task_id, worker_id, reason)
@@ -743,7 +685,6 @@ impl TaskScheduler {
             .map(|_| ())
     }
 
-    /// Persist task output and caller-supplied verification evidence under the live claim.
     pub async fn complete(
         &self,
         task_id: TaskId,
@@ -756,8 +697,6 @@ impl TaskScheduler {
             .await
     }
 
-    /// Run one task claim through the shared AgentRunner lifecycle. The task remains in
-    /// `running` until a verifier calls `complete` with evidence or reports failure.
     pub async fn execute_claimed_task(
         &self,
         agent: &AgentRunner,
@@ -803,7 +742,6 @@ impl TaskScheduler {
                     return match result {
                         Ok(message) => Ok(message),
                         Err(error) => {
-                            // Preserve the run failure while retrying under the same live lease.
                             let _ = self.fail(task_id, worker_id, &error.to_string()).await;
                             Err(error)
                         }
@@ -843,9 +781,6 @@ impl TaskScheduler {
         }
     }
 
-    /// Poll SQLite for tasks until shutdown. Claims execute with bounded local concurrency;
-    /// the database lease cap remains authoritative across multiple worker processes.
-    /// A task only becomes successful after the injected executor returns validated evidence.
     pub async fn run_worker(
         &self,
         worker_id: impl Into<String>,
@@ -925,8 +860,6 @@ impl TaskScheduler {
             }
         }
 
-        // Child cancellation tokens are cancelled with the worker token. Drain cooperatively
-        // so each executor can stop I/O and the scheduler can record retries while fenced.
         while let Some(result) = tasks.join_next().await {
             match result {
                 Ok(Ok(ClaimOutcome::Completed)) => {
@@ -962,8 +895,6 @@ impl TaskScheduler {
         let outcome = self
             .execute_verified_claim_inner(claim, worker_id, executor, shutdown)
             .await;
-        // A claim attempt can be the last transition of a swarm-bound goal, so every attempt is
-        // followed by an idempotent settlement pass.
         self.settle_swarms(claim).await;
         outcome
     }
@@ -1007,7 +938,6 @@ impl TaskScheduler {
                 .await?
             {
                 TaskExecutionOutcome::Verified(verified) => {
-                    // A guardian review must approve the result before the task completes.
                     if let Some(guardian) = &self.guardian {
                         let decision = guardian
                             .review(&claim.task, &verified.result)
@@ -1226,7 +1156,6 @@ mod tests {
         assert_eq!(graph.analysis.progress.completed, 1);
         assert_eq!(graph.analysis.progress.skipped, 1);
         assert_eq!(graph.analysis.progress.pending, 1);
-        // The taken branch can run; the rejected branch was already skipped.
         assert_eq!(graph.analysis.ready_nodes, ["taken"]);
         assert!(graph.analysis.blocked_nodes.is_empty());
         let edge = graph

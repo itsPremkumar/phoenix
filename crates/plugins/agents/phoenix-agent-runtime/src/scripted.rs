@@ -1,8 +1,3 @@
-//! Faux scripted provider used by tests and early integrations: each turn is
-//! a list of [`AssistantMessageEvent`] steps (with optional sleeps), a
-//! start-time failure, or a stall that resolves as an aborted stream when the
-//! abort signal fires, mirroring how a real provider behaves under abort.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -11,30 +6,22 @@ use crate::types::{
     AssistantContent, AssistantMessage, Model, StopReason, TextContent, ToolCall, Usage,
 };
 
-/// One step in a scripted turn.
 #[derive(Debug, Clone)]
 pub enum ScriptStep {
     Event(Box<AssistantMessageEvent>),
     SleepMs(u64),
 }
 
-/// A scripted provider turn.
 #[derive(Debug, Clone)]
 pub enum ScriptedTurn {
-    /// Full event script; must end with a terminal `done`/`error` event.
     Events(Vec<ScriptStep>),
-    /// The stream function call itself fails (violating the TS `StreamFn`
-    /// contract; exercises the loop's run-failure path).
     FailStart(String),
-    /// Emit the prelude, then stall until the abort signal fires.
     Stalled { prelude: Vec<ScriptStep> },
 }
 
-/// Faux provider serving scripted turns in order.
 pub struct ScriptedProvider {
     model: Model,
     turns: Mutex<VecDeque<ScriptedTurn>>,
-    /// Recorded LLM contexts, one per stream call (for assertions).
     calls: Mutex<Vec<LlmContext>>,
 }
 
@@ -48,9 +35,6 @@ impl ScriptedProvider {
         }
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `turns` mutex is poisoned.
     pub fn push_turn(&self, turn: ScriptedTurn) {
         self.turns.lock().unwrap().push_back(turn);
     }
@@ -59,8 +43,6 @@ impl ScriptedProvider {
         self.push_turn(ScriptedTurn::Events(text_turn_steps(&self.model, text)));
     }
 
-    /// Queue an assistant response turn that optionally starts with text
-    /// and then requests tool calls.
     pub fn push_tool_call_turn(
         &self,
         text: Option<&str>,
@@ -73,8 +55,6 @@ impl ScriptedProvider {
         )));
     }
 
-    /// Queue a mid-stream provider failure: text streams, then the stream
-    /// terminates with the given error message.
     pub fn push_stream_failure_turn(&self, partial_text: &str, error_message: &str) {
         self.push_turn(ScriptedTurn::Events(stream_failure_steps(
             &self.model,
@@ -83,7 +63,6 @@ impl ScriptedProvider {
         )));
     }
 
-    /// Queue a stalled turn: emits `partial_text`, then stalls until abort.
     pub fn push_stalled_turn(&self, partial_text: &str) {
         let mut prelude = vec![ScriptStep::Event(Box::new(AssistantMessageEvent::Start {
             partial: empty_partial(&self.model),
@@ -102,18 +81,10 @@ impl ScriptedProvider {
         self.push_turn(ScriptedTurn::FailStart(message.to_string()));
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `calls` mutex is poisoned.
     pub fn calls(&self) -> Vec<LlmContext> {
         self.calls.lock().unwrap().clone()
     }
 
-    /// The `StreamFn` for this provider.
-    ///
-    /// # Panics
-    ///
-    /// The returned stream function panics if the `calls` or `turns` mutex is poisoned.
     pub fn stream_fn(self: &Arc<Self>) -> StreamFn {
         let provider = Arc::clone(self);
         Arc::new(move |_model, context, _options| {
@@ -148,9 +119,6 @@ struct ScriptedStreamInner {
 
 enum ScriptedMode {
     Events(VecDeque<ScriptStep>),
-    /// After the prelude is exhausted, stall forever: the agent loop races
-    /// `next_event` against its abort signal and synthesizes the aborted
-    /// assistant message, closing the stream via [`ModelStream::close`].
     Stalled(VecDeque<ScriptStep>),
 }
 
@@ -230,8 +198,6 @@ impl ModelStream for ScriptedStream {
                                 return Some(*event);
                             }
                             None => {
-                                // Stall: the loop's abort race is the only way
-                                // out (or a `close()` drops this future).
                                 std::future::pending::<()>().await;
                                 return None;
                             }
@@ -280,8 +246,6 @@ fn empty_partial(model: &Model) -> AssistantMessage {
     }
 }
 
-/// Build `text_start` / `text_delta` / `text_end` steps appending `text` at
-/// `content_index` onto the given base partial.
 fn text_delta_steps(base: &AssistantMessage, content_index: usize, text: &str) -> Vec<ScriptStep> {
     let mut steps = Vec::new();
     let mut partial = base.clone();
@@ -321,7 +285,6 @@ fn text_delta_steps(base: &AssistantMessage, content_index: usize, text: &str) -
     steps
 }
 
-/// A complete text response turn.
 #[must_use]
 pub fn text_turn_steps(model: &Model, text: &str) -> Vec<ScriptStep> {
     let base = empty_partial(model);
@@ -329,8 +292,6 @@ pub fn text_turn_steps(model: &Model, text: &str) -> Vec<ScriptStep> {
         partial: base.clone(),
     }))];
     steps.extend(text_delta_steps(&base, 0, text));
-    // The final message carries the accumulated text content from the last
-    // delta partial.
     let final_message = steps
         .iter()
         .rev()
@@ -353,7 +314,6 @@ pub fn text_turn_steps(model: &Model, text: &str) -> Vec<ScriptStep> {
     steps
 }
 
-/// A tool-call response turn.
 #[must_use]
 pub fn tool_call_turn_steps(
     model: &Model,
@@ -418,7 +378,6 @@ pub fn tool_call_turn_steps(
     steps
 }
 
-/// A stream that delivers `partial_text` and then fails mid-turn.
 #[must_use]
 pub fn stream_failure_steps(
     model: &Model,

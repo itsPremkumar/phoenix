@@ -145,7 +145,6 @@ pub struct RemoteCatalog {
     etag: Option<String>,
 }
 
-/// Returns `None` when the cached catalog is still current.
 pub async fn fetch_remote_catalog(url: &str, cache_dir: &Path) -> Result<Option<RemoteCatalog>> {
     let client = reqwest::Client::builder().build()?;
     let etag_path = cache_dir.join(ETAG_FILENAME);

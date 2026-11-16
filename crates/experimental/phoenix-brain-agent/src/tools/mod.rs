@@ -1,8 +1,3 @@
-//! Tool Execution Framework
-//!
-//! Provides an abstraction for tools that can be called by LLM agents,
-//! including file operations, shell commands, and more.
-
 pub mod brain_file_safety;
 pub mod brain_verify;
 pub mod catalog;
@@ -17,7 +12,6 @@ pub(crate) mod r#trait;
 
 pub mod fuzzy;
 pub mod tool_name_heal;
-// Tool implementations - Phase 1: Essential File Operations
 pub mod bash;
 pub mod edit;
 pub mod file_versions;
@@ -32,7 +26,6 @@ pub mod read_state;
 pub mod seen_skills;
 pub mod write;
 
-// Tool implementations - Phase 2: Advanced Features
 pub mod brave_search;
 pub mod code_exec;
 pub mod doc_gen;
@@ -46,7 +39,6 @@ pub mod vba_modules;
 pub mod web_scrape;
 pub mod web_search;
 
-// Tool implementations - Phase 3: Workflow & Integration
 pub mod a2a_send;
 pub mod analyze_image;
 pub mod analyze_video;
@@ -54,7 +46,6 @@ pub mod mission_control_report;
 pub mod profile_list;
 pub mod tasks_list;
 
-// Tool implementations - Recursive Self-Improvement
 pub mod channel_search;
 pub mod config_tool;
 pub mod context;
@@ -87,19 +78,15 @@ pub mod task;
 pub mod tool_search;
 pub mod write_opencrabs_file;
 
-// Tool implementations - Phase 5: Multi-Agent Orchestration
 pub mod subagent;
 
-// Dynamic tools — runtime-defined via tools.toml
 pub mod dynamic;
 pub mod toml_hot_reload;
 pub mod tool_manage;
 
-// Browser automation — headless Chrome via CDP
 #[cfg(feature = "browser")]
 pub mod browser;
 
-// Tool implementations - Phase 4: Channel Integrations
 #[cfg(feature = "telegram")]
 pub mod cowork_connect;
 #[cfg(feature = "discord")]
@@ -125,7 +112,6 @@ pub mod whatsapp_history;
 #[cfg(feature = "whatsapp")]
 pub mod whatsapp_send;
 
-// Re-exports
 pub use error::{Result, ToolError};
 pub use registry::ToolRegistry;
 pub use r#trait::{OriginTarget, Tool, ToolCapability, ToolExecutionContext, ToolResult};

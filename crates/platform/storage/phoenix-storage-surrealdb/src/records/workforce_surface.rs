@@ -1,5 +1,3 @@
-//! Workforce model overrides, routines, managed subagents, and incident records.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotRoutineRow {
     pub id: String,

@@ -1,9 +1,3 @@
-//! The nested-group surfaces: the parent links and the relays.
-//!
-//! The parent links carry the kind in the body: a `visibility` link fans the group's
-//! visibility out to another parent, an `authority` link names the group that decides.
-//! There is at most one authority link, and the store refuses a second one.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -14,7 +8,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// Resolve a group by name, or the response that says why it cannot be.
 async fn resolve(
     state: &AppState,
     name: &str,
@@ -29,7 +22,6 @@ async fn resolve(
     }
 }
 
-/// The nested-group routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -44,42 +36,31 @@ pub fn router() -> Router<AppState> {
         .route("/api/groups/{name}/authority", get(get_authority_parent))
 }
 
-/// The query for the parent list.
 #[derive(Debug, Deserialize)]
 pub struct KindQuery {
-    /// The kind to include. Without it every kind is returned.
     #[serde(default)]
     pub kind: Option<String>,
 }
 
-/// The body of a parent link.
 #[derive(Debug, Deserialize)]
 pub struct ParentRequest {
-    /// The parent.
     pub parent_id: String,
-    /// `visibility` or `authority`.
     #[serde(default = "visibility")]
     pub kind: String,
 }
 
-/// The default kind of a parent link.
 fn visibility() -> String {
     "visibility".into()
 }
 
-/// The body of a relay.
 #[derive(Debug, Deserialize)]
 pub struct RelayRequest {
-    /// The message to relay.
     pub message_id: String,
-    /// The group the message goes to.
     pub to_group_id: String,
-    /// How many hops the relay guard allows.
     #[serde(default)]
     pub max_hops: Option<usize>,
 }
 
-/// The parent links of a group.
 async fn list_parents(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -102,7 +83,6 @@ async fn list_parents(
     Json(json!({"data": {"group": name, "parents": parents}})).into_response()
 }
 
-/// Add a parent link to a group.
 async fn add_parent(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -133,7 +113,6 @@ async fn add_parent(
     }
 }
 
-/// Remove a parent link.
 async fn remove_parent(
     State(state): State<AppState>,
     Path((name, parent_id)): Path<(String, String)>,
@@ -155,7 +134,6 @@ async fn remove_parent(
     }
 }
 
-/// The parent that holds the authority over a group.
 async fn get_authority_parent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
@@ -169,7 +147,6 @@ async fn get_authority_parent(State(state): State<AppState>, Path(name): Path<St
     }
 }
 
-/// Relay a message from this group to another.
 async fn relay_message(
     State(state): State<AppState>,
     Path(name): Path<String>,

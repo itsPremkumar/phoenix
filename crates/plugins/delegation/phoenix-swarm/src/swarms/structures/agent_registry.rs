@@ -1,13 +1,9 @@
-//! `AgentRegistry` (`swarms/structs/agent_registry.py` port): a thread-safe
-//! name→agent registry with duplicate protection and queries.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::error::{Result, SwarmsError};
 use parking_lot::RwLock;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Thread-safe agent registry.
 #[derive(Debug, Clone, Default)]
 pub struct AgentRegistry {
     name: String,
@@ -26,7 +22,6 @@ impl AgentRegistry {
         &self.name
     }
 
-    /// Register an agent; duplicate names are rejected (`add`).
     pub fn add(&self, agent: Arc<SwarmAgent>) -> Result<()> {
         let mut agents = self.agents.write();
         if agents.contains_key(&agent.name) {
@@ -39,7 +34,6 @@ impl AgentRegistry {
         Ok(())
     }
 
-    /// Register many agents at once.
     pub fn add_many(&self, agents: Vec<Arc<SwarmAgent>>) -> Result<()> {
         for agent in agents {
             self.add(agent)?;
@@ -55,7 +49,6 @@ impl AgentRegistry {
         self.agents.read().get(name).cloned()
     }
 
-    /// Replace an existing agent (`update_agent`).
     pub fn update_agent(&self, agent: Arc<SwarmAgent>) -> Result<()> {
         let mut agents = self.agents.write();
         if !agents.contains_key(&agent.name) {
@@ -81,7 +74,6 @@ impl AgentRegistry {
         self.len() == 0
     }
 
-    /// Filter agents by a predicate over their config (`query`).
     pub fn query(&self, condition: impl Fn(&SwarmAgent) -> bool) -> Vec<Arc<SwarmAgent>> {
         self.agents
             .read()
@@ -91,7 +83,6 @@ impl AgentRegistry {
             .collect()
     }
 
-    /// Registry snapshot as JSON (`agents_to_json`).
     pub fn to_json(&self) -> serde_json::Value {
         let agents: Vec<serde_json::Value> =
             self.agents.read().values().map(|a| a.to_config()).collect();

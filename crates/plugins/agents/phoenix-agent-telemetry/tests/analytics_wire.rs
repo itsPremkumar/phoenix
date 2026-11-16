@@ -1,7 +1,3 @@
-//! Wire tests for the default analytics sink against a local HTTP stub: the
-//! exact TS `TelemetryClient` request (path, headers, body), the batching
-//! client's delivery through it, and the drop policy.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{mpsc, Arc};
@@ -23,8 +19,6 @@ fn event(name: &str) -> TelemetryEvent {
     TelemetryEvent::new(name, properties)
 }
 
-/// The TS body, field for field: `{installation_id, events: [{id, name,
-/// timestamp, properties}]}` and nothing else.
 fn ts_body(events: &[TelemetryEvent]) -> serde_json::Value {
     json!({
         "installation_id": INSTALL_ID,
@@ -46,8 +40,6 @@ fn ts_body(events: &[TelemetryEvent]) -> serde_json::Value {
 
 #[tokio::test]
 async fn batch_posts_the_exact_ts_request() {
-    // The binary's runtime version (a beta restamps only the packaged
-    // manifest) rides the User-Agent and every event, not the crate's.
     phoenix_agent_telemetry::set_version("0.9.9-beta.3");
     assert_eq!(
         phoenix_agent_telemetry::base_properties("print").get("version"),
@@ -77,7 +69,6 @@ async fn batch_posts_the_exact_ts_request() {
     let first = &request.body["events"][0];
     assert!(uuid_v4(first["id"].as_str().unwrap()));
     let timestamp = first["timestamp"].as_str().unwrap();
-    // `new Date().toISOString()`: millisecond precision, UTC `Z`.
     assert_eq!(timestamp.len(), "2026-10-01T12:00:00.000Z".len());
     assert!(timestamp.ends_with('Z'));
 }
@@ -108,7 +99,6 @@ async fn the_client_batches_through_the_sink() {
 async fn failures_drop_the_batch() {
     let (base, rx) = spawn_stub(vec![
         (500, json!({ "detail": "boom" })),
-        // The backend's answer when its PostHog delivery failed.
         (202, json!({ "accepted": 0 })),
     ]);
     let sink = AnalyticsSink::new(base);
@@ -127,7 +117,6 @@ async fn failures_drop_the_batch() {
 
 #[tokio::test]
 async fn an_unreachable_endpoint_times_out_as_a_drop() {
-    // A listener that never answers: the request timeout bounds the send.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let sink = AnalyticsSink::with_timeout(
         format!("http://{}", listener.local_addr().unwrap()),
@@ -151,15 +140,12 @@ fn uuid_v4(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok_and(|id| id.get_version_num() == 4)
 }
 
-/// One request captured by the stub.
 struct StubRequest {
     request_line: String,
     headers: Vec<(String, String)>,
     body: serde_json::Value,
 }
 
-/// Serve `responses` (status, raw HTTP body) one per connection, capture each
-/// request, and stop. Returns (`base_url`, receiver).
 fn spawn_stub(responses: Vec<(u16, serde_json::Value)>) -> (String, mpsc::Receiver<StubRequest>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
     let addr = listener.local_addr().expect("stub addr");
@@ -167,7 +153,6 @@ fn spawn_stub(responses: Vec<(u16, serde_json::Value)>) -> (String, mpsc::Receiv
     std::thread::spawn(move || {
         for response in responses {
             let (mut stream, _) = listener.accept().expect("accept");
-            // 64 KiB read buffer on a dedicated stub thread is fine for a test.
             #[allow(clippy::large_stack_arrays)]
             let mut buffer = [0u8; 64 * 1024];
             let mut read_total = 0usize;

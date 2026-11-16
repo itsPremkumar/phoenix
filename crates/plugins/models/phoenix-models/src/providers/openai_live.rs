@@ -1,8 +1,3 @@
-//! OpenAI GPT-Live API.
-//!
-//! The client owns OpenAI configuration and protocol semantics. WebSocket and
-//! WebRTC connectors own their distinct connection establishment flows.
-
 use crate::providers::{
     api_client::{ApiClient, TlsConfig},
     http_status::handle_response,

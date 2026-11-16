@@ -1,6 +1,3 @@
-//! ChatGPT cookies shared by HTTP and WebSocket transports. Only infrastructure cookies may be
-//! stored globally; configured cookies remain scoped to their factory.
-
 use std::sync::Arc;
 use std::sync::LazyLock;
 
@@ -14,10 +11,6 @@ use reqwest::cookie::Jar;
 use crate::HttpClientFactory;
 use crate::chatgpt_hosts::is_allowed_chatgpt_host;
 
-// WARNING: this HTTP cookie store is process-global and may be shared across auth contexts.
-// It must only ever contain Cloudflare infrastructure cookies and the `__oailb`
-// routing cookie. Never extend this store to persist ChatGPT account, session,
-// auth, or other user-specific cookie data.
 static SHARED_CHATGPT_CLOUDFLARE_COOKIE_STORE: LazyLock<Arc<ChatGptCloudflareCookieStore>> =
     LazyLock::new(|| Arc::new(ChatGptCloudflareCookieStore::default()));
 
@@ -104,8 +97,6 @@ impl CookieStore for ChatGptCookieStore {
 }
 
 impl HttpClientFactory {
-    /// Returns cookies for a ChatGPT HTTPS or WSS request, using the same store as HTTP clients.
-    /// Explicit request Cookie headers should take precedence over this value.
     pub fn chatgpt_cookie_header(&self, uri: &Uri) -> Option<HeaderValue> {
         let url = chatgpt_cookie_url(uri)?;
         let mut cookies = match self.chatgpt_cookie_store() {
@@ -116,8 +107,6 @@ impl HttpClientFactory {
         Some(cookies)
     }
 
-    /// Retains only allowlisted infrastructure cookies from a ChatGPT HTTPS or WSS response.
-    /// Account and session cookies are never added to the shared store.
     pub fn store_chatgpt_response_cookies(&self, uri: &Uri, headers: &HeaderMap) {
         if let Some(url) = chatgpt_cookie_url(uri) {
             SHARED_CHATGPT_CLOUDFLARE_COOKIE_STORE
@@ -128,20 +117,12 @@ impl HttpClientFactory {
 
 fn chatgpt_cookie_url(uri: &Uri) -> Option<reqwest::Url> {
     let mut url = reqwest::Url::parse(&uri.to_string()).ok()?;
-    // A secure WebSocket handshake has the same cookie scope as HTTPS.
     if url.scheme() == "wss" {
         url.set_scheme("https").ok()?;
     }
     is_chatgpt_cookie_url(&url).then_some(url)
 }
 
-/// Adds the process-local ChatGPT infrastructure cookie jar used by Codex HTTP clients.
-///
-/// WARNING: this jar is global within the process. It is only acceptable because it hardcodes a
-/// small allowlist of Cloudflare cookie names plus `__oailb` for routing, and refuses all other
-/// ChatGPT cookies. Do not store ChatGPT account, session, auth, or other user-specific cookies
-/// here. If a future caller needs those cookies, the store must be scoped to the auth/session
-/// owner instead of shared globally.
 pub fn with_chatgpt_cloudflare_cookie_store(
     builder: reqwest::ClientBuilder,
 ) -> reqwest::ClientBuilder {
@@ -195,9 +176,6 @@ fn only_cloudflare_cookies(header: HeaderValue) -> Option<HeaderValue> {
 }
 
 fn is_allowed_cloudflare_cookie_name(name: &str) -> bool {
-    // `__oailb` is an OpenAI infrastructure routing cookie, not an authentication cookie.
-    // Keep this allowlist aligned with Cloudflare's documented service cookies:
-    // https://developers.cloudflare.com/fundamentals/reference/policies-compliances/cloudflare-cookies/
     matches!(
         name,
         "__cf_bm"

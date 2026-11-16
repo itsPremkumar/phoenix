@@ -1,57 +1,31 @@
-//! The metacompiler.
-//!
-//! The code that changes code is code, and it has to be compiled before it runs. The
-//! metacompiler takes a *described* change — a task, not a patch — and compiles it into
-//! a plan of edits. The plan is checked against the source before it is applied, and
-//! the result is checked against the compiler's feedback before it is believed.
-//!
-//! Nothing here edits a file by itself. `compile` produces the plan, `apply` produces
-//! the new text, and the caller decides what to do with it. A change that cannot be
-//! compiled is not a change that runs.
-
 use serde::{Deserialize, Serialize};
 
 use crate::avo::CompilerFeedback;
 
-/// A described change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MetaTask {
-    /// Add a function.
     AddFunction {
-        /// The function's name.
         name: String,
-        /// The function's signature, without the body.
         signature: String,
-        /// The function's body, one line per entry.
         body: Vec<String>,
-        /// The documentation above the function.
         #[serde(default)]
         doc: Option<String>,
     },
-    /// Rename a symbol everywhere it appears.
     RenameSymbol {
-        /// The name to replace.
         from: String,
-        /// The name to replace it with.
         to: String,
     },
-    /// Put a documentation comment above a declaration.
     AddDocComment {
-        /// The declaration to document.
         target: String,
-        /// The comment.
         doc: String,
     },
-    /// Remove a function.
     RemoveFunction {
-        /// The function's name.
         name: String,
     },
 }
 
 impl MetaTask {
-    /// A one-line description of what the task does.
     pub fn summary(&self) -> String {
         match self {
             MetaTask::AddFunction { name, .. } => format!("add the function `{name}`"),
@@ -62,54 +36,35 @@ impl MetaTask {
     }
 }
 
-/// One edit of the plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MetaEdit {
-    /// Insert a line after the given line. Zero means before the first line.
     Insert {
-        /// The line the text goes after.
         after_line: usize,
-        /// The text.
         text: String,
     },
-    /// Replace a line.
     Replace {
-        /// The line to replace.
         line: usize,
-        /// The text that replaces it.
         text: String,
     },
-    /// Remove a line.
     Remove {
-        /// The line to remove.
         line: usize,
     },
 }
 
-/// A compiled plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetaPlan {
-    /// What the plan does.
     pub summary: String,
-    /// The edits, in the order they were compiled.
     pub edits: Vec<MetaEdit>,
-    /// The notes the compilation produced.
     pub notes: Vec<String>,
 }
 
 impl MetaPlan {
-    /// Whether the plan changes anything.
     pub fn is_empty(&self) -> bool {
         self.edits.is_empty()
     }
 }
 
-/// Compile a task into a plan.
-///
-/// The plan is checked against the source as it is compiled: a task that names something
-/// the source does not have is refused here, rather than producing a plan that changes
-/// nothing and looking like it worked.
 pub fn compile(task: &MetaTask, source: &str) -> Result<MetaPlan, String> {
     let lines: Vec<&str> = source.lines().collect();
     let mut notes = Vec::new();
@@ -140,8 +95,6 @@ pub fn compile(task: &MetaTask, source: &str) -> Result<MetaPlan, String> {
                 text.push(format!("    {line}"));
             }
             text.push("}".to_string());
-            // The function goes after the last top-level item, which keeps the file
-            // readable and keeps the plan stable.
             let after_line = lines.len();
             notes.push(format!(
                 "the function is added after line {after_line}, the end of the file"
@@ -212,10 +165,6 @@ pub fn compile(task: &MetaTask, source: &str) -> Result<MetaPlan, String> {
     })
 }
 
-/// Apply a plan to the source and produce the new text.
-///
-/// The edits are applied from the bottom up, so the line numbers in the plan stay true
-/// while the plan runs.
 pub fn apply(plan: &MetaPlan, source: &str) -> Result<String, String> {
     let mut lines: Vec<String> = source.lines().map(|line| line.to_string()).collect();
     let trailing_newline = source.ends_with('\n');
@@ -225,8 +174,6 @@ pub fn apply(plan: &MetaPlan, source: &str) -> Result<String, String> {
         MetaEdit::Replace { line, .. } => *line,
         MetaEdit::Remove { line } => *line,
     });
-    // The edits are applied from the bottom, and the inserts that share a line keep
-    // their order.
     for edit in ordered.into_iter().rev() {
         match edit {
             MetaEdit::Insert { after_line, text } => {
@@ -268,10 +215,6 @@ pub fn apply(plan: &MetaPlan, source: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Check a compiled result against the compiler's feedback.
-///
-/// The feedback is about the *new* code. An error means the change did not compile, and
-/// the change is not good however well the plan looked.
 pub fn verify(feedback: &CompilerFeedback) -> Result<(), String> {
     if feedback.errors.is_empty() {
         return Ok(());
@@ -290,7 +233,6 @@ pub fn verify(feedback: &CompilerFeedback) -> Result<(), String> {
     ))
 }
 
-/// Whether a line mentions a name as a whole word.
 fn mentions(line: &str, name: &str) -> bool {
     if name.is_empty() {
         return false;
@@ -305,7 +247,6 @@ fn mentions(line: &str, name: &str) -> bool {
     false
 }
 
-/// Replace a name in a line, but only where it is a whole word.
 fn replace_word(line: &str, from: &str, to: &str) -> String {
     if from.is_empty() {
         return line.to_string();
@@ -327,8 +268,6 @@ fn replace_word(line: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// Whether the occurrence at `index` sits between whole-word boundaries: the
-/// characters just before and just after it must not be word characters.
 fn whole_word_at(text: &str, index: usize, length: usize) -> bool {
     let before_ok = index == 0
         || !text[..index]
@@ -342,12 +281,10 @@ fn whole_word_at(text: &str, index: usize, length: usize) -> bool {
     before_ok && after_ok
 }
 
-/// Whether a character belongs to a word.
 fn is_word(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-/// The last line of the block that starts at the given line.
 fn end_of_block(lines: &[&str], start: usize) -> usize {
     let indent = lines[start].len() - lines[start].trim_start().len();
     for (offset, line) in lines.iter().enumerate().skip(start + 1) {

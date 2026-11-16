@@ -1,22 +1,8 @@
-//! Release discovery: the GitHub `releases/latest` probe, its status-aware
-//! diagnostics, platform-asset presence and semver comparison.
-
 use crate::shim::utils::install::{InstallMethod, platform_suffix};
 
 pub(super) const GITHUB_API: &str =
     "https://api.github.com/repos/opencrabs/opencrabs/releases/latest";
 
-/// Build an honest, status-aware error string for a non-success
-/// response from `releases/latest`. Replaces the prior hardcoded
-/// "rate limited or unavailable" suffix that lied about every
-/// non-2xx — a real 404 (no published release) and a 403 (rate
-/// limit) looked identical to the user, sending us down wrong
-/// debug paths.
-///
-/// `body_excerpt` should be the first ~300 chars of the response
-/// body so the message can quote the API's own explanation when
-/// it returns one (GitHub error envelopes carry a useful `message`
-/// field, e.g. "API rate limit exceeded for ...").
 pub(crate) fn diagnose_releases_latest_status(
     status: reqwest::StatusCode,
     body_excerpt: &str,
@@ -57,9 +43,6 @@ pub(crate) fn diagnose_releases_latest_status(
     }
 }
 
-/// Check GitHub for a newer release. Returns `Some(latest_version)` if an
-/// update is available **and** a binary asset exists for this platform,
-/// `None` if already on latest, no asset ready, or on error.
 pub async fn check_for_update() -> Option<String> {
     let current_version = crate::VERSION;
     let client = reqwest::Client::new();
@@ -123,15 +106,12 @@ pub async fn check_for_update() -> Option<String> {
         return None;
     }
 
-    // If running from source, check if Cargo.toml already has the latest version
     if let Some(source_version) = source_cargo_version()
         && source_version == latest_version
     {
         return None;
     }
 
-    // For pre-built binary installs, only report "available" if the platform
-    // asset actually exists in the release (release may still be building).
     if matches!(InstallMethod::detect(), InstallMethod::PrebuiltBinary)
         && !has_platform_asset(&release, latest_tag)
     {
@@ -145,8 +125,6 @@ pub async fn check_for_update() -> Option<String> {
     Some(latest_version.to_string())
 }
 
-/// Check whether the release JSON contains a downloadable asset for the
-/// current platform.
 pub(crate) fn has_platform_asset(release: &serde_json::Value, tag: &str) -> bool {
     let suffix = match platform_suffix() {
         Some(s) => s,
@@ -171,7 +149,6 @@ pub(crate) fn has_platform_asset(release: &serde_json::Value, tag: &str) -> bool
         .unwrap_or(false)
 }
 
-/// Compare semver strings: returns true if `latest` is strictly newer than `current`.
 pub fn is_newer(latest: &str, current: &str) -> bool {
     let parse = |v: &str| -> Vec<u64> { v.split('.').filter_map(|s| s.parse().ok()).collect() };
     let l = parse(latest);
@@ -179,8 +156,6 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     l > c
 }
 
-/// Try to read the version from the source Cargo.toml relative to the running
-/// binary. Returns `None` if not running from a source build or file not found.
 pub(super) fn source_cargo_version() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let target_dir = exe.parent()?;

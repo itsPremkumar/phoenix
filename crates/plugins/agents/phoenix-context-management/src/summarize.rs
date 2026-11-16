@@ -33,8 +33,6 @@ fn has_tool_response(msg: &Message) -> bool {
         .any(|c| matches!(c, MessageContent::ToolResponse(_)))
 }
 
-/// Drops tool responses from the middle outwards, where context is least
-/// likely to matter, to fit an oversized history into the summarizer.
 fn filter_tool_responses(messages: &[Message], remove_percent: u32) -> Vec<&Message> {
     if remove_percent == 0 {
         return messages.iter().collect();
@@ -74,9 +72,6 @@ fn filter_tool_responses(messages: &[Message], remove_percent: u32) -> Vec<&Mess
         .collect()
 }
 
-/// When the model didn't follow the structured output format (schema-ignoring
-/// models, user-customized prompts), the raw response text is kept unchanged
-/// as the summary.
 fn apply_structured_summary(response: &mut Message, summary_template: &str) {
     let Some(summary) = StructuredSummary::parse(&response.as_concat_text()) else {
         return;
@@ -118,9 +113,6 @@ async fn ensure_usage_tokens(
     }
 }
 
-/// Summarizes `messages` into a single user-role message, retrying with
-/// progressively more tool responses removed when the summarizer itself
-/// overflows its context window.
 pub async fn summarize(
     model: &dyn CompactionModel,
     estimator: Option<&dyn TokenEstimator>,
@@ -145,9 +137,6 @@ pub async fn summarize(
             Ok((mut response, mut usage)) => {
                 response.role = Role::User;
 
-                // Usage must reflect the raw model output (billable tokens),
-                // so estimate before the response is rewritten to the smaller
-                // rendered summary.
                 if let Some(estimator) = estimator {
                     ensure_usage_tokens(&mut usage, estimator, &system_prompt, &request, &response)
                         .await;

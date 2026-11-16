@@ -1,47 +1,21 @@
-//! The dream orchestrator: sleep-time compute for memory.
-//!
-//! A waking agent must not stop to reorganize its own mind mid-task, so the
-//! reorganization happens asleep. One dream runs the full maintenance sequence —
-//! extract facts into the knowledge graph, reflect on the recent episodes, refresh
-//! the communities, run the forgetting sweep, re-distill the busiest profiles — and
-//! every stage is independently fallible by design: a failure pushes a note into
-//! the report and the dream continues, because a dream that died on its first bad
-//! sentence would leave every later stage starved.
-
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{CognitionResult, OwnerScope, ProfileKind};
 
-/// What one dream accomplished.
 #[derive(Debug, Clone, Default)]
 pub struct DreamReport {
-    /// Facts asserted into the knowledge graph.
     pub facts_extracted: usize,
-    /// Reflections added to the tree.
     pub reflections: usize,
-    /// Communities stored by this run.
     pub communities: usize,
-    /// Records faded or made dormant by the forgetting sweep.
     pub forgotten: usize,
-    /// Profiles whose summary was re-distilled.
     pub profiles_updated: usize,
-    /// Skills promoted by the outcome ledger.
     pub skills_promoted: usize,
-    /// Skills retired by the outcome ledger.
     pub skills_retired: usize,
-    /// Hierarchy nodes written by the rollup stage.
     pub hierarchy_nodes: usize,
-    /// Human-readable notes: stage outcomes, failures, skips.
     pub notes: Vec<String>,
 }
 
-/// How many of the busiest subjects get their profile re-distilled per dream.
 const MAX_PROFILE_SUBJECTS: usize = 8;
 
-/// Run one dream over the given episodes.
-///
-/// `episode_texts` carries `(record_id, text)` pairs; the id is threaded through to
-/// the reflection tree's evidence list so an insight can always be traced back to
-/// the episodes it came from.
 pub async fn run(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -51,7 +25,6 @@ pub async fn run(
 ) -> CognitionResult<DreamReport> {
     let mut report = DreamReport::default();
 
-    // 1. The knowledge graph: extract and relate facts from every episode.
     let mut subjects: Vec<String> = Vec::new();
     if config.knowledge_graph {
         for (record_id, text) in episode_texts {
@@ -84,7 +57,6 @@ pub async fn run(
             .push(format!("extracted {} facts", report.facts_extracted));
     }
 
-    // 2. The reflection tree: one new node over the whole batch.
     if config.reflection {
         let summaries: Vec<String> = episode_texts
             .iter()
@@ -104,7 +76,6 @@ pub async fn run(
         }
     }
 
-    // 3. Communities: one label-propagation run over the current graph.
     if config.communities {
         match crate::cognition_engine::communities::detect_and_store(
             repo,
@@ -125,7 +96,6 @@ pub async fn run(
         }
     }
 
-    // 4. Forgetting: the decay sweep over the active records.
     if config.forgetting {
         match crate::cognition_engine::forgetting::sweep_decay(
             repo,
@@ -148,7 +118,6 @@ pub async fn run(
         }
     }
 
-    // 5. Profiles: re-distill the busiest subjects the graph touched.
     if config.profiles {
         let mut updated = 0;
         for subject in subjects.iter().take(MAX_PROFILE_SUBJECTS) {
@@ -175,7 +144,6 @@ pub async fn run(
         }
     }
 
-    // 6. The skill library: promote and retire by the outcome ledger.
     if config.skills {
         match crate::cognition_engine::skills::maintain(
             repo,
@@ -200,7 +168,6 @@ pub async fn run(
         }
     }
 
-    // 7. The hierarchy: roll the newest episodes into one L1 window node.
     if config.hierarchy && !episode_texts.is_empty() {
         let sources: Vec<(String, String)> = episode_texts.to_vec();
         match crate::cognition_engine::hierarchy::rollup_window(
@@ -225,7 +192,6 @@ pub async fn run(
     Ok(report)
 }
 
-/// A public trim helper shared with the hierarchy rollups.
 pub fn truncate_for_rollup(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
@@ -237,7 +203,6 @@ pub fn truncate_for_rollup(text: &str, max: usize) -> String {
     text[..end].to_string()
 }
 
-/// Render the report for a log line or an operator-facing event.
 pub fn render(report: &DreamReport) -> String {
     let mut out = format!(
         "dream: {} facts, {} reflections, {} communities, {} forgotten, {} profiles refreshed, \

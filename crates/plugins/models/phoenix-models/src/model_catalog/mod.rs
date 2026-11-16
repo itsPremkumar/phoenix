@@ -1,8 +1,3 @@
-//! Live model catalog subsystem for Prime Agent.
-//! Everything the catalog can do is select among transports the client
-//! compiled in; it can never introduce a transport or change what a
-//! request sends. Depends on phoenix-agent-ai and phoenix-agent-types; nothing above pa-agent.
-
 pub mod bundled;
 pub mod cache;
 pub mod compat;

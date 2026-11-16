@@ -1,84 +1,41 @@
-//! Responses API request adapter (`POST /v1/responses` wire dialect).
-//!
-//! Converts our generic [`LLMRequest`] into the OpenAI Responses body. This is
-//! a separate type from [`super::custom_openai_compatible::OpenAIRequest`] so
-//! the Chat Completions path stays byte-identical while `wire_dialect` routing
-//! (#2059) picks between the two.
-//!
-//! Wire mapping:
-//! - `system` brain + `system_suffix` + any `Role::System` messages become the
-//!   top-level `instructions` string (the Responses equivalent of the chat
-//!   `system` role). Order: stable brain, runtime suffix, then message systems.
-//! - user messages become `input` items of `type: "message"` with
-//!   `input_text` / `input_image` content parts.
-//! - assistant text becomes a `message` item with `output_text` parts.
-//! - assistant [`ContentBlock::ToolUse`] becomes flat `function_call` items;
-//!   [`ContentBlock::ToolResult`] becomes `function_call_output` items keyed
-//!   by `call_id` (the Responses replacement for chat's
-//!   `tool_calls[]` + `role: "tool"` pairing).
-//! - [`Tool`] uses the FLAT Responses tool schema: `{type, name, description,
-//!   parameters}` — no nested `function` object like Chat Completions.
-//! - the token cap is always `max_output_tokens` (there is no
-//!   `max_tokens`/`max_completion_tokens` split on this dialect).
-//! - a configured `reasoning_effort` rides as `reasoning: { effort }`.
-//! - `store` is always `false`: the client is stateless and resends the full
-//!   history every turn, exactly like the chat path.
-//!
-//! Known follow-up, deliberately out of scope here: stateless reasoning
-//! tool loops can preserve the model's chain across turns with
-//! `include: ["reasoning.encrypted_content"]`. The chat path has no
-//! equivalent today either, so the MVP mirrors it and this stays a follow-up.
-
 use super::types::{ContentBlock, ImageSource, LLMRequest, Role, Tool};
 
-/// A Responses API request body.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct ResponsesRequest {
     pub(crate) model: String,
-    /// Conversation as typed input items (messages, function calls, outputs).
     pub(crate) input: Vec<ResponsesInputItem>,
-    /// System prompt: stable brain + runtime suffix + system-role messages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) instructions: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tools: Option<Vec<ResponsesTool>>,
-    /// "auto" whenever tools are present, mirroring the chat path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tool_choice: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) temperature: Option<f32>,
-    /// The ONLY token-cap field on this dialect.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) max_output_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reasoning: Option<ResponsesReasoning>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) stream: Option<bool>,
-    /// Stateless client: never persist turns server-side.
     pub(crate) store: bool,
 }
 
-/// One typed entry of the `input` array.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ResponsesInputItem {
-    /// A role message (user or assistant; system folds into `instructions`).
     Message {
         role: &'static str,
         content: Vec<ResponsesContentPart>,
     },
-    /// An assistant tool invocation.
     FunctionCall {
         call_id: String,
         name: String,
-        /// JSON-encoded arguments string, same encoding as chat `tool_calls`.
         arguments: String,
     },
-    /// The tool result handed back to the model.
     FunctionCallOutput { call_id: String, output: String },
 }
 
-/// A content part inside a `message` input item.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ResponsesContentPart {
@@ -87,12 +44,8 @@ pub(crate) enum ResponsesContentPart {
     OutputText { text: String },
 }
 
-/// FLAT Responses tool schema. Chat nests these under a `function` object;
-/// Responses does not.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct ResponsesTool {
-    /// Always "function" — the flat schema keeps the type tag, it just
-    /// drops chat's nested `function` object.
     pub(crate) r#type: String,
     pub(crate) name: String,
     pub(crate) description: String,
@@ -104,17 +57,10 @@ pub(crate) struct ResponsesReasoning {
     pub(crate) effort: String,
 }
 
-/// Build a Responses body from a generic request.
-///
-/// `reasoning_effort` is the provider's configured `reasoning_effort` setting
-/// (native-OpenAI hosts take it straight through; the Kimi/qwen/deepseek/glm
-/// family resolvers in the chat path are chat-dialect-only and do not apply).
 pub(crate) fn build_responses_request(
     request: LLMRequest,
     reasoning_effort: Option<&str>,
 ) -> ResponsesRequest {
-    // `instructions` = stable brain + runtime suffix + system-role messages,
-    // joined with blank lines in that order.
     let mut instruction_parts: Vec<String> = Vec::new();
     if let Some(full) = request.system_full()
         && !full.trim().is_empty()
@@ -138,7 +84,7 @@ pub(crate) fn build_responses_request(
     let mut input: Vec<ResponsesInputItem> = Vec::new();
     for msg in &request.messages {
         let role = match msg.role {
-            Role::System => continue, // folded into instructions above
+            Role::System => continue,
             Role::User => "user",
             Role::Assistant => "assistant",
         };
@@ -177,9 +123,6 @@ pub(crate) fn build_responses_request(
                         output: content.clone(),
                     });
                 }
-                // Reasoning is server-side state on this dialect; with
-                // `store: false` there is no item reference to replay it
-                // through, so it is dropped (same as the non-echo chat path).
                 ContentBlock::Thinking { .. } => {}
             }
         }
@@ -200,9 +143,7 @@ pub(crate) fn build_responses_request(
             };
             input.push(ResponsesInputItem::Message { role, content });
         }
-        // Assistant tool-call turn: function_call items after any text item.
         input.extend(tool_uses);
-        // Tool results ride at the turn boundary as their own items.
         input.extend(tool_outputs);
     }
 
@@ -229,7 +170,6 @@ pub(crate) fn build_responses_request(
         tools,
         tool_choice,
         temperature: request.temperature,
-        // No model gates here: this dialect has a single token-cap field.
         max_output_tokens: request.max_tokens,
         reasoning: reasoning_effort
             .filter(|s| !s.trim().is_empty())
@@ -241,7 +181,6 @@ pub(crate) fn build_responses_request(
     }
 }
 
-/// Concatenated text content of a message (images and tool blocks ignored).
 fn text_of(content: &[ContentBlock]) -> String {
     content
         .iter()
@@ -284,7 +223,6 @@ mod tests {
             v["instructions"].as_str(),
             Some("BRAIN\n\nRUNTIME\n\nbe terse")
         );
-        // No system entry may leak into `input`.
         let input = v["input"].as_array().expect("input array");
         assert_eq!(input.len(), 2, "only the two user messages ride as input");
     }
@@ -413,7 +351,6 @@ mod tests {
         assert_eq!(v["stream"], true);
         assert_eq!(v["model"], "gpt-6");
 
-        // No effort configured -> no reasoning object at all.
         let plain = body(req("gpt-6", vec![Message::user("hi")]), None);
         assert!(plain.get("reasoning").is_none() || plain["reasoning"].is_null());
     }

@@ -1,5 +1,3 @@
-//! Belief and experience contracts; concrete persistence belongs to SurrealDB.
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct BeliefRow {
     pub id: String,
@@ -40,7 +38,6 @@ impl ExperienceRow {
     }
 }
 
-/// Advice is applicable only after at least one successful piece of evidence.
 pub fn experience_is_applicable(experience: &ExperienceRow) -> bool {
     experience.enabled && experience.success_count >= experience.min_evidence.max(1)
 }

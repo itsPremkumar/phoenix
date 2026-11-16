@@ -1,14 +1,3 @@
-//! Control-plane routes for the JCode-inspired feature set.
-//!
-//! These endpoints expose the SurrealDB-backed repositories for plan evolution,
-//! goal assessment, scopes, worktrees, session snapshots, provider diagnostics,
-//! run recovery and background/overnight runs. They are intentionally thin: the
-//! logic lives in the repositories and the orchestrator lifecycle hooks.
-//!
-//! Every handler fail-closes when the selected database engine did not supply a
-//! backend (the SQLite compatibility path keeps these `None`), answering `503`
-//! rather than silently fabricating state in the wrong store.
-
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -29,10 +18,8 @@ use phoenix_storage_surrealdb::{
 
 use crate::AppState;
 
-/// Build the control-plane router.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // ---- plan evolution (area 1) ----
         .route(
             "/api/control/plans/{goal_id}/revisions",
             post(propose_revision).get(list_revisions),
@@ -42,7 +29,6 @@ pub fn router() -> Router<AppState> {
             post(apply_revision),
         )
         .route("/api/control/plans/{goal_id}/history", get(plan_history))
-        // ---- assessment / hill climbing (area 2) ----
         .route(
             "/api/control/goals/{goal_id}/assessment",
             put(set_assessment).get(get_assessment),
@@ -51,7 +37,6 @@ pub fn router() -> Router<AppState> {
             "/api/control/goals/{goal_id}/assessment/iterations",
             post(record_iteration).get(list_iterations),
         )
-        // ---- scopes (area 3) ----
         .route(
             "/api/control/scopes/{scope_id}/grants",
             post(grant_scope).get(list_grants),
@@ -64,7 +49,6 @@ pub fn router() -> Router<AppState> {
             "/api/control/scopes/{scope_id}/check/external",
             post(check_external),
         )
-        // ---- worktrees (area 4) ----
         .route("/api/control/worktrees", post(provision_worktree))
         .route("/api/control/worktrees/{scope_id}", get(list_worktrees))
         .route(
@@ -75,7 +59,6 @@ pub fn router() -> Router<AppState> {
             "/api/control/worktrees/{worktree_id}/integrate",
             post(integrate_worktree),
         )
-        // ---- session snapshots + imports (area 5) ----
         .route(
             "/api/control/sessions/{session_id}/snapshots",
             post(save_snapshot).get(list_snapshots),
@@ -89,7 +72,6 @@ pub fn router() -> Router<AppState> {
             "/api/control/imports/{import_id}/resolve",
             post(resolve_import),
         )
-        // ---- provider diagnostics + routing (area 6) ----
         .route(
             "/api/control/providers/diagnostics",
             post(record_diagnostic),
@@ -100,7 +82,6 @@ pub fn router() -> Router<AppState> {
             "/api/control/providers/{provider}/recent",
             get(recent_diagnostics),
         )
-        // ---- run recovery (area 7) ----
         .route(
             "/api/control/runs/{run_id}/recovery",
             post(begin_recovery).get(get_recovery),
@@ -117,7 +98,6 @@ pub fn router() -> Router<AppState> {
             "/api/control/ambiguous/{outcome_id}/resolve",
             post(resolve_ambiguous),
         )
-        // ---- background / overnight (area 8) ----
         .route(
             "/api/control/runs/{run_id}/background",
             post(register_background),
@@ -135,8 +115,6 @@ pub fn router() -> Router<AppState> {
             get(get_background),
         )
 }
-
-// ----------------------------------------------------------------- requests
 
 #[derive(Debug, Deserialize)]
 pub struct ProposeRevisionBody {
@@ -294,8 +272,6 @@ pub struct ReportProgressBody {
     pub message: Option<String>,
 }
 
-// ----------------------------------------------------------------- helpers
-
 fn unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -311,8 +287,6 @@ fn api_err(error: PhoenixError) -> Response {
     )
         .into_response()
 }
-
-// ----------------------------------------------------------------- area 1: plan evolution
 
 async fn propose_revision(
     State(state): State<AppState>,
@@ -367,8 +341,6 @@ async fn plan_history(State(state): State<AppState>, Path(goal_id): Path<String>
         Err(error) => api_err(error),
     }
 }
-
-// ----------------------------------------------------------------- area 2: assessment
 
 async fn set_assessment(
     State(state): State<AppState>,
@@ -447,8 +419,6 @@ async fn list_iterations(State(state): State<AppState>, Path(goal_id): Path<Stri
     }
 }
 
-// ----------------------------------------------------------------- area 3: scopes
-
 async fn grant_scope(
     State(state): State<AppState>,
     Path(scope_id): Path<String>,
@@ -521,8 +491,6 @@ async fn check_external(
     }
 }
 
-// ----------------------------------------------------------------- area 4: worktrees
-
 async fn provision_worktree(
     State(state): State<AppState>,
     Json(body): Json<ProvisionWorktreeBody>,
@@ -589,8 +557,6 @@ async fn integrate_worktree(
         Err(error) => api_err(error),
     }
 }
-
-// ----------------------------------------------------------------- area 5: snapshots + imports
 
 async fn save_snapshot(
     State(state): State<AppState>,
@@ -678,8 +644,6 @@ async fn resolve_import(
     }
 }
 
-// ----------------------------------------------------------------- area 6: provider diagnostics
-
 async fn record_diagnostic(
     State(state): State<AppState>,
     Json(body): Json<DiagnosticBody>,
@@ -746,8 +710,6 @@ async fn recent_diagnostics(
         Err(error) => api_err(error),
     }
 }
-
-// ----------------------------------------------------------------- area 7: run recovery
 
 async fn begin_recovery(
     State(state): State<AppState>,
@@ -828,8 +790,6 @@ async fn resolve_ambiguous(
     }
 }
 
-// ----------------------------------------------------------------- area 8: background / overnight
-
 async fn register_background(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
@@ -874,8 +834,6 @@ async fn report_progress(
         Some(repo) => repo,
         None => return unavailable(),
     };
-    // Enforce budgets before accepting progress; a breach flips the run to a
-    // terminal state the client can observe.
     if let Ok(Some(RunControlState::BudgetExceeded)) = repo.enforce_budget(&background_run_id).await
     {
         let _ = repo

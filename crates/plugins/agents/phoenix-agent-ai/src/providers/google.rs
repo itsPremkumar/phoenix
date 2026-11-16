@@ -1,7 +1,3 @@
-//! Google Generative AI (Gemini API) streaming provider (the `@google/genai` SDK): REST
-//! `streamGenerateContent` SSE streaming, thinking config (levels for Gemini 3, budgets for Gemini
-//! 2.5), tool config, and usage accounting.
-
 use serde_json::{json, Map, Value};
 
 use crate::env_api_keys::get_env_api_key;
@@ -31,18 +27,15 @@ use crate::utils_inner::stream_failure::{
     ProviderError,
 };
 
-/// Thinking configuration for the provider options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GoogleThinking {
     pub enabled: bool,
-    /// -1 for dynamic, 0 to disable.
     pub budget_tokens: Option<i64>,
     pub level: Option<crate::providers::google_shared::GoogleThinkingLevel>,
 }
 
-/// Tool selection passed to the API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // full TS option surface; variants set by callers
+#[allow(dead_code)]
 pub enum GoogleToolChoice {
     Auto,
     None,
@@ -59,7 +52,6 @@ impl GoogleToolChoice {
     }
 }
 
-/// Provider-native options.
 #[derive(Clone, Default)]
 pub struct GoogleOptions {
     pub base: StreamOptions,
@@ -201,7 +193,6 @@ fn build_params(model: &Model, context: &Context, options: &GoogleOptions) -> Va
     Value::Object(body)
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
@@ -234,8 +225,6 @@ async fn run_stream(
         }
     }
 
-    // @google/genai default: https://generativelanguage.googleapis.com with the v1beta version
-    // path; a model baseUrl replaces both.
     let (base_url, api_version) = if model.base_url.is_empty() {
         (
             "https://generativelanguage.googleapis.com".to_string(),
@@ -300,9 +289,6 @@ async fn run_stream(
 
     if response.status >= 400 {
         let body = response.read_all_text().await.unwrap_or_default();
-        // The genai `ApiError` carries no `.error` object for the TS classifier (its `code` is
-        // numeric): the class name is the provider error type and the classified form carries no
-        // detail.
         let mut error =
             ProviderError::from_http_status_body(response.status, &body, response.headers.clone());
         if let ProviderError::Http(http) = &mut error {
@@ -385,10 +371,6 @@ pub fn stream_simple_google(
     stream_google(model, context, Some(&stream_options))
 }
 
-/// The thinking arm the simple Google streams (Generative AI and Vertex) pick for a model +
-/// reasoning level: disabled, level-based, or budget-based. The route follows the Gemini
-/// generation (2.x and earlier take budgets, everything newer takes levels); a catalog
-/// `thinkingLevelMap` only picks which level is sent.
 pub(crate) fn resolve_simple_thinking(
     model: &Model,
     options: Option<&SimpleStreamOptions>,
@@ -422,7 +404,6 @@ pub(crate) fn resolve_simple_thinking(
     }
 }
 
-/// Registry provider for the `google-generative-ai` API.
 pub struct GoogleGenerativeAiProvider;
 
 impl Provider for GoogleGenerativeAiProvider {
@@ -454,7 +435,6 @@ impl Provider for GoogleGenerativeAiProvider {
 mod tests {
     use super::*;
 
-    /// A Gemini-4-shaped catalog entry: level-based thinking that cannot be turned off.
     fn level_mapped_model(id: &str) -> Model {
         serde_json::from_value::<Model>(json!({
             "id": id, "name": id,
@@ -486,10 +466,6 @@ mod tests {
             .clone()
     }
 
-    /// Models outside the Gemini 3 / Gemma 4 id patterns ride `thinkingLevel` when the catalog
-    /// map declares levels: low, medium and high reach the API as distinct levels instead of one
-    /// `thinkingBudget: -1`, and off sends the lowest level instead of a `thinkingBudget: 0` the
-    /// API rejects for models that cannot disable thinking.
     #[test]
     fn level_mapped_models_use_distinct_thinking_levels_not_budgets() {
         for id in ["gemini-4-argon", "gemini-flash-latest"] {
@@ -516,8 +492,6 @@ mod tests {
         }
     }
 
-    /// The system prompt goes out as a `Content` object (`{"parts":[{"text":...}]}`), the shape
-    /// the Gemini API requires for `systemInstruction`.
     #[test]
     fn system_instruction_is_sent_as_content_parts() {
         let model = level_mapped_model("gemini-4-argon");
@@ -532,8 +506,6 @@ mod tests {
         );
     }
 
-    /// A level map on a Gemini 2.5 entry does not move it to `thinkingLevel`, which Google rejects
-    /// on 2.5 and earlier: the generation picks the route, and 2.5 keeps its budgets.
     #[test]
     fn level_mapped_gemini25_keeps_thinking_budgets() {
         let model = serde_json::from_value::<Model>(json!({
@@ -566,7 +538,6 @@ mod tests {
         );
     }
 
-    /// Gemini 2.5 (no level map) keeps per-effort budgets and disables with a zero budget.
     #[test]
     fn gemini25_keeps_thinking_budgets() {
         let model = serde_json::from_value::<Model>(json!({

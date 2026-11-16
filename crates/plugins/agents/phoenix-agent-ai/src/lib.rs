@@ -1,10 +1,3 @@
-//! Provider APIs and model registry for Prime Agent.
-//!
-//! The wire/domain types live in `phoenix-agent-types` (the only dependency, one-way) and are re-exported
-//! from [`types`]; per-provider internals are `pub(crate)`.
-//!
-//! Wire-shape enums mirror the TS tagged unions 1:1, so `large_enum_variant` and
-//! `result_large_err` are allowed crate-wide rather than boxing payloads.
 #![allow(clippy::large_enum_variant, clippy::result_large_err)]
 
 pub mod env_api_keys;
@@ -25,8 +18,6 @@ pub use event_stream::{AssistantMessageEventExt, AssistantMessageEventStream};
 pub use phoenix_provider_types::formats;
 pub use providers::faux;
 
-/// Codex WebSocket session debugging and cleanup surface (TS
-/// `getOpenAICodexWebSocketDebugStats` and its reset/close siblings).
 pub mod codex_debug {
     pub use crate::providers::openai_codex_responses::session::{
         close_websocket_sessions, get_debug_stats as get_websocket_debug_stats,
@@ -37,12 +28,7 @@ pub use providers::simple_options::{default_request_max_tokens, effective_reques
 pub use registry::{Provider, ProviderRegistry};
 pub use stream::{complete, complete_simple, stream, stream_simple};
 
-// Cross-crate surface consumed by the agent layer (phoenix-agent-ai owned).
 pub mod utils {
-    //! Overflow detection, stream-failure classification, JSON repair
-    //! parsing, structured diagnostics, and the caller-facing TLS client
-    //! builder. SSE decoding, request plumbing, hashing, and logging are
-    //! crate-internal.
     pub use crate::utils_inner::diagnostics;
     pub use crate::utils_inner::json_parse;
     pub use crate::utils_inner::overflow;

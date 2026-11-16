@@ -1,10 +1,7 @@
-//! Human-readable reasons for prompt and forbidden decisions, matching Codex's wording.
-
 use crate::execpolicy::decision::Decision;
 use crate::execpolicy::policy::Evaluation;
 use crate::execpolicy::rule::RuleMatch;
 
-/// Render a command for display, quoting tokens that contain special characters.
 pub fn render_command(args: &[String]) -> String {
     args.iter()
         .map(|token| quote_token(token))
@@ -28,7 +25,6 @@ fn quote_token(token: &str) -> String {
     }
 }
 
-/// The approval reason when a `prompt` rule (not the heuristics fallback) drove the decision.
 pub fn prompt_reason(command_args: &[String], evaluation: &Evaluation) -> Option<String> {
     let command = render_command(command_args);
     let most_specific_prompt = evaluation
@@ -56,8 +52,6 @@ pub fn prompt_reason(command_args: &[String], evaluation: &Evaluation) -> Option
     }
 }
 
-/// The rejection reason for a forbidden command; prefers the most specific matched rule and its
-/// justification, falling back to the matched prefix or a generic policy message.
 pub fn forbidden_reason(command_args: &[String], evaluation: &Evaluation) -> String {
     let command = render_command(command_args);
     let most_specific_forbidden = evaluation

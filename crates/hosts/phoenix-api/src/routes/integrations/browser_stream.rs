@@ -1,8 +1,3 @@
-//! Authenticated live browser transport for an existing thread-scoped Phoenix browser.
-//!
-//! The socket only accepts the browser input vocabulary implemented by the browser tool;
-//! arbitrary DevTools methods and script evaluation are intentionally not exposed here.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::extract::{

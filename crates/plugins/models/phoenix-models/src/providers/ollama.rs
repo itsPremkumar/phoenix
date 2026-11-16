@@ -41,9 +41,6 @@ pub const OLLAMA_KNOWN_MODELS: &[&str] = &[
 ];
 pub const OLLAMA_DOC_URL: &str = "https://ollama.com/library";
 
-// Ollama-specific retry config: large models can take 30-120s to load into memory,
-// during which Ollama returns 500 errors. Use more retries with gradual backoff
-// to wait for the model to become ready.
 const OLLAMA_MAX_RETRIES: usize = 10;
 const OLLAMA_INITIAL_RETRY_INTERVAL_MS: u64 = 2000;
 const OLLAMA_BACKOFF_MULTIPLIER: f64 = 1.5;
@@ -56,24 +53,10 @@ struct OllamaCapabilities {
     vision: bool,
 }
 
-/// Provider settings resolved from `config::Config` at construction time.
-///
-/// All values that the Ollama provider reads out of the global config are
-/// resolved once, up front, and carried here. This keeps the streaming hot
-/// path free of config lookups and makes the provider's config dependencies
-/// explicit at the construction boundary.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct OllamaOptions {
-    /// Explicit context window override from `GOOSE_INPUT_LIMIT`.
-    /// `None` when unset, zero, or invalid; `num_ctx` is then omitted so Ollama
-    /// uses its model default.
     pub input_limit: Option<usize>,
-    /// Whether to keep `stream_options` in the request (`OLLAMA_STREAM_USAGE`,
-    /// default `true`).
     pub stream_usage: bool,
-    /// Per-chunk stream timeout in seconds, resolved from
-    /// `OLLAMA_STREAM_TIMEOUT` > `GOOSE_STREAM_TIMEOUT` > `OLLAMA_TIMEOUT` >
-    /// default (120s).
     pub chunk_timeout_secs: u64,
 }
 
@@ -316,17 +299,10 @@ fn apply_ollama_options(
             obj.insert("reasoning_effort".to_string(), json!(effort));
         }
 
-        // Gate stream_options behind OLLAMA_STREAM_USAGE (default: true).
-        // Older Ollama builds that don't support stream_options may stall before
-        // emitting any SSE data, blocking until the client timeout (600s).
-        // with_line_timeout() only protects after the first line arrives, so
-        // users on older builds should set OLLAMA_STREAM_USAGE=false.
         if !options.stream_usage {
             obj.remove("stream_options");
         }
 
-        // Convert max_completion_tokens / max_tokens to Ollama's options.num_predict.
-        // Reasoning models emit max_completion_tokens; non-reasoning models emit max_tokens.
         let max_tokens = obj
             .remove("max_completion_tokens")
             .or_else(|| obj.remove("max_tokens"));
@@ -337,7 +313,6 @@ fn apply_ollama_options(
             }
         }
 
-        // Only an explicit GOOSE_INPUT_LIMIT overrides Ollama's num_ctx.
         if let Some(limit) = resolve_ollama_num_ctx(options) {
             let options_value = obj.entry("options").or_insert_with(|| json!({}));
             if let Some(options_obj) = options_value.as_object_mut() {
@@ -575,15 +550,8 @@ impl Provider for OllamaProvider {
     }
 }
 
-/// Default per-chunk timeout for Ollama streaming responses (seconds).
-/// Configurable via OLLAMA_STREAM_TIMEOUT, GOOSE_STREAM_TIMEOUT, or falls back
-/// to OLLAMA_TIMEOUT. Set high to accommodate slower models (CPU inference,
-/// large parameter counts, complex reasoning).
 pub const OLLAMA_DEFAULT_CHUNK_TIMEOUT_SECS: u64 = 120;
 
-/// Wraps a line stream with a per-item timeout at the raw SSE level.
-/// This detects dead connections without false-positive stalls during long
-/// tool-call generations where response_to_streaming_message_ollama buffers.
 fn with_line_timeout(
     stream: impl futures::Stream<Item = anyhow::Result<String>> + Unpin + Send + 'static,
     timeout_secs: u64,
@@ -592,8 +560,6 @@ fn with_line_timeout(
     Box::pin(try_stream! {
         let mut stream = stream;
 
-        // Allow time-to-first-token to be governed by the request timeout.
-        // Only enforce per-chunk timeout after first SSE line arrives.
         match stream.next().await {
             Some(first_item) => yield first_item?,
             None => return,
@@ -617,11 +583,6 @@ fn with_line_timeout(
     })
 }
 
-/// Ollama-specific streaming handler with XML tool call fallback.
-/// Uses the Ollama format module which buffers text when XML tool calls are detected,
-/// preventing duplicate content from being emitted to the UI.
-/// Timeout is applied at the raw SSE line level via with_line_timeout so that
-/// buffering inside response_to_streaming_message_ollama does not cause false stalls.
 fn stream_ollama(
     response: Response,
     chunk_timeout: u64,

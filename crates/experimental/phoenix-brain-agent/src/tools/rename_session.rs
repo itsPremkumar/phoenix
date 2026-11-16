@@ -1,11 +1,3 @@
-//! Rename-session tool.
-//!
-//! Lets the agent rename the current session so the title in `/sessions`
-//! reflects what the conversation is actually about. Channels and the
-//! TUI stamp a static label at session creation (e.g. "A2A: <first 60
-//! chars>", "Telegram: <chat>"); this tool is the agent-callable path
-//! to update that label once the conversation has enough context.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -16,12 +8,6 @@ pub struct RenameSessionTool;
 
 #[derive(Debug, Deserialize)]
 struct RenameInput {
-    /// New title for the session. Must be a non-empty, non-whitespace
-    /// string. To revert to the channel-default title, the user has to
-    /// recreate the session — `rename_session` no longer accepts an
-    /// empty string (issue #128: empty rename silently wiped the title
-    /// on Telegram and the session became unidentifiable in
-    /// `/sessions`).
     title: String,
 }
 
@@ -55,14 +41,10 @@ impl Tool for RenameSessionTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        // Metadata-only update — no filesystem, no shell, no network.
         vec![]
     }
 
     fn requires_approval(&self) -> bool {
-        // Low blast radius: title is a display string, easily reverted
-        // via the same tool or via the TUI rename UI. Don't gate it
-        // behind approval — the agent should use it proactively.
         false
     }
 
@@ -70,11 +52,6 @@ impl Tool for RenameSessionTool {
         let parsed: RenameInput = serde_json::from_value(input)?;
         let trimmed = parsed.title.trim();
         if trimmed.is_empty() {
-            // Issue #128: empty/whitespace-only title was silently
-            // accepted and wiped the session's stored title, making
-            // the row appear as "Untitled" in /sessions. Reject so
-            // the model has to provide a real title and can't leave
-            // sessions unlabeled.
             return Ok(ToolResult::error(
                 "Title cannot be empty or whitespace-only. Provide a short, specific \
                  title (3-8 words) that reflects the actual work being done."

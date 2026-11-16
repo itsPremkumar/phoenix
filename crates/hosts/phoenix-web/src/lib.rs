@@ -1,33 +1,3 @@
-//! The keyless live web.
-//!
-//! Phoenix can reach the live web without an account, an API key or a paid service.
-//! This crate is the part of Phoenix that does it.
-//!
-//! The live web is not one service, so the crate is not one client. It is a set of
-//! small pieces, each of which knows one thing well:
-//!
-//! * [`search`] — a chain of keyless backends, ordered by how much they can be trusted
-//!   to answer, that stops as soon as it has enough results.
-//! * [`fetch`] — a cascade that reads a page: fetch it, reduce it, and only ask a
-//!   reader service or start a browser when the page turns out to be a shell.
-//! * [`crawl`] — a bounded, polite crawl that reads `robots.txt` first and uses the
-//!   site's own sitemap when it has one.
-//! * [`robots`], [`sitemap`], [`feeds`] — the site's own declarations of what it wants
-//!   crawled and where its content lives.
-//! * [`archive`] — the Internet Archive and the Common Crawl, for the pages that are
-//!   gone.
-//! * [`browser`] — a local headless browser, for the pages that need JavaScript.
-//!
-//! The rules the whole crate obeys:
-//!
-//! * **No key is ever required.** A source that needs a key is not in the catalogue.
-//! * **The request identifies itself.** A descriptive user agent is sent by default,
-//!   because the large public APIs (Wikimedia in particular) refuse anonymous ones.
-//! * **The source is shared.** Requests to one host are spaced, failures back off, and a
-//!   host that rate limits us is left alone for a while instead of being hammered.
-//! * **The rules of the site are obeyed.** `robots.txt` is read before a crawl, and its
-//!   rules and its crawl delay are followed.
-
 pub mod archive;
 pub mod crawl;
 pub mod extract;
@@ -57,18 +27,12 @@ pub use search::{
     ProviderId, ProviderKind, SearchEngine, SearchHit, SearchMode, SearchOptions, SearchReport,
 };
 
-/// The settings the live web runs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebOptions {
-    /// The identifying user agent.
     pub user_agent: String,
-    /// The base URL of a self-hosted metasearch instance, when there is one.
     pub searxng_url: Option<String>,
-    /// The most pages one crawl may read.
     pub crawl_max_pages: usize,
-    /// How a search is set up.
     pub search: SearchOptions,
-    /// How a page is read.
     pub fetch: FetchOptions,
 }
 
@@ -85,7 +49,6 @@ impl Default for WebOptions {
 }
 
 impl WebOptions {
-    /// The options with a self-hosted metasearch instance in force.
     pub fn with_searxng(mut self, url: impl Into<String>) -> Self {
         let url = url.into();
         self.searxng_url = Some(url.clone());
@@ -94,7 +57,6 @@ impl WebOptions {
     }
 }
 
-/// The live web, as one thing the tools can hold.
 #[derive(Debug, Clone)]
 pub struct LiveWeb {
     client: WebClient,
@@ -102,7 +64,6 @@ pub struct LiveWeb {
 }
 
 impl LiveWeb {
-    /// Build the live web.
     pub fn new(options: WebOptions) -> Result<Self, WebError> {
         let client = WebClient::with_config(ClientConfig {
             user_agent: options.user_agent.clone(),
@@ -111,17 +72,14 @@ impl LiveWeb {
         Ok(Self { client, options })
     }
 
-    /// The options in force.
     pub fn options(&self) -> &WebOptions {
         &self.options
     }
 
-    /// The HTTP client.
     pub fn client(&self) -> &WebClient {
         &self.client
     }
 
-    /// Search the live web.
     pub async fn search(&self, query: &str, options: Option<SearchOptions>) -> SearchReport {
         let mut options = options.unwrap_or_else(|| self.options.search.clone());
         if options.searxng_url.is_none() {
@@ -131,12 +89,10 @@ impl LiveWeb {
         engine.search(query, &options).await
     }
 
-    /// Read a page.
     pub async fn read(&self, url: &str) -> Result<FetchedPage, WebError> {
         fetch::fetch(&self.client, url, &self.options.fetch).await
     }
 
-    /// Read a page with the given options.
     pub async fn read_with(
         &self,
         url: &str,
@@ -145,13 +101,11 @@ impl LiveWeb {
         fetch::fetch(&self.client, url, &options).await
     }
 
-    /// Crawl a site.
     pub async fn crawl(&self, url: &str, options: CrawlOptions) -> Result<CrawlResult, String> {
         crawl::crawl(&self.client, url, &options).await
     }
 }
 
-/// Phoenix Web Plugin (`phoenix.web`).
 #[derive(Debug, Clone, Default)]
 pub struct WebPlugin;
 

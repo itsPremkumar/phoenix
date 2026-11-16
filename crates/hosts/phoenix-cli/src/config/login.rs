@@ -1,16 +1,7 @@
-//! `phoenix login` / `phoenix logout` — local credential store for provider API keys.
-//!
-//! Codex's `login`/`logout` target ChatGPT accounts; Phoenix has no cloud account, so
-//! the local equivalent stores a provider API key in `%APPDATA%\phoenix\auth.json`
-//! (or the Unix equivalent) under a provider id. The value is referenced from
-//! `phoenix.toml` as `api_key = "phoenix-auth:PROVIDER"`. This keeps secrets out of
-//! the configuration file and gives an explicit lifecycle command.
-
 use anyhow::{bail, Context, Result};
 use phoenix_security::auth_store_path;
 use serde_json::{json, Value};
 
-/// Run `phoenix login`.
 pub fn login(provider: &str, api_key: Option<String>) -> Result<()> {
     if provider.is_empty() || provider.contains(['/', '\\']) {
         bail!("provider id must be a non-empty, path-free identifier");
@@ -52,7 +43,6 @@ pub fn login(provider: &str, api_key: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix logout`.
 pub fn logout(provider: &str) -> Result<()> {
     let mut store = read_store();
     let mut removed = false;
@@ -88,10 +78,6 @@ fn write_store(store: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Store the signed-in Phoenix account session.
-///
-/// The session token lives in the same local credential store as provider API keys, so it is
-/// never written into the configuration file or a command line.
 pub fn store_session(email: &str, token: &str) -> Result<()> {
     let mut store = read_store();
     let sessions = store
@@ -104,7 +90,6 @@ pub fn store_session(email: &str, token: &str) -> Result<()> {
     write_store(&store)
 }
 
-/// Read the stored Phoenix account session, if there is one.
 pub fn load_session() -> Result<Option<(String, String)>> {
     let store = read_store();
     let Some(session) = store.get("session").and_then(Value::as_object) else {
@@ -124,7 +109,6 @@ pub fn load_session() -> Result<Option<(String, String)>> {
     Ok(Some((email.to_string(), token.to_string())))
 }
 
-/// Remove the stored Phoenix account session.
 pub fn clear_session() -> Result<()> {
     let mut store = read_store();
     if let Some(root) = store.as_object_mut() {

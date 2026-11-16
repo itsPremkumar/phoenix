@@ -1,9 +1,3 @@
-//! The emergency stop routes.
-//!
-//! Cancelling a run stops the work in flight. The sentinel stops the work that has not
-//! started: while one is holding, no new run begins. Raising one and releasing one are
-//! operator actions, so the routes record who did it.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,7 +9,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The emergency stop routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/estop", get(read_estop).post(raise_estop))
@@ -23,32 +16,24 @@ pub fn router() -> Router<AppState> {
         .route("/api/estop/{id}/clear", post(clear_estop))
 }
 
-/// The query for the history.
 #[derive(Debug, Deserialize)]
 pub struct EstopQuery {
-    /// The maximum number of sentinels to return.
     limit: Option<usize>,
 }
 
-/// The body of a raise.
 #[derive(Debug, Deserialize)]
 pub struct RaiseRequest {
-    /// The scope: `global` or `owner`.
     #[serde(default)]
     pub scope: Option<String>,
-    /// Why the sentinel is being raised.
     pub reason: String,
 }
 
-/// The body of a release.
 #[derive(Debug, Deserialize)]
 pub struct ClearRequest {
-    /// The note left when the sentinel is released.
     #[serde(default)]
     pub note: Option<String>,
 }
 
-/// The JSON shape of one sentinel.
 fn estop_json(estop: &Estop) -> serde_json::Value {
     json!({
         "id": estop.id,
@@ -64,7 +49,6 @@ fn estop_json(estop: &Estop) -> serde_json::Value {
     })
 }
 
-/// The sentinel that is holding, if there is one.
 async fn read_estop(State(state): State<AppState>) -> Response {
     match state.estop_repository().global_estop().await {
         Ok(Some(estop)) => Json(json!({"data": estop_json(&estop)})).into_response(),
@@ -73,7 +57,6 @@ async fn read_estop(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Raise the sentinel.
 async fn raise_estop(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -101,7 +84,6 @@ async fn raise_estop(
     }
 }
 
-/// The sentinels, newest first.
 async fn list_estops(State(state): State<AppState>, Query(query): Query<EstopQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     match state.estop_repository().list_estops(limit).await {
@@ -113,7 +95,6 @@ async fn list_estops(State(state): State<AppState>, Query(query): Query<EstopQue
     }
 }
 
-/// Release the sentinel.
 async fn clear_estop(
     State(state): State<AppState>,
     principal: crate::Principal,

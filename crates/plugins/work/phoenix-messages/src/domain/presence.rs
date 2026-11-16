@@ -1,5 +1,3 @@
-//! Member presence and typing states.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

@@ -1,37 +1,14 @@
-//! Subagent budgets: what one child may spend, and what it may hand down.
-//!
-//! A budget is the resource contract of a run: how many executor steps it may
-//! take, how long it may run, how many children it may fan out, how deep its
-//! lineage may grow, and how large its final summary may be. Every value is an
-//! optional ceiling so a preset can constrain one axis and leave the rest to the
-//! runtime defaults.
-//!
-//! The one rule that makes budgets composable is **narrowing only**: a child's
-//! budget is the intersection of what its parent held and what the spawn request
-//! asked for. A request that widens any axis is refused, never silently raised —
-//! the same no-widening rule Phoenix applies to permissions and toolsets.
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{SubagentError, SubagentResult};
 
-/// The resource ceilings of one subagent run. `None` means "inherit"; the
-/// runtime resolves every axis before the run starts, so an executing run
-/// always carries a fully-resolved budget.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Budget {
-    /// The executor-step ceiling: how many model/tool turns the child may take.
     pub max_steps: Option<u64>,
-    /// The wall-clock ceiling in seconds. Zero or `None` inherits; a resolved
-    /// zero means unlimited only when the operator's global policy allows it.
     pub timeout_secs: Option<u64>,
-    /// How many children this run may fan out to at once.
     pub max_concurrent_children: Option<u32>,
-    /// How deep below this run child lineages may grow. Depth 1 means children
-    /// only; a grandchild needs depth 2.
     pub max_depth: Option<u32>,
-    /// The character ceiling on the summary the child returns to its parent.
     pub max_summary_chars: Option<usize>,
 }
 
@@ -48,13 +25,10 @@ impl Default for Budget {
 }
 
 impl Budget {
-    /// An unlimited budget: the parent grants no extra constraint beyond the
-    /// operator's global ceilings.
     pub fn unlimited() -> Self {
         Self::default()
     }
 
-    /// A preset-style budget that sets one axis and inherits the rest.
     pub fn with_steps(steps: u64) -> Self {
         Self {
             max_steps: Some(steps),
@@ -62,15 +36,10 @@ impl Budget {
         }
     }
 
-    /// Whether every axis is unset.
     pub fn is_unlimited(&self) -> bool {
         *self == Self::default()
     }
 
-    /// Resolve one axis: the child's value when the parent set none, the tighter
-    /// of the two when both did, and a refusal only for an explicit attempt to
-    /// exceed a parent ceiling (caught by [`Budget::narrow_to`], which has the
-    /// request context to name the fix).
     fn resolve_axis<T: Ord + Copy>(parent: Option<T>, requested: Option<T>) -> Option<T> {
         match (parent, requested) {
             (None, requested) => requested,
@@ -79,10 +48,6 @@ impl Budget {
         }
     }
 
-    /// The budget a child actually runs under: the parent's live budget
-    /// intersected with what the spawn request asked for. Widening is impossible
-    /// by construction here; [`Budget::narrow_to`] is the checked form callers
-    /// use when they want the attempt named.
     pub fn intersect(&self, requested: &Budget) -> Budget {
         Budget {
             max_steps: Self::resolve_axis(self.max_steps, requested.max_steps),
@@ -99,10 +64,6 @@ impl Budget {
         }
     }
 
-    /// Like [`Budget::intersect`], but an axis that asks for more than the
-    /// parent grants is a named refusal instead of a silent narrowing. Use this
-    /// at the authorization boundary, where the operator wants the attempt
-    /// logged; use `intersect` when the tighter value is simply correct.
     pub fn narrow_to(&self, requested: &Budget) -> SubagentResult<Budget> {
         let check = |name: &str, parent: Option<u64>, asked: Option<u64>| -> SubagentResult<()> {
             if let (Some(parent), Some(asked)) = (parent, asked) {
@@ -134,8 +95,6 @@ impl Budget {
         Ok(self.intersect(requested))
     }
 
-    /// The budget this run grants its own children: every axis is available to
-    /// narrow again, except depth, which is one shorter — lineage grows down.
     pub fn child_budget(&self) -> Budget {
         Budget {
             max_steps: self.max_steps,
@@ -146,8 +105,6 @@ impl Budget {
         }
     }
 
-    /// Truncate a summary to the budget's character ceiling, reporting whether
-    /// anything was cut.
     pub fn clamp_summary(&self, summary: &str) -> (String, bool) {
         match self.max_summary_chars {
             Some(limit) if summary.chars().count() > limit => {
@@ -158,8 +115,6 @@ impl Budget {
     }
 }
 
-/// A partial budget a spawn request may carry; every axis is optional and only
-/// ever narrows the parent's. This is the type tool schemas expose.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BudgetOverride {
@@ -174,7 +129,6 @@ impl BudgetOverride {
         *self == Self::default()
     }
 
-    /// The override as a full budget, ready to intersect with a parent's.
     pub fn as_budget(&self) -> Budget {
         Budget {
             max_steps: self.max_steps,
@@ -202,8 +156,8 @@ mod tests {
         let child = parent.intersect(&Budget {
             max_steps: Some(30),
             timeout_secs: None,
-            max_concurrent_children: Some(5), // wider than the parent's 2
-            max_depth: Some(10),              // wider than the parent's 3
+            max_concurrent_children: Some(5),
+            max_depth: Some(10),
             max_summary_chars: Some(500),
         });
         assert_eq!(child.max_steps, Some(30));

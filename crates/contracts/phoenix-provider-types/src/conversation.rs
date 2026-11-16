@@ -97,14 +97,6 @@ impl Conversation {
                 ) if message.content.len() == 1
                     && (last.signature.is_empty() || new.signature == last.signature) =>
                 {
-                    // Merge cases:
-                    //   - `last` is still unsigned (block in progress) — append
-                    //     and adopt `new.signature` if it's the closing delta.
-                    //   - signatures match — same block continuing.
-                    // An unsigned delta arriving after a signed block belongs
-                    // to the next block (signature-at-end streams emit the
-                    // first text of block N+1 before its signature), so the
-                    // outer match arm falls through to push it separately.
                     last.thinking.push_str(&new.thinking);
                     if !new.signature.is_empty() {
                         last.signature = new.signature.clone();
@@ -230,15 +222,12 @@ impl<'a> IntoIterator for &'a Conversation {
     }
 }
 
-/// Fix a conversation that we're about to send to an LLM. So the first and last
-/// messages should always be from the user.
 pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String>) {
     let all_messages = conversation.messages();
 
-    // Create a shadow map: track each message as either Visible or NonVisible with its index
     enum MessageSlot {
-        Visible(usize),      // Index into agent_visible_messages
-        NonVisible(Message), // Non-visible messages pass through unchanged
+        Visible(usize),
+        NonVisible(Message),
     }
 
     let mut agent_visible_messages = Vec::new();
@@ -255,10 +244,8 @@ pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String
         })
         .collect();
 
-    // Fix only the agent-visible messages
     let (fixed_visible, issues) = fix_messages(agent_visible_messages);
 
-    // Reconstruct using shadow map: replace Visible slots with fixed messages
     let final_messages: Vec<Message> = shadow_map
         .into_iter()
         .filter_map(|slot| match slot {
@@ -379,8 +366,6 @@ fn remove_empty_messages(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) 
     (filtered_messages, issues)
 }
 
-/// Checks whether tool result content has any meaningful payload.
-/// Text and resources must contain non-empty strings; images are always meaningful.
 fn has_tool_result_content(content: &[ContentBlock]) -> bool {
     content.iter().any(|c| {
         if let Some(t) = c.as_text() {
@@ -393,9 +378,6 @@ fn has_tool_result_content(content: &[ContentBlock]) -> bool {
     })
 }
 
-/// Fix tool results that would be empty when formatted for LLM APIs.
-/// Some APIs (like Anthropic) reject tool_result blocks with empty content.
-/// This adds a placeholder message for tool results that have no extractable text.
 fn fix_empty_tool_results(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     let mut issues = Vec::new();
 
@@ -406,7 +388,6 @@ fn fix_empty_tool_results(messages: Vec<Message>) -> (Vec<Message>, Vec<String>)
                 if let MessageContentBlock::ToolResponse(ref mut tool_response) = content {
                     if let Ok(ref mut result) = tool_response.tool_result {
                         if !has_tool_result_content(&result.content) {
-                            // Add a placeholder text content so the tool result isn't empty
                             result.content.push(ContentBlock::text("(empty result)"));
                             issues.push(format!(
                                 "Added placeholder to empty tool result '{}'",
@@ -511,14 +492,10 @@ fn fix_tool_calling(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     (messages, issues)
 }
 
-/// Never merges across visibility or turn-context boundaries, so the result
-/// is safe to persist.
 pub fn merge_consecutive_messages(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     merge_consecutive(messages, false)
 }
 
-/// Merges regardless of visibility, for providers that require strict role
-/// alternation. Never persist the result.
 pub fn merge_consecutive_messages_for_request(messages: Vec<Message>) -> Vec<Message> {
     merge_consecutive(messages, true).0
 }
@@ -549,8 +526,6 @@ fn merge_consecutive(
     (merged_messages, issues)
 }
 
-/// Signed thinking carries a signature; redacted thinking is always signed.
-/// Signed blocks must be replayed exactly; unsigned reasoning summaries need not.
 fn is_signed_thinking(content: &MessageContentBlock) -> bool {
     match content {
         MessageContentBlock::Thinking(t) => !t.signature.is_empty(),
@@ -559,26 +534,6 @@ fn is_signed_thinking(content: &MessageContentBlock) -> bool {
     }
 }
 
-/// Drops duplicate signed thinking blocks, keeping the first occurrence. Some
-/// signed-replay APIs (like Anthropic) reject a request that repeats the same
-/// signed block more than once.
-///
-/// Duplicates arise two ways, both handled here:
-///   - Within one assistant message, when a standalone thinking message is
-///     merged with a tool-call message that re-embedded the same thinking.
-///   - Across assistant messages, when the agent splits one provider turn into
-///     several tool-call messages (interleaved with tool results) that each
-///     carry a copy of the turn's signed thinking.
-///
-/// The `seen` set spans the whole conversation. A signed block carries a
-/// cryptographic signature unique to its generation, so an exact (text +
-/// signature) match can only be the same turn's thinking copied onto split
-/// messages — never two genuinely distinct thoughts. Unsigned reasoning
-/// summaries are left untouched, since providers like Kimi/DeepSeek require
-/// them echoed on every tool-call message.
-///
-/// This runs before any provider formatter, so it covers every Claude transport
-/// (direct Anthropic, Bedrock, Databricks, Vertex) in one place.
 fn dedupe_signed_thinking(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     let mut issues = Vec::new();
     let mut seen: Vec<MessageContentBlock> = Vec::new();
@@ -747,10 +702,6 @@ mod tests {
     fn run_verify(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages.clone()));
 
-        // Uncomment the following line to print the debug report
-        // let report = debug_conversation_fix(&messages, &fixed, &issues);
-        // print!("\n{}", report);
-
         let (_fixed, issues_with_fixed) = fix_conversation(fixed.clone());
         assert_eq!(
             issues_with_fixed.len(),
@@ -824,7 +775,7 @@ mod tests {
                     Ok(rmcp::model::CallToolResult::success(vec![
                         ContentBlock::text("result"),
                     ])),
-                ), // Wrong role
+                ),
             Message::assistant().with_thinking("Let me think", "sig"),
             Message::user()
                 .with_tool_request(
@@ -914,10 +865,6 @@ mod tests {
     fn test_orphaned_tools_and_empty_messages() {
         use rmcp::model::ContentBlock;
 
-        // This conversation completely collapses. the first user message is invalid
-        // then we remove the empty user message and the wrong tool response
-        // then we collapse the assistant messages
-        // which we then remove because you can't end a conversation with an assistant message
         let messages = vec![
             Message::assistant()
                 .with_text("I'll search for you")
@@ -1086,7 +1033,6 @@ mod tests {
         }
 
         if let MessageContentBlock::Image(_) = &fixed_msg.content[1] {
-            // Good
         } else {
             panic!("Expected second item to be an image");
         }
@@ -1205,17 +1151,13 @@ mod tests {
 
     #[test]
     fn test_agent_visible_non_visible_message_ordering_with_fixes() {
-        // Test that non-visible messages maintain their position relative to visible messages
-        // even when visible messages are fixed (merged, removed, etc.)
 
-        // Create messages with mixed visibility where visible ones need fixing
         let mut msg1_user = Message::user().with_text("First user message");
         msg1_user.metadata.agent_visible = true;
 
         let mut msg2_non_visible = Message::user().with_text("Non-visible note 1");
         msg2_non_visible.metadata.agent_visible = false;
 
-        // These two consecutive user messages should be merged (triggering a fix)
         let mut msg3_user = Message::user().with_text("Second user message");
         msg3_user.metadata.agent_visible = true;
 
@@ -1247,13 +1189,11 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages.clone()));
 
-        // Should have merged consecutive user messages
         assert!(!issues.is_empty());
         assert!(issues.iter().any(|i| i.contains("Merged consecutive")));
 
         let fixed_messages = fixed.messages();
 
-        // Verify non-visible messages are still present
         let non_visible_texts: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
@@ -1265,19 +1205,14 @@ mod tests {
         assert_eq!(non_visible_texts[1], "Non-visible note 2");
         assert_eq!(non_visible_texts[2], "Non-visible note 3");
 
-        // Verify visible messages were processed
         let visible_texts: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
             .map(|m| m.as_concat_text())
             .collect();
 
-        // Should have 3 visible messages: first user, merged user messages, assistant, final user
-        // But after merging consecutive users and fixing lead/trail, we get fewer
         assert!(!visible_texts.is_empty());
 
-        // The key assertion: non-visible messages should be preserved and not reordered
-        // relative to each other
         let mut found_note1 = false;
         let mut found_note2 = false;
 
@@ -1297,7 +1232,6 @@ mod tests {
 
     #[test]
     fn test_shadow_map_with_multiple_consecutive_merges() {
-        // Test the shadow map handles multiple consecutive visible messages that all merge
         let mut msg1 = Message::user().with_text("User 1");
         msg1.metadata.agent_visible = true;
 
@@ -1327,12 +1261,10 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
 
-        // Should have merged the consecutive user messages
         assert!(issues.iter().any(|i| i.contains("Merged consecutive")));
 
         let fixed_messages = fixed.messages();
 
-        // Non-visible messages should still be present and in order
         let non_visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
@@ -1343,7 +1275,6 @@ mod tests {
         assert_eq!(non_visible[0], "Non-visible A");
         assert_eq!(non_visible[1], "Non-visible B");
 
-        // The merged message should contain all the user texts
         let visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
@@ -1359,7 +1290,6 @@ mod tests {
 
     #[test]
     fn test_shadow_map_with_leading_trailing_removal() {
-        // Test that shadow map handles removal of leading/trailing assistant messages
         let mut msg1_assistant = Message::assistant().with_text("Leading assistant");
         msg1_assistant.metadata.agent_visible = true;
 
@@ -1385,7 +1315,6 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
 
-        // Should have merged consecutive assistants, removed leading, and removed trailing
         assert!(issues
             .iter()
             .any(|i| i.contains("Merged consecutive assistant")));
@@ -1398,7 +1327,6 @@ mod tests {
 
         let fixed_messages = fixed.messages();
 
-        // Non-visible message should still be present
         let non_visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
@@ -1408,8 +1336,6 @@ mod tests {
         assert_eq!(non_visible.len(), 1);
         assert_eq!(non_visible[0], "Non-visible note");
 
-        // The two consecutive assistant messages get merged, then the merged message
-        // is removed as trailing, leaving only the user message
         let visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
@@ -1422,7 +1348,6 @@ mod tests {
 
     #[test]
     fn test_shadow_map_all_visible_messages_removed() {
-        // Edge case: all visible messages are removed, only non-visible remain
         let mut msg1_assistant = Message::assistant().with_text("Only assistant");
         msg1_assistant.metadata.agent_visible = true;
 
@@ -1436,7 +1361,6 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
 
-        // Should have removed the assistant and added placeholder
         assert!(issues
             .iter()
             .any(|i| i.contains("Removed leading assistant")));
@@ -1444,7 +1368,6 @@ mod tests {
 
         let fixed_messages = fixed.messages();
 
-        // Non-visible messages should still be present
         let non_visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| !m.metadata.agent_visible)
@@ -1455,7 +1378,6 @@ mod tests {
         assert_eq!(non_visible[0], "Non-visible note 1");
         assert_eq!(non_visible[1], "Non-visible note 2");
 
-        // Should have placeholder user message
         let visible: Vec<String> = fixed_messages
             .iter()
             .filter(|m| m.metadata.agent_visible)
@@ -1468,7 +1390,6 @@ mod tests {
 
     #[test]
     fn test_empty_tool_result_gets_placeholder() {
-        // Test that tool results with empty content get a placeholder added
         let messages = vec![
             Message::user().with_text("Search for something"),
             Message::assistant()
@@ -1479,19 +1400,17 @@ mod tests {
                 ),
             Message::user().with_tool_response(
                 "search_1",
-                Ok(rmcp::model::CallToolResult::success(vec![])), // Empty content - this should get a placeholder
+                Ok(rmcp::model::CallToolResult::success(vec![])),
             ),
             Message::user().with_text("Thanks!"),
         ];
 
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
 
-        // Should have added a placeholder
         assert!(issues
             .iter()
             .any(|i| i.contains("Added placeholder to empty tool result")));
 
-        // Find the tool response and verify it has content now
         let tool_response_msg = fixed
             .messages()
             .iter()
@@ -1510,7 +1429,6 @@ mod tests {
         {
             if let Ok(result) = &resp.tool_result {
                 assert!(!result.content.is_empty(), "Content should not be empty");
-                // Verify the placeholder text
                 let text = result.content[0]
                     .as_text()
                     .expect("Should be text content")
@@ -1527,7 +1445,6 @@ mod tests {
 
     #[test]
     fn test_shadow_map_preserves_interleaving_pattern() {
-        // Test that complex interleaving patterns are preserved
         let mut msg1_user = Message::user().with_text("User 1");
         msg1_user.metadata.agent_visible = true;
 
@@ -1557,12 +1474,10 @@ mod tests {
 
         let (fixed, issues) = fix_conversation(Conversation::new_unvalidated(messages));
 
-        // Should have no issues for this valid conversation
         assert!(issues.is_empty());
 
         let fixed_messages = fixed.messages();
 
-        // Verify the interleaving pattern is preserved
         assert_eq!(fixed_messages.len(), 6);
 
         assert_eq!(fixed_messages[0].as_concat_text(), "User 1");
@@ -1589,10 +1504,6 @@ mod tests {
         use crate::conversation::message::MessageContentBlock;
         use rmcp::model::ContentBlock;
 
-        // Reproduces the Anthropic 400 scenario: a standalone signed thinking
-        // message immediately followed by an assistant message that repeats the
-        // same signed thinking plus a tool_use. After merging consecutive
-        // assistant messages these become two adjacent identical thinking blocks.
         let messages = vec![
             Message::user().with_text("Do the thing"),
             Message::assistant().with_thinking("Let me think about this", "sig-1"),
@@ -1653,7 +1564,6 @@ mod tests {
         use crate::conversation::message::MessageContentBlock;
         use rmcp::model::ContentBlock;
 
-        // Distinct signed thinking blocks (different signatures) must be preserved.
         let messages = vec![
             Message::user().with_text("Do the thing"),
             Message::assistant()
@@ -1700,9 +1610,6 @@ mod tests {
     fn test_keeps_duplicate_unsigned_thinking_blocks() {
         use crate::conversation::message::MessageContentBlock;
 
-        // Unsigned thinking (reasoning summaries from non-Anthropic providers)
-        // can legitimately repeat and must not be dropped, since only signed
-        // blocks trigger the Anthropic exact-replay 400.
         let messages = vec![
             Message::user().with_text("Do the thing"),
             Message::assistant()
@@ -1738,11 +1645,6 @@ mod tests {
         use crate::conversation::message::MessageContentBlock;
         use rmcp::model::ContentBlock;
 
-        // The agent splits one provider turn with multiple tool calls into one
-        // assistant message per call (interleaved with tool results), each
-        // carrying the same signed thinking. merge_consecutive_messages cannot
-        // merge them because tool results sit between, so the dedupe must span
-        // messages and keep the signed block only on the first.
         let messages = vec![
             Message::user().with_text("Use both tools"),
             Message::assistant()
@@ -1805,7 +1707,6 @@ mod tests {
             .count();
         assert_eq!(total_tool_requests, 2, "both tool calls must be preserved");
 
-        // The first split message keeps the thinking; the second loses it.
         assert!(
             fixed_messages[1]
                 .content
@@ -1884,8 +1785,6 @@ mod tests {
         use crate::conversation::message::MessageContentBlock;
 
         let mut conv = Conversation::empty();
-        // Streamed shape for one signed block: text deltas accumulate while
-        // unsigned; the closing delta carries the signature.
         conv.push(
             Message::assistant()
                 .with_thinking("a", "")
@@ -1918,11 +1817,6 @@ mod tests {
                 .with_thinking("first body", "sig1")
                 .with_id("turn-1"),
         );
-        // A second thinking block begins; in signature-at-end streams the
-        // first text arrives before the block's signature, so the new
-        // unsigned delta must NOT be appended to the already-signed block —
-        // otherwise the closing signature later would replay text under
-        // the wrong signature.
         conv.push(
             Message::assistant()
                 .with_thinking("second body start", "")
@@ -1992,8 +1886,6 @@ mod tests {
                 .with_id("turn-1"),
         );
 
-        // Multi-block message must NOT coalesce into the existing thinking
-        // block — the merge arm requires `message.content.len() == 1`.
         let mut multi = Message::assistant().with_thinking("second", "");
         multi = multi.with_text("and now text").with_id("turn-1");
         conv.push(multi);

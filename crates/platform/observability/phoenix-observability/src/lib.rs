@@ -1,7 +1,3 @@
-//! Observability: structured logging, metrics, and an in-memory event fan-out.
-//!
-//! The event bus is the bridge between the execution engine and the UI/API: producers call
-//! [`EventSink::emit`] and never block, consumers subscribe per-run for SSE streaming.
 pub mod dashboard;
 
 pub use dashboard::{
@@ -21,8 +17,6 @@ pub use metrics::{names, Metrics, MetricsSnapshot};
 
 use phoenix_core::{EventSink, PhoenixEvent, RunId};
 
-/// Initialise structured logging. Idempotent: a second call is a no-op, which keeps tests that
-/// build several runtimes from panicking on a double `init()`.
 pub fn init_tracing(level: &str, format: &str) {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_new(level).unwrap_or_else(|_| EnvFilter::new("info"));
@@ -35,7 +29,6 @@ pub fn init_tracing(level: &str, format: &str) {
     };
 }
 
-/// Broadcast + bounded-history event bus.
 pub struct EventBus {
     tx: tokio::sync::broadcast::Sender<PhoenixEvent>,
     history: Mutex<VecDeque<PhoenixEvent>>,
@@ -62,12 +55,10 @@ impl EventBus {
         }
     }
 
-    /// Subscribe to live events.
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<PhoenixEvent> {
         self.tx.subscribe()
     }
 
-    /// Bounded snapshot of recent events, optionally filtered, oldest first.
     pub fn history(&self, run_id: Option<RunId>, limit: usize) -> Vec<PhoenixEvent> {
         let guard = self.history_lock();
         guard
@@ -98,7 +89,6 @@ impl EventBus {
             history.push_back(event.clone());
         }
         self.metrics.incr_by_1(names::EVENTS_EMITTED);
-        // "No subscribers" is not an error: UI clients attach and detach freely.
         let _ = self.tx.send(event);
     }
 

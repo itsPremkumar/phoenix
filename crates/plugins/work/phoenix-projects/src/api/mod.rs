@@ -1,5 +1,3 @@
-//! HTTP API for Projects plugin.
-
 pub mod handlers;
 pub mod router;
 

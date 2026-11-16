@@ -1,8 +1,3 @@
-//! Application destination checks and revocation of outstanding network operations.
-//!
-//! The configuration owner publishes an already-composed policy. Transports retain only its
-//! read side and a permit for each request; invalidation cannot leave an old request authorized.
-
 use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
@@ -14,11 +9,9 @@ use std::sync::Weak;
 use reqwest::Url;
 use tokio::sync::watch;
 
-/// Effective application destinations, after the requirements owner has applied precedence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DestinationPolicy {
     Unrestricted,
-    /// Only HTTPS and WSS requests to these exact, normalized hosts are permitted.
     Restricted {
         allowed_hosts: BTreeSet<String>,
     },
@@ -38,7 +31,6 @@ impl DestinationPolicy {
     }
 }
 
-/// A deterministic denial, distinct from retryable network failures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NetworkPolicyDenied {
     #[error("application network policy is unavailable")]
@@ -51,7 +43,6 @@ pub enum NetworkPolicyDenied {
     UnsupportedTransport,
 }
 
-/// Read access to application policy. Clones observe the same updates.
 #[derive(Clone, Default)]
 pub struct NetworkPolicy {
     state: Option<Arc<Mutex<State>>>,
@@ -108,13 +99,11 @@ impl PermitDestination {
     }
 }
 
-/// Publication access retained by the account/configuration owner.
 #[derive(Clone)]
 pub struct NetworkPolicyController {
     state: Arc<Mutex<State>>,
 }
 
-/// Identifies the account/configuration generation that a load is allowed to publish into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NetworkPolicyRevision(u64);
 
@@ -147,7 +136,6 @@ impl NetworkPolicyController {
         }
     }
 
-    /// Fails a requirements load without changing the current account identity.
     pub fn unavailable(&self, revision: NetworkPolicyRevision) {
         let mut state = lock_state(&self.state);
         if state.revision != revision.0 {
@@ -161,11 +149,10 @@ impl NetworkPolicyController {
             .drain(..)
             .filter_map(|permit| permit.upgrade())
         {
-            permit.revoked.send_replace(/*value*/ true);
+            permit.revoked.send_replace( true);
         }
     }
 
-    /// Publishes a successful load only if its account/configuration generation is still current.
     pub fn publish(&self, revision: NetworkPolicyRevision, policy: DestinationPolicy) -> bool {
         let mut state = lock_state(&self.state);
         if state.revision != revision.0 {
@@ -176,7 +163,7 @@ impl NetworkPolicyController {
                 return false;
             };
             if !permit.destination.allowed_by(&policy) {
-                permit.revoked.send_replace(/*value*/ true);
+                permit.revoked.send_replace( true);
             }
             true
         });
@@ -197,8 +184,6 @@ impl NetworkPolicy {
         }
     }
 
-    /// Narrows a bootstrap client's existing local policy to exact endpoint URLs.
-    /// This cannot grant access to a destination denied by the underlying policy.
     pub fn restrict_to_endpoints(mut self, endpoints: BTreeSet<Url>) -> Self {
         self.endpoints = Some(Arc::new(match &self.endpoints {
             Some(existing) => existing.intersection(&endpoints).cloned().collect(),
@@ -207,19 +192,15 @@ impl NetworkPolicy {
         self
     }
 
-    /// Binds a content client to the current account so retained credentials cannot
-    /// be used after another workspace's policy has been installed.
     pub fn for_current_account(mut self) -> Self {
         self.account = self.state.as_ref().map(|state| lock_state(state).account);
         self
     }
 
-    /// Whether this transport participates in the application policy lifecycle.
     pub fn is_managed(&self) -> bool {
         self.state.is_some()
     }
 
-    /// Watches effective changes; unmanaged callers have no application policy owner.
     pub fn changes(&self) -> Option<watch::Receiver<()>> {
         self.state
             .as_ref()
@@ -234,8 +215,6 @@ impl NetworkPolicy {
         )
     }
 
-    /// Revokes outstanding operations before an account change or a failed requirements load.
-    /// This read-side operation can only remove access; publication stays with the controller.
     pub fn invalidate(&self) {
         if let Some(state) = &self.state {
             let mut state = lock_state(state);
@@ -248,12 +227,11 @@ impl NetworkPolicy {
                 .drain(..)
                 .filter_map(|permit| permit.upgrade())
             {
-                permit.revoked.send_replace(/*value*/ true);
+                permit.revoked.send_replace( true);
             }
         }
     }
 
-    /// Checks a destination before proxy resolution, DNS, or transport work starts.
     pub fn acquire(&self, url: &Url) -> Result<NetworkPermit, NetworkPolicyDenied> {
         if self
             .endpoints
@@ -265,8 +243,6 @@ impl NetworkPolicy {
         self.acquire_destination(PermitDestination::Url(url.clone()))
     }
 
-    /// Disables SDKs without destination enforcement whenever restrictions apply.
-    /// The returned permit also cancels work if an unrestricted policy changes.
     pub fn acquire_for_unsupported_sdk(&self) -> Result<NetworkPermit, NetworkPolicyDenied> {
         if self.endpoints.is_some() {
             return Err(NetworkPolicyDenied::UnsupportedTransport);
@@ -295,7 +271,7 @@ impl NetworkPolicy {
                 PermitDestination::UnrestrictedSdk => NetworkPolicyDenied::UnsupportedTransport,
             });
         }
-        let (revoked, _) = watch::channel(/*init*/ false);
+        let (revoked, _) = watch::channel( false);
         let permit = Arc::new(Permit {
             destination,
             revoked,
@@ -308,7 +284,6 @@ impl NetworkPolicy {
     }
 }
 
-/// Authorization retained for the entire operation, including response or WebSocket streaming.
 #[derive(Clone)]
 pub struct NetworkPermit {
     inner: Option<Arc<Permit>>,

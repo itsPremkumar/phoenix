@@ -1,66 +1,34 @@
-//! The pre-run projection and the specification lint.
-//!
-//! A swarm is registered before it runs, and the operator gets one chance to see what
-//! they are about to start. The projection answers that: how deep the plan is, how wide it
-//! is, what the critical path looks like and how much parallelism it buys. The lint
-//! refuses a plan that could not succeed and warns about one that is merely vague.
-//!
-//! Both are computed from the persisted plan, with no model call: a projection that costs a
-//! model call is a projection the operator cannot trust to be the same twice.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// The largest plan the projection will inspect.
 pub const MAX_PROJECTED_TASKS: usize = 500;
-/// A title shorter than this is treated as a placeholder rather than a directive.
 pub const MIN_DIRECTIVE_CHARS: usize = 8;
 
-/// One task of a plan, as the projection sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanTask {
-    /// The task's identifier.
     pub id: String,
-    /// The task's title.
     pub title: String,
-    /// The tasks this one depends on.
     pub depends_on: Vec<String>,
-    /// The role that should run the task.
     pub role: Option<String>,
-    /// The acceptance criteria, when the task declares any.
     pub acceptance: Option<String>,
 }
 
-/// A projection of a plan before it runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanProjection {
-    /// The number of tasks in the plan.
     pub task_count: usize,
-    /// The length of the longest dependency chain.
     pub depth: usize,
-    /// The tasks on the longest chain, in order.
     pub critical_path: Vec<String>,
-    /// The widest layer of the plan.
     pub width: usize,
-    /// The layers of the plan, each layer's tasks running together.
     pub layers: Vec<Vec<String>>,
-    /// The number of steps the plan needs when every task may run at once.
     pub steps: usize,
-    /// How much parallelism the plan buys: the tasks per step.
     pub speedup: f64,
-    /// The tasks that no role would claim.
     pub unassigned: Vec<String>,
-    /// The tasks that declare no acceptance criteria.
     pub without_acceptance: Vec<String>,
 }
 
 impl PlanProjection {
-    /// Project a plan.
-    ///
-    /// The projection is exact for the plan it is given: the depth is the longest chain,
-    /// the width is the largest layer, and the speedup is the tasks per step.
     pub fn of(tasks: &[PlanTask]) -> Result<PlanProjection, String> {
         if tasks.len() > MAX_PROJECTED_TASKS {
             return Err(format!(
@@ -87,8 +55,6 @@ impl PlanProjection {
             dependencies.insert(task.id.as_str(), deps);
         }
 
-        // The layers are the topological levels: every task sits one level below the
-        // deepest task it depends on.
         let mut levels: BTreeMap<&str, usize> = BTreeMap::new();
         let mut remaining: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
         while !remaining.is_empty() {
@@ -125,8 +91,6 @@ impl PlanProjection {
         let width = layers.iter().map(|layer| layer.len()).max().unwrap_or(0);
         let steps = layers.len();
 
-        // The critical path is the longest chain: follow the deepest task back through its
-        // dependencies.
         let mut critical_path = Vec::new();
         if let Some((start, _)) = levels
             .iter()
@@ -150,8 +114,6 @@ impl PlanProjection {
             }
         }
 
-        // The path is walked from the terminal back to the root; it is reversed here so it
-        // reads the way the work happens.
         critical_path.reverse();
 
         let unassigned = tasks
@@ -193,35 +155,21 @@ impl PlanProjection {
     }
 }
 
-/// How serious a lint finding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LintSeverity {
-    /// The plan must not be registered as it stands.
     Refuse,
-    /// The plan is allowed, but something about it is questionable.
     Warn,
 }
 
-/// One lint finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintFinding {
-    /// How serious the finding is.
     pub severity: LintSeverity,
-    /// The task the finding is about.
     pub task: String,
-    /// What is wrong.
     pub message: String,
-    /// The rule that produced the finding.
     pub rule: String,
 }
 
-/// The specification lint for a plan.
-///
-/// The lint runs before the plan is registered. Two rules refuse a plan: an empty
-/// directive, and a task that produces an artifact without saying what would make it
-/// acceptable. Three rules warn: a vague directive, a duplicated directive, and a directive
-/// that names a path that is not there.
 pub fn lint_plan(tasks: &[PlanTask], workspace_root: Option<&Path>) -> Vec<LintFinding> {
     let mut findings = Vec::new();
     let mut titles: BTreeMap<String, Vec<&str>> = BTreeMap::new();
@@ -295,14 +243,12 @@ pub fn lint_plan(tasks: &[PlanTask], workspace_root: Option<&Path>) -> Vec<LintF
     findings
 }
 
-/// Whether the lint refuses the plan.
 pub fn refuses(findings: &[LintFinding]) -> bool {
     findings
         .iter()
         .any(|finding| finding.severity == LintSeverity::Refuse)
 }
 
-/// The paths a directive names, if it names any.
 fn mentioned_paths(text: &str) -> Vec<String> {
     let mut paths = Vec::new();
     let mut rest = text;

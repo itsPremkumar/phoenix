@@ -1,10 +1,3 @@
-//! `phoenix kanban` — work the operator-facing board over goals and tasks.
-//!
-//! The board is not a second database: a card *is* a task row, and a column is a lifecycle
-//! state. The operator may move cards between the states the domain lets an operator own
-//! (`pending`, `ready`, `blocked`); the worker-owned states still require the scheduler and
-//! its lease, so this command never fabricates a completion.
-
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 use phoenix_core::{GoalId, GoalState, TaskId, TaskState};
@@ -16,7 +9,6 @@ use crate::cli::{
     KanbanShowArgs, KanbanSubcommand,
 };
 
-/// The order columns are printed in. Unknown states are appended after these.
 const COLUMNS: &[&str] = &[
     "pending",
     "ready",
@@ -31,7 +23,6 @@ const COLUMNS: &[&str] = &[
     "skipped",
 ];
 
-/// Run `phoenix kanban`.
 pub async fn run(args: KanbanArgs) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false).await?;
@@ -87,7 +78,6 @@ async fn list(store: &Store, args: KanbanListArgs) -> Result<()> {
             }
         }
     }
-    // A persisted state the enum does not know is shown rather than hidden.
     let unknown: Vec<&TaskRow> = tasks
         .iter()
         .filter(|task| !COLUMNS.contains(&task.state.as_str()))
@@ -326,8 +316,6 @@ fn parse_state(raw: &str) -> Result<TaskState> {
     TaskState::parse(raw.trim()).ok_or_else(|| anyhow::anyhow!("`{raw}` is not a task state"))
 }
 
-/// The scheduler owns the execution states. An operator move may only choose a state the
-/// domain allows from the current one; the store validates the transition itself.
 fn require_operator_state(state: TaskState) -> Result<()> {
     match state {
         TaskState::Pending | TaskState::Ready | TaskState::Blocked => Ok(()),

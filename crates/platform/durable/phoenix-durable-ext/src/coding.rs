@@ -1,7 +1,3 @@
-//! Built-in coding tools: `read`, `write`, `edit`, `bash`. Everything touches
-//! files/processes only through the call's execution environment; without one
-//! they fail with a clear error instead of reaching the host.
-
 use std::sync::Arc;
 
 use phoenix_durable_core::registry::{
@@ -21,7 +17,6 @@ fn no_env() -> ToolFailure {
     }
 }
 
-/// The coding tools bundle (`CodingTools` analog).
 pub fn coding_tools_extension() -> ExtensionSpec {
     ExtensionSpec {
         name: "phoenix.durable.coding".to_string(),
@@ -90,9 +85,6 @@ fn write_tool() -> DurableTool {
             },
             "required": ["path", "content"]
         }),
-        // Repeating a full-content write after a crash converges to the same
-        // state — but only when the file was not touched in between, so this
-        // stays conservative by default.
         replay: ReplayPolicy::Unsafe,
         callers: Callers::BOTH,
         deferred: false,
@@ -267,7 +259,6 @@ fn bash_tool() -> DurableTool {
                     "duration_ms": outcome.duration_ms,
                 });
                 if is_error {
-                    // Non-zero exits are error results carrying the exit code.
                     return Err(ToolFailure {
                         kind: ToolFailureKind::Error,
                         message: text,

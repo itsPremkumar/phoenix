@@ -1,5 +1,3 @@
-//! Outbox Delivery Subsystem.
-
 pub mod delivery;
 pub mod queue;
 

@@ -1,17 +1,9 @@
-//! Feedback ledger repository over `brain_feedback_ledger`.
-//!
-//! Append-only quality signal: tool-health events, discovery misses, user
-//! corrections, applied improvements — every row carries its dimension so
-//! the health card can score a tool prefix (`tool_…`) against its own
-//! history.
-
 use surrealdb::types::SurrealValue;
 
 use uuid::Uuid;
 
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// One dimension's aggregated ledger health.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct DimensionStats {
     pub dimension: String,
@@ -21,7 +13,6 @@ pub struct DimensionStats {
     pub success_rate: f64,
 }
 
-/// One ledger row, as `by_event_type` returns it.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct LedgerRow {
     pub session_id: String,
@@ -32,7 +23,6 @@ pub struct LedgerRow {
     pub recorded_at: String,
 }
 
-/// Append-only quality signal over `brain_feedback_ledger`.
 pub struct FeedbackLedgerRepository {
     pool: BrainStore,
 }
@@ -42,7 +32,6 @@ impl FeedbackLedgerRepository {
         Self { pool }
     }
 
-    /// Append one feedback event.
     pub async fn record(
         &self,
         session_id: &Uuid,
@@ -71,7 +60,6 @@ impl FeedbackLedgerRepository {
         Ok(())
     }
 
-    /// Total rows in the ledger.
     pub async fn total_count(&self) -> Result<i64, String> {
         #[derive(surrealdb::types::SurrealValue)]
         struct Count {
@@ -91,7 +79,6 @@ impl FeedbackLedgerRepository {
         Ok(rows.first().map(|c| c.total).unwrap_or(0))
     }
 
-    /// A coarse ledger summary: total rows and distinct event kinds.
     pub async fn summary(&self) -> Result<(i64, usize), String> {
         #[derive(surrealdb::types::SurrealValue)]
         struct Count {
@@ -112,7 +99,6 @@ impl FeedbackLedgerRepository {
         Ok((total, rows.len()))
     }
 
-    /// Per-dimension aggregates whose dimension carries `prefix`.
     pub async fn stats_by_dimension(
         &self,
         prefix: &str,
@@ -120,7 +106,6 @@ impl FeedbackLedgerRepository {
         self.stats_by_dimension_since(prefix, None).await
     }
 
-    /// Per-dimension aggregates for rows recorded after `since`.
     pub async fn stats_by_dimension_since(
         &self,
         prefix: &str,
@@ -181,7 +166,6 @@ impl FeedbackLedgerRepository {
             .collect())
     }
 
-    /// The most recent rows of one event kind, newest first.
     pub async fn by_event_type(
         &self,
         event: &str,

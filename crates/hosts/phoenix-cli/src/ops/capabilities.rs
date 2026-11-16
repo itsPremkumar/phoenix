@@ -1,20 +1,3 @@
-//! `phoenix capabilities` — probe every Phoenix surface and report what works.
-//!
-//! "The feature is there" is not the same as "the feature works". This command is
-//! the measurement the plan (docs/CAPABILITY_PLAN.md, phase 0) turns into a gate:
-//! every row does the thing, or reports *off, on purpose* with a named reason, or
-//! reports a failure. The command exits non-zero when any row failed, so CI can
-//! treat a red row as the event it is.
-//!
-//! Three layers are probed:
-//!
-//! * the operator's own CLI surfaces, by running the same binary the operator runs;
-//! * the live service's API, when it is answering;
-//! * the features that only prove themselves by doing the thing: a memory record
-//!   written and read back, a thread opened and appended, a board message posted
-//!   and marked read, an automation scheduled and watched while it fires, and —
-//!   with `--deep`, which costs model calls — one full agent turn.
-
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -23,23 +6,17 @@ use phoenix_config::Config;
 use phoenix_storage_surrealdb::BoardRepository;
 use serde_json::json;
 
-/// How long one CLI probe may run. The slowest surfaces open the shared datastore,
-/// which waits out a transient lock or an unavailable server.
 const CLI_PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// How long one API probe may run.
 const API_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long a deep probe (model calls, scheduled work) may run.
 const DEEP_PROBE_TIMEOUT: Duration = Duration::from_secs(240);
 
-/// How long the automation probe waits for the one-shot to fire.
 const AUTOMATION_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
     Ok,
-    /// The feature is off and that is a decision, not a breakage.
     Off,
     Fail,
 }
@@ -101,7 +78,6 @@ impl Row {
     }
 }
 
-/// The first non-empty line, bounded so one row stays one row.
 fn first_line(text: &str) -> String {
     let line = text
         .lines()
@@ -119,7 +95,6 @@ fn first_line(text: &str) -> String {
     line[..end].to_string()
 }
 
-/// The CLI surfaces the operator runs. One entry is one probe.
 const CLI_PROBES: &[&[&str]] = &[
     &["features"],
     &["models", "list"],
@@ -128,8 +103,6 @@ const CLI_PROBES: &[&[&str]] = &[
     &["threads", "list"],
     &["sessions", "list"],
     &["jobs", "list"],
-    // The queue surface reads one thread's queue; the special case below points it
-    // at a thread that exists.
     QUEUE_PROBE_ARGS,
     &["automations", "list"],
     &["kanban", "list"],
@@ -148,7 +121,6 @@ const CLI_PROBES: &[&[&str]] = &[
     &["service", "status"],
 ];
 
-/// The API families the service serves. Each must answer for its row to be clean.
 const API_PROBES: &[&str] = &[
     "/api/features",
     "/api/ops/status",
@@ -168,8 +140,6 @@ const API_PROBES: &[&str] = &[
     "/api/brain/files",
 ];
 
-/// Features that are deliberately off, with the operator's reason. A feature named
-/// here but reported available by the service is probed, not reported off.
 const DELIBERATE_OFF: &[(&str, &str)] = &[
     ("image_generation", "reaches a paid provider; deliberately off"),
     ("tts", "sends audio to a provider; deliberately off"),
@@ -202,7 +172,6 @@ impl Service {
     }
 }
 
-/// Reach the live service, if it answers.
 async fn live_service(config: &Config) -> Option<Service> {
     let base = format!("http://{}:{}", config.server.bind, config.server.port);
     let client = reqwest::Client::builder()
@@ -219,11 +188,6 @@ async fn live_service(config: &Config) -> Option<Service> {
     Some(Service { base, client })
 }
 
-/// The newest thread this process's own store connection can see.
-///
-/// The queue probe borrows it instead of inventing a thread. The store is opened
-/// with the same owner label every CLI command uses, so what is visible here is
-/// exactly what `phoenix queue` would see.
 async fn newest_thread_from_store(config: &Config) -> Option<String> {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(
         &config.database.surreal,
@@ -236,13 +200,10 @@ async fn newest_thread_from_store(config: &Config) -> Option<String> {
     threads.into_iter().next().map(|thread| thread.id)
 }
 
-/// Run the probe matrix and print it. Returns the process exit code: 0 when every
-/// row is clean or off on purpose, 1 when any row failed.
 pub async fn run(json: bool, deep: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let mut rows: Vec<Row> = Vec::new();
 
-    // The service, first: most functional probes go through it.
     let service = live_service(&config).await;
     match &service {
         Some(_) => rows.push(Row::new(
@@ -261,9 +222,6 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
         )),
     }
 
-    // The queue probe needs a thread this process's own owner scope can see, so it
-    // borrows the newest thread through the same store the queue command reads —
-    // not the service's list, whose rows belong to the service's owner scope.
     let probe_thread = newest_thread_from_store(&config).await;
 
     probe_cli_surfaces(&config, probe_thread.as_deref(), &mut rows).await;
@@ -306,7 +264,6 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
     Ok(if failed > 0 { 1 } else { 0 })
 }
 
-/// Run every CLI surface probe as a subprocess of this binary.
 async fn probe_cli_surfaces(
     config: &Config,
     probe_thread: Option<&str>,
@@ -328,8 +285,6 @@ async fn probe_cli_surfaces(
     for probe in CLI_PROBES {
         let started = Instant::now();
         if *probe == QUEUE_PROBE_ARGS {
-            // The queue surface reads one thread's queue, not a global list; borrow
-            // a thread that exists instead of inventing one.
             let Some(thread) = probe_thread else {
                 rows.push(Row::new(
                     "cli",
@@ -362,10 +317,8 @@ async fn probe_cli_surfaces(
     let _ = config;
 }
 
-/// The probe that reads the queue surface differently from the others.
 const QUEUE_PROBE_ARGS: &[&str] = &["queue"];
 
-/// Run one CLI probe and classify its outcome.
 async fn run_cli_probe(
     program: &std::path::Path,
     arguments: &[String],
@@ -414,7 +367,6 @@ async fn run_cli_probe(
     }
 }
 
-/// Probe the API families.
 async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
     for path in API_PROBES {
         let started = Instant::now();
@@ -460,13 +412,6 @@ async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
     }
 }
 
-/// The tool families the model is expected to be able to call, and the tools
-/// that make each one up.
-///
-/// The switch that turns a family on is the operator's configuration. A family
-/// whose switch is off reads *off, on purpose*; a family whose switch is on but
-/// whose tools the live registry does not carry reads *FAIL* — that is the "the
-/// flag is on and the tool is absent" failure the harness exists to catch.
 const TOOL_FAMILIES: &[(&str, &[&str])] = &[
     ("web", &["web_search", "web_extract"]),
     ("browser", &["browser_navigate"]),
@@ -482,11 +427,6 @@ const TOOL_FAMILIES: &[(&str, &[&str])] = &[
     ("computer", &["computer_observe", "computer_act"]),
 ];
 
-/// Whether the operator turned a tool family on, and why not when they did not.
-///
-/// The answer comes from the operator's configuration, not from the service: a
-/// family the operator never asked for is off on purpose, and a family they did
-/// ask for must be registered.
 fn tool_family_switch(config: &Config, family: &str) -> (bool, String) {
     let has_workspace = !config.security.workspace_roots.is_empty();
     match family {
@@ -533,11 +473,6 @@ fn tool_family_switch(config: &Config, family: &str) -> (bool, String) {
     }
 }
 
-/// Check that the tools the operator asked for are actually registered.
-///
-/// The service's own catalogue is the evidence: a tool the operator's
-/// configuration enables and the catalogue does not carry is a failure, because
-/// the model can never call it.
 async fn probe_tool_families(service: &Service, config: &Config, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let catalogue = service.get_json("/api/tools").await;
@@ -592,8 +527,6 @@ async fn probe_tool_families(service: &Service, config: &Config, rows: &mut Vec<
     }
 }
 
-/// Carry the service's own feature report into the matrix: every feature the
-/// service knows about reads `working` or `off` with a reason.
 async fn probe_feature_report(service: &Service, config: &Config, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let report = service.get_json("/api/features").await;
@@ -663,7 +596,6 @@ async fn probe_feature_report(service: &Service, config: &Config, rows: &mut Vec
     }
 }
 
-/// Whether a feature name maps to a configuration switch that is off.
 fn config_is_off(config: &Config, name: &str) -> bool {
     match name {
         "deep_research" => !config.tools.deep_research,
@@ -672,14 +604,11 @@ fn config_is_off(config: &Config, name: &str) -> bool {
         "web_render" => !config.tools.web_render,
         "web_archive" => !config.tools.web_archive,
         "browser_control" => !config.tools.browser,
-        // With authentication off the service runs as the single local operator,
-        // so the identity surface is closed on purpose.
         "identity" => !config.auth.enabled,
         _ => false,
     }
 }
 
-/// Write a memory record through the service, read it back, withdraw it.
 async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let token = std::time::SystemTime::now()
@@ -737,7 +666,6 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         ));
         return;
     };
-    // Read it back through the list, then withdraw it so a probe leaves nothing behind.
     let found = service
         .get_json("/api/memory/records?limit=200")
         .await
@@ -775,13 +703,6 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     }
 }
 
-/// Reinforce the records the store already holds.
-///
-/// Reading a record must reinforce it: the recall is what teaches the memory
-/// that the record was worth keeping. A record whose fields the substrate
-/// schema added later cannot be read back at all, so the reinforcement is where
-/// that shows up — and only on the records that predate the schema, which is
-/// why the probe walks the store's own records rather than one it just wrote.
 async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let ids = service
@@ -845,7 +766,6 @@ async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
     ));
 }
 
-/// Open a thread through the service, append a message, read it back.
 async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let thread_id = match service
@@ -873,10 +793,6 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
         return;
     };
     let elapsed = started.elapsed();
-    // Appending a message may also start a model turn; a provider that is rate
-    // limited or slow answers with an error even though the message itself is
-    // already durable. The probe's claim is the thread layer, so persistence is
-    // what is judged: the message must read back.
     let _ = service
         .client
         .post(service.api(&format!("/api/threads/{thread_id}/messages")))
@@ -898,7 +814,6 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
                 })
         })
         .unwrap_or(false);
-    // The probe thread is disposable; remove it so the operator's list stays clean.
     let _ = service
         .client
         .delete(service.api(&format!("/api/threads/{thread_id}")))
@@ -923,8 +838,6 @@ async fn probe_thread_roundtrip(service: &Service, rows: &mut Vec<Row>) {
     }
 }
 
-/// Schedule a one-shot automation a few seconds out and watch it fire. This is the
-/// scheduler-and-worker loop, end to end, without costing a model call.
 async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let fire_at = (chrono::Utc::now() + chrono::Duration::seconds(8)).to_rfc3339();
@@ -935,9 +848,6 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
             "name": "capabilities-probe",
             "schedule": {"kind": "at", "at": fire_at},
             "payload": {"kind": "system_event", "text": "The capabilities probe scheduled this."},
-            // The job must survive its own run: a one-shot kept after the run is
-            // the only way its run record stays readable for the probe. The
-            // cleanup below deletes it either way.
             "keep_after_run": true,
         }))
         .send()
@@ -965,7 +875,6 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
         ));
         return;
     };
-    // The scheduler ticks every few seconds; a fired run is visible within the window.
     let deadline = Instant::now() + AUTOMATION_WINDOW;
     let mut outcome = Status::Fail;
     let mut detail = format!("the automation never fired within {}s", AUTOMATION_WINDOW.as_secs());
@@ -1002,7 +911,6 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
             break;
         }
     }
-    // Clean the probe up, whatever the outcome.
     let _ = service
         .client
         .delete(service.api(&format!("/api/automations/{automation_id}")))
@@ -1017,8 +925,6 @@ async fn probe_automation_fires(service: &Service, rows: &mut Vec<Row>) {
     ));
 }
 
-/// One full agent turn through the service: the model is called, the run completes,
-/// and the answer is in the transcript.
 async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let thread_id = match service
@@ -1053,9 +959,6 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
         .send()
         .await;
     let elapsed = started.elapsed();
-    // The wait endpoint runs the turn and answers with the terminal state. A
-    // refusal here is a provider outage or a rate limit — the agent layer is not
-    // broken, and the row has to say which it was.
     enum Turn {
         Completed(serde_json::Value),
         Refused(String),
@@ -1079,9 +982,6 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
         .await;
     match turn {
         Turn::Completed(body) => {
-            // The wait response names the terminal state `status` (run-state
-            // spellings appear under `state` on the detail surface); accept either
-            // so the probe follows the run, not the field name.
             let state = body
                 .get("status")
                 .and_then(|value| value.as_str())
@@ -1129,9 +1029,6 @@ async fn probe_agent_turn(service: &Service, rows: &mut Vec<Row>) {
     }
 }
 
-/// Open the shared datastore from this very process and drive the coordination
-/// board end to end: post, list, mark read. This proves a CLI process reaches the
-/// same state the service holds, and that the schema is current.
 async fn probe_store_and_board(config: &Config, rows: &mut Vec<Row>) {
     let started = Instant::now();
     let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_settings(

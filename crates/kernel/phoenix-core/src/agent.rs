@@ -1,8 +1,5 @@
-//! Safe specialist focus profiles shared by agent execution and orchestration.
-
 use serde::{Deserialize, Serialize};
 
-/// Narrow specialist focus profiles. A role never changes a task's tool permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialistRole {

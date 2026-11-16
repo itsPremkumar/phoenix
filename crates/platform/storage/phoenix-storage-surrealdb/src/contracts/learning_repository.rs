@@ -1,5 +1,3 @@
-//! Feedback evidence, learned decisions, and belief repository contract.
-
 use crate::{
     feedback::{FeedbackEvent, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision},
     FeedbackKind,

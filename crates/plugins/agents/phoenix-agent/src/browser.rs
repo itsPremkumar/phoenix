@@ -1,16 +1,9 @@
-//! Durable browser observation. HTTP connections never own or restart the agent loop.
-
 use super::*;
 use phoenix_models::PublicDiagnostic;
 use phoenix_security::Redactor;
 use std::time::Duration;
 
 impl AgentRunner {
-    /// Resolve and apply an explicitly requested model to a runner clone.
-    ///
-    /// The override is per-run: shared server configuration and sibling turns keep
-    /// their configured default. Unknown models and disabled providers are refused
-    /// before execution instead of silently falling back to another model.
     pub fn with_model_override(&self, requested: &str) -> Result<Self> {
         let requested = requested.trim();
         if requested.is_empty() || requested.len() > 256 {
@@ -40,9 +33,6 @@ impl AgentRunner {
         Ok(runner)
     }
 
-    /// Admit a thread run through the configured conversation and run repositories,
-    /// then execute it independently of the HTTP connection. Unlike the browser
-    /// transport adapter below, this path remains on the selected primary database.
     pub async fn start_api_run(
         &self,
         run_id: RunId,
@@ -124,8 +114,6 @@ impl AgentRunner {
         Ok(true)
     }
 
-    /// Start a browser turn once, returning after durable admission. Retrying the same ID
-    /// and body only observes the accepted run, including when it has already finished.
     pub async fn start_browser_run(
         &self,
         run_id: RunId,
@@ -179,7 +167,6 @@ impl AgentRunner {
         runner.config.default_model = Some(model_id);
         let (tx, rx) = mpsc::channel(32);
         let journal = runner.clone();
-        // This receiver is a database writer, not the HTTP body. Disconnects do not cancel it.
         tokio::spawn(async move {
             journal
                 .journal_browser_stream(run_id, run_id.to_string(), rx)
@@ -227,8 +214,6 @@ impl AgentRunner {
         Ok(true)
     }
 
-    /// Continue an already decided exact call in the background, on the same run and model.
-    /// The normal consume transaction still fences the actual tool execution.
     pub async fn resume_browser_approval(&self, approval_id: ApprovalId) -> Result<(RunId, bool)> {
         let run_permit = self
             .run_admission
@@ -328,7 +313,6 @@ impl AgentRunner {
                     })
                     .await;
                 if !matches!(&error, PhoenixError::ApprovalRequired { .. }) {
-                    // Includes errors occurring before the loop acquired its active guard.
                     if let Ok(Some(row)) = self.store.get_run(run).await {
                         if RunState::parse(&row.state).is_some_and(|state| !state.is_terminal()) {
                             let terminal = if matches!(&error, PhoenixError::Cancelled) {

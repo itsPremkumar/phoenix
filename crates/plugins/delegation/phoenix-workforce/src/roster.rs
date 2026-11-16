@@ -1,5 +1,3 @@
-//! Agent workforce roster and role assignment.
-
 use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};

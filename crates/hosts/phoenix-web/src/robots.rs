@@ -1,57 +1,31 @@
-//! `robots.txt`, sitemaps and feed discovery.
-//!
-//! A crawler that ignores `robots.txt` is a crawler that gets a site to block it, and a
-//! site that blocks it blocks everyone else on that network too. The rules are read
-//! before the first request and obeyed exactly.
-//!
-//! The `robots.txt` parser implements the part of RFC 9309 that matters in practice:
-//! user-agent groups, `Allow` and `Disallow` with the `*` and `$` wildcards, the
-//! longest-match rule, `Crawl-delay`, and the `Sitemap` directive.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::http::WebClient;
 
-/// A rule from a `robots.txt` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
-    /// Whether the rule allows or disallows.
     pub allow: bool,
-    /// The path pattern.
     pub path: String,
 }
 
-/// The rules that apply to one user agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Group {
-    /// The rules, in the order they were written.
     pub rules: Vec<Rule>,
-    /// The crawl delay, in seconds.
     pub crawl_delay: Option<u64>,
-    /// The sitemaps the file names.
     pub sitemaps: Vec<String>,
 }
 
-/// A parsed `robots.txt`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Robots {
-    /// The rules per user agent, lowercased.
     groups: HashMap<String, Group>,
-    /// The sitemaps named outside any group.
     pub sitemaps: Vec<String>,
 }
 
 impl Robots {
-    /// Parse a `robots.txt`.
     pub fn parse(text: &str, user_agent: &str) -> Self {
         let mut robots = Robots::default();
-        // The agents a group names. A group is one or more `User-agent` lines followed
-        // by its rules, and the rules apply to every agent in the group.
         let mut agents: Vec<String> = Vec::new();
-        // Whether the last directive was a user-agent line. A user-agent line after a
-        // rule starts a new group; a user-agent line after a user-agent line joins the
-        // group that is being read.
         let mut last_was_agent = false;
         for raw in text.lines() {
             let line = raw.split('#').next().unwrap_or_default().trim();
@@ -113,10 +87,6 @@ impl Robots {
         robots
     }
 
-    /// The group that applies to a user agent.
-    ///
-    /// The most specific match wins: an exact name beats a prefix, and a prefix beats
-    /// the wildcard group.
     pub fn group_for(&self, user_agent: &str) -> Option<&Group> {
         let agent = user_agent.to_ascii_lowercase();
         if let Some(group) = self.groups.get(&agent) {
@@ -137,16 +107,13 @@ impl Robots {
         self.groups.get("*")
     }
 
-    /// Whether a path may be fetched.
     pub fn is_allowed(&self, path: &str, user_agent: &str) -> bool {
         let Some(group) = self.group_for(user_agent) else {
             return true;
         };
-        // The longest matching rule wins. A tie goes to `Allow`, as RFC 9309 requires.
         let mut best: Option<(bool, usize)> = None;
         for rule in &group.rules {
             if rule.path.is_empty() {
-                // `Disallow:` with no value allows everything, so it never matches.
                 continue;
             }
             if !matches_path(&rule.path, path) {
@@ -169,14 +136,12 @@ impl Robots {
         }
     }
 
-    /// The crawl delay that applies to a user agent.
     pub fn crawl_delay(&self, user_agent: &str) -> Option<Duration> {
         self.group_for(user_agent)
             .and_then(|group| group.crawl_delay)
             .map(Duration::from_secs)
     }
 
-    /// The sitemaps the file names, from the groups and from the top level.
     pub fn sitemap_urls(&self) -> Vec<String> {
         let mut out: Vec<String> = self.sitemaps.clone();
         for group in self.groups.values() {
@@ -190,12 +155,9 @@ impl Robots {
     }
 }
 
-/// Whether a path pattern matches a path.
 fn matches_path(pattern: &str, path: &str) -> bool {
-    // The `$` at the end anchors the pattern to the end of the path.
     let anchored = pattern.ends_with('$');
     let pattern = pattern.trim_end_matches('$');
-    // `*` matches any run of characters.
     let parts: Vec<&str> = pattern.split('*').collect();
     if parts.len() == 1 {
         if anchored {
@@ -233,11 +195,6 @@ fn matches_path(pattern: &str, path: &str) -> bool {
     true
 }
 
-/// Fetch and parse the `robots.txt` of a site.
-///
-/// A site with no `robots.txt` allows everything, and a `robots.txt` that cannot be
-/// read is treated as absent rather than as a denial: refusing to crawl because a
-/// server returned a 500 would make the tool useless exactly when it is needed.
 pub async fn fetch_robots(client: &WebClient, base_url: &str, user_agent: &str) -> Robots {
     let Ok(parsed) = url::Url::parse(base_url) else {
         return Robots::default();

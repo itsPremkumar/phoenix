@@ -1,5 +1,3 @@
-//! SurrealDB adapter for session snapshots and import adapters.
-
 use crate::session_snapshot::{
     snapshot_checksum, validate_snapshot_state, ImportRecord, SessionSnapshot,
     SessionSnapshotRepository, SNAPSHOT_FORMAT_VERSION,

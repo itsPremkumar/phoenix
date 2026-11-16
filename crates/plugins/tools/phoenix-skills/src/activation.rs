@@ -1,49 +1,18 @@
-//! Skill activation criteria: when a skill is *offered* to the model.
-//!
-//! A skill's `SKILL.md` may declare an `activation:` block. That block is **data, not
-//! authority**: it can widen *when* a skill is surfaced, never *what* the skill may do.
-//! Authority lives in the tool registry and the permission policy.
-//!
-//! The criteria are deliberately bounded. A skill manifest is untrusted input, and an
-//! unbounded regex or an unbounded keyword list is a denial-of-service vector against the
-//! prompt. Every limit below is enforced, not advisory.
-
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The most keywords a single skill may declare.
 pub const MAX_KEYWORDS_PER_SKILL: usize = 20;
-/// The most veto keywords a single skill may declare.
 pub const MAX_EXCLUDE_KEYWORDS_PER_SKILL: usize = 20;
-/// The most activation patterns a single skill may declare.
 pub const MAX_PATTERNS_PER_SKILL: usize = 5;
-/// The most tags a single skill may declare.
 pub const MAX_TAGS_PER_SKILL: usize = 10;
-/// The shortest accepted keyword, tag or pattern token.
 pub const MIN_TOKEN_LENGTH: usize = 3;
-/// The shortest accepted word inside a multi-word keyword.
 pub const MIN_KEYWORD_WORD_LENGTH: usize = 2;
-/// The most words a single keyword may contain.
-///
-/// A keyword is a *phrase*, not a bag of words. "tech debt" is one trigger; "tech" and
-/// "debt" as two separate triggers would fire on unrelated sentences.
 pub const MAX_KEYWORD_WORDS: usize = 4;
-/// The largest compiled activation pattern. A pattern whose compiled program is larger than
-/// this is rejected rather than silently truncated.
 pub const MAX_COMPILED_PATTERN_BYTES: usize = 64 * 1024;
-/// The largest source text of a single activation pattern.
-///
-/// The compiled-size limit is the real defence, but it measures the *compiled* program and
-/// the compiler is free to optimise a pattern into something small. A source-length bound
-/// is therefore also enforced: it is a hard guarantee that does not depend on how the
-/// regex engine chooses to represent a pattern.
 pub const MAX_PATTERN_SOURCE_BYTES: usize = 4 * 1024;
-/// The smallest accepted `max_context_tokens`.
 pub const MIN_MAX_CONTEXT_TOKENS: u32 = 1_000;
-/// The largest accepted `max_context_tokens`.
 pub const MAX_MAX_CONTEXT_TOKENS: u32 = 2_000;
-/// The default context budget for an activated skill.
 pub const DEFAULT_MAX_CONTEXT_TOKENS: u32 = 1_000;
 
 #[derive(Debug, Error)]
@@ -54,11 +23,6 @@ pub enum ActivationError {
     Pattern(String),
 }
 
-/// The activation contract declared by a skill manifest.
-///
-/// `keywords` are the curated triggers. `exclude_keywords` are vetoes: a single match
-/// forces the score to zero no matter how many other keywords matched. `patterns` are
-/// regular expressions for the cases a keyword cannot express.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ActivationCriteria {
     #[serde(default)]
@@ -74,8 +38,6 @@ pub struct ActivationCriteria {
 }
 
 impl ActivationCriteria {
-    /// Criteria that activate on nothing. A skill with no criteria is only ever offered by
-    /// an explicit request.
     pub fn never() -> Self {
         Self {
             max_context_tokens: DEFAULT_MAX_CONTEXT_TOKENS,
@@ -103,7 +65,6 @@ impl ActivationCriteria {
         self
     }
 
-    /// Whether this skill declares any criterion at all.
     pub fn is_empty(&self) -> bool {
         self.keywords.is_empty()
             && self.exclude_keywords.is_empty()
@@ -111,7 +72,6 @@ impl ActivationCriteria {
             && self.tags.is_empty()
     }
 
-    /// Enforce every bound. Returns the first violation with the offending field named.
     pub fn enforce_limits(&self) -> Result<(), ActivationError> {
         if self.keywords.len() > MAX_KEYWORDS_PER_SKILL {
             return Err(ActivationError::Invalid {
@@ -233,8 +193,6 @@ impl ActivationCriteria {
         Ok(())
     }
 
-    /// The context budget, clamped into the accepted range. An absent value uses the
-    /// default rather than zero, so a malformed manifest cannot starve a skill.
     pub fn effective_max_context_tokens(&self) -> u32 {
         if self.max_context_tokens == 0 {
             DEFAULT_MAX_CONTEXT_TOKENS
@@ -244,11 +202,6 @@ impl ActivationCriteria {
         }
     }
 
-    /// Compile the declared patterns.
-    ///
-    /// The compiled-size limit is the load-bearing part: a catastrophic pattern is rejected
-    /// at load time instead of stalling a turn. The `regex` crate's own size limit does the
-    /// measuring, so the bound is on the compiled program rather than on the source text.
     pub fn compile_patterns(&self) -> Result<Vec<Regex>, ActivationError> {
         let mut compiled = Vec::with_capacity(self.patterns.len());
         for pattern in &self.patterns {
@@ -268,23 +221,12 @@ impl ActivationCriteria {
     }
 }
 
-/// A parsed `activation:` block.
-///
-/// The frontmatter Phoenix reads is YAML-ish, not YAML: it is a flat key/value dialect with
-/// one level of nesting. This parser handles that dialect exactly and nothing more.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActivationBlock {
     pub criteria: ActivationCriteria,
-    /// Keys that were present but not understood. A skill that carries an unknown key is
-    /// still loaded; the note exists so a human can see the mismatch.
     pub notes: Vec<String>,
 }
 
-/// Parse the `activation:` block out of a frontmatter section.
-///
-/// An absent block yields empty criteria and no notes. A malformed block yields empty
-/// criteria and a note, never a panic: a broken manifest must not stop the skill from
-/// loading, it must only stop the skill from auto-activating.
 pub fn parse_activation_block(front: &str) -> ActivationBlock {
     let mut block = ActivationBlock::default();
     let mut lines = front.lines().enumerate().peekable();
@@ -303,8 +245,6 @@ pub fn parse_activation_block(front: &str) -> ActivationBlock {
             continue;
         }
 
-        // Collect the nested block: every following line that is blank or more indented
-        // than the `activation:` key.
         let mut nested: Vec<String> = Vec::new();
         while let Some((_, next)) = lines.peek() {
             let next_trimmed = next.trim();
@@ -376,7 +316,6 @@ pub fn parse_activation_block(front: &str) -> ActivationBlock {
     block
 }
 
-/// Parse `key: [a, b, c]` into its members. An empty value yields nothing.
 fn parse_inline_list(value: &str) -> Vec<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -487,8 +426,6 @@ mod tests {
 
     #[test]
     fn an_oversized_pattern_is_rejected_at_the_source_length_bound() {
-        // A source-length bound is a hard guarantee: it does not depend on how the regex
-        // engine chooses to represent the pattern.
         let pattern = format!("(?:{})", "a".repeat(MAX_PATTERN_SOURCE_BYTES + 1));
         let criteria = ActivationCriteria {
             patterns: vec![pattern],

@@ -10,10 +10,6 @@ use std::collections::HashMap;
 
 pub const DEFAULT_CONTEXT_LIMIT: usize = 128_000;
 
-/// Request param keys that describe model-family-agnostic reasoning behavior and
-/// are therefore safe to carry across a model switch or subagent delegation.
-/// Provider-specific keys (e.g. `anthropic_beta`) are deliberately excluded so
-/// they can't bleed into a request targeting a different model family.
 const INHERITED_SESSION_PARAM_KEYS: &[&str] = &[
     "thinking_effort",
     "thinking_budget",
@@ -23,8 +19,6 @@ const INHERITED_SESSION_PARAM_KEYS: &[&str] = &[
     "preserve_unsigned_thinking",
 ];
 
-/// Request params goose consumes itself: formats that forward unknown params into
-/// the payload must skip these, or the provider gets an unrecognized wire parameter.
 pub fn is_goose_internal_request_param(key: &str) -> bool {
     matches!(
         key,
@@ -46,15 +40,12 @@ pub struct ModelConfig {
     pub max_tokens: Option<i32>,
     pub toolshim: bool,
     pub toolshim_model: Option<String>,
-    /// Provider-specific request parameters (e.g., anthropic_beta headers)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_params: Option<HashMap<String, Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_vision: Option<bool>,
-    /// Per-request HTTP headers attached to outgoing provider calls.
-    /// Never serialized into request bodies.
     #[serde(skip)]
     pub request_headers: Option<HashMap<String, String>>,
 }
@@ -118,9 +109,6 @@ impl ModelConfig {
     }
 
     fn canonical_model(&self, provider_name: &str) -> Option<crate::canonical::CanonicalModel> {
-        // Try canonical lookup with the full model name first, then fall back
-        // to the name with reasoning-effort suffixes stripped (e.g.
-        // "databricks-gpt-5.4-high" → "databricks-gpt-5.4").
         crate::canonical::maybe_get_canonical_model(provider_name, &self.model_name).or_else(|| {
             let (base, _effort) = extract_reasoning_effort(&self.model_name);
             if base != self.model_name {
@@ -242,9 +230,6 @@ impl ModelConfig {
     }
 
     pub fn with_default_thinking_effort(mut self, effort: Option<ThinkingEffort>) -> Self {
-        // Guard on raw-param presence rather than parseability: a persisted
-        // harness value like "default" doesn't parse into ThinkingEffort but
-        // is still an explicit user pick that must not be overwritten.
         if self.request_param::<String>("thinking_effort").is_none() {
             if let Some(effort) = effort {
                 self = self.with_thinking_effort(effort);
@@ -411,9 +396,6 @@ impl ModelConfig {
             .unwrap_or(false)
     }
 
-    /// Set the prompt-cache TTL requested from providers that support one
-    /// (currently the Anthropic message format). Valid values are "5m" and
-    /// "1h"; absent means the provider default (5m).
     pub fn with_cache_ttl(self, ttl: &str) -> Self {
         self.with_merged_request_params(HashMap::from([(
             "cache_ttl".to_string(),
@@ -421,10 +403,6 @@ impl ModelConfig {
         )]))
     }
 
-    /// Remove any prompt-cache TTL request parameter. The TTL is
-    /// configuration state, not session state: callers that resume a
-    /// persisted config drop the stored value and re-derive it from the
-    /// current configuration so a clamped run never sticks to the session.
     pub fn without_cache_ttl(mut self) -> Self {
         if let Some(params) = self.request_params.as_mut() {
             params.remove("cache_ttl");
@@ -435,10 +413,6 @@ impl ModelConfig {
         self
     }
 
-    /// Clamp the prompt-cache TTL back to the provider default (5m).
-    /// Burst-only surfaces (headless runs, subagents, scheduled recipes) call
-    /// this so a user-level 1h opt-in never pays the 2x cache-write premium on
-    /// workloads that finish in one burst and cannot idle.
     pub fn with_cache_ttl_clamped(self) -> Self {
         if self.cache_ttl().is_some_and(|ttl| ttl != "5m") {
             self.with_cache_ttl("5m")
@@ -729,12 +703,8 @@ mod tests {
             let mut params = HashMap::new();
             params.insert("thinking_effort".to_string(), serde_json::json!("low"));
             let mut config = ModelConfig::new("o3-mini-high");
-            // Suffix was already normalized during new(), but if request_params
-            // were set before construction, the suffix would not be stripped.
-            // Verify the normalized state:
             assert_eq!(config.model_name, "o3-mini");
 
-            // Now simulate setting explicit effort after construction
             config.request_params = Some(params);
             assert_eq!(config.thinking_effort(), Some(ThinkingEffort::Low));
         }
@@ -906,7 +876,6 @@ mod tests {
                 ("GOOSE_CONTEXT_LIMIT", None::<&str>),
             ]);
 
-            // "gpt-5.6-sol-xhigh" should resolve via "gpt-5.6-sol"
             let config = ModelConfig::new("gpt-5.6-sol-xhigh").with_canonical_limits("openai");
             assert_eq!(config.max_tokens, Some(128_000));
             assert_eq!(config.reasoning, Some(true));
@@ -946,7 +915,6 @@ mod tests {
                 ("GOOSE_MAX_TOKENS", None::<&str>),
                 ("GOOSE_CONTEXT_LIMIT", None::<&str>),
             ]);
-            // gpt-4o is a vision model in the canonical catalog (image input modality).
             let config = ModelConfig::new("gpt-4o").with_canonical_limits("openai");
             assert_eq!(config.supports_vision, Some(true));
         }

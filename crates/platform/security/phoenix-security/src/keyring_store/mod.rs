@@ -45,17 +45,11 @@ impl fmt::Debug for CredentialStoreError {
 impl Error for CredentialStoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            // Do not expose payload-bearing variants to error-chain formatters.
             Self::Other(KeyringError::Ambiguous(_) | KeyringError::BadEncoding(_)) => None,
             Self::Other(error) => Some(error),
         }
     }
 }
-
-// NOTE: the original phoenix-keyring-store crate declared
-// `#[cfg(test)] #[path = "error_display_tests.rs"]` but the file was never
-// committed (verified in git history), so its test target never compiled.
-// The dangling declaration was removed when the crate moved here.
 
 mod error_kind;
 
@@ -65,7 +59,6 @@ impl From<CredentialStoreError> for std::io::Error {
     }
 }
 
-/// Shared credential store abstraction for keyring-backed implementations.
 pub trait KeyringStore: Debug + Send + Sync {
     fn load(&self, service: &str, account: &str) -> Result<Option<String>, CredentialStoreError>;
     fn save(&self, service: &str, account: &str, value: &str) -> Result<(), CredentialStoreError>;

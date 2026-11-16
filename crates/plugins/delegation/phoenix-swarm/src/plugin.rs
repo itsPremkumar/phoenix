@@ -1,9 +1,3 @@
-//! Plugin-host adapter for the existing swarm domain implementation.
-//!
-//! This is intentionally an adapter, not a second swarm implementation: identity,
-//! leases, messaging, planning, replay, and persistence remain the services in this
-//! crate. Applications register this plugin with the normal Phoenix plugin host.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -15,15 +9,8 @@ use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManife
 use crate::config::SwarmConfig;
 use crate::storage::SwarmStore;
 
-/// Typed plugin-host service carrying the configured swarm persistence contract.
-///
-/// The wrapper lets plugins retrieve the trait-object store through `PluginContext`
-/// without exposing database credentials or a second connection factory.
 pub struct SwarmStoreService(pub Arc<dyn SwarmStore>);
 
-/// Validated operational limits for the host's Swarm API and services. Database
-/// endpoint/namespace settings are intentionally excluded: storage is injected by
-/// the application and remains on Phoenix's selected primary database.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SwarmPluginSettings {
@@ -91,10 +78,8 @@ impl SwarmPluginSettings {
     }
 }
 
-/// Typed host service containing validated Swarm configuration.
 pub struct SwarmConfigService(pub Arc<SwarmConfig>);
 
-/// Registers Phoenix's swarm store as a managed plugin capability.
 pub struct SwarmPlugin {
     manifest: PluginManifest,
     store: Arc<dyn SwarmStore>,
@@ -164,9 +149,6 @@ impl PhoenixPlugin for SwarmPlugin {
         Ok(())
     }
 
-    /// Verify the registered backend remains reachable after activation. This is a
-    /// read-only probe against the event cursor, so health checks do not alter swarm
-    /// history or issue credentials as a side effect.
     async fn health_check(&self) -> Result<(), String> {
         self.store
             .next_event_seq()

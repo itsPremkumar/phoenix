@@ -1,40 +1,3 @@
-//! The plugin registry: browse, search, install, enable, disable and remove plugin packages.
-//!
-//! OpenClaw 2.0 gives administrators one surface for the whole plugin lifecycle. Phoenix's
-//! plugin kernel is *linked* — trusted Rust code compiled into the binary — so a registry
-//! package is not native code. A package is a **declarative** plugin: a manifest that declares
-//! tools, their schemas, their risk class and their bounded behaviour.
-//!
-//! That restriction is the point. A declarative package cannot load a library, cannot run
-//! arbitrary code at install time, and cannot widen its own permissions: everything it does is
-//! bounded by the same policy, sandbox and output limits as a built-in tool, and the operator
-//! still has to grant each permission it requests.
-//!
-//! A package is a directory containing a `phoenix-plugin.json` manifest:
-//!
-//! ```json
-//! {
-//!   "id": "acme.status",
-//!   "version": "1.0.0",
-//!   "api_version": 1,
-//!   "category": "integration",
-//!   "subcategory": "status",
-//!   "description": "Report the status of the Acme deployment",
-//!   "capabilities": ["tool.acme_status"],
-//!   "requested_permissions": ["tools.register"],
-//!   "tools": [
-//!     {
-//!       "name": "acme_status",
-//!       "description": "Fetch the Acme deployment status",
-//!       "risk": "external",
-//!       "input_schema": { "type": "object", "properties": {} },
-//!       "kind": "http",
-//!       "config": { "url": "https://status.acme.example/api/status" }
-//!     }
-//!   ]
-//! }
-//! ```
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -44,22 +7,16 @@ use thiserror::Error;
 
 use crate::{is_valid_plugin_id, PluginActivation, PLUGIN_API_VERSION};
 
-/// The manifest file name inside a package directory.
 pub const MANIFEST_FILE: &str = "phoenix-plugin.json";
 
-/// The state file that records which packages are enabled and what they were granted.
 pub const STATE_FILE: &str = "registry.json";
 
-/// The largest a package manifest may be, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 
-/// The largest a package directory may hold, in bytes.
 pub const MAX_PACKAGE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The largest number of files a package may hold.
 pub const MAX_PACKAGE_FILES: usize = 512;
 
-/// Errors raised by the registry.
 #[derive(Debug, Error)]
 pub enum RegistryError {
     #[error("the plugin registry has no root directory")]
@@ -80,48 +37,33 @@ pub enum RegistryError {
     Io(String),
 }
 
-/// How a declarative tool behaves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ToolKind {
-    /// Perform a bounded HTTP request.
     Http {
-        /// The URL to request. It is checked against the egress guard on every call.
         url: String,
-        /// The HTTP method. Defaults to `GET`.
         #[serde(default)]
         method: Option<String>,
-        /// A request body, for methods that take one.
         #[serde(default)]
         body: Option<String>,
-        /// Additional headers.
         #[serde(default)]
         headers: BTreeMap<String, String>,
     },
-    /// Run an allowlisted program.
     Command {
-        /// The program to run. It must be on the operator's shell allowlist.
         program: String,
-        /// The arguments.
         #[serde(default)]
         args: Vec<String>,
     },
 }
 
-/// One declarative tool a package contributes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclarativeTool {
-    /// The tool name. It must be unique across the registry.
     pub name: String,
-    /// What the tool does.
     pub description: String,
-    /// The risk class that drives the approval policy.
     #[serde(default = "default_risk")]
     pub risk: String,
-    /// The JSON Schema of the arguments object.
     #[serde(default)]
     pub input_schema: Value,
-    /// The behaviour.
     #[serde(flatten)]
     pub kind: ToolKind,
 }
@@ -130,36 +72,24 @@ fn default_risk() -> String {
     "external".into()
 }
 
-/// The manifest of a plugin package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageManifest {
-    /// The stable plugin id, for example `acme.status`.
     pub id: String,
-    /// The package version.
     pub version: String,
-    /// The plugin API version the package was written against.
     #[serde(default = "default_api_version")]
     pub api_version: u32,
-    /// Optional inventory category shared with linked and external plugins.
-    /// Existing package manifests without taxonomy remain valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
-    /// Optional second-level inventory taxonomy; supplied with `category`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subcategory: Option<String>,
-    /// A one-line description.
     #[serde(default)]
     pub description: String,
-    /// The plugin ids this package depends on.
     #[serde(default)]
     pub dependencies: Vec<String>,
-    /// The capabilities the package contributes.
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// The permissions the package asks for.
     #[serde(default)]
     pub requested_permissions: Vec<String>,
-    /// The tools the package contributes.
     #[serde(default)]
     pub tools: Vec<DeclarativeTool>,
 }
@@ -169,7 +99,6 @@ fn default_api_version() -> u32 {
 }
 
 impl PackageManifest {
-    /// Read and validate the manifest of a package directory.
     pub fn read(directory: &Path) -> Result<Self, RegistryError> {
         let path = directory.join(MANIFEST_FILE);
         let metadata = std::fs::metadata(&path).map_err(|error| {
@@ -191,7 +120,6 @@ impl PackageManifest {
         Ok(manifest)
     }
 
-    /// Check the manifest against the host's rules.
     pub fn validate(&self) -> Result<(), RegistryError> {
         if !is_valid_plugin_id(&self.id) {
             return Err(RegistryError::InvalidPackage(
@@ -302,48 +230,30 @@ impl PackageManifest {
     }
 }
 
-/// The persisted state of the registry.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RegistryState {
-    /// The activation of each installed package.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
 }
 
-/// An installed package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledPackage {
-    /// The manifest of the package.
     pub manifest: PackageManifest,
-    /// Whether the package is enabled.
     pub enabled: bool,
-    /// The permissions the operator granted.
     pub granted_permissions: Vec<String>,
-    /// Where the package lives.
     pub path: PathBuf,
 }
 
-/// The report of an upgrade.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpgradeReport {
-    /// The plugin that was upgraded.
     pub id: String,
-    /// The version it was at.
     pub from_version: String,
-    /// The version it is at.
     pub to_version: String,
-    /// Whether the package is enabled afterwards.
     pub enabled: bool,
-    /// The permissions it holds.
     pub granted_permissions: Vec<String>,
-    /// The permissions it asks for and does not hold.
     pub missing_permissions: Vec<String>,
 }
 
-/// Whether a version is newer than another.
-///
-/// The versions are dotted numbers. A version that cannot be read as numbers is not
-/// newer: an unreadable comparison is not a licence to install anything.
 fn version_is_newer(candidate: &str, current: &str) -> bool {
     let parse = |value: &str| -> Option<Vec<u64>> {
         value
@@ -365,7 +275,6 @@ fn version_is_newer(candidate: &str, current: &str) -> bool {
     false
 }
 
-/// Durable store abstraction for plugin registry state (backed by SurrealDB in host runtimes).
 pub trait PluginStateStore: Send + Sync + std::fmt::Debug {
     fn load(&self) -> Result<RegistryState, RegistryError>;
     fn save(&self, state: &RegistryState) -> Result<(), RegistryError>;
@@ -390,13 +299,10 @@ impl PluginStateStore for MemoryPluginStateStore {
 static DEFAULT_STATE_STORE: std::sync::OnceLock<std::sync::Arc<dyn PluginStateStore>> =
     std::sync::OnceLock::new();
 
-/// Register a process-wide default [`PluginStateStore`] (e.g. SurrealDB `plugin_state`)
-/// used by all newly constructed [`Registry::new`] instances.
 pub fn set_default_plugin_state_store(store: std::sync::Arc<dyn PluginStateStore>) {
     let _ = DEFAULT_STATE_STORE.set(store);
 }
 
-/// A directory of plugin packages.
 #[derive(Debug, Clone)]
 pub struct Registry {
     root: PathBuf,
@@ -404,7 +310,6 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Open a registry at the given root.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let state_store = DEFAULT_STATE_STORE
             .get()
@@ -416,38 +321,31 @@ impl Registry {
         }
     }
 
-    /// Attach a durable state store (e.g., SurrealDB `plugin_state`).
     pub fn with_state_store(mut self, store: std::sync::Arc<dyn PluginStateStore>) -> Self {
         self.state_store = store;
         self
     }
 
-    /// The registry root.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The directory that holds the installed packages.
     pub fn packages_dir(&self) -> PathBuf {
         self.root.join("packages")
     }
 
-    /// The path of the state file (retained for diagnostic display only).
     pub fn state_path(&self) -> PathBuf {
         self.root.join(STATE_FILE)
     }
 
-    /// Read the persisted state from the configured store.
     pub fn state(&self) -> Result<RegistryState, RegistryError> {
         self.state_store.load()
     }
 
-    /// Write the persisted state to the configured store.
     pub fn write_state(&self, state: &RegistryState) -> Result<(), RegistryError> {
         self.state_store.save(state)
     }
 
-    /// List the installed packages.
     pub fn packages(&self) -> Result<Vec<InstalledPackage>, RegistryError> {
         let state = self.state()?;
         let mut packages = Vec::new();
@@ -477,10 +375,6 @@ impl Registry {
         Ok(packages)
     }
 
-    /// Search the installed packages.
-    ///
-    /// The query is matched against the id, the description, the capabilities and the tool
-    /// names, case-insensitively. An empty query lists everything.
     pub fn search(&self, query: &str) -> Result<Vec<InstalledPackage>, RegistryError> {
         let packages = self.packages()?;
         let needle = query.trim().to_lowercase();
@@ -505,16 +399,10 @@ impl Registry {
             .collect())
     }
 
-    /// The activation of one installed package.
     pub fn activation(&self, id: &str) -> Result<Option<PluginActivation>, RegistryError> {
         Ok(self.state()?.plugins.get(id).cloned())
     }
 
-    /// Install a package from a directory.
-    ///
-    /// The manifest is validated first, then the directory is copied into the registry. The
-    /// package starts *disabled*: the operator enables it explicitly, which is also when its
-    /// permissions are granted.
     pub fn install(&self, source: &Path) -> Result<InstalledPackage, RegistryError> {
         let manifest = PackageManifest::read(source)?;
         if self.packages_dir().join(&manifest.id).exists() {
@@ -535,10 +423,6 @@ impl Registry {
         })
     }
 
-    /// Enable or disable an installed package.
-    ///
-    /// Enabling a package grants the permissions it asked for. The operator's grants are
-    /// recorded, and the host refuses to mount a package whose requests are not all granted.
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<InstalledPackage, RegistryError> {
         let packages = self.packages()?;
         let Some(package) = packages
@@ -555,7 +439,6 @@ impl Registry {
             .unwrap_or_else(PluginActivation::default);
         activation.enabled = enabled;
         if enabled {
-            // A package that is enabled is granted exactly what it asked for, and nothing more.
             activation.grants = package
                 .manifest
                 .requested_permissions
@@ -574,15 +457,6 @@ impl Registry {
         })
     }
 
-    /// Upgrade an installed package from a directory.
-    ///
-    /// The upgrade replaces the package and keeps the enabled state. It does *not* widen
-    /// the grants: a package whose new manifest asks for a permission the operator has
-    /// not granted is left disabled and the permission is named in the report. An
-    /// upgrade that quietly granted itself a capability would be worse than no upgrade.
-    ///
-    /// The version has to increase. A package that is not newer is refused, so
-    /// `upgrade` never quietly installs something older.
     pub fn upgrade(&self, id: &str, source: &Path) -> Result<UpgradeReport, RegistryError> {
         let packages = self.packages()?;
         let Some(installed) = packages
@@ -608,8 +482,6 @@ impl Registry {
         }
 
         let destination = self.packages_dir().join(id);
-        // The old package is moved aside first: a copy that fails leaves the operator
-        // with a package that does not work rather than with no package at all.
         let backup = self.packages_dir().join(format!(".{id}.previous"));
         let _ = std::fs::remove_dir_all(&backup);
         std::fs::rename(&destination, &backup)
@@ -627,7 +499,6 @@ impl Registry {
             .get(id)
             .cloned()
             .unwrap_or_else(PluginActivation::default);
-        // The grants are kept, but only the ones the new manifest still asks for.
         let requested: BTreeSet<String> = manifest.requested_permissions.iter().cloned().collect();
         let granted: BTreeSet<String> = activation
             .grants
@@ -641,7 +512,6 @@ impl Registry {
             .cloned()
             .collect();
         if !missing.is_empty() {
-            // A package that asks for something it was not granted is not enabled.
             activation.enabled = false;
             activation.grants.clear();
         } else {
@@ -660,7 +530,6 @@ impl Registry {
         })
     }
 
-    /// Remove an installed package.
     pub fn remove(&self, id: &str) -> Result<(), RegistryError> {
         let path = self.packages_dir().join(id);
         if !path.is_dir() {
@@ -673,7 +542,6 @@ impl Registry {
         Ok(())
     }
 
-    /// The activations of the enabled packages, ready to be merged into the configuration.
     pub fn activations(&self) -> Result<BTreeMap<String, PluginActivation>, RegistryError> {
         let state = self.state()?;
         Ok(state
@@ -684,7 +552,6 @@ impl Registry {
     }
 }
 
-/// Copy a directory, refusing anything larger or deeper than the package limits.
 fn copy_directory(source: &Path, destination: &Path) -> Result<(), RegistryError> {
     let mut total: u64 = 0;
     let mut files = 0usize;
@@ -696,8 +563,6 @@ fn copy_directory(source: &Path, destination: &Path) -> Result<(), RegistryError
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name();
-            // A package never carries a symlink: it would let the package reach outside the
-            // registry when it is copied.
             let metadata = std::fs::symlink_metadata(&path)
                 .map_err(|error| RegistryError::Io(error.to_string()))?;
             if metadata.file_type().is_symlink() {

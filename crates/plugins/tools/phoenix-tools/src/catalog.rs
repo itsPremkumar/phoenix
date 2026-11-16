@@ -1,76 +1,30 @@
-//! Tool tiering: the core set that is always sent, and the extended set that is
-//! discovered on demand.
-//!
-//! Every tool schema is paid for on **every** request, whether or not the model ever
-//! calls the tool. A runtime with thirty tools spends thousands of tokens per turn on
-//! schemas for capabilities this particular turn will not use.
-//!
-//! The fix is to split the catalog in two:
-//!
-//! * the **core** set, whose schemas are always sent, and
-//! * the **extended** set, whose schemas are withheld until the model asks for them
-//!   through the `tool_search` tool.
-//!
-//! The extended set is not hidden, though. A flat, **name-only** inventory goes into the
-//! system prompt, grouped by area. That matters: a model that cannot see that a tool
-//! exists will say the capability is missing and stop, when all it had to do was ask for
-//! the tool. The inventory costs a few hundred tokens and saves a whole class of
-//! premature refusals.
-//!
-//! ```text
-//! AVAILABLE EXTENDED TOOLS — you have these too, their schemas just aren't loaded yet.
-//! Pick the name and `tool_search` it to activate; NEVER claim one of these is missing
-//! without searching first:
-//!   agents: delegate_to_<bot>, spawn_subagent_to_<bot>, list_subagents, ...
-//!   system: skill_manage, cron_manage, checkpoint, ...
-//! ```
-//!
-//! Tiering is off by default. It changes what the model can see, so it should be a
-//! deliberate choice, and a workspace that turns it on should be able to see the saving.
-
 use std::collections::HashSet;
 
 use phoenix_core::ToolSpec;
 
-/// The discovery tool's name.
 pub const TOOL_SEARCH_NAME: &str = "tool_search";
 
-/// The tools whose schemas are always sent.
-///
-/// This is the set that covers almost any task without a discovery round-trip: file I/O,
-/// the shell, the common searches, the core workflow tools and the discovery tool itself.
 pub const CORE_TOOLS: &[&str] = &[
-    // Files and the workspace.
     "fs_read",
     "fs_write",
     "apply_patch",
     "fs_list_dir",
     "fs_find",
     "fs_grep",
-    // Process execution.
     "shell_exec",
     "exec_command",
     "write_stdin",
-    // Search and reference data.
     "web_search",
     "memory_read",
     "memory_write",
-    // Workflow.
     "update_plan",
     "skill",
     "code_index",
     "capability",
-    // The directive files.
     "load_brain_file",
-    // The discovery tool itself, so the agent can always reach for more.
     TOOL_SEARCH_NAME,
 ];
 
-/// The extended tools, grouped by area, listed by name only.
-///
-/// The names are the ground truth: each one is a real registered tool. A test asserts
-/// that every name here resolves to a tool and that none of them is in [`CORE_TOOLS`],
-/// so the two lists cannot drift apart.
 pub const EXTENDED_TOOL_INVENTORY: &[(&str, &[&str])] = &[
     (
         "agents",
@@ -124,12 +78,10 @@ pub const EXTENDED_TOOL_INVENTORY: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Whether a tool is always sent.
 pub fn is_core(name: &str) -> bool {
     CORE_TOOLS.contains(&name)
 }
 
-/// The area a tool belongs to, used to group the inventory and the search results.
 pub fn tool_category(name: &str) -> &'static str {
     if is_core(name) {
         return "core";
@@ -177,11 +129,6 @@ pub fn tool_category(name: &str) -> &'static str {
     }
 }
 
-/// The system-prompt section that explains the tiering and lists the extended tools.
-///
-/// `headless` filters the roster to the tools a headless surface can actually register.
-/// Advertising a tool the surface cannot run would promise a capability that does not
-/// exist, which is exactly the failure this whole mechanism exists to prevent.
 pub fn tool_access_prompt(headless: bool) -> String {
     let mut out = String::from(
         "\n\n--- Tool access ---\nYou have a CORE set of tools that are always available (file \
@@ -197,7 +144,6 @@ pub fn tool_access_prompt(headless: bool) -> String {
     out
 }
 
-/// The flat, name-only inventory of the extended tools.
 pub fn tool_inventory_prompt(headless: bool) -> String {
     let mut out = String::from(
         "\nAVAILABLE EXTENDED TOOLS — you have these too, their schemas just aren't loaded yet. \
@@ -225,17 +171,10 @@ pub fn tool_inventory_prompt(headless: bool) -> String {
     out
 }
 
-/// The tools that are not registered on a headless surface.
 fn is_headless_unadvertised(name: &str) -> bool {
     matches!(name, "view_image" | "browser_screenshot")
 }
 
-/// The tools whose schemas a request should carry.
-///
-/// With tiering off, every spec is returned. With tiering on, the core set and the
-/// tools the model has already activated are returned.
-///
-/// `core` overrides the built-in core set. An empty slice means the built-in set.
 pub fn select_specs(
     specs: &[ToolSpec],
     active: &HashSet<String>,
@@ -257,19 +196,12 @@ pub fn select_specs(
         .filter(|spec| {
             is_core_name(&spec.name)
                 || active.contains(&spec.name)
-                // A tool the runtime adds per request (a delegated child's progress
-                // reporter, a bot's own delegation tool) is not in the catalog, so it is
-                // always sent. Dropping it would break the call.
                 || !is_known_tool(&spec.name)
         })
         .cloned()
         .collect()
 }
 
-/// Whether a tool name is one Phoenix knows about.
-///
-/// A name that is not known is a tool the runtime added for this request, or a plugin
-/// tool. Both are always sent.
 fn is_known_tool(name: &str) -> bool {
     if is_core(name) {
         return true;
@@ -309,11 +241,6 @@ fn is_known_tool(name: &str) -> bool {
         || name.starts_with("spawn_subagent_to_")
 }
 
-/// The tools that match a free-text search.
-///
-/// The scoring is deliberately simple and explainable: an exact name match wins, then a
-/// prefix match, then a substring match, then a match on the description. The result is
-/// bounded so a vague query cannot return the whole catalog.
 pub fn search_tools(specs: &[ToolSpec], query: &str, limit: usize) -> Vec<ToolSpec> {
     let needle = query.trim().to_ascii_lowercase();
     if needle.is_empty() {
@@ -332,9 +259,6 @@ pub fn search_tools(specs: &[ToolSpec], query: &str, limit: usize) -> Vec<ToolSp
         } else if description.contains(&needle) {
             30
         } else {
-            // Match on the words of the query, not the whole phrase. A word shorter than
-            // three characters is ignored: `a` or `to` would match half the catalog and
-            // turn a specific query into a random one.
             let words: Vec<&str> = needle
                 .split_whitespace()
                 .filter(|word| word.len() >= 3)

@@ -1,19 +1,3 @@
-//! Completion scopes: contract, tasks, gates, dispatches, finalization.
-//!
-//! A completion scope is the unit of "this work is done when ...". It carries the
-//! acceptance contract, the task list that must be verified, the review gates that must
-//! be approved, and the dispatches handed to other agents. The scope is the only place
-//! that decides when work is complete, which is why finalization is a gate check rather
-//! than a caller's assertion.
-//!
-//! State machine: `draft -> scheduled -> active -> completed`, with `cancelled`
-//! reachable from any non-terminal state. Gates move `pending -> running -> reviewed ->
-//! approved`, with `revoked` and `failed` as terminal sides. Tasks move
-//! `pending -> in_progress -> verified`, with `blocked` as a recoverable side state.
-//!
-//! All of it lives in one durable ledger record per scope: the body is the whole scope,
-//! so a single optimistic write can never leave a gate approved and its task unverified.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -35,9 +19,6 @@ use crate::AppState;
 
 const COLLECTION: &str = "completion_scope";
 
-/// The execution posture every registered check runs under. Only a narrow,
-/// explicit surface is exposed: workspace root, shell/network permission and
-/// the output ceiling. Checks never see provider keys or unrelated config.
 fn check_settings(state: &AppState) -> engine::CheckSettings {
     let workspace = state
         .config
@@ -58,9 +39,6 @@ fn workspace_of(settings: &engine::CheckSettings) -> &FsPath {
     &settings.workspace
 }
 
-/// Alpha's typed contract refusal envelope: `422` with top-level `detail`,
-/// `code`, `findings` and `subject`, while Phoenix's existing `error` field is
-/// retained so older local clients keep rendering the failure.
 fn contract_invalid(scope_id: &str, findings: &[Value]) -> Response {
     let detail = format!(
         "contract for scope `{scope_id}` has {} blocking findings; work may not start",
@@ -84,8 +62,6 @@ fn require_completion_read(state: &AppState, principal: &Principal) -> Result<()
 }
 
 fn require_completion_admin(state: &AppState, principal: &Principal) -> Result<(), Response> {
-    // Match Alpha's administrator-only mutation contract while retaining the
-    // existing single-operator local mode when authentication is disabled.
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }
@@ -100,8 +76,6 @@ fn require_completion_admin(state: &AppState, principal: &Principal) -> Result<(
     }
 }
 
-/// Stable Alpha-compatible filters. Phoenix-specific historical events remain
-/// visible in the unfiltered stream without being misrepresented as Alpha events.
 const COMPLETION_EVENT_KINDS: &[&str] = &[
     "contract.created",
     "contract.revised",
@@ -210,8 +184,6 @@ fn completion_event_kind(kind: &str, body: &Value) -> String {
         },
         "gate_approved" => "approval.granted".into(),
         "gate_revoked" => "approval.revoked".into(),
-        // Keep Phoenix-only lifecycle events visible without falsely claiming
-        // that they have an Alpha event's semantics.
         "scope_scheduled" => "scope.scheduled".into(),
         "scope_recovered" => "scope.recovered".into(),
         "readiness_scheduled" => "phoenix.task.readiness_recomputed".into(),
@@ -269,7 +241,6 @@ fn completion_event_json(
     })
 }
 
-/// The completion routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/completion/health", get(health))
@@ -489,8 +460,6 @@ fn task_readiness(body: &Value, task: &Value) -> (bool, String, Vec<String>) {
     (true, String::new(), Vec::new())
 }
 
-/// The scheduling buckets the UI renders: ready, waiting, in flight and
-/// blocked, plus why each non-terminal task is or is not dispatchable.
 fn scheduling_view(body: &Value) -> Value {
     let mut tasks = body
         .get("tasks")
@@ -587,8 +556,6 @@ fn promote_ready_tasks(body: &mut Value, now: &str) -> Vec<String> {
     promoted
 }
 
-/// Insert evidence exactly once. A retried optimistic mutation must not
-/// duplicate a row that is already present under the same id.
 fn insert_evidence_once(body: &mut Value, gate_id_value: &str, evidence: &Value) {
     let id = evidence
         .get("evidence_id")
@@ -606,7 +573,6 @@ fn insert_evidence_once(body: &mut Value, gate_id_value: &str, evidence: &Value)
     engine::insert_evidence(body, gate_id_value, evidence.clone());
 }
 
-/// Waves that still owe an answer, with honest per-state counts.
 fn unresolved_waves(body: &Value) -> Vec<Value> {
     let mut waves: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for dispatch in body
@@ -796,8 +762,6 @@ fn summary(
         })
         .count();
 
-    // Keep Phoenix's original record fields while publishing the stable
-    // frontend summary contract alongside them.
     value["scope_id"] = json!(record.record_id);
     value["owner_id"] = json!(record.owner_id);
     value["thread_id"] = record.body.get("thread_id").cloned().unwrap_or(Value::Null);
@@ -1062,8 +1026,6 @@ fn project_contract(scope_id: &str, contract: Option<&Value>) -> Value {
         projected["findings"] = json!([]);
     }
     if projected.get("valid").is_none() {
-        // Legacy Phoenix contracts predate deterministic validation; report the
-        // reading as unknown rather than silently claiming it was validated.
         projected["valid"] = Value::Null;
     }
     if projected.get("digest").is_none() {
@@ -1190,8 +1152,6 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
             gate["kind"] = json!(gate_kind_for(check_ref));
         }
     } else if gate.get("kind").is_none() {
-        // Legacy Phoenix gates did not name a check implementation. They stay
-        // readable and reviewable but cannot be executed by a registered check.
         gate["kind"] = json!("registered");
     }
     if gate.get("parameters").is_none() {
@@ -1255,9 +1215,6 @@ fn duplicate_child_id(entries: &[Value]) -> Option<String> {
         .find(|id| !seen.insert(id.clone()))
 }
 
-/// Validate the task/gate graph before it is persisted. The ledger stores the
-/// whole scope as one record, so references must resolve within that record and
-/// the task dependency graph must remain schedulable.
 fn scope_task_id(task: &Value) -> Option<&str> {
     task.get("task_id")
         .or_else(|| task.get("id"))
@@ -1354,8 +1311,6 @@ fn validate_scope_graph(tasks: &[Value], gates: &[Value]) -> Result<(), String> 
         }
     }
 
-    // Kahn's algorithm avoids recursive traversal, so a deeply nested but
-    // otherwise valid scope cannot exhaust the request thread's stack.
     let mut remaining: BTreeMap<&str, usize> = task_ids
         .iter()
         .map(|id| (*id, dependencies.get(*id).map(Vec::len).unwrap_or_default()))
@@ -1402,7 +1357,6 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
     let scopes = match ledger.list(COLLECTION, None, 500).await {
         Ok(scopes) => scopes,
         Err(error) => {
-            // An unreadable ledger must not read as "nothing recorded".
             return super::map_error(error);
         }
     };
@@ -1434,7 +1388,6 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
         "by_state": by_state,
         "open_gates": open_gates,
         "evidence_total": evidence,
-        // Alpha's completion-health contract.
         "enabled": true,
         "mode": "enforce",
         "enforcing": true,
@@ -1541,8 +1494,6 @@ async fn list_scopes(
             "the SurrealDB completion ledger only exposes the authenticated owner's scopes",
         );
     }
-    // `params.get` yields `Option<&String>`; `as_deref()` would stay `&String` (because
-    // `&String: Deref<Target = String>`), so map to `&str` explicitly.
     let states: Option<Vec<String>> = match status.map(String::as_str) {
         Some("planning") => Some(vec!["draft".to_owned(), "scheduled".to_owned()]),
         Some("running") => Some(vec!["active".to_owned()]),
@@ -1620,11 +1571,6 @@ async fn list_scopes(
     }
 }
 
-/// Read the scope journal in the frontend's stable event envelope.
-///
-/// Ledger pages are capped at 500 rows. We advance the sequence cursor until
-/// the requested filtered window is full or the journal is exhausted, allowing
-/// the API's 2,000-row contract without increasing the storage page ceiling.
 async fn scope_events(
     State(state): State<AppState>,
     principal: Principal,
@@ -1707,8 +1653,6 @@ async fn scope_events(
         {
             break;
         }
-        // Guard against a malformed adapter response that does not advance the
-        // cursor; do not loop forever or silently repeat event rows.
         if last_seq <= after_seq {
             return super::map_error(phoenix_core::PhoenixError::Internal(
                 "completion event journal did not advance its sequence cursor".into(),
@@ -1864,8 +1808,6 @@ async fn create_scope(
     )
     .await;
     if !blocking.is_empty() {
-        // The refused scope is persisted first so the caller can read and repair
-        // the exact plan that was considered.
         return contract_invalid(&id, &blocking);
     }
     created(json!({
@@ -1889,8 +1831,6 @@ async fn get_scope(
     let settings = check_settings(&state);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
-            // Freshness is recomputed on read, never trusted from storage: an
-            // edited input demotes a green gate in the projection immediately.
             let mut body = record.body.clone();
             engine::refresh_freshness(&mut body, workspace_of(&settings));
             ok(json!({
@@ -2095,8 +2035,6 @@ async fn get_contract(
                 "request_snapshot": request_snapshot,
                 "contract": contract,
             });
-            // Alpha's envelope nests the contract; its list/detail mappers read
-            // the fields at the top level. Publish both so either reader works.
             if let Some(fields) = contract.as_object() {
                 for (key, value) in fields {
                     payload[key] = value.clone();
@@ -2307,8 +2245,6 @@ async fn revise_contract(
         &created_at,
     );
     contract["updated_at"] = json!(now);
-    // The obligations moved, so a prior pass no longer answers the question now
-    // being asked: demote every passed/stale gate and rebind its digest.
     for gate in gates.iter_mut() {
         gate["created_from_request_revision"] = json!(revision);
         gate["definition_digest"] = json!(engine::gate_definition_digest(
@@ -2791,8 +2727,6 @@ async fn add_task(
         if let Some(all_tasks) = current.get_mut("tasks").and_then(Value::as_array_mut) {
             link_gates_to_tasks(all_tasks, &all_gates);
         }
-        // A plan that just grew is re-validated against its obligations; the
-        // findings land on the contract the caller reads back.
         if let Some(contract) = current
             .get("contract")
             .filter(|value| !value.is_null())
@@ -2958,9 +2892,6 @@ struct ExecutedGate {
     reason: String,
 }
 
-/// Execute registered checks outside the ledger mutation. Execution is the
-/// slow, side-effecting part; the mutation that records it stays a pure
-/// transformation so an optimistic retry cannot run a check twice.
 async fn execute_gates(
     scope_id: &str,
     gates: &[Value],
@@ -3492,7 +3423,6 @@ async fn review_gate(
         entry["verdict"] = json!(verdict);
         entry["note"] = json!(note);
         entry["reviewed_at"] = json!(now);
-        // A new verdict supersedes any grant that covered the previous review.
         entry["approval"] = Value::Null;
         entry["updated_at"] = json!(now);
         Ok(())
@@ -3588,8 +3518,6 @@ async fn approve_gate(
         {
             let entry = find_child_mut(current, "gates", &gate)?;
             entry["approval"] = approval.clone();
-            // Legacy gates used `approved` as their pass state; keep that reading
-            // alive while Alpha reads the grant itself.
             if engine::gate_status(entry) == "passed"
                 || entry.get("state").and_then(Value::as_str) == Some("reviewed")
             {
@@ -3673,8 +3601,6 @@ async fn revoke_gate(
         entry["approval"] = Value::Null;
         entry["revoked_at"] = json!(now);
         entry["revoked_reason"] = json!(reason);
-        // Only a grant was withdrawn; evidence is untouched. A legacy gate whose
-        // pass came from the grant alone is demoted so it cannot keep reading green.
         let has_evidence = !entry
             .get("evidence")
             .and_then(Value::as_array)
@@ -3901,8 +3827,6 @@ async fn schedule_scope(
         "dispatchable": view.get("dispatchable").cloned().unwrap_or_else(|| json!([])),
         "verdicts": view.get("verdicts").cloned().unwrap_or_else(|| json!({})),
         "promoted": promoted,
-        // Phoenix has no configured concurrency ceiling; report the field as
-        // unknown rather than inventing a number the scheduler does not honour.
         "capacity": Value::Null,
         "budget_exhausted": record.body.get("budget_exhausted").cloned().unwrap_or(json!(false)),
         "tasks": project_children(&record.body, "tasks", "task_id", Some("state")),
@@ -3968,8 +3892,6 @@ async fn recover_scope(
                 }
             }
         }
-        // Release ownership claims whose lease has expired. A claim with no
-        // recorded expiry is not assumed dead.
         if let Some(ownership) = current.get("ownership").and_then(Value::as_array).cloned() {
             let mut retained = Vec::new();
             for claim in ownership {
@@ -4143,7 +4065,6 @@ async fn reconciliation(
         Ok(record) => record,
         Err(response) => return response,
     };
-    // Freshness is recomputed so "unmet" reflects the files as they are now.
     let mut body = record.body.clone();
     engine::refresh_freshness(&mut body, workspace_of(&settings));
     let mut report = engine::reconcile(&body, workspace_of(&settings));
@@ -4287,8 +4208,6 @@ async fn finalize_scope(
         + 1;
 
     if record.state == "completed" {
-        // A completed scope is terminal in the state graph; re-finalizing it
-        // would move no state, so return the recorded decision verbatim.
         let mut report = record.body.get("final_report").cloned().unwrap_or_else(|| {
             let mut body = record.body.clone();
             engine::refresh_freshness(&mut body, workspace_of(&settings));

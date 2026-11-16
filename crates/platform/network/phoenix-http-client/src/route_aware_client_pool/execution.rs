@@ -1,5 +1,3 @@
-//! Executes pooled HTTP requests, redirects, and TLS fallback within one request lifetime.
-
 use std::future::Future;
 use std::io;
 use std::sync::atomic::Ordering;
@@ -32,9 +30,6 @@ use crate::tls_backend_fallback::should_retry_with_rustls;
 use crate::windows_proxy_auth::ProxyPipe;
 
 impl RouteAwareClientPool {
-    /// Executes requests through shared routing, destination, and redirect checks.
-    ///
-    /// Box the execution future so nested callers do not inherit policy and routing state.
     pub fn execute(
         &self,
         request: reqwest::Request,
@@ -129,7 +124,6 @@ impl RouteAwareClientPool {
                 }
                 .map_err(RouteAwareRequestError::from);
                 let result = match result {
-                    // A failed CONNECT identifies a proxy challenge. An origin 407 is a response.
                     #[cfg(windows)]
                     Err(error)
                         if error.is_connect()
@@ -151,7 +145,6 @@ impl RouteAwareClientPool {
                             selected_tls_backend,
                             replay.as_ref(),
                             #[cfg(windows)]
-                            /*proxy_pipe*/
                             None,
                             error,
                             timeout_deadline,
@@ -200,7 +193,7 @@ impl RouteAwareClientPool {
                 return Ok(HttpResponse::new(response, permit));
             };
             if let Some(redirect_observed) = &self.client_builder.redirect_observed {
-                redirect_observed.store(/*val*/ true, Ordering::Relaxed);
+                redirect_observed.store( true, Ordering::Relaxed);
             }
             let next_request_url = next_request.url().clone();
             if !matches!(next_request_url.scheme(), "http" | "https") {
@@ -277,7 +270,6 @@ impl RouteAwareClientPool {
             "HTTP client switched to rustls after a TLS protocol negotiation failure"
         );
 
-        // A Windows auth pipe serves this destination alone, so it cannot enter the route cache.
         #[cfg(windows)]
         if proxy_pipe.is_some() {
             return Ok(response);
@@ -321,7 +313,6 @@ impl RouteAwareClientPool {
         };
         let client = self.windows_proxy_client(current_route, selected_tls_backend, &pipe)?;
         set_remaining_timeout(&mut request, timeout_deadline)?;
-        // Keep the listener alive through a possible TLS retry.
         match client.execute_without_request_logging(request).await {
             Ok(response) => Ok(response),
             Err(error) => {

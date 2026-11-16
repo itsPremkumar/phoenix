@@ -1,70 +1,13 @@
-//! Keep the index current for brain files that changed outside the write tool
-//! (#1018).
-//!
-//! The index used to be a boot-time snapshot: a full `reindex` ten seconds
-//! after startup, plus one incremental call for the current daily note. Nothing
-//! else refreshed it, so a brain file written mid-session stayed stale until the
-//! next restart — measured at fifteen hours on a live install. A rule appended
-//! now was invisible to `memory_search`, which is exactly where the duplicate
-//! check in #1017 needs it to be visible.
-//!
-//! Writes are the real fix and are handled at the write site. This is the net
-//! under that, for writes the tool never saw: hand edits, another profile, an
-//! editor left open.
-//!
-//! ## Why mtime and not content hash
-//!
-//! Hashing means reading every file. `documents.modified_at` is already stored,
-//! so comparing it against filesystem mtime is a stat per file and no read. On
-//! an unchanged workspace the whole check is nine stats and no work; only files
-//! whose mtime actually moved are read and reindexed, where the existing
-//! hash-skip inside `index_file_sync` still suppresses embedding if the content
-//! turns out to be identical.
-//!
-//! ## Why brain files only
-//!
-//! They are the ones written mid-session and read by a duplicate check, and
-//! they are a bounded set. Daily notes are append-only history, already covered
-//! by the compaction hook, and there are 158 of them on the same install —
-//! walking those on every search is a tax paid constantly to catch a change in
-//! one of nine.
-//!
-//! ## Single flight
-//!
-//! Refresh runs on a user-triggered path, so two searches can land together. The
-//! startup reindex is deliberately delayed and spawned because "llama-cpp GGML
-//! can segfault under contention", and embedding is exactly what a changed file
-//! triggers. A second caller therefore skips rather than waits: the first will
-//! finish, and a search served against a one-call-old index is a far smaller
-//! problem than the crash.
-
 use super::db::Store;
 use std::collections::HashMap;
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
-/// mtime of each brain file the last time THIS process indexed it.
-///
-/// `documents.modified_at` is not bumped when a document's content is updated,
-/// so comparing against it was permanently true: the check reported the same
-/// files stale on every single search and reindexed them forever (#1021,
-/// observed as repeated "reindexed 2 stale brain file(s)" in a live log).
-///
-/// Tracking what this process actually indexed makes the comparison honest. A
-/// restart re-checks everything once, which is correct — the startup reindex
-/// runs then anyway.
 static LAST_INDEXED: StdMutex<Option<HashMap<String, SystemTime>>> = StdMutex::new(None);
 
-/// Set while a refresh is running, so a concurrent search skips instead of
-/// entering embedding alongside it.
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 
-/// Reindex brain files whose mtime is newer than what the index recorded.
-///
-/// Returns the number of files reindexed. Never fails the caller: a search must
-/// still run against a stale index rather than error, so problems are logged
-/// and the count reflects only what actually succeeded.
 pub async fn refresh_stale_brain_files() -> usize {
     if REFRESHING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -87,7 +30,6 @@ async fn refresh_inner() -> usize {
         let path = home.join(name);
         let disk_mtime = match std::fs::metadata(&path).and_then(|m| m.modified()) {
             Ok(t) => t,
-            // Not every brain file exists in every workspace.
             Err(_) => continue,
         };
 
@@ -97,7 +39,6 @@ async fn refresh_inner() -> usize {
         };
         let changed = match seen {
             Some(t) => disk_mtime > t,
-            // Not yet seen by this process: check it once.
             None => true,
         };
 
@@ -116,7 +57,6 @@ async fn refresh_inner() -> usize {
     refreshed
 }
 
-/// Index one file, logging rather than propagating.
 async fn index_one(path: &std::path::Path, name: &str) -> bool {
     let store = match super::get_store() {
         Ok(s) => s,
@@ -134,25 +74,10 @@ async fn index_one(path: &std::path::Path, name: &str) -> bool {
     }
 }
 
-/// mtime of each EXTERNAL file the last time THIS process indexed it (#1051,
-/// ADR-002 tier 1). Keyed by absolute path — external documents are keyed by
-/// absolute path, unlike brain files which use basenames. Same honesty rule as
-/// LAST_INDEXED: track what this process actually indexed, not the DB timestamp.
 static EXTERNAL_LAST_INDEXED: StdMutex<Option<HashMap<String, SystemTime>>> = StdMutex::new(None);
 
-/// Set while an external refresh is running, so a concurrent search skips
-/// instead of double-indexing (mirrors REFRESHING).
 static EXTERNAL_REFRESHING: AtomicBool = AtomicBool::new(false);
 
-/// Tier-1 external freshness (#1051, ADR-002): reindex the external files
-/// behind search hits whose mtime moved. The tier-2 sweep catches additions
-/// and deletions via directory mtimes, but an in-place edit does not bump the
-/// parent dir's mtime — that is exactly what this check catches, lazily, only
-/// for files that actually surfaced as hits. FTS-only: embedding stays off the
-/// search path (#1021).
-///
-/// Returns the number of files reindexed. Never fails the caller: a search
-/// must still run against a stale index rather than error.
 pub async fn refresh_stale_external(paths: &[String]) -> usize {
     if paths.is_empty() {
         return 0;
@@ -181,14 +106,11 @@ async fn refresh_external_inner(paths: &[String]) -> usize {
 
     for key in paths {
         let path = std::path::Path::new(key);
-        // External documents are keyed by absolute path; anything else is not
-        // an external hit.
         if !path.is_absolute() {
             continue;
         }
         let disk_mtime = match std::fs::metadata(path).and_then(|m| m.modified()) {
             Ok(t) => t,
-            // Deleted on disk: the tier-2 sweep prunes it, nothing to refresh.
             Err(_) => continue,
         };
         let seen = {
@@ -199,8 +121,6 @@ async fn refresh_external_inner(paths: &[String]) -> usize {
         };
         let changed = match seen {
             Some(t) => disk_mtime > t,
-            // Not yet seen by this process: check it once. Hash-skip inside
-            // index_file_sync_keyed dedupes if the content is unchanged.
             None => true,
         };
         if !changed {
@@ -223,7 +143,6 @@ async fn refresh_external_inner(paths: &[String]) -> usize {
     refreshed
 }
 
-/// Index one external file by its absolute key. FTS-only (no embedding).
 async fn index_external_one(
     store: &'static StdMutex<Store>,
     key: &str,
@@ -258,18 +177,9 @@ async fn index_external_one(
     }
 }
 
-/// Spawned-once guard for the sweep loop.
 static SWEEP_SPAWNED: AtomicBool = AtomicBool::new(false);
-/// Set while a sweep tick is running, so an overlapping tick is skipped.
 static SWEEP_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Spawn the background tier-2 external sweep (#1051, ADR-002).
-///
-/// Re-reads `[memory].sweep_interval_secs` every loop so a config change
-/// applies live (Q15 — the sweep IS the reconciliation loop). Single-flight:
-/// a tick that finds a sweep still running is skipped, not queued. No watcher,
-/// no reload handler, no new concurrency surface — just a timer and a
-/// metadata walk (ADR-002).
 pub fn spawn_external_sweep() {
     if SWEEP_SPAWNED.swap(true, Ordering::AcqRel) {
         return;
@@ -290,7 +200,6 @@ pub fn spawn_external_sweep() {
     });
 }
 
-/// One sweep tick: run the incremental external walk under the store lock.
 async fn sweep_once() {
     let store = match super::get_store() {
         Ok(s) => s,

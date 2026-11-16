@@ -1,5 +1,3 @@
-//! Cognitive memory data, independent of a storage engine.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
     Episodic,

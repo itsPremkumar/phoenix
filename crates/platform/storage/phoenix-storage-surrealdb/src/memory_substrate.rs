@@ -1,107 +1,3 @@
-//! The canonical agent-memory substrate: one graph, two streams, tri-temporal
-//! (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §2-§3, milestone M1).
-//!
-//! The substrate is the **one canonical record owner** the memory plan demands:
-//! every memory lands in the EXISTING `memory_item` table — extended in place by
-//! [`crate::schema::SUBSTRATE_SCHEMA`] with the pillar/category/tri-temporal
-//! model — never in a parallel table. Plugins become read/write *strategies* over
-//! [`MemorySubstrate`]; nothing else in the workspace writes the substrate
-//! columns (plan §5's arch rule).
-//!
-//! # The record model (plan §2.1, adapted)
-//!
-//! | Field | Meaning |
-//! |---|---|
-//! | `pillar` | the trust stream: `authoritative \| experiential \| elaboration \| reflection \| consolidation` |
-//! | `category` | `episodic \| identity \| knowledge \| context \| instructions \| uncertainty \| procedural \| case \| summary` |
-//! | `confidence` / `trust` / `salience` | the calibration, stream-trust and relevance weights |
-//! | `asserted_at` | what was said, when |
-//! | `valid_from` / `valid_until` | what is true now / what used to be true |
-//! | `supersedes` | the forward tri-temporal chain (new -> replaced) |
-//! | `about` | the optional subject key reconciliation matches on |
-//! | `trigger_when` / `steps` | the prospective trigger / procedural steps |
-//! | `level` / `covers` | hierarchical summary nodes |
-//! | `state` | `active \| uncertain \| superseded \| forgotten \| ...` (lifecycle) |
-//!
-//! The graph-native parts of the model are relations, not columns:
-//! `session -> recalled -> memory_item` is **the trace layer** (plan §2.2 —
-//! retrievals are countable edges, the metamemory signal),
-//! `memory_item -> uncertain_about -> memory_item` links an **uncertainty
-//! record** to each of the conflicting assertions it preserves (plan §2.3),
-//! `memory_item -> linked_to -> memory_item` carries the associations the
-//! recall walks as its graph signal, and `memory_item -> corroborated_by ->
-//! memory_item` carries the per-agent corroboration provenance.
-//!
-//! # The three missing trust pillars, as writers
-//!
-//! * **Calibration gate** — [`MemorySubstrate::remember`] routes any assertion
-//!   below the calibration floor ([`CALIBRATION_FLOOR`], `0.35`) into
-//!   `category = 'uncertainty'`, `state = 'uncertain'` instead of recording a
-//!   belief. Nothing below the floor ever replaces an existing record through
-//!   any writer here, and every write is a fresh record id, so `remember`
-//!   never overwrites.
-//! * **Reconciliation** — [`MemorySubstrate::reconcile`] never blends silently.
-//!   When the existing record is `authoritative` and the new assertion is
-//!   `experiential`, BOTH stand and a separate uncertainty record links them
-//!   through `uncertain_about` edges; when both sides belong to the same trust
-//!   stream, the new record supersedes the old one and the old record is closed
-//!   tri-temporally (`valid_until = now`, `state = 'superseded'`).
-//! * **Collective corroboration** — [`MemorySubstrate::corroborate`] writes a
-//!   SEPARATE provenance record per corroborating agent (never a merge, never a
-//!   confidence average) linked by a `corroborated_by` edge;
-//!   [`MemorySubstrate::promote_if_corroborated`] flips a record's pillar to
-//!   `authoritative` only when DISTINCT-agent corroboration crosses a policy
-//!   threshold.
-//!
-//! # Retrieval — the one-query recall (plan §3)
-//!
-//! [`MemorySubstrate::recall_hybrid`] is the plan's single recall: semantic
-//! (HNSW KNN) + lexical (BM25) + graph (`linked_to` + `memory_rel` edges) +
-//! reinforcement (the trace layer) + trust/confidence, scoped by
-//! owner/workspace/project, `state = 'active'`, `valid_until`-checked, with
-//! uncertainty excluded unless the caller asks for it.
-//!
-//! ## v4 cosine semantics (the re-signed open item from plan §3)
-//!
-//! On SurrealDB 4, `vector::similarity::cosine(a, b)` returns a **similarity**:
-//! `1` for identical vectors, `-1` for opposite ones. This is the OPPOSITE sign
-//! convention of the cosine *distance* (`1 - similarity`) that the U2 hybrid
-//! recall in [`crate::recall`] consumes through `vector::distance::knn()` — the
-//! re-sign the plan flags as an open item. This module consumes the similarity
-//! DIRECTLY (no re-signing): the statement projects
-//! `vector::similarity::cosine(embedding, $qv) AS similarity`, and the blend
-//! clamps it into `[0, 1]` (the clamp floors the negative similarities two
-//! anti-aligned embeddings produce; "semantically opposed" and "unrelated" both
-//! score `0`). The `vector::distance::knn()` projection is kept as a fallback
-//! and stays equivalent, because the engine's cosine distance is exactly
-//! `1 - vector::similarity::cosine`.
-//!
-//! # Forgetting (the M4 primitives)
-//!
-//! [`MemorySubstrate::forget`] soft-deletes (`state = 'forgotten'` — a record is
-//! never removed, so the audit trail survives); the recall excludes forgotten
-//! records through its `state` filter, and [`MemorySubstrate::stale`] lists the
-//! unreinforced candidates the decay job would forget next.
-//!
-//! # A note on the timestamps
-//!
-//! The API layer speaks RFC3339 strings (the plan sketch's `option<string>`); the
-//! table stores the tri-temporal stamps in the engine's native `datetime` type —
-//! like the pre-existing `valid_from`/`valid_to` on `memory_item` — so
-//! `valid_until > time::now()` compares datetimes natively instead of relying on
-//! string ordering. RFC3339 strings are parsed at this boundary and rejected
-//! early when malformed.
-//!
-//! # A note on permissions
-//!
-//! The plan's `PERMISSIONS ... WHERE owner_id = $auth.owner` fence is WRITTEN
-//! into [`crate::schema::SUBSTRATE_SCHEMA`] as a documented, commented-out block:
-//! `$auth` binding is verified server-mode only (plan §7's open item), and the
-//! embedded SurrealKV datastore Phoenix opens by default has no authenticated
-//! user context. Until that audit lands, every query here fences the owner
-//! partition explicitly with an `owner_id = $owner` predicate, and every method
-//! takes `owner` as its first argument.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -115,34 +11,16 @@ use crate::schema::{
     MEMORY_RECALLED_EDGE_TABLE, MEMORY_TABLE, SESSION_TABLE, SUBSTRATE_SCHEMA,
 };
 
-// ---------------------------------------------------------------------------
-// Policy constants
-// ---------------------------------------------------------------------------
-
-/// The calibration floor. An assertion whose `confidence` is below it is written
-/// as `category = 'uncertainty'`, `state = 'uncertain'` instead of as a belief —
-/// plan §2.3's write-floor refusal, the pillar Phoenix lacked entirely.
 pub const CALIBRATION_FLOOR: f64 = 0.35;
 
-/// The default calibration confidence of a substrate assertion (plan §2.1's
-/// `confidence DEFAULT 0.6`).
 pub const DEFAULT_CONFIDENCE: f64 = 0.6;
 
-/// The default stream-trust weight of a substrate record (plan §2.1's
-/// `trust DEFAULT 0.5`).
 pub const DEFAULT_TRUST: f64 = 0.5;
 
-/// The default salience of a substrate record.
 pub const DEFAULT_SALIENCE: f64 = 0.5;
 
-/// The default reinforcement window, as a SurrealQL duration string (plan §3's
-/// metamemory signal: a record recalled in the last 30 days is "reinforced").
 pub const DEFAULT_REINFORCEMENT_WINDOW: &str = "30d";
 
-/// The trust streams a record can belong to (SurrealDB Agent Memory's five
-/// pillars). Mirrors the `pillar` ASSERT in
-/// [`crate::schema::SUBSTRATE_SCHEMA`]'s sibling block; validated in Rust so
-/// callers get a precise error instead of a database assertion failure.
 pub const PILLARS: &[&str] = &[
     "authoritative",
     "experiential",
@@ -151,8 +29,6 @@ pub const PILLARS: &[&str] = &[
     "consolidation",
 ];
 
-/// The canonical memory categories (plan §2.1 plus the substrate's `procedural`,
-/// `case` and `summary`). Mirrors the `category` ASSERT in the schema.
 pub const CATEGORIES: &[&str] = &[
     "episodic",
     "identity",
@@ -165,169 +41,97 @@ pub const CATEGORIES: &[&str] = &[
     "summary",
 ];
 
-/// The `linked_to` association kinds (plan §2.2).
 pub const ASSOCIATION_KINDS: &[&str] = &["elaborates", "contradicts", "supports", "derives_from"];
 
-/// The `kind` stamp every corroboration provenance record carries. The hybrid
-/// recall excludes these rows by default: they are support evidence for an
-/// assertion, not assertions to surface.
 pub const CORROBORATION_KIND: &str = "corroboration";
 
-/// The `source_kind` stamp of the uncertainty record reconciliation writes.
 pub const RECONCILIATION_SOURCE: &str = "reconciliation";
 
-/// The `source_kind` stamp of a corroboration provenance record.
 pub const CORROBORATION_SOURCE: &str = "corroboration";
 
-/// The `swarm_id` partition the substrate's blackboard posts land in, so they
-/// share the existing `memory_blackboard` table with the swarm posts without
-/// colliding with any swarm's id.
 pub const BLACKBOARD_PARTITION: &str = "substrate";
 
-/// The KNN shape of the substrate recall's vector half: candidate count and
-/// search breadth, as literals (the engine requires the `<|K,EF|>` operands to
-/// be literals). Same budget as [`crate::recall`], so both recalls traverse
-/// their HNSW indexes with the same shape.
 const KNN_CANDIDATES: usize = 128;
 const KNN_EF: usize = 256;
 
-/// How many graph neighbours count as "fully connected" for the graph term of
-/// the blend (one hub record must not dominate a recall through degree alone).
 const GRAPH_SCORE_SATURATION: usize = 3;
 
-/// How many recent recall traces the reinforcement scan reads at most, and how
-/// many candidates the stale/decay listings return at most.
 const SCAN_LIMIT: i64 = 1024;
 
-// ---------------------------------------------------------------------------
-// The record
-// ---------------------------------------------------------------------------
-
-/// One canonical substrate record, as the read helpers return it.
-///
-/// Every field is serde-defaulted: rows written before the substrate block was
-/// added carry `NONE` in the substrate columns, and the read path treats that
-/// as "unclassified" rather than as a decode miss.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MemoryRecord {
-    /// Phoenix's own identifier for the record (the key of
-    /// `memory_item:<id>`).
     #[serde(default)]
     pub id: String,
-    /// Fine-grained taxonomy discriminator, independent of the retrieval category.
     #[serde(default)]
     pub memory_type: String,
-    /// The owner the record belongs to.
     #[serde(default)]
     pub owner: String,
-    /// The workspace tenancy stamp; `None` keeps the record unfiltered.
     #[serde(default)]
     pub workspace: Option<String>,
     #[serde(default)]
     pub scope: String,
     #[serde(default)]
     pub key: Option<String>,
-    /// The project tenancy stamp; `None` keeps the record unfiltered.
     #[serde(default)]
     pub project: Option<String>,
-    /// The fact or experience, verbatim.
     #[serde(default)]
     pub content: String,
-    /// A short form of the content, when one was written.
     #[serde(default)]
     pub summary: Option<String>,
-    /// The trust stream (`authoritative | experiential | elaboration |
-    /// reflection | consolidation`).
     #[serde(default = "default_pillar")]
     pub pillar: String,
-    /// The canonical category (`episodic | identity | knowledge | context |
-    /// instructions | uncertainty | procedural | case | summary`).
     #[serde(default = "default_category")]
     pub category: String,
-    /// The subject key reconciliation matches on, when the record carries one.
     #[serde(default)]
     pub about: Option<String>,
-    /// The calibration confidence in `[0, 1]`.
     #[serde(default = "default_confidence")]
     pub confidence: f64,
-    /// The stream trust weight in `[0, 1]`.
     #[serde(default = "default_trust")]
     pub trust: f64,
-    /// The relevance weight in `[0, 1]`.
     #[serde(default = "default_salience")]
     pub salience: f64,
-    /// Where the record came from.
     #[serde(default)]
     pub source_kind: Option<String>,
-    /// The specific thing it came from.
     #[serde(default)]
     pub source_ref: Option<String>,
     #[serde(default)]
     pub provenance: Vec<serde_json::Value>,
-    /// The verbatim episodic span.
     #[serde(default)]
     pub source_span: Option<String>,
-    /// Free-form tags stamped by the job writers.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// The temporal-KG predicate, when the record carries a graph fact.
     #[serde(default)]
     pub predicate: Option<String>,
-    /// The temporal-KG object, when the record carries a graph fact.
     #[serde(default)]
     pub object: Option<String>,
-    /// What was said, when (RFC3339).
     #[serde(default)]
     pub asserted_at: Option<String>,
-    /// What is true now, from (RFC3339).
     #[serde(default)]
     pub valid_from: Option<String>,
-    /// What used to be true, until (RFC3339); `None` means still true.
     #[serde(default)]
     pub valid_until: Option<String>,
-    /// When the record expires (RFC3339).
-    ///
-    /// This is the retention expiry, and it is a different thing from
-    /// `valid_until`: a fact can stop being true while the record that holds it
-    /// lives on, and a record can expire while the fact it holds is still true.
-    /// The substrate stores both, so a reader that wants the expiry must be able
-    /// to ask for it — dropping it here made every retained record look like it
-    /// had no expiry at all.
     #[serde(default)]
     pub expires_at: Option<String>,
-    /// The record this one replaced (its Phoenix record id), when the
-    /// tri-temporal chain is set.
     #[serde(default)]
     pub supersedes: Option<String>,
-    /// The lifecycle state (`active | uncertain | superseded | forgotten | ...`).
     #[serde(default = "default_state")]
     pub state: String,
-    /// The prospective trigger object, when the record is an intention.
     #[serde(default)]
     pub trigger_when: Option<serde_json::Value>,
-    /// The procedural steps, when the record carries any.
     #[serde(default)]
     pub steps: Option<Vec<serde_json::Value>>,
-    /// How many times the procedure succeeded.
     #[serde(default)]
     pub success_count: i64,
-    /// How many times the procedure failed.
     #[serde(default)]
     pub fail_count: i64,
-    /// The hierarchical summary level, when the record is a summary node.
     #[serde(default)]
     pub level: Option<i64>,
-    /// The time range a summary node covers.
     #[serde(default)]
     pub covers: Option<String>,
-    /// An optional typed spatial payload (point / region / path) with frame and
-    /// units (roadmap §4.4). Validated in Rust before it is written.
     #[serde(default)]
     pub spatial: Option<SpatialPayload>,
-    /// The record's own embedding (the substrate's HNSW column).
     #[serde(default)]
     pub embedding: Option<Vec<f32>>,
-    /// When the record was created (RFC3339).
     #[serde(default)]
     pub created_at: Option<String>,
 }
@@ -400,110 +204,62 @@ impl Default for MemoryRecord {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Requests and outcomes
-// ---------------------------------------------------------------------------
-
-/// One substrate assertion to remember.
-///
-/// Everything except `owner` and `content` is optional and falls back to the
-/// plan's defaults (`pillar` experiential, `category` knowledge, `confidence`
-/// 0.6, `trust` 0.5, `salience` 0.5, validity starting now). Every field is
-/// serde-defaulted, so the request deserializes from a partial JSON object.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RememberRequest {
-    /// The fact or experience, verbatim. Required (non-blank).
     #[serde(default)]
     pub content: String,
-    /// Legacy Phoenix scope, independent of workspace tenancy.
     #[serde(default)]
     pub scope: Option<String>,
-    /// Optional fine-grained type from Phoenix's memory taxonomy. Older callers
-    /// omit it and retain category-derived behavior.
     #[serde(default)]
     pub memory_type: Option<String>,
-    /// The trust stream. Defaults to `experiential`.
     #[serde(default = "default_pillar")]
     pub pillar: String,
-    /// The canonical category. Defaults to `knowledge`.
     #[serde(default = "default_category")]
     pub category: String,
-    /// The optional subject key reconciliation matches on ("same subject,
-    /// different content").
     #[serde(default)]
     pub about: Option<String>,
-    /// Where the record came from (the `source_kind` stamp).
     #[serde(default)]
     pub source_kind: Option<String>,
-    /// The specific thing it came from (the `source_ref` pointer).
     #[serde(default)]
     pub source_ref: Option<String>,
-    /// The verbatim episodic span (plan §2.1's `source_span`).
     #[serde(default)]
     pub source_span: Option<String>,
-    /// A short summary of the record (the house `summary` column).
     #[serde(default)]
     pub summary: Option<String>,
-    /// Free-form tags (the house `tags` column), used by the job writers to
-    /// classify their outputs without a second table.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// The temporal-KG predicate (plan W3.2: `entity --predicate--> object`).
     #[serde(default)]
     pub predicate: Option<String>,
-    /// The temporal-KG object (plan W3.2).
     #[serde(default)]
     pub object: Option<String>,
-    /// Tri-temporal: when the assertion was made (defaults to write time).
     #[serde(default)]
     pub asserted_at: Option<String>,
-    /// Tri-temporal: when the assertion became true (defaults to write time).
     #[serde(default)]
     pub valid_from: Option<String>,
-    /// Tri-temporal: when the assertion stopped being true (open-ended when
-    /// absent).
     #[serde(default)]
     pub valid_until: Option<String>,
-    /// The calibration confidence in `[0, 1]`. Defaults to
-    /// [`DEFAULT_CONFIDENCE`]; below [`CALIBRATION_FLOOR`] the gate fires.
     #[serde(default = "default_confidence")]
     pub confidence: f64,
-    /// The stream trust weight in `[0, 1]`. Defaults to [`DEFAULT_TRUST`].
     #[serde(default = "default_trust")]
     pub trust: f64,
-    /// The relevance weight in `[0, 1]`. Defaults to [`DEFAULT_SALIENCE`].
     #[serde(default = "default_salience")]
     pub salience: f64,
-    /// The record's own embedding. When `None`, the crate's deterministic local
-    /// embedder derives one, so a remembered record is immediately recallable.
-    /// When `Some`, it must carry exactly [`EMBEDDING_DIMENSION`] finite values.
     #[serde(default)]
     pub embedding: Option<Vec<f32>>,
-    /// The prospective trigger object (for `category = 'instructions'`). An
-    /// object field named `at` holding an RFC3339 string is stored as a native
-    /// datetime, so [`MemorySubstrate::due_intentions`] can compare it against
-    /// `time::now()` inside the database.
     #[serde(default)]
     pub trigger_when: Option<serde_json::Value>,
-    /// The procedural steps (for `category = 'procedural'`).
     #[serde(default)]
     pub steps: Option<Vec<serde_json::Value>>,
-    /// The hierarchical summary level (for `category = 'summary'`).
     #[serde(default)]
     pub level: Option<i64>,
-    /// The time range a summary node covers.
     #[serde(default)]
     pub covers: Option<String>,
-    /// An optional typed spatial payload carried by the record (roadmap §4.4).
     #[serde(default)]
     pub spatial: Option<SpatialPayload>,
-    /// The workspace tenancy stamp. Unset keeps the record unfiltered.
     #[serde(default)]
     pub workspace: Option<String>,
-    /// The project tenancy stamp. Unset keeps the record unfiltered.
     #[serde(default)]
     pub project: Option<String>,
-    /// The owner the record belongs to. Always applied.
     #[serde(default)]
     pub owner: String,
 }
@@ -544,7 +300,6 @@ impl Default for RememberRequest {
 }
 
 impl RememberRequest {
-    /// An assertion with the plan's defaults.
     pub fn new(owner: &str, content: &str) -> Self {
         Self {
             owner: owner.to_string(),
@@ -553,35 +308,22 @@ impl RememberRequest {
         }
     }
 
-    /// Attach a typed spatial payload to the request.
     pub fn with_spatial(mut self, spatial: SpatialPayload) -> Self {
         self.spatial = Some(spatial);
         self
     }
 }
 
-/// A typed spatial payload (roadmap §4.4): a point, region, or path with an
-/// explicit coordinate frame and units, and an optional positional uncertainty.
-/// It is stored as a FLEXIBLE object column on the canonical record and
-/// validated in Rust so malformed geometry never reaches the database.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpatialPayload {
-    /// The geometry kind (`point` | `region` | `path`).
     #[serde(default = "default_spatial_kind")]
     pub kind: String,
-    /// The coordinate reference system / frame (e.g. `wgs84`, `utm33n`,
-    /// `local`).
     #[serde(default)]
     pub frame: Option<String>,
-    /// The units the coordinates are expressed in (e.g. `degrees`, `meters`).
     #[serde(default)]
     pub units: Option<String>,
-    /// The flattened coordinate list. A `point` carries `[x, y]`; a `region` a
-    /// closed polygon ring as `[x0, y0, x1, y1, ...]`; a `path` its vertices
-    /// the same way. Every value must be finite.
     #[serde(default)]
     pub coordinates: Vec<f64>,
-    /// Optional positional uncertainty in the same units as `coordinates`.
     #[serde(default)]
     pub uncertainty: Option<f64>,
 }
@@ -590,7 +332,6 @@ fn default_spatial_kind() -> String {
     "point".to_string()
 }
 
-/// Validate a spatial payload before it reaches the database.
 fn validate_spatial(spatial: &SpatialPayload) -> SurrealResult<()> {
     if !matches!(spatial.kind.as_str(), "point" | "region" | "path") {
         return Err(SurrealError::Record(format!(
@@ -635,225 +376,141 @@ impl Default for SpatialPayload {
     }
 }
 
-/// How [`MemorySubstrate::reconcile`] resolved a new assertion against an
-/// existing one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ReconcileMode {
-    /// The new assertion was below the calibration floor and was written as
-    /// uncertainty; the existing record was not touched.
     #[default]
     Gated,
-    /// The existing record is authoritative and the new one experiential: both
-    /// assertions stand and a separate uncertainty record links them through
-    /// `uncertain_about` edges.
     Uncertainty,
-    /// Both sides belong to the same trust stream: the new record supersedes
-    /// the old one and the old record is closed tri-temporally.
     Superseded,
 }
 
-/// What [`MemorySubstrate::reconcile`] did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ReconcileOutcome {
-    /// How the conflict was resolved.
     #[serde(default)]
     pub mode: ReconcileMode,
-    /// The Phoenix record id of the new assertion.
     #[serde(default)]
     pub new_record_id: String,
-    /// The uncertainty record linking both assertions, for
-    /// [`ReconcileMode::Uncertainty`].
     #[serde(default)]
     pub uncertainty_record_id: Option<String>,
-    /// The record that was superseded, for [`ReconcileMode::Superseded`].
     #[serde(default)]
     pub superseded_record_id: Option<String>,
 }
 
-/// What [`MemorySubstrate::supersede`] did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SupersedeOutcome {
-    /// The Phoenix record id of the new record.
     #[serde(default)]
     pub new_record_id: String,
-    /// Whether the calibration gate fired (then nothing was chained: a
-    /// below-floor assertion never replaces anything).
     #[serde(default)]
     pub gated: bool,
-    /// Whether the old record was closed (`state = 'superseded'`,
-    /// `valid_until = now`, `superseded_by` = the new record).
     #[serde(default)]
     pub chained: bool,
 }
 
-/// One stale candidate the decay job would consider forgetting.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StaleRecord {
-    /// Phoenix's own identifier for the record.
     #[serde(default)]
     pub record_id: String,
-    /// The record's pillar (defaulted like [`MemoryRecord::pillar`]).
     #[serde(default = "default_pillar")]
     pub pillar: String,
-    /// The record's category (defaulted like [`MemoryRecord::category`]).
     #[serde(default = "default_category")]
     pub category: String,
-    /// The calibration confidence.
     #[serde(default = "default_confidence")]
     pub confidence: f64,
-    /// When the record was created (RFC3339).
     #[serde(default)]
     pub created_at: Option<String>,
-    /// How many recall traces reached the record inside the reinforcement
-    /// window.
     #[serde(default)]
     pub reinforcements: i64,
 }
 
-/// One blackboard post, as [`MemorySubstrate::blackboard_read`] returns it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlackboardEntry {
-    /// Phoenix's own identifier for the post.
     #[serde(default)]
     pub id: String,
-    /// The section the post was written into (the table's `topic` column).
     #[serde(default)]
     pub topic: String,
-    /// The post's key inside the section, when it carries one.
     #[serde(default)]
     pub key: String,
-    /// The structured payload.
     #[serde(default)]
     pub payload: Option<serde_json::Value>,
-    /// The agent that wrote the post.
     #[serde(default)]
     pub written_by: String,
-    /// When the post was written (RFC3339).
     #[serde(default)]
     pub created_at: Option<String>,
-    /// When the post was last changed (RFC3339).
     #[serde(default)]
     pub updated_at: Option<String>,
 }
 
-/// One `linked_to` association, as the lifecycle jobs read it back.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AssociationRow {
-    /// The source record id.
     #[serde(default)]
     pub from: String,
-    /// The target record id.
     #[serde(default)]
     pub to: String,
-    /// The edge kind (`elaborates` | `supports` | `contradicts` | `derives_from`).
     #[serde(default)]
     pub kind: String,
-    /// The association's confidence in `[0, 1]`.
     #[serde(default)]
     pub confidence: f64,
-    /// When the edge was written (RFC3339), when stamped.
     #[serde(default)]
     pub at: Option<String>,
 }
 
-/// One `recalled` trace edge, as the reflector and the metamemory job read it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecallTraceRow {
-    /// The record the trace reached.
     #[serde(default)]
     pub record_id: String,
-    /// The query the record was recalled for.
     #[serde(default)]
     pub query: String,
-    /// The hit's rank in that recall (0 = best).
     #[serde(default)]
     pub rank: i64,
-    /// When the recall happened (RFC3339).
     #[serde(default)]
     pub at: Option<String>,
-    /// The session the recall belonged to.
     #[serde(default)]
     pub session: Option<String>,
 }
 
-/// One row of the owner-scoped parametric registry: a model/version/training
-/// provenance entry kept explicitly apart from retrievable records (roadmap
-/// §4.3 — Phoenix never queries learned weights as if they were ordinary rows).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ParametricRegistryRow {
-    /// Phoenix's own identifier for the row.
     #[serde(default)]
     pub record_id: String,
-    /// The owner the row belongs to.
     #[serde(default)]
     pub owner: String,
-    /// The workspace tenancy stamp; `None` keeps the row unfiltered.
     #[serde(default)]
     pub workspace: Option<String>,
-    /// The project tenancy stamp; `None` keeps the row unfiltered.
     #[serde(default)]
     pub project: Option<String>,
-    /// The stable model identifier (required).
     #[serde(default)]
     pub model_id: String,
-    /// The human-readable model name.
     #[serde(default)]
     pub model_name: Option<String>,
-    /// The provider / training lab.
     #[serde(default)]
     pub provider: Option<String>,
-    /// The model version/tag.
     #[serde(default)]
     pub version: Option<String>,
-    /// The base model the entry was fine-tuned from, when applicable.
     #[serde(default)]
     pub base_model: Option<String>,
-    /// How the weights were produced (e.g. `pretrained`, `sft`, `dpo`).
     #[serde(default)]
     pub training_method: Option<String>,
-    /// A reference to the training/validation corpus, when known.
     #[serde(default)]
     pub dataset_ref: Option<String>,
-    /// When the weights were trained / released (RFC3339).
     #[serde(default)]
     pub trained_at: Option<String>,
-    /// A repository / artifact reference for the weights.
     #[serde(default)]
     pub repo_ref: Option<String>,
-    /// Free-form provenance notes.
     #[serde(default)]
     pub notes: Option<String>,
-    /// When the row was created (RFC3339).
     #[serde(default)]
     pub created_at: Option<String>,
-    /// When the row was last changed (RFC3339).
     #[serde(default)]
     pub updated_at: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// The one-query recall types (plan §3)
-// ---------------------------------------------------------------------------
-
-/// How much each signal contributes to a substrate recall hit's blended score.
-///
-/// The defaults put semantics first (vector), ranked text second, and graph
-/// connectivity as a light tie-breaker, and sum to `1.0`. Weights are normalized
-/// before blending, so any non-negative weights produce a base score in `[0, 1]`;
-/// an all-zero weight set falls back to equal thirds. The trust/confidence prior
-/// and the reinforcement boost are NOT weighted here — they fold into the score
-/// as bounded multipliers (see [`MemorySubstrate::recall_hybrid`]), so these
-/// three weights keep exactly the meaning plan §3 gave them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RecallWeights {
-    /// Weight of the HNSW cosine-similarity signal.
     #[serde(default = "default_vector_weight")]
     pub vector: f32,
-    /// Weight of the BM25 full-text signal.
     #[serde(default = "default_text_weight")]
     pub text: f32,
-    /// Weight of the `linked_to` + `memory_rel` connectivity signal.
     #[serde(default = "default_graph_weight")]
     pub graph: f32,
 }
@@ -880,57 +537,34 @@ impl Default for RecallWeights {
     }
 }
 
-/// One substrate recall request (plan §3's query shape).
-///
-/// `owner` is always applied; `workspace`/`project` are applied when non-empty.
-/// `query_text` drives the BM25 half (skipped when blank); `query_vector` drives
-/// the HNSW half (skipped when empty). The two halves can describe different
-/// intents — that is what makes the weights meaningful.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallQuery {
-    /// The owner whose records may be returned. Always applied.
     #[serde(default)]
     pub owner: String,
-    /// The workspace whose records may be returned. Empty means unfiltered.
     #[serde(default)]
     pub workspace: String,
-    /// Optional legacy Phoenix scope. When absent, workspace is also used as scope.
     #[serde(default)]
     pub scope: Option<String>,
-    /// The project whose records may be returned. Empty means unfiltered.
     #[serde(default)]
     pub project: String,
-    /// The text the BM25 half searches for. Blank disables the full-text half.
     #[serde(default)]
     pub query_text: String,
-    /// The embedding the HNSW half searches with. When non-empty it must carry
-    /// exactly [`EMBEDDING_DIMENSION`] finite values; empty disables the
-    /// semantic half.
     #[serde(default)]
     pub query_vector: Vec<f32>,
-    /// How many hits to return.
     #[serde(default = "default_limit")]
     pub limit: usize,
-    /// How much each signal counts.
     #[serde(default)]
     pub weights: RecallWeights,
-    /// How many `linked_to`/`memory_rel` hops the graph context walks (1..=3).
     #[serde(default = "default_graph_depth")]
     pub graph_depth: u8,
-    /// Whether uncertainty records are included. Default `false`: plan §2.3
-    /// stores conflicts, it does not surface them as beliefs.
     #[serde(default)]
     pub include_uncertain: bool,
-    /// Optional canonical category filter, applied before candidate ranking.
     #[serde(default)]
     pub category: Option<String>,
-    /// Optional subject/about key filter.
     #[serde(default)]
     pub about: Option<String>,
-    /// Optional lower bound on the record validity range.
     #[serde(default)]
     pub valid_from: Option<String>,
-    /// Optional upper bound on the record validity range.
     #[serde(default)]
     pub valid_until: Option<String>,
 }
@@ -965,7 +599,6 @@ impl Default for RecallQuery {
 }
 
 impl RecallQuery {
-    /// A recall with the default weights, limit, and graph depth.
     pub fn new(owner: &str, query_text: &str, query_vector: Vec<f32>) -> Self {
         Self {
             owner: owner.to_string(),
@@ -976,72 +609,42 @@ impl RecallQuery {
     }
 }
 
-/// One recalled record, best first in the caller's result vector.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallHit {
-    /// Phoenix's own identifier for the memory record.
     #[serde(default)]
     pub record_id: String,
-    /// The record's text.
     #[serde(default)]
     pub text: String,
-    /// The blended score in `[0, 1]`. Higher is better.
     #[serde(default)]
     pub score: f32,
-    /// The trust stream the record belongs to (`experiential` when unstamped).
     #[serde(default = "default_pillar")]
     pub pillar: String,
-    /// The canonical category (`knowledge` when unstamped).
     #[serde(default = "default_category")]
     pub category: String,
-    /// The record's calibration confidence.
     #[serde(default = "default_confidence")]
     pub confidence: f64,
-    /// The record's stream trust weight.
     #[serde(default = "default_trust")]
     pub trust: f64,
-    /// Where the record came from (its `source_kind`), `"unknown"` when
-    /// unstamped.
     #[serde(default)]
     pub source: String,
-    /// When the record was created, as the engine stored it.
     #[serde(default)]
     pub at: String,
-    /// The `record_id`s of the records associated with this one through
-    /// `linked_to` + `memory_rel` (both directions, `graph_depth` hops,
-    /// deduplicated).
     #[serde(default)]
     pub associations: Vec<String>,
-    /// How many recall traces reached the record inside the reinforcement
-    /// window (the metamemory signal).
     #[serde(default)]
     pub reinforcement: i64,
-    /// The record's salience in `[0, 1]`.
     #[serde(default = "default_salience")]
     pub salience: f64,
-    /// How many procedural executions succeeded (`0` when non-procedural).
     #[serde(default)]
     pub success_count: i64,
-    /// How many procedural executions failed (`0` when non-procedural).
     #[serde(default)]
     pub failure_count: i64,
-    /// Summary coverage span (`covers`) when the record is a summary.
     #[serde(default)]
     pub covers: Option<String>,
-    /// The subject key (`about`) when stamped on the record.
     #[serde(default)]
     pub about: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
-
-/// Strip the `table:` prefix and the `<`>`/backtick escaping the engine adds
-/// when a record id is stringified, leaving Phoenix's own key. Record link
-/// fields and graph projections may arrive either as record ids or as their
-/// stringified form depending on the projection shape; the same decoder the
-/// hybrid recall uses for its graph context.
 fn clean_record_key(raw: &str) -> String {
     let key = raw
         .split_once(':')
@@ -1053,10 +656,6 @@ fn clean_record_key(raw: &str) -> String {
     key.to_string()
 }
 
-/// Pull Phoenix's own record key out of a projected `in`/`out` edge endpoint.
-/// Depending on the projection the engine returns either a stringified record
-/// id or a `{ tb, id }` object; both are normalised through
-/// [`clean_record_key`].
 fn record_key(raw: Option<&serde_json::Value>) -> String {
     let Some(raw) = raw else {
         return String::new();
@@ -1077,43 +676,34 @@ fn record_key(raw: Option<&serde_json::Value>) -> String {
     }
 }
 
-/// The current time.
 fn now() -> Datetime {
     Datetime::now()
 }
 
-/// Parse an RFC3339 timestamp at the API boundary.
 fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
     value.parse::<Datetime>().map_err(|error| {
         SurrealError::Record(format!("invalid RFC3339 datetime `{value}`: {error}"))
     })
 }
 
-/// Parse a SurrealQL duration string (`30d`, `12h`, ...) at the API boundary.
 fn parse_duration(value: &str) -> SurrealResult<Duration> {
     value
         .parse::<Duration>()
         .map_err(|error| SurrealError::Record(format!("invalid duration `{value}`: {error}")))
 }
 
-/// The record id of a memory record.
 fn memory_id(record_id: &str) -> RecordId {
     RecordId::new(MEMORY_TABLE, record_id)
 }
 
-/// The record id of a derived vector row.
 fn vector_id(record_id: &str) -> RecordId {
     RecordId::new("memory_vector", record_id)
 }
 
-/// The record id of a trace-layer session node.
 fn session_id(id: &str) -> RecordId {
     RecordId::new(SESSION_TABLE, id)
 }
 
-/// The `memory_item.memory_type` a category writes by default. The fine-grained
-/// type enum predates the substrate; the mapping keeps substrate records inside
-/// the existing enum so the tree view and the typed listings keep working.
 fn default_memory_type(category: &str) -> &'static str {
     match category {
         "episodic" => "episodic",
@@ -1121,12 +711,10 @@ fn default_memory_type(category: &str) -> &'static str {
         "instructions" => "prospective",
         "procedural" => "procedural",
         "summary" => "summary",
-        // identity | knowledge | case | uncertainty
         _ => "semantic",
     }
 }
 
-/// Validate the request's ranges and enum stamps before anything is written.
 fn validate_request(req: &RememberRequest) -> SurrealResult<()> {
     if req.content.trim().is_empty() {
         return Err(SurrealError::Record(
@@ -1217,12 +805,6 @@ fn validate_request(req: &RememberRequest) -> SurrealResult<()> {
     Ok(())
 }
 
-/// Build the trigger object the FLEXIBLE `trigger_when` column stores.
-///
-/// An object field named `at` holding an RFC3339 string is stored as a native
-/// datetime, so `trigger_when.at <= time::now()` compares datetimes inside the
-/// database instead of comparing strings. Everything else passes through as the
-/// bound JSON value.
 fn trigger_when_value(json: Option<&serde_json::Value>) -> SurrealResult<Value> {
     let Some(json) = json else {
         return Ok(Value::None);
@@ -1243,15 +825,6 @@ fn trigger_when_value(json: Option<&serde_json::Value>) -> SurrealResult<Value> 
     Ok(value(json.clone()))
 }
 
-/// The full `memory_item` body the substrate writer upserts: every pre-existing
-/// field the house write path stamps, plus the substrate's pillar / category /
-/// tri-temporal / prospective / procedural / summary fields and the record's own
-/// embedding.
-///
-/// The body is built as a typed [`Object`] (the engine's own value shape) rather
-/// than through a derived row struct, so the datetime and record-link fields
-/// reach the engine as native values and the FLEXIBLE fields keep their
-/// caller-provided shape.
 #[allow(clippy::too_many_arguments)]
 fn record_body(
     record_id: &str,
@@ -1291,7 +864,6 @@ fn record_body(
     affect.insert("label", "neutral");
 
     let mut body = Object::new();
-    // --- the house record shape ------------------------------------------------
     body.insert("record_id", value(record_id));
     body.insert("memory_type", value(memory_type));
     body.insert("kind", value(kind));
@@ -1309,8 +881,6 @@ fn record_body(
     body.insert("confidence", value(req.confidence));
     body.insert("salience", value(req.salience));
     body.insert("importance", value(req.salience));
-    // Calibration honesty: the store's uncertainty is the complement of its
-    // confidence.
     body.insert("uncertainty", value((1.0 - req.confidence).clamp(0.0, 1.0)));
     body.insert("affect", affect);
     body.insert("state", value(state));
@@ -1341,7 +911,6 @@ fn record_body(
     body.insert("content_hash", Option::<String>::None);
     body.insert("superseded_by", Option::<String>::None);
     body.insert("metadata", Option::<Object>::None);
-    // --- the substrate fields ---------------------------------------------------
     body.insert("pillar", value(pillar));
     body.insert("category", value(category));
     body.insert("trust", value(req.trust));
@@ -1359,7 +928,6 @@ fn record_body(
     body.insert("steps", req.steps.clone());
     body.insert("level", req.level);
     body.insert("covers", optional(req.covers.as_deref()));
-    // The typed spatial payload (roadmap §4.4), stored as a FLEXIBLE object.
     let spatial = match &req.spatial {
         Some(spatial) => value(serde_json::to_value(spatial).map_err(|error| {
             SurrealError::Record(format!("cannot serialize the spatial payload: {error}"))
@@ -1367,20 +935,11 @@ fn record_body(
         None => Value::None,
     };
     body.insert("spatial", spatial);
-    // The substrate's own HNSW column (the derived `memory_vector` row stays
-    // written too, so the pre-substrate reads keep working — plan M1's exit
-    // gate).
     let embedding: Vec<f64> = embedding.iter().map(|item| f64::from(*item)).collect();
     body.insert("embedding", embedding);
     Ok(body)
 }
 
-/// Write one substrate record — the record body, the record's own embedding
-/// column, and the derived `memory_vector` row — in one transaction.
-///
-/// The record id is always freshly minted, so a substrate write never overwrites
-/// an existing record (the calibration gate's "never overwrites" holds by
-/// construction, not by checking).
 async fn write_record(
     substrate: &MemorySubstrate,
     req: &RememberRequest,
@@ -1431,26 +990,17 @@ async fn write_record(
     Ok(record_id)
 }
 
-/// The projection the substrate read helpers decode: every [`MemoryRecord`]
-/// field, aliased onto the struct's names, with the tri-temporal and substrate
-/// columns included. Rows decode through `into_json_value` (the engine's value
-/// becomes serde JSON) and then through `MemoryRecord`'s serde defaults, so
-/// pre-substrate rows decode with their columns defaulted instead of failing.
 const RECORD_PROJECTION: &str = "record_id AS id, owner_id AS owner, workspace, project, \
      memory_type, kind, scope, key, content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
      source_ref, provenance, source_span, tags, predicate, object, spatial, asserted_at, valid_from, \
      valid_until, supersedes, state, trigger_when, steps, success_count, \
      failure_count AS fail_count, level, covers, embedding, created_at, updated_at, expires_at";
 
-/// The projection the parametric registry read helpers decode onto
-/// [`ParametricRegistryRow`].
 const PARAMETRIC_PROJECTION: &str =
     "record_id, owner_id AS owner, workspace, project, model_id, model_name, provider, \
      version, base_model, training_method, dataset_ref, trained_at, repo_ref, notes, \
      created_at, updated_at";
 
-/// Decode one probed row into a [`MemoryRecord`], cleaning the engine's
-/// stringified record ids on the link fields.
 fn decode_record(row: serde_json::Value) -> SurrealResult<MemoryRecord> {
     let mut record: MemoryRecord = serde_json::from_value(row)
         .map_err(|error| SurrealError::Query(format!("cannot decode a memory record: {error}")))?;
@@ -1464,51 +1014,30 @@ fn decode_parametric(row: serde_json::Value) -> SurrealResult<ParametricRegistry
     })
 }
 
-// ---------------------------------------------------------------------------
-// The substrate
-// ---------------------------------------------------------------------------
-
-/// The canonical agent-memory substrate over one shared engine.
-///
-/// Construct it from an open engine ([`MemorySubstrate::new`]) or through the
-/// memory repository's [`crate::repositories::memory::SurrealMemoryStore::
-/// substrate`] accessor, so plugins share the connection the rest of storage
-/// uses. Every method fences the owner partition explicitly (see the
-/// [permissions note](self#a-note-on-permissions)).
 #[derive(Clone)]
 pub struct MemorySubstrate {
     engine: Arc<SurrealEngine>,
 }
 
 impl MemorySubstrate {
-    /// Build the substrate over an already-open engine, taking a shared handle.
     pub fn new(engine: SurrealEngine) -> Self {
         Self {
             engine: Arc::new(engine),
         }
     }
 
-    /// Build the substrate over a shared engine handle.
     pub fn from_arc(engine: Arc<SurrealEngine>) -> Self {
         Self { engine }
     }
 
-    /// The engine underneath, for the code that needs the SDK directly.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
 
-    /// The shared engine handle, for wiring the substrate into other owners.
     pub fn shared_engine(&self) -> Arc<SurrealEngine> {
         Arc::clone(&self.engine)
     }
 
-    /// Apply the substrate DDL ([`crate::schema::SUBSTRATE_SCHEMA`]).
-    ///
-    /// The FULL schema (including this subset) is already applied on every
-    /// engine open; this applies exactly the substrate statements for a caller
-    /// holding only a substrate handle. Every statement is `IF NOT EXISTS`
-    /// idempotent, so calling it again is a no-op.
     pub async fn apply_schema(&self) -> SurrealResult<()> {
         for statement in SUBSTRATE_SCHEMA {
             self.engine.execute(statement).await?;
@@ -1516,9 +1045,6 @@ impl MemorySubstrate {
         Ok(())
     }
 
-    /// Point-in-time belief inspection via SurrealKV's native `VERSION $at`
-    /// clause, falling back to an `asserted_at <= $at` scan when the engine
-    /// does not honor `VERSION` (e.g., `kv-mem`).
     pub async fn recall_at(
         &self,
         owner_id: &str,
@@ -1617,8 +1143,6 @@ impl MemorySubstrate {
             .collect())
     }
 
-    /// Multi-hop recursive GraphRAG traversal (`{1..3}`) along `linked_to` edges
-    /// starting from `record_id`, returning distinct connected memories in one query.
     pub async fn recall_deep_context(
         &self,
         owner_id: &str,
@@ -1643,8 +1167,6 @@ impl MemorySubstrate {
         Ok(rows.into_iter().flatten().collect())
     }
 
-    /// Shortest causal/association path between two `memory_item` records via
-    /// SurrealDB 4.0's native `{..+shortest=$target}` graph pathfinder.
     pub async fn shortest_memory_path(
         &self,
         owner_id: &str,
@@ -1668,33 +1190,8 @@ impl MemorySubstrate {
         Ok(rows.into_iter().flatten().collect())
     }
 
-    // -- the write paths ----------------------------------------------------
-
-    /// Remember one assertion (plan §2.1's `remember` tool).
-    ///
-    /// The record lands with its pillar/category/calibration stamps, a derived
-    /// (or caller-supplied) embedding on both the record and the derived vector
-    /// row, and a FRESH record id — `remember` never overwrites.
-    ///
-    /// **The calibration gate**: when `req.confidence` is below
-    /// [`CALIBRATION_FLOOR`], the record is written as `category = 'uncertainty'`,
-    /// `state = 'uncertain'` instead — the assertion is stored (it still
-    /// happened) but it is not a belief, it replaces nothing, and the hybrid
-    /// recall excludes it unless the caller asks for uncertainty.
-    ///
-    /// Returns the Phoenix record id of the written record (the key of
-    /// `memory_item:<id>`).
-    ///
-    /// # Errors
-    ///
-    /// Blank content or owner, out-of-range confidence/trust/salience, an
-    /// unknown pillar/category, a wrong-dimension embedding, or an unparsable
-    /// RFC3339 timestamp are rejected before anything is written.
     pub async fn remember(&self, req: &RememberRequest) -> SurrealResult<String> {
         validate_request(req)?;
-        // The calibration gate: below the floor the assertion is uncertainty,
-        // not a belief. The requested category is replaced; the pillar stays
-        // (it records provenance, not belief status).
         let (category, state) = if req.confidence < CALIBRATION_FLOOR {
             ("uncertainty", "uncertain")
         } else {
@@ -1715,8 +1212,6 @@ impl MemorySubstrate {
         .await
     }
 
-    /// Write a compatibility Phoenix row's canonical category and pillar while
-    /// retaining its stable id, scope, key, provenance and confidence fields.
     pub async fn remember_compat_row(
         &self,
         owner: &str,
@@ -1857,13 +1352,6 @@ impl MemorySubstrate {
             .await
     }
 
-    /// Replace the active working-context snapshot for one owner and thread.
-    ///
-    /// Selection of the prior snapshot, supersession of all active snapshots,
-    /// record insertion and vector insertion run in one transaction. This
-    /// prevents concurrent same-thread turns from committing two active heads.
-    /// `thread_id` is the subject key (`about`); callers should set an expiry.
-    /// The request owner must match `owner`; its category is set to `context`.
     pub async fn replace_working_context(
         &self,
         owner: &str,
@@ -1889,8 +1377,6 @@ impl MemorySubstrate {
         next.source_kind.get_or_insert_with(|| "turn".to_string());
         validate_request(&next)?;
         if next.confidence < CALIBRATION_FLOOR {
-            // A low-confidence snapshot is evidence of uncertainty; it must not
-            // supersede the current working state.
             return self.remember(&next).await;
         }
 
@@ -2009,8 +1495,6 @@ impl MemorySubstrate {
             .await
     }
 
-    /// Return the newest unexpired working-context snapshot for an owner and
-    /// thread. Expired or superseded snapshots are never returned.
     pub async fn latest_working_context(
         &self,
         owner: &str,
@@ -2037,32 +1521,6 @@ impl MemorySubstrate {
         rows.into_iter().next().map(decode_record).transpose()
     }
 
-    /// Reconcile a new assertion against an existing active record with the
-    /// same subject (plan §2.3's reconciliation pillar).
-    ///
-    /// The caller detects the match — by the explicit subject key (`about`,
-    /// through [`Self::find_active_about`]) or by embedding similarity through
-    /// [`Self::recall_hybrid`] — and hands both sides here. Reconciliation
-    /// **never overwrites silently**:
-    ///
-    /// * below the calibration floor: the new assertion is written as
-    ///   uncertainty ([`ReconcileMode::Gated`]) and the existing record is not
-    ///   touched — a low-confidence assertion never replaces anything;
-    /// * the existing record is `authoritative` and the new one `experiential`:
-    ///   both assertions stand ([`ReconcileMode::Uncertainty`]) and a separate
-    ///   uncertainty record links BOTH through `uncertain_about` edges, with
-    ///   `supersedes` explicitly unset — a conflict replaces nothing;
-    /// * otherwise (the same trust stream): the new record supersedes the old
-    ///   one ([`ReconcileMode::Superseded`]) — the chain is the tri-temporal
-    ///   `supersedes` pointer on the new record, and the old record gets
-    ///   `valid_until = now`, `state = 'superseded'` and the house
-    ///   `superseded_by` back-pointer, so both generations of readers see the
-    ///   chain.
-    ///
-    /// # Errors
-    ///
-    /// The existing record must exist under `new.owner` and be `active`. The
-    /// new request must pass [`Self::remember`]'s validation.
     pub async fn reconcile(
         &self,
         new: &RememberRequest,
@@ -2082,8 +1540,6 @@ impl MemorySubstrate {
         }
 
         if new.confidence < CALIBRATION_FLOOR {
-            // The calibration gate wins first: write the assertion as
-            // uncertainty and leave the existing record exactly as it is.
             let record_id = self.remember(new).await?;
             return Ok(ReconcileOutcome {
                 mode: ReconcileMode::Gated,
@@ -2096,9 +1552,6 @@ impl MemorySubstrate {
         let authoritative_vs_experiential =
             existing.pillar == "authoritative" && new.pillar == "experiential";
         if authoritative_vs_experiential {
-            // The collective-trust path: the new assertion is recorded as its
-            // own record, and a separate uncertainty record links both — never
-            // a silent blend, never an overwrite.
             let new_record_id = self.remember(new).await?;
             let mut link_request = RememberRequest {
                 owner: new.owner.clone(),
@@ -2117,8 +1570,6 @@ impl MemorySubstrate {
                 project: new.project.clone(),
                 ..RememberRequest::default()
             };
-            // `supersedes` stays unset on an uncertainty record: a conflict
-            // replaces nothing.
             let uncertainty_id = write_record(
                 self,
                 &link_request,
@@ -2151,8 +1602,6 @@ impl MemorySubstrate {
                 superseded_record_id: None,
             })
         } else {
-            // The same-stream path: supersede, with the forward chain written
-            // onto the new record and the old record closed tri-temporally.
             let new_record_id = write_record(
                 self,
                 new,
@@ -2175,19 +1624,6 @@ impl MemorySubstrate {
         }
     }
 
-    /// Supersede one record explicitly (the tri-temporal chain writer, plan
-    /// §2.3).
-    ///
-    /// Writes `new` with its `supersedes` pointer set to `old_id`, then closes
-    /// the old record (`state = 'superseded'`, `valid_until = now`,
-    /// `superseded_by` = the new record's id). The calibration gate still
-    /// applies: a below-floor replacement is written as uncertainty and
-    /// **nothing is chained** (`SupersedeOutcome::chained` is false), because
-    /// nothing below the floor ever replaces anything.
-    ///
-    /// # Errors
-    ///
-    /// The old record must exist under `new.owner` and be `active`.
     pub async fn supersede(
         &self,
         old_id: &str,
@@ -2238,9 +1674,6 @@ impl MemorySubstrate {
         })
     }
 
-    /// Close a superseded record: tri-temporal expiry plus the house
-    /// back-pointer. The `state = 'active'` guard makes the close conditional,
-    /// so a record that changed concurrently is reported instead of clobbered.
     async fn close_superseded(
         &self,
         old_id: &str,
@@ -2269,23 +1702,6 @@ impl MemorySubstrate {
         Ok(())
     }
 
-    // -- the collective pillar ----------------------------------------------
-
-    /// Corroborate a record (the collective pillar, plan §2.3).
-    ///
-    /// Writes a SEPARATE provenance record for `by_agent` — never a merge,
-    /// never a confidence average — carrying the corroborated content verbatim,
-    /// the corroborating agent, and the [`CORROBORATION_KIND`] stamp, and links
-    /// it to the corroborated record through a `corroborated_by` edge that
-    /// carries `by_agent`. The hybrid recall excludes provenance records by
-    /// default: they are evidence, not assertions.
-    ///
-    /// Returns the Phoenix record id of the provenance record.
-    ///
-    /// # Errors
-    ///
-    /// The record must exist under `owner` and be `active`; `by_agent` must be
-    /// named.
     pub async fn corroborate(
         &self,
         owner: &str,
@@ -2308,9 +1724,6 @@ impl MemorySubstrate {
                 target.state
             )));
         }
-        // The provenance record is written directly (not through `remember`)
-        // because it carries the corroboration `kind` stamp and must never trip
-        // the calibration gate: corroboration records what already happened.
         let req = RememberRequest {
             owner: owner.to_string(),
             content: target.content.clone(),
@@ -2352,12 +1765,6 @@ impl MemorySubstrate {
         Ok(provenance_id)
     }
 
-    /// How many DISTINCT agents corroborate a record.
-    ///
-    /// Every corroboration is its own provenance record linked by a
-    /// `corroborated_by` edge carrying `by_agent`; the count is the number of
-    /// distinct agents on the edges, so one agent corroborating twice still
-    /// counts once.
     pub async fn corroboration_count(&self, owner: &str, record_id: &str) -> SurrealResult<i64> {
         let agents: Vec<String> = self
             .engine
@@ -2374,12 +1781,6 @@ impl MemorySubstrate {
         Ok(distinct.len() as i64)
     }
 
-    /// Promote a record to the `authoritative` pillar once distinct-agent
-    /// corroboration crosses `threshold` (plan §2.3's collective promotion
-    /// policy).
-    ///
-    /// Returns whether the record was promoted. A record that does not reach
-    /// the threshold is left exactly as it is.
     pub async fn promote_if_corroborated(
         &self,
         owner: &str,
@@ -2401,14 +1802,6 @@ impl MemorySubstrate {
         Ok(!promoted.is_empty())
     }
 
-    /// Associate two of the owner's records with a `linked_to` edge (plan
-    /// §2.2): the elaborates/contradicts/supports/derives_from graph the
-    /// substrate recall walks as its graph signal.
-    ///
-    /// # Errors
-    ///
-    /// `kind` must be one of [`ASSOCIATION_KINDS`]; both records must exist
-    /// under `owner`.
     pub async fn associate(
         &self,
         owner: &str,
@@ -2452,17 +1845,6 @@ impl MemorySubstrate {
             .await
     }
 
-    // -- the trace layer -----------------------------------------------------
-
-    /// Record one retrieval as a trace-layer edge:
-    /// `session -> recalled -> memory_item` (plan §2.2 — retrievals are
-    /// countable graph edges, not log lines).
-    ///
-    /// `session` groups the hits of one retrieval event; `None` mints one. The
-    /// hybrid recall calls this for every hit it returns (rank = position), so
-    /// a record's recent incoming edges are its reinforcement signal.
-    ///
-    /// Returns the session id the edge was recorded under.
     pub async fn trace_recall(
         &self,
         owner: &str,
@@ -2490,12 +1872,6 @@ impl MemorySubstrate {
         Ok(session)
     }
 
-    /// How many recall traces reached a record inside `window` (a SurrealQL
-    /// duration string, `30d` by default).
-    ///
-    /// This is the metamemory signal: it feeds the ranker (plan §3's
-    /// `reinforcement` term) and the decay job (an un-recalled record's
-    /// half-life runs out; a recalled one resets).
     pub async fn reinforcement(
         &self,
         owner: &str,
@@ -2529,18 +1905,6 @@ impl MemorySubstrate {
         Ok(total)
     }
 
-    // -- forgetting ----------------------------------------------------------
-
-    /// Forget a record softly: `state = 'forgotten'`, `valid_until = now` —
-    /// the record is **never deleted**, so the audit trail survives (plan §2.4's
-    /// Forgetter primitive).
-    ///
-    /// The hybrid recall excludes forgotten records through its `state` filter,
-    /// and [`Self::stale`] is the listing the decay job drives with this
-    /// writer.
-    ///
-    /// Returns whether the record was forgotten now (`false` when it was
-    /// already forgotten or does not exist in this owner's partition).
     pub async fn forget(&self, owner: &str, record_id: &str) -> SurrealResult<bool> {
         let forgotten: Vec<serde_json::Value> = self
             .engine
@@ -2555,12 +1919,6 @@ impl MemorySubstrate {
         Ok(!forgotten.is_empty())
     }
 
-    /// List the decay job's candidates: active records created before
-    /// `older_than` (RFC3339) whose reinforcement inside the default window is
-    /// below `min_reinforcement`.
-    ///
-    /// This is a read-only listing — the forgetting itself is [`Self::forget`]'s
-    /// call. The listing is capped at [`SCAN_LIMIT`] candidates.
     pub async fn stale(
         &self,
         owner: &str,
@@ -2596,9 +1954,6 @@ impl MemorySubstrate {
             recent: Vec<StaleTrace>,
         }
 
-        // The LET-chain house shape: the candidates from the owner's active
-        // set, the recent recall traces from the trace layer, fused in Rust —
-        // one round-trip.
         let statement = format!(
             "LET $cands = (SELECT {RECORD_PROJECTION} FROM memory_item \
              WHERE owner_id = $owner AND state = 'active' AND created_at < $older_than \
@@ -2660,14 +2015,6 @@ impl MemorySubstrate {
             .collect())
     }
 
-    // -- the owner-scoped parametric registry (roadmap §4.3) ------------------
-    //
-    // The parametric registry records *which* model/version/training produced a
-    // given set of weights. It is an audit/registry table, not a retrievable
-    // fact store: Phoenix never treats learned weights as ordinary records.
-
-    /// Upsert one parametric registry row. A fresh `record_id` is minted when
-    /// the caller leaves it blank; the row is written under `row.owner`.
     pub async fn upsert_parametric_registry(
         &self,
         row: &ParametricRegistryRow,
@@ -2732,7 +2079,6 @@ impl MemorySubstrate {
         Ok(record_id)
     }
 
-    /// Read one parametric registry row under `owner`.
     pub async fn get_parametric_registry(
         &self,
         owner: &str,
@@ -2753,7 +2099,6 @@ impl MemorySubstrate {
         rows.into_iter().next().map(decode_parametric).transpose()
     }
 
-    /// List the owner's parametric registry rows, newest first.
     pub async fn list_parametric_registry(
         &self,
         owner: &str,
@@ -2771,8 +2116,6 @@ impl MemorySubstrate {
         rows.into_iter().map(decode_parametric).collect()
     }
 
-    /// Delete one of the owner's parametric registry rows. Returns whether a row
-    /// was actually removed.
     pub async fn delete_parametric_registry(
         &self,
         owner: &str,
@@ -2792,71 +2135,6 @@ impl MemorySubstrate {
         Ok(!deleted.is_empty())
     }
 
-    // -- the one-query recall (plan §3) ---------------------------------------
-
-    /// THE one-query hybrid recall (plan §3): semantic (HNSW KNN) + lexical
-    /// (BM25) + graph (`linked_to` + `memory_rel` edges) + reinforcement (the
-    /// trace layer) + trust/confidence, in one statement and one round-trip,
-    /// scoped by owner (always) and workspace/project (when set), filtered to
-    /// `state = 'active'` and unexpired (`valid_until IS NONE OR valid_until >
-    /// time::now()`), with corroboration provenance rows always excluded and
-    /// uncertainty records excluded unless `query.include_uncertain` is set.
-    ///
-    /// # The statement
-    ///
-    /// ```surql
-    /// LET $lex = (SELECT record_id AS id, search::score(0) AS bm25
-    ///             FROM memory_item WHERE ... AND content @0@ $q ...);
-    /// LET $vec = (SELECT record_id AS id,
-    ///                    vector::similarity::cosine(embedding, $qv) AS similarity,
-    ///                    vector::distance::knn() AS distance
-    ///             FROM memory_item WHERE ... AND embedding <|128,256|> $qv ...);
-    /// LET $ids = array::distinct(array::concat($lex.*.id, $vec.*.id));
-    /// LET $records = (SELECT ..., <->linked_to<->memory_item.record_id AS associations,
-    ///                        <->memory_rel<->memory_item.record_id AS rel_links
-    ///                 FROM memory_item WHERE record_id IN $ids ...);
-    /// LET $traces = (SELECT out.record_id AS record_id FROM recalled WHERE ...);
-    /// RETURN { lexical: $lex, vector: $vec, records: $records, traces: $traces };
-    /// ```
-    ///
-    /// A half whose input is absent (blank text, empty vector) is skipped and
-    /// its signal scores `0`; both absent is an error.
-    ///
-    /// # The blend
-    ///
-    /// As in [`crate::recall`], the weighted blend runs in Rust, not inside
-    /// `ORDER BY`: the statement returns the two candidate arrays plus the
-    /// hydrated, graph-annotated records, and this method applies a documented,
-    /// deterministic blend. Per hit:
-    ///
-    /// * `semantic` — the v4 cosine **similarity**
-    ///   (`vector::similarity::cosine`, `1` = identical) clamped into `[0, 1]`.
-    ///   This is the re-signed half of plan §3's open item: the U2 recall
-    ///   ([`crate::recall`]) consumes the cosine *distance* (`1 - similarity`)
-    ///   and re-signs it; this recall consumes the similarity directly. The
-    ///   `vector::distance::knn()` projection stays as an equivalent fallback.
-    /// * `text` — the BM25 score divided by the best BM25 in this recall's
-    ///   candidate set, so the best lexical hit scores `1.0` regardless of the
-    ///   corpus.
-    /// * `graph` — the record's distinct `linked_to` + `memory_rel` neighbours,
-    ///   saturating at [`GRAPH_SCORE_SATURATION`].
-    /// * `base` — the three signals combined with `query.weights`, normalized
-    ///   to sum to one (an all-zero weight set falls back to equal thirds).
-    /// * the **trust/confidence prior** — plan §3's additive
-    ///   `confidence * $w_c` term, folded into a bounded multiplier
-    ///   `0.5 + 0.25 * confidence + 0.25 * trust` in `[0.5, 1.0]`, so two
-    ///   records with identical signals order by calibration while a
-    ///   zero-signal record stays at zero (an additive term would let
-    ///   trusted-but-irrelevant records outrank relevant ones).
-    /// * the **reinforcement boost** — plan §3's metamemory term, folded into a
-    ///   bounded multiplier `1 + 0.04 * min(recent traces, 5)`, at most `+20%`.
-    ///
-    /// The final score is `base * prior * boost`, clamped into `[0, 1]`. Ties
-    /// break by record id, so the same recall is reproducible.
-    ///
-    /// # Errors
-    ///
-    /// Both signals absent, a wrong-dimension `query_vector`, or a query error.
     pub async fn recall_hybrid(&self, query: &RecallQuery) -> SurrealResult<Vec<RecallHit>> {
         if query.owner.trim().is_empty() {
             return Err(SurrealError::Record(
@@ -2880,8 +2158,6 @@ impl MemorySubstrate {
             )));
         }
         let limit = query.limit.clamp(1, 256);
-        // The candidate pool feeds both halves; four candidates per returned hit
-        // is the same pool shape the crate's RRF and U2 recalls use.
         let pool = limit.saturating_mul(4).clamp(64, 512) as i64;
         let graph_depth = query.graph_depth.clamp(1, 3);
         let window = parse_duration(DEFAULT_REINFORCEMENT_WINDOW)?;
@@ -2891,13 +2167,6 @@ impl MemorySubstrate {
             .map(|item| f64::from(*item))
             .collect();
 
-        // The shared scope/lifecycle filters. `workspace`/`project` arrive as
-        // NONE when the caller left that axis empty, which turns the predicate
-        // into "no filter" — the soft-filter idiom the house listings use.
-        // Uncertainty is excluded unless the caller asked for it (plan §2.3:
-        // conflicts are stored, not surfaced as beliefs), and corroboration
-        // provenance rows are always excluded: they are evidence, not
-        // assertions.
         let state_filter = if query.include_uncertain {
             "state IN ['active', 'uncertain']"
         } else {
@@ -2921,9 +2190,6 @@ impl MemorySubstrate {
              AND (kind IS NONE OR kind != $corroboration_kind)"
         );
 
-        // The two candidate halves. `graph_depth` is clamped to 1..=3 and the
-        // repeated arrow fragment is a fixed literal: no user data is ever
-        // interpolated into a traversal.
         let assoc_hops = "<->linked_to<->memory_item".repeat(usize::from(graph_depth));
         let rel_hops = "<->memory_rel<->memory_item".repeat(usize::from(graph_depth));
 
@@ -2992,7 +2258,6 @@ impl MemorySubstrate {
             }
             (false, false) => unreachable!("validated above"),
         }
-        // The `RETURN { ... }` is the last statement of the assembled string.
         let envelope_index = statement.matches(';').count() - 1;
 
         let probed: Vec<serde_json::Value> = self
@@ -3061,19 +2326,6 @@ impl MemorySubstrate {
         Ok(blend(query, envelope, limit))
     }
 
-    // -- prospective memory ---------------------------------------------------
-
-    /// The owner's due intentions (plan §2.1's prospective category): active
-    /// `category = 'instructions'` records whose scheduled datetime has passed
-    /// (`trigger_when.at <= $now` or `trigger_when.fire_at <= $now`) and whose
-    /// validity window has not expired.
-    ///
-    /// Event-triggered intentions (no `at`/`fire_at`) surface through
-    /// [`MemorySubstrate::matching_intentions`], not here — their "due" moment
-    /// is event-driven, keeping clock ticks pure and deterministic.
-    ///
-    /// `now` is an RFC3339 timestamp; passing the caller's clock keeps the
-    /// listing deterministic for tests and schedulers alike.
     pub async fn due_intentions(&self, owner: &str, now: &str) -> SurrealResult<Vec<MemoryRecord>> {
         let now = parse_datetime(now)?;
         let statement = format!(
@@ -3096,12 +2348,6 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
-    /// Retrieve active prospective intentions matching an event cue, tag, or
-    /// milestone condition.
-    ///
-    /// Matches records where `trigger_when.event = $event`,
-    /// `trigger_when.event_match.kind = $event`, `trigger_when.after_milestone = $event`,
-    /// or `tags CONTAINS $event`.
     pub async fn matching_intentions(
         &self,
         owner: &str,
@@ -3129,21 +2375,11 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
-    /// Mark a due intention done: `state = 'archived'` — an intention that
-    /// fired and completed leaves the active set; like every substrate state
-    /// change it is a soft transition, never a delete.
-    ///
-    /// Delegates to [`MemorySubstrate::mark_intention_done_as`].
     pub async fn mark_intention_done(&self, owner: &str, record_id: &str) -> SurrealResult<bool> {
         self.mark_intention_done_as(owner, record_id, "archived")
             .await
     }
 
-    /// Mark an intention done transitioning to a specific target state
-    /// (`"derived"` or `"archived"`).
-    ///
-    /// Idempotent: repeated calls on an intention already in `target_state`
-    /// (or archived) return `Ok(true)` without mutating or failing.
     pub async fn mark_intention_done_as(
         &self,
         owner: &str,
@@ -3192,8 +2428,6 @@ impl MemorySubstrate {
         Ok(!existing.is_empty())
     }
 
-    /// Reschedule a recurring due intention so it stays `'active'` with its
-    /// next scheduled fire timestamp (`next_at` RFC3339), instead of retiring it.
     pub async fn reschedule_intention(
         &self,
         owner: &str,
@@ -3222,25 +2456,6 @@ impl MemorySubstrate {
         Ok(!updated.is_empty())
     }
 
-    // -- the blackboard --------------------------------------------------------
-
-    /// Post one structured payload to the owner's blackboard (plan §2.2's
-    /// shared-working-memory play).
-    ///
-    /// Posts land on the EXISTING `memory_blackboard` table — `section` maps to
-    /// its `topic` column, `payload` to the substrate's FLEXIBLE `payload`
-    /// column, `by` to `written_by` — inside the [`BLACKBOARD_PARTITION`]
-    /// partition, so the swarm posts and the substrate's posts share one table
-    /// and one changefeed. The realtime layer opens a `LIVE SELECT` on that
-    /// table (see [`crate::schema::SUBSTRATE_SCHEMA`]'s note); this writer is
-    /// deliberately plain so the same post feeds both.
-    ///
-    /// Returns the Phoenix record id of the post.
-    ///
-    /// # Errors
-    ///
-    /// `payload` must be a JSON object (the column is typed `object`);
-    /// `section` and `by` must be non-blank.
     pub async fn blackboard_post(
         &self,
         owner: &str,
@@ -3300,7 +2515,6 @@ impl MemorySubstrate {
         Ok(record_id)
     }
 
-    /// Read one section of the owner's blackboard, newest change first.
     pub async fn blackboard_read(
         &self,
         owner: &str,
@@ -3331,7 +2545,6 @@ impl MemorySubstrate {
             .collect()
     }
 
-    /// Read one key from a section of the owner's blackboard, newest change first.
     pub async fn blackboard_read_key(
         &self,
         owner: &str,
@@ -3365,15 +2578,6 @@ impl MemorySubstrate {
             .transpose()
     }
 
-    // -- procedural memory ------------------------------------------------------
-
-    /// Record one procedural outcome (plan §1's procedural row: executable
-    /// memory with success stats). `success` bumps `success_count`, otherwise
-    /// `failure_count`; confidence is recalculated with a Beta(3, 2) prior
-    /// centered on the substrate's default 0.6, so repeated failures lower
-    /// retrieval eligibility without overreacting to one early outcome.
-    ///
-    /// Returns whether an active procedural record was found and updated.
     pub async fn record_procedure_outcome(
         &self,
         owner: &str,
@@ -3404,16 +2608,6 @@ impl MemorySubstrate {
         Ok(!updated.is_empty())
     }
 
-    // -- hierarchical summaries ---------------------------------------------------
-
-    /// Write one hierarchical summary node (plan §1's hierarchical-summaries
-    /// row): `pillar = 'consolidation'`, `category = 'summary'`, the `level`
-    /// in the summary tree, and the `covers` time range it summarizes.
-    ///
-    /// When `embedding` is `None` the crate's deterministic local embedder
-    /// derives one, so the node is immediately recallable.
-    ///
-    /// Returns the Phoenix record id of the summary node.
     pub async fn write_summary(
         &self,
         owner: &str,
@@ -3447,9 +2641,6 @@ impl MemorySubstrate {
         .await
     }
 
-    // -- reads -----------------------------------------------------------------
-
-    /// Read one of the owner's records as a substrate record.
     pub async fn get_record(
         &self,
         owner: &str,
@@ -3471,14 +2662,6 @@ impl MemorySubstrate {
         probed.into_iter().next().map(decode_record).transpose()
     }
 
-    /// The owner's active records carrying a subject key (`about`), newest
-    /// first.
-    ///
-    /// This is the explicit half of the reconciliation match ("same subject");
-    /// the similarity half is [`Self::recall_hybrid`]'s semantic score.
-    /// Corroboration provenance rows are excluded: they copy their target's
-    /// subject, but they are evidence about an assertion, not assertions about
-    /// the subject.
     pub async fn find_active_about(
         &self,
         owner: &str,
@@ -3506,14 +2689,6 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
-    // -- the lifecycle-job surface -------------------------------------------
-    //
-    // The six Wave-4 jobs are pure decision functions over a small read/write
-    // surface. These methods keep that surface in the storage crate, where the
-    // canonical rows live; every statement is owner-scoped and bounded.
-
-    /// List the owner's records under optional filters (one generic listing for
-    /// the jobs). Empty/`None` axes are unfiltered; results are oldest first.
     pub async fn list_records(
         &self,
         owner: &str,
@@ -3549,7 +2724,6 @@ impl MemorySubstrate {
         if about.is_some() {
             filters.push_str(" AND about = $about");
         }
-        // Only fixed SQL fragments are interpolated; every value rides a bind.
         let statement = format!(
             "SELECT {RECORD_PROJECTION} FROM memory_item WHERE {filters} \
              ORDER BY created_at ASC LIMIT $limit;"
@@ -3573,7 +2747,6 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
-    /// List canonical records for a service read using optional workspace and state filters.
     pub async fn list_records_for_service(
         &self,
         owner: &str,
@@ -3623,8 +2796,6 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
-    /// Stamp a record's lifecycle state (the consolidator's `derived` mark).
-    /// Returns whether a row was updated.
     pub async fn set_state(
         &self,
         owner: &str,
@@ -3646,9 +2817,6 @@ impl MemorySubstrate {
         Ok(!rows.is_empty())
     }
 
-    /// Close a record tri-temporally without writing a replacement:
-    /// `state = 'superseded'`, `valid_until`/`valid_to = at`, and the house
-    /// `superseded_by` back-pointer when a successor is named.
     pub async fn close_record(
         &self,
         owner: &str,
@@ -3675,8 +2843,6 @@ impl MemorySubstrate {
         Ok(!rows.is_empty())
     }
 
-    /// Write one `linked_to` edge with an explicit confidence, returning a
-    /// stable edge key. Both endpoints must belong to the owner.
     pub async fn link_records(
         &self,
         owner: &str,
@@ -3709,7 +2875,6 @@ impl MemorySubstrate {
         Ok(format!("{from_id}->{kind}->{to_id}"))
     }
 
-    /// The `linked_to` edges leaving one record, newest first.
     pub async fn links_from(
         &self,
         owner: &str,
@@ -3757,8 +2922,6 @@ impl MemorySubstrate {
             .collect())
     }
 
-    /// A record's recent recall traces, newest first (the reflector's inputs
-    /// and the metamemory "what have I been thinking about" aggregation).
     pub async fn recent_traces(
         &self,
         owner: &str,
@@ -3799,7 +2962,6 @@ impl MemorySubstrate {
             .collect())
     }
 
-    /// Refresh a record's decay anchor (the forgetter's "keep + refresh").
     pub async fn touch(&self, owner: &str, record_id: &str) -> SurrealResult<bool> {
         let rows: Vec<serde_json::Value> = self
             .engine
@@ -3813,9 +2975,6 @@ impl MemorySubstrate {
         Ok(!rows.is_empty())
     }
 
-    /// Write one hierarchical summary by its *named* level
-    /// (`turn-set` / `session` / `week` / `project`), keeping the numeric
-    /// `level` column for ordered range queries and the name in `about`.
     pub async fn write_summary_named(
         &self,
         owner: &str,
@@ -3844,9 +3003,6 @@ impl MemorySubstrate {
         self.remember(&req).await
     }
 
-    /// The decay candidates as full canonical records (the Forgetter needs
-    /// `salience` and `created_at`, which the compact [`Self::stale`] listing
-    /// omits). Same one-round-trip LET-chain, filtered in Rust, owner-scoped.
     pub async fn stale_records(
         &self,
         owner: &str,
@@ -3916,11 +3072,6 @@ impl MemorySubstrate {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The recall statement's output shapes and the blend
-// ---------------------------------------------------------------------------
-
-/// One BM25 candidate, as the lexical half returns it.
 #[derive(Debug, Clone, Deserialize)]
 struct LexicalCandidate {
     #[serde(default)]
@@ -3929,9 +3080,6 @@ struct LexicalCandidate {
     bm25: Option<f64>,
 }
 
-/// One KNN candidate, as the vector half returns it. `similarity` is the v4
-/// cosine similarity (`1` = identical); `distance` is the KNN cosine distance
-/// (`1 - similarity`) kept as the equivalent fallback.
 #[derive(Debug, Clone, Deserialize)]
 struct VectorCandidate {
     #[serde(default)]
@@ -3942,7 +3090,6 @@ struct VectorCandidate {
     distance: Option<f64>,
 }
 
-/// One hydrated record with its graph context, as the hydration half returns it.
 #[derive(Debug, Clone, Deserialize)]
 struct RecallRow {
     #[serde(default)]
@@ -3977,14 +3124,12 @@ struct RecallRow {
     rel_links: Option<Vec<String>>,
 }
 
-/// One recent recall trace, as the trace scan returns it.
 #[derive(Debug, Clone, Deserialize)]
 struct TraceRow {
     #[serde(default)]
     record_id: Option<String>,
 }
 
-/// The statement's `RETURN { ... }` value.
 #[derive(Debug, Clone, Deserialize)]
 struct RecallEnvelope {
     #[serde(default)]
@@ -3997,8 +3142,6 @@ struct RecallEnvelope {
     traces: Vec<TraceRow>,
 }
 
-/// `Some(text)` when the tenancy stamp is set, `None` when the axis is
-/// unfiltered.
 fn non_empty(text: &str) -> Option<&str> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -4008,9 +3151,6 @@ fn non_empty(text: &str) -> Option<&str> {
     }
 }
 
-/// The record's deduplicated neighbour keys from BOTH association edges
-/// (incoming and outgoing alike), excluding the record itself (a multi-hop walk
-/// can return to its origin).
 fn graph_context(row: &RecallRow) -> Vec<String> {
     let mut context: Vec<String> = Vec::new();
     for link in row
@@ -4027,9 +3167,6 @@ fn graph_context(row: &RecallRow) -> Vec<String> {
     context
 }
 
-/// The deterministic weighted blend over the statement's candidate arrays. See
-/// [`MemorySubstrate::recall_hybrid`] for the model and the v4 cosine
-/// semantics.
 fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<RecallHit> {
     let lexical: HashMap<String, f64> = envelope
         .lexical
@@ -4069,9 +3206,6 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
         [weights[0] / total, weights[1] / total, weights[2] / total]
     };
 
-    // The candidate union: lexical candidates first, then vector-only ones.
-    // Duplicates are dropped in place. Candidates the hydration dropped
-    // (out of scope, retired, missing) have no record and are excluded.
     let mut union: Vec<String> = Vec::with_capacity(lexical.len() + vector.len());
     for id in lexical.keys().chain(vector.keys()) {
         if !union.contains(id) {
@@ -4083,11 +3217,6 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
         .into_iter()
         .filter_map(|id| {
             let record = records.get(&id)?;
-            // v4 cosine semantics: the engine's `vector::similarity::cosine`
-            // IS the similarity (1 = identical, -1 = opposite). Clamp into
-            // [0, 1]; the clamp floors the negative similarities two
-            // anti-aligned embeddings can produce. The distance fallback is
-            // the 3.x spelling: cosine distance = 1 - cosine similarity.
             let semantic = match vector.get(&id).copied() {
                 Some(candidate) => match candidate.similarity {
                     Some(similarity) => similarity.clamp(0.0, 1.0) as f32,
@@ -4106,9 +3235,6 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
             let graph_score = (associations.len().min(GRAPH_SCORE_SATURATION) as f32)
                 / GRAPH_SCORE_SATURATION as f32;
             let base = weights[0] * semantic + weights[1] * text_score + weights[2] * graph_score;
-            // The trust/confidence prior (plan §3's confidence term, folded
-            // into a bounded multiplier in [0.5, 1.0]) and the reinforcement
-            // boost (plan §3's metamemory term, at most +20%).
             let confidence = record
                 .confidence
                 .unwrap_or(DEFAULT_CONFIDENCE)

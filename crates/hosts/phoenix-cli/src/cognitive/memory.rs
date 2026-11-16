@@ -1,9 +1,3 @@
-//! The `phoenix memory` command.
-//!
-//! The command is the operator's window into the memory subsystem: what the agent
-//! remembers, what it contradicts, what it knows about the user, and how the whole
-//! thing can be backed up and restored.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_memory::{
@@ -151,7 +145,6 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
     Ok(())
 }
 
-/// Run one repair pass over the memory store.
 async fn repair(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let sentinel = plugin_service::<phoenix_memory::Sentinel>(host, "phoenix.memory.repair")?;
@@ -160,7 +153,6 @@ async fn repair(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Re
     Ok(())
 }
 
-/// Read or record what the agent believes.
 async fn belief(config: &Config, command: MemoryBeliefSubcommand, host: &PluginHost) -> Result<()> {
     let service =
         plugin_service::<phoenix_memory::EpistemicService>(host, "phoenix.memory.epistemic")?;
@@ -212,7 +204,6 @@ async fn belief(config: &Config, command: MemoryBeliefSubcommand, host: &PluginH
     Ok(())
 }
 
-/// Read or record what worked.
 async fn experience(
     config: &Config,
     command: MemoryExperienceSubcommand,
@@ -278,7 +269,6 @@ async fn experience(
     Ok(())
 }
 
-/// Report what the agents in a shared scope agree on, and where they differ.
 async fn consensus(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let service =
@@ -312,10 +302,6 @@ async fn consensus(config: &Config, args: MemoryScopeArgs, host: &PluginHost) ->
     Ok(())
 }
 
-/// The consolidation service, with a model conflict detector when one is configured.
-///
-/// The heuristic detector finds the candidates and the model decides. Without a model
-/// the heuristic verdict stands on its own.
 fn cli_consolidation_service(
     config: &Config,
     host: &PluginHost,
@@ -344,10 +330,6 @@ fn cli_consolidation_service(
     )))
 }
 
-/// The summary service, with a model summarizer when one is configured.
-///
-/// The extractive summarizer is the fallback: it needs no model, so a summary is never
-/// blocked on a provider.
 fn cli_summary_service(
     config: &Config,
     host: &PluginHost,
@@ -371,15 +353,10 @@ fn cli_summary_service(
     )
 }
 
-/// Open the memory service over the configured primary database.
 async fn open_memory(config: &Config) -> Result<MemoryService> {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
     let engine = phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await?;
-    // The operator's commands read the same memory the service serves. With
-    // authentication off, the service scopes every record to the single
-    // local-operator owner; the commands must bind to that same owner or the
-    // repository refuses to answer.
     use phoenix_storage_surrealdb::MemoryRepository as _;
     let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = {
         let store = phoenix_storage_surrealdb::SurrealMemoryStore::new(engine);
@@ -391,13 +368,9 @@ async fn open_memory(config: &Config) -> Result<MemoryService> {
     };
     Ok(MemoryService::with_repository(repository)
         .with_configured_policy(&config.memory)
-        // The embedder the configuration names makes the semantic half of hybrid
-        // retrieval work; the local embedder is the fallback when none is configured.
         .with_embedder(phoenix_memory::embedder_for(config)))
 }
 
-/// Mount the existing memory implementations through the shared plugin lifecycle for the
-/// duration of one operator command.
 async fn open_memory_plugin_host(config: &Config, memory: &MemoryService) -> Result<PluginHost> {
     let mut plugins = PluginSet::new();
     let mut plugin_config = std::collections::BTreeMap::new();
@@ -409,15 +382,9 @@ async fn open_memory_plugin_host(config: &Config, memory: &MemoryService) -> Res
             .cloned()
             .unwrap_or_else(PluginActivation::default);
         if manifest.id == phoenix_memory::MemoryPlugin::ID {
-            // Memory commands historically always had a provider; keep that behavior until
-            // all command surfaces can report provider absence as a structured capability error.
             activation.enabled = true;
         }
         activation.grants.insert("services.register".into());
-        // The service host grants every permission a builtin memory plugin asks for;
-        // the operator's commands run the same plugins and need the same grants. A
-        // plugin that is not granted what it requests is refused at mount time, so
-        // `phoenix memory` would fail here where the service succeeds.
         if manifest.requested_permissions.contains("routes.register") {
             activation.grants.insert("routes.register".into());
         }
@@ -596,7 +563,6 @@ mod tests {
     }
 }
 
-/// Plan a consolidation and print it. Nothing is changed.
 async fn plan(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host)?;
@@ -639,7 +605,6 @@ async fn plan(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Resu
     Ok(())
 }
 
-/// List the consolidation proposals waiting for a decision.
 async fn proposals(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host)?;
@@ -662,7 +627,6 @@ async fn proposals(config: &Config, args: MemoryScopeArgs, host: &PluginHost) ->
     Ok(())
 }
 
-/// Apply or refuse a consolidation proposal.
 async fn decide(args: MemoryDecideArgs, config: &Config, host: &PluginHost) -> Result<()> {
     let consolidation = cli_consolidation_service(config, host)?;
     match args.action.as_str() {
@@ -692,7 +656,6 @@ async fn decide(args: MemoryDecideArgs, config: &Config, host: &PluginHost) -> R
     Ok(())
 }
 
-/// Run the dreaming pass.
 async fn dream(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host)?;
@@ -704,7 +667,6 @@ async fn dream(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Res
     Ok(())
 }
 
-/// Report the health of the memory subsystem.
 async fn health(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let health =
@@ -757,7 +719,6 @@ async fn health(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Re
     Ok(())
 }
 
-/// Write a checksummed backup of a scope.
 async fn backup(config: &Config, args: MemoryBackupArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let backup =
@@ -780,7 +741,6 @@ async fn backup(config: &Config, args: MemoryBackupArgs, host: &PluginHost) -> R
     Ok(())
 }
 
-/// Restore a scope from a checksummed backup.
 async fn restore(config: &Config, args: MemoryRestoreArgs, host: &PluginHost) -> Result<()> {
     let raw = if args.path == "-" {
         let mut buffer = String::new();
@@ -802,7 +762,6 @@ async fn restore(config: &Config, args: MemoryRestoreArgs, host: &PluginHost) ->
     Ok(())
 }
 
-/// Measure the retrieval quality, latency and storage cost of the memory store.
 async fn benchmark(args: MemoryBenchmarkArgs, host: &PluginHost) -> Result<()> {
     let options = phoenix_memory::BenchmarkOptions {
         records: args.records,
@@ -843,7 +802,6 @@ async fn benchmark(args: MemoryBenchmarkArgs, host: &PluginHost) -> Result<()> {
     Ok(())
 }
 
-/// Record that a memory was used.
 async fn reinforce(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
     if !memory.reinforce(&args.id).await? {
         bail!("memory `{}` was not found", args.id);
@@ -852,7 +810,6 @@ async fn reinforce(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
     Ok(())
 }
 
-/// Record the outcome of following a procedure.
 async fn outcome(memory: &MemoryService, args: MemoryOutcomeArgs) -> Result<()> {
     if !memory
         .record_procedure_outcome(&args.id, args.success)
@@ -868,13 +825,9 @@ async fn outcome(memory: &MemoryService, args: MemoryOutcomeArgs) -> Result<()> 
     Ok(())
 }
 
-/// Compress a thread's turns into a summary memory.
 async fn summarize(config: &Config, args: MemorySummarizeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let thread_id: phoenix_core::ThreadId = args.thread_id.parse()?;
-    // Transcript storage belongs to the main application repository, not the memory
-    // repository contract. Until thread/message SurrealDB parity is complete, resolve
-    // the transcript through the existing application store explicitly.
     let (application_store, _) = crate::exec::open_store(config, false).await?;
     let messages = application_store
         .list_messages(thread_id, args.turns.clamp(1, 500))
@@ -901,7 +854,6 @@ async fn summarize(config: &Config, args: MemorySummarizeArgs, host: &PluginHost
     Ok(())
 }
 
-/// Show how much of each memory's salience has faded.
 async fn decay(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let items = memory.list_all(&scope, 500).await?;
@@ -924,7 +876,6 @@ async fn decay(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -
     Ok(())
 }
 
-/// List the live records of a scope.
 async fn list(memory: &MemoryService, config: &Config, args: MemoryListArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let limit = args.limit.clamp(1, 500);
@@ -959,7 +910,6 @@ async fn list(memory: &MemoryService, config: &Config, args: MemoryListArgs) -> 
     Ok(())
 }
 
-/// Search the memories with hybrid retrieval.
 async fn recall(config: &Config, args: MemoryRecallArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let types = match &args.memory_type {
@@ -1000,7 +950,6 @@ async fn recall(config: &Config, args: MemoryRecallArgs, host: &PluginHost) -> R
     Ok(())
 }
 
-/// Print the memory taxonomy.
 fn types() {
     println!(
         "{:<16} {:>8} {:>10} {:>10} {:>8}  {}",
@@ -1035,7 +984,6 @@ fn types() {
     }
 }
 
-/// Print the live record count of every memory type.
 async fn overview(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let counts = memory.overview(&scope).await?;
@@ -1049,7 +997,6 @@ async fn overview(memory: &MemoryService, config: &Config, args: MemoryScopeArgs
     Ok(())
 }
 
-/// Read or write the user preferences.
 async fn preferences(
     config: &Config,
     command: MemoryPreferenceSubcommand,
@@ -1112,7 +1059,6 @@ async fn preferences(
     Ok(())
 }
 
-/// Print the knowledge-graph edges of a record.
 async fn graph(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
     let links = memory.links(&args.id).await?;
     if links.is_empty() {
@@ -1128,7 +1074,6 @@ async fn graph(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
     Ok(())
 }
 
-/// Print the detected contradictions.
 async fn conflicts(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let conflicts = memory
@@ -1148,7 +1093,6 @@ async fn conflicts(memory: &MemoryService, config: &Config, args: MemoryScopeArg
     Ok(())
 }
 
-/// Resolve a contradiction.
 async fn resolve_conflict(
     args: MemoryResolveArgs,
     config: &Config,
@@ -1169,7 +1113,6 @@ async fn resolve_conflict(
     Ok(())
 }
 
-/// Run one consolidation pass.
 async fn consolidate(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host)?;
@@ -1185,10 +1128,6 @@ async fn consolidate(config: &Config, args: MemoryScopeArgs, host: &PluginHost) 
     Ok(())
 }
 
-/// Export the memory of a scope as JSON.
-///
-/// The export is the backup path: the whole record store, the knowledge graph, the
-/// preferences and the summaries, in a form that can be imported again.
 async fn export(
     memory: &MemoryService,
     config: &Config,
@@ -1240,7 +1179,6 @@ async fn export(
     Ok(())
 }
 
-/// Import memory records from a JSON export.
 async fn import(memory: &MemoryService, config: &Config, args: MemoryImportArgs) -> Result<()> {
     let raw = if args.path == "-" {
         let mut buffer = String::new();

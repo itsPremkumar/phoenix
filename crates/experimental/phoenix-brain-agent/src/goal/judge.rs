@@ -1,9 +1,6 @@
-//! Goal judge — evaluates whether a goal is satisfied after each turn.
-
 use crate::goal::types::{GoalVerdict, JudgeDecision};
 use crate::provider::{LLMRequest, Message, Provider};
 
-/// The judge system prompt. Asks a simple yes/no with structured JSON output.
 const JUDGE_SYSTEM: &str = r#"You are a goal-evaluation judge. Your ONLY job is to decide whether the assistant's last response satisfies the user's goal.
 
 You will receive:
@@ -26,24 +23,12 @@ Rules:
 - If the response contains errors or the assistant is still mid-task, say CONTINUE.
 - Return ONLY the JSON object. Nothing else."#;
 
-/// Run the goal judge: make an auxiliary LLM call to check if the goal is met.
-///
-/// Uses the same provider as the session (no separate auxiliary model).
-/// The judge call is lightweight: system prompt + goal + last response.
-///
-/// Retries once on parse failure (empty response or unparseable JSON) before
-/// returning the fail-open Continue decision. This handles transient issues
-/// like reasoning models burning all tokens on CoT.
-///
-/// Returns a `JudgeDecision`. On any error, fail-open (Continue).
 pub async fn judge_goal(
     provider: &dyn Provider,
     model: &str,
     goal: &str,
     last_response: &str,
 ) -> JudgeDecision {
-    // Truncate last_response to avoid blowing the judge's context window.
-    // The last 4k chars is usually enough to determine completion.
     let truncated_response = if last_response.len() > 4000 {
         crate::utils::string::truncate_str_tail(last_response, 4000)
     } else {
@@ -52,7 +37,6 @@ pub async fn judge_goal(
 
     let user_prompt = format!("GOAL:\n{}\n\nLAST RESPONSE:\n{}", goal, truncated_response);
 
-    // Try up to 2 times: original call + one retry on parse/empty failure.
     for attempt in 1..=2 {
         let request = LLMRequest::new(model.to_string(), vec![Message::user(user_prompt.clone())])
             .with_system(JUDGE_SYSTEM.to_string())
@@ -75,7 +59,6 @@ pub async fn judge_goal(
 
                 let decision = JudgeDecision::parse_or_continue(&raw);
 
-                // Retry once on parse error (unparseable JSON)
                 if decision.verdict == GoalVerdict::Continue
                     && decision.reason.starts_with("judge parse error")
                 {
@@ -110,7 +93,6 @@ pub async fn judge_goal(
         }
     }
 
-    // Unreachable — the loop always returns. Satisfies the compiler.
     JudgeDecision {
         verdict: GoalVerdict::Continue,
         reason: "judge unreachable".to_string(),
@@ -118,7 +100,6 @@ pub async fn judge_goal(
     }
 }
 
-/// Extract text from LLMResponse content blocks.
 fn extract_text(response: &crate::provider::LLMResponse) -> String {
     let mut text = String::new();
     for block in &response.content {

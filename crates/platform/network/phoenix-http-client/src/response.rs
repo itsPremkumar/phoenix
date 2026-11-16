@@ -1,5 +1,3 @@
-//! HTTP responses retain application authorization while their bodies are consumed.
-
 use std::ops::Deref;
 use std::pin::Pin;
 use std::task::Context;
@@ -24,7 +22,6 @@ pub struct HttpResponse {
 }
 
 impl HttpResponse {
-    /// Preserves HTTP frames, including gRPC trailers, while enforcing revocation.
     pub fn into_http_response(
         self,
     ) -> http::Response<impl http_body::Body<Data = Bytes, Error = HttpError> + Send> {

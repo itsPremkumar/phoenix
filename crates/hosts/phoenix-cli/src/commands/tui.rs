@@ -1,20 +1,3 @@
-//! `phoenix tui` — the terminal interface over the Phoenix agent runtime.
-//!
-//! A ratatui front-end with a scrollable transcript, a streaming assistant pane, a
-//! composer, slash commands, an approval prompt and a status bar. A turn runs
-//! through the same `AgentRunner` the exec pipeline uses, so the tool policy,
-//! approvals and interruption behave identically.
-//!
-//! The presentation state — transcript rows, composer, themes, keymap, the diff
-//! pane, and the rendering — lives in [`phoenix_tui::transcript`]; this module is
-//! the host driver: composition, input, the event loop, and the session seam.
-//! Every runtime interaction goes through the versioned
-//! [`phoenix_tui_session::TuiSession`] contract implemented by
-//! [`super::tui_adapter::TuiRuntimeAdapter`], so the driver never touches the
-//! agent, the store, or the model router directly. The re-exports below keep
-//! the historical `phoenix_cli::commands::tui` (and `server::tui`) paths
-//! working.
-
 use anyhow::Result;
 #[cfg(unix)]
 use crossterm::event::KeyModifiers;
@@ -27,12 +10,6 @@ use ratatui::DefaultTerminal;
 
 pub use phoenix_tui::transcript::{App, Keymap, PendingApproval, Row, TerminalRestoreGuard, Theme};
 
-/// Run the terminal interface.
-///
-/// The dispatch is async: the CLI drives every command on one multi-thread
-/// runtime, so the interface and its turn tasks share it (a nested runtime
-/// here would panic, and the interface loop must own the terminal from the
-/// same context that spawns its turns).
 pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     run_async(config).await
@@ -60,33 +37,23 @@ async fn run_async(config: Config) -> Result<()> {
     result
 }
 
-/// The driver-level command a key press resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyCommand {
-    /// Interrupt the active turn, or quit when idle.
     CancelOrQuit,
     ToggleDiff,
     PageUp,
     PageDown,
     Home,
     End,
-    /// Insert a line break in the composer.
     Newline,
-    /// Send the composer (ignored while a turn runs).
     Send,
     Backspace,
     Insert(char),
-    /// Unix only: suspend the process; the terminal is restored and re-entered
-    /// around the stop.
     #[cfg(unix)]
     Suspend,
     Ignore,
 }
 
-/// Resolve a key press through the configured keymap, keeping the hardcoded
-/// loop's precedence: quit, diff, scroll, Home/End, newline, send, backspace,
-/// then character input. `Home`/`End`, backspace, and suspend are not
-/// configurable.
 fn resolve_key(
     keymap: &phoenix_tui::transcript::Keymap,
     key: crossterm::event::KeyEvent,
@@ -128,36 +95,24 @@ fn resolve_key(
     KeyCommand::Ignore
 }
 
-/// Suspend the interface on Unix: restore the terminal, stop the process, and
-/// re-enter the interface when the operator resumes it. The turn keeps its
-/// state across the stop because the whole process is stopped and continued.
 #[cfg(unix)]
 fn suspend_and_resume(terminal: &mut DefaultTerminal) {
-    // Leave the interface exactly as a normal exit would.
     ratatui::restore();
-    // SIGTSTP stops the whole process (the turn task included); SIGCONT
-    // resumes execution on the next line.
     unsafe {
         libc::raise(libc::SIGTSTP);
     }
-    // Re-enter the interface: the setup `ratatui::init` performed, plus a
-    // clear so the first draw repaints the alternate screen.
     let _ = crossterm::terminal::enable_raw_mode();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
     let _ = terminal.clear();
 }
 
-/// Run the interactive loop until the operator quits.
 #[allow(clippy::too_many_lines)]
 async fn event_loop(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     session: &mut dyn TuiSession,
 ) -> Result<()> {
-    // One fresh session per launch; the thread is created here and every turn
-    // of this run lands on it.
     let thread_id = ThreadId::new();
-    // The active turn's event stream, when one is running.
     let mut events: Option<TuiEventStream> = None;
     let mut running = false;
 
@@ -166,9 +121,6 @@ async fn event_loop(
         if event::poll(std::time::Duration::from_millis(50))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind == KeyEventKind::Press {
-                    // A pending approval is answered with y/n before anything else. A
-                    // failed decision leaves the prompt up: the next poll reflects the
-                    // persisted state.
                     if let Some(approval) = app.pending_approval.clone() {
                         match key.code {
                             KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -231,8 +183,6 @@ async fn event_loop(
                             app.scroll = 0;
                         }
                         KeyCommand::Newline => {
-                            // A line break inside the composer; the turn is sent with the
-                            // configured send key.
                             app.composer.push('\n');
                         }
                         KeyCommand::Send if !running => {
@@ -254,7 +204,6 @@ async fn event_loop(
                 }
             }
         }
-        // Drain the turn's events into the transcript.
         drain_turn_events(app, events.as_mut());
         if !running {
             if let Some(text) = app.streaming.take() {
@@ -263,8 +212,6 @@ async fn event_loop(
                 }
             }
         }
-        // Detect the end of a turn by watching the persisted run state, and keep
-        // the approval prompt in step with the store.
         sync_turn_state(app, session, thread_id, &mut running).await;
         if app.should_quit {
             break;
@@ -273,9 +220,6 @@ async fn event_loop(
     Ok(())
 }
 
-/// Submit the composer: run the slash command it may hold, apply a requested
-/// model, and start the turn. Returns the turn's event stream when a prompt
-/// was submitted.
 async fn dispatch_send(
     app: &mut App,
     session: &mut dyn TuiSession,
@@ -284,7 +228,6 @@ async fn dispatch_send(
     let line = app.composer.clone();
     app.composer.clear();
     let prompt = app.submit(&line);
-    // `/insights` is rendered by the session; a report never reaches the model.
     if let Some(run) = app.take_insights_request() {
         match session.usage_report(run.as_deref(), 200).await {
             Ok(lines) => {
@@ -295,7 +238,6 @@ async fn dispatch_send(
             Err(error) => app.rows.push(Row::Error(format!("insights: {error}"))),
         }
     }
-    // `/model <name>` applies to the runtime before the next turn.
     if let Some(model) = app.take_requested_model() {
         match session.set_model(&model) {
             Ok(()) => app.status = format!("model: {model}"),
@@ -312,7 +254,6 @@ async fn dispatch_send(
     }
 }
 
-/// Fold one turn's stream events into the transcript.
 fn drain_turn_events(app: &mut App, events: Option<&mut TuiEventStream>) {
     let Some(stream) = events else {
         return;
@@ -344,8 +285,6 @@ fn drain_turn_events(app: &mut App, events: Option<&mut TuiEventStream>) {
                         *d = detail;
                     }
                 }
-                // The plan is shown in full: it is the one tool whose whole output
-                // matters to the operator.
                 if tool == "update_plan" && !output.is_empty() {
                     app.rows.push(Row::Plan(output));
                 }
@@ -365,14 +304,6 @@ fn drain_turn_events(app: &mut App, events: Option<&mut TuiEventStream>) {
     }
 }
 
-/// Watch the persisted run state for the turn's end, and keep the approval
-/// prompt in step with the store.
-///
-/// While a turn runs, the first pending approval of any thread is offered (the
-/// run parks on it). When idle, only this thread's approvals surface. A prompt
-/// whose approval disappears — decided through another surface — clears; a
-/// failed store read leaves the prompt untouched rather than flickering it
-/// away.
 async fn sync_turn_state(
     app: &mut App,
     session: &dyn TuiSession,
@@ -415,7 +346,6 @@ async fn sync_turn_state(
     }
 }
 
-/// Surface one approval request in the transcript and status bar.
 fn show_pending_approval(app: &mut App, request: &phoenix_tui_session::TuiApprovalRequest) {
     let detail = request
         .args_json
@@ -441,8 +371,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
-    /// A scripted session: the driver's tests drive the contract, not the
-    /// runtime, so the loop behavior is verified deterministically.
     #[derive(Default)]
     struct FakeSession {
         stream_events: Mutex<VecDeque<TuiStreamEvent>>,
@@ -583,14 +511,12 @@ mod tests {
     async fn the_send_flow_dispatches_commands_and_submits_the_prompt() {
         let mut app = App::new("m".into());
         let mut session = FakeSession::default();
-        // A prompt is submitted and the composer cleared.
         app.composer = "hello".into();
         assert!(dispatch_send(&mut app, &mut session, ThreadId::new())
             .await
             .is_some());
         assert_eq!(session.submitted.lock().unwrap().as_slice(), ["hello"]);
         assert!(app.composer.is_empty());
-        // A slash command is never submitted: the first prompt stays the only one.
         app.composer = "/clear".into();
         assert!(dispatch_send(&mut app, &mut session, ThreadId::new())
             .await
@@ -617,7 +543,6 @@ mod tests {
             .collect();
         assert!(rows.iter().any(|text| text == "requests 3"));
         assert!(rows.iter().any(|text| text == "failures 0"));
-        // A failing report surfaces the operator-safe message.
         app.composer = "/insights".into();
         session.report_fails.store(1, Ordering::SeqCst);
         dispatch_send(&mut app, &mut session, ThreadId::new()).await;
@@ -643,22 +568,18 @@ mod tests {
         let mut app = App::new("m".into());
         let session = FakeSession::default();
         let mut running = true;
-        // A running state keeps the turn alive.
         session.set_run_state(TuiRunState::Other("running".into()));
         sync_turn_state(&mut app, &session, ThreadId::new(), &mut running).await;
         assert!(running);
-        // Completed returns to ready.
         session.set_run_state(TuiRunState::Completed);
         sync_turn_state(&mut app, &session, ThreadId::new(), &mut running).await;
         assert!(!running);
         assert_eq!(app.status, "ready");
-        // Failed and cancelled name the state.
         let mut running = true;
         session.set_run_state(TuiRunState::Failed);
         sync_turn_state(&mut app, &session, ThreadId::new(), &mut running).await;
         assert!(!running);
         assert_eq!(app.status, "turn failed");
-        // A failing snapshot read leaves the turn running.
         let mut running = true;
         session.fail_next_run_snapshot();
         sync_turn_state(&mut app, &session, ThreadId::new(), &mut running).await;
@@ -671,18 +592,15 @@ mod tests {
         let session = FakeSession::default();
         let thread = ThreadId::new();
         let mut running = true;
-        // A running turn surfaces any pending approval.
         *session.pending.lock().unwrap() = vec![approval("shell_exec", "other-thread")];
         sync_turn_state(&mut app, &session, thread, &mut running).await;
         let shown = app.pending_approval.clone().expect("the prompt shows");
         assert_eq!(shown.tool, "shell_exec");
         assert_eq!(shown.detail, "{\"command\":\"ls\"}");
         assert_eq!(app.status, "approval required: shell_exec (y/n)");
-        // A decision through another surface clears the prompt.
         *session.pending.lock().unwrap() = Vec::new();
         sync_turn_state(&mut app, &session, thread, &mut running).await;
         assert!(app.pending_approval.is_none());
-        // When idle, only this thread's approval surfaces.
         *session.pending.lock().unwrap() = vec![approval("shell_exec", "other-thread")];
         let mut running = false;
         sync_turn_state(&mut app, &session, thread, &mut running).await;
@@ -761,7 +679,6 @@ mod tests {
         drop(tx);
         let mut stream = rx;
         drain_turn_events(&mut app, Some(&mut stream));
-        // The streaming text flushed when the tool started.
         assert_eq!(app.rows[1], Row::Assistant("hello".into()));
         assert_eq!(
             app.rows[2],
@@ -777,7 +694,6 @@ mod tests {
             .iter()
             .any(|row| matches!(row, Row::Notice(text) if text == "workspace diff recorded")));
         assert_eq!(app.diff_history.len(), 1);
-        // An empty stream leaves nothing behind.
         drain_turn_events(&mut app, Some(&mut stream));
         assert_eq!(app.rows.len(), 6);
     }
@@ -837,7 +753,6 @@ mod tests {
             resolve_key(&keymap, key(KeyCode::Char('z'), KeyModifiers::CONTROL)),
             KeyCommand::Suspend
         );
-        // A rebound quit moves the action with it: ctrl+c becomes plain text.
         let mut rebound = phoenix_tui::transcript::Keymap::default();
         rebound.apply(&[("quit".to_string(), "ctrl+q".to_string())]);
         assert_eq!(

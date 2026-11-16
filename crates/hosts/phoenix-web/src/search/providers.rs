@@ -1,18 +1,3 @@
-//! The catalogue of keyless search backends.
-//!
-//! Every backend here answers without an API key. That is a hard constraint, not a
-//! preference: a tool that needs a key is a tool an operator cannot use until they go
-//! and sign up for something, and the whole point of this crate is that the live web is
-//! reachable out of the box.
-//!
-//! What that constraint costs is paid for in three ways, and each is handled here:
-//!
-//! * **Rate limits.** The client spaces requests per host and backs off on failure.
-//! * **Bot walls.** The HTML backends detect the challenge pages the engines serve and
-//!   report them as failures rather than parsing a wall as if it were results.
-//! * **Format drift.** Every backend is written against the shape the service documents,
-//!   and every backend degrades to an empty result rather than to a panic.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -23,7 +8,6 @@ use crate::html;
 use crate::http::{decode_query_value, encode_query_value, WebClient, BROWSER_USER_AGENT};
 use crate::search::{ProviderId, ProviderKind, SearchContext, SearchHit, SearchProvider};
 
-/// The built-in backends, in tier order.
 pub fn built_in() -> Vec<Arc<dyn SearchProvider>> {
     vec![
         Arc::new(Mwmbl),
@@ -53,7 +37,6 @@ pub fn built_in() -> Vec<Arc<dyn SearchProvider>> {
     ]
 }
 
-/// A community-run index with a JSON API.
 pub struct Mwmbl;
 
 #[async_trait]
@@ -106,7 +89,6 @@ impl SearchProvider for Mwmbl {
     }
 }
 
-/// An independent index for technical and personal pages.
 pub struct Marginalia;
 
 #[async_trait]
@@ -129,7 +111,6 @@ impl SearchProvider for Marginalia {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
-        // The public endpoint takes the query in the path and rejects a long one.
         let trimmed: Vec<&str> = query.split_whitespace().take(12).collect();
         let path = trimmed.join(" ");
         let url = format!(
@@ -171,7 +152,6 @@ impl SearchProvider for Marginalia {
     }
 }
 
-/// A small index of the independent web.
 pub struct Wiby;
 
 #[async_trait]
@@ -235,7 +215,6 @@ impl SearchProvider for Wiby {
     }
 }
 
-/// DuckDuckGo's instant answer API.
 pub struct DuckDuckGoInstant;
 
 #[async_trait]
@@ -324,7 +303,6 @@ impl SearchProvider for DuckDuckGoInstant {
     }
 }
 
-/// The encyclopaedia.
 pub struct Wikipedia;
 
 #[async_trait]
@@ -394,7 +372,6 @@ impl SearchProvider for Wikipedia {
     }
 }
 
-/// The link aggregator and its comment archive.
 pub struct HackerNews;
 
 #[async_trait]
@@ -471,7 +448,6 @@ impl SearchProvider for HackerNews {
     }
 }
 
-/// The question-and-answer network.
 pub struct StackExchange;
 
 #[async_trait]
@@ -535,7 +511,6 @@ impl SearchProvider for StackExchange {
     }
 }
 
-/// The code host.
 pub struct GitHub;
 
 #[async_trait]
@@ -612,7 +587,6 @@ impl SearchProvider for GitHub {
     }
 }
 
-/// The other code host.
 pub struct GitLab;
 
 #[async_trait]
@@ -678,7 +652,6 @@ impl SearchProvider for GitLab {
     }
 }
 
-/// The open scholarly index.
 pub struct OpenAlex;
 
 #[async_trait]
@@ -767,7 +740,6 @@ impl SearchProvider for OpenAlex {
     }
 }
 
-/// The DOI registration agency.
 pub struct Crossref;
 
 #[async_trait]
@@ -842,7 +814,6 @@ impl SearchProvider for Crossref {
     }
 }
 
-/// The preprint archive.
 pub struct Arxiv;
 
 #[async_trait]
@@ -893,7 +864,6 @@ impl SearchProvider for Arxiv {
     }
 }
 
-/// The biomedical literature index.
 pub struct EuropePmc;
 
 #[async_trait]
@@ -971,7 +941,6 @@ impl SearchProvider for EuropePmc {
     }
 }
 
-/// The academic graph.
 pub struct SemanticScholar;
 
 #[async_trait]
@@ -1043,7 +1012,6 @@ impl SearchProvider for SemanticScholar {
     }
 }
 
-/// A search engine's own RSS output.
 pub struct BingRss;
 
 #[async_trait]
@@ -1097,7 +1065,6 @@ impl SearchProvider for BingRss {
     }
 }
 
-/// The news aggregator's RSS output.
 pub struct GoogleNews;
 
 #[async_trait]
@@ -1149,7 +1116,6 @@ impl SearchProvider for GoogleNews {
     }
 }
 
-/// A news engine's RSS output.
 pub struct BingNews;
 
 #[async_trait]
@@ -1202,7 +1168,6 @@ impl SearchProvider for BingNews {
     }
 }
 
-/// The link aggregator's RSS output.
 pub struct HackerNewsRss;
 
 #[async_trait]
@@ -1251,7 +1216,6 @@ impl SearchProvider for HackerNewsRss {
     }
 }
 
-/// A social forum's RSS output.
 pub struct RedditRss;
 
 #[async_trait]
@@ -1305,7 +1269,6 @@ impl SearchProvider for RedditRss {
     }
 }
 
-/// A search engine's HTML result page.
 pub struct DuckDuckGoHtml;
 
 #[async_trait]
@@ -1347,7 +1310,6 @@ impl SearchProvider for DuckDuckGoHtml {
     }
 }
 
-/// A search engine's lightweight HTML result page.
 pub struct DuckDuckGoLite;
 
 #[async_trait]
@@ -1389,7 +1351,6 @@ impl SearchProvider for DuckDuckGoLite {
     }
 }
 
-/// An independent search engine's HTML result page.
 pub struct Mojeek;
 
 #[async_trait]
@@ -1463,7 +1424,6 @@ impl SearchProvider for Mojeek {
     }
 }
 
-/// A search engine's HTML result page.
 pub struct BraveHtml;
 
 #[async_trait]
@@ -1533,7 +1493,6 @@ impl SearchProvider for BraveHtml {
     }
 }
 
-/// A self-hosted metasearch instance.
 pub struct Searxng;
 
 #[async_trait]
@@ -1603,7 +1562,6 @@ impl SearchProvider for Searxng {
     }
 }
 
-/// Join a fragment array into a string.
 fn join_fragments(value: Option<&Value>) -> String {
     let Some(items) = value.and_then(Value::as_array) else {
         return String::new();
@@ -1616,7 +1574,6 @@ fn join_fragments(value: Option<&Value>) -> String {
     parts.join(" ").trim().to_string()
 }
 
-/// Remove tags from a snippet.
 fn strip_html(value: &str) -> String {
     let root = html::parse(value);
     let text = root.visible_text();
@@ -1624,7 +1581,6 @@ fn strip_html(value: &str) -> String {
     text.trim().to_string()
 }
 
-/// Whether a response is a bot challenge rather than a result page.
 fn is_challenge(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
     if lower.contains("anomaly") || lower.contains("challenge-form") {
@@ -1642,7 +1598,6 @@ fn is_challenge(body: &str) -> bool {
     false
 }
 
-/// Parse a DuckDuckGo HTML result page.
 fn parse_duckduckgo(body: &str, provider: ProviderId, limit: usize) -> Vec<SearchHit> {
     let root = html::parse(body);
     let mut hits = Vec::new();
@@ -1688,7 +1643,6 @@ fn parse_duckduckgo(body: &str, provider: ProviderId, limit: usize) -> Vec<Searc
     hits
 }
 
-/// Parse a DuckDuckGo lite result page.
 fn parse_duckduckgo_lite(body: &str, limit: usize) -> Vec<SearchHit> {
     let root = html::parse(body);
     let mut hits = Vec::new();
@@ -1724,7 +1678,6 @@ fn parse_duckduckgo_lite(body: &str, limit: usize) -> Vec<SearchHit> {
     hits
 }
 
-/// Unwrap a DuckDuckGo redirect into the URL it points at.
 fn unwrap_duckduckgo(href: &str) -> String {
     if !href.contains("uddg=") {
         if href.starts_with("http") {
@@ -1744,7 +1697,6 @@ fn unwrap_duckduckgo(href: &str) -> String {
     }
 }
 
-/// Fetch a URL with a browser-like agent, for the callers that need one.
 pub async fn get_with_browser_agent(client: &WebClient, url: &str) -> Result<String, String> {
     client
         .get_with_headers(url, &[("User-Agent", BROWSER_USER_AGENT)])

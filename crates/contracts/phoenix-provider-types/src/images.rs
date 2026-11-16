@@ -15,7 +15,6 @@ pub enum ImageFormat {
     Anthropic,
 }
 
-/// Convert an image content into an image json based on format
 pub fn convert_image(image: &ImageContent, image_format: &ImageFormat) -> Value {
     match image_format {
         ImageFormat::OpenAi => json!({
@@ -72,10 +71,6 @@ pub fn detect_image_path(text: &str) -> Option<Cow<'_, str>> {
                         continue;
                     };
                     if let Some(candidate_path) = image_path_candidate(candidate) {
-                        // Keep the first referenced path, but allow a longer
-                        // match anchored at the same start to extend it (a
-                        // whitespace-terminated extension may be a prefix of a
-                        // spaced filename ending in a later extension).
                         match best {
                             Some((best_start, _)) if start == best_start => {
                                 best = Some((start, candidate_path));
@@ -165,8 +160,6 @@ fn is_path_terminator(c: char) -> bool {
         || ('\u{1F300}'..='\u{1FAFF}').contains(&c)
 }
 
-/// Case-insensitive ASCII substring search returning a byte index into
-/// `haystack` (no allocation, so the index stays valid for slicing).
 fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     let (hb, nb) = (haystack.as_bytes(), needle.as_bytes());
     if nb.is_empty() || hb.len() < nb.len() || from > hb.len() - nb.len() {
@@ -180,10 +173,9 @@ fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     })
 }
 
-/// Check if a file is actually an image by examining its magic bytes
 fn is_image_file(path: &Path) -> bool {
     if let Ok(mut file) = std::fs::File::open(path) {
-        let mut buffer = [0u8; 8]; // Large enough for most image magic numbers
+        let mut buffer = [0u8; 8];
         if file.read(&mut buffer).is_ok() {
             return has_image_magic(&buffer);
         }
@@ -206,7 +198,6 @@ fn read_bounded(reader: impl std::io::Read, max_bytes: u64) -> std::io::Result<V
     Ok(bytes)
 }
 
-/// Convert a local image file to base64 encoded ImageContent
 pub fn load_image_file(path: &str) -> Result<ImageContent, ProviderError> {
     let path = Path::new(path);
 
@@ -267,45 +258,37 @@ mod tests {
 
     #[test]
     fn test_detect_image_path() {
-        // Create a temporary PNG file with valid PNG magic numbers
         let temp_dir = tempfile::tempdir().unwrap();
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data).unwrap();
         let png_path_str = png_path.to_str().unwrap();
 
-        // Create a fake PNG (wrong magic numbers)
         let fake_png_path = temp_dir.path().join("fake.png");
         std::fs::write(&fake_png_path, b"not a real png").unwrap();
 
-        // Test with valid PNG file using absolute path
         let text = format!("Here is an image {}", png_path_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
-        // Test with non-image file that has .png extension
         let text = format!("Here is a fake image {}", fake_png_path.to_str().unwrap());
         assert_eq!(detect_image_path(&text).as_deref(), None);
 
-        // Test with nonexistent file
         let text = "Here is a fake.png that doesn't exist";
         assert_eq!(detect_image_path(text).as_deref(), None);
 
-        // Test with non-image file
         let text = "Here is a file.txt";
         assert_eq!(detect_image_path(text).as_deref(), None);
 
-        // Test with relative path (should not match)
         let text = "Here is a relative/path/image.png";
         assert_eq!(detect_image_path(text).as_deref(), None);
     }
 
     #[test]
     fn test_detect_image_path_with_spaces() {
-        // Absolute path containing spaces (macOS screenshot style).
         let temp_dir = tempfile::tempdir().unwrap();
         let png_path = temp_dir.path().join("Screen Shot 2026.png");
         let png_data = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -315,14 +298,12 @@ mod tests {
         let text = format!("please describe {} for me", png_path_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
-        // Case-insensitive extension also matches.
         let upper = temp_dir.path().join("Another Shot.PNG");
         std::fs::write(&upper, png_data).unwrap();
         let upper_str = upper.to_str().unwrap();
         let text = format!("see {}", upper_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(upper_str));
 
-        // Quoted path with spaces: the closing quote terminates the candidate.
         let text = format!("describe \"{}\" please", png_path_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
         let text = format!("describe '{}'", png_path_str);
@@ -332,13 +313,9 @@ mod tests {
         let text = format!("describe «{}» please", png_path_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
-        // A stray closing quote in prose must not act as a terminator for an
-        // unquoted path.
         let text = format!("here {}\" trailing", png_path_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(png_path_str));
 
-        // When a spaced filename contains an earlier image extension, prefer
-        // the longer existing candidate over the embedded prefix.
         let edited = temp_dir.path().join("Screen Shot.png edited.jpg");
         std::fs::write(&edited, png_data).unwrap();
         let edited_str = edited.to_str().unwrap();
@@ -347,8 +324,6 @@ mod tests {
         let text = format!("look at {}", edited_str);
         assert_eq!(detect_image_path(&text).as_deref(), Some(edited_str));
 
-        // With multiple distinct images, the first referenced one wins even if
-        // a later one has a longer path.
         let a = temp_dir.path().join("a.png");
         std::fs::write(&a, png_data).unwrap();
         let longer = temp_dir.path().join("much-longer.png");
@@ -452,16 +427,12 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let png_data = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-        // A real image whose path is a suffix of a URL must not be extracted
-        // from that URL via the `://` separator.
         let dir = temp_dir.path().to_str().unwrap().trim_start_matches('/');
         let png_path = temp_dir.path().join("photo.png");
         std::fs::write(&png_path, png_data).unwrap();
         let url = format!("https:/{}/photo.png", dir);
         assert_eq!(detect_image_path(&url).as_deref(), None);
 
-        // A backup file sharing the image extension prefix must not be
-        // truncated to the bare image path.
         let real = temp_dir.path().join("shot.png");
         std::fs::write(&real, png_data).unwrap();
         let backup = format!("{}.backup", real.to_str().unwrap());
@@ -470,31 +441,26 @@ mod tests {
 
     #[test]
     fn test_detect_image_path_ignores_extension_flood() {
-        // Many extension-like tokens but no real absolute path: must scan
-        // cheaply (bounded) and find nothing.
         let text = "see foo.png and bar.jpg and baz.jpeg ".repeat(500);
         assert_eq!(detect_image_path(&text).as_deref(), None);
     }
 
     #[test]
     fn test_load_image_file() {
-        // Create a temporary PNG file with valid PNG magic numbers
         let temp_dir = tempfile::tempdir().unwrap();
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data).unwrap();
         let png_path_str = png_path.to_str().unwrap();
 
-        // Create a fake PNG (wrong magic numbers)
         let fake_png_path = temp_dir.path().join("fake.png");
         std::fs::write(&fake_png_path, b"not a real png").unwrap();
         let fake_png_path_str = fake_png_path.to_str().unwrap();
 
-        // Test loading valid PNG file
         let result = load_image_file(png_path_str);
         assert!(result.is_ok());
         let image = result.unwrap();
@@ -504,7 +470,6 @@ mod tests {
             png_data
         );
 
-        // Test loading fake PNG file
         let result = load_image_file(fake_png_path_str);
         assert!(result.is_err());
         assert!(result
@@ -512,18 +477,14 @@ mod tests {
             .to_string()
             .contains("not a valid image"));
 
-        // Test nonexistent file
         let result = load_image_file("nonexistent.png");
         assert!(result.is_err());
 
-        // Create a GIF file with valid header bytes
         let gif_path = temp_dir.path().join("test.gif");
-        // Minimal GIF89a header
         let gif_data = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61];
         std::fs::write(&gif_path, gif_data).unwrap();
         let gif_path_str = gif_path.to_str().unwrap();
 
-        // Test loading unsupported GIF format
         let result = load_image_file(gif_path_str);
         assert!(result.is_err());
         assert!(result

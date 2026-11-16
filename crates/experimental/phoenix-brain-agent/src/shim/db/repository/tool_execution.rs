@@ -1,10 +1,7 @@
-//! Tool execution repository over `brain_tool_execution`.
-
 use surrealdb::types::SurrealValue;
 
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// Tool execution reads and writes.
 pub struct ToolExecutionRepository {
     pool: BrainStore,
 }
@@ -14,11 +11,6 @@ impl ToolExecutionRepository {
         Self { pool }
     }
 
-    /// Append one executed-tool row.
-    ///
-    /// The trailing `detail` carries a provider-reported error string when
-    /// the execution failed inside the provider transport rather than the
-    /// tool itself.
     #[allow(clippy::too_many_arguments)]
     pub async fn record(
         &self,
@@ -55,8 +47,6 @@ impl ToolExecutionRepository {
         Ok(())
     }
 
-    /// How stale RSI activity is (#469): the timestamp of the last
-    /// improvement event, and how many tool executions landed after it.
     pub async fn rsi_staleness(&self) -> Result<(Option<i64>, i64), String> {
         #[derive(surrealdb::types::SurrealValue)]
         struct Last {

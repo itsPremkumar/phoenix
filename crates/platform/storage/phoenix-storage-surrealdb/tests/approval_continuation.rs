@@ -1,5 +1,3 @@
-//! Exact-call review/continuation inventory over a real isolated SurrealDB engine.
-
 use phoenix_core::{ApprovalId, Budget, BudgetTracker, RunId, ThreadId};
 use phoenix_storage_surrealdb::engine::value;
 use phoenix_storage_surrealdb::{ApprovalRow, SurrealRepositories};

@@ -1,10 +1,3 @@
-//! SurrealDB-backed admission control for unauthenticated peer pairing ingress.
-//!
-//! Every admitted attempt consumes an installation-wide budget and a second
-//! budget keyed by a one-way digest of the claimed agent ID. Compare-and-swap
-//! ledger writes fail closed under contention or storage errors. Caller slots
-//! are fixed and bounded; evicting a caller slot never resets the global tier.
-
 use phoenix_config::PeerPairingThrottleConfig;
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 use serde::{Deserialize, Serialize};
@@ -169,8 +162,6 @@ async fn caller_slot(
     Ok((candidate.record_id.clone(), Some(candidate)))
 }
 
-/// Atomically reserve budget from the installation and caller tiers. A CAS
-/// conflict refuses the request instead of letting concurrent guesses through.
 pub(crate) async fn admit(
     ledger: &Arc<dyn CapabilityLedger>,
     agent_id: &str,
@@ -247,8 +238,6 @@ pub(crate) async fn admit(
     Ok(Admission::Allowed)
 }
 
-/// Record an unsuccessful admitted attempt. Failure to write is returned so the
-/// ingress can surface the durable-control failure rather than silently weaken it.
 pub(crate) async fn record_failure(
     ledger: &Arc<dyn CapabilityLedger>,
     agent_id: &str,
@@ -321,8 +310,6 @@ pub(crate) async fn record_failure(
     Ok(())
 }
 
-/// A valid code clears the failure streak, but preserves the admitted-attempt
-/// count for the current window, matching Alpha's behavior.
 pub(crate) async fn record_success(
     ledger: &Arc<dyn CapabilityLedger>,
     agent_id: &str,
@@ -366,7 +353,6 @@ pub(crate) async fn record_success(
     Ok(())
 }
 
-/// Credential-free throttle status projection.
 pub(crate) async fn status(
     ledger: &Arc<dyn CapabilityLedger>,
     config: &PeerPairingThrottleConfig,

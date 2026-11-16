@@ -1,41 +1,27 @@
-//! Provider health tracking — records success/failure per provider.
-//!
-//! Persisted to `~/.opencrabs/provider_health.json`. Used for auto-fallback:
-//! when the current provider fails, the system can suggest or switch to the
-//! last provider that successfully returned a response.
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Per-provider health record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderHealth {
-    /// Last successful response timestamp (epoch seconds).
     pub last_success: Option<u64>,
-    /// Last failure timestamp (epoch seconds).
     pub last_failure: Option<u64>,
-    /// Last error message (truncated to 200 chars).
     pub last_error: Option<String>,
-    /// Consecutive failure count (resets on success).
     pub consecutive_failures: u32,
 }
 
-/// Health state for all providers.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HealthState {
     pub providers: HashMap<String, ProviderHealth>,
 }
 
-/// Global in-memory health state (flushed to disk periodically).
 static HEALTH: Mutex<Option<HealthState>> = Mutex::new(None);
 
 fn health_path() -> PathBuf {
     super::opencrabs_home().join("provider_health.json")
 }
 
-/// Load health state from disk (or initialize empty).
 fn ensure_loaded() -> HealthState {
     let mut guard = HEALTH.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref state) = *guard {
@@ -49,7 +35,6 @@ fn ensure_loaded() -> HealthState {
     state
 }
 
-/// Persist health state to disk. Silently ignores errors.
 fn flush(state: &HealthState) {
     let mut guard = HEALTH.lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some(state.clone());
@@ -58,7 +43,6 @@ fn flush(state: &HealthState) {
     }
 }
 
-/// Record a successful provider response.
 pub fn record_success(provider_name: &str) {
     let mut state = ensure_loaded();
     let entry = state
@@ -75,7 +59,6 @@ pub fn record_success(provider_name: &str) {
     flush(&state);
 }
 
-/// Record a provider failure.
 pub fn record_failure(provider_name: &str, error: &str) {
     let mut state = ensure_loaded();
     let entry = state
@@ -93,8 +76,6 @@ pub fn record_failure(provider_name: &str, error: &str) {
     flush(&state);
 }
 
-/// Get the name of the last provider that succeeded (most recent `last_success`).
-/// Returns None if no provider has ever succeeded.
 pub fn last_working_provider() -> Option<String> {
     let state = ensure_loaded();
     state
@@ -105,7 +86,6 @@ pub fn last_working_provider() -> Option<String> {
         .map(|(name, _)| name)
 }
 
-/// Get health info for a specific provider.
 pub fn get_health(provider_name: &str) -> Option<ProviderHealth> {
     let state = ensure_loaded();
     state.providers.get(provider_name).cloned()

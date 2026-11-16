@@ -1,5 +1,3 @@
-//! Fixed-config browser Origin validation, independent of untrusted Host headers.
-
 use axum::http::{header, HeaderMap};
 use phoenix_config::ServerConfig;
 

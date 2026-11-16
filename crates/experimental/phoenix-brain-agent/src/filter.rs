@@ -1,46 +1,9 @@
-//! Read-time content filter for brain files.
-//!
-//! Issue #164 fix 4: header stubs (sections whose body is empty after a
-//! manual prune or a dedup pass) bloat the LLM's view of brain context
-//! without adding signal. Stripping them at READ time leaves disk
-//! authoritative (writes never lose data) while keeping the loaded view
-//! clean.
-//!
-//! Authoritative behaviour:
-//! - A `##` or `###` header is "empty" if its body region — from the line
-//!   after the header until the next same-level-or-higher header, or EOF —
-//!   contains only blank lines, horizontal rules (`---`, `***`, `___`),
-//!   table-separator rows (`| --- | --- |`), short blockquotes (`>` lines
-//!   under 40 chars total), and HTML comments (`<!-- ... -->`).
-//! - Body text containing the literal tokens `TBD`, `TODO`, `WIP`, or
-//!   `placeholder` (case-insensitive) is NOT considered empty — those are
-//!   intentional in-flight markers and the user expects them to survive.
-//! - Stripping is silent at write paths (we never mutate disk through this
-//!   helper) and surfaces a `Vec<String>` of stripped header names at read
-//!   paths so the tool result / log can mention what was filtered.
-//!
-//! Opt-out: `[brain] strip_empty_sections = false` in `config.toml` makes
-//! every call here a no-op. Default is enabled.
-
-/// Result of running the empty-section filter over a brain file body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StripResult {
-    /// Filtered content. Equal to the input when no sections were stripped.
     pub content: String,
-    /// Stripped header lines, in document order. Each entry is the full
-    /// header line (including the leading `##` / `###` markers and any
-    /// trailing whitespace as it appeared in the source). Empty when
-    /// nothing was stripped — callers can use this to decide whether to
-    /// surface a warning.
     pub stripped_headers: Vec<String>,
 }
 
-/// Strip headers whose body region is "empty" by the rules in the module
-/// doc. Returns the filtered content and the list of stripped headers.
-///
-/// Always allocates a fresh String (even when nothing is stripped) — the
-/// extra allocation is negligible against brain-file sizes (single-digit
-/// KB typical) and lets the caller treat the return value uniformly.
 pub fn strip_empty_sections(content: &str) -> StripResult {
     let lines: Vec<&str> = content.lines().collect();
     let total = lines.len();
@@ -48,12 +11,8 @@ pub fn strip_empty_sections(content: &str) -> StripResult {
         return StripResult::default();
     }
 
-    // Pre-compute header levels for each line. 0 means "not a header".
     let levels: Vec<u8> = lines.iter().map(|l| header_level(l)).collect();
 
-    // For each header line, find the end of its body region (exclusive)
-    // and decide whether to keep it. We compute drop ranges as
-    // (start_line, end_line_exclusive) pairs over the header + body span.
     let mut drop_ranges: Vec<(usize, usize)> = Vec::new();
     let mut stripped_headers: Vec<String> = Vec::new();
 
@@ -98,7 +57,6 @@ pub fn strip_empty_sections(content: &str) -> StripResult {
         kept.extend_from_slice(&lines[cursor..total]);
     }
 
-    // Preserve a trailing newline iff the original had one (lines() drops it).
     let mut out = kept.join("\n");
     if content.ends_with('\n') && !out.ends_with('\n') {
         out.push('\n');
@@ -110,34 +68,22 @@ pub fn strip_empty_sections(content: &str) -> StripResult {
     }
 }
 
-/// Return the markdown header level for a line: 2 for `## `, 3 for `### `,
-/// 4 for `#### `, etc. Returns 0 for non-headers and for `#` (level 1
-/// titles, which we treat as document-level and never strip).
-///
-/// We deliberately ignore level 1 (`# `) because those mark the whole-
-/// file title (`# SOUL.md`) and have semantic weight regardless of body
-/// emptiness. The dedup / sync paths only ever produce level 2/3 headers,
-/// so this matches what the issue's reproduction described.
 fn header_level(line: &str) -> u8 {
     let trimmed = line.trim_start();
     if !trimmed.starts_with('#') {
         return 0;
     }
-    // Count leading hashes, then require a space (so "#1" / "#hash" don't
-    // count as headers).
     let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
     if !(2..=6).contains(&hashes) {
         return 0;
     }
     let rest = &trimmed[hashes..];
     if !rest.starts_with(' ') && !rest.is_empty() {
-        // `##foo` without a space is not a valid ATX header — leave alone.
         return 0;
     }
     hashes as u8
 }
 
-/// True when a body region is "empty" by the issue's spec.
 fn body_is_empty(body: &[&str]) -> bool {
     for line in body {
         let trimmed = line.trim();
@@ -145,21 +91,16 @@ fn body_is_empty(body: &[&str]) -> bool {
             continue;
         }
         if is_in_flight_marker(trimmed) {
-            // Intentional placeholder — body is NOT empty.
             return false;
         }
         if is_structural_only(trimmed) {
             continue;
         }
-        // Anything else is real content — body is non-empty.
         return false;
     }
     true
 }
 
-/// In-flight markers the user expects to keep: TBD, TODO, WIP,
-/// placeholder. Match case-insensitively as a whole word so a section
-/// titled "## TODO" with body "TODO: write this section" stays put.
 fn is_in_flight_marker(trimmed: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
     for marker in ["tbd", "todo", "wip", "placeholder"] {
@@ -187,9 +128,6 @@ fn is_in_flight_marker(trimmed: &str) -> bool {
     false
 }
 
-/// True if the line is "structural" content that doesn't count toward
-/// emptiness: horizontal rules, table-separator rows, short blockquotes,
-/// HTML comments. Anything more substantive is real content.
 fn is_structural_only(trimmed: &str) -> bool {
     if is_horizontal_rule(trimmed) {
         return true;

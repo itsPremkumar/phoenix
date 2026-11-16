@@ -1,11 +1,3 @@
-//! Owner-scoped turn scorecards backed by SurrealDB.
-//!
-//! One `review_scorecard` row per reviewed turn: the self-review verdict, the
-//! three efficacy scores, and the improvement note the next turn should
-//! attempt. Plain string run/thread ids plus an owner index keep the rows
-//! telemetry-shaped (a scorecard survives even when its run is pruned), while
-//! the FULLTEXT-free aggregate queries stay index-only.
-
 use crate::{ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -57,7 +49,6 @@ impl ScorecardRow {
     }
 }
 
-/// The turn scorecard rows over one SurrealDB engine.
 #[derive(Clone)]
 pub struct SurrealScorecardRepository {
     engine: SurrealEngine,
@@ -286,14 +277,12 @@ mod tests {
         assert_eq!(averages.effective_rate_bp, 5_000.0);
         assert_eq!(averages.goal_adherence, 90.0);
 
-        // Another owner sees nothing.
         let other_engine = crate::SurrealEngine::open_in_memory()
             .await
             .expect("engine");
         let other = SurrealScorecardRepository::new(other_engine, "owner-b");
         assert!(other.recent_scorecards(10).await.unwrap().is_empty());
 
-        // A scoped copy reads the original owner's rows.
         assert_eq!(
             repository
                 .scoped_to("owner-a")

@@ -1,52 +1,20 @@
-//! The notification contract: the shape the operator UI reads, and the rules
-//! that decide what the operator is shown.
-//!
-//! **"The event happened" and "the operator was told" are separate facts.**
-//! A muted notification still exists in history and still counts as unread; a
-//! preference that is off must not delete anything, and the badge must not go
-//! quiet just because the sound did.
-//!
-//! What moved here from the browser, and why:
-//!
-//! * the record and the list envelope, so the server publishes the shape the
-//!   UI reads instead of the UI reshaping what the server sent;
-//! * [`priority_rank`], [`allows`], [`unread_badge`], [`sort_newest_first`]
-//!   and [`filter_notifications`], which depend only on server data.
-//!
-//! What stayed in the browser, and why: the toast stack (it is UI state), the
-//! sound, and the calendar-day grouping (it is the operator's local calendar,
-//! which the server does not know).
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The urgency ladder, loudest last.
 pub const PRIORITY_ORDER: [&str; 4] = ["low", "normal", "high", "urgent"];
 
-/// The notification kinds this build knows about.
 pub const NOTIFICATION_TYPES: [&str; 6] =
     ["message", "mention", "activity", "claim", "run", "system"];
 
-/// The verdict a priority carries when the operator said nothing about it.
-///
-/// `low` is off by default: a quiet notification is one the operator never
-/// asked to hear. The rest are on, because a missing key must not be read as
-/// a muted one.
 fn priority_default(priority: &str) -> bool {
     !matches!(priority, "low")
 }
 
-/// One notification, as the operator's list shows it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotificationRecord {
     pub notification_id: String,
-    /// The kind. A kind this build does not know is carried verbatim.
-    ///
-    /// The wire name is `type`, which the contract names it; `type` is a
-    /// keyword here, so the field is `kind` and the name is carried by the
-    /// rename.
     #[serde(rename = "type", default)]
     pub kind: String,
     #[serde(default)]
@@ -59,13 +27,10 @@ pub struct NotificationRecord {
     pub message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
-    /// The urgency. An unknown urgency is carried verbatim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
-    /// `None` when the server did not report it. `Some(false)` is "reported,
-    /// and it is not read".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,12 +39,10 @@ pub struct NotificationRecord {
     pub action_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// `None` when the server did not report it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<bool>,
 }
 
-/// The operator's notification preferences.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotificationPreferences {
     #[serde(default)]
@@ -88,10 +51,8 @@ pub struct NotificationPreferences {
     pub sound_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_enabled: Option<bool>,
-    /// Per-kind switches. A kind that is absent is not muted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub types: Option<BTreeMap<String, bool>>,
-    /// Per-priority switches. A priority that is absent takes its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priorities: Option<BTreeMap<String, bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,48 +65,31 @@ pub struct NotificationPreferences {
     pub digest_interval_minutes: Option<i64>,
 }
 
-/// The list the operator's bell opens.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotificationList {
     pub notifications: Vec<NotificationRecord>,
-    /// The number of records the server reported.
     #[serde(default)]
     pub count: u64,
-    /// The kinds the server says it can produce.
     #[serde(default)]
     pub valid_types: Vec<String>,
-    /// The urgencies the server says it can produce.
     #[serde(default)]
     pub valid_priorities: Vec<String>,
 }
 
-/// The unread count, as the badge reads it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UnreadCount {
-    /// `None` when the server did not report a count. A missing count is
-    /// "not reported", not zero.
     #[serde(default)]
     pub unread_count: Option<u64>,
-    /// The badge label: `""` for zero — so no dot renders at all — and `99+`
-    /// past the readable range, because a three-digit badge stops being
-    /// countable anyway.
     #[serde(default)]
     pub badge: String,
 }
 
-/// The number of records a bulk read marked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct MarkedRead {
     #[serde(default)]
     pub marked_read: u64,
 }
 
-/// Rank on the urgency ladder.
-///
-/// An unrecognised priority ranks as `normal` rather than as `low`: an
-/// unknown value is a vocabulary this build did not anticipate, and treating
-/// it as the quietest thing would let a future backend escalation render
-/// silently.
 pub fn priority_rank(priority: Option<&str>) -> usize {
     let name = priority.unwrap_or("normal");
     PRIORITY_ORDER
@@ -159,16 +103,11 @@ pub fn priority_rank(priority: Option<&str>) -> usize {
         })
 }
 
-/// Does this preference admit this notification?
-///
-/// The three-step fallback — priority gate, then type gate, then the global
-/// switch — is what keeps an *absent* key from reading as a muted one.
 pub fn allows(
     preferences: Option<&NotificationPreferences>,
     notification: &NotificationRecord,
 ) -> bool {
     let Some(preferences) = preferences else {
-        // No preference read yet: the default posture, not silence.
         return true;
     };
     if !preferences.enabled {
@@ -191,9 +130,6 @@ pub fn allows(
     type_verdict
 }
 
-/// The bell label: `""` for zero — so no dot renders at all — and `99+` past
-/// the readable range, because a three-digit badge stops being countable
-/// anyway.
 pub fn unread_badge(count: Option<u64>) -> String {
     match count {
         Some(n) if n > 0 && n <= 99 => n.to_string(),
@@ -202,14 +138,6 @@ pub fn unread_badge(count: Option<u64>) -> String {
     }
 }
 
-/// Sort newest-first by creation time.
-///
-/// Records with no parsable timestamp are parked *after* everything dated and
-/// keep their relative incoming order. That is a display convention, not a
-/// claim about age: "newest first" is only ever asserted about records that
-/// actually carry a time, and an undated one is unknown age rather than
-/// oldest — so it is neither promoted to the top nor interleaved as if its
-/// position in the source were evidence.
 pub fn sort_newest_first(list: Vec<NotificationRecord>) -> Vec<NotificationRecord> {
     let mut dated: Vec<(i64, usize, NotificationRecord)> = Vec::with_capacity(list.len());
     let mut undated: Vec<(usize, NotificationRecord)> = Vec::new();
@@ -219,7 +147,6 @@ pub fn sort_newest_first(list: Vec<NotificationRecord>) -> Vec<NotificationRecor
             None => undated.push((index, notification)),
         }
     }
-    // Newest first, and equal timestamps fall back to the incoming order.
     dated.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
     let mut sorted: Vec<NotificationRecord> = dated.into_iter().map(|(_, _, n)| n).collect();
     undated.sort_by_key(|(index, _)| *index);
@@ -227,21 +154,13 @@ pub fn sort_newest_first(list: Vec<NotificationRecord>) -> Vec<NotificationRecor
     sorted
 }
 
-/// A filter the operator applied. Filtering never mutates the source list.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NotificationFilter {
     pub unread_only: bool,
-    /// An empty list shows every kind.
     pub kinds: Vec<String>,
-    /// The minimum urgency to show; anything below is hidden but not deleted.
     pub min_priority: Option<String>,
 }
 
-/// Apply a filter, hiding without deleting.
-///
-/// A hidden notification is still in history and still counted, so the
-/// operator can always tell that something was filtered rather than that it
-/// never arrived.
 pub fn filter_notifications(
     list: Vec<NotificationRecord>,
     filter: &NotificationFilter,
@@ -268,7 +187,6 @@ pub fn filter_notifications(
         .collect()
 }
 
-/// The epoch milliseconds a timestamp names, or `None` when it names none.
 fn parse_instant(value: Option<&str>) -> Option<i64> {
     let raw = value?.trim();
     if raw.is_empty() {
@@ -279,11 +197,6 @@ fn parse_instant(value: Option<&str>) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
-/// One row of the runtime's notification store, as the contract reads it.
-///
-/// The stored subject is a free-form document; the fields the contract names
-/// are read out of it, and a subject that carries none of them leaves them
-/// absent rather than invented.
 pub fn record_from_row(
     id: &str,
     kind: &str,
@@ -340,8 +253,6 @@ mod tests {
         }
     }
 
-    // ── The ladder ────────────────────────────────────────────────────────
-
     #[test]
     fn the_ladder_is_declared_loudest_last_and_the_rank_follows_it() {
         assert_eq!(PRIORITY_ORDER, ["low", "normal", "high", "urgent"]);
@@ -359,8 +270,6 @@ mod tests {
         );
         assert_eq!(priority_rank(None), priority_rank(Some("normal")));
     }
-
-    // ── The preference gate ───────────────────────────────────────────────
 
     #[test]
     fn no_preference_read_yet_is_the_default_posture_not_silence() {
@@ -387,17 +296,14 @@ mod tests {
             types: Some(BTreeMap::from([("message".to_string(), false)])),
             ..NotificationPreferences::default()
         };
-        // The kind that was muted stays muted.
         assert!(!allows(
             Some(&preferences),
             &record("n1", "message", None, None)
         ));
-        // A kind that was never mentioned is still allowed.
         assert!(allows(
             Some(&preferences),
             &record("n2", "activity", None, None)
         ));
-        // `low` is off by default even though it was never mentioned.
         assert!(!allows(
             Some(&preferences),
             &record("n3", "activity", Some("low"), None)
@@ -434,8 +340,6 @@ mod tests {
         ));
     }
 
-    // ── The badge ─────────────────────────────────────────────────────────
-
     #[test]
     fn zero_renders_no_dot_at_all_and_the_readable_range_caps_at_99_plus() {
         assert_eq!(unread_badge(Some(0)), "");
@@ -454,8 +358,6 @@ mod tests {
         };
         assert_eq!(count.badge, "99+");
     }
-
-    // ── The order ─────────────────────────────────────────────────────────
 
     fn at(id: &str, created: &str) -> NotificationRecord {
         NotificationRecord {
@@ -498,8 +400,6 @@ mod tests {
         assert_eq!(ids, ["a", "b"]);
     }
 
-    // ── The filter ────────────────────────────────────────────────────────
-
     #[test]
     fn filtering_hides_without_deleting_and_leaves_the_source_untouched() {
         let source = vec![
@@ -515,7 +415,6 @@ mod tests {
         );
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].notification_id, "unread");
-        // The source is untouched: a hidden notification is still in history.
         assert_eq!(source.len(), 2);
     }
 
@@ -553,8 +452,6 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].notification_id, "high");
     }
-
-    // ── The row ───────────────────────────────────────────────────────────
 
     #[test]
     fn a_row_reads_out_the_fields_the_contract_names() {

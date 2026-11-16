@@ -1,12 +1,3 @@
-//! Improving sessions with file access in an isolated context workspace.
-//!
-//! A session is an agentic loop: the model reads the evidence, edits the harness tree in
-//! place, and replies with its notes. Its edits on disk *are* the proposal; there is no
-//! separate format to reproduce them in.
-//!
-//! Every session is audited and content-addressed, so a rerun of the same evidence serves
-//! the cached reply instead of paying for it again.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -20,53 +11,31 @@ use sha2::{Digest, Sha256};
 use crate::error::{HarnessError, Result};
 use crate::tree::HarnessTree;
 
-/// One session: what came back, what it cost, and where the audit trail is.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Reply {
-    /// The label the session is known by.
     pub label: String,
-    /// What the model said.
     pub text: String,
-    /// Whether the session produced a usable reply.
     pub ok: bool,
-    /// What the session cost.
     pub cost_usd: f64,
-    /// How long the session took.
     pub wall_s: f64,
-    /// How many invocations it took.
     pub attempts: usize,
-    /// Whether the reply was served from the audit cache.
     pub cached: bool,
-    /// The channel the session ran on.
     pub channel: String,
-    /// Why it failed, when it did.
     pub error: String,
-    /// Where the response was written.
     pub audit: Option<PathBuf>,
-    /// The harvested workspace: the edited tree, copied out before the session died.
     pub workspace: Option<PathBuf>,
 }
 
-/// How one call should be made.
 #[derive(Debug, Clone, Default)]
 pub struct CallOptions {
-    /// The system prompt to run under.
     pub system: String,
-    /// The wall-clock budget, in seconds.
     pub timeout: Option<u64>,
-    /// How many transport attempts to make.
     pub max_attempts: Option<u32>,
-    /// A subpath of the session directory to copy out before it is destroyed.
     pub harvest: Option<String>,
 }
 
-/// Runs one improving session.
 #[async_trait]
 pub trait Proposer: Send + Sync {
-    /// Run one session.
-    ///
-    /// `harvest` names a subpath of the session's working directory to copy out before that
-    /// directory is destroyed -- `context/harness`, which is how an edited tree comes back.
     async fn call(
         &self,
         mission: &str,
@@ -75,16 +44,11 @@ pub trait Proposer: Send + Sync {
         options: CallOptions,
     ) -> Result<Reply>;
 
-    /// The model id the session resolves to, when the channel can name one.
-    ///
-    /// The run identity records it so a runs directory refuses to mix two configurations.
     fn model_id(&self) -> Option<String> {
         None
     }
 }
 
-/// The Phoenix proposer: an agentic session over the Phoenix tool registry, rooted at the
-/// session's own workspace.
 #[derive(Clone)]
 pub struct PhoenixProposer {
     router: ModelRouter,
@@ -98,10 +62,6 @@ pub struct PhoenixProposer {
 }
 
 impl PhoenixProposer {
-    /// Build a proposer.
-    ///
-    /// The model is resolved from the router's default when none is given. The session root
-    /// holds the throwaway workspaces; the audit directory holds the durable record.
     pub fn new(
         router: ModelRouter,
         model: Option<String>,
@@ -120,37 +80,31 @@ impl PhoenixProposer {
         }
     }
 
-    /// How many transport attempts one call gets.
     pub fn with_attempts(mut self, attempts: u32) -> Self {
         self.attempts = attempts.max(1);
         self
     }
 
-    /// How many steps one session may take.
     pub fn with_max_steps(mut self, max_steps: usize) -> Self {
         self.max_steps = max_steps.max(1);
         self
     }
 
-    /// The system prompt the session runs under.
     pub fn with_system_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.system_prompt = prompt.into();
         self
     }
 
-    /// The model the sessions use.
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
     }
 
-    /// The wall-clock budget of one session, in seconds.
     pub fn with_timeout_secs(mut self, timeout_secs: u64) -> Self {
         self.timeout_secs = timeout_secs.max(1);
         self
     }
 
-    /// The model this proposer uses.
     pub fn model(&self) -> String {
         self.model
             .clone()
@@ -158,12 +112,10 @@ impl PhoenixProposer {
             .unwrap_or_default()
     }
 
-    /// The audit directory, when one is configured.
     pub fn audit_dir(&self) -> Option<&Path> {
         self.audit_dir.as_deref()
     }
 
-    /// The paths one call writes into the audit directory.
     fn audit_paths(&self, label: &str, cache_key: &str) -> Option<BTreeMap<String, PathBuf>> {
         let dir = self.audit_dir.as_ref()?;
         let safe = sanitize(label);
@@ -184,7 +136,6 @@ impl PhoenixProposer {
         Some(paths)
     }
 
-    /// Run the agentic loop over one session workspace.
     async fn run_session(
         &self,
         workspace: &Path,
@@ -213,9 +164,6 @@ impl PhoenixProposer {
         ];
         let mut cost = 0.0f64;
         let mut steps = 0usize;
-        // Two consecutive transport failures mean the channel is down, not that the model is
-        // thinking: burning the rest of the step budget on a dead channel turns a clean
-        // retryable error into a step-limit string, and the retry above us pays for nothing.
         let mut consecutive_failures = 0usize;
         let deadline = Instant::now() + std::time::Duration::from_secs(self.timeout_secs.max(1));
 
@@ -363,8 +311,6 @@ impl Proposer for PhoenixProposer {
             if let Some(harvest) = &options.harvest {
                 let source = session.join(harvest);
                 if source.is_dir() {
-                    // The harvest lands on the path the cache looks for, so a rerun of the
-                    // same evidence serves the cached reply instead of paying for it again.
                     let destination = match self.audit_paths(label, &cache_key) {
                         Some(paths) => paths.get("workspace").cloned().unwrap(),
                         None => {
@@ -419,7 +365,6 @@ impl Proposer for PhoenixProposer {
 }
 
 impl PhoenixProposer {
-    /// The cached reply for a call, when the audit directory holds one.
     fn cached(&self, label: &str, cache_key: &str, require_workspace: bool) -> Option<Reply> {
         let paths = self.audit_paths(label, cache_key)?;
         let response = paths.get("response")?;
@@ -449,7 +394,6 @@ impl PhoenixProposer {
         })
     }
 
-    /// Write the audit trail of one call.
     fn write_audit(&self, reply: &Reply, mission: &str, system: &str, cache_key: &str) {
         let Some(paths) = self.audit_paths(&reply.label, cache_key) else {
             return;
@@ -479,22 +423,14 @@ impl PhoenixProposer {
     }
 }
 
-/// A deterministic proposer: it writes a fixed tree and replies with fixed notes.
-///
-/// It exists so the whole pipeline -- recursion, ledger, selection, library -- can be
-/// exercised end to end without a model and without a network.
 #[derive(Debug, Clone, Default)]
 pub struct OfflineProposer {
-    /// The tree each label writes, keyed by a label prefix.
     pub trees: BTreeMap<String, HarnessTree>,
-    /// The reply each label returns, keyed by a label prefix.
     pub replies: BTreeMap<String, String>,
-    /// The reply returned when no label matches.
     pub default_reply: String,
 }
 
 impl OfflineProposer {
-    /// A proposer that always replies with the same notes and never edits anything.
     pub fn constant(reply: impl Into<String>) -> Self {
         Self {
             trees: BTreeMap::new(),
@@ -503,7 +439,6 @@ impl OfflineProposer {
         }
     }
 
-    /// The tree a label writes, if one was configured.
     pub fn tree_for(&self, label: &str) -> Option<&HarnessTree> {
         self.trees
             .iter()
@@ -511,7 +446,6 @@ impl OfflineProposer {
             .map(|(_, tree)| tree)
     }
 
-    /// The reply a label returns.
     pub fn reply_for(&self, label: &str) -> String {
         self.replies
             .iter()
@@ -563,25 +497,15 @@ impl Proposer for OfflineProposer {
     }
 }
 
-/// The Claude CLI channel: a session run by the `claude` binary.
-///
-/// The mission is fed on stdin and the CLI's JSON envelope carries the reply, the cost and
-/// the error. An empty reply is an error, never a silent empty string.
 pub struct ClaudeCliProposer {
-    /// The `claude` binary.
     pub claude: PathBuf,
-    /// The reasoning effort.
     pub effort: String,
-    /// The model, when the deployment pins one.
     pub model: Option<String>,
-    /// Where the audit trail is written.
     pub audit_dir: Option<PathBuf>,
-    /// How many transport attempts one call gets.
     pub attempts: u32,
 }
 
 impl ClaudeCliProposer {
-    /// Build the proposer.
     pub fn new(claude: impl Into<PathBuf>, audit_dir: Option<PathBuf>) -> Self {
         Self {
             claude: claude.into(),
@@ -592,19 +516,16 @@ impl ClaudeCliProposer {
         }
     }
 
-    /// The reasoning effort.
     pub fn with_effort(mut self, effort: impl Into<String>) -> Self {
         self.effort = effort.into();
         self
     }
 
-    /// The model.
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
     }
 
-    /// The argv of one session.
     pub fn argv(&self, system: &str) -> Vec<String> {
         let mut argv = vec![
             self.claude.to_string_lossy().into_owned(),
@@ -621,7 +542,6 @@ impl ClaudeCliProposer {
         }
         if !system.is_empty() {
             if system.len() > SYSTEM_ARG_MAX {
-                // Too long for an argument: it goes in the mission instead, with a pointer.
                 argv.push("--append-system-prompt".to_string());
                 argv.push(
                     "Follow the SYSTEM INSTRUCTIONS block at the top of the message.".to_string(),
@@ -635,7 +555,6 @@ impl ClaudeCliProposer {
     }
 }
 
-/// Parse the Claude CLI's one JSON object, tolerating banners and trailing noise around it.
 pub fn parse_cli_json(stdout: &str) -> serde_json::Value {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
@@ -681,7 +600,6 @@ impl Proposer for ClaudeCliProposer {
             mission.to_string()
         };
 
-        // The context is handed over as a directory the session may read.
         let session = self
             .audit_dir
             .as_ref()
@@ -800,26 +718,15 @@ impl Proposer for ClaudeCliProposer {
     }
 }
 
-/// The OpenCode channel: a session run by the OpenCode CLI.
-///
-/// The mission is written to `MISSION.md` in the session's working directory and the prompt
-/// asks the agent to read it and save its answer verbatim, so the reply is available both
-/// as the final message and as a file.
 pub struct OpenCodeProposer {
-    /// The upstream OpenCode checkout, run from source through bun.
     pub opencode_dir: PathBuf,
-    /// The bun binary.
     pub bun: PathBuf,
-    /// The model the sessions use.
     pub model: String,
-    /// The model variant.
     pub variant: Option<String>,
-    /// Where the audit trail is written.
     pub audit_dir: Option<PathBuf>,
 }
 
 impl OpenCodeProposer {
-    /// Build the proposer.
     pub fn new(
         opencode_dir: impl Into<PathBuf>,
         bun: impl Into<PathBuf>,
@@ -835,13 +742,11 @@ impl OpenCodeProposer {
         }
     }
 
-    /// The model variant.
     pub fn with_variant(mut self, variant: impl Into<String>) -> Self {
         self.variant = Some(variant.into());
         self
     }
 
-    /// The argv of one session.
     pub fn argv(&self, session: &Path) -> Vec<String> {
         let mut argv = vec![
             self.bun.to_string_lossy().into_owned(),
@@ -873,7 +778,6 @@ impl OpenCodeProposer {
     }
 }
 
-/// Fold an OpenCode JSONL stream into the final assistant text and the error text.
 pub fn fold_opencode_stdout(stdout: &str) -> (String, String) {
     let mut texts: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
@@ -941,7 +845,6 @@ pub fn fold_opencode_stdout(stdout: &str) -> (String, String) {
     )
 }
 
-/// Sum `part.cost` over the step-finish events of an OpenCode JSONL stream.
 pub fn opencode_cost(stdout: &str) -> f64 {
     let mut total = 0.0f64;
     for line in stdout.lines() {
@@ -1114,10 +1017,8 @@ impl Proposer for OpenCodeProposer {
     }
 }
 
-/// The maximum length of a system prompt that may be passed as an argument.
 const SYSTEM_ARG_MAX: usize = 120_000;
 
-/// Make a label safe to use as a path segment.
 pub fn sanitize(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
     for ch in label.chars() {
@@ -1133,10 +1034,6 @@ pub fn sanitize(label: &str) -> String {
     out
 }
 
-/// Content-address one call, including its evidence and its mode/task workspace path.
-///
-/// The resolved path is part of the key: two modes can have byte-identical evidence and must
-/// still be independent draws.
 pub fn call_fingerprint(
     label: &str,
     mission: &str,
@@ -1182,7 +1079,6 @@ pub fn call_fingerprint(
     hex::encode(&hasher.finalize()[..8])
 }
 
-/// Copy a tree, creating the destination.
 fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in walkdir::WalkDir::new(src).sort_by_file_name() {
@@ -1202,19 +1098,16 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A temporary directory for a harvested workspace that had no audit directory.
 fn session_root_temp() -> PathBuf {
     std::env::temp_dir().join("phoenix-harness-harvest")
 }
 
-/// Extract the notes from a reply, if it carries a `<notes>` block.
 pub fn extract_notes(text: &str) -> Option<String> {
     let start = text.find("<notes>")? + "<notes>".len();
     let end = text[start..].find("</notes>")? + start;
     Some(text[start..end].trim().to_string())
 }
 
-/// Build the tool call a session issues, for tests and for offline replays.
 pub fn tool_call(name: &str, arguments: serde_json::Value) -> ToolCall {
     ToolCall::new(name, arguments)
 }

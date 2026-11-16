@@ -1,5 +1,3 @@
-//! A host evidence boundary: a model's report cannot certify its own execution.
-
 use std::io::{self, Write};
 use std::time::Duration;
 
@@ -14,8 +12,6 @@ pub(crate) const MAX_VERIFIED_EVIDENCE_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_VERIFICATION_CRITERIA: usize = 64;
 const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Produced by a trusted host verifier, never deserialized from model prose.
-/// Persistence and acceptance collectors remain owned by their existing layers.
 pub struct VerifiedTicketReport {
     pub board_id: String,
     pub card_id: String,
@@ -28,12 +24,8 @@ pub struct VerifiedTicketReport {
 
 #[async_trait]
 pub trait TicketReportVerifier: Send + Sync {
-    /// Require an authorized assignment and supported, configured acceptance
-    /// measurements before invoking an executor or spending provider budget.
     async fn preflight(&self, ticket: &WorkerTicket) -> Result<(), String>;
 
-    /// Validate durable, owner-scoped execution and independent acceptance.
-    /// Report metadata is a reference to inspect, not trusted proof by itself.
     async fn verify(
         &self,
         ticket: &WorkerTicket,
@@ -41,8 +33,6 @@ pub trait TicketReportVerifier: Send + Sync {
     ) -> Result<VerifiedTicketReport, String>;
 }
 
-/// Fail closed until a lifecycle-managed host evidence provider is selected.
-/// Unlike a permissive default, this cannot promote a model answer to `Ready`.
 pub struct RequiredTicketReportVerifier;
 
 #[async_trait]

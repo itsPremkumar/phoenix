@@ -1,5 +1,3 @@
-//! Owner-scoped SurrealDB storage for operator notifications and preferences.
-
 use crate::{NotificationPreferenceRow, NotificationRepository, NotificationRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -75,8 +73,6 @@ impl SurrealNotificationRepository {
     }
 
     fn record_key(owner: &str, key: &str) -> String {
-        // The database record id is opaque to the caller. Keeping the owner in the
-        // key prevents two tenants with the same client-supplied id from colliding.
         format!("{owner}|{key}")
     }
 }

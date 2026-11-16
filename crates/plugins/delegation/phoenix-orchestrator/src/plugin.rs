@@ -1,11 +1,3 @@
-//! Plugin-owned `verifier` seam provider: independent acceptance evidence for
-//! agent and Kanban task completion.
-//!
-//! The operator configures acceptance criteria and recipes on the host side; the
-//! model never certifies its own output. When no recipes are configured the
-//! provider stays mounted and reports zero evidence, so verification stays
-//! fail-closed instead of silently passing.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,12 +10,6 @@ use crate::acceptance::{
     TaskEvidenceCollector,
 };
 
-/// The acceptance verifier plugin.
-///
-/// Provides the host's `verifier` seam (contract version 1) and publishes the
-/// concrete verifier the orchestrator worker composes with. A host without an
-/// active provider mounts no acceptance evidence at all, and callers that
-/// require verification must fail closed rather than auto-complete.
 pub struct AcceptanceVerifierPlugin {
     manifest: PluginManifest,
     verifier: Arc<AcceptanceTaskVerifier>,
@@ -31,16 +17,9 @@ pub struct AcceptanceVerifierPlugin {
 }
 
 impl AcceptanceVerifierPlugin {
-    /// Stable plugin identity.
     pub const ID: &'static str = "phoenix.verifier.acceptance";
-    /// Service key publishing the `AcceptanceTaskVerifier` this plugin mounts.
     pub const SERVICE: &'static str = "phoenix.verifier.acceptance.task_verifier";
 
-    /// Build the verifier from the operator's accepted-recipe configuration.
-    ///
-    /// `verification_root` is canonicalized by [`CommandRecipeCollector`]; invalid
-    /// recipes fail before the host activates, matching configuration-time failure
-    /// rather than a runtime silent fallback.
     pub fn new(verification_root: PathBuf, recipes: Vec<CommandRecipe>) -> Result<Self> {
         let (collector, evidence_source): (Arc<dyn TaskEvidenceCollector>, &'static str) =
             if recipes.is_empty() {
@@ -68,7 +47,6 @@ impl AcceptanceVerifierPlugin {
         })
     }
 
-    /// The mounted evidence source: zero evidence unless the operator configured recipes.
     pub fn evidence_source(&self) -> &'static str {
         self.evidence_source
     }
@@ -81,8 +59,6 @@ impl PhoenixPlugin for AcceptanceVerifierPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // The host owns the seam definition; this plugin provides the capability. A host
-        // that cannot supervise seam bindings must refuse activation, not silently skip it.
         let kernel = context
             .kernel()
             .ok_or_else(|| "this host does not supervise capability seams".to_string())?;

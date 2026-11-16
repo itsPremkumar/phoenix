@@ -1,5 +1,3 @@
-//! Actionable, secret-free provider diagnostics shared by the API and browser run journal.
-
 use phoenix_core::PhoenixError;
 use phoenix_security::Redactor;
 use serde::Serialize;
@@ -27,8 +25,6 @@ impl PublicDiagnostic {
             PhoenixError::RateLimited { provider, .. } => (Some(provider.clone()), Some(429)),
             _ => (None, None),
         };
-        // Gateways use the same HTTP status for distinct limits. Preserve the distinction:
-        // changing a local key cap cannot replenish an upstream provider's shared pool.
         let run_capacity_refusal = matches!(
             error,
             PhoenixError::RateLimited { provider, .. }

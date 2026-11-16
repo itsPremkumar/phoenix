@@ -1,11 +1,3 @@
-//! Causal memory: chains, not just edges.
-//!
-//! The knowledge graph's `causes` edges already say "this led to that"; what
-//! diagnosis needs is the *walk*: the chain from a root cause to an outcome,
-//! the upstream causes of a failure, the downstream effects of a change. This
-//! module is those walks over the fact graph, depth-limited and cycle-guarded,
-//! rendered as readable chains.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use surrealdb::types::SurrealValue;
 
@@ -14,22 +6,15 @@ use crate::cognition_engine::types::{
     CognitionResult, EntityRecord, FactKind, FactRecord, OwnerScope,
 };
 
-/// How deep a causal walk may go. Real causal chains in an agent's world are
-/// shallow — a migration caused an outage caused a rollback — and a cap keeps a
-/// pathological cycle from eating the turn.
 const MAX_CHAIN_DEPTH: usize = 4;
 
-/// One walked chain: the entities in order and the facts that connect them.
 #[derive(Debug, Clone)]
 pub struct CausalChain {
-    /// The entities, source first: `A -> B -> C`.
     pub entities: Vec<EntityRecord>,
-    /// The facts between consecutive entities; `len() == entities.len() - 1`.
     pub links: Vec<FactRecord>,
 }
 
 impl CausalChain {
-    /// Render one chain as `Alice --causes--> Migration --causes--> Outage`.
     pub fn render(&self) -> String {
         let mut out = self
             .entities
@@ -43,7 +28,6 @@ impl CausalChain {
     }
 }
 
-/// The outgoing `causes` facts of one entity.
 pub async fn causes_of(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -56,7 +40,6 @@ pub async fn causes_of(
         .collect())
 }
 
-/// The incoming `causes` facts of one entity: what led to it.
 pub async fn effects_of(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -125,8 +108,6 @@ pub async fn effects_of(
         .collect())
 }
 
-/// The entity behind a record id, tolerating a missing row by carrying the id
-/// as its name — a chain must render even if an entity row was removed.
 async fn entity(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -151,12 +132,6 @@ async fn entity(
     }
 }
 
-/// Walk *forward* from an entity through `causes` edges, collecting every chain
-/// up to `MAX_CHAIN_DEPTH`.
-///
-/// The walk is breadth-first with a shared visited set, so a diamond (A causes
-/// B and C, both cause D) yields the two paths `A→B→D` and `A→C→D` without
-/// looping when D also causes A.
 pub async fn chains_forward(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -198,7 +173,6 @@ pub async fn chains_forward(
     Ok(chains)
 }
 
-/// The immediate upstream causes of one entity, rendered as one-hop chains.
 pub async fn root_causes(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -218,7 +192,6 @@ pub async fn root_causes(
     Ok(chains)
 }
 
-/// Resolve entity names in one query so chains render names, not record ids.
 async fn load_names(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -254,7 +227,6 @@ async fn load_names(
         .collect())
 }
 
-/// Render chains as one line each.
 pub fn render(chains: &[CausalChain], max: usize) -> String {
     chains
         .iter()

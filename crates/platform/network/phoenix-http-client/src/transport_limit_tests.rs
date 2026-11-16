@@ -1,5 +1,3 @@
-//! HTTP fixtures exercise opt-in body limits for both buffered and streaming callers.
-
 use super::*;
 use pretty_assertions::assert_eq;
 use std::io::Read;
@@ -150,7 +148,7 @@ async fn bounded_stream_retains_account_revocation() {
         Bytes::from_static(b"part")
     );
     policy.invalidate();
-    let error = tokio::time::timeout(Duration::from_secs(/*secs*/ 1), response.bytes.next())
+    let error = tokio::time::timeout(Duration::from_secs( 1), response.bytes.next())
         .await
         .unwrap()
         .unwrap()
@@ -243,7 +241,6 @@ async fn bounded_errors_preserve_status_when_the_body_is_interrupted() {
     for delivery in [Delivery::Buffered, Delivery::Streamed] {
         for status in [StatusCode::UNAUTHORIZED, StatusCode::TOO_MANY_REQUESTS] {
             for max_bytes in [None, Some(5), Some(4), Some(3)] {
-                // The first chunk is complete, but the peer closes before the next chunk.
                 let error = receive_response(
                     format!(
                         "HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\nRetry-After: 7\r\nWWW-Authenticate: Bearer\r\nConnection: close\r\n\r\n4\r\npart\r\n"

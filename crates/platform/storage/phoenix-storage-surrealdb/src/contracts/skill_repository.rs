@@ -1,5 +1,3 @@
-//! Installed skill metadata, versions, curation, and usage repository contract.
-
 use crate::skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
     SkillTierRow, SkillUsageRow,

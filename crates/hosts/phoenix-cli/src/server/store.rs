@@ -1,18 +1,3 @@
-//! The shared datastore the always-on service keeps alive.
-//!
-//! The embedded datastore allows one process per directory, so the always-on service
-//! and every other Phoenix process cannot both hold it. While the service runs, the
-//! agent's own turn has no memory, no threads and no goals, and a dozen operator
-//! surfaces cannot read the state at all.
-//!
-//! A local server has no such limit. The service starts it, watches it, and every
-//! process — the supervisor, the server, the agent, the operator's commands — connects
-//! to it over the loopback socket.
-//!
-//! The server is registered as its own task, so the state outlives the supervisor:
-//! an operator who stops the service can still read the threads, the memory and the
-//! goals from the command line.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,43 +6,27 @@ use phoenix_config::Config;
 
 use crate::server::service::service_paths;
 
-/// The Windows task that runs the datastore server.
 pub(crate) const STORE_TASK: &str = "com.phoenix.store";
 
-/// The environment variable the server reads its password from.
 const SERVER_PASSWORD_VARIABLE: &str = "SURREAL_PASS";
 
-/// Where the server's password comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PasswordSource {
-    /// An environment variable, expanded when the task runs.
     Environment(String),
-    /// A file, read when the task runs.
     File(String),
-    /// A literal, written into the launcher.
     Literal(String),
 }
 
-/// The datastore server the service keeps alive.
 #[derive(Debug, Clone)]
 pub(crate) struct StoreServer {
-    /// The program that runs the server.
     program: PathBuf,
-    /// The arguments it is run with.
     args: Vec<String>,
-    /// Where the password comes from, when the server needs one.
     password: Option<PasswordSource>,
-    /// The URL that answers when the server is up.
     health_url: String,
-    /// Where the launcher that runs the server is written.
     launcher: PathBuf,
 }
 
 impl StoreServer {
-    /// Build the server the configuration asks for.
-    ///
-    /// `None` means the installation does not want a shared datastore: the embedded
-    /// one is enough when only one Phoenix process ever runs.
     pub(crate) fn from_config(config: &Config, base: &Path) -> Result<Option<Self>> {
         let store = &config.service.store;
         if !store.enabled {
@@ -78,9 +47,6 @@ impl StoreServer {
         }
         let password = password_source(store.password.trim());
         if password.is_none() {
-            // Without a password the server accepts unauthenticated access on the
-            // loopback socket, which is the same posture the embedded datastore had:
-            // only this machine's user could reach the directory.
             args.push("--unauthenticated".to_string());
         }
         args.push(format!("surrealkv://{}", path.display()));
@@ -93,7 +59,6 @@ impl StoreServer {
             launcher: paths.service_dir.join(format!("{STORE_TASK}.cmd")),
         }))
     }
-    /// Whether the server is answering.
     pub(crate) async fn is_healthy(&self) -> bool {
         let Ok(client) = reqwest::Client::builder()
             .timeout(Duration::from_secs(3))
@@ -109,18 +74,10 @@ impl StoreServer {
             .unwrap_or(false)
     }
 
-    /// The action the Windows task runs.
-    ///
-    /// It is a single quoted path, because that is the shape Task Scheduler stores
-    /// without reinterpreting it.
     pub(crate) fn task_action(&self) -> String {
         format!("cmd /d /c \"{}\"", self.launcher.display())
     }
 
-    /// Write the launcher that runs the server.
-    ///
-    /// The launcher holds the *reference* to the secret, not the secret: the server
-    /// reads its password from the environment when the task runs.
     pub(crate) fn write_launcher(&self) -> Result<()> {
         if let Some(parent) = self.launcher.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
@@ -152,7 +109,6 @@ impl StoreServer {
         script.push_str(&format!("\"{}\"", self.program.display()));
         for argument in &self.args {
             script.push(' ');
-            // A path with a space in it is one argument, not two.
             if argument.contains(' ') && !argument.starts_with('"') {
                 script.push_str(&format!("\"{argument}\""));
             } else {
@@ -169,7 +125,6 @@ impl StoreServer {
         Ok(())
     }
 
-    /// Register the task that runs the server.
     pub(crate) fn register_task(&self) -> Result<()> {
         if !cfg!(windows) {
             return Ok(());
@@ -192,10 +147,6 @@ impl StoreServer {
         )
     }
 
-    /// Start the server if it is not answering.
-    ///
-    /// The task is the server's home: asking it to run is the same as asking Windows
-    /// to start it, and the task survives the supervisor.
     pub(crate) async fn ensure_running(&self) -> Result<bool> {
         if !cfg!(windows) {
             return Ok(false);
@@ -208,7 +159,6 @@ impl StoreServer {
         Ok(false)
     }
 
-    /// Remove the task and the launcher.
     pub(crate) fn remove_task(&self) -> Result<()> {
         if cfg!(windows) {
             let _ =
@@ -219,7 +169,6 @@ impl StoreServer {
     }
 }
 
-/// Where the configured password comes from.
 fn password_source(password: &str) -> Option<PasswordSource> {
     if password.is_empty() {
         return None;
@@ -233,7 +182,6 @@ fn password_source(password: &str) -> Option<PasswordSource> {
     Some(PasswordSource::Literal(password.to_string()))
 }
 
-/// Resolve a configured path against the configuration's directory.
 fn resolve_path(path: &str, base: &Path) -> PathBuf {
     let candidate = PathBuf::from(path);
     if candidate.is_absolute() {

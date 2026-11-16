@@ -1,8 +1,3 @@
-//! Dynamic DAG Dependency Scheduler.
-//!
-//! Validates execution dependencies, unblocks ready tasks as parents succeed,
-//! and prevents deadlock or starvation across concurrent goal DAGs.
-
 use crate::concurrency::intake::{PriorityLevel, QueuedTask, TaskIntakeQueue};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -48,7 +43,6 @@ impl DagScheduler {
         }
     }
 
-    /// Registers a set of tasks forming a DAG.
     pub async fn register_dag(&self, task_list: Vec<ManagedTask>) -> Result<(), String> {
         let mut map = self.tasks.write().await;
         for t in task_list {
@@ -57,12 +51,10 @@ impl DagScheduler {
         Ok(())
     }
 
-    /// Evaluates which tasks have all dependencies satisfied and enqueues them.
     pub async fn schedule_ready(&self) -> Vec<String> {
         let mut map = self.tasks.write().await;
         let mut ready_to_queue = Vec::new();
 
-        // Find succeeded tasks
         let succeeded_ids: HashSet<String> = map
             .values()
             .filter(|t| t.state == TaskExecutionState::Succeeded)
@@ -102,7 +94,6 @@ impl DagScheduler {
         ready_ids
     }
 
-    /// Marks a task as succeeded and automatically triggers scheduling of unblocked dependents.
     pub async fn mark_succeeded(&self, task_id: &str) -> Vec<String> {
         {
             let mut map = self.tasks.write().await;
@@ -113,7 +104,6 @@ impl DagScheduler {
         self.schedule_ready().await
     }
 
-    /// Marks a task as failed and cancels downstream dependents.
     pub async fn mark_failed(&self, task_id: &str) -> Vec<String> {
         let mut map = self.tasks.write().await;
         let mut cancelled_ids = Vec::new();
@@ -122,7 +112,6 @@ impl DagScheduler {
             t.state = TaskExecutionState::Failed;
         }
 
-        // Cascade cancellation
         let mut queue = vec![task_id.to_string()];
         while let Some(current) = queue.pop() {
             if let Some(t) = map.get(&current) {

@@ -1,26 +1,13 @@
-//! The dependency boundary matrix.
-//!
-//! A workspace with thirty crates and no declared boundaries will drift into a ball of
-//! mud one `use` statement at a time. The matrix says which crate may depend on which,
-//! and the gate fails when reality and the declaration disagree.
-//!
-//! The matrix is a *ratchet*. It starts as a record of what the workspace actually does
-//! and is then tightened. A new edge needs the declaration to change, which puts the
-//! decision in a diff where a reviewer can see it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// A declared boundary matrix.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BoundaryMatrix {
-    /// The crates in the matrix, and the crates each one is allowed to depend on.
     pub crates: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// A dependency edge the matrix does not allow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation {
     pub crate_name: String,
@@ -45,14 +32,12 @@ pub enum BoundaryError {
     Parse(String, String),
 }
 
-/// Load a boundary matrix from a TOML file.
 pub fn load_matrix(path: &Path) -> Result<BoundaryMatrix, BoundaryError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| BoundaryError::Io(path.display().to_string(), error.to_string()))?;
     parse_matrix(&contents, &path.display().to_string())
 }
 
-/// Parse a boundary matrix from TOML text.
 pub fn parse_matrix(contents: &str, label: &str) -> Result<BoundaryMatrix, BoundaryError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -74,10 +59,6 @@ pub fn parse_matrix(contents: &str, label: &str) -> Result<BoundaryMatrix, Bound
     })
 }
 
-/// The workspace dependency edges, read from the crates' own manifests.
-///
-/// Only path dependencies are considered. A registry dependency is not part of the
-/// workspace and cannot violate a workspace boundary.
 pub fn workspace_edges(
     crates_dir: &Path,
     workspace_manifest: &Path,
@@ -92,7 +73,6 @@ pub fn workspace_edges(
     struct Package {
         name: String,
     }
-    /// A dependency is either a bare version string or a table.
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Dependency {
@@ -100,17 +80,14 @@ pub fn workspace_edges(
         Detailed {
             #[serde(default)]
             path: Option<String>,
-            /// The real package name when the dependency is renamed.
             #[serde(default)]
             package: Option<String>,
-            /// The dependency is inherited from `[workspace.dependencies]`.
             #[serde(default)]
             workspace: Option<bool>,
         },
     }
 
     impl Dependency {
-        /// The real package name of the dependency, when the manifest renames it.
         fn package_name(&self) -> Option<String> {
             match self {
                 Dependency::Simple(_) => None,
@@ -118,7 +95,6 @@ pub fn workspace_edges(
             }
         }
 
-        /// Whether this dependency inherits from the workspace.
         fn inherits_workspace(&self) -> bool {
             matches!(
                 self,
@@ -129,14 +105,11 @@ pub fn workspace_edges(
             )
         }
 
-        /// Whether this dependency points at a path directly.
         fn has_direct_path(&self) -> bool {
             matches!(self, Dependency::Detailed { path: Some(_), .. })
         }
     }
 
-    // A dependency is a workspace edge when it names a path, either directly or by
-    // inheriting from `[workspace.dependencies]`, where the path is declared.
     let workspace_dependencies = workspace_path_dependencies(workspace_manifest)?;
 
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -159,9 +132,6 @@ pub fn workspace_edges(
         })?;
         let mut set = BTreeSet::new();
         for (key, dependency) in &manifest.dependencies {
-            // A renamed dependency is declared under an alias. The real package name
-            // comes from the crate's own `package` key, or from the workspace entry it
-            // inherits.
             let name = dependency
                 .package_name()
                 .or_else(|| workspace_dependencies.get(key).cloned())
@@ -178,10 +148,6 @@ pub fn workspace_edges(
     Ok(edges)
 }
 
-/// The workspace-level dependencies that point at a path.
-///
-/// A crate that inherits a dependency from the workspace does not repeat the path, so
-/// the path has to be resolved from the workspace manifest.
 fn workspace_path_dependencies(
     workspace_manifest: &Path,
 ) -> Result<BTreeMap<String, String>, BoundaryError> {
@@ -226,7 +192,6 @@ fn workspace_path_dependencies(
     Ok(names)
 }
 
-/// The edges the matrix does not allow.
 pub fn violations(
     matrix: &BoundaryMatrix,
     edges: &BTreeMap<String, BTreeSet<String>>,
@@ -234,9 +199,6 @@ pub fn violations(
     let mut found = Vec::new();
     for (crate_name, dependencies) in edges {
         let Some(allowed) = matrix.crates.get(crate_name) else {
-            // A crate that is not in the matrix is not declared yet. That is a warning
-            // for the maintainer, not a violation: adding a crate and declaring its
-            // edges is one step, and the step before that must still build.
             continue;
         };
         for dependency in dependencies {
@@ -256,7 +218,6 @@ pub fn violations(
     found
 }
 
-/// The crates in the workspace that the matrix does not declare.
 pub fn undeclared_crates(
     matrix: &BoundaryMatrix,
     edges: &BTreeMap<String, BTreeSet<String>>,

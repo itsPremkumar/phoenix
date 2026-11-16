@@ -1,5 +1,3 @@
-//! Project instruction documents and associated conversation record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectInstructionRow {
     pub id: String,

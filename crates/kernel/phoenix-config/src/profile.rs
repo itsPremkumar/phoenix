@@ -1,40 +1,18 @@
-//! Provider profiles.
-//!
-//! Adding a provider should be a *data* change, not a code change. A profile describes a
-//! provider declaratively: where it lives, how it authenticates, which wire protocol it
-//! speaks, and what it is called.
-//!
-//! The built-in catalogue ships as TOML next to the crate, so a new provider is a new
-//! stanza rather than a new Rust function. An operator's own profile overrides the built-in
-//! of the same name — last writer wins — so a local endpoint can be described exactly like
-//! a hosted one.
-//!
-//! A profile is *metadata*. It never grants a capability: the adapter still decides what it
-//! can do, and the capability table is still curated rather than inferred.
-
 use std::collections::BTreeMap;
 
 use phoenix_core::ProviderKind;
 use serde::{Deserialize, Serialize};
 
-/// The built-in provider catalogue.
 pub const BUILTIN_PROFILES: &str = include_str!("../profiles/providers.toml");
 
-/// How a provider authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthType {
-    /// A static API key in the environment or the configuration.
     ApiKey,
-    /// An OAuth device-code flow.
     OAuthDeviceCode,
-    /// An OAuth flow the operator completes elsewhere.
     OAuthExternal,
-    /// A GitHub Copilot session.
     Copilot,
-    /// An AWS SDK credential chain.
     AwsSdk,
-    /// No authentication: a local endpoint.
     None,
 }
 
@@ -51,24 +29,17 @@ impl AuthType {
     }
 }
 
-/// The wire protocol a provider speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileWireApi {
-    /// The OpenAI chat-completions shape.
     ChatCompletions,
-    /// The OpenAI responses shape.
     Responses,
-    /// The Anthropic messages shape.
     AnthropicMessages,
-    /// The Gemini generate-content shape.
     GeminiGenerateContent,
-    /// The Ollama chat shape.
     OllamaChat,
 }
 
 impl ProfileWireApi {
-    /// The provider kind this wire protocol implies.
     pub fn kind(&self) -> ProviderKind {
         match self {
             ProfileWireApi::ChatCompletions | ProfileWireApi::Responses => {
@@ -91,51 +62,35 @@ impl ProfileWireApi {
     }
 }
 
-/// A declarative provider description.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderProfile {
-    /// The profile's name, as written in `[[providers]] profile = "..."`.
     pub name: String,
-    /// The human-readable name.
     #[serde(default)]
     pub display_name: String,
-    /// A one-line description of the provider.
     #[serde(default)]
     pub description: String,
-    /// Alternate names the profile answers to.
     #[serde(default)]
     pub aliases: Vec<String>,
-    /// The provider's base URL.
     #[serde(default)]
     pub base_url: Option<String>,
-    /// The URL that lists the provider's models.
     #[serde(default)]
     pub models_url: Option<String>,
-    /// How the provider authenticates.
     #[serde(default = "default_auth_type")]
     pub auth_type: AuthType,
-    /// The environment variables that may hold the credential.
     #[serde(default)]
     pub env_vars: Vec<String>,
-    /// The wire protocol.
     #[serde(default = "default_wire_api")]
     pub wire_api: ProfileWireApi,
-    /// Where an operator signs up.
     #[serde(default)]
     pub signup_url: Option<String>,
-    /// Whether the profile is hidden from the catalogue listing.
     #[serde(default)]
     pub hidden: bool,
-    /// Whether the provider publishes a health check.
     #[serde(default)]
     pub supports_health_check: bool,
-    /// Whether the provider publishes a model list.
     #[serde(default)]
     pub supports_model_listing: bool,
-    /// Whether the provider accepts images.
     #[serde(default)]
     pub supports_vision: bool,
-    /// The model to use when the operator does not name one.
     #[serde(default)]
     pub default_model: Option<String>,
 }
@@ -149,7 +104,6 @@ fn default_wire_api() -> ProfileWireApi {
 }
 
 impl ProviderProfile {
-    /// The name to show. Falls back to the profile's own name.
     pub fn label(&self) -> &str {
         if self.display_name.is_empty() {
             &self.name
@@ -159,34 +113,26 @@ impl ProviderProfile {
     }
 }
 
-/// The provider profile catalogue.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderProfileRegistry {
     profiles: BTreeMap<String, ProviderProfile>,
 }
 
 impl ProviderProfileRegistry {
-    /// An empty registry.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The built-in catalogue.
-    ///
-    /// A malformed catalogue is a build-time failure rather than a runtime surprise: the
-    /// catalogue ships with the crate, so it is either right or the build is wrong.
     pub fn builtin() -> Self {
         let mut registry = Self::new();
         registry.load_toml(BUILTIN_PROFILES).unwrap_or_default();
         registry
     }
 
-    /// Add or replace a profile.
     pub fn register(&mut self, profile: ProviderProfile) {
         self.profiles.insert(profile.name.clone(), profile);
     }
 
-    /// Load profiles from a TOML document.
     pub fn load_toml(&mut self, document: &str) -> Result<usize, String> {
         #[derive(Deserialize)]
         struct Document {
@@ -202,7 +148,6 @@ impl ProviderProfileRegistry {
         Ok(count)
     }
 
-    /// A profile by name or alias.
     pub fn get(&self, name: &str) -> Option<&ProviderProfile> {
         if let Some(profile) = self.profiles.get(name) {
             return Some(profile);
@@ -212,12 +157,10 @@ impl ProviderProfileRegistry {
             .find(|profile| profile.aliases.iter().any(|alias| alias == name))
     }
 
-    /// Every profile, including the hidden ones.
     pub fn all(&self) -> Vec<ProviderProfile> {
         self.profiles.values().cloned().collect()
     }
 
-    /// The profiles an operator may pick from.
     pub fn visible(&self) -> Vec<ProviderProfile> {
         self.profiles
             .values()
@@ -226,33 +169,17 @@ impl ProviderProfileRegistry {
             .collect()
     }
 
-    /// The profile names.
     pub fn names(&self) -> Vec<String> {
         self.profiles.keys().cloned().collect()
     }
 }
 
-/// The built-in provider profiles.
-///
-/// The list is deliberately not exhaustive. A profile is metadata: it says where a provider
-/// lives and how it authenticates, and the ones below cover the providers Phoenix is
-/// expected to meet. An operator adds the rest in `phoenix.toml`.
 pub fn builtin_profiles() -> Vec<ProviderProfile> {
     ProviderProfileRegistry::builtin().all()
 }
 
-/// An operator-defined provider profile.
-///
-/// It is the same shape as a built-in profile, so an operator's entry replaces a built-in
-/// of the same name and behaves identically.
 pub type ProviderProfileConfig = ProviderProfile;
 
-/// Fill in a provider's details from its profile.
-///
-/// A field the operator set explicitly always wins: a profile is a default, not an
-/// override. The only exception is the wire protocol, where an explicit `kind` and the
-/// profile's wire protocol have to agree — a mismatch is a configuration error rather than a
-/// silent coercion, because the two decide the request shape.
 pub fn apply_profile(
     provider: &mut crate::ProviderConfig,
     profile: &ProviderProfile,
@@ -267,9 +194,6 @@ pub fn apply_profile(
         && provider.wire_api == crate::WireApi::ChatCompletions
         && profile_kind != phoenix_core::ProviderKind::OpenAiCompatible
     {
-        // The profile's wire protocol decides the provider kind. The configuration's
-        // `wire_api` only distinguishes the two OpenAI shapes, so it is only meaningful
-        // for an OpenAI-compatible provider.
         provider.kind = profile_kind;
         provider.wire_api = match profile.wire_api {
             ProfileWireApi::Responses => crate::WireApi::Responses,

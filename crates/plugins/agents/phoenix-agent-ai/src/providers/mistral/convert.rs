@@ -1,6 +1,3 @@
-//! Mistral Conversations conversion: tools, chat messages, tool-result text,
-//! chat payload assembly, and tool-call-id derivation/normalization.
-
 #[allow(unused_imports)]
 pub use phoenix_provider_types::formats::openai as contract;
 
@@ -16,7 +13,6 @@ use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
 const MISTRAL_TOOL_CALL_ID_LENGTH: usize = 9;
 
-/// Stateful tool-call-id normalizer (TS `createMistralToolCallIdNormalizer`).
 #[derive(Default)]
 pub(crate) struct MistralToolCallIdNormalizer {
     id_map: RefCell<HashMap<String, String>>,
@@ -132,7 +128,6 @@ fn to_function_tools(tools: &[Tool]) -> Vec<Value> {
         .collect()
 }
 
-/// Rebuild the JSON tree as plain objects (TS `stripSymbolKeys`).
 fn strip_symbol_keys(value: &Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.iter().map(strip_symbol_keys).collect()),
@@ -147,7 +142,6 @@ fn strip_symbol_keys(value: &Value) -> Value {
     }
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 fn to_chat_messages(messages: &[Message], supports_images: bool) -> Vec<Value> {
     let mut result: Vec<Value> = Vec::new();
@@ -372,7 +366,6 @@ mod tests {
         let second = normalizer.normalize("call_abc123");
         assert_eq!(first, second);
 
-        // A different id that derives the same candidate must not collide.
         let other = normalizer.normalize("call_abc123");
         assert_eq!(other, first);
     }

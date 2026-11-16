@@ -1,9 +1,3 @@
-//! Axum route handlers and the bundled [`SwarmApiState`] for the operator API.
-//!
-//! Handlers validate input, stamp a `now` RFC3339 timestamp, call the appropriate
-//! feature service, and return `Json(...)`. Operator ("audited control") endpoints
-//! read the `X-Operator-Token` header and emit a `RecoveryAction` event.
-
 #[cfg(feature = "server")]
 use std::sync::Arc;
 
@@ -43,11 +37,6 @@ use crate::telemetry;
 #[cfg(feature = "server")]
 use crate::types::*;
 
-/// Bundled shared state for the router.
-///
-/// Owns the backing store and config plus a constructed instance of every feature
-/// service. Cloning is cheap (all fields are `Arc`/cheap-to-clone handles) so the
-/// router can hand a copy to every handler.
 #[derive(Clone)]
 pub struct SwarmApiState {
     pub store: Arc<dyn SwarmStore>,
@@ -58,14 +47,10 @@ pub struct SwarmApiState {
     pub blackboard: Arc<context::Blackboard>,
     pub planning: planning::PlanningService,
     pub telemetry: Arc<telemetry::Telemetry>,
-    /// SHA-256 digest of the configured operator credential. The raw credential
-    /// is never retained in router state.
     operator_token_digest: Option<[u8; 32]>,
 }
 
 impl SwarmApiState {
-    /// Build the full state, constructing every sub-service from the shared
-    /// store/config. `secret` is the HMAC key for the identity service.
     pub fn new(
         store: Arc<dyn SwarmStore>,
         config: Arc<SwarmConfig>,
@@ -102,10 +87,6 @@ impl SwarmApiState {
         }
     }
 
-    /// Configure the operator credential used by audited administrative routes.
-    /// Credentials shorter than 32 bytes or containing whitespace are rejected;
-    /// callers should supply a randomly generated secret. The raw value is hashed
-    /// immediately and is not retained in the API state.
     pub fn with_operator_token(mut self, token: impl AsRef<str>) -> Result<Self> {
         let token = token.as_ref();
         if token.as_bytes().len() < 32 || token.chars().any(char::is_whitespace) {
@@ -129,20 +110,10 @@ impl SwarmApiState {
     }
 
     fn operator_audit_id(&self) -> &'static str {
-        // The current operator contract has one configured principal. Do not copy
-        // the credential itself into persisted plan/audit records.
         "operator:configured"
     }
 }
 
-// ---------------------------------------------------------------------------
-// Auth helpers
-// ---------------------------------------------------------------------------
-
-/// Extract a bearer token from an `Authorization` header value.
-///
-/// Mirrors `identity::auth::parse_bearer`; provided here so the API module is
-/// self-contained against the axum request parts.
 pub fn parse_bearer(header: Option<&str>) -> Option<String> {
     let h = header?;
     let t = h
@@ -157,11 +128,6 @@ pub fn parse_bearer(header: Option<&str>) -> Option<String> {
     }
 }
 
-/// An authenticated worker, extracted from the `Authorization: Bearer <token>` header.
-///
-/// The token is validated against the identity service and resolved to its associated
-/// worker session. Each handler then enforces its specific credential scope and verifies
-/// that the session is bound to the swarm named in the route.
 #[derive(Clone, Debug)]
 pub struct AuthenticatedWorker(pub WorkerSession);
 
@@ -181,8 +147,6 @@ impl axum::extract::FromRequestParts<SwarmApiState> for AuthenticatedWorker {
             .ok_or_else(|| SwarmError::Unauthenticated("missing bearer token".into()))?;
         let now = now_rfc3339();
 
-        // Resolve identity first. Each handler repeats verification for the
-        // precise operation scope after binding the session to its route swarm.
         let mut cred = None;
         for scope in [
             CredentialScope::Execute,
@@ -240,7 +204,6 @@ async fn require_worker_scope(
     Ok(())
 }
 
-/// Require a configured operator credential. Missing configuration fails closed.
 #[cfg(feature = "server")]
 fn require_operator(headers: &HeaderMap, state: &SwarmApiState) -> Result<()> {
     let candidate = headers
@@ -256,7 +219,6 @@ fn require_operator(headers: &HeaderMap, state: &SwarmApiState) -> Result<()> {
     }
 }
 
-/// Emit a `RecoveryAction` event recording an audited operator control.
 #[cfg(feature = "server")]
 async fn emit_recovery(
     state: &SwarmApiState,
@@ -277,10 +239,6 @@ async fn emit_recovery(
     state.store.append_event(&ev).await?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Error -> HTTP response mapping
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "server")]
 #[derive(serde::Serialize)]
@@ -318,16 +276,11 @@ impl axum::response::IntoResponse for SwarmError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "server")]
 fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// Placeholder id suffix generator (replace with `uuid::Uuid::new_v4()` in prod).
 #[cfg(feature = "server")]
 fn id_suffix() -> String {
     let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
@@ -344,10 +297,6 @@ fn add_secs_rfc3339(now: &str, secs: u64) -> String {
         Err(_) => now.to_string(),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Request bodies
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "server")]
 #[derive(Deserialize)]
@@ -419,10 +368,6 @@ pub struct EventsQuery {
     pub after: Option<EventSeq>,
     pub limit: Option<usize>,
 }
-
-// ---------------------------------------------------------------------------
-// Worker / identity handlers
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "server")]
 async fn register_worker(
@@ -568,10 +513,6 @@ async fn revoke_credential(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-// ---------------------------------------------------------------------------
-// Lease handlers
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "server")]
 async fn list_leases(
     State(state): State<SwarmApiState>,
@@ -610,8 +551,6 @@ async fn reassign_task(
         .reason
         .clone()
         .unwrap_or_else(|| "operator reassign".into());
-    // Expiry reconciliation is scoped to the requested task and swarm; an
-    // operator action can never sweep another task's lease as a side effect.
     let reclaimed = state
         .leases
         .reclaim_expired_for_task(&swarm_id, &task_id, &reason, &now)
@@ -636,10 +575,6 @@ async fn reassign_task(
     })))
 }
 
-// ---------------------------------------------------------------------------
-// Messaging handlers
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "server")]
 async fn list_messages(
     State(state): State<SwarmApiState>,
@@ -648,9 +583,6 @@ async fn list_messages(
     headers: HeaderMap,
 ) -> Result<Json<Vec<PeerMessage>>> {
     require_operator(&headers, &state)?;
-    // PeerMessage has no persisted source-swarm ownership field, so this is an
-    // operator-wide inventory despite the swarm-scoped route prefix. Do not filter
-    // by MessageTarget::Swarm alone: worker/topic targets can also be swarm-owned.
     let _route_swarm_id = swarm_id;
     let limit = q.limit.unwrap_or(100);
     let msgs = if let Some(topic) = q.topic {
@@ -698,10 +630,6 @@ async fn send_message(
     let id = state.messaging.send(msg, &now).await?;
     Ok(Json(serde_json::json!({ "id": id })))
 }
-
-// ---------------------------------------------------------------------------
-// Blackboard handlers
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "server")]
 async fn get_blackboard(
@@ -759,10 +687,6 @@ async fn post_blackboard(
     let id = state.blackboard.post(note, &now).await?;
     Ok(Json(serde_json::json!({ "id": id })))
 }
-
-// ---------------------------------------------------------------------------
-// Planning handlers
-// ---------------------------------------------------------------------------
 
 #[cfg(feature = "server")]
 async fn list_plans(
@@ -844,10 +768,6 @@ async fn activate_plan(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-// ---------------------------------------------------------------------------
-// Telemetry / events handlers
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "server")]
 async fn telemetry_snapshot(
     State(state): State<SwarmApiState>,
@@ -877,20 +797,11 @@ async fn get_events(
     Ok(Json(events))
 }
 
-// ---------------------------------------------------------------------------
-// Router
-// ---------------------------------------------------------------------------
-
-/// Build the operator API router with all routes mounted under
-/// `/api/swarms/{swarm_id}/...` and bound to the given [`SwarmApiState`].
 #[cfg(feature = "server")]
 pub fn router(state: SwarmApiState) -> Router {
     router_at("/api/swarms", state)
 }
 
-/// Build the plugin-hosted versioned API surface. Phoenix already owns workforce routes
-/// under `/api/swarms`, so plugin composition uses this isolated namespace to avoid route
-/// collisions while preserving the standalone router's existing paths.
 #[cfg(feature = "server")]
 pub fn plugin_router(state: SwarmApiState) -> Router {
     router_at("/api/plugins/phoenix.swarm/v1/swarms", state)

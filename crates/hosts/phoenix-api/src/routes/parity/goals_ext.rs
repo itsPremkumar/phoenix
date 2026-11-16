@@ -1,9 +1,3 @@
-//! Goal contracts: creation, versioned plans, approvals and attempts.
-//!
-//! Alpha's frontend contract is distinct from Phoenix's per-goal acceptance contract.
-//! These owner-scoped objectives, plans, and attempts live in the SurrealDB capability
-//! ledger; the legacy `GoalContractRepository` endpoints remain available separately.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -22,7 +16,6 @@ const CONTRACT: &str = "goal_contract_projection";
 const PLAN: &str = "goal_contract_plan";
 const ATTEMPT: &str = "goal_contract_attempt";
 
-/// The goal-contract routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/goals/contracts", post(create_contract))
@@ -42,7 +35,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// One contract as JSON (`GoalContract` deliberately does not implement `Serialize`).
 fn contract_json(contract: &phoenix_storage_surrealdb::GoalContract) -> Value {
     json!({
         "id": contract.id,

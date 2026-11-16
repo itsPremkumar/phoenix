@@ -1,5 +1,3 @@
-//! Owner-scoped cron scheduling and execution history repository contract.
-
 use crate::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -27,7 +25,6 @@ pub trait CronRepository: Send + Sync {
     async fn list_cron_runs(&self, job_id: &str, limit: usize) -> Result<Vec<CronJobRunRow>>;
 }
 
-/// Compatibility view over the selected owner-scoped primary repository.
 pub struct StoreCronRepository {
     repository: Arc<dyn CronRepository>,
 }

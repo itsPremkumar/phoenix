@@ -3,9 +3,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 fn main() {
-    // Keep the non-Linux early return from falling back to Cargo's implicit
-    // watch of every file in the package. Rust source dependencies remain
-    // tracked by rustc; the build script itself has no non-Linux file inputs.
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-check-cfg=cfg(bwrap_available)");
     println!("cargo:rerun-if-env-changed=CODEX_BWRAP_SOURCE_DIR");
@@ -14,9 +11,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR");
     println!("cargo:rerun-if-env-changed=CODEX_SKIP_BWRAP_BUILD");
 
-    // Do not watch Linux-only files on Windows/macOS. Missing watched paths
-    // make Cargo rerun this script on EVERY invocation and invalidate all
-    // downstream crates, even though no Bubblewrap build runs on those OSes.
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "linux" {
         return;
@@ -68,11 +62,8 @@ fn try_build_bwrap() -> Result<(), String> {
         .include(&out_dir)
         .include(&src_dir)
         .define("_GNU_SOURCE", None)
-        // Rename `main` so the Rust wrapper can expose the Cargo-built binary.
         .define("main", Some("bwrap_main"));
     for include_path in libcap.include_paths {
-        // Use -idirafter so target sysroot headers win (musl cross builds),
-        // while still allowing libcap headers from the host toolchain.
         build.flag(format!("-idirafter{}", include_path.display()));
     }
 
@@ -87,11 +78,6 @@ fn try_build_bwrap() -> Result<(), String> {
     Ok(())
 }
 
-/// Resolve the bubblewrap source directory used for build-time compilation.
-///
-/// Priority:
-/// 1. `CODEX_BWRAP_SOURCE_DIR` points at an existing bubblewrap checkout.
-/// 2. The vendored bubblewrap tree under `codex-rs/vendor/bubblewrap`.
 fn resolve_bwrap_source_dir(manifest_dir: &Path) -> Result<PathBuf, String> {
     if let Ok(path) = env::var("CODEX_BWRAP_SOURCE_DIR") {
         let src_dir = PathBuf::from(path);

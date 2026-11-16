@@ -1,14 +1,8 @@
-//! Context Assembler with Multi-Signal Ranking.
-//!
-//! Synthesizes project decisions, commitments, bi-temporal facts,
-//! and thread history into an optimal token-budgeted `ContextPackage`.
-
 use crate::continuity::context_graph::{ContextDecision, ContextFact, ContextSensitivity};
 use crate::continuity::policy::{CrossPlatformPolicy, DestinationPrivacyLevel, PolicyVerdict};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-/// Assembled context bundle prepared for an LLM agent prompt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextPackage {
     pub package_id: String,
@@ -28,7 +22,6 @@ pub struct ContextCitation {
     pub confidence: f64,
 }
 
-/// Context Assembler configuration.
 #[derive(Debug, Clone)]
 pub struct AssemblerConfig {
     pub max_tokens: usize,
@@ -59,7 +52,6 @@ impl ContextAssembler {
         Self { config }
     }
 
-    /// Ranks candidates, filters through DLP policy, and generates the final ContextPackage.
     pub fn assemble(
         &self,
         task_id: &str,
@@ -68,27 +60,23 @@ impl ContextAssembler {
     ) -> ContextPackage {
         let now = Utc::now();
 
-        // 1. Filter out expired or policy-blocked facts
         let mut approved_facts = Vec::new();
         let mut excluded_count = 0;
 
         for fact in candidate_facts.drain(..) {
-            // Check temporal validity
             if let Some(until) = fact.valid_until {
                 if until < now {
                     excluded_count += 1;
-                    continue; // Superseded / expired fact
+                    continue;
                 }
             }
 
-            // Check DLP policy against destination visibility
             match CrossPlatformPolicy::evaluate_fact(&fact, self.config.destination_privacy) {
                 PolicyVerdict::Allowed => approved_facts.push(fact),
                 _ => excluded_count += 1,
             }
         }
 
-        // 2. Score and sort facts using multi-signal formula
         approved_facts.sort_by(|a, b| {
             let score_a = self.calculate_score(a);
             let score_b = self.calculate_score(b);
@@ -97,7 +85,6 @@ impl ContextAssembler {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        // 3. Assemble Markdown representation and citations within token budget
         let mut formatted = String::from("### Assembled Project Context\n\n");
         let mut total_tokens = 0;
         let mut final_facts = Vec::new();

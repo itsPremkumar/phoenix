@@ -1,22 +1,3 @@
-//! Code Mode: the model writes a program that calls Phoenix tools.
-//!
-//! In the ordinary tool-calling shape the model asks for one operation, waits for its
-//! result, and then decides what to do next. Every step costs a full inference pass and
-//! every intermediate result lands in the model's context. Code Mode moves that
-//! intermediate logic into a program: the model writes JavaScript, the program composes
-//! the calls, filters the results and shapes the answer, and only the final value reaches
-//! the context.
-//!
-//! The crate owns three things:
-//!
-//! * [`javascript`] — the sandboxed runtime that evaluates the program.
-//! * [`catalog`] — the description of the tools the program may reach.
-//! * [`scan`] — the static read of a program, used to decide which tools the program names.
-//!
-//! It owns none of the authorization. The host supplies a [`javascript::ToolCallback`] and
-//! decides, for every call the program makes, whether that call may run. A program can
-//! only ever reach the tools the host offers it.
-
 pub mod catalog;
 pub mod javascript;
 pub mod scan;
@@ -29,28 +10,14 @@ pub use scan::{scan_script, ScriptScan};
 use javascript::ToolCallback;
 use tokio_util::sync::CancellationToken;
 
-/// How Code Mode is applied to a turn.
-///
-/// The three modes differ in how much of the catalogue the model sees directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeModeMode {
-    /// Code Mode is not offered. The model calls tools the ordinary way.
     Off,
-    /// Code Mode is offered *beside* the ordinary tools.
-    ///
-    /// The model may write a program or call a tool directly. This is the safe way to try
-    /// Code Mode: nothing is taken away, and the model can compare the two shapes.
     Bridge,
-    /// Code Mode *replaces* the ordinary tool listing.
-    ///
-    /// The model sees the program tool and reaches everything else through it. This is
-    /// where the context saving is real, because the catalogue no longer has to be sent
-    /// with every request.
     Full,
 }
 
 impl CodeModeMode {
-    /// The name used in configuration.
     pub fn as_str(self) -> &'static str {
         match self {
             CodeModeMode::Off => "off",
@@ -59,9 +26,6 @@ impl CodeModeMode {
         }
     }
 
-    /// Parse a configured mode. An unknown mode is an error rather than a silent
-    /// fallback: an operator who asked for `full` and got `off` would have no way to
-    /// tell.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "off" | "false" | "disabled" => Some(CodeModeMode::Off),
@@ -71,24 +35,17 @@ impl CodeModeMode {
         }
     }
 
-    /// Whether the program tool is offered at all.
     pub fn is_enabled(self) -> bool {
         !matches!(self, CodeModeMode::Off)
     }
 }
 
-/// The Code Mode settings.
 #[derive(Debug, Clone)]
 pub struct CodeModeConfig {
-    /// How Code Mode is applied. Off by default.
     pub mode: CodeModeMode,
-    /// How long one program may run.
     pub timeout_ms: u64,
-    /// The largest output one program may produce, in bytes.
     pub max_output_bytes: usize,
-    /// The largest program the model may submit, in bytes.
     pub max_code_bytes: usize,
-    /// How many programs may run at once.
     pub worker_slots: usize,
 }
 
@@ -105,21 +62,15 @@ impl Default for CodeModeConfig {
 }
 
 impl CodeModeConfig {
-    /// The wall-clock budget for one program.
     pub fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms)
     }
 
-    /// The number of concurrent programs this configuration allows.
     pub fn slots(&self) -> usize {
         self.worker_slots.max(1)
     }
 }
 
-/// The instructions the model is given about the program tool.
-///
-/// The wording is the contract: the program defines one async function, awaits every
-/// call, and reaches the outside world only through `tools.call`.
 pub const INSTRUCTIONS: &str = "\
 Write JavaScript that defines an async function run() and returns only what the next step needs. \
 Call Phoenix tools with `await tools.call(\"tool_name\", { ... })`. Discover the exact tool names \
@@ -129,12 +80,6 @@ with the code_mode tool's `list_functions` operation and their argument schemas 
 `tools.call` is the only way to reach anything. A tool that needs an approval must be called \
 directly instead of from inside a program.";
 
-/// Run one program with the host's tool callback.
-///
-/// `cancellation` stops the program. `dispatch` stops the calls the program made: it is
-/// cancelled when the program ends, so a call the program abandoned does not keep
-/// running, and it is cancelled when the program is cancelled, so the calls stop with it.
-/// The host must use the same token for both, or an abandoned call outlives its program.
 pub async fn execute(
     code: String,
     callback: ToolCallback,
@@ -161,10 +106,6 @@ pub async fn execute(
     .await
 }
 
-/// The semaphore that bounds how many programs run at once.
-///
-/// The semaphore is per slot count rather than global, so one runtime cannot starve
-/// another.
 fn slots(count: usize) -> std::sync::Arc<tokio::sync::Semaphore> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};

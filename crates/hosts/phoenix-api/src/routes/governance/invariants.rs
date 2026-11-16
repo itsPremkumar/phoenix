@@ -1,10 +1,3 @@
-//! The runtime invariants.
-//!
-//! The invariants are the checks that must hold for the runtime to be sound. They are
-//! run on demand and they fail loudly: a broken invariant is reported as a failure and
-//! the endpoint answers with a service-unavailable, because a runtime that has quietly
-//! broken a promise is worse than one that says it is broken.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,16 +8,13 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The invariant routes.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/invariants", get(run_invariants))
 }
 
-/// Build the registry of the runtime's checks.
 fn registry(state: &AppState) -> InvariantRegistry {
     let mut registry = InvariantRegistry::new();
 
-    // The failure taxonomy has to be complete: a class with no rule cannot be acted on.
     registry.register(InvariantCheck::new(
         "core.failure.taxonomy",
         "every failure class has a rule and a name that reads back",
@@ -46,9 +36,6 @@ fn registry(state: &AppState) -> InvariantRegistry {
         },
     ));
 
-    // Two tools with one name would make the registry's choice of which one to run
-    // depend on the order they were registered in. The names are taken now, because a
-    // check outlives the request that asked for it.
     let tool_names: Vec<String> = state
         .tools
         .specs()
@@ -77,7 +64,6 @@ fn registry(state: &AppState) -> InvariantRegistry {
     registry
 }
 
-/// Run the invariants.
 async fn run_invariants(State(state): State<AppState>) -> Response {
     let mut checks = registry(&state);
     let health = if state.config.database.engine != phoenix_config::DatabaseEngine::Surreal {
@@ -97,8 +83,6 @@ async fn run_invariants(State(state): State<AppState>) -> Response {
     let status = if report.healthy {
         StatusCode::OK
     } else {
-        // The failure is loud on purpose: the caller asked whether the runtime is
-        // sound and the answer is that it is not.
         StatusCode::SERVICE_UNAVAILABLE
     };
     (status, Json(json!({"data": report.to_json()}))).into_response()

@@ -1,22 +1,3 @@
-//! The Agent Client Protocol (ACP) surface.
-//!
-//! ACP is how an editor talks to an agent. The editor sends a prompt, the agent answers with
-//! chunks, and the two negotiate modes, models and permissions along the way.
-//!
-//! This module implements the protocol side: the JSON-RPC methods, the agent's capabilities,
-//! and the session lifecycle. It is deliberately transport-agnostic — the caller supplies the
-//! bytes — so the same surface serves a stdio process, a websocket, or a test.
-//!
-//! Three properties matter:
-//!
-//! 1. **The agent card is honest.** A capability the agent does not implement is not
-//!    advertised. An editor that believes a capability exists and then finds out at runtime
-//!    is worse off than one that was never told about it.
-//! 2. **A session is identified by its id.** A prompt that names an unknown session is
-//!    refused rather than silently starting a new one.
-//! 3. **The plan is reported.** A turn publishes the plan it is following, so the editor
-//!    can show the user what the agent is about to do.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -27,39 +8,26 @@ pub mod plugin;
 pub mod router;
 pub use plugin::CollaborationPlugin;
 
-/// The protocol version this surface implements.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// The JSON-RPC version.
 pub const JSONRPC_VERSION: &str = "2.0";
 
-/// The agent's capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptCapability {
-    /// The agent can answer a plain prompt.
     Text,
-    /// The agent can embed images in its answer.
     Images,
-    /// The agent can embed audio in its answer.
     Audio,
-    /// The agent can embed resource links in its answer.
     Resources,
 }
 
-/// The agent's capabilities, as advertised.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCapabilities {
-    /// Whether the agent can load a session from history.
     pub load_session: bool,
-    /// Whether the agent can resume a session.
     pub resume_session: bool,
-    /// Whether the agent can fork a session.
     pub fork_session: bool,
-    /// Whether the agent publishes a plan during a turn.
     pub plan_updates: bool,
-    /// What the agent can put in an answer.
     pub prompt_capabilities: Vec<PromptCapability>,
 }
 
@@ -75,24 +43,17 @@ impl Default for AgentCapabilities {
     }
 }
 
-/// The agent's card: what it is and what it can do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCard {
-    /// The agent's name.
     pub name: String,
-    /// The protocol version the agent speaks.
     pub protocol_version: u32,
-    /// The agent's capabilities.
     pub agent_capabilities: AgentCapabilities,
-    /// The modes the agent supports.
     pub modes: Vec<SessionMode>,
-    /// The models the agent offers.
     pub models: Vec<ModelInfo>,
 }
 
 impl AgentCard {
-    /// The card of the default Phoenix agent.
     pub fn phoenix(models: Vec<ModelInfo>) -> Self {
         Self {
             name: "phoenix".to_string(),
@@ -104,15 +65,11 @@ impl AgentCard {
     }
 }
 
-/// A session mode: a named posture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMode {
-    /// The mode's id.
     pub id: String,
-    /// The mode's name, for the user.
     pub name: String,
-    /// What the mode does.
     pub description: String,
 }
 
@@ -126,7 +83,6 @@ impl Default for SessionMode {
     }
 }
 
-/// A model the agent offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
@@ -134,21 +90,15 @@ pub struct ModelInfo {
     pub name: String,
 }
 
-/// A content block in a prompt or an answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
-    /// Plain text.
     Text { text: String },
-    /// An image, as base64.
     Image { data: String, mime_type: String },
-    /// A link to a resource.
     ResourceLink { uri: String, name: Option<String> },
-    /// A resource, inline.
     Resource { resource: ResourceContents },
 }
 
-/// The contents of a resource.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceContents {
@@ -161,20 +111,15 @@ pub struct ResourceContents {
     pub mime_type: Option<String>,
 }
 
-/// A prompt from the client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptRequest {
-    /// The session the prompt belongs to.
     pub session_id: String,
-    /// The prompt's content.
     pub prompt: Vec<ContentBlock>,
-    /// The tools the client offers.
     #[serde(default)]
     pub tools: Vec<ToolInfo>,
 }
 
-/// A tool the client offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolInfo {
@@ -184,38 +129,28 @@ pub struct ToolInfo {
     pub input_schema: Value,
 }
 
-/// The session's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionState {
-    /// The session can accept a prompt.
     Idle,
-    /// The session is working.
     Running,
-    /// The session is waiting for the user.
     AwaitingInput,
 }
 
-/// One session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub session_id: String,
     pub state: SessionState,
-    /// The session's title, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The mode the session is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_id: Option<String>,
-    /// The model the session uses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
-    /// How many messages the session holds.
     pub message_count: usize,
 }
 
-/// The ACP methods this surface answers.
 pub const SUPPORTED_METHODS: &[&str] = &[
     "initialize",
     "authenticate",
@@ -228,24 +163,19 @@ pub const SUPPORTED_METHODS: &[&str] = &[
     "session/list",
 ];
 
-/// A JSON-RPC request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     #[serde(default)]
     pub jsonrpc: String,
-    /// The request's id. A notification has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Value>,
-    /// The method.
     pub method: String,
-    /// The parameters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
 }
 
 impl Request {
-    /// A request with an id.
     pub fn call(id: Value, method: impl Into<String>, params: Option<Value>) -> Self {
         Self {
             jsonrpc: JSONRPC_VERSION.to_string(),
@@ -255,7 +185,6 @@ impl Request {
         }
     }
 
-    /// A notification: a request with no id and no answer.
     pub fn notify(method: impl Into<String>, params: Option<Value>) -> Self {
         Self {
             jsonrpc: JSONRPC_VERSION.to_string(),
@@ -266,7 +195,6 @@ impl Request {
     }
 }
 
-/// A JSON-RPC response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Response {
@@ -280,7 +208,6 @@ pub struct Response {
 }
 
 impl Response {
-    /// A successful response.
     pub fn ok(id: Option<Value>, result: Value) -> Self {
         Self {
             jsonrpc: JSONRPC_VERSION.to_string(),
@@ -290,7 +217,6 @@ impl Response {
         }
     }
 
-    /// A failed response.
     pub fn fail(id: Option<Value>, error: Error) -> Self {
         Self {
             jsonrpc: JSONRPC_VERSION.to_string(),
@@ -301,21 +227,16 @@ impl Response {
     }
 }
 
-/// A JSON-RPC error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Error {
-    /// The error's code.
     pub code: i64,
-    /// The error's message.
     pub message: String,
-    /// The error's data, when there is any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
 }
 
 impl Error {
-    /// The method was not found.
     pub fn method_not_found(method: &str) -> Self {
         Self {
             code: -32601,
@@ -324,7 +245,6 @@ impl Error {
         }
     }
 
-    /// The parameters were wrong.
     pub fn invalid_params(message: impl Into<String>) -> Self {
         Self {
             code: -32602,
@@ -333,7 +253,6 @@ impl Error {
         }
     }
 
-    /// The session was not found.
     pub fn no_such_session(session_id: &str) -> Self {
         Self {
             code: -32002,
@@ -342,7 +261,6 @@ impl Error {
         }
     }
 
-    /// The request was refused.
     pub fn refused(message: impl Into<String>) -> Self {
         Self {
             code: -32000,
@@ -352,7 +270,6 @@ impl Error {
     }
 }
 
-/// A protocol failure.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AcpError {
     #[error("the request is not valid JSON: {0}")]
@@ -367,31 +284,21 @@ pub enum AcpError {
     Refused(String),
 }
 
-/// What the agent does with a prompt.
-///
-/// The protocol surface does not run the agent: it decides *what* should happen and reports
-/// it. The caller runs the turn and reports the chunks back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dispatch {
-    /// Answer with a value.
     Value(Value),
-    /// The client asked for a notification: nothing is sent back.
     Notification,
 }
 
-/// The ACP surface.
 #[derive(Debug, Clone)]
 pub struct AcpAgent {
     card: AgentCard,
     sessions: BTreeMap<String, SessionInfo>,
-    /// The prompt history of each session.
     history: BTreeMap<String, Vec<ContentBlock>>,
-    /// Whether the client has authenticated.
     authenticated: bool,
 }
 
 impl AcpAgent {
-    /// Build the agent with its card.
     pub fn new(card: AgentCard) -> Self {
         Self {
             card,
@@ -401,25 +308,18 @@ impl AcpAgent {
         }
     }
 
-    /// The agent's card.
     pub fn card(&self) -> &AgentCard {
         &self.card
     }
 
-    /// The sessions.
     pub fn sessions(&self) -> Vec<SessionInfo> {
         self.sessions.values().cloned().collect()
     }
 
-    /// One session.
     pub fn session(&self, session_id: &str) -> Option<&SessionInfo> {
         self.sessions.get(session_id)
     }
 
-    /// Answer one request.
-    ///
-    /// The method is dispatched on its own: an unknown method is an error, not a panic, and
-    /// a notification never produces a response.
     pub fn handle(&mut self, request: &Request) -> Dispatch {
         let is_notification = request.id.is_none();
         let result = self.dispatch(request);
@@ -438,7 +338,6 @@ impl AcpAgent {
         }
     }
 
-    /// Answer one request from raw bytes.
     pub fn handle_bytes(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         let request: Request = match serde_json::from_slice(bytes) {
             Ok(request) => request,
@@ -460,7 +359,6 @@ impl AcpAgent {
         }
     }
 
-    /// The method dispatch.
     fn dispatch(&mut self, request: &Request) -> Result<Value, AcpError> {
         let params = request.params.clone().unwrap_or(Value::Null);
         match request.method.as_str() {
@@ -535,8 +433,6 @@ impl AcpAgent {
                     .entry(session_id.to_string())
                     .or_default()
                     .extend(blocks);
-                // The protocol surface does not run the turn: it reports what the client
-                // asked for, and the caller runs the agent and streams the answer back.
                 Ok(json!({ "sessionId": session_id, "state": "running" }))
             }
             "session/cancel" => {
@@ -601,14 +497,12 @@ impl AcpAgent {
         }
     }
 
-    /// Record that a session finished a turn.
     pub fn finish_turn(&mut self, session_id: &str) {
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.state = SessionState::Idle;
         }
     }
 
-    /// The prompt history of a session.
     pub fn history(&self, session_id: &str) -> &[ContentBlock] {
         self.history
             .get(session_id)
@@ -616,7 +510,6 @@ impl AcpAgent {
             .unwrap_or(&[])
     }
 
-    /// Turn a protocol failure into a JSON-RPC error.
     fn to_error(error: &AcpError) -> Error {
         match error {
             AcpError::Malformed(message) => Error {
@@ -660,7 +553,6 @@ mod tests {
         let mut agent = agent();
         let response = call(&mut agent, "initialize", json!({}));
         assert_eq!(response["result"]["protocolVersion"], PROTOCOL_VERSION);
-        // The protocol uses camelCase, like every other ACP field.
         assert!(response["result"]["agentCapabilities"]["loadSession"]
             .as_bool()
             .unwrap());

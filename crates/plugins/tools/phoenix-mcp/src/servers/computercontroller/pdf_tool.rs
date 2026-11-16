@@ -7,7 +7,6 @@ pub async fn pdf_tool(
     operation: &str,
     cache_dir: &Path,
 ) -> Result<Vec<ContentBlock>, ErrorData> {
-    // Open and parse the PDF file
     let doc = Document::load(path).map_err(|e| {
         ErrorData::new(
             ErrorCode::INTERNAL_ERROR,
@@ -20,14 +19,11 @@ pub async fn pdf_tool(
         "extract_text" => {
             let mut text = String::new();
 
-            // Iterate over each page in the document
             for (page_num, page_id) in doc.get_pages() {
                 text.push_str(&format!("Page {}:\n", page_num));
 
-                // Try to get text from page contents
                 if let Ok(page_obj) = doc.get_object(page_id) {
                     if let Ok(page_dict) = page_obj.as_dict() {
-                        // Try to get text from Contents stream
                         if let Ok(contents) =
                             page_dict.get(b"Contents").and_then(|c| c.as_reference())
                         {
@@ -35,10 +31,8 @@ pub async fn pdf_tool(
                                 if let Ok(stream) = content_obj.as_stream() {
                                     if let Ok(content_data) = stream.get_plain_content() {
                                         if let Ok(content) = PdfContent::decode(&content_data) {
-                                            // Process each operation in the content stream
                                             for operation in content.operations {
                                                 match operation.operator.as_ref() {
-                                                    // "Tj" operator: show text
                                                     "Tj" => {
                                                         for operand in operation.operands {
                                                             if let Object::String(ref bytes, _) =
@@ -53,7 +47,6 @@ pub async fn pdf_tool(
                                                         }
                                                         text.push(' ');
                                                     }
-                                                    // "TJ" operator: show text with positioning
                                                     "TJ" => {
                                                         if let Some(Object::Array(ref arr)) =
                                                             operation.operands.first()
@@ -78,7 +71,6 @@ pub async fn pdf_tool(
                                                                         }
                                                                     }
                                                                     Object::Integer(offset) => {
-                                                                        // Large negative offsets often indicate word spacing
                                                                         if *offset < -100 {
                                                                             text.push(' ');
                                                                             last_was_text = false;
@@ -96,7 +88,7 @@ pub async fn pdf_tool(
                                                             text.push(' ');
                                                         }
                                                     }
-                                                    _ => (), // Ignore other operators
+                                                    _ => (),
                                                 }
                                             }
                                         }
@@ -129,7 +121,6 @@ pub async fn pdf_tool(
             let mut images = Vec::new();
             let mut image_count = 0;
 
-            // Helper function to determine file extension based on stream dict
             fn get_image_extension(dict: &lopdf::Dictionary) -> &'static str {
                 if let Ok(filter) = dict.get(b"Filter") {
                     match filter {
@@ -140,8 +131,6 @@ pub async fn pdf_tool(
                                 b"JPXDecode" => ".jp2",
                                 b"CCITTFaxDecode" => ".tiff",
                                 b"FlateDecode" => {
-                                    // PNG-like images often use FlateDecode
-                                    // Check color space to confirm
                                     if let Ok(cs) = dict.get(b"ColorSpace") {
                                         if let Ok(name) = cs.as_name() {
                                             if name == b"DeviceRGB" || name == b"DeviceGray" {
@@ -155,7 +144,6 @@ pub async fn pdf_tool(
                             }
                         }
                         Object::Array(filters) => {
-                            // If multiple filters, check the last one
                             if let Some(Object::Name(name)) = filters.last() {
                                 match name.as_slice() {
                                     b"DCTDecode" => return ".jpg",
@@ -172,7 +160,6 @@ pub async fn pdf_tool(
                 }
             }
 
-            // Process each page
             for (page_num, page_id) in doc.get_pages() {
                 let page = doc.get_object(page_id).map_err(|e| {
                     ErrorData::new(
@@ -190,7 +177,6 @@ pub async fn pdf_tool(
                     )
                 })?;
 
-                // Get page resources - handle both direct dict and reference
                 let resources = match page_dict.get(b"Resources") {
                     Ok(res) => match res {
                         Object::Dictionary(dict) => Ok(dict),
@@ -225,7 +211,6 @@ pub async fn pdf_tool(
                     )),
                 }?;
 
-                // Look for XObject dictionary - handle both direct dict and reference
                 let xobjects = match resources.get(b"XObject") {
                     Ok(xobj) => match xobj {
                         Object::Dictionary(dict) => Ok(dict),
@@ -279,14 +264,12 @@ pub async fn pdf_tool(
                         })?;
 
                         if let Ok(stream) = xobject.as_stream() {
-                            // Check if it's an image
                             if let Ok(subtype) =
                                 stream.dict.get(b"Subtype").and_then(|s| s.as_name())
                             {
                                 if subtype == b"Image" {
                                     let extension = get_image_extension(&stream.dict);
 
-                                    // Get image metadata
                                     let width = stream
                                         .dict
                                         .get(b"Width")
@@ -303,7 +286,6 @@ pub async fn pdf_tool(
                                         .and_then(|b| b.as_i64())
                                         .unwrap_or(0);
 
-                                    // Get the image data
                                     if let Ok(data) = stream.get_plain_content() {
                                         let image_path = cache_dir.join(format!(
                                             "page{}_obj{}_{}{}",
@@ -394,7 +376,6 @@ mod tests {
 
         println!("Testing image extraction from: {}", test_pdf_path.display());
 
-        // Now try image extraction
         let result = pdf_tool(
             test_pdf_path.to_str().unwrap(),
             "extract_images",
@@ -412,15 +393,12 @@ mod tests {
         let text = content[0].as_text().unwrap();
         println!("Extracted content: {}", text.text);
 
-        // Should either find images or explicitly state none were found
         assert!(
             text.text.contains("Saved image to:") || text.text.contains("No images found"),
             "Should either save images or report none found"
         );
 
-        // If we found images, verify they exist
         if text.text.contains("Saved image to:") {
-            // Extract the file path from the output
             let file_path = text
                 .text
                 .lines()

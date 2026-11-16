@@ -1,8 +1,3 @@
-//! Phoenix command line interface.
-//!
-//! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
-//! runs a single non-interactive turn against the same persisted run lifecycle.
-
 pub(crate) mod cli;
 pub mod cognitive;
 pub mod commands;
@@ -20,31 +15,16 @@ pub use self::server::*;
 pub use self::workspace::*;
 use clap::{CommandFactory, Parser};
 
-/// The CLI entry point.
-///
-/// The runtime's worker threads carry a generous stack: debug builds of the
-/// storage engines recurse deeply (the SurrealQL parser once per expression,
-/// the SQLite planner across nested views), far past the small default stack
-/// the operating system hands out. The main future itself runs as a spawned
-/// task so it executes on a worker thread rather than on the process's small
-/// main stack.
 pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     const STACK_BYTES: usize = 32 * 1024 * 1024;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(STACK_BYTES)
         .build()?;
-    // The command future runs on a dedicated thread with a generous stack: the
-    // storage engines recurse deeply in debug builds (the SurrealQL parser once
-    // per expression), past the small stack the OS gives the process's main
-    // thread. It never leaves this thread, so it does not need to be Send.
-    // The runtime's own worker threads carry the same stack for handler tasks.
     let handle = runtime.handle().clone();
     let worker = std::thread::Builder::new()
         .name("phoenix-command".into())
         .stack_size(STACK_BYTES)
-        // The error crosses the join boundary as a String: `Box<dyn Error>`
-        // is not `Send`.
         .spawn(move || {
             handle
                 .block_on(cli_main())
@@ -64,11 +44,6 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     inner.map_err(std::convert::Into::into)
 }
 
-/// Report a failed command and stop.
-///
-/// The context an error carries is only half the story: the reason underneath it —
-/// the operating system's own explanation — is what tells an operator what to do
-/// about it. The alternate form of the message prints that whole chain.
 fn report(error: impl std::fmt::Display) -> ! {
     eprintln!("error: {error:#}");
     std::process::exit(1);
@@ -77,9 +52,6 @@ fn report(error: impl std::fmt::Display) -> ! {
 async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = cli::Cli::parse();
     init_tracing(&cli);
-    // Credentials live in `.env`, never in a tracked configuration file. Loading here (and
-    // not inside `Config::load`) keeps library and test behaviour deterministic while every
-    // CLI path gets the same environment.
     let env_files = phoenix_config::load_dotenv();
     if !env_files.is_empty() {
         tracing::debug!(files = ?env_files, "loaded environment files");
@@ -885,9 +857,6 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        // The interface drives itself on this runtime: a nested `block_on` inside
-        // the async dispatch panics, and the turn tasks spawn onto the same
-        // worker threads (with the same generous stacks) as every other command.
         Some(cli::Command::Tui) => match commands::tui::run().await {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -897,11 +866,6 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// Set the log filter and the log destination.
-///
-/// The supervisor is the one command that runs where nobody is watching, so its log
-/// goes to a file as well as to the console. Every other command logs to the console,
-/// which is where the operator is.
 fn init_tracing(cli: &cli::Cli) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "phoenix=info,tower_http=info".into());
@@ -912,8 +876,6 @@ fn init_tracing(cli: &cli::Cli) {
                 .with_writer(service::TeeWriter::with_file(&supervisor_log_path()))
                 .init();
         }
-        // The app server's stdout is the JSON-RPC channel; its own logs must
-        // not interleave with the responses an editor is parsing.
         Some(cli::Command::AppServer(_)) => {
             tracing_subscriber::fmt()
                 .with_env_filter(filter)
@@ -929,13 +891,11 @@ fn init_tracing(cli: &cli::Cli) {
     }
 }
 
-/// The file the supervisor's own log is written to.
 fn supervisor_log_path() -> std::path::PathBuf {
     let home = phoenix_supervisor::state::state_home();
     home.join("logs").join("supervisor.log")
 }
 
-/// Generate a completion script for the full CLI (including the exec subcommands).
 fn print_completion(args: &cli::CompletionArgs) {
     let mut command = cli::Cli::command();
     clap_complete::generate(args.shell, &mut command, "phoenix", &mut std::io::stdout());

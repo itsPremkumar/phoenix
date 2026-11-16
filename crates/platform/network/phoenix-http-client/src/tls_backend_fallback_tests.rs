@@ -67,7 +67,7 @@ fn recognizes_platform_specific_tls_protocol_negotiation_failures() {
 #[test]
 fn recognizes_schannel_protocol_version_error_codes() {
     let protocol_error = io::Error::from_raw_os_error(SCHANNEL_PROTOCOL_VERSION_ERROR);
-    let another_schannel_error = io::Error::from_raw_os_error(/*code*/ -2_146_893_007);
+    let another_schannel_error = io::Error::from_raw_os_error( -2_146_893_007);
 
     assert_eq!(
         (

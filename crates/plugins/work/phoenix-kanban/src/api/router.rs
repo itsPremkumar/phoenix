@@ -1,5 +1,3 @@
-//! Kanban API router builder.
-
 use axum::{
     routing::{delete, get, post},
     Router,
@@ -14,7 +12,6 @@ use super::handlers::{
 };
 use crate::services::KanbanService;
 
-/// Builds the axum router for the `phoenix.kanban` plugin.
 pub fn create_kanban_router(service: Arc<KanbanService>) -> Router {
     let state = KanbanApiState { service };
 

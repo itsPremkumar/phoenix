@@ -1,10 +1,3 @@
-//! Applying a plan: snapshot, write, roll back on failure, scrub the source.
-//!
-//! The order matters. Every target is validated and every reference is resolved *before* the
-//! first write. Then the targets that will change are snapshotted. Only then is anything
-//! written. If a later write fails, the snapshots are restored, so a failed migration leaves
-//! the machine exactly as it was.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -12,7 +5,6 @@ use serde_json::{json, Value};
 
 use crate::secrets::plan::{Plan, PlanTarget, TargetType};
 
-/// Errors raised while applying a plan.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SecretPlanError {
     #[error("the plan is invalid: {0}")]
@@ -25,32 +17,22 @@ pub enum SecretPlanError {
     RolledBack(String),
 }
 
-/// What happened to one target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApplyOutcome {
-    /// The target was written.
     Written,
-    /// The target already held the value, so nothing changed.
     Unchanged,
-    /// The target was skipped.
     Skipped(String),
 }
 
-/// The report of an applied plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyReport {
-    /// What happened to each target, in plan order.
     pub outcomes: Vec<ApplyOutcome>,
-    /// The files that were snapshotted, and therefore can be restored.
     pub restored: Vec<PathBuf>,
-    /// The source files that were scrubbed.
     pub scrubbed: Vec<PathBuf>,
-    /// Whether the plan was a dry run.
     pub dry_run: bool,
 }
 
 impl ApplyReport {
-    /// How many targets were written.
     pub fn written(&self) -> usize {
         self.outcomes
             .iter()
@@ -59,18 +41,11 @@ impl ApplyReport {
     }
 }
 
-/// A snapshot of one file, taken before it is changed.
 struct Snapshot {
     path: PathBuf,
-    /// The file's contents before the change, or `None` when the file did not exist.
     contents: Option<String>,
 }
 
-/// Apply a plan.
-///
-/// With `dry_run` the plan is validated and the report describes what *would* change, but
-/// nothing is written. With `scrub` the plaintext is removed from the file the credential
-/// came from, so the credential exists in one place after the migration.
 pub fn apply(
     plan: &Plan,
     store_path: &std::path::Path,
@@ -84,7 +59,6 @@ pub fn apply(
     let mut snapshots: Vec<Snapshot> = Vec::new();
     let mut scrubbed: Vec<PathBuf> = Vec::new();
 
-    // Resolve every reference up front. A plan that cannot be resolved writes nothing.
     let mut resolved: Vec<(usize, String)> = Vec::with_capacity(plan.targets.len());
     for (index, target) in plan.targets.iter().enumerate() {
         let value = target
@@ -94,19 +68,15 @@ pub fn apply(
         resolved.push((index, value));
     }
 
-    // The credential store is read once.
     let store = read_store(store_path)?;
     let mut store_value = store;
 
-    // The dotenv files are read once, grouped by file.
     let mut dotenvs: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for target in plan.dotenv_targets() {
         let file = target.file.clone().unwrap_or_default();
         let name = target.segments()[1].clone();
         let entry = dotenvs.entry(file.clone()).or_default();
         if entry.is_empty() {
-            // The file's existing entries are preserved, so writing one key does not drop
-            // the others.
             for (key, value) in read_dotenv(std::path::Path::new(&file)) {
                 entry.insert(key, value);
             }
@@ -150,7 +120,6 @@ pub fn apply(
         });
     }
 
-    // Snapshot everything that will change before the first write.
     for target in &plan.targets {
         match target.target_type {
             TargetType::AuthStoreApiKey => {
@@ -174,7 +143,6 @@ pub fn apply(
         }
     }
 
-    // Write.
     for (index, target) in plan.targets.iter().enumerate() {
         let value = &resolved[index].1;
         let outcome = match target.target_type {
@@ -202,14 +170,12 @@ pub fn apply(
         });
     }
 
-    // Write the credential store.
     if let Some(snapshot) = snapshots
         .iter()
         .find(|snapshot| snapshot.path == store_path)
     {
         if let Some(previous) = &snapshot.contents {
             if std::fs::read_to_string(store_path).ok().as_ref() != Some(previous) {
-                // The store is written below with the new value.
             }
         }
     }
@@ -218,7 +184,6 @@ pub fn apply(
         return Err(SecretPlanError::RolledBack(error.to_string()));
     }
 
-    // Write the dotenv files.
     for (file, entries) in &dotenvs {
         let path = PathBuf::from(file);
         let contents = render_dotenv(entries);
@@ -228,7 +193,6 @@ pub fn apply(
         }
     }
 
-    // Scrub the plaintext from the source file, when asked.
     if scrub {
         for target in plan.dotenv_targets() {
             let path = PathBuf::from(target.file.clone().unwrap_or_default());
@@ -272,7 +236,6 @@ pub fn apply(
     })
 }
 
-/// The provider a credential-store target names.
 fn provider_of(target: &PlanTarget) -> String {
     target
         .provider_id
@@ -331,7 +294,6 @@ fn write_file(path: &std::path::Path, contents: &str) -> Result<(), SecretPlanEr
         .map_err(|error| SecretPlanError::Write(path.display().to_string(), error.to_string()))
 }
 
-/// Read a dotenv file into its entries.
 fn read_dotenv(path: &std::path::Path) -> BTreeMap<String, String> {
     let mut entries = BTreeMap::new();
     let Ok(contents) = std::fs::read_to_string(path) else {
@@ -368,7 +330,6 @@ fn render_dotenv(entries: &BTreeMap<String, String>) -> String {
     out
 }
 
-/// Restore the snapshots, so a failed plan leaves the machine as it was.
 fn restore(snapshots: &[Snapshot]) {
     for snapshot in snapshots {
         match &snapshot.contents {

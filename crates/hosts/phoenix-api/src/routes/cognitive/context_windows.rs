@@ -1,16 +1,3 @@
-//! The context window archive routes.
-//!
-//! A context window is the complete set of messages the model was holding when the window
-//! filled up and the conversation had to be compacted. The archive keeps those windows
-//! whole, so a task that spans ten of them can be read back one window at a time.
-//!
-//! Three shapes:
-//!
-//! - the list of a thread's windows, oldest first, with the request that opened each one
-//!   and the summary that replaced it;
-//! - one window, read back message by message, exactly as it was;
-//! - a search across every window of a thread.
-
 use std::str::FromStr;
 
 use axum::extract::{Path, Query, State};
@@ -24,7 +11,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The context window archive routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -41,21 +27,16 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The query of the list and the search.
 #[derive(Debug, Deserialize)]
 pub struct ContextWindowQuery {
-    /// How many results to return.
     #[serde(default)]
     pub limit: Option<usize>,
-    /// Where to start reading, for the window read.
     #[serde(default)]
     pub offset: Option<usize>,
-    /// The search term.
     #[serde(default)]
     pub q: Option<String>,
 }
 
-/// The archived windows of a thread, oldest first.
 async fn list_context_windows(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
@@ -76,7 +57,6 @@ async fn list_context_windows(
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
-    // The store returns the newest first; a sequence of windows reads oldest first.
     windows.reverse();
     Json(json!({
         "data": windows.iter().map(window_json).collect::<Vec<_>>(),
@@ -85,7 +65,6 @@ async fn list_context_windows(
     .into_response()
 }
 
-/// One archived window, read back message by message.
 async fn get_context_window(
     State(state): State<AppState>,
     Path((raw_id, seq)): Path<(String, i64)>,
@@ -149,7 +128,6 @@ async fn get_context_window(
     .into_response()
 }
 
-/// Search every archived window of a thread.
 async fn search_context_windows(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
@@ -197,7 +175,6 @@ async fn search_context_windows(
     .into_response()
 }
 
-/// The JSON shape of one window.
 fn window_json(window: &phoenix_storage_surrealdb::ContextWindowRow) -> serde_json::Value {
     json!({
         "id": window.id,

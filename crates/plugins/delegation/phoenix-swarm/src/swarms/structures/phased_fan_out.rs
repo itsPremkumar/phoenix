@@ -1,9 +1,3 @@
-//! `PhasedFanOutWorkflow` (`swarms/structs/phased_fan_out_workflow.py` port):
-//! a lead agent emits a JSON `WorkflowPlan` (phases → steps, with `{step_id}`
-//! and `{item}` placeholder prompts, `for_each` fan-out, optional
-//! `output_schema`), the plan is validated and repaired, phases execute
-//! concurrently with bounded parallelism, and the lead combines `return_steps`.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -16,29 +10,24 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Plan step (`Step`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlanStep {
     pub id: String,
     pub agent: String,
     #[serde(default)]
     pub prompt: String,
-    /// Fan-out source: `"<step_id>.<field>"` — one run per list item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_each: Option<String>,
-    /// JSON schema forcing structured output for this step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<Value>,
 }
 
-/// Plan phase — its steps run in parallel.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlanPhase {
     pub title: String,
     pub steps: Vec<PlanStep>,
 }
 
-/// Full plan (`WorkflowPlan`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowPlan {
     #[serde(default)]
@@ -52,14 +41,12 @@ pub struct WorkflowPlan {
     pub return_steps: Vec<String>,
 }
 
-/// An agent invented by the lead for one run (`InlineAgentSpec`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct InlineAgentSpec {
     pub name: String,
     pub system_prompt: String,
 }
 
-/// Lead-planned fan-out workflow.
 pub struct PhasedFanOutWorkflow {
     ctx: SwarmContext,
     name: String,
@@ -112,8 +99,6 @@ impl PhasedFanOutWorkflow {
         }
     }
 
-    /// Ask the lead for a plan, validating and repairing up to
-    /// `max_plan_attempts` (`plan` + `validate_plan`).
     pub async fn plan(&self, task: &str) -> Result<WorkflowPlan> {
         let known: Vec<String> = self.agents.iter().map(|a| a.name.clone()).collect();
         let schema = json!({
@@ -270,7 +255,6 @@ impl PhasedFanOutWorkflow {
         let agent = self
             .worker_for(plan, &step.agent)
             .ok_or_else(|| SwarmsError::invalid(format!("unknown agent '{}'", step.agent)))?;
-        // Fill placeholders from prior outputs.
         let mut prompt = step.prompt.clone();
         for (id, value) in outputs {
             prompt = prompt.replace(&format!("{{{id}}}"), &value.to_string());
@@ -328,7 +312,6 @@ impl PhasedFanOutWorkflow {
         ));
         let mut outputs: BTreeMap<String, Value> = BTreeMap::new();
         for phase in &plan.phases {
-            // Expand for_each fan-out into one concrete step per item.
             let mut expanded_steps: Vec<PlanStep> = Vec::new();
             for step in &phase.steps {
                 let items: Vec<Option<Value>> = match &step.for_each {
@@ -363,7 +346,6 @@ impl PhasedFanOutWorkflow {
                     expanded_steps.push(concrete);
                 }
             }
-            // Run the phase's steps with bounded concurrency.
             let jobs: Vec<_> = expanded_steps
                 .iter()
                 .cloned()
@@ -394,7 +376,6 @@ impl PhasedFanOutWorkflow {
                 outputs.insert(id, value);
             }
         }
-        // Combine return steps through the lead.
         let combined: Vec<String> = plan
             .return_steps
             .iter()
@@ -434,7 +415,6 @@ impl PhasedFanOutWorkflow {
         })
     }
 
-    /// The plan from the most recent run (`last_plan`).
     pub fn last_plan(&self) -> Option<WorkflowPlan> {
         self.last_plan.read().clone()
     }

@@ -1,5 +1,3 @@
-//! The ACP server: dispatch, streaming and permission round-trips.
-
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,129 +19,87 @@ use crate::protocol::{
 };
 use crate::rpc::{Outbound, Request, ResponseError};
 
-/// Who produced a streamed message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpRole {
     User,
     Agent,
 }
 
-/// One event of a running prompt.
 #[derive(Debug)]
 pub enum AcpEvent {
-    /// A piece of a message.
     Message {
         role: AcpRole,
         content: ContentBlock,
     },
-    /// A piece of the agent's reasoning.
     Thought(String),
-    /// A tool call started.
     ToolCall(ToolCall),
-    /// A tool call progressed.
     ToolCallUpdate(ToolCallUpdate),
-    /// The agent needs a decision before it may continue.
-    ///
-    /// The `respond` channel carries the client's answer back to whoever is waiting.
     Permission {
         request: RequestPermissionRequest,
         respond: oneshot::Sender<crate::protocol::PermissionOutcome>,
     },
-    /// The agent needs the client to fill something in.
-    ///
-    /// The `respond` channel carries the client's answer back to whoever is waiting.
     Elicitation {
         request: crate::protocol::ElicitationRequest,
         respond: oneshot::Sender<crate::protocol::ElicitationOutcome>,
     },
-    /// The context window's usage changed.
     Usage {
         used: u64,
         context_limit: Option<u64>,
     },
-    /// The agent published a plan.
     Plan(crate::protocol::Plan),
-    /// The prompt ended.
     Completed {
         stop_reason: StopReason,
         usage: Option<Usage>,
     },
-    /// The prompt failed.
     Failed(String),
 }
 
-/// The stream a prompt produces.
 pub type AcpEventStream = Pin<Box<dyn Stream<Item = AcpEvent> + Send>>;
 
-/// The operations the ACP layer needs from Phoenix.
-///
-/// The trait exists so the protocol layer can be exercised without a database, a provider
-/// or a sandbox: a test supplies a scripted backend, and the real one is implemented where
-/// Phoenix's threads and runs live.
 #[async_trait]
 pub trait AcpBackend: Send + Sync + 'static {
-    /// Start a new session.
     async fn create_session(&self, request: &SessionRequest) -> Result<SessionResponse, AcpError>;
 
-    /// Resume an existing session.
     async fn load_session(
         &self,
         session_id: &str,
         request: &SessionRequest,
     ) -> Result<SessionResponse, AcpError>;
 
-    /// List the sessions this agent knows about.
     async fn list_sessions(&self) -> Result<SessionListResponse, AcpError>;
 
-    /// Delete a session.
     async fn delete_session(&self, session_id: &str) -> Result<(), AcpError>;
 
-    /// Fork a session into a new one.
     async fn fork_session(&self, session_id: &str) -> Result<String, AcpError>;
 
-    /// Close a session, releasing its resources.
     async fn close_session(&self, session_id: &str) -> Result<(), AcpError>;
 
-    /// Run a prompt, streaming the turn as it happens.
     async fn prompt(
         &self,
         session_id: &str,
         blocks: Vec<ContentBlock>,
     ) -> Result<AcpEventStream, AcpError>;
 
-    /// Cancel the running prompt of a session.
     async fn cancel(&self, session_id: &str) -> Result<(), AcpError>;
 
-    /// Read a text file for the client.
     async fn read_text_file(&self, request: &ReadTextFileRequest) -> Result<String, AcpError>;
 
-    /// Write a text file for the client.
     async fn write_text_file(&self, path: &str, content: &str) -> Result<(), AcpError>;
 }
 
-/// The state every connection of one agent shares.
 struct ServerState<B: AcpBackend> {
     backend: Arc<B>,
-    /// The pending server-initiated requests, keyed by request id.
-    ///
-    /// A permission request and an elicitation are both round-trips the client answers,
-    /// so they share one table: the id is what the client's answer carries back.
     pending: std::sync::Mutex<HashMap<i64, oneshot::Sender<ServerAnswer>>>,
     next_request_id: std::sync::atomic::AtomicI64,
     client_capabilities: std::sync::Mutex<crate::protocol::ClientCapabilities>,
 }
 
-/// The ACP server.
-///
-/// The server owns the protocol, not the work: every call is forwarded to the [`AcpBackend`],
-/// and the events the backend streams are translated into `session/update` notifications.
 pub struct AcpServer<B: AcpBackend> {
     state: Arc<ServerState<B>>,
     outbound: mpsc::UnboundedSender<Outbound>,
 }
 
 impl<B: AcpBackend> AcpServer<B> {
-    /// Build a server that writes to `outbound`.
     pub fn new(backend: Arc<B>, outbound: mpsc::UnboundedSender<Outbound>) -> Self {
         Self {
             state: Arc::new(ServerState {
@@ -158,11 +114,6 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// A server that shares this one's state but writes elsewhere.
-    ///
-    /// A transport that owns the write half needs its own sender; the pending permission
-    /// round-trips and the request counter must still be shared, or a permission answer
-    /// would arrive at a server that does not know about it.
     pub fn with_outbound(&self, outbound: mpsc::UnboundedSender<Outbound>) -> Self {
         Self {
             state: self.state.clone(),
@@ -170,15 +121,10 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// The backend, for callers that need it.
     pub fn backend(&self) -> &Arc<B> {
         &self.state.backend
     }
 
-    /// Handle one incoming message.
-    ///
-    /// A request produces exactly one response; a notification produces none. An unknown
-    /// method produces a `method not found` response, so a client is never left waiting.
     pub async fn handle(&self, request: Request) {
         let id = request.id.clone();
         let method_name = request.method.clone();
@@ -195,7 +141,6 @@ impl<B: AcpBackend> AcpServer<B> {
 
         let result = self.dispatch(&method_name, params).await;
         let Some(id) = id else {
-            // A notification: nothing to answer.
             return;
         };
         match result {
@@ -208,10 +153,7 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// Handle a client's answer to a server-initiated request.
     pub fn handle_response(&self, id: i64, result: Option<Value>, error: Option<ResponseError>) {
-        // The answer's *shape* says which request it answers: a permission answer has an
-        // `outcome`, and an elicitation answer has an `action`.
         if let Some(value) = result.as_ref() {
             if value.get("outcome").is_some() {
                 let outcome =
@@ -234,12 +176,10 @@ impl<B: AcpBackend> AcpServer<B> {
                 return;
             }
         }
-        // An error response means the client refused; that is a cancellation.
         let _ = error;
         self.resolve(id, ServerAnswer::Permission(PermissionOutcome::Cancelled));
     }
 
-    /// Resolve a pending server-initiated request.
     fn resolve(&self, id: i64, answer: ServerAnswer) {
         let sender = self
             .state
@@ -252,7 +192,6 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// Route one method.
     async fn dispatch(&self, method_name: &str, params: Value) -> Result<Value, AcpError> {
         match method_name {
             method::INITIALIZE => {
@@ -335,8 +274,6 @@ impl<B: AcpBackend> AcpServer<B> {
                 Ok(json!({}))
             }
             method::SESSION_SET_MODE => {
-                // Phoenix has one mode; acknowledging keeps a client that offers more from
-                // waiting for an answer.
                 Ok(json!({}))
             }
             method::SESSION_PROMPT => {
@@ -378,7 +315,6 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// Run a prompt and stream it.
     async fn run_prompt(
         &self,
         session_id: &str,
@@ -454,7 +390,6 @@ impl<B: AcpBackend> AcpServer<B> {
                     )?;
                 }
                 AcpEvent::Permission { request, respond } => {
-                    // The client answers; the answer goes back to whoever is waiting.
                     match self.request_permission(request).await {
                         Ok(outcome) => {
                             let _ = respond.send(outcome);
@@ -466,7 +401,6 @@ impl<B: AcpBackend> AcpServer<B> {
                     }
                 }
                 AcpEvent::Elicitation { request, respond } => {
-                    // The client fills the form in; the answer goes back to whoever waits.
                     match self.request_elicitation(request).await {
                         Ok(outcome) => {
                             let _ = respond.send(outcome);
@@ -497,7 +431,6 @@ impl<B: AcpBackend> AcpServer<B> {
             .map_err(|error| AcpError::internal(error.to_string()))?)
     }
 
-    /// Send a `session/update` notification.
     fn emit_update(&self, session_id: &str, update: Value) -> Result<(), AcpError> {
         let params = json!({
             "sessionId": session_id,
@@ -508,7 +441,6 @@ impl<B: AcpBackend> AcpServer<B> {
             .map_err(|_| AcpError::internal("the client is gone"))
     }
 
-    /// Ask the client for a decision and wait for its answer.
     async fn request_permission(
         &self,
         request: RequestPermissionRequest,
@@ -538,7 +470,6 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// Ask the client to fill something in and wait for its answer.
     async fn request_elicitation(
         &self,
         request: crate::protocol::ElicitationRequest,
@@ -568,20 +499,17 @@ impl<B: AcpBackend> AcpServer<B> {
         }
     }
 
-    /// The next request id.
     fn next_id(&self) -> i64 {
         self.state
             .next_request_id
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Resolve a pending permission request from the client.
     pub fn resolve_permission(&self, id: i64, response: RequestPermissionResponse) {
         self.resolve(id, ServerAnswer::Permission(response.outcome));
     }
 }
 
-/// What Phoenix can do, reported in `initialize`.
 fn agent_capabilities() -> crate::protocol::AgentCapabilities {
     crate::protocol::AgentCapabilities {
         load_session: Some(true),
@@ -598,13 +526,11 @@ fn agent_capabilities() -> crate::protocol::AgentCapabilities {
     }
 }
 
-/// Parse the parameters of a request.
 fn parse_params<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, AcpError> {
     serde_json::from_value(params)
         .map_err(|error| AcpError::invalid_params(format!("invalid parameters: {error}")))
 }
 
-/// Parse a line and hand it to the server.
 pub async fn handle_line<B: AcpBackend>(server: &AcpServer<B>, line: &str) {
     match crate::rpc::parse_message(line) {
         Ok(crate::rpc::Incoming::Request(request)) => server.handle(request).await,
@@ -621,7 +547,6 @@ pub async fn handle_line<B: AcpBackend>(server: &AcpServer<B>, line: &str) {
     }
 }
 
-/// The default permission options, in the order a client should show them.
 pub fn default_permission_options() -> Vec<PermissionOption> {
     vec![
         PermissionOption {
@@ -647,7 +572,6 @@ pub fn default_permission_options() -> Vec<PermissionOption> {
     ]
 }
 
-/// A tool call that only reports that it started.
 pub fn pending_tool_call(id: &str, title: &str, kind: ToolKind) -> ToolCall {
     ToolCall {
         tool_call_id: id.to_string(),
@@ -661,7 +585,6 @@ pub fn pending_tool_call(id: &str, title: &str, kind: ToolKind) -> ToolCall {
     }
 }
 
-/// A tool call update that only reports a status.
 pub fn tool_call_status(id: &str, status: ToolCallStatus) -> ToolCallUpdate {
     ToolCallUpdate {
         tool_call_id: id.to_string(),
@@ -675,7 +598,6 @@ pub fn tool_call_status(id: &str, status: ToolCallStatus) -> ToolCallUpdate {
     }
 }
 
-/// The configuration options a session offers.
 pub fn default_config_options(current_model: Option<&str>) -> Vec<SessionConfigOption> {
     vec![SessionConfigOption {
         id: "model".into(),
@@ -692,7 +614,6 @@ pub fn default_config_options(current_model: Option<&str>) -> Vec<SessionConfigO
     }]
 }
 
-/// The modes a session offers.
 pub fn default_modes() -> SessionModes {
     SessionModes {
         current_mode_id: "auto".into(),
@@ -704,7 +625,6 @@ pub fn default_modes() -> SessionModes {
     }
 }
 
-/// The information a session reports.
 pub fn session_info(session_id: &str, title: Option<String>) -> SessionInfo {
     SessionInfo {
         session_id: session_id.to_string(),
@@ -909,7 +829,6 @@ mod tests {
             options: default_permission_options(),
         };
         let (tx, rx_result) = oneshot::channel::<PermissionOutcome>();
-        // The server waits for the answer; answer it from another task.
         tokio::spawn(async move {
             let _ = tx;
             let _ = rx_result;

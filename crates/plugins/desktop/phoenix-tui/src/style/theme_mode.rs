@@ -1,39 +1,16 @@
-//! Light/dark terminal theme support.
-//!
-//! phoenix's palette (`theme.rs` and the many ad hoc `rgb(...)` call sites) is
-//! designed for dark terminal backgrounds. Rather than maintaining a second
-//! hand-tuned palette for light terminals, we adapt colors at the single choke
-//! point every style ultimately flows through: the rendered frame buffer.
-//!
-//! When the theme mode is [`ThemeMode::Light`], [`adapt_buffer_for_theme`]
-//! rewrites each cell's colors with a hue-preserving luminance flip, then
-//! darkens washed-out text to meet a 7:1 contrast target against its surface.
-//! Dark panel backgrounds remain light tints. `Color::Reset` is left alone so
-//! the terminal's own (light) default background shows through, exactly like
-//! it does on dark themes today.
-//!
-//! The mode itself is set once at startup by the TUI's terminal-background
-//! detection (OSC 11 query / `PHOENIX_THEME` / `display.theme` config) and
-//! defaults to dark, which keeps every existing code path byte-identical.
-
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Whether the terminal background is dark or light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
-    /// Dark background, light text (phoenix's native palette).
     #[default]
     Dark,
-    /// Light background, dark text. Colors are adapted at render time.
     Light,
 }
 
 static THEME_MODE: AtomicU8 = AtomicU8::new(0);
 
-/// Set the global theme mode. Called once at startup after terminal
-/// background detection (and again if the user overrides it).
 pub fn set_theme_mode(mode: ThemeMode) {
     THEME_MODE.store(
         match mode {
@@ -44,7 +21,6 @@ pub fn set_theme_mode(mode: ThemeMode) {
     );
 }
 
-/// Current global theme mode. Defaults to [`ThemeMode::Dark`].
 pub fn theme_mode() -> ThemeMode {
     match THEME_MODE.load(Ordering::Relaxed) {
         1 => ThemeMode::Light,
@@ -56,11 +32,6 @@ pub fn is_light_theme() -> bool {
     theme_mode() == ThemeMode::Light
 }
 
-/// Adapt a single color for the current theme mode. Identity in dark mode.
-///
-/// In light mode this flips the color's perceived lightness while preserving
-/// hue and saturation, so "light blue on dark" becomes "dark blue on light".
-/// `Color::Reset` is preserved (the terminal supplies correct defaults).
 pub fn adapt_color_for_theme(color: Color) -> Color {
     if !is_light_theme() {
         return color;
@@ -105,10 +76,7 @@ fn color_rgb(color: Color) -> Option<(u8, u8, u8)> {
     })
 }
 
-// Use a conservative light surface for terminal-default backgrounds. This
-// covers off-white themes and recessed/inactive panes, not just pure white.
 const LIGHT_SURFACE: (u8, u8, u8) = (224, 224, 224);
-// Enhanced contrast keeps small terminal glyphs and muted labels clearly legible.
 const TARGET_TEXT_CONTRAST: f32 = 7.0;
 
 fn relative_luminance((r, g, b): (u8, u8, u8)) -> f32 {
@@ -129,9 +97,6 @@ fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Repair an already light-adapted foreground. Backgrounds must not take this
-/// path: the same gray can be unreadable text but a perfectly good panel tint.
-/// Check the quantized output too, so 256-color terminals keep the guarantee.
 pub(crate) fn readable_light_foreground(color: Color, background: Color) -> Color {
     let Some(rgb) = color_rgb(color) else {
         return color;
@@ -167,7 +132,6 @@ pub(crate) fn readable_light_foreground(color: Color, background: Color) -> Colo
     result
 }
 
-/// Foreground counterpart to the generic color flip, for partial repaint paths.
 pub fn adapt_foreground_for_theme(color: Color, background: Color) -> Color {
     if is_light_theme() {
         readable_light_foreground(adapt_color_for_light(color), background)
@@ -176,8 +140,6 @@ pub fn adapt_foreground_for_theme(color: Color, background: Color) -> Color {
     }
 }
 
-/// Hue/saturation-preserving lightness inversion, quantized through the
-/// capability-aware `rgb()` so 256-color terminals stay palette-bounded.
 fn flip_luminance(r: u8, g: u8, b: u8) -> Color {
     let (h, s, l) = rgb_to_hsl(r, g, b);
     let (r2, g2, b2) = hsl_to_rgb(h, s, 1.0 - l);
@@ -232,25 +194,15 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
     (to_u8(r1), to_u8(g1), to_u8(b1))
 }
 
-/// Adapt a fully rendered frame buffer for the current theme mode.
-///
-/// No-op in dark mode. In light mode, flips each cell's colors and repairs
-/// visible foreground/underline contrast without changing its adapted surface.
-/// This is called once per frame after the UI has been drawn, so every widget
-/// (transcript, markdown, pickers, overlays) is covered without needing
-/// per-call-site changes.
 pub fn adapt_buffer_for_theme(buf: &mut Buffer) {
     adapt_buffer(buf, theme_mode());
 }
 
-/// Final display pipeline. Attribute user overrides on the original colors,
-/// before contrast repair can make distinct muted grays converge to one ink.
 pub fn adapt_buffer_for_display(buf: &mut Buffer) {
     let palette = crate::style::palette::configured_palette();
     adapt_buffer_impl(buf, theme_mode(), palette.as_ref());
 }
 
-/// The same ordering for a foreground patched outside a full-frame redraw.
 pub fn adapt_foreground_for_display(color: Color, background: Color) -> Color {
     if let Some(palette) = crate::style::palette::configured_palette()
         && let Some(chosen) = crate::style::palette::configured_native_color(&palette, color)
@@ -260,8 +212,6 @@ pub fn adapt_foreground_for_display(color: Color, background: Color) -> Color {
     adapt_foreground_for_theme(color, background)
 }
 
-/// Explicit-mode variant of [`adapt_buffer_for_theme`]. Useful for tests and
-/// callers that already resolved the mode.
 pub fn adapt_buffer(buf: &mut Buffer, mode: ThemeMode) {
     adapt_buffer_impl(buf, mode, None);
 }
@@ -274,7 +224,6 @@ fn adapt_buffer_impl(
     if mode != ThemeMode::Light && palette.is_none() {
         return;
     }
-    // Frames contain few distinct colors; memoize the flip per unique color.
     let mut cache = std::collections::HashMap::new();
     let mut adapt = |c: Color| -> (Color, bool) {
         if c == Color::Reset {
@@ -314,7 +263,6 @@ fn adapt_buffer_impl(
             continue;
         }
         if cell.modifier.contains(Modifier::REVERSED) {
-            // With reverse video, the logical background is the visible ink.
             let surface = if cell.fg == Color::Reset {
                 Color::Rgb(32, 32, 32)
             } else {
@@ -349,8 +297,6 @@ mod tests {
         }
     }
 
-    // The theme mode and palette are process-global; the crate-level lock
-    // serializes every test that touches them.
     use crate::style::STYLE_TEST_LOCK as TEST_LOCK;
 
     fn with_light_theme(f: impl FnOnce()) {
@@ -397,8 +343,6 @@ mod tests {
     #[test]
     fn light_mode_darkens_light_palette_colors_preserving_hue() {
         with_light_theme(|| {
-            // user_color: a light blue. Should become a dark blue (blue channel
-            // still dominant) that reads on a white background.
             let adapted = adapt_color_for_theme(Color::Rgb(138, 180, 248));
             let (r, g, b) = as_rgb(adapted);
             assert!(
@@ -415,7 +359,6 @@ mod tests {
     #[test]
     fn light_mode_lightens_dark_backgrounds() {
         with_light_theme(|| {
-            // user_bg: a dark navy panel. Should become a light tint.
             let adapted = adapt_color_for_theme(Color::Rgb(35, 40, 50));
             assert!(luminance(adapted) > 0.7, "dark bg should become light");
         });
@@ -502,7 +445,6 @@ mod tests {
 
     #[test]
     fn intermediate_surfaces_use_the_best_possible_contrast() {
-        // Neither black nor white can reach 7:1 on a midtone surface.
         let surface = Color::Rgb(128, 128, 128);
         let ink = readable_light_foreground(surface, surface);
         assert_eq!(as_rgb(ink), (0, 0, 0));

@@ -1,5 +1,3 @@
-//! Native WebSocket transport for OpenAI Live sessions.
-
 use crate::providers::{
     api_client::{ApiClient, TlsConfig},
     live::LiveTransport,

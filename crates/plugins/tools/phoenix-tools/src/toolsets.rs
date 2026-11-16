@@ -1,23 +1,10 @@
-//! Toolset registry.
-//!
-//! A toolset is a named group of tools. Toolsets may include other toolsets, so a group can
-//! be built from smaller ones. Resolution is recursive with cycle detection, which turns a
-//! configuration mistake into a reported error instead of a hang.
-//!
-//! The registry decides *which* tools the model may see. It does not decide whether a tool
-//! may *run* — that is the tool policy's job, and a tool may legitimately be visible while
-//! its calls are denied.
-
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A named group of tools.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toolset {
     pub name: String,
     pub description: String,
-    /// Tool names this toolset contributes directly.
     pub tools: Vec<String>,
-    /// Other toolsets this one includes. Their tools are added to this set.
     pub includes: Vec<String>,
 }
 
@@ -37,12 +24,9 @@ impl Toolset {
     }
 }
 
-/// A toolset that could not be resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolsetError {
-    /// The named toolset does not exist.
     Unknown(String),
-    /// The toolset graph contains a cycle.
     Cycle(Vec<String>),
 }
 
@@ -59,13 +43,10 @@ impl std::fmt::Display for ToolsetError {
 
 impl std::error::Error for ToolsetError {}
 
-/// The set of toolsets and the operator's choice of which ones are active.
 #[derive(Debug, Clone)]
 pub struct ToolsetRegistry {
     toolsets: BTreeMap<String, Toolset>,
-    /// The active toolsets. `None` means "every registered toolset is active".
     enabled: Option<BTreeSet<String>>,
-    /// Toolsets that are inactive even when `enabled` is `None`.
     disabled: BTreeSet<String>,
 }
 
@@ -76,7 +57,6 @@ impl Default for ToolsetRegistry {
 }
 
 impl ToolsetRegistry {
-    /// Build a registry holding the built-in toolset catalogue.
     pub fn new() -> Self {
         let mut registry = Self {
             toolsets: BTreeMap::new(),
@@ -89,7 +69,6 @@ impl ToolsetRegistry {
         registry
     }
 
-    /// Build a registry with no built-in toolsets.
     pub fn empty() -> Self {
         Self {
             toolsets: BTreeMap::new(),
@@ -98,34 +77,28 @@ impl ToolsetRegistry {
         }
     }
 
-    /// Add a toolset, replacing any toolset with the same name.
     pub fn register(&mut self, toolset: Toolset) {
         self.toolsets.insert(toolset.name.clone(), toolset);
     }
 
-    /// Restrict the registry to the named toolsets. `None` restores "all toolsets active".
     pub fn set_enabled(&mut self, enabled: Option<Vec<String>>) {
         self.enabled = enabled.map(|names| names.into_iter().collect());
     }
 
-    /// Deactivate a toolset by name.
     pub fn disable(&mut self, name: impl Into<String>) {
         self.disabled.insert(name.into());
     }
 
-    /// The names of every registered toolset.
     pub fn names(&self) -> Vec<String> {
         self.toolsets.keys().cloned().collect()
     }
 
-    /// The description of one toolset, if it exists.
     pub fn description(&self, name: &str) -> Option<&str> {
         self.toolsets
             .get(name)
             .map(|toolset| toolset.description.as_str())
     }
 
-    /// Whether a toolset is active under the current selection.
     pub fn is_enabled(&self, name: &str) -> bool {
         if self.disabled.contains(name) {
             return false;
@@ -136,10 +109,6 @@ impl ToolsetRegistry {
         }
     }
 
-    /// Resolve one toolset into the set of tool names it contributes.
-    ///
-    /// The result includes the tools of every included toolset, transitively. A cycle is an
-    /// error, not a hang.
     pub fn resolve(&self, name: &str) -> Result<BTreeSet<String>, ToolsetError> {
         let mut resolved = BTreeSet::new();
         let mut path = Vec::new();
@@ -147,7 +116,6 @@ impl ToolsetRegistry {
         Ok(resolved)
     }
 
-    /// Resolve every active toolset into the union of their tool names.
     pub fn resolve_active(&self) -> Result<BTreeSet<String>, ToolsetError> {
         let mut all = BTreeSet::new();
         for name in self.toolsets.keys() {
@@ -159,8 +127,6 @@ impl ToolsetRegistry {
         Ok(all)
     }
 
-    /// The active toolsets and the tools each contributes. Used by the API and the CLI to
-    /// explain what the model can see and why.
     pub fn active_summary(&self) -> Result<Vec<(String, Vec<String>)>, ToolsetError> {
         let mut summary = Vec::new();
         for name in self.toolsets.keys() {
@@ -198,10 +164,6 @@ impl ToolsetRegistry {
     }
 }
 
-/// The built-in toolset catalogue.
-///
-/// The names mirror the capability groups an operator thinks in, not the implementation
-/// modules. A tool may appear in several groups; the groups are views, not partitions.
 pub fn builtin_toolsets() -> Vec<Toolset> {
     vec![
         Toolset::new(

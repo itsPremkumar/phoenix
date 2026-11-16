@@ -1,51 +1,3 @@
-//! Timezone-aware cron expression parsing and next-run computation.
-//!
-//! Phoenix stores scheduled work as rows; until this crate existed nothing ever evaluated
-//! them, so a `kind = "cron"` row was inert. This crate gives those rows a schedule.
-//!
-//! # The expression format
-//!
-//! A schedule is a **five-field** expression:
-//!
-//! ```text
-//! minute hour day-of-month month day-of-week
-//! ```
-//!
-//! The field order is the familiar one, but two conventions differ from the Unix `crontab`
-//! and are stated here so nobody has to guess:
-//!
-//! * **Day-of-week is `1-7`, where `1` is Sunday and `7` is Saturday.** `0` is rejected
-//!   rather than silently aliased to Sunday, because accepting both would let two
-//!   expressions mean the same thing.
-//! * **The schedule is evaluated in the job's own timezone wall clock** and converted back
-//!   to UTC for storage. A job that says `0 9 * * *` in `America/New_York` fires at 09:00
-//!   local on every day of the year, including the days the offset changes.
-//!
-//! `@daily` / `@hourly` macros are **not** accepted. They are not part of the five-field
-//! grammar, and accepting them would make two spellings of the same schedule.
-//!
-//! # What is supported in a field
-//!
-//! | Form | Meaning |
-//! |------|---------|
-//! | `*` | every value in the field's range |
-//! | `a` | exactly `a` |
-//! | `a-b` | the inclusive range `a..=b` |
-//! | `*/n` | every `n`th value of the range |
-//! | `a-b/n` | every `n`th value of the range `a..=b` |
-//! | `a/n` | every `n`th value of `a..=max` |
-//! | `x,y,z` | the union of the items |
-//!
-//! Month and day names are accepted and unambiguous: `Jan`..`Dec`, `Sun`..`Sat`, and
-//! `Mon-Fri`.
-//!
-//! # Day-of-month and day-of-week
-//!
-//! When **both** the day-of-month and the day-of-week fields are restricted (neither is
-//! `*`), a day matches if **either** field matches. When only one is restricted, that one
-//! must match. This is the historical `crontab` rule and it is what an operator expects
-//! from `0 0 13 * Fri` ("the 13th, or any Friday").
-
 pub mod cron_tool;
 pub mod plugin;
 
@@ -57,22 +9,13 @@ use chrono::{
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
-/// The largest expression Phoenix accepts, in bytes.
 pub const MAX_EXPRESSION_BYTES: usize = 512;
 
-/// The largest number of days the next-run search will look ahead before giving up.
-///
-/// Five years covers every realistic schedule (including `0 0 29 2 *`, the leap-day
-/// schedule) without allowing an unsatisfiable expression to spin forever.
 const MAX_LOOKAHEAD_DAYS: i64 = 366 * 5;
 
-/// A field of a cron expression, stored as a bitmask of the values it accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FieldSet {
     bits: u64,
-    /// Whether the field was written as something other than `*`.
-    ///
-    /// The day-of-month / day-of-week union rule needs to know this.
     restricted: bool,
 }
 
@@ -88,13 +31,11 @@ impl FieldSet {
         value < 64 && (self.bits & (1u64 << value)) != 0
     }
 
-    /// The accepted values, ascending.
     fn values(&self) -> impl Iterator<Item = u32> + '_ {
         (0..64).filter(move |v| self.contains(*v))
     }
 }
 
-/// The name of a cron field, used in error messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldName {
     Minute,
@@ -122,7 +63,6 @@ impl std::fmt::Display for FieldName {
     }
 }
 
-/// Why a cron expression could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CronError {
     #[error("the cron expression is empty")]
@@ -157,7 +97,6 @@ pub enum CronError {
 }
 
 impl CronError {
-    /// A short, actionable hint for the operator, when one exists.
     pub fn hint(&self) -> Option<&'static str> {
         match self {
             CronError::WrongFieldCount { .. } => {
@@ -174,7 +113,6 @@ impl CronError {
     }
 }
 
-/// A parsed, timezone-aware cron schedule.
 #[derive(Debug, Clone)]
 pub struct CronSchedule {
     expression: String,
@@ -199,9 +137,6 @@ impl PartialEq for CronSchedule {
 }
 
 impl CronSchedule {
-    /// Parse an expression in the given timezone.
-    ///
-    /// The timezone must be an IANA name. `UTC` is accepted as a spelling of `Etc/UTC`.
     pub fn parse(expression: &str, timezone: &str) -> Result<Self, CronError> {
         let trimmed = expression.trim();
         if trimmed.is_empty() {
@@ -210,8 +145,6 @@ impl CronSchedule {
         if trimmed.len() > MAX_EXPRESSION_BYTES {
             return Err(CronError::TooLong);
         }
-        // A macro is a single token starting with `@`; the five-field grammar has no such
-        // token, so rejecting it explicitly is clearer than "expected 5 fields".
         if trimmed.starts_with('@') {
             return Err(CronError::UnsupportedMacro(trimmed.to_string()));
         }
@@ -236,8 +169,6 @@ impl CronSchedule {
                 "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
             ],
         )?;
-        // The cron day-of-week is 1-7 with 1 = Sunday. The bitmask is indexed by the offset
-        // from Sunday, so the accepted value `n` lands on bit `n - 1`.
         let day_of_week_raw = parse_field(
             fields[4],
             FieldName::DayOfWeek,
@@ -262,20 +193,14 @@ impl CronSchedule {
         })
     }
 
-    /// The expression this schedule was parsed from.
     pub fn expression(&self) -> &str {
         &self.expression
     }
 
-    /// The timezone the schedule is evaluated in.
     pub fn timezone(&self) -> Tz {
         self.timezone
     }
 
-    /// The next instant at or after `after` at which this schedule fires.
-    ///
-    /// Returns `None` when the expression cannot fire within the look-ahead window, which
-    /// only happens for an expression that is unsatisfiable (for example `0 0 30 2 *`).
     pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         let local = after.with_timezone(&self.timezone);
         let after_naive = local.naive_local();
@@ -283,7 +208,6 @@ impl CronSchedule {
         let mut day = local.date_naive();
         for _ in 0..MAX_LOOKAHEAD_DAYS {
             if !self.month.contains(day.month()) {
-                // Jump to the first day of the next month rather than walking the days.
                 day = first_day_of_next_month(day);
                 continue;
             }
@@ -303,8 +227,6 @@ impl CronSchedule {
                     if let Some(candidate) = localize(naive, self.timezone) {
                         return Some(candidate);
                     }
-                    // A local time that does not exist (the spring-forward gap) simply does
-                    // not fire; the search continues with the next candidate.
                 }
             }
             day += Duration::days(1);
@@ -312,7 +234,6 @@ impl CronSchedule {
         None
     }
 
-    /// The next `count` fire times after `after`, in UTC and ascending.
     pub fn next_n(&self, after: DateTime<Utc>, count: usize) -> Vec<DateTime<Utc>> {
         let mut out = Vec::with_capacity(count);
         let mut cursor = after;
@@ -326,7 +247,6 @@ impl CronSchedule {
         out
     }
 
-    /// Whether the schedule fires at the given instant.
     pub fn matches(&self, at: DateTime<Utc>) -> bool {
         let local = at.with_timezone(&self.timezone);
         if !self.minute.contains(local.minute()) {
@@ -341,10 +261,6 @@ impl CronSchedule {
         self.day_matches(local.date_naive())
     }
 
-    /// The next `count` fire times rendered in the schedule's own timezone.
-    ///
-    /// This is what a command shows after creating a job: reading the times back is the
-    /// cheapest guard against a day-of-week mix-up.
     pub fn upcoming_local(&self, after: DateTime<Utc>, count: usize) -> Vec<String> {
         self.next_n(after, count)
             .into_iter()
@@ -356,7 +272,6 @@ impl CronSchedule {
             .collect()
     }
 
-    /// The next fire time rendered for an operator, or a clear notice when it has none.
     pub fn describe_upcoming(&self, after: DateTime<Utc>, count: usize) -> String {
         let runs = self.upcoming_local(after, count);
         if runs.is_empty() {
@@ -368,26 +283,20 @@ impl CronSchedule {
             .join("\n")
     }
 
-    /// Whether a day-of-month and day-of-week pair selects the given calendar day.
     fn day_matches(&self, day: NaiveDate) -> bool {
         let dom = self.day_of_month.contains(day.day());
-        // The bitmask is indexed from Sunday, matching `num_days_from_sunday`.
         let dow = self
             .day_of_week
             .contains(day.weekday().num_days_from_sunday() as u32);
         match (self.day_of_month.restricted, self.day_of_week.restricted) {
-            // Neither restricted: every day matches.
             (false, false) => true,
-            // Exactly one restricted: that one decides.
             (true, false) => dom,
             (false, true) => dow,
-            // Both restricted: either one matching is enough.
             (true, true) => dom || dow,
         }
     }
 }
 
-/// Parse an IANA timezone name.
 pub fn parse_timezone(timezone: &str) -> Result<Tz, CronError> {
     let trimmed = timezone.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("utc") {
@@ -398,11 +307,6 @@ pub fn parse_timezone(timezone: &str) -> Result<Tz, CronError> {
         .map_err(|_| CronError::UnknownTimezone(trimmed.to_string()))
 }
 
-/// Turn a local wall-clock time into an instant.
-///
-/// A time that does not exist (the spring-forward gap) yields `None`. A time that happens
-/// twice (the fall-back overlap) yields the **earlier** instant, so a job scheduled for
-/// 01:30 runs once, at the first 01:30.
 fn localize(naive: NaiveDateTime, timezone: Tz) -> Option<DateTime<Utc>> {
     match timezone.from_local_datetime(&naive) {
         chrono::LocalResult::Single(value) => Some(value.with_timezone(&Utc)),
@@ -411,7 +315,6 @@ fn localize(naive: NaiveDateTime, timezone: Tz) -> Option<DateTime<Utc>> {
     }
 }
 
-/// The first day of the month after the given one.
 fn first_day_of_next_month(day: NaiveDate) -> NaiveDate {
     let (year, month) = if day.month() == 12 {
         (day.year() + 1, 1)
@@ -421,7 +324,6 @@ fn first_day_of_next_month(day: NaiveDate) -> NaiveDate {
     NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(day)
 }
 
-/// Parse one field of a cron expression into the set of values it accepts.
 fn parse_field(
     spec: &str,
     field: FieldName,
@@ -468,8 +370,6 @@ fn parse_field(
             let value = parse_value(range_part, field, min, max, names)?;
             match step {
                 1 => (value, value),
-                // `a/n` means `a..max` every `n` steps, which is the reading an operator
-                // expects from `0/15` in a minute field.
                 _ => (value, max),
             }
         };
@@ -487,7 +387,6 @@ fn parse_field(
     Ok(set)
 }
 
-/// Parse the step of a `range/step` item.
 fn parse_step(spec: &str, field: FieldName) -> Result<u32, CronError> {
     let value: u32 = spec.trim().parse().map_err(|_| CronError::MalformedStep {
         field,
@@ -502,7 +401,6 @@ fn parse_step(spec: &str, field: FieldName) -> Result<u32, CronError> {
     Ok(value)
 }
 
-/// Parse one value of a field, accepting a name where the field allows one.
 fn parse_value(
     spec: &str,
     field: FieldName,
@@ -538,18 +436,14 @@ fn parse_value(
     })
 }
 
-/// A serializable description of a schedule, used by the HTTP API and the CLI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduleSummary {
     pub expression: String,
     pub timezone: String,
-    /// The next fire times, rendered in the schedule's own timezone.
     pub upcoming: Vec<String>,
-    /// Whether the schedule fires at all.
     pub satisfiable: bool,
 }
 
-/// Summarize a schedule for display.
 pub fn summarize(
     expression: &str,
     timezone: &str,
@@ -566,12 +460,10 @@ pub fn summarize(
     })
 }
 
-/// The current instant, wrapped so callers can inject a clock in tests.
 pub fn now() -> DateTime<Utc> {
     Utc::now()
 }
 
-/// A convenience for building a `NaiveTime` from an hour and a minute.
 #[allow(dead_code)]
 fn time_of(hour: u32, minute: u32) -> NaiveTime {
     NaiveTime::from_hms_opt(hour, minute, 0).unwrap_or_else(|| NaiveTime::MIN)
@@ -593,8 +485,6 @@ mod tests {
 
     #[test]
     fn a_daily_schedule_fires_at_the_same_local_time_across_a_dst_change() {
-        // 2026-03-08 is the US spring-forward. 09:00 America/New_York is 14:00 UTC in
-        // winter and 13:00 UTC in summer; the local time must not drift.
         let schedule = sched("0 9 * * *", "America/New_York");
         let before = at("2026-03-07T12:00:00Z");
         let after = at("2026-03-09T12:00:00Z");
@@ -604,7 +494,6 @@ mod tests {
         assert_eq!(first, at("2026-03-07T14:00:00Z"));
         assert_eq!(second, at("2026-03-09T13:00:00Z"));
 
-        // Both are 09:00 in the job's own timezone.
         for instant in [first, second] {
             let local = instant.with_timezone(&schedule.timezone());
             assert_eq!(local.hour(), 9);
@@ -614,8 +503,6 @@ mod tests {
 
     #[test]
     fn a_schedule_fires_once_across_the_fall_back_overlap() {
-        // 2026-11-01 is the US fall-back. 01:30 local happens twice; the schedule must
-        // fire once, at the earlier instant.
         let schedule = sched("30 1 * * *", "America/New_York");
         let next = schedule
             .next_after(at("2026-11-01T00:00:00Z"))
@@ -627,7 +514,6 @@ mod tests {
 
     #[test]
     fn a_local_time_inside_the_spring_forward_gap_does_not_fire_that_day() {
-        // 02:30 does not exist on 2026-03-08 in America/New_York.
         let schedule = sched("30 2 * * *", "America/New_York");
         let next = schedule
             .next_after(at("2026-03-07T12:00:00Z"))
@@ -639,7 +525,6 @@ mod tests {
     fn day_of_week_one_is_sunday_and_seven_is_saturday() {
         let sunday = sched("0 3 * * 1", "UTC");
         let saturday = sched("0 3 * * 7", "UTC");
-        // 2026-10-04 is a Sunday; 2026-10-03 is a Saturday.
         assert_eq!(
             sunday.next_after(at("2026-10-01T00:00:00Z")),
             Some(at("2026-10-04T03:00:00Z"))
@@ -658,7 +543,6 @@ mod tests {
 
     #[test]
     fn a_restricted_day_of_month_and_day_of_week_are_a_union() {
-        // The 13th or any Friday.
         let schedule = sched("0 0 13 * 6", "UTC");
         let mut cursor = at("2026-10-01T00:00:00Z");
         let mut fires = Vec::new();
@@ -667,7 +551,6 @@ mod tests {
             fires.push(next);
             cursor = next;
         }
-        // October 2026: Fridays are the 2nd, 9th, 16th, 23rd, 30th; the 13th is a Tuesday.
         assert_eq!(fires[0], at("2026-10-02T00:00:00Z"));
         assert_eq!(fires[1], at("2026-10-09T00:00:00Z"));
         assert_eq!(fires[2], at("2026-10-13T00:00:00Z"));
@@ -717,7 +600,6 @@ mod tests {
     #[test]
     fn weekday_and_month_names_are_accepted() {
         let schedule = sched("0 3 * * mon-fri", "UTC");
-        // 2026-10-03 is a Saturday, so the next fire is Monday the 5th.
         assert_eq!(
             schedule.next_after(at("2026-10-03T00:00:00Z")),
             Some(at("2026-10-05T03:00:00Z"))
@@ -818,7 +700,6 @@ mod tests {
     fn the_next_run_is_strictly_after_the_reference_instant() {
         let schedule = sched("0 3 * * *", "UTC");
         let exact = at("2026-10-01T03:00:00Z");
-        // Firing at the exact instant already consumed, so the next one is the following day.
         assert_eq!(schedule.next_after(exact), Some(at("2026-10-02T03:00:00Z")));
     }
 

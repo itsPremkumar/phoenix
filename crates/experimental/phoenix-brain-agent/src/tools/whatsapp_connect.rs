@@ -1,9 +1,3 @@
-//! WhatsApp Connect Tool
-//!
-//! Agent-callable tool that initiates WhatsApp QR code pairing.
-//! Subscribes to QR/connected events from the single WhatsApp agent bot
-//! managed by ChannelManager. No separate bot instance is ever created.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::agent::{ProgressCallback, ProgressEvent};
@@ -15,9 +9,6 @@ use std::time::Duration;
 
 use qrcode::QrCode;
 
-/// Render a QR code as pure Unicode block characters (no ANSI escapes).
-/// Uses upper/lower half blocks to pack two rows per line.
-/// Includes a 4-module quiet zone (white border) required for scanning.
 pub fn render_qr_unicode(data: &str) -> Option<String> {
     let code = QrCode::new(data.as_bytes()).ok()?;
     let matrix = code.to_colors();
@@ -43,14 +34,11 @@ pub fn render_qr_unicode(data: &str) -> Option<String> {
             } else {
                 qrcode::Color::Light
             };
-            // Inverted mapping: light modules = bright block, dark modules = space.
-            // This is the qrencode -t UTF8 convention — white blocks on dark terminal
-            // background — which phone cameras read reliably without needing a white bg.
             let ch = match (top, bot) {
-                (qrcode::Color::Light, qrcode::Color::Light) => '\u{2588}', // full bright
-                (qrcode::Color::Dark, qrcode::Color::Dark) => ' ',          // transparent dark
-                (qrcode::Color::Light, qrcode::Color::Dark) => '\u{2580}',  // upper bright
-                (qrcode::Color::Dark, qrcode::Color::Light) => '\u{2584}',  // lower bright
+                (qrcode::Color::Light, qrcode::Color::Light) => '\u{2588}',
+                (qrcode::Color::Dark, qrcode::Color::Dark) => ' ',
+                (qrcode::Color::Light, qrcode::Color::Dark) => '\u{2580}',
+                (qrcode::Color::Dark, qrcode::Color::Light) => '\u{2584}',
             };
             out.push(ch);
         }
@@ -60,9 +48,6 @@ pub fn render_qr_unicode(data: &str) -> Option<String> {
     Some(out)
 }
 
-/// Render a QR code as a scannable PNG (raw bytes). Uses a generous module
-/// size + quiet zone so a phone camera reads it reliably from a chat photo —
-/// unlike the unicode block QR, which only scans on a terminal.
 pub fn render_qr_png(data: &str) -> Option<Vec<u8>> {
     let code = QrCode::new(data.as_bytes()).ok()?;
     let img = code
@@ -75,22 +60,13 @@ pub fn render_qr_png(data: &str) -> Option<Vec<u8>> {
     Some(bytes.into_inner())
 }
 
-/// Handle returned by `subscribe_whatsapp_pairing` for QR / connection events.
-/// No bot is created — subscribes to the single agent bot via WhatsAppState.
 pub struct WhatsAppConnectHandle {
-    /// Receives QR code data strings from the agent bot.
     pub qr_rx: tokio::sync::broadcast::Receiver<String>,
-    /// Fires once when WhatsApp connects.
     pub connected_rx: tokio::sync::broadcast::Receiver<()>,
-    /// Receives error messages from the agent bot.
     pub error_rx: tokio::sync::broadcast::Receiver<String>,
-    /// Shared WhatsApp state — use `client()` after connected for test messages.
     pub wa_state: Arc<crate::channels::whatsapp::WhatsAppState>,
 }
 
-/// Subscribe to QR / connected events from the running WhatsApp agent bot.
-/// Does NOT create a new bot — the ChannelManager's agent is the only instance.
-/// If `wipe_session` is true, deletes session.db first so the agent shows a fresh QR.
 pub fn subscribe_whatsapp_pairing(
     wa_state: &Arc<crate::channels::whatsapp::WhatsAppState>,
     wipe_session: bool,
@@ -100,7 +76,6 @@ pub fn subscribe_whatsapp_pairing(
         let _ = std::fs::remove_file(wa_dir.join("session.db"));
         let _ = std::fs::remove_file(wa_dir.join("session.db-wal"));
         let _ = std::fs::remove_file(wa_dir.join("session.db-shm"));
-        // Force the ChannelManager to abort the live agent and respawn fresh.
         wa_state.request_restart();
     }
 
@@ -112,7 +87,6 @@ pub fn subscribe_whatsapp_pairing(
     }
 }
 
-/// Tool that connects WhatsApp by generating a QR code for the user to scan.
 pub struct WhatsAppConnectTool {
     progress: Option<ProgressCallback>,
     whatsapp_state: Arc<crate::channels::whatsapp::WhatsAppState>,
@@ -160,13 +134,11 @@ impl Tool for WhatsAppConnectTool {
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
-        // Use tool-provided phones if given, otherwise fall back to config.
         let tool_phones: Vec<String> = input
             .get("allowed_phones")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
 
-        // Save allowed phones to config if provided
         if !tool_phones.is_empty()
             && let Err(e) = crate::config::Config::write_array(
                 "channels.whatsapp",
@@ -177,12 +149,10 @@ impl Tool for WhatsAppConnectTool {
             tracing::error!("Failed to save WhatsApp allowed_phones: {}", e);
         }
 
-        // Wipe session and enable WhatsApp — ChannelManager will (re)start the agent
         let wa_dir = opencrabs_home().join("whatsapp");
         if let Err(e) = std::fs::create_dir_all(&wa_dir) {
             tracing::error!("Failed to create WhatsApp dir: {}", e);
         }
-        // Session files may not exist — ignore NotFound, log other errors
         for f in ["session.db", "session.db-wal", "session.db-shm"] {
             if let Err(e) = std::fs::remove_file(wa_dir.join(f))
                 && e.kind() != std::io::ErrorKind::NotFound
@@ -190,29 +160,20 @@ impl Tool for WhatsAppConnectTool {
                 tracing::warn!("Failed to remove WhatsApp {}: {}", f, e);
             }
         }
-        // Force the ChannelManager to abort the live agent and respawn fresh.
-        // Without this, the old in-memory client survives the session wipe and
-        // keeps its orphaned socket alive — creating phantom dual-connection
-        // reports where the old number's companion lingers alongside the new one.
         self.whatsapp_state.request_restart();
         if let Err(e) = crate::config::Config::write_key("channels.whatsapp", "enabled", "true") {
             tracing::error!("Failed to enable WhatsApp in config: {}", e);
         }
 
-        // Subscribe to QR/connected events from the agent bot
         let mut qr_rx = self.whatsapp_state.subscribe_qr();
         let mut connected_rx = self.whatsapp_state.subscribe_connected();
 
-        // Wait for QR code from the agent
         let sid = context.session_id;
         let qr_displayed = tokio::time::timeout(Duration::from_secs(30), qr_rx.recv()).await;
 
         match qr_displayed {
             Ok(Ok(qr_code)) => {
                 if let Some(ref cb) = self.progress {
-                    // Scannable PNG for channels — the Telegram/etc. handler
-                    // turns a `<<IMG:path>>` marker into a sent photo. Keep the
-                    // unicode QR appended so the TUI terminal stays scannable.
                     let img_marker = render_qr_png(&qr_code)
                         .and_then(|bytes| {
                             let dir = opencrabs_home().join("tmp");
@@ -242,9 +203,7 @@ impl Tool for WhatsAppConnectTool {
                 ));
             }
             Err(_) => {
-                // Timeout — check if already connected
                 if self.whatsapp_state.is_connected().await {
-                    // Already connected, skip QR
                 } else {
                     return Ok(ToolResult::error(
                         "Timed out waiting for QR code. Is the WhatsApp agent running?".to_string(),
@@ -253,7 +212,6 @@ impl Tool for WhatsAppConnectTool {
             }
         }
 
-        // Wait for connection (2 minute timeout)
         match tokio::time::timeout(Duration::from_secs(120), connected_rx.recv()).await {
             Ok(Ok(())) => Ok(ToolResult::success(
                 "WhatsApp connected successfully! Now listening for messages. \

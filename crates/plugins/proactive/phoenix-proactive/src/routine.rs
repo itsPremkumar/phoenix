@@ -1,40 +1,19 @@
-//! Routine mining: recurring rhythms become offered automations.
-//!
-//! A user who exports the same report every Friday, or whose nightly sync fails
-//! every third day, has a routine. Routines are the highest-value proactive
-//! offer there is — "want me to do this for you?" — and the cheapest to detect:
-//! no model, just intervals. A signature that recurs at least
-//! [`MIN_OCCURRENCES`] times with a regular cadence (low interval variance) is a
-//! [`RoutineCandidate`], which the engine turns into a create-automation
-//! proposal card. Detection only ever proposes; it never schedules anything by
-//! itself.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// The fewest occurrences before a rhythm counts as a routine.
 pub const MIN_OCCURRENCES: usize = 3;
 
-/// A candidate routine: one signature's observed rhythm.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutineCandidate {
-    /// The recurring thing, by signature.
     pub signature: String,
-    /// The kind it belongs to.
     pub kind: String,
-    /// How many occurrences were seen in the window.
     pub occurrences: usize,
-    /// The mean interval between occurrences, in hours.
     pub mean_interval_hours: f64,
-    /// Regularity 0..=1: `1 - cv`, the complement of the coefficient of
-    /// variation of the intervals. 1.0 is clockwork.
     pub regularity: f64,
-    /// A one-line account for a card.
     pub statement: String,
 }
 
 impl RoutineCandidate {
-    /// Whether this candidate is confident enough to offer as an automation.
     pub fn is_offerable(&self) -> bool {
         self.occurrences >= MIN_OCCURRENCES
             && self.regularity >= OFFER_REGULARITY
@@ -42,7 +21,6 @@ impl RoutineCandidate {
             && self.mean_interval_hours > 0.0
     }
 
-    /// A human card title for the offer.
     pub fn offer_title(&self) -> String {
         format!(
             "`{}` recurs every ~{:.0}h — automate it?",
@@ -51,10 +29,8 @@ impl RoutineCandidate {
     }
 }
 
-/// The regularity a candidate needs before the engine offers to automate it.
 pub const OFFER_REGULARITY: f64 = 0.65;
 
-/// The miner: per-signature occurrence history, pruned to a rolling window.
 #[derive(Debug, Clone, Default)]
 pub struct RoutineMiner {
     history: std::collections::HashMap<String, (String, Vec<DateTime<Utc>>)>,
@@ -62,7 +38,6 @@ pub struct RoutineMiner {
 }
 
 impl RoutineMiner {
-    /// A miner that remembers `window_days` of history per signature.
     pub fn new(window_days: i64) -> Self {
         RoutineMiner {
             history: std::collections::HashMap::new(),
@@ -70,7 +45,6 @@ impl RoutineMiner {
         }
     }
 
-    /// Fold in one occurrence of a signature.
     pub fn observe(&mut self, signature: &str, kind: &str, at: DateTime<Utc>) {
         let entry = self
             .history
@@ -83,7 +57,6 @@ impl RoutineMiner {
         entry.1.retain(|time| *time >= cutoff);
     }
 
-    /// Mine every tracked signature for rhythms worth offering.
     pub fn mine(&self) -> Vec<RoutineCandidate> {
         let mut candidates: Vec<RoutineCandidate> = self
             .history
@@ -133,12 +106,10 @@ impl RoutineMiner {
         candidates
     }
 
-    /// The signatures currently tracked.
     pub fn tracked(&self) -> usize {
         self.history.len()
     }
 
-    /// Forget one signature — for muted offers.
     pub fn forget(&mut self, signature: &str) {
         self.history.remove(signature);
     }
@@ -158,7 +129,6 @@ mod tests {
     #[test]
     fn clockwork_recurrence_is_mined() {
         let mut miner = RoutineMiner::new(30);
-        // Every 24 hours, sharp, four times.
         for day in 0..4u32 {
             miner.observe(
                 "nightly-sync",
@@ -206,7 +176,6 @@ mod tests {
             "custom",
             Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).single().unwrap(),
         );
-        // The three old occurrences fell outside the 2-day window.
         assert!(miner.mine().is_empty());
     }
 

@@ -1,5 +1,3 @@
-//! Direct message thread model.
-
 use super::message::ChatMessage;
 use serde::{Deserialize, Serialize};
 

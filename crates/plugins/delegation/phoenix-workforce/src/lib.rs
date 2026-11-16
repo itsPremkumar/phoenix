@@ -1,7 +1,4 @@
-//! Phoenix Workforce Plugin (`phoenix.workforce.core`).
 #![allow(unused_imports, dead_code)]
-//!
-//! Provides agent workforce rosters, specialist councils, and emergency war rooms.
 
 pub mod bots;
 pub mod councils;
@@ -55,7 +52,6 @@ impl WorkforcePlugin {
         self.roster.clone()
     }
 
-    /// Attach the durable routing ledger used by the plugin's routing diagnostics route.
     pub fn with_routing_repository(
         mut self,
         repository: Arc<dyn phoenix_storage_surrealdb::RoutingRepository>,
@@ -64,7 +60,6 @@ impl WorkforcePlugin {
         self
     }
 
-    /// Use the host's configured authorization policy for plugin-owned HTTP reads.
     pub fn with_policy(mut self, policy: RbacPolicy) -> Self {
         self.policy = Arc::new(policy);
         self
@@ -152,8 +147,6 @@ impl PhoenixPlugin for WorkforcePlugin {
         let _ = context.register_tool(Arc::new(WorkforceRosterTool {
             roster: self.roster.clone(),
         }));
-        // The roster's HTTP surface is plugin-owned, required, and shares this plugin's own
-        // roster; a host that cannot mount it fails this activation.
         let router = match self.routing_repository.as_ref() {
             Some(repository) => crate::create_router_with_routing(
                 self.roster.clone(),

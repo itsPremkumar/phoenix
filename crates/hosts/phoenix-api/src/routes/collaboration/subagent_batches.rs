@@ -1,10 +1,3 @@
-//! Owner-scoped, SurrealDB-backed subagent batches exposed at Alpha's thread API paths.
-//!
-//! Batch records use Phoenix's generic capability ledger, which is persisted by the
-//! SurrealDB adapter. Each item dispatches a real Phoenix child run. Reads reconcile
-//! run outcomes and admit queued work, so the shared frontend's existing polling loop
-//! also drives bounded progress without a second database or a pretend worker.
-
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -137,9 +130,6 @@ fn batch_submission_digest(
     Ok(hex::encode(sha2::Sha256::digest(payload)))
 }
 
-/// Version the specialist identity into new idempotency fingerprints. Keep the
-/// legacy digest available so retries of batches created before this field was
-/// fingerprinted remain idempotent when their stored profile matches.
 fn batch_submission_digest_with_profile(
     thread_id: &str,
     title: &str,
@@ -177,8 +167,6 @@ fn batch_submission_matches(
             && record.body.get("subagent_type").and_then(Value::as_str) == subagent_type)
 }
 
-/// Keep user-controlled path segments out of response headers. Phoenix-generated
-/// batch ids use only this alphabet; malformed legacy ids receive a fixed name.
 fn export_filename(id: &str) -> String {
     if !id.is_empty()
         && id
@@ -197,7 +185,6 @@ struct ItemQuery {
     offset: usize,
     #[serde(default = "default_item_limit")]
     limit: usize,
-    /// Result bodies are opt-in; the default matches Alpha's compact item listing.
     #[serde(default)]
     include_result: bool,
     status: Option<String>,
@@ -211,39 +198,25 @@ fn default_item_limit() -> usize {
 struct CreateBatchRequest {
     title: String,
     items: Vec<CreateBatchItem>,
-    /// Optional per-batch limit. It may lower, but never exceed, the configured
-    /// maximum number of concurrent subagent children.
     #[serde(default)]
     max_concurrent: Option<usize>,
-    /// Alpha-compatible name for the same bounded execution concurrency.
     #[serde(default)]
     max_running_items: Option<usize>,
-    /// A named Phoenix bot profile. Until the durable batch worker can preserve
-    /// specialist identity through a parent run, requests using this are rejected.
     #[serde(default)]
     subagent_type: Option<String>,
-    /// Stable caller-supplied key used to make retried submissions idempotent.
     #[serde(default)]
     idempotency_key: Option<String>,
-    /// Bound how many unfinished items are admitted into the active scheduling
-    /// window. All items remain durable in SurrealDB; this only controls dispatch.
     #[serde(default)]
     max_live_items: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct CreateBatchItem {
-    /// Caller-stable item key used to correlate retries and external results.
-    /// Optional for compatibility with the existing Phoenix frontend.
     #[serde(default)]
     key: Option<String>,
-    /// Phoenix display label. Alpha callers may omit this and use `key` instead.
     #[serde(default)]
     label: Option<String>,
     prompt: String,
-    /// Declared completion checks are retained separately from execution status.
-    /// Phoenix evaluates supported readback checks from correlated run records;
-    /// unsupported or incomplete evidence remains explicitly unverified.
     #[serde(default)]
     acceptance_criteria: Vec<String>,
 }
@@ -682,14 +655,8 @@ fn truncate_chars(value: &str, max_chars: usize) -> (String, bool) {
     (text, characters.next().is_some())
 }
 
-/// Batch metadata endpoints do not return private prompts or result bodies; callers
-/// page through `/items` and explicitly request results when they need them.
 fn public_batch_summary(mut body: Value) -> Value {
     if let Some(object) = body.as_object_mut() {
-        // Alpha's batch summary contract reports lifecycle counts without embedding
-        // item prompts or result bodies. Phoenix currently stores batch items in the
-        // batch ledger record, so compute the same compact summary before dropping
-        // that internal array.
         if let Some((total_items, counts)) =
             object.get("items").and_then(Value::as_array).map(|items| {
                 let statuses = [
@@ -936,10 +903,6 @@ fn canonical_batch_file_tool(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Evaluate only the deterministic readback checks that Alpha supports. Free-form
-/// criteria and Phoenix's caller-supplied test commands remain explicitly unverified.
-/// Both the transcript and run journal are owner-scoped and must be read completely;
-/// a bounded or ambiguous evidence window can never produce a pass.
 async fn evaluate_batch_item_acceptance(
     state: &AppState,
     owner_id: &str,
@@ -970,8 +933,6 @@ async fn evaluate_batch_item_acceptance(
     let messages = conversations
         .list_run_messages(&run_id.to_string(), MAX_ACCEPTANCE_MESSAGES)
         .await?;
-    // The current backend-neutral transcript API has no cursor. Treat a full page
-    // as truncated because the selected adapter may have applied its own hard cap.
     if messages.len() >= MAX_ACCEPTANCE_MESSAGES {
         return Ok(None);
     }
@@ -1271,9 +1232,6 @@ fn evaluate_batch_acceptance_records(
     }))
 }
 
-/// Accept only the latest, unique Phoenix auto-test invocation and its persisted tool receipt.
-/// The receipt is produced after a detected fixed argv exits; arbitrary commands, timeouts,
-/// truncated output, missing exit codes and failed invocations cannot satisfy the criterion.
 fn evaluate_auto_test_receipt(
     calls: &std::collections::HashMap<String, ToolCall>,
     requests: &std::collections::HashMap<String, (String, i64)>,
@@ -1396,9 +1354,6 @@ fn reset_failed_item_for_retry(item: &mut Value) -> bool {
     true
 }
 
-/// Recover only a stale lease whose run record is absent. That proves Phoenix
-/// never durably admitted the child run, so retrying cannot duplicate a run that
-/// is still executing. Every reclaimed attempt is retained for operator review.
 fn recover_expired_lease(item: &mut Value, max_attempts: u64, now: f64) -> &'static str {
     let attempt_count = item
         .get("attempt_count")
@@ -1587,8 +1542,6 @@ async fn persist_batch(
     Ok(updated)
 }
 
-/// Reconcile finished child runs and dispatch up to two queued items. Every task
-/// transition is persisted with optimistic concurrency before its side effect.
 async fn advance_batch(
     state: &AppState,
     owner_id: &str,
@@ -1735,10 +1688,6 @@ async fn advance_batch(
                         changed = true;
                     }
                     _ if status == "cancelling" => {
-                        // Cancellation is durable intent. Re-issue it from the
-                        // worker because the control request may have raced run
-                        // creation or the process may have stopped after writing
-                        // the intent but before reaching the run repository.
                         runs.request_run_cancellation(run_id)
                             .await
                             .map_err(crate::routes::parity::map_error)?;
@@ -1810,7 +1759,6 @@ async fn advance_batch(
         .get("max_live_items")
         .and_then(Value::as_u64)
         .and_then(|value| usize::try_from(value).ok())
-        // Legacy batches had no admission window; preserve their full queue.
         .unwrap_or(items.len().max(1))
         .clamp(1, MAX_BATCH_ITEMS);
     let live_ids = live_batch_item_ids(&items, max_live_items);
@@ -1832,8 +1780,6 @@ async fn advance_batch(
         .get("max_concurrent")
         .and_then(Value::as_u64)
         .and_then(|value| usize::try_from(value).ok())
-        // Batches created before this field was persisted keep Phoenix's original
-        // two-child policy.
         .unwrap_or(MAX_CONCURRENT_ITEMS)
         .clamp(1, MAX_BATCH_ITEMS);
     let slots = max_concurrent.saturating_sub(running);
@@ -2000,8 +1946,6 @@ async fn advance_batch(
     Ok(record)
 }
 
-/// Run one supervised queue worker per owner/batch. Durable item leases and CAS
-/// versions coordinate the worker with requests and other Phoenix processes.
 fn spawn_batch_worker(state: AppState, owner_id: String, thread_id: ThreadId, id: String) {
     let key = format!("{owner_id}\0{id}");
     {
@@ -2079,9 +2023,6 @@ fn spawn_batch_worker(state: AppState, owner_id: String, thread_id: ThreadId, id
     });
 }
 
-/// Start periodic recovery for active batches after the API state is assembled.
-/// The cross-owner scan is an internal storage operation; each recovered worker is
-/// immediately narrowed to the owner recorded on its durable ledger row.
 pub(crate) fn start_recovery(state: AppState) {
     let Some(ledger) = state.capability_ledger.clone() else {
         tracing::warn!("subagent batch recovery is unavailable because SurrealDB capability storage is not configured");
@@ -2291,10 +2232,6 @@ async fn create_batch(
         Err(BatchSubmissionError::Storage(error)) => crate::routes::parity::map_error(error),
     }
 }
-/// Enqueue one independently executing agent task from the `/subagent:spawn`
-/// command. Keep the command on this path so it gets the same durable batch
-/// state, owner-scoped thread check, worker supervision, and restart recovery as
-/// the thread batch API.
 fn command_batch_title(role: &str, objective: &str) -> String {
     let single_line = objective
         .chars()
@@ -2575,9 +2512,6 @@ async fn mutate_batch(
                     "stored batch contains an invalid run id",
                 )
             })?;
-            // A leased item may not have written its run row yet. The durable
-            // cancellation intent is already saved above; the worker retries
-            // once the run appears and expires a lease that never materializes.
             if let Some(run) = runs
                 .get_run(run_id)
                 .await

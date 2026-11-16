@@ -5,21 +5,14 @@ use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
 
-/// Lifecycle status attached to a directional thread-spawn edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadSpawnEdgeStatus {
-    /// The child thread is still live or resumable as an open spawned agent.
     Open,
-    /// The child thread has been closed from the parent/child graph's perspective.
     Closed,
 }
 
 impl ThreadSpawnEdgeStatus {
-    /// The string the persisted edge carries for this status.
-    ///
-    /// This matches the serde representation, so the stored column and the
-    /// serialized value agree by construction.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Open => "open",
@@ -28,28 +21,19 @@ impl ThreadSpawnEdgeStatus {
     }
 }
 
-/// A thread identifier.
-///
-/// Minimal local replacement for `codex_protocol::ThreadId`, which is not being
-/// ported. It wraps a UUID — the identifier format both the original crate and
-/// Phoenix use — and provides exactly the surface the store trait needs:
-/// parsing, generation, ordering and serde transparency.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ThreadId(Uuid);
 
 impl ThreadId {
-    /// Parses the canonical hyphenated UUID form of a thread id.
     pub fn from_string(value: &str) -> Result<Self, uuid::Error> {
         Ok(Self(Uuid::parse_str(value)?))
     }
 
-    /// Generates a fresh random thread id.
     pub fn generate() -> Self {
         Self(Uuid::new_v4())
     }
 
-    /// The underlying UUID.
     #[must_use]
     pub const fn as_uuid(self) -> Uuid {
         self.0

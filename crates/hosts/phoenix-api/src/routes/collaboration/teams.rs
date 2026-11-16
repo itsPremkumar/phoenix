@@ -1,9 +1,3 @@
-//! Team report routes: the specialist roster and per-swarm team reports.
-//!
-//! A team is a swarm viewed through its people. The roster answers "who could work
-//! this?", the team report answers "who is working it and how far along is it?" —
-//! both read the same workforce tables the swarm runtime dispatches against.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -13,7 +7,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The team routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/teams/roster", get(roster))
@@ -22,7 +15,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/teams/{swarm_id}/roster", get(team_roster))
 }
 
-/// The specialist roster for team composition, grouped by role.
 async fn roster(State(state): State<AppState>) -> Response {
     let bots = match state.store.list_bots(None, None, 500).await {
         Ok(bots) => bots,
@@ -118,7 +110,6 @@ async fn team_payload(state: &AppState, swarm_id: &str) -> Result<Value, String>
     }))
 }
 
-/// The team report for one swarm.
 async fn team_report(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
     match team_payload(&state, &swarm_id).await {
         Ok(report) => Json(report).into_response(),
@@ -129,7 +120,6 @@ async fn team_report(State(state): State<AppState>, Path(swarm_id): Path<String>
     }
 }
 
-/// The same report rendered as markdown, for operators who read.
 async fn team_markdown(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
     let report = match team_payload(&state, &swarm_id).await {
         Ok(report) => report,
@@ -171,7 +161,6 @@ async fn team_markdown(State(state): State<AppState>, Path(swarm_id): Path<Strin
         .into_response()
 }
 
-/// The assigned specialists with their measured load.
 async fn team_roster(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
     match team_payload(&state, &swarm_id).await {
         Ok(mut report) => {

@@ -1,5 +1,3 @@
-//! Capability profiles, observations, and composition record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityProfileRow {
     pub bot_name: String,

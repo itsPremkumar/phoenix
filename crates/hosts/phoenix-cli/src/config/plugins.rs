@@ -1,30 +1,11 @@
-//! `phoenix plugins` — the local plugin catalog and the package registry.
-//!
-//! Two surfaces live behind one command:
-//!
-//! * `list` reports what is *linked* into the running binary: the plugins the host mounted,
-//!   the permissions they were granted and their state.
-//! * `packages`, `search`, `install`, `enable`, `disable` and `remove` manage the *registry*:
-//!   the declarative packages the operator installed. A package is validated against the same
-//!   rules as a linked plugin, and it starts disabled.
-//! The catalog is the operator's view of what is linked, what it may do and what it was
-//! granted. It is the local equivalent of the upstream plugin catalog: there is no remote
-//! source, and nothing is enabled that the operator did not configure.
-//!
-//! The listing also shows the *external* plugins: the ones that run as their own process
-//! and expose their tools over the JSON-RPC host protocol.
-
 use anyhow::Result;
 use phoenix_config::Config;
 use phoenix_plugins::{PluginState, PluginStatus, Registry};
 
 use crate::cli::{PluginsArgs, PluginsSubcommand};
 
-/// The registry root, moved to `phoenix-host-composition` with the composition root it
-/// serves; the CLI keeps the same import path for its existing users.
 pub use phoenix_host_composition::registry_root;
 
-/// Run `phoenix plugins`.
 pub async fn run(args: PluginsArgs) -> Result<()> {
     let command = args
         .command
@@ -94,11 +75,6 @@ fn verify_external_plugin(
     Ok(())
 }
 
-/// Upgrade an installed plugin package from a directory.
-///
-/// The upgrade keeps the enabled state but does not widen the grants: a package whose
-/// new manifest asks for a permission the operator has not granted is left disabled and
-/// the permission is named.
 fn upgrade(id: &str, path: &std::path::Path) -> Result<()> {
     let registry = Registry::new(registry_root());
     let report = registry
@@ -204,7 +180,6 @@ fn list_packages(registry: &Registry, query: Option<&str>, json: bool) -> Result
     Ok(())
 }
 
-/// Report the runtime plugin inventory.
 pub async fn list_linked(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
@@ -212,8 +187,6 @@ pub async fn list_linked(json: bool) -> Result<()> {
         .await
         .map_err(|error| anyhow::anyhow!("cannot assemble the plugin host: {error}"))?;
     let mut entries: Vec<_> = statuses.iter().map(plugin_status_json).collect();
-    // Process-plugin descriptions are carried by their external manifests. Join them into
-    // the same inventory rows so mounted and failed plugins are not printed a second time.
     let mut external_descriptions = std::collections::BTreeMap::new();
     if let Some(directory) = phoenix_plugins::default_plugin_directory() {
         let (manifests, issues) = phoenix_plugins::discover_report(&directory);

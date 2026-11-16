@@ -1,7 +1,3 @@
-//! Phoenix Messages Plugin (`phoenix.messages.core`).
-//!
-//! Enterprise Multi-Agent Messaging, Real-time Group Chat, Direct Threads, and Reactive Activity Feeds Plugin.
-
 pub mod api;
 pub mod domain;
 pub mod services;
@@ -311,8 +307,6 @@ impl PhoenixPlugin for MessagesPlugin {
             let _ = context.register_tool(Arc::new(MessagesRoomTool {
                 service: Arc::clone(service),
             }));
-            // The rooms and group-chat HTTP surface is plugin-owned and required; a host that
-            // cannot mount it fails this activation instead of hiding the surface.
             context
                 .register_required_route(
                     format!("/api/plugins/{}/v1", Self::ID),

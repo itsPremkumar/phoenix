@@ -1,5 +1,3 @@
-//! Phoenix approval repository backed by SurrealDB.
-
 use crate::{ApprovalRepository, ApprovalRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -162,7 +160,6 @@ impl ApprovalRepository for SurrealApprovalRepository {
     }
 }
 
-/// Convert an ApprovalRow (domain type) to ApprovalRecord (storage type).
 fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<ApprovalRecord> {
     let run_id = if approval.run_id.is_empty() {
         None
@@ -231,9 +228,6 @@ mod tests {
 
         let approval_repo = repositories.core.clone();
 
-        // The decide path validates that the referenced run exists for the
-        // owner, so the referenced rows are created first — with the exact
-        // record ids the approval links to.
         repositories
             .engine
             .execute(
@@ -249,7 +243,6 @@ mod tests {
             .await
             .expect("run row");
 
-        // Test create and get approval
         let approval = ApprovalRecord {
             id: SurrealCoreStore::id("approval", "test-approval-1"),
             record_id: "test-approval-1".to_string(),
@@ -287,7 +280,6 @@ mod tests {
         assert!(fetched.is_some());
         assert_eq!(fetched.unwrap().record_id, "test-approval-1");
 
-        // Test get approval for call
         let by_call = approval_repo
             .get_approval_for_call_for_owner("test-owner", "test-run-1", "test-call-1")
             .await
@@ -295,14 +287,12 @@ mod tests {
         assert!(by_call.is_some());
         assert_eq!(by_call.unwrap().call_id, "test-call-1");
 
-        // Test list pending
         let pending = approval_repo
             .list_pending_approvals_for_owner("test-owner", 10)
             .await
             .expect("list pending");
         assert!(!pending.is_empty());
 
-        // Consumption is only valid after an operator has decided the approval.
         approval_repo
             .engine()
             .execute_with(
@@ -318,21 +308,18 @@ mod tests {
             .await
             .expect("decide approval for consume fixture");
 
-        // Test consume
         let consumed = approval_repo
             .consume_tool_approval_for_owner("test-owner", "test-approval-1")
             .await
             .expect("consume approval");
         assert!(consumed);
 
-        // A second consume is refused: the approval is one-time.
         let again = approval_repo
             .consume_tool_approval_for_owner("test-owner", "test-approval-1")
             .await
             .expect("second consume");
         assert!(!again);
 
-        // Test expire on non-existent
         let expired = approval_repo
             .expire_tool_approval_for_owner("test-owner", "non-existent")
             .await

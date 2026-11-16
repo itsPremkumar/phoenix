@@ -1,5 +1,3 @@
-//! Watchdog Supervisor, 5-Second Shell Offload, and 30-Minute Job Reaper.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +6,6 @@ use tracing::{info, warn};
 
 use crate::domain::limits::BACKGROUND_JOB_HARD_TIMEOUT;
 
-/// A tracked active background job.
 #[derive(Debug, Clone)]
 pub struct TrackedJob {
     pub job_id: String,
@@ -29,7 +26,6 @@ impl WatchdogSupervisor {
         Self::default()
     }
 
-    /// Registers a long-running command when it exceeds 5 seconds.
     pub async fn register_background_job(
         &self,
         job_id: String,
@@ -57,7 +53,6 @@ impl WatchdogSupervisor {
         );
     }
 
-    /// Checks active background jobs and reaps any exceeding the 30-minute hard cap.
     pub async fn reap_expired_jobs(&self) -> Vec<TrackedJob> {
         let mut expired = Vec::new();
         let mut jobs = self.tracked_jobs.lock().await;
@@ -93,13 +88,11 @@ impl WatchdogSupervisor {
         expired
     }
 
-    /// Removes a completed job from tracking.
     pub async fn job_completed(&self, job_id: &str) {
         let mut jobs = self.tracked_jobs.lock().await;
         jobs.remove(job_id);
     }
 
-    /// Records tool invocation and checks for repetitive infinite loop oscillations.
     pub async fn record_and_check_loop(
         &self,
         ticket_id: &str,
@@ -111,7 +104,6 @@ impl WatchdogSupervisor {
         let now = Instant::now();
         entries.push((format!("{tool_name}:{arg_hash}"), now));
 
-        // Retain only last 10 entries within 2 minutes
         entries.retain(|(_, time)| now.duration_since(*time) < Duration::from_secs(120));
 
         if entries.len() >= 6 {

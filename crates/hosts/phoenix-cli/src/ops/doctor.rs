@@ -1,11 +1,3 @@
-//! `phoenix doctor` — bounded, read-mostly diagnostics for the local environment.
-//!
-//! The command inspects the configuration, the configured database, workspace roots (through the
-//! same `PathJail` the tools use), model wiring, and the server bind address. It never starts
-//! the server, never runs model requests, and never repairs anything: failures are reported and
-//! change the process exit code so scripts can gate on them. `--json` emits the same report in a
-//! stable, camel-cased shape.
-
 use std::path::{Path, PathBuf};
 
 use phoenix_config::{Config, ConfigError, ConfigLoadOptions};
@@ -88,7 +80,6 @@ struct DoctorReport {
     checks: Vec<DoctorCheck>,
 }
 
-/// Run the diagnostic set, print it, and return the process exit code (1 when any check fails).
 pub async fn run(args: &DoctorArgs) -> anyhow::Result<i32> {
     let config_result = Config::load_with_options(ConfigLoadOptions::default());
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -129,11 +120,6 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
     }
 }
 
-/// Report on the always-on service.
-///
-/// The service is the thing that keeps Phoenix up, so its state is the first thing an
-/// operator asks about when the agent is not answering. The check is read-only: it
-/// reads the pid file and the journal, and it never starts or stops anything.
 fn check_service(config: Option<&Config>) -> DoctorCheck {
     let Some(config) = config else {
         return DoctorCheck::new(
@@ -267,11 +253,6 @@ fn check_workspace(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     }
 }
 
-/// Whether an error says another Phoenix process holds the embedded datastore.
-///
-/// That is the normal state while `phoenix serve` runs, so diagnostics report it as a
-/// warning with the reason rather than as a broken database. It is also deterministic:
-/// it reflects the failed open, not an assumption about which service is running.
 fn datastore_is_held(error: &phoenix_storage_surrealdb::SurrealError) -> bool {
     matches!(error, phoenix_storage_surrealdb::SurrealError::Locked(_))
 }
@@ -308,8 +289,6 @@ async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 Err(error) if datastore_is_held(&error) => DoctorCheck::new(
                     "storage.open",
                     "storage",
-                    // The datastore is healthy; this process simply may not open it while
-                    // another Phoenix process owns it.
                     CheckStatus::Warning,
                     "the embedded datastore is held by another Phoenix process",
                 )
@@ -404,8 +383,6 @@ fn check_models(config: Option<&Config>) -> DoctorCheck {
     }
 }
 
-/// Probe the model providers live: a configured model whose provider cannot answer
-/// is an outage an operator wants to see here, not as the first failed task.
 async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
     let Some(config) = config else {
         return DoctorCheck::new(
@@ -440,9 +417,6 @@ async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
             .detail(error.to_string());
         }
     };
-    // One round trip per provider; the probe is a catalogue read, not a completion,
-    // so it books no tokens. A slow provider is a warning, not a failure: the free
-    // tiers answer late under load.
     let discovery = match tokio::time::timeout(
         std::time::Duration::from_secs(20),
         router.discover_provider_models(),
@@ -664,7 +638,6 @@ fn check_server(config: Option<&Config>) -> DoctorCheck {
     }
 }
 
-/// Report the automation scheduler and the automations it has scheduled.
 async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     let Some(config) = config else {
         return DoctorCheck::new(
@@ -804,7 +777,6 @@ fn automation_check_result(
     check
 }
 
-/// Report the plugin registry and the packages it holds.
 fn check_plugin_registry() -> DoctorCheck {
     let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
     let mut check = DoctorCheck::new("plugins.registry", "plugins", CheckStatus::Ok, "")
@@ -841,10 +813,6 @@ fn check_plugin_registry() -> DoctorCheck {
     ))
 }
 
-/// Report the provider credentials the machine already carries.
-///
-/// This is the same detection the onboarding flow uses, so an operator can see what is
-/// available before running `phoenix onboard`.
 fn check_credentials() -> DoctorCheck {
     let mut check = DoctorCheck::new("models.credentials", "models", CheckStatus::Ok, "");
     let detected = crate::onboard::detected_credential_sources();
@@ -985,7 +953,6 @@ mod tests {
 
         assert_eq!(report.overall_status, CheckStatus::Fail);
         assert_eq!(status_of(&report, "config.load").status, CheckStatus::Fail);
-        // The checks that need configuration degrade to warnings instead of failing twice.
         assert_eq!(
             status_of(&report, "storage.open").status,
             CheckStatus::Warning

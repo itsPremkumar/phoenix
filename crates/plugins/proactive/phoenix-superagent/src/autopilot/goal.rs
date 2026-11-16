@@ -1,8 +1,3 @@
-//! Universal Goal Decomposition & Milestone Engine.
-//!
-//! Takes a high-level strategic goal, breaks it down into actionable milestones,
-//! evaluates completion criteria, and generates execution DAG nodes dynamically.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -73,7 +68,6 @@ impl StrategicGoal {
         self.updated_at = Utc::now();
     }
 
-    /// Converts this goal and its milestones into an executable DAG.
     pub fn to_execution_dag(&self) -> ExecutionDag {
         let mut dag = ExecutionDag::new(&self.id);
 
@@ -95,7 +89,6 @@ impl StrategicGoal {
         dag
     }
 
-    /// Checks if all milestones are completed to mark goal achieved.
     pub fn evaluate_progress(&mut self) -> GoalStatus {
         if self.milestones.is_empty() {
             return self.status;
@@ -112,11 +105,9 @@ impl StrategicGoal {
     }
 }
 
-/// Goal Decomposer that breaks down high-level user intents into multi-step milestones.
 pub struct GoalDecomposer;
 
 impl GoalDecomposer {
-    /// Decomposes an intent into a structured `StrategicGoal` with initial milestones.
     pub fn decompose(
         title: &str,
         intent: &str,

@@ -1,55 +1,21 @@
-//! Execution environments.
-//!
-//! The agent's shell does not have to run on the machine the agent runs on. An *environment*
-//! is somewhere a command can be executed: the local machine, a Docker container, an SSH
-//! host, a Singularity image.
-//!
-//! One trait covers them all, and the agent does not know which one it is talking to:
-//!
-//! ```text
-//! trait Environment {
-//!     fn run(&self, request: &ExecRequest) -> Result<ExecOutcome>;
-//!     fn write_stdin(&self, session: &str, data: &str) -> Result<()>;
-//!     fn list_sessions(&self) -> Result<Vec<SessionInfo>>;
-//!     fn terminate(&self, session: &str) -> Result<()>;
-//! }
-//! ```
-//!
-//! Two rules hold for every environment:
-//!
-//! 1. **The command is explicit.** A program and its arguments, never a shell string. The
-//!    local environment enforces this at the policy layer; a remote environment must not be
-//!    a way around it.
-//! 2. **The output is bounded.** A command that prints forever is stopped, not waited on.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The default number of seconds a command may run.
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 
-/// The default output budget, in bytes.
 pub const DEFAULT_OUTPUT_BYTES: usize = 256 * 1024;
 
-/// A command to run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecRequest {
-    /// The program, without a path and without a shell.
     pub program: String,
-    /// The arguments, passed literally.
     pub args: Vec<String>,
-    /// The working directory, inside the environment.
     pub cwd: Option<String>,
-    /// Whether a pseudo-terminal is allocated.
     pub tty: bool,
-    /// How long to wait for the command to produce output.
     pub yield_time_ms: u64,
-    /// The output budget, in bytes.
     pub max_output_bytes: usize,
-    /// The environment variables to set.
     pub env: Vec<(String, String)>,
 }
 
@@ -67,22 +33,15 @@ impl Default for ExecRequest {
     }
 }
 
-/// The result of running a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecOutcome {
-    /// The session the command runs in. A finished command still has one.
     pub session_id: String,
-    /// The output produced so far.
     pub output: String,
-    /// Whether the command is still running.
     pub running: bool,
-    /// The exit code, when the command has finished.
     pub exit_code: Option<i32>,
-    /// Whether the output was cut at the budget.
     pub truncated: bool,
 }
 
-/// One running session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub session_id: String,
@@ -90,7 +49,6 @@ pub struct SessionInfo {
     pub running: bool,
 }
 
-/// An environment failure.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum EnvironmentError {
     #[error("the environment `{0}` is not available")]
@@ -107,32 +65,22 @@ pub enum EnvironmentError {
     Timeout,
 }
 
-/// Somewhere a command can be executed.
 pub trait Environment: Send + Sync {
-    /// The environment's name, as configured.
     fn id(&self) -> &str;
 
-    /// Run one command.
     fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError>;
 
-    /// Write to a running session. An empty `data` polls it.
     fn write_stdin(&self, session: &str, data: &str) -> Result<String, EnvironmentError>;
 
-    /// The running sessions.
     fn list_sessions(&self) -> Result<Vec<SessionInfo>, EnvironmentError>;
 
-    /// Stop a session.
     fn terminate(&self, session: &str) -> Result<(), EnvironmentError>;
 
-    /// Whether the environment is usable right now.
     fn is_available(&self) -> bool {
         true
     }
 }
 
-/// A local environment: the machine the agent runs on.
-///
-/// It is the default, and it is the only one that needs no external service.
 #[derive(Debug, Clone)]
 pub struct LocalEnvironment {
     id: String,
@@ -140,7 +88,6 @@ pub struct LocalEnvironment {
 }
 
 impl LocalEnvironment {
-    /// Build a local environment rooted at a directory.
     pub fn new(id: impl Into<String>, working_dir: impl Into<PathBuf>) -> Self {
         Self {
             id: id.into(),
@@ -148,7 +95,6 @@ impl LocalEnvironment {
         }
     }
 
-    /// The working directory commands start in.
     pub fn working_dir(&self) -> &PathBuf {
         &self.working_dir
     }
@@ -165,8 +111,6 @@ impl Environment for LocalEnvironment {
                 "the program must not be empty".into(),
             ));
         }
-        // The command is a program and its arguments. A shell string is never accepted,
-        // because a shell string is where the argument boundary disappears.
         let mut command = std::process::Command::new(&request.program);
         command.args(&request.args);
         if let Some(cwd) = &request.cwd {
@@ -210,30 +154,19 @@ impl Environment for LocalEnvironment {
     }
 }
 
-/// A Docker environment.
-///
-/// The container is created on the first command and reused afterwards, so a sequence of
-/// commands sees the same filesystem. The image is pinned by the operator; the network is
-/// off unless the operator turns it on.
 #[derive(Debug, Clone)]
 pub struct DockerEnvironment {
     id: String,
     image: String,
     working_dir: String,
-    /// The container name. A run-scoped name keeps concurrent agents apart.
     container: String,
-    /// Whether the container may reach the network.
     network: bool,
-    /// The directories mounted into the container.
     volumes: Vec<(PathBuf, String)>,
-    /// The environment variables set in the container.
     env: Vec<(String, String)>,
-    /// The command used to reach the container runtime.
     runtime: String,
 }
 
 impl DockerEnvironment {
-    /// Build a Docker environment.
     pub fn new(
         id: impl Into<String>,
         image: impl Into<String>,
@@ -252,28 +185,21 @@ impl DockerEnvironment {
         }
     }
 
-    /// Whether the container may reach the network.
     pub fn with_network(mut self, enabled: bool) -> Self {
         self.network = enabled;
         self
     }
 
-    /// Mount a host directory into the container.
     pub fn with_volume(mut self, host: impl Into<PathBuf>, container: impl Into<String>) -> Self {
         self.volumes.push((host.into(), container.into()));
         self
     }
 
-    /// Set an environment variable in the container.
     pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((key.into(), value.into()));
         self
     }
 
-    /// The arguments that create the container.
-    ///
-    /// The container is created with the network off by default: a container that can reach
-    /// the network is a container that can exfiltrate, and the operator has to say so.
     pub fn create_arguments(&self) -> Vec<String> {
         let mut args = vec![
             "create".to_string(),
@@ -300,7 +226,6 @@ impl DockerEnvironment {
         args
     }
 
-    /// The arguments that run a command in the container.
     pub fn exec_arguments(&self, request: &ExecRequest) -> Vec<String> {
         let mut args = vec!["exec".to_string()];
         if request.tty {
@@ -316,7 +241,6 @@ impl DockerEnvironment {
         args
     }
 
-    /// Whether the container runtime is on the machine.
     pub fn runtime_available(&self) -> bool {
         which(&self.runtime).is_some()
     }
@@ -340,8 +264,6 @@ impl Environment for DockerEnvironment {
         if !self.runtime_available() {
             return Err(EnvironmentError::Unavailable(self.id.clone()));
         }
-        // The container is created once. A second command reuses it, so the sequence sees
-        // the same filesystem.
         let _ = run_runtime(
             &self.runtime,
             &self.create_arguments(),
@@ -395,13 +317,6 @@ impl Environment for DockerEnvironment {
     }
 }
 
-/// An SSH environment.
-///
-/// The command runs on a remote host through the OpenSSH client. The same two rules as every
-/// other environment hold: the program and its arguments are explicit, and the output is
-/// bounded. Because SSH hands the remote command to the remote login shell, every word is
-/// single-quoted before it is sent; a value that contains a quote is escaped, never
-/// interpolated.
 #[derive(Debug, Clone)]
 pub struct SshEnvironment {
     id: String,
@@ -409,14 +324,11 @@ pub struct SshEnvironment {
     user: Option<String>,
     port: Option<u16>,
     working_dir: String,
-    /// The identity file passed as `-i`.
     identity: Option<PathBuf>,
-    /// The SSH client. A full path is accepted; `ssh` is looked up on the path.
     ssh_program: String,
 }
 
 impl SshEnvironment {
-    /// Build an SSH environment for a host.
     pub fn new(
         id: impl Into<String>,
         host: impl Into<String>,
@@ -433,31 +345,26 @@ impl SshEnvironment {
         }
     }
 
-    /// The remote user.
     pub fn with_user(mut self, user: impl Into<String>) -> Self {
         self.user = Some(user.into());
         self
     }
 
-    /// The remote port.
     pub fn with_port(mut self, port: u16) -> Self {
         self.port = Some(port);
         self
     }
 
-    /// The identity file.
     pub fn with_identity(mut self, path: impl Into<PathBuf>) -> Self {
         self.identity = Some(path.into());
         self
     }
 
-    /// Use a different SSH client binary.
     pub fn with_program(mut self, program: impl Into<String>) -> Self {
         self.ssh_program = program.into();
         self
     }
 
-    /// `user@host`, or `host` when no user is configured.
     pub fn endpoint(&self) -> String {
         match &self.user {
             Some(user) if !user.is_empty() => format!("{user}@{}", self.host),
@@ -465,7 +372,6 @@ impl SshEnvironment {
         }
     }
 
-    /// The remote shell command, with every word single-quoted.
     pub fn remote_command(request: &ExecRequest) -> String {
         let mut words: Vec<String> = Vec::new();
         if !request.env.is_empty() {
@@ -479,8 +385,6 @@ impl SshEnvironment {
             words.push(shell_quote(argument));
         }
         let command = words.join(" ");
-        // The working directory is part of the remote command, not an SSH option: SSH has no
-        // working-directory flag.
         let directory = request
             .cwd
             .clone()
@@ -491,7 +395,6 @@ impl SshEnvironment {
         }
     }
 
-    /// The argument vector handed to `ssh`.
     pub fn arguments(&self, request: &ExecRequest) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(identity) = &self.identity {
@@ -502,8 +405,6 @@ impl SshEnvironment {
             args.push("-p".into());
             args.push(port.to_string());
         }
-        // A batch-mode connection fails instead of prompting for a password: an agent turn
-        // cannot answer a prompt, so a hang would be worse than an error.
         args.push("-o".into());
         args.push("BatchMode=yes".into());
         args.push("-T".into());
@@ -513,7 +414,6 @@ impl SshEnvironment {
     }
 }
 
-/// Quote one word for a POSIX shell. The empty word is quoted as `''`.
 fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
@@ -573,26 +473,17 @@ impl Environment for SshEnvironment {
     }
 }
 
-/// A Singularity / Apptainer environment.
-///
-/// The image is an SIF file or a registry reference. The container is contained
-/// (`--containall`), has no home directory mounted, and starts in the configured working
-/// directory. The runtime is `singularity` by default; an Apptainer install is selected with
-/// `runtime = "apptainer"`.
 #[derive(Debug, Clone)]
 pub struct SingularityEnvironment {
     id: String,
     image: String,
     working_dir: String,
     runtime: String,
-    /// Extra host directories, as `host:container` and optionally `:ro`.
     binds: Vec<String>,
-    /// Environment variables passed into the container.
     env: Vec<(String, String)>,
 }
 
 impl SingularityEnvironment {
-    /// Build a Singularity environment.
     pub fn new(
         id: impl Into<String>,
         image: impl Into<String>,
@@ -608,25 +499,21 @@ impl SingularityEnvironment {
         }
     }
 
-    /// Use a different runtime binary (`apptainer`).
     pub fn with_runtime(mut self, runtime: impl Into<String>) -> Self {
         self.runtime = runtime.into();
         self
     }
 
-    /// Mount a host directory.
     pub fn with_bind(mut self, bind: impl Into<String>) -> Self {
         self.binds.push(bind.into());
         self
     }
 
-    /// Set an environment variable in the container.
     pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.push((key.into(), value.into()));
         self
     }
 
-    /// The arguments handed to `singularity exec`.
     pub fn exec_arguments(&self, request: &ExecRequest) -> Vec<String> {
         let mut args = vec![
             "exec".to_string(),
@@ -652,7 +539,6 @@ impl SingularityEnvironment {
         args
     }
 
-    /// Whether the runtime is on the machine.
     pub fn runtime_available(&self) -> bool {
         which(&self.runtime).is_some()
     }
@@ -709,54 +595,37 @@ impl Environment for SingularityEnvironment {
     }
 }
 
-/// The configured environments.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EnvironmentRegistry {
-    /// The environment the agent uses by default.
     pub default_environment: Option<String>,
-    /// The environments, by name.
     pub environments: Vec<EnvironmentConfig>,
 }
 
-/// One configured environment.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EnvironmentConfig {
     pub name: String,
-    /// `local`, `docker`, `ssh` or `singularity`.
     #[serde(default = "default_environment_kind")]
     pub kind: String,
-    /// The image, for a container environment.
     #[serde(default)]
     pub image: Option<String>,
-    /// The working directory inside the environment.
     #[serde(default = "default_environment_workdir")]
     pub working_dir: String,
-    /// The container name, for a container environment.
     #[serde(default)]
     pub container: Option<String>,
-    /// Whether the environment may reach the network.
     #[serde(default)]
     pub network: bool,
-    /// The host directories mounted into the environment.
     #[serde(default)]
     pub volumes: Vec<String>,
-    /// The environment variables set in the environment.
     #[serde(default)]
     pub env: Vec<(String, String)>,
-    /// The SSH host, for an SSH environment.
     #[serde(default)]
     pub ssh_host: Option<String>,
-    /// The SSH user, for an SSH environment.
     #[serde(default)]
     pub ssh_user: Option<String>,
-    /// The SSH port, for an SSH environment.
     #[serde(default)]
     pub ssh_port: Option<u16>,
-    /// The SSH identity file, for an SSH environment.
     #[serde(default)]
     pub ssh_identity: Option<String>,
-    /// The container runtime, for a container environment: `docker` (the default),
-    /// `podman`, `singularity` or `apptainer`.
     #[serde(default)]
     pub runtime: Option<String>,
 }
@@ -770,7 +639,6 @@ fn default_environment_workdir() -> String {
 }
 
 impl EnvironmentRegistry {
-    /// Build the environment a name refers to.
     pub fn build(&self, name: &str) -> Result<Box<dyn Environment>, EnvironmentError> {
         let config = self
             .environments
@@ -861,11 +729,6 @@ impl EnvironmentRegistry {
         }
     }
 
-    /// The environment the agent uses by default.
-    ///
-    /// With nothing configured, the local machine is the environment. An operator who
-    /// configures environments has to name one to be the default; falling back silently
-    /// would run the agent somewhere they did not choose.
     pub fn default_environment(&self) -> Result<Box<dyn Environment>, EnvironmentError> {
         match &self.default_environment {
             Some(name) => self.build(name),
@@ -880,7 +743,6 @@ impl EnvironmentRegistry {
     }
 }
 
-/// Find an executable on the path.
 fn which(program: &str) -> Option<PathBuf> {
     if program.contains('/') || program.contains('\\') {
         let path = PathBuf::from(program);
@@ -896,7 +758,6 @@ fn which(program: &str) -> Option<PathBuf> {
     None
 }
 
-/// Run a container-runtime command and return its output and exit code.
 fn run_runtime(
     runtime: &str,
     args: &[String],
@@ -1023,8 +884,6 @@ mod tests {
 
     #[test]
     fn a_configured_registry_without_a_default_is_refused() {
-        // An operator who configures environments has to name one: falling back would run
-        // the agent somewhere they did not choose.
         let registry = EnvironmentRegistry {
             default_environment: None,
             environments: vec![EnvironmentConfig {

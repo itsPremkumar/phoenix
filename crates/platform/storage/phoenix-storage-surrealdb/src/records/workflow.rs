@@ -1,5 +1,3 @@
-//! Workflow plans, run state, events, triggers, and quarantine record types.
-
 #[derive(Debug, Clone, PartialEq, Eq, serde :: Serialize, serde :: Deserialize)]
 pub struct WorkflowRow {
     pub id: String,

@@ -1,6 +1,3 @@
-//! SurrealDB 4.0 unified persistence routes for operator preferences, read cursors,
-//! souls/personas, prompt input history, and skill documents.
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -545,7 +542,6 @@ async fn put_lane_state(
     }
 }
 
-/// Seed bundled skills and collaboration templates into SurrealDB on demand.
 pub async fn seed_phase2_defaults(
     unification: &phoenix_storage_surrealdb::SurrealUnificationRepository,
     owner: &str,
@@ -713,7 +709,6 @@ async fn seed_defaults_route(State(state): State<AppState>, principal: Principal
     Json(json!({ "ok": true, "seeded": count })).into_response()
 }
 
-/// SurrealDB `PluginStateStore` adapter for `phoenix-plugins::Registry`.
 #[derive(Debug)]
 pub struct SurrealPluginStateStore {
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
@@ -782,7 +777,6 @@ async fn list_audit_events(State(state): State<AppState>) -> Response {
     }
 }
 
-/// SurrealDB `RecipeStoreBackend` adapter for `phoenix-recipes`.
 #[derive(Debug)]
 pub struct SurrealRecipeStoreBackend {
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
@@ -824,7 +818,6 @@ impl phoenix_recipes::loader::RecipeStoreBackend for SurrealRecipeStoreBackend {
     }
 }
 
-/// SurrealDB `LedgerBackend` adapter for `phoenix-learning::ledger::SkillLedger`.
 #[derive(Debug)]
 pub struct SurrealLedgerBackend {
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
@@ -890,7 +883,6 @@ impl phoenix_learning::ledger::LedgerBackend for SurrealLedgerBackend {
     }
 }
 
-/// SurrealDB `ModelCatalogCacheBackend` adapter for `phoenix-models::model_catalog::cache`.
 #[derive(Debug)]
 pub struct SurrealModelCatalogCacheBackend {
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
@@ -951,7 +943,6 @@ impl phoenix_models::model_catalog::cache::ModelCatalogCacheBackend
     }
 }
 
-/// Wire all SurrealDB unification adapters and seed bundled defaults at host startup.
 pub async fn wire_surreal_adapters(
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
     owner_id: &str,

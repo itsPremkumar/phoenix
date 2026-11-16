@@ -1,30 +1,3 @@
-//! Delegation v3: pluggable backends, per-task routes, and speed tiers.
-//!
-//! Ported from Hermes Agent's delegation subsystem (`agent/delegation_registry.py`,
-//! `agent/delegation_provider.py`, `agent/delegation_backends.py`,
-//! `tools/delegate_tool_routes.py`, `tools/delegate_tool_tuning.py`; MIT, © 2026
-//! Nous Research). A *backend* is a registered [`DelegationProvider`] keyed by a
-//! lowercase name plus an optional free-form settings block at
-//! `delegation.backends.<name>`; the provider turns each task into a *route* —
-//! the model, provider, reasoning effort and service tier the child runs on.
-//!
-//! The invariants that make the subsystem correct, each enforced here:
-//!
-//! 1. **Fail closed.** An unknown or unavailable backend is a tool error naming it,
-//!    never a quiet run on another route ([`DelegationRegistry::active_provider`]).
-//! 2. **Per-task refusal.** A task the backend refuses fails alone; its siblings
-//!    still run. The whole call is a tool error only when no task can run.
-//! 3. **Reserved vocabulary.** Route keys outside [`ROUTE_KEYS`] and task parameters
-//!    inside [`RESERVED_TASK_PARAMETERS`] are refused at build time, so a provider
-//!    can never overwrite the core task fields.
-//! 4. **Schema determinism.** The provider's task parameters and description are
-//!    read only when the `delegate_task` schema is assembled, and must be
-//!    deterministic for a given configuration: the schema is part of the prompt
-//!    prefix, and a mid-conversation change would break the prompt cache.
-//! 5. **Session pinning.** A session routes on the backend its `delegate_task`
-//!    schema was built from. Switching the global backend applies to new sessions
-//!    (or to the current one only when it asks for a rebuild), never mid-flight.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -33,10 +6,8 @@ use phoenix_config::DelegationConfig;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde_json::{json, Value};
 
-/// The name of the bundled default backend.
 pub const DEFAULT_BACKEND: &str = "default";
 
-/// Task keys owned by core: a backend's declared parameters may never take them.
 pub const RESERVED_TASK_PARAMETERS: &[&str] = &[
     "task",
     "tasks",
@@ -59,7 +30,6 @@ pub const RESERVED_TASK_PARAMETERS: &[&str] = &[
     "api_mode",
 ];
 
-/// Route keys core understands; anything else a provider returns is dropped.
 pub const ROUTE_KEYS: &[&str] = &[
     "model",
     "provider",
@@ -73,11 +43,9 @@ pub const ROUTE_KEYS: &[&str] = &[
     "label",
 ];
 
-/// The reasoning efforts a route may name.
 pub const VALID_REASONING_EFFORTS: &[&str] =
     &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
-/// The per-request service tiers. Displayed as `fast` and `ultrafast`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ServiceTier {
     Priority,
@@ -85,9 +53,6 @@ pub enum ServiceTier {
 }
 
 impl ServiceTier {
-    /// Parse one of the static tier words a route may carry. `priority` is the wire
-    /// name; users may write `fast`, `priority` or `on`. Blank and the "normal"
-    /// words mean no tier.
     pub fn parse(word: &str) -> Result<Option<ServiceTier>, String> {
         let word = word.trim();
         match word.to_ascii_lowercase().as_str() {
@@ -100,7 +65,6 @@ impl ServiceTier {
         }
     }
 
-    /// The word a report shows: `priority` reads as `fast`, no tier as `normal`.
     pub fn word(tier: Option<ServiceTier>) -> &'static str {
         match tier {
             Some(ServiceTier::Priority) => "fast",
@@ -110,7 +74,6 @@ impl ServiceTier {
     }
 }
 
-/// A parsed reasoning effort. `none` (also `false`/`disabled`) turns reasoning off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReasoningEffort {
     Disabled,
@@ -152,8 +115,6 @@ impl ReasoningEffort {
     }
 }
 
-/// A refusal raised while routing one task; the message becomes the tool error the
-/// model reads for that task alone.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
 pub struct DelegationRouteError(pub String);
@@ -164,14 +125,10 @@ impl DelegationRouteError {
     }
 }
 
-/// The route one task resolved to. All fields are optional: an empty route means the
-/// child inherits the parent's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DelegationRoute {
     pub model: Option<String>,
     pub provider: Option<String>,
-    /// Refused in Phoenix: children route through configured `[[models]]` entries,
-    /// never ad-hoc endpoints.
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub request_overrides: Option<BTreeMap<String, Value>>,
@@ -179,13 +136,10 @@ pub struct DelegationRoute {
     pub service_tier: Option<ServiceTier>,
     pub fallback_providers: Option<Vec<String>>,
     pub label: Option<String>,
-    /// The backend that produced this route.
     pub backend: String,
 }
 
 impl DelegationRoute {
-    /// The report a child result carries. The default backend with no label reports
-    /// nothing — an unlabelled default child is indistinguishable from the parent.
     pub fn report(&self) -> Option<Value> {
         if self.backend == DEFAULT_BACKEND && self.label.is_none() {
             return None;
@@ -210,7 +164,6 @@ impl DelegationRoute {
         Some(report)
     }
 
-    /// The report for a task that was refused before a child could start.
     pub fn refused_report(&self) -> Value {
         let mut report = self.report().unwrap_or(json!({ "backend": self.backend }));
         report["refused"] = json!(true);
@@ -218,8 +171,6 @@ impl DelegationRoute {
     }
 }
 
-/// The task payload a provider routes: the core fields plus the provider's own
-/// declared parameters (never overwriting `index`).
 #[derive(Debug, Clone)]
 pub struct DelegationTaskInput {
     pub goal: String,
@@ -228,39 +179,25 @@ pub struct DelegationTaskInput {
     pub parameters: BTreeMap<String, Value>,
 }
 
-/// A pluggable delegation backend: it turns tasks into routes.
-///
-/// Everything crossing the trait is plain JSON data, so a provider can run in-process
-/// now and host-isolated later. Implementations must be deterministic for a given
-/// configuration: [`DelegationProvider::task_parameters`] and
-/// [`DelegationProvider::description`] feed the cached `delegate_task` schema.
 pub trait DelegationProvider: Send + Sync {
-    /// The stable short id, lowercase: the `delegation.backends.<name>` key.
     fn name(&self) -> &str;
 
     fn display_name(&self) -> &str {
         self.name()
     }
 
-    /// One user-facing line for backend pickers. Never shown to the model.
     fn summary(&self) -> String {
         String::new()
     }
 
-    /// Whether this backend can run here. Must not make network calls; `false` fails
-    /// delegation closed with [`DelegationProvider::unavailable_reason`].
     fn is_available(&self) -> bool {
         true
     }
 
-    /// The user-facing fix when the backend cannot run.
     fn unavailable_reason(&self) -> String {
         String::new()
     }
 
-    /// Extra per-task JSON-schema properties `{name: schema}` merged into the
-    /// `delegate_task` task parameters. Names must match `^[a-z][a-z0-9_]{0,63}$` and
-    /// are refused when reserved. Called only at schema-build time.
     fn task_parameters(
         &self,
         _settings: Option<&toml_deps::Settings>,
@@ -268,13 +205,10 @@ pub trait DelegationProvider: Send + Sync {
         Ok(BTreeMap::new())
     }
 
-    /// Optional guidance appended to the `delegate_task` description.
     fn description(&self, _settings: Option<&toml_deps::Settings>) -> String {
         String::new()
     }
 
-    /// Return the route for one task. Raise [`DelegationRouteError`] to refuse the
-    /// task; anything else fails the whole call.
     fn route_task(
         &self,
         task: &DelegationTaskInput,
@@ -282,8 +216,6 @@ pub trait DelegationProvider: Send + Sync {
     ) -> Result<DelegationRoute, DelegationRouteError>;
 }
 
-/// The bundled default strategy: every child runs on `delegation.model` /
-/// `delegation.provider` when set, else inherits the parent's route.
 pub struct DefaultDelegationProvider;
 
 impl DelegationProvider for DefaultDelegationProvider {
@@ -317,9 +249,6 @@ impl DelegationProvider for DefaultDelegationProvider {
     }
 }
 
-/// Lifecycle adapter for an existing delegation backend. The provider continues to implement the
-/// same routing contract, while the plugin host now controls its registration lifetime and
-/// exposes its capability and category in plugin inventory.
 pub struct DelegationProviderPlugin {
     provider: Arc<dyn DelegationProvider>,
     normalized_name: String,
@@ -333,8 +262,6 @@ impl DelegationProviderPlugin {
         Self::build(provider, global_registry_handle(), false)
     }
 
-    /// Construct a provider contribution against an application-owned registry. The registry
-    /// service must be composed into the same host so API and agent consumers observe one set.
     pub fn with_registry(
         provider: Arc<dyn DelegationProvider>,
         registry: Arc<DelegationRegistry>,
@@ -425,18 +352,10 @@ impl PhoenixPlugin for DelegationProviderPlugin {
     }
 }
 
-/// Bridging types so the trait does not depend on a config value type directly.
 pub mod toml_deps {
-    /// A backend's settings block, handed over verbatim.
     pub type Settings = toml::Value;
 }
 
-/// A name-keyed registry of delegation providers.
-///
-/// Names are normalized with `trim().to_lowercase()`, the same normalization Hermes
-/// uses, so `delegation.backend = "Advanced"` and a provider named `advanced` agree.
-/// Re-registering a name replaces the earlier provider (hot reload); the bundled
-/// `default` is always present.
 #[derive(Default)]
 pub struct DelegationRegistry {
     providers: RwLock<HashMap<String, Arc<dyn DelegationProvider>>>,
@@ -460,9 +379,6 @@ impl DelegationRegistry {
             .insert(key, provider);
     }
 
-    /// Register a host-managed plugin provider without replacing another plugin or the built-in
-    /// default. The legacy `register` method remains available for callers that intentionally use
-    /// its documented replacement behavior.
     pub fn register_plugin(
         &self,
         name: String,
@@ -486,8 +402,6 @@ impl DelegationRegistry {
         Ok(())
     }
 
-    /// Remove a plugin provider only if the registry still contains that exact instance. This
-    /// prevents one plugin's shutdown from removing a provider installed later by another owner.
     pub fn unregister_plugin(&self, name: &str, expected: &Arc<dyn DelegationProvider>) -> bool {
         let key = name.trim().to_ascii_lowercase();
         let Ok(mut providers) = self.providers.write() else {
@@ -523,7 +437,6 @@ impl DelegationRegistry {
         names
     }
 
-    /// The picker-facing row for one backend.
     pub fn backend_info(&self, name: &str) -> BackendInfo {
         let key = name.trim().to_lowercase();
         let (label, description, available, reason) = match self.get(&key) {
@@ -574,8 +487,6 @@ impl DelegationRegistry {
         }
     }
 
-    /// The provider an active delegation must route through, or the fail-closed
-    /// reason no child may start. An unusable backend is never silently skipped.
     pub fn active_provider(
         &self,
         config: &DelegationConfig,
@@ -588,14 +499,12 @@ impl DelegationRegistry {
                 info.reason
             )));
         }
-        // `backend_info` proved the provider exists and is usable.
         self.get(name).ok_or_else(|| {
             DelegationRouteError(format!("{} No subagent was started.", info.reason))
         })
     }
 }
 
-/// Lifecycle owner for the host-local delegation provider catalog.
 pub struct DelegationRegistryPlugin {
     manifest: PluginManifest,
     registry: Arc<DelegationRegistry>,
@@ -629,7 +538,6 @@ impl PhoenixPlugin for DelegationRegistryPlugin {
     }
 }
 
-/// The picker-facing description of one backend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackendInfo {
     pub name: String,
@@ -651,13 +559,10 @@ impl BackendInfo {
     }
 }
 
-/// The process-wide registry. Plugins register providers here; the bundled default
-/// is installed on first access.
 pub fn global_registry() -> &'static DelegationRegistry {
     global_registry_cell().as_ref()
 }
 
-/// Shared handle for compatibility callers and the default CLI composition.
 pub fn global_registry_handle() -> Arc<DelegationRegistry> {
     global_registry_cell().clone()
 }
@@ -667,29 +572,22 @@ fn global_registry_cell() -> &'static Arc<DelegationRegistry> {
     REGISTRY.get_or_init(|| Arc::new(DelegationRegistry::new()))
 }
 
-/// The resolved outcome for one task: a route, or the refusal that parked it.
 #[derive(Debug, Clone)]
 pub struct TaskRoute {
     pub route: DelegationRoute,
-    /// Set when the task was refused before a child could start.
     pub error: Option<String>,
 }
 
 impl TaskRoute {
-    /// The entry a refused task contributes to a batch result: status `error`, zero
-    /// work, and the route marked `refused`.
     pub fn refused(&self) -> bool {
         self.error.is_some()
     }
 }
 
-/// The settings block one backend owns, if it configured one.
 fn backend_settings<'a>(config: &'a DelegationConfig, name: &str) -> Option<&'a toml::Value> {
     config.backends.get(name)
 }
 
-/// The per-task parameters a backend declares, validated against the reserved
-/// vocabulary. Called at schema-build time only.
 fn declared_parameters(
     provider: &dyn DelegationProvider,
     config: &DelegationConfig,
@@ -858,7 +756,6 @@ fn declared_parameters(
     Ok(cleaned)
 }
 
-/// Filter a provider's answer to the keys core understands.
 fn clean_route(route: Value, backend: &str) -> Result<DelegationRoute, DelegationRouteError> {
     let Some(object) = route.as_object() else {
         return Err(DelegationRouteError::new(format!(
@@ -907,7 +804,6 @@ fn clean_route(route: Value, backend: &str) -> Result<DelegationRoute, Delegatio
     Ok(cleaned)
 }
 
-/// Validate the route's reasoning effort: an unknown word refuses the task.
 fn check_route_effort(route: &DelegationRoute, index: usize) -> Result<(), DelegationRouteError> {
     if let Some(effort) = route.effort_word() {
         if ReasoningEffort::parse(effort).is_none() {
@@ -926,7 +822,6 @@ impl DelegationRoute {
         self.reasoning_effort.as_deref()
     }
 
-    /// A route without its own fallback chain inherits the delegation section's.
     fn inherit_fallback(&mut self, config: &DelegationConfig) {
         if self.fallback_providers.is_none() {
             self.fallback_providers = config.fallback_providers.clone();
@@ -934,20 +829,11 @@ impl DelegationRoute {
     }
 }
 
-/// The extra arguments a `delegate_task` call carried beyond the core fields.
 #[derive(Debug, Clone, Default)]
 pub struct DelegationCallArgs {
-    /// The provider-declared parameter values, per task, keyed by task index.
     pub parameters: Vec<BTreeMap<String, Value>>,
 }
 
-/// Resolve every task in one `delegate_task` call to its route.
-///
-/// Returns one [`TaskRoute`] per task, in order, plus the whole-call error when the
-/// backend itself cannot run. A refused task carries `error`; its siblings still
-/// resolve. `pinned_backend` is the backend the session's `delegate_task` schema was
-/// built from; when set it wins over the configured backend, so a config edit never
-/// reroutes a session mid-flight.
 pub fn resolve_task_routes(
     tasks: &[DelegationTaskInput],
     config: &DelegationConfig,
@@ -956,7 +842,6 @@ pub fn resolve_task_routes(
     resolve_task_routes_with_registry(global_registry(), tasks, config, pinned_backend)
 }
 
-/// Resolve routes against the registry selected by an application host.
 pub fn resolve_task_routes_with_registry(
     registry: &DelegationRegistry,
     tasks: &[DelegationTaskInput],
@@ -994,8 +879,6 @@ fn route_one(
     declared: &BTreeMap<String, Value>,
     backend: &str,
 ) -> TaskRoute {
-    // A task parameter the session's backend does not declare is refused before it
-    // reaches the provider, naming the fix.
     for (name, value) in &task.parameters {
         if value.is_null() && !declared.contains_key(name) {
             continue;
@@ -1037,9 +920,6 @@ fn route_one(
                     error: Some(error.0),
                 };
             }
-            // Phoenix routes children through configured `[[models]]` entries: a
-            // route naming an endpoint or request body of its own is refused
-            // rather than silently ignored.
             if route.base_url.is_some()
                 || route.api_key.is_some()
                 || route.service_tier.is_some()
@@ -1063,9 +943,6 @@ fn route_one(
                     )),
                 };
             }
-            // The child runner already receives the host's normal model-router
-            // configuration. Keep the effective fallback visible in the route
-            // report, but do not mistake it for a provider-supplied override.
             route.inherit_fallback(config);
             TaskRoute { route, error: None }
         }
@@ -1167,12 +1044,10 @@ fn validate_provider_parameter(name: &str, value: &Value, schema: &Value) -> Opt
     None
 }
 
-/// The task parameters a backend declares, for the `delegate_task` schema assembly.
 pub fn schema_extension(config: &DelegationConfig) -> (BTreeMap<String, Value>, String) {
     schema_extension_with_registry(global_registry(), config)
 }
 
-/// Build the provider-specific task schema from an application-owned registry.
 pub fn schema_extension_with_registry(
     registry: &DelegationRegistry,
     config: &DelegationConfig,
@@ -1186,9 +1061,6 @@ pub fn schema_extension_with_registry(
     }
 }
 
-/// Build the provider-specific task schema and fail if the configured provider cannot
-/// contribute a valid schema. Runtime tool assembly uses this checked form so an unavailable
-/// explicit provider cannot silently appear as a default-only delegation tool.
 pub fn checked_schema_extension_with_registry(
     registry: &DelegationRegistry,
     config: &DelegationConfig,
@@ -1203,13 +1075,6 @@ pub fn checked_schema_extension_with_registry(
     }
 }
 
-/// The runtime switch a session and the API share: the selected backend, the
-/// per-session pins that keep live sessions on the backend their `delegate_task`
-/// schema was built from, and the sessions that asked for an in-place rebuild.
-///
-/// A global switch applies to sessions from their next start. A session that asks
-/// for `apply_now` gets its pin dropped, so its next `delegate_task` assembly
-/// re-pins to the new backend — one deliberate prompt-cache break.
 pub struct DelegationSwitch {
     backend: RwLock<String>,
     session_pins: std::sync::Mutex<HashMap<String, String>>,
@@ -1238,7 +1103,6 @@ impl DelegationSwitch {
         }
     }
 
-    /// The currently selected backend name (normalized).
     pub fn current(&self) -> String {
         self.backend
             .read()
@@ -1247,10 +1111,6 @@ impl DelegationSwitch {
             .to_lowercase()
     }
 
-    /// The backend one session routes on. The first call pins the session to the
-    /// currently selected backend; later global switches do not reroute it. A
-    /// pending rebuild request drops the pin first, so the session re-pins to the
-    /// backend the switch now holds.
     pub fn pinned_for(&self, session_key: &str) -> String {
         if self.take_rebuild(session_key) {
             self.session_pins
@@ -1267,7 +1127,6 @@ impl DelegationSwitch {
             .clone()
     }
 
-    /// Drop a session's pin (used when the session ends or its tools are rebuilt).
     pub fn unpin(&self, session_key: &str) {
         self.session_pins
             .lock()
@@ -1275,9 +1134,6 @@ impl DelegationSwitch {
             .remove(session_key);
     }
 
-    /// Select the global backend. The backend must be usable before anything is
-    /// written: a switch to a broken backend is refused, never applied. Existing
-    /// session pins are untouched — they keep the backend they were built from.
     pub fn set_backend(&self, name: &str) -> Result<(), String> {
         let key = name.trim().to_lowercase();
         let info = self.registry.backend_info(&key);
@@ -1291,7 +1147,6 @@ impl DelegationSwitch {
         Ok(())
     }
 
-    /// Ask for this session's tools to be rebuilt at its next turn (one-shot).
     pub fn request_rebuild(&self, session_key: &str) {
         self.rebuild_requests
             .lock()
@@ -1299,7 +1154,6 @@ impl DelegationSwitch {
             .insert(session_key.to_string());
     }
 
-    /// Take the pending rebuild request for a session, if any (one-shot).
     pub fn take_rebuild(&self, session_key: &str) -> bool {
         self.rebuild_requests
             .lock()
@@ -1422,7 +1276,6 @@ mod tests {
             routes[0].route.provider.as_deref(),
             Some("openai-compatible")
         );
-        // The default backend with no label reports nothing.
         assert!(routes[0].route.report().is_none());
     }
 
@@ -1442,8 +1295,6 @@ mod tests {
 
     #[test]
     fn a_pinned_backend_wins_over_the_configured_one() {
-        // Pin the default while the config names a broken backend: the session keeps
-        // routing on the backend its tools were built from.
         let mut config = config();
         config.backend = "missing-backend".into();
         let (routes, error) = resolve_task_routes(&[task("x")], &config, Some(DEFAULT_BACKEND));
@@ -1583,12 +1434,10 @@ mod tests {
         assert!(routes[0].refused(), "the shallow task is refused alone");
         assert!(!routes[1].refused());
         assert_eq!(routes[1].route.label.as_deref(), Some("deep run"));
-        // A non-default backend reports the route the child ran on.
         let report = routes[1].route.report().expect("labelled routes report");
         assert_eq!(report["backend"], json!("refusing"));
         assert_eq!(report["label"], json!("deep run"));
 
-        // An enum miss is refused before the provider sees the task.
         let mut bad = task("look");
         bad.parameters.insert("depth".into(), json!("medium"));
         let (routes, error) = resolve_task_routes(&[bad], &config, None);
@@ -1604,7 +1453,6 @@ mod tests {
             routes[0].error
         );
 
-        // An undeclared parameter is refused with the fix named.
         let mut undeclared = task("look");
         undeclared.parameters.insert("unknown_key".into(), json!(1));
         let (routes, error) = resolve_task_routes(&[undeclared], &config, None);
@@ -1657,7 +1505,6 @@ mod tests {
             cleaned.fallback_providers.as_deref(),
             Some(["anthropic".to_string()].as_slice())
         );
-        // A non-object answer refuses the task.
         assert!(clean_route(json!("nope"), "noisy").is_err());
     }
 
@@ -1747,7 +1594,6 @@ mod tests {
         let switch = DelegationSwitch::new(DEFAULT_BACKEND);
         assert_eq!(switch.pinned_for("session-a"), DEFAULT_BACKEND);
 
-        // The global switch moves; the pinned session does not.
         switch
             .set_backend("refusing")
             .expect("the refusing backend is registered and usable");
@@ -1762,7 +1608,6 @@ mod tests {
             "a new session pins the new backend"
         );
 
-        // A rebuild request re-pins the session at its next assembly.
         switch.request_rebuild("session-a");
         assert_eq!(switch.pinned_for("session-a"), "refusing");
     }

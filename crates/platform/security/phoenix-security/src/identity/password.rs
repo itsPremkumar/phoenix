@@ -1,29 +1,16 @@
-//! Password hashing and strength policy.
-//!
-//! Passwords are hashed with Argon2id using the OWASP-recommended parameters and stored as PHC
-//! strings. The plaintext password never leaves this module.
-
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
 
-/// Minimum accepted password length.
 pub const MIN_PASSWORD_LEN: usize = 12;
 
-/// Maximum accepted password length.
-///
-/// Bounded so a hostile registration cannot force an unbounded Argon2 allocation.
 pub const MAX_PASSWORD_LEN: usize = 256;
 
-/// Argon2id memory cost in kibibytes (19 MiB, the OWASP baseline).
 const ARGON2_MEMORY_KIB: u32 = 19_456;
 
-/// Argon2id iterations.
 const ARGON2_ITERATIONS: u32 = 2;
 
-/// Argon2id parallelism.
 const ARGON2_PARALLELISM: u32 = 1;
 
-/// Password policy failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PasswordError {
     #[error("password is too short: at least {MIN_PASSWORD_LEN} characters are required")]
@@ -36,7 +23,6 @@ pub enum PasswordError {
     Hashing(String),
 }
 
-/// Validate a password against the strength policy.
 pub fn validate_password(password: &str) -> Result<(), PasswordError> {
     if password.trim().is_empty() {
         return Err(PasswordError::Empty);
@@ -50,9 +36,6 @@ pub fn validate_password(password: &str) -> Result<(), PasswordError> {
     Ok(())
 }
 
-/// Hash a password with Argon2id, returning a PHC string.
-///
-/// The salt is generated from a cryptographically secure random source.
 pub fn hash_password(password: &str) -> Result<String, PasswordError> {
     validate_password(password)?;
     let params = Params::new(
@@ -70,10 +53,6 @@ pub fn hash_password(password: &str) -> Result<String, PasswordError> {
         .map_err(|error| PasswordError::Hashing(error.to_string()))
 }
 
-/// Verify a password against a stored PHC hash.
-///
-/// Returns `false` for a malformed hash rather than an error, so a corrupt row cannot be used to
-/// distinguish "wrong password" from "bad record" through the API.
 pub fn verify_password(stored_hash: &str, password: &str) -> bool {
     let parsed = match PasswordHash::new(stored_hash) {
         Ok(parsed) => parsed,
@@ -93,9 +72,7 @@ pub fn verify_password(stored_hash: &str, password: &str) -> bool {
 }
 
 fn generate_salt() -> SaltString {
-    // 16 bytes of CSPRNG output. `encode_b64` renders them in the PHC base64 alphabet.
     let mut bytes = [0u8; 16];
-    // `rand::rngs::OsRng` is a CSPRNG; `fill_bytes` cannot fail.
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
     SaltString::encode_b64(&bytes).expect("base64 salt is always valid")
 }

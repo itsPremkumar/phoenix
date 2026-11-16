@@ -1,12 +1,3 @@
-//! Session-scoped, in-memory approval grants (Codex parity: the session approval store).
-//!
-//! A grant covers canonical approval keys — the exact command words of a `shell_exec` or
-//! `exec_command` call, one
-//! file path per `apply_patch` hunk, the escalated-permissions marker, or an exact tool call —
-//! and lives only in memory, scoped to one thread for the life of the process. Nothing here is
-//! ever persisted, so restarting forgets every grant. Operator denials are never grants: they
-//! cannot make a later identical call skip review.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -15,25 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Digest;
 
-/// The reviewer's stance on one requested call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewDecision {
-    /// The call may run exactly once.
     Approved,
-    /// The call may run and its keys stay granted for the session.
     ApprovedForSession,
-    /// The call must not run.
     Denied,
 }
 
-/// A reviewer that may decide an approval request.
-///
-/// The agent consults the reviewer before a call is parked for an operator: a reviewer
-/// that approves lets the call run, a reviewer that denies ends it, and only the calls the
-/// reviewer could not decide reach the operator. A reviewer that fails must deny.
 pub trait ApprovalReviewer: Send + Sync {
-    /// Review one approval request.
     fn review(
         &self,
         call: &ToolCall,
@@ -41,18 +22,12 @@ pub trait ApprovalReviewer: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReviewDecision> + Send + '_>>;
 }
 
-/// What one session grant covers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalKey {
-    /// Exact canonical command words of one shell call (`shell_exec` or `exec_command`).
     ExecCommand(Vec<String>),
-    /// One file path touched by an `apply_patch` call (Codex keys patch approvals per path).
     ApplyPatchFile(String),
-    /// Escalated shell permissions (`sandbox_permissions = require_escalated`).
     Escalation,
-    /// Fallback for tools without a more specific key: the exact call, by tool and argument
-    /// digest.
     Call { tool: String, digest: String },
 }
 
@@ -62,7 +37,6 @@ impl ApprovalKey {
     }
 }
 
-/// The canonical approval keys of one model tool call, in a stable order.
 pub fn approval_keys(call: &ToolCall) -> Vec<ApprovalKey> {
     match call.name.as_str() {
         "shell_exec" | "exec_command" => {
@@ -128,8 +102,6 @@ fn fallback_key(call: &ToolCall) -> ApprovalKey {
     }
 }
 
-/// In-memory session grants, scoped per thread. `Default` and `new` start empty: nothing is ever
-/// loaded from disk, so a new process has no grants.
 #[derive(Default)]
 pub struct ApprovalStore {
     grants: Mutex<HashMap<String, ()>>,
@@ -144,7 +116,6 @@ impl ApprovalStore {
         format!("{scope}\u{0}{}", key.store_key())
     }
 
-    /// Whether this exact key is granted for this session scope.
     pub fn is_granted(&self, scope: &str, key: &ApprovalKey) -> bool {
         self.grants
             .lock()
@@ -152,13 +123,10 @@ impl ApprovalStore {
             .unwrap_or(false)
     }
 
-    /// Whether every key is granted for this session scope. An empty key list is never covered,
-    /// so a call without canonical keys always needs an explicit decision.
     pub fn covered(&self, scope: &str, keys: &[ApprovalKey]) -> bool {
         !keys.is_empty() && keys.iter().all(|key| self.is_granted(scope, key))
     }
 
-    /// Keep a session grant for every key.
     pub fn record_session_grant(&self, scope: &str, keys: &[ApprovalKey]) {
         if let Ok(mut grants) = self.grants.lock() {
             for key in keys {
@@ -167,7 +135,6 @@ impl ApprovalStore {
         }
     }
 
-    /// Number of granted keys across every scope (test/observability aid).
     pub fn len(&self) -> usize {
         self.grants.lock().map(|grants| grants.len()).unwrap_or(0)
     }
@@ -177,15 +144,12 @@ impl ApprovalStore {
     }
 }
 
-/// The parsed answer of one auto-review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewAnswer {
     pub decision: ReviewDecision,
     pub reason: String,
 }
 
-/// Parse one auto-review reply. The reviewer must answer with a JSON object; anything
-/// unparseable or unknown fails closed with a denial.
 pub fn parse_review_answer(content: &str) -> ReviewAnswer {
     fn denied(reason: impl Into<String>) -> ReviewAnswer {
         ReviewAnswer {
@@ -270,7 +234,6 @@ mod tests {
                 ApprovalKey::Escalation
             ]
         );
-        // `exec_command` shares the shell key space, so a session grant carries across transports.
         let managed = approval_keys(&call(
             "exec_command",
             json!({"program":"cargo","args":["test"],"yield_time_ms":250}),
@@ -295,7 +258,6 @@ mod tests {
                 ApprovalKey::ApplyPatchFile("c.txt".into())
             ]
         );
-        // A malformed patch falls back to the exact-call key instead of guessing paths.
         assert!(matches!(
             approval_keys(&call("apply_patch", json!({"patch":"not a patch"}))).as_slice(),
             [ApprovalKey::Call { .. }]

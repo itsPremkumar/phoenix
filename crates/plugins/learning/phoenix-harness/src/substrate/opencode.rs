@@ -1,17 +1,3 @@
-//! The OpenCode substrate: the OpenCode agent framework as a solver substrate.
-//!
-//! It carries the OpenCode surface, the three install modes, the bun-run CLI contract, and
-//! the one OpenCode event-stream renderer. The install modes are different delivery channels
-//! for the always-on text and are not interchangeable: changing the one a benchmark uses
-//! moves that benchmark's baseline.
-//!
-//! * `workspace_agents_md` -- the always-on text is appended to `AGENTS.md`; the skills and
-//!   sub-agents go under `.opencode/`; the helper scripts stay at the root.
-//! * `home_dir_jinja` -- the always-on text and the component index are composed into one
-//!   Jinja template at `_composed/prompt.j2`, for a container agent that renders it.
-//! * `workspace_config` -- the composition is rendered into the workspace configuration
-//!   alongside the tool gate.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -25,33 +11,22 @@ use crate::spec::{Install, InstallMode, RunOutcome, RunRequest, Substrate};
 use crate::surface::opencode_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-/// The ceiling on the solver's output tokens.
 pub const OUTPUT_TOKEN_MAX: u32 = 64_000;
 
-/// The placeholder the container agent substitutes the task instruction into.
 const JINJA_PLACEHOLDER: &str = "{{ instruction }}";
 
-/// The OpenCode substrate.
 pub struct OpenCodeSubstrate {
-    /// The upstream OpenCode checkout, which is run from source through bun.
     pub opencode_dir: PathBuf,
-    /// The bun binary.
     pub bun: PathBuf,
-    /// Where the throwaway workspaces live.
     pub workspace_root: PathBuf,
-    /// The model the rollouts use.
     pub model: Option<String>,
-    /// The model variant, when the deployment pins one.
     pub variant: Option<String>,
-    /// The agent to run under. Empty means the provider prompt.
     pub agent: String,
-    /// The delivery channel for the always-on text.
     pub install_mode: InstallMode,
     surface: SurfaceSpec,
 }
 
 impl OpenCodeSubstrate {
-    /// Build the substrate.
     pub fn new(
         opencode_dir: impl Into<PathBuf>,
         bun: impl Into<PathBuf>,
@@ -69,35 +44,26 @@ impl OpenCodeSubstrate {
         }
     }
 
-    /// The model the rollouts use.
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
     }
 
-    /// The model variant.
     pub fn with_variant(mut self, variant: impl Into<String>) -> Self {
         self.variant = Some(variant.into());
         self
     }
 
-    /// The agent to run under.
     pub fn with_agent(mut self, agent: impl Into<String>) -> Self {
         self.agent = agent.into();
         self
     }
 
-    /// The delivery channel for the always-on text.
     pub fn with_install_mode(mut self, mode: InstallMode) -> Self {
         self.install_mode = mode;
         self
     }
 
-    /// The reference argv.
-    ///
-    /// The upstream checkout runs from source through bun: there is no `opencode` binary in
-    /// the contract. With an empty agent, the rendered `AGENTS.md` appends to the provider
-    /// prompt.
     pub fn run_argv(
         &self,
         prompt: &str,
@@ -138,10 +104,6 @@ impl OpenCodeSubstrate {
         argv
     }
 
-    /// The reference permission fence and output-token ceiling.
-    ///
-    /// Without `OPENCODE_PERMISSION` the session auto-rejects reads of its own working
-    /// tree, so the fence is not optional.
     pub fn run_env(
         &self,
         base_env: &BTreeMap<String, String>,
@@ -181,12 +143,6 @@ impl OpenCodeSubstrate {
     }
 }
 
-/// Enforce the Jinja invariant for a composed `home_dir_jinja` template.
-///
-/// Exactly one `{{ instruction }}` placeholder, at the very end, and no other brace pair
-/// anywhere: the composed prompt is rendered with `StrictUndefined`, so a literal
-/// placeholder in the always-on text would inject the task twice, and any other brace pair
-/// kills the job before the trial starts.
 pub fn assert_jinja_safe(composed: &str) -> Result<()> {
     let count = composed.matches(JINJA_PLACEHOLDER).count();
     if count != 1 {
@@ -216,7 +172,6 @@ pub fn assert_jinja_safe(composed: &str) -> Result<()> {
     Ok(())
 }
 
-/// The first Jinja brace pair in a body, if there is one.
 fn find_brace_pair(text: &str) -> Option<String> {
     let bytes: Vec<char> = text.chars().collect();
     for index in 0..bytes.len() {
@@ -230,7 +185,6 @@ fn find_brace_pair(text: &str) -> Option<String> {
     None
 }
 
-/// The description in a component's frontmatter.
 fn frontmatter_desc(body: &str) -> String {
     body.lines()
         .take(64)
@@ -239,7 +193,6 @@ fn frontmatter_desc(body: &str) -> String {
         .unwrap_or_else(|| "(no description)".to_string())
 }
 
-/// One `- name: description` line per component matching a glob.
 fn component_index(staged: &Path, pattern: &str) -> String {
     let mut found = glob_files(staged, pattern);
     found.sort_by_key(|path| {
@@ -263,7 +216,6 @@ fn component_index(staged: &Path, pattern: &str) -> String {
         .join("\n")
 }
 
-/// The files under a root whose relative path matches a glob.
 fn glob_files(root: &Path, pattern: &str) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
@@ -282,10 +234,6 @@ fn glob_files(root: &Path, pattern: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Build the Jinja template that carries the always-on harness into a run.
-///
-/// The skills and sub-agents are advertised by name and description; the scripts are named
-/// at the path the installer puts them. The template ends with the instruction placeholder.
 pub fn compose_prompt(staged: &Path) -> String {
     let surface = opencode_surface();
     let mut parts: Vec<String> = Vec::new();
@@ -369,8 +317,6 @@ impl Substrate for OpenCodeSubstrate {
             let out = staging.join("_composed").join("prompt.j2");
             std::fs::create_dir_all(out.parent().unwrap())?;
             std::fs::write(&out, &composed)?;
-            // The tool guidance moves up: the container agent reads it from the home
-            // directory, not from the workspace tree.
             let guidance = staging.join("tool_descriptions").join("tool_guidance.md");
             if guidance.is_file() {
                 let _ = std::fs::rename(&guidance, staging.join("tool_guidance.md"));
@@ -392,8 +338,6 @@ impl Substrate for OpenCodeSubstrate {
         let system_prompt = composed_prompt;
 
         if self.install_mode == InstallMode::WorkspaceConfig {
-            // The tool gate: the container agent's configuration names the tools the
-            // harness is allowed to use.
             std::fs::write(
                 staging.join("opencode.json"),
                 serde_json::to_string_pretty(&serde_json::json!({
@@ -442,16 +386,12 @@ impl Substrate for OpenCodeSubstrate {
         let workspace = run_dir.join("workspace");
         std::fs::create_dir_all(&workspace)?;
 
-        // The harness is copied into the workspace: OpenCode reads `AGENTS.md` and the
-        // component directories from the working directory.
         copy_tree(&install.staging_dir, &workspace)?;
 
         let stream_path = run_dir.join("stream.jsonl");
         let argv = self.run_argv(&request.task_ref, &workspace, &model, "harness");
         let env = self.run_env(&current_env(), &workspace, &[]);
 
-        // `kill_on_drop` is the cancellation contract: when the wall-clock budget elapses the
-        // process is killed, not orphaned to keep burning tokens in the background.
         let output = super::run_with_deadline(
             &mut Command::new(&argv[0])
                 .args(&argv[1..])
@@ -525,10 +465,8 @@ impl Substrate for OpenCodeSubstrate {
     }
 }
 
-/// The truncation marker the renderer appends.
 const TRUNC_FMT: &str = "…(+{n} chars … render truncation)";
 
-/// Clip a body to a length, marking the cut.
 fn clip(text: &str, limit: usize) -> String {
     let text = text.replace('\u{0}', "");
     if limit == 0 || text.chars().count() <= limit {
@@ -542,9 +480,6 @@ fn clip(text: &str, limit: usize) -> String {
     )
 }
 
-/// Render OpenCode's `--format json` JSONL event stream into the shared grammar.
-///
-/// The parsing is defensive because the event schema varies by OpenCode version.
 pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc: usize) -> String {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return "(failed to read trajectory)".to_string();
@@ -677,7 +612,6 @@ pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc
     rendered
 }
 
-/// The final assistant text of an OpenCode stream.
 pub fn final_message(stdout: &str) -> String {
     let mut texts: Vec<String> = Vec::new();
     for line in stdout.lines() {
@@ -704,12 +638,10 @@ pub fn final_message(stdout: &str) -> String {
     texts.join("\n\n")
 }
 
-/// The process environment, as a map.
 fn current_env() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
-/// Make a run id safe to use as a path segment.
 fn sanitize(label: &str) -> String {
     label
         .chars()
@@ -723,7 +655,6 @@ fn sanitize(label: &str) -> String {
         .collect()
 }
 
-/// A short unique suffix.
 fn short_id(root: &Path) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -741,7 +672,6 @@ fn short_id(root: &Path) -> String {
     )
 }
 
-/// Copy a tree.
 fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in walkdir::WalkDir::new(src).sort_by_file_name() {
@@ -767,15 +697,10 @@ mod tests {
 
     #[test]
     fn the_jinja_contract_is_enforced() {
-        // Exactly one placeholder, at the end.
         assert!(assert_jinja_safe("always on\n\n{{ instruction }}").is_ok());
-        // Two placeholders.
         assert!(assert_jinja_safe("{{ instruction }}\n{{ instruction }}").is_err());
-        // A stray brace pair.
         assert!(assert_jinja_safe("a {{ other }} thing\n\n{{ instruction }}").is_err());
-        // A brace-percent statement.
         assert!(assert_jinja_safe("{% if x %}\n\n{{ instruction }}").is_err());
-        // The placeholder is not at the end.
         assert!(assert_jinja_safe("{{ instruction }}\n\nmore text").is_err());
     }
 

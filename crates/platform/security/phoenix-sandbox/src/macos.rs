@@ -1,14 +1,5 @@
-//! macOS seatbelt profile construction.
-//!
-//! The profile builder is pure and compiled on every platform so it can be unit-tested from any
-//! host. The profile is executed through `/usr/bin/sandbox-exec -p <profile> -- <command>`.
-//! It is a bounded subset of Codex's seatbelt policy: `(deny default)`, unrestricted
-//! `file-read*` (minus explicit deny-read rules), scoped `file-write*` for the policy roots and
-//! network grants that follow the policy.
-
 use crate::policy::{SandboxPolicy, SandboxScope};
 
-/// Render the SBPL profile for a policy.
 pub fn seatbelt_profile(policy: &SandboxPolicy) -> String {
     let mut profile = String::new();
     profile.push_str("(version 1)\n");
@@ -20,7 +11,6 @@ pub fn seatbelt_profile(policy: &SandboxPolicy) -> String {
     profile.push_str("(allow ipc-posix-sem)\n");
     profile.push_str("(allow sysctl-read)\n");
     profile.push_str("(allow file-read*)\n");
-    // Children legitimately write to the null device and their own stdout/stderr.
     profile.push_str(
         "(allow file-write-data (require-all (path \"/dev/null\") (vnode-type CHARACTER-DEVICE)))\n",
     );
@@ -47,7 +37,6 @@ pub fn seatbelt_profile(policy: &SandboxPolicy) -> String {
         profile.push_str("(allow network-outbound)\n");
         profile.push_str("(allow network-inbound)\n");
     } else if let Some(proxy) = &policy.proxy {
-        // A proxied child may only reach the local proxy listener.
         if let Some(port) = port_of(&proxy.http_url) {
             profile.push_str(&format!(
                 "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
@@ -67,7 +56,6 @@ pub fn seatbelt_profile(policy: &SandboxPolicy) -> String {
     profile
 }
 
-/// Full `sandbox-exec` argument vector for `program args...`.
 pub fn seatbelt_args(policy: &SandboxPolicy, program: &str, args: &[String]) -> Vec<String> {
     let mut out = vec!["-p".to_string(), seatbelt_profile(policy), "--".to_string()];
     out.push(program.to_string());
@@ -82,8 +70,6 @@ fn port_of(url: &str) -> Option<u16> {
     port.parse().ok()
 }
 
-/// SBPL strings are double-quoted with backslash escapes; the debug format of a Rust string is
-/// exactly that for the characters that matter here.
 fn sbpl_string(value: &str) -> String {
     format!("{value:?}")
 }

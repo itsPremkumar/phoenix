@@ -1,15 +1,6 @@
-//! Tool contracts.
-//!
-//! A tool is a typed function with a declared JSON Schema, a risk classification, and hard
-//! execution limits. Discovery (`ToolSpec`) is separate from authorization (see
-//! `phoenix-security`) and from execution (see `phoenix-tools`), because a model may *see* a
-//! tool it is not permitted to *run*.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Operator-selected execution trust boundary for local processes. `OsEnforced` is a request,
-/// not a claim; the runtime must reject it unless a verified platform backend is available.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessSandboxMode {
@@ -19,19 +10,13 @@ pub enum ProcessSandboxMode {
     OsEnforced,
 }
 
-/// How dangerous a tool is. Drives approval policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RiskLevel {
-    /// Reads local state only. No side effects.
     ReadOnly,
-    /// Writes inside the workspace, or performs a reversible local mutation.
     Mutating,
-    /// Irreversible local mutation, destructive shell, or credential-adjacent access.
     Destructive,
-    /// Network egress or third-party side effects.
     External,
-    /// Administrative control of the runtime or unsandboxed process-level host access.
     Privileged,
 }
 
@@ -57,13 +42,11 @@ impl RiskLevel {
         })
     }
 
-    /// Whether the risk class requires a human approval by default.
     pub fn requires_approval_by_default(&self) -> bool {
         matches!(self, RiskLevel::Destructive | RiskLevel::Privileged)
     }
 }
 
-/// Where a tool implementation came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToolSource {
@@ -74,20 +57,16 @@ pub enum ToolSource {
     Plugin { plugin: String },
 }
 
-/// Discovery record for a tool.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
-    /// Namespaced name, e.g. `fs_read` or `mcp__github__list_issues`.
     pub name: String,
     pub description: String,
-    /// JSON Schema (draft 2020-12 subset) for the arguments object.
     pub input_schema: Value,
     pub risk: RiskLevel,
     pub timeout_ms: u64,
     pub max_output_bytes: usize,
     #[serde(default)]
     pub categories: Vec<String>,
-    /// Whether the tool can be safely retried without duplicating side effects.
     pub idempotent: bool,
     pub source: ToolSource,
 }
@@ -137,7 +116,6 @@ impl ToolSpec {
         self
     }
 
-    /// The provider-facing function definition (OpenAI/Anthropic compatible shape).
     pub fn to_function_definition(&self) -> Value {
         serde_json::json!({
             "name": self.name,
@@ -147,21 +125,12 @@ impl ToolSpec {
     }
 }
 
-/// Result of one tool invocation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolOutput {
-    /// Text shown to the model.
     pub content: String,
-    /// Machine-readable result for programmatic callers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structured: Option<Value>,
     pub is_error: bool,
-    /// Whether the tool itself failed, as opposed to the work it did.
-    ///
-    /// A command that ran and reported a failure — a test that does not pass, a
-    /// compiler that found an error — is a result the model has to see in order to fix
-    /// it, not a broken tool. Only a tool that could not do its job is a tool failure,
-    /// and only tool failures end a run that is going nowhere.
     #[serde(default)]
     pub tool_failed: bool,
     pub truncated: bool,
@@ -191,10 +160,6 @@ impl ToolOutput {
         }
     }
 
-    /// Mark the output as a result the model should act on rather than a broken tool.
-    ///
-    /// The output is still an error — the work failed — but the tool did its job and
-    /// reported what happened.
     pub fn as_result(mut self) -> Self {
         self.tool_failed = false;
         self
@@ -210,8 +175,6 @@ impl ToolOutput {
         self
     }
 
-    /// Truncate to a byte budget on UTF-8 boundaries, keeping both the beginning and
-    /// the end visible so diagnostics near the end are less likely to disappear.
     pub fn truncate_to(mut self, max_bytes: usize) -> Self {
         let structured_bytes = self
             .structured
@@ -219,8 +182,6 @@ impl ToolOutput {
             .and_then(|value| serde_json::to_vec(value).ok())
             .map_or(0, |json| json.len());
         if structured_bytes > max_bytes {
-            // Structured values cannot be safely sliced, so omit them when they alone exceed
-            // the budget. This keeps plugin outputs bounded without returning malformed JSON.
             self.structured = None;
             self.truncated = true;
         }
@@ -244,8 +205,6 @@ impl ToolOutput {
             return self;
         }
 
-        // Split the remaining content budget across the head and tail. Each cut is
-        // adjusted to a UTF-8 boundary, and the final string stays within the cap.
         let remaining = content_budget - marker.len();
         let head_budget = remaining / 2;
         let tail_budget = remaining - head_budget;
@@ -268,7 +227,6 @@ impl ToolOutput {
     }
 }
 
-/// Authorization decision for a tool call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum ToolDecision {
@@ -283,11 +241,10 @@ mod tests {
 
     #[test]
     fn truncation_respects_utf8_boundaries() {
-        let out = ToolOutput::ok("é".repeat(100)); // 200 bytes
+        let out = ToolOutput::ok("é".repeat(100));
         let truncated = out.truncate_to(51);
         assert!(truncated.truncated);
         assert!(truncated.content.len() <= 51);
-        // Must still be valid UTF-8 (it is, because String).
         assert!(truncated.content.starts_with("é"));
     }
 

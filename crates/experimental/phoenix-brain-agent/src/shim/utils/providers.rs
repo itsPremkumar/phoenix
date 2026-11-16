@@ -1,23 +1,12 @@
-//! Shared provider registry — single source of truth for all LLM provider metadata.
-//!
-//! Used by TUI `/models`, `/onboard`, channel `/models` commands, and config layer.
-//! Add new providers HERE — everything else derives from this list.
-
 use crate::shim::config::{ProviderConfig, ProviderConfigs};
 
-/// Static metadata for a known (non-custom) LLM provider.
 pub struct ProviderMeta {
-    /// Canonical identifier used in config keys and protocol (e.g. "anthropic", "claude-cli")
     pub id: &'static str,
-    /// Human-readable display name (e.g. "Anthropic", "Claude CLI")
     pub display_name: &'static str,
-    /// Config section path (e.g. "providers.anthropic")
     pub config_section: &'static str,
-    /// Whether this provider needs an API key (false for CLI providers)
     pub needs_api_key: bool,
 }
 
-/// All known providers in alphabetical order. Custom providers are dynamic and not listed here.
 pub const KNOWN_PROVIDERS: &[ProviderMeta] = &[
     ProviderMeta {
         id: "anthropic",
@@ -71,7 +60,6 @@ pub const KNOWN_PROVIDERS: &[ProviderMeta] = &[
         id: "xiaomi",
         display_name: "Xiaomi",
         config_section: "providers.xiaomi",
-        // Keyed: the user supplies an API key from platform.xiaomimimo.com.
         needs_api_key: true,
     },
     ProviderMeta {
@@ -102,7 +90,6 @@ pub const KNOWN_PROVIDERS: &[ProviderMeta] = &[
         id: "opencrabs",
         display_name: "OpenCrabs",
         config_section: "providers.opencrabs",
-        // Keyed by the install token the proxy issues, which the user never types.
         needs_api_key: true,
     },
     ProviderMeta {
@@ -131,7 +118,6 @@ pub const KNOWN_PROVIDERS: &[ProviderMeta] = &[
     },
 ];
 
-/// Look up a known provider by any of its aliases (e.g. "claude_cli", "claude-cli").
 pub fn find_provider_meta(name: &str) -> Option<&'static ProviderMeta> {
     let n = name.trim().to_lowercase();
     KNOWN_PROVIDERS.iter().find(|p| {
@@ -146,11 +132,6 @@ pub fn find_provider_meta(name: &str) -> Option<&'static ProviderMeta> {
                 "codex-cli" => n == "codex_cli",
                 "command-code-cli" => n == "command_code_cli" || n == "cmd-cli",
                 "codex" => n == "codex_oauth",
-                // Only `opencode-cli` / `opencode_cli` — never bare "opencode".
-                // A custom provider named "opencode" (which users do create,
-                // pointing at opencode.ai HTTP) must never collide with this
-                // built-in CLI alias. Sessions that reference "opencode" are
-                // the custom entry, not the CLI.
                 "opencode-cli" => n == "opencode_cli",
                 "opencode" => n == "opencode_api" || n == "opencode-ai",
                 "ollama" => n == "ollama_local" || n == "ollama-cloud",
@@ -159,7 +140,6 @@ pub fn find_provider_meta(name: &str) -> Option<&'static ProviderMeta> {
     })
 }
 
-/// Canonical provider id for any alias. Returns the alias itself if unknown.
 pub fn normalize_provider_name(name: &str) -> String {
     if let Some(meta) = find_provider_meta(name) {
         return meta.id.to_string();
@@ -177,7 +157,6 @@ pub fn normalize_provider_name(name: &str) -> String {
     lowered
 }
 
-/// Display name for any provider id (known or custom).
 pub fn display_name(name: &str) -> &str {
     if let Some(meta) = find_provider_meta(name) {
         return meta.display_name;
@@ -188,7 +167,6 @@ pub fn display_name(name: &str) -> &str {
     name
 }
 
-/// Config section path for any provider id (known or custom).
 pub fn config_section(name: &str) -> Option<String> {
     if let Some(meta) = find_provider_meta(name) {
         return Some(meta.config_section.to_string());
@@ -200,7 +178,6 @@ pub fn config_section(name: &str) -> Option<String> {
     Some(format!("providers.custom.{}", custom_name))
 }
 
-/// Get the ProviderConfig for a given provider id from ProviderConfigs.
 pub fn config_for<'a>(providers: &'a ProviderConfigs, name: &str) -> Option<&'a ProviderConfig> {
     let meta = find_provider_meta(name);
     match meta.map(|m| m.id) {
@@ -228,8 +205,6 @@ pub fn config_for<'a>(providers: &'a ProviderConfigs, name: &str) -> Option<&'a 
     }
 }
 
-/// List all configured providers (have API key or are enabled CLI providers).
-/// Returns `(provider_id, display_name)` pairs.
 pub fn configured_providers(providers: &ProviderConfigs) -> Vec<(String, String)> {
     let mut result = Vec::new();
     for meta in KNOWN_PROVIDERS {
@@ -237,9 +212,6 @@ pub fn configured_providers(providers: &ProviderConfigs) -> Vec<(String, String)
         let is_configured = if meta.needs_api_key {
             cfg.is_some_and(|c| c.api_key.is_some())
         } else {
-            // CLI providers (no API key needed) — always show them.
-            // If the binary isn't installed, the error surfaces when the user selects it.
-            // This matches TUI behaviour where CLI providers are always listed.
             true
         };
         if is_configured {
@@ -256,17 +228,7 @@ pub fn configured_providers(providers: &ProviderConfigs) -> Vec<(String, String)
     result
 }
 
-/// List ALL known providers, marking each as configured or not. Returns
-/// `(provider_id, display_name, configured)` triples. Unlike
-/// `configured_providers`, this surfaces providers the user hasn't set up
-/// yet so a channel picker can show `🔒 OpenCode (needs API key)` next to
-/// the active ones (issue #126: there was no way to see that OpenCode-API
-/// existed as an option until the user already had the key in keys.toml).
 pub fn all_known_providers_with_status(providers: &ProviderConfigs) -> Vec<(String, String, bool)> {
-    // Built-in providers, sorted alphabetically by display name — matches the
-    // TUI's `provider_display_order`, so a channel `/models` picker lists them
-    // in the same order as the desktop UI instead of raw KNOWN_PROVIDERS
-    // declaration order (which put e.g. Xiaomi between Minimax and OpenAI).
     let mut result: Vec<(String, String, bool)> = KNOWN_PROVIDERS
         .iter()
         .map(|meta| {
@@ -284,8 +246,6 @@ pub fn all_known_providers_with_status(providers: &ProviderConfigs) -> Vec<(Stri
         .collect();
     result.sort_by_key(|p| p.1.to_ascii_lowercase());
 
-    // Custom providers follow as their own alphabetical block (the config's
-    // custom map is a BTreeMap, so iteration is already key-sorted).
     if let Some(ref customs) = providers.custom {
         for (name, cfg) in customs {
             let configured = cfg.api_key.is_some();
@@ -299,30 +259,15 @@ pub fn all_known_providers_with_status(providers: &ProviderConfigs) -> Vec<(Stri
     result
 }
 
-/// Path hint shown to users when they tap an unconfigured provider in a
-/// channel `/models` picker — tells them where to add the API key.
 pub fn keys_toml_path_hint() -> String {
     let dir = crate::config::profile::base_opencrabs_dir();
     let collapsed = crate::utils::string::tilde_home(&dir.display().to_string());
     format!("{collapsed}/keys.toml")
 }
 
-/// Canonical model list + default for a CLI provider, read straight from
-/// the provider module's const tables. Returns `None` for non-CLI
-/// providers. The channel `/models` menu uses this so the listed models
-/// can never drift from what the provider actually serves — the
-/// 2026-05-27 bug where OpenCode CLI users saw Claude model names came
-/// from a hardcoded fallback that bypassed this lookup.
-///
-/// Two accepted name forms per provider (hyphen and underscore variants)
-/// because both surface from different config-loading paths.
 pub fn cli_supported_models(name: &str) -> Option<(Vec<String>, &'static str)> {
     use crate::provider::{claude_cli, command_code_cli, opencode_cli};
     match name {
-        // Discovered from the installed CLI (its --help aliases + the versions
-        // it was seen to resolve), with the built-in const as a floor — so a
-        // model released after build time (Opus 5) shows up without a code
-        // change (#753).
         "claude-cli" | "claude_cli" => {
             Some((claude_cli::available_models(), claude_cli::DEFAULT_MODEL))
         }
@@ -344,8 +289,6 @@ pub fn cli_supported_models(name: &str) -> Option<(Vec<String>, &'static str)> {
     }
 }
 
-/// Find the TUI PROVIDERS index for a provider name/alias.
-/// Returns None for custom providers (those map to 9+ dynamically).
 pub fn tui_index_for_id(name: &str) -> Option<usize> {
     use crate::shim::tui::onboarding::PROVIDERS;
     let normalized = normalize_provider_name(name);
@@ -354,7 +297,6 @@ pub fn tui_index_for_id(name: &str) -> Option<usize> {
         .position(|p| !p.id.is_empty() && p.id == normalized)
 }
 
-/// All config sections (for toggling enabled flags during model switch).
 pub fn all_config_sections(providers: &ProviderConfigs) -> Vec<String> {
     let mut sections: Vec<String> = KNOWN_PROVIDERS
         .iter()

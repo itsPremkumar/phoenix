@@ -1,6 +1,3 @@
-//! Model client abstraction: the harness core is model-free; this module
-//! provides the trait, a `phoenix-models` adapter, and a scripted test client.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +7,6 @@ use phoenix_durable_core::doc::ModelRef;
 use phoenix_durable_core::Ctx;
 use serde::{Deserialize, Serialize};
 
-/// One tool definition offered to the model.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDef {
     pub name: String,
@@ -18,21 +14,16 @@ pub struct ToolDef {
     pub parameters: serde_json::Value,
 }
 
-/// A normalized generation request (provider-agnostic).
 #[derive(Debug, Clone)]
 pub struct GenerateRequest {
-    /// Which model to use; None = host default.
     pub model: Option<ModelRef>,
     pub messages: Vec<CoreMessage>,
     pub tools: Vec<ToolDef>,
-    /// Per-conversation UUIDv7 session identity — forwarded for provider
-    /// prompt-cache affinity; survives reopen/retry/reset/compaction.
     pub session_id: String,
     pub max_tokens: Option<u32>,
     pub thinking_level: Option<String>,
 }
 
-/// Final outcome of one generation.
 #[derive(Debug, Clone)]
 pub struct ModelOutcome {
     pub content: String,
@@ -48,8 +39,6 @@ pub struct ToolCallRecord {
     pub arguments: serde_json::Value,
 }
 
-/// Streams via `progress` (message_update chunks), resolves with the final
-/// outcome. Implementations must honor `ctx.cancel`.
 #[async_trait]
 pub trait ModelClient: Send + Sync {
     async fn generate(
@@ -60,7 +49,6 @@ pub trait ModelClient: Send + Sync {
     ) -> Result<ModelOutcome, String>;
 }
 
-/// Scripted client for golden-run tests: no live model, deterministic.
 #[derive(Default)]
 pub struct ScriptedModelClient {
     steps: Mutex<VecDeque<ScriptedStep>>,
@@ -125,7 +113,6 @@ impl ModelClient for ScriptedModelClient {
     }
 }
 
-/// Adapter over the existing `phoenix-models` router.
 pub struct PhoenixModelsClient {
     router: Arc<phoenix_models::ModelRouter>,
     default_model: String,
@@ -139,8 +126,6 @@ impl PhoenixModelsClient {
         }
     }
 
-    /// Adapter with no host-default model: requests must name a model (or the
-    /// conversation's `px.agent` must) or generation fails with a clear error.
     pub fn from_router(router: Arc<phoenix_models::ModelRouter>) -> Self {
         Self {
             router,
@@ -221,7 +206,6 @@ impl ModelClient for PhoenixModelsClient {
                     call.name.push_str(name);
                 }
                 if let Some(delta) = &chunk.tool_call_arguments_delta {
-                    // Arguments arrive as a JSON string delta.
                     let mut raw =
                         serde_json::to_string(&call.arguments).unwrap_or_else(|_| "{}".into());
                     if raw == "{}" || raw.is_empty() {
@@ -256,7 +240,6 @@ impl ModelClient for PhoenixModelsClient {
     }
 }
 
-/// Helper: build a user message for prompt assembly.
 pub fn user_message(text: impl Into<String>) -> CoreMessage {
     CoreMessage::new(Role::User, text)
 }

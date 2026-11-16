@@ -1,12 +1,3 @@
-//! Turn deliverables (phoenix.deliverables).
-//!
-//! The model declares what a turn hands to the user with the present tool. The
-//! declaration is a delivery record: the file stays at its source path, and the
-//! client renders the card. A delivery never copies, moves, or rewrites a file.
-//!
-//! The log is process-local and per session scope; the durable mirror is the
-//! deliverables/presented session event the host appends.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,66 +12,45 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-/// The tool name.
 pub const PRESENT_TOOL: &str = "present";
-/// The log service name.
 pub const DELIVERIES_SERVICE: &str = "deliverables.log";
-/// The scope key used when the host supplies no thread identity.
 pub const UNBOUND_SCOPE: &str = "session:unbound";
-/// The most files one turn may present.
 pub const MAX_FILES: usize = 4;
 
-/// One file the model declared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresentedFile {
-    /// Absolute path, or a path relative to the session working directory.
     pub path: String,
-    /// Optional description supplied by the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
-/// One resolved delivery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveredFile {
-    /// Canonical absolute path on the host.
     pub absolute_path: String,
-    /// Size in bytes at presentation time.
     pub bytes: u64,
-    /// Optional description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
-/// What one turn handed to the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Delivery {
-    /// Monotonic delivery number inside this scope.
     pub turn: u64,
-    /// The resolved files.
     pub files: Vec<DeliveredFile>,
 }
 
-/// Why a delivery was refused.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum DeliveryError {
-    /// No files, or too many.
     #[error("a delivery must name between 1 and {MAX_FILES} files")]
     Count,
-    /// The path is empty or escapes the workspace.
     #[error("invalid delivery path: {0}")]
     Path(String),
-    /// The path does not name a readable regular file.
     #[error("cannot deliver {path}: {reason}")]
     Unreadable {
-        /// The path as submitted.
         path: String,
-        /// What went wrong.
         reason: String,
     },
 }
 
-/// The per-scope delivery log.
 #[derive(Debug, Default)]
 pub struct DeliveryLog {
     turns: AtomicU64,
@@ -88,15 +58,10 @@ pub struct DeliveryLog {
 }
 
 impl DeliveryLog {
-    /// Build an empty log.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Resolve and record one delivery.
-    ///
-    /// Paths are canonicalized, so a delivery names the file that is actually
-    /// read; a relative path resolves against the current directory.
     pub fn present(
         &self,
         scope: impl Into<String>,
@@ -146,7 +111,6 @@ impl DeliveryLog {
         Ok(delivery)
     }
 
-    /// The latest delivery for one scope.
     pub fn latest(&self, scope: &str) -> Option<Delivery> {
         self.deliveries
             .lock()
@@ -155,7 +119,6 @@ impl DeliveryLog {
             .cloned()
     }
 
-    /// Forget one scope's delivery.
     pub fn clear(&self, scope: &str) {
         self.deliveries
             .lock()
@@ -183,13 +146,11 @@ fn render(delivery: &Delivery) -> String {
     out
 }
 
-/// The model-facing tool.
 pub struct PresentTool {
     log: Arc<DeliveryLog>,
 }
 
 impl PresentTool {
-    /// Build the tool over the shared log.
     pub fn new(log: Arc<DeliveryLog>) -> Self {
         Self { log }
     }
@@ -230,7 +191,6 @@ impl PresentTool {
         })
     }
 
-    /// The scope key for one invocation. Identity comes from the host.
     pub fn scope_for(context: &PhoenixToolContext) -> String {
         context
             .thread_id
@@ -286,17 +246,14 @@ impl PhoenixTool for PresentTool {
     }
 }
 
-/// The plugin (phoenix.deliverables).
 pub struct DeliverablesPlugin {
     manifest: PluginManifest,
     log: Arc<DeliveryLog>,
 }
 
 impl DeliverablesPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.deliverables";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("deliverables", "present"));
@@ -314,7 +271,6 @@ impl DeliverablesPlugin {
         }
     }
 
-    /// The shared log, for a client surface.
     pub fn log(&self) -> Arc<DeliveryLog> {
         self.log.clone()
     }

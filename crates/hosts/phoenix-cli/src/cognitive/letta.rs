@@ -1,13 +1,3 @@
-//! The `phoenix letta` command.
-//!
-//! The command is the operator's window into the stateful-agent layer: the memory
-//! blocks, the memory filesystem and its history, the subagents, the custom
-//! commands, the transcript search, the dreaming pass and the mod registry.
-//!
-//! Every command here works on the layer's own store, which is the SurrealDB
-//! datastore the configuration names. The layer is off by default, and a command
-//! that is run while it is off says so rather than pretending the store is empty.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 
@@ -15,13 +5,8 @@ use phoenix_memory::letta::{Actor, DreamTrigger, LettaService, ProposalState, Se
 
 use crate::cli::{LettaArgs, LettaDecideArgs, LettaExpandArgs, LettaSearchArgs, LettaSubcommand};
 
-/// The owner the command line acts as.
-///
-/// The command line is the operator's own surface, so it acts as one owner, and it
-/// says which one.
 const LOCAL_OWNER: &str = "local";
 
-/// Run the command.
 pub async fn run(args: LettaArgs) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let Some(service) = phoenix_memory::letta::service_from_config(&config).await? else {
@@ -249,7 +234,6 @@ pub async fn run(args: LettaArgs) -> Result<()> {
     Ok(())
 }
 
-/// Expand a custom command and print the prompt it produces.
 async fn expand(service: &LettaService, args: LettaExpandArgs) -> Result<()> {
     let _ = service;
     let catalogue =
@@ -279,7 +263,6 @@ async fn expand(service: &LettaService, args: LettaExpandArgs) -> Result<()> {
     Ok(())
 }
 
-/// Search the transcript.
 async fn search(service: &LettaService, args: LettaSearchArgs) -> Result<()> {
     let mode = SearchMode::parse(&args.mode)
         .ok_or_else(|| anyhow::anyhow!("`{}` is not a search mode", args.mode))?;
@@ -308,7 +291,6 @@ async fn search(service: &LettaService, args: LettaSearchArgs) -> Result<()> {
     Ok(())
 }
 
-/// Decide a memory proposal.
 async fn decide(service: &LettaService, args: LettaDecideArgs) -> Result<()> {
     let scope = args
         .scope
@@ -327,7 +309,6 @@ async fn decide(service: &LettaService, args: LettaDecideArgs) -> Result<()> {
     Ok(())
 }
 
-/// The user's home directory, when there is one.
 fn user_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

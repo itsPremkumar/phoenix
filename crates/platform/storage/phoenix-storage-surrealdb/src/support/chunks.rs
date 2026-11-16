@@ -1,5 +1,3 @@
-//! Bounded text chunking and memory chunk record types.
-
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 

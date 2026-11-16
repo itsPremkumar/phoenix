@@ -1,9 +1,3 @@
-//! `phoenix-plan-affected`: decide which packages a change can break.
-//!
-//! The binary exists so a CI workflow can ask the question without reimplementing it in
-//! a shell script. It prints a JSON plan and exits non-zero when the plan is not
-//! actionable, because an unclassified path is not a path that can be ignored.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 

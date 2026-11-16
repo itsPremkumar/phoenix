@@ -1,15 +1,3 @@
-//! PDF-to-Images Tool
-//!
-//! Renders PDF pages to PNG files so the agent can *see* figures,
-//! screenshots, diagrams, charts, or scanned content that plain text
-//! extraction (`parse_document`) silently drops. Returns the rendered
-//! page-image paths; the agent then views them ONE AT A TIME with
-//! `analyze_image`, exactly like the auto-ingest path for scanned PDFs.
-//!
-//! Why a separate tool: a PDF with plenty of text but embedded images
-//! takes the text-extraction path on ingest, so the images never reach
-//! a vision model. This tool is the on-demand escape hatch for that case.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -17,23 +5,17 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
-/// Upper bound on pages rendered in a single call, to cap memory and
-/// disk. Mirrors the auto-ingest cap in `utils::file_extract`.
 const MAX_PAGES: usize = 100;
 
 pub struct PdfToImagesTool;
 
 #[derive(Debug, Deserialize)]
 struct PdfToImagesInput {
-    /// Path to the PDF file.
     path: String,
 
-    /// Optional: specific pages to render (1-indexed).
     #[serde(default)]
     pages: Option<Vec<usize>>,
 
-    /// Optional: page range string like "1-5", "3,7,10-12".
-    /// Merged with `pages`. Omit to render from page 1 up to the cap.
     #[serde(default)]
     page_range: Option<String>,
 }
@@ -113,7 +95,6 @@ impl Tool for PdfToImagesTool {
             ));
         }
 
-        // Merge `pages` + `page_range` into a sorted, deduped 1-indexed list.
         let mut requested: Vec<usize> = input.pages.clone().unwrap_or_default();
         if let Some(ref spec) = input.page_range {
             requested.extend(super::doc_parser::parse_page_range(spec));
@@ -121,10 +102,6 @@ impl Tool for PdfToImagesTool {
         requested.sort_unstable();
         requested.dedup();
 
-        // The renderer always renders pages 1..=N from the front, returning
-        // paths in page order. To honour a range we render up to the highest
-        // requested page (capped), then pick the requested ones by index —
-        // robust across the pdfium/pdftoppm filename schemes.
         let render_upto = match requested.last() {
             Some(&hi) => hi.min(MAX_PAGES),
             None => MAX_PAGES,
@@ -158,9 +135,6 @@ impl Tool for PdfToImagesTool {
             }
         };
 
-        // Select the requested pages by 1-indexed position; an empty
-        // request means "all rendered pages". Out-of-range numbers are
-        // reported so the model knows the document was shorter.
         let total_rendered = all_pages.len();
         let mut selected: Vec<(usize, String)> = Vec::new();
         let mut missing: Vec<usize> = Vec::new();
@@ -208,8 +182,6 @@ impl Tool for PdfToImagesTool {
     }
 }
 
-/// Directory to render page PNGs into: a sibling `<stem>_pages` folder
-/// next to the PDF, keeping renders grouped and easy to clean up.
 fn render_output_dir(pdf: &Path) -> std::path::PathBuf {
     let stem = pdf
         .file_stem()

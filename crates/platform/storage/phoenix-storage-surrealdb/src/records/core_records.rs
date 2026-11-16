@@ -1,5 +1,3 @@
-//! Shared thread, run, task, approval, event, and usage record types.
-
 use phoenix_core::TaskId;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde :: Deserialize, serde :: Serialize)]
@@ -159,27 +157,15 @@ pub struct TaskRow {
     pub tokens_out: i64,
     pub cost_micros: i64,
     pub owner_agent: Option<String>,
-    /// The board the card is pinned to: `default`, `project:{id}` or
-    /// `company:{id}`.
     pub board_id: String,
-    /// The column the card is shown in.
     pub column_id: String,
-    /// The project the card belongs to, when it belongs to one.
     pub project_id: Option<String>,
-    /// The project's name, carried for the card's presentation.
     pub project_name: Option<String>,
-    /// The company the card belongs to, when it belongs to one.
     pub company_id: Option<String>,
-    /// Why the card is blocked.
     pub blocked_reason: Option<String>,
-    /// The evidence the card produced.
     pub evidence: Option<String>,
-    /// When the card is due.
     pub deadline: Option<String>,
-    /// How far the card has got, 0..=1.
     pub progress: Option<f64>,
-    /// The card's rich data (dependencies, history, attachments, work
-    /// sessions) as one JSON document.
     pub payload: Option<String>,
 }
 

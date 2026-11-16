@@ -1,12 +1,3 @@
-//! The editable component tree (`c1..c8`): read, validate, write, diff -- parameterised by
-//! [`SurfaceSpec`].
-//!
-//! Everything that differs between agent frameworks is *data* on the surface: paths, caps,
-//! frontmatter rules, README seeds and the hook schema. The shared logic exists once.
-//!
-//! The edit contract is **omitted-is-inherited**: a proposal emits only what it changes, and
-//! a file it does not mention is inherited unchanged.
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,31 +7,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{HarnessError, Result};
 
-/// A harness tree: relative path -> file body.
-///
-/// The map is ordered so that a tree's rendering, its diff and its fingerprint are stable.
 pub type HarnessTree = BTreeMap<String, String>;
 
-/// Scripts the runtime already provides in the workspace. A skill may invoke one of these
-/// without shipping it.
 pub const RESERVED_SCRIPTS: &[&str] = &["read_doc.py", "pack.py", "unpack.py"];
 
-/// The component name grammar: lowercase letters, digits, `_` or `-`.
 const NAME: &str = r"[a-z0-9][a-z0-9_\-]*";
 
-/// How a skill's frontmatter `name:` relates to its directory name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillNameRule {
-    /// The frontmatter `name:` must equal the directory name, or the skill is dropped
-    /// silently at load.
     MustMatch,
-    /// The frontmatter `name:` overrides the directory name, so any other value silently
-    /// retargets every trigger line that names the directory.
     OverridesDir,
 }
 
 impl SkillNameRule {
-    /// Parse the on-disk token.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "must_match" => Some(SkillNameRule::MustMatch),
@@ -49,7 +28,6 @@ impl SkillNameRule {
         }
     }
 
-    /// The on-disk token.
     pub fn as_str(&self) -> &'static str {
         match self {
             SkillNameRule::MustMatch => "must_match",
@@ -58,62 +36,39 @@ impl SkillNameRule {
     }
 }
 
-/// The shape of the surface's hooks file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookSchema {
-    /// The Claude-Code hook schema: `{"hooks": {"<Event>": [ {"matcher": ..., "hooks": [...]} ]}}`.
     ClaudeCode,
-    /// The Phoenix hook schema: `{"hooks": [ <HookConfig>, ... ]}`.
     Phoenix,
 }
 
-/// The editable surface of one agent framework: paths, caps and per-surface rules.
 #[derive(Debug, Clone)]
 pub struct SurfaceSpec {
-    /// The surface name. It selects the prompt pack fragment.
     pub name: String,
-    /// The files that are always in context.
     pub always_on: Vec<String>,
-    /// The character cap on the concatenated always-on text.
     pub always_on_max: usize,
-    /// Why the cap exists. Shown to the proposer when it is exceeded.
     pub always_on_cap_reason: String,
-    /// The directory holding skills.
     pub skill_dir: String,
-    /// How a skill's frontmatter name relates to its directory.
     pub skill_name_rule: SkillNameRule,
-    /// How to fix an untriggered skill. `{name}` is substituted.
     pub trigger_hint: String,
-    /// The always-on file that receives an auto-generated trigger line.
     pub autotrigger_file: String,
-    /// The trigger line template. `{name}` and `{desc}` are substituted.
     pub trigger_line: String,
-    /// Whether a sub-agent frontmatter must carry `mode: subagent`.
     pub subagent_requires_mode: bool,
-    /// The directory holding plugins, when the framework has them.
     pub plugin_dir: Option<String>,
-    /// The hooks file, when the framework has one.
     pub hooks_file: Option<String>,
-    /// The hook events the framework dispatches.
     pub hook_events: Vec<String>,
-    /// The schema the hooks file must satisfy.
     pub hook_schema: HookSchema,
-    /// Whether skill-local scripts are compiled as well as top-level ones.
     pub compile_skill_scripts: bool,
-    /// Whether an empty always-on file is a fatal error.
     pub reject_empty_always_on: bool,
-    /// Seed files written into a materialised tree (README stubs and the like).
     pub stubs: Vec<(String, String)>,
 }
 
 impl SurfaceSpec {
-    /// The stub paths, as a set.
     pub fn stub_paths(&self) -> std::collections::BTreeSet<String> {
         self.stubs.iter().map(|(rel, _)| rel.clone()).collect()
     }
 }
 
-/// The compiled path patterns for one surface.
 #[derive(Debug)]
 struct Patterns {
     skill: Regex,
@@ -166,7 +121,6 @@ fn patterns(surface: &SurfaceSpec) -> Arc<Patterns> {
     compiled
 }
 
-/// Normalise a relative path, rejecting an escape before it is joined to a directory.
 pub fn normalize_rel(rel: &str) -> Result<String> {
     let mut value = rel.trim().replace('\\', "/");
     if value.starts_with('/') || value.split('/').any(|part| part == "..") {
@@ -180,7 +134,6 @@ pub fn normalize_rel(rel: &str) -> Result<String> {
     Ok(value.trim_matches('/').to_string())
 }
 
-/// Whether a path is on the editable surface. A predicate: it never fails.
 pub fn is_allowed(surface: &SurfaceSpec, rel: &str) -> bool {
     let Ok(rel) = normalize_rel(rel) else {
         return false;
@@ -205,7 +158,6 @@ pub fn is_allowed(surface: &SurfaceSpec, rel: &str) -> bool {
     }
 }
 
-/// The skill names present in a tree.
 pub fn skill_names(surface: &SurfaceSpec, tree: &HarnessTree) -> Vec<String> {
     let patterns = patterns(surface);
     let mut names: Vec<String> = tree
@@ -223,7 +175,6 @@ pub fn skill_names(surface: &SurfaceSpec, tree: &HarnessTree) -> Vec<String> {
     names
 }
 
-/// The sub-agent names present in a tree.
 pub fn subagent_names(surface: &SurfaceSpec, tree: &HarnessTree) -> Vec<String> {
     let patterns = patterns(surface);
     let mut names: Vec<String> = tree
@@ -241,10 +192,6 @@ pub fn subagent_names(surface: &SurfaceSpec, tree: &HarnessTree) -> Vec<String> 
     names
 }
 
-/// Read every file on the editable surface from a directory.
-///
-/// Paths that exist on disk but are off the surface are collected into `rejected` when one is
-/// supplied, so the proposer can be told which files were dropped.
 pub fn read_tree(
     surface: &SurfaceSpec,
     dir: impl AsRef<Path>,
@@ -286,7 +233,6 @@ pub fn read_tree(
     out
 }
 
-/// Read a file as UTF-8, replacing what cannot be decoded.
 pub fn read_text_lossy(path: &Path) -> String {
     match std::fs::read(path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -294,15 +240,11 @@ pub fn read_text_lossy(path: &Path) -> String {
     }
 }
 
-/// Whether a directory holds a harness tree: an always-on file is present.
 pub fn is_tree(surface: &SurfaceSpec, dir: impl AsRef<Path>) -> bool {
     let dir = dir.as_ref();
     dir.is_dir() && surface.always_on.iter().any(|a| dir.join(a).is_file())
 }
 
-/// Materialise an exact editable tree, with the always-on files and the optional stubs present.
-///
-/// Files outside the editable surface are preserved; editable files already there are replaced.
 pub fn write_tree(
     surface: &SurfaceSpec,
     tree: &HarnessTree,
@@ -360,7 +302,6 @@ pub fn write_tree(
     Ok(dest.to_path_buf())
 }
 
-/// The concatenated always-on text.
 pub fn always_on_text(surface: &SurfaceSpec, tree: &HarnessTree) -> String {
     surface
         .always_on
@@ -371,9 +312,6 @@ pub fn always_on_text(surface: &SurfaceSpec, tree: &HarnessTree) -> String {
         .join("\n\n")
 }
 
-/// Give every skill a trigger line in the always-on text; return the names repaired.
-///
-/// A line that would push the body over the always-on cap is skipped instead.
 pub fn autotrigger(surface: &SurfaceSpec, tree: &mut HarnessTree) -> Vec<String> {
     let cap = surface.always_on_max;
     let body = always_on_text(surface, tree);
@@ -415,10 +353,6 @@ pub fn autotrigger(surface: &SurfaceSpec, tree: &mut HarnessTree) -> Vec<String>
     fixed
 }
 
-/// Validate the hooks file against the schema the framework dispatches.
-///
-/// A malformed hooks file never fires rather than erroring, so the shape is enforced where the
-/// proposer sees it.
 pub fn check_hooks(surface: &SurfaceSpec, src: &str, errs: &mut Vec<String>) {
     let Some(hooks_file) = surface.hooks_file.as_deref() else {
         return;
@@ -543,10 +477,6 @@ fn check_phoenix_hooks(
     }
 }
 
-/// Check that a Python helper parses.
-///
-/// The check needs a Python interpreter. When none is on the path the check is skipped rather
-/// than failed: the tree is still valid, it just was not verified here.
 pub fn check_python_syntax(rel: &str, src: &str) -> Option<String> {
     let interpreter = ["python3", "python", "py"].into_iter().find_map(|name| {
         std::process::Command::new(name)
@@ -585,57 +515,38 @@ pub fn check_python_syntax(rel: &str, src: &str) -> Option<String> {
     ))
 }
 
-/// The census of a validated tree.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TreeCensus {
-    /// The character count of the always-on text.
     pub always_on_chars: usize,
-    /// The number of files on the surface.
     pub n_files: usize,
-    /// The number of skills.
     pub skills: usize,
-    /// The number of sub-agents.
     pub sub_agents: usize,
-    /// The number of top-level scripts.
     pub scripts: usize,
-    /// The number of plugins.
     pub plugins: usize,
-    /// Whether the hooks file is present.
     pub hooks: usize,
 }
 
-/// The difference between two trees.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TreeDiff {
-    /// Files only in the new tree.
     pub added: Vec<String>,
-    /// Files only in the old tree.
     pub removed: Vec<String>,
-    /// Files whose body changed.
     pub modified: Vec<String>,
-    /// How many characters the always-on text grew (negative means it shrank).
     pub always_on_char_delta: isize,
 }
 
 impl TreeDiff {
-    /// Whether the two trees are the same.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty() && self.modified.is_empty()
     }
 }
 
-/// How alike a set of candidate trees is. A collapse to one body is visible here.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Diversity {
-    /// How many trees were compared.
     pub n: usize,
-    /// How many of them were byte-distinct.
     pub n_distinct: usize,
-    /// The mean pairwise line-Jaccard similarity.
     pub mean_line_jaccard: f64,
 }
 
-/// Validate a tree. Every problem is collected, so one round trip reports them all.
 pub fn validate(
     surface: &SurfaceSpec,
     tree: &HarnessTree,
@@ -835,7 +746,6 @@ fn check_script_references(
     }
 }
 
-/// Summarise the difference between two trees.
 pub fn diff_summary(surface: &SurfaceSpec, before: &HarnessTree, after: &HarnessTree) -> TreeDiff {
     let added: Vec<String> = after
         .keys()
@@ -861,7 +771,6 @@ pub fn diff_summary(surface: &SurfaceSpec, before: &HarnessTree, after: &Harness
     }
 }
 
-/// Pairwise line-Jaccard over candidate trees, so a collapse to one body is visible.
 pub fn diversity(trees: &BTreeMap<String, HarnessTree>) -> Diversity {
     let names: Vec<&String> = trees.keys().collect();
     if names.len() < 2 {

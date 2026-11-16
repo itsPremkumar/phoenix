@@ -13,8 +13,6 @@ pub fn builtin_template(name: &str) -> Option<String> {
         .map(|file| String::from_utf8_lossy(file.contents()).to_string())
 }
 
-/// Prompt sources for a compaction run, letting callers substitute
-/// user-customized templates for the built-in ones.
 #[derive(Debug, Clone)]
 pub struct Templates {
     pub compaction: String,

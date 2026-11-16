@@ -1,29 +1,3 @@
-//! The reconciler (Wave-4 job 6): every write meets what is already believed.
-//!
-//! The reconciliation pillar's bulk pre-screen (plan §2.3 / Wave-4): before an
-//! incoming assertion lands, find the active records sharing its subject key
-//! (`about`) and route the write:
-//!
-//! * **Identical** (normalized text matches the newest same-subject record):
-//!   skip — the belief already exists, and a duplicate would just dilute it.
-//! * **Same stream** (incoming and existing carry the same trust pillar):
-//!   supersede — the newer assertion replaces the older one through the
-//!   substrate's tri-temporal chain writer, both values stay queryable.
-//! * **Cross stream** (authoritative says one thing, experience says another):
-//!   uncertainty — [`SubstrateApi::reconcile`] writes both assertions and links
-//!   them through an uncertainty record. A conflict is stored, never blended.
-//! * **No prior record**: plain remember.
-//!
-//! The calibration gate itself stays in the substrate's remember: this job
-//! pre-screens and routes; the substrate decides whether an assertion is even
-//! confident enough to be a belief. The decision is pure
-//! ([`decide_reconciliation`], [`normalize`]); [`run_reconciliation`] applies it
-//! to one write and [`run_bulk_reconciliation`] to a batch.
-//!
-//! When several active records share the subject, the **newest** one is the
-//! stream head the incoming write is measured against — the others stay visible
-//! through their supersession chains.
-
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -31,27 +5,18 @@ use super::{
     SubstratePillar, SubstrateReconcileOutcome,
 };
 
-/// How many same-subject actives the pre-screen considers at most (the newest
-/// win).
 pub const RECONCILIATION_FANOUT: usize = 32;
 
-/// The routing decision for one incoming write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReconcileMode {
-    /// No same-subject record existed: the write lands as a plain remember.
     Committed,
-    /// The belief already exists verbatim: nothing was written.
     Skipped,
-    /// Same stream, differing content: the new record superseded the old one.
     Superseded,
-    /// Cross-stream conflict: both assertions stand, linked by an uncertainty
-    /// record.
     Uncertainty,
 }
 
 impl ReconcileMode {
-    /// Wire name of the reconciliation mode.
     pub fn as_str(&self) -> &'static str {
         match self {
             ReconcileMode::Committed => "committed",
@@ -62,36 +27,27 @@ impl ReconcileMode {
     }
 }
 
-/// Serde's default mode for a decoded outcome: a plain commit.
 impl Default for ReconcileMode {
     fn default() -> Self {
         ReconcileMode::Committed
     }
 }
 
-/// What one reconciliation did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReconcileOutcome {
-    /// The routing decision.
     #[serde(default)]
     pub mode: ReconcileMode,
-    /// The same-subject record the write was measured against, when one existed.
     #[serde(default)]
     pub existing_record_id: Option<String>,
-    /// The record the write produced, when it wrote.
     #[serde(default)]
     pub new_record_id: Option<String>,
-    /// The uncertainty record linking the conflict, for
-    /// [`ReconcileMode::Uncertainty`].
     #[serde(default)]
     pub uncertainty_record_id: Option<String>,
-    /// The record the write replaced, for [`ReconcileMode::Superseded`].
     #[serde(default)]
     pub superseded_record_id: Option<String>,
 }
 
 impl ReconcileOutcome {
-    /// A plain-commit outcome.
     pub fn committed(new_record_id: Option<String>) -> Self {
         ReconcileOutcome {
             mode: ReconcileMode::Committed,
@@ -103,22 +59,14 @@ impl ReconcileOutcome {
     }
 }
 
-/// The pure decision, before any substrate effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconciliationPlan {
-    /// Nothing shares the subject: write it.
     Commit,
-    /// The newest same-subject record already says this: skip.
     Skip { existing: String },
-    /// Same stream, differing content: supersede the stream head.
     Supersede { existing: String },
-    /// Cross-stream conflict: reconcile through the substrate.
     Uncertainty { existing: String },
 }
 
-/// Normalize content for the identical test: lowercase, whitespace collapsed.
-/// Punctuation is kept — "5432" vs "5432." is noise, but "is" vs "is not" must
-/// never normalize together.
 pub fn normalize(text: &str) -> String {
     text.split_whitespace()
         .map(|word| word.to_lowercase())
@@ -126,22 +74,12 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-/// The incoming write's pillar as a schema string (experiential when unset,
-/// the substrate's own default).
 fn incoming_pillar(req: &RememberRequest) -> &str {
     req.pillar
         .map(|pillar| pillar.as_str())
         .unwrap_or_else(|| SubstratePillar::Experiential.as_str())
 }
 
-/// The pure decision: how does `incoming` meet `existing` (the same-subject
-/// actives, newest last or unordered)?
-///
-/// The stream head is the existing record with the greatest `created_at`
-/// (string order over RFC3339 is the tie-breaker the substrate's own stamps
-/// obey). Identical normalized content skips; a pillar mismatch (authoritative
-/// vs experiential, or any cross-stream pair) reconciles into uncertainty;
-/// same-stream differing content supersedes.
 pub fn decide_reconciliation(
     incoming: &RememberRequest,
     existing: &[MemoryRecord],
@@ -151,8 +89,6 @@ pub fn decide_reconciliation(
         .as_deref()
         .filter(|about| !about.trim().is_empty())
     else {
-        // No subject key: the pre-screen cannot match anything; the write
-        // commits and the substrate's own gates apply.
         return ReconciliationPlan::Commit;
     };
     let head = existing
@@ -178,9 +114,6 @@ pub fn decide_reconciliation(
     }
 }
 
-/// Pre-screen and route ONE incoming write. Requires the request to carry an
-/// `about` subject key — a reconciliation without a subject cannot match, so
-/// the caller either sets one or writes through plain remember.
 pub async fn run_reconciliation(
     substrate: &Substrate,
     incoming: &RememberRequest,
@@ -223,10 +156,6 @@ pub async fn run_reconciliation(
         }),
         ReconciliationPlan::Supersede { existing }
         | ReconciliationPlan::Uncertainty { existing } => {
-            // Both conflict routes defer to the substrate's canonical reconcile
-            // writer: it applies the calibration gate and the pillar logic, so a
-            // below-floor or cross-stream write the pre-screen mispredicted is
-            // still routed correctly (supersede / uncertainty / gated).
             let outcome = substrate
                 .reconcile(incoming, &existing)
                 .await
@@ -236,13 +165,10 @@ pub async fn run_reconciliation(
     }
 }
 
-/// Map the substrate's reconcile result onto the job's outcome shape.
 fn substrate_outcome(outcome: SubstrateReconcileOutcome, existing: String) -> ReconcileOutcome {
     use crate::storage_backend::memory_substrate::ReconcileMode as SubstrateMode;
     let mode = match outcome.mode {
         SubstrateMode::Uncertainty => ReconcileMode::Uncertainty,
-        // The substrate may still supersede (e.g. its own gate routed a
-        // below-floor write differently than the pre-screen assumed); honor it.
         SubstrateMode::Superseded | SubstrateMode::Gated => ReconcileMode::Superseded,
     };
     ReconcileOutcome {
@@ -254,8 +180,6 @@ fn substrate_outcome(outcome: SubstrateReconcileOutcome, existing: String) -> Re
     }
 }
 
-/// Pre-screen a batch of writes, in order, isolating failures: one bad request
-/// never fails the batch. Each entry reports its own outcome or error string.
 pub async fn run_bulk_reconciliation(
     substrate: &Substrate,
     batch: &[RememberRequest],
@@ -536,14 +460,12 @@ mod tests {
 
     #[test]
     fn requests_without_subject_keys_commit() {
-        // The pure decision treats a subject-less write as unmatchable.
         let mut subjectless = request("anything", SubstratePillar::Experiential);
         subjectless.about = None;
         assert_eq!(
             decide_reconciliation(&subjectless, &[]),
             ReconciliationPlan::Commit
         );
-        // And the pillar default is the substrate's, not invented.
         assert_eq!(incoming_pillar(&subjectless), "experiential");
         assert_eq!(
             incoming_pillar(&request("x", SubstratePillar::Authoritative)),

@@ -1,9 +1,3 @@
-//! Demo companies.
-//!
-//! Three companies of different shapes, each with its own roster, projects,
-//! board and rooms. Seeding is additive and idempotent: a company whose slug
-//! already exists is skipped, so the demo can be re-run.
-
 use phoenix_company::CompanySpec;
 use phoenix_kanban::CardStatus;
 
@@ -11,14 +5,12 @@ use crate::{
     slugify, CompanyWorkspace, NewCard, NewProject, ProvisionRequest, WorkspaceError, HUMAN,
 };
 
-/// The demo companies and their blueprints.
 pub const DEMO: &[(&str, &str)] = &[
     ("Northwind Robotics", "software_agency"),
     ("Helios Studio", "design_studio"),
     ("Lumen Labs", "research_lab"),
 ];
 
-/// Provision the demo companies that do not exist yet.
 pub async fn seed_demo(workspace: &CompanyWorkspace) -> Result<Vec<CompanySpec>, WorkspaceError> {
     let mut created = Vec::new();
     for (name, blueprint) in DEMO {

@@ -1,18 +1,3 @@
-//! Plugin-owned HTTP surface for the durable run read model.
-//!
-//! The agent family owns the run engine, so it owns the read side of the run
-//! lifecycle too: active runs, run detail, per-run messages, child activity,
-//! events, the SSE event stream, and the tool invocation ledger. The plugin
-//! contributes these routes through the kernel's `api.routes` seam under
-//! `/api/plugins/phoenix.agent.runs/v1`, and the host's legacy `/api/runs*`
-//! routes call the same public response builders so there is exactly one
-//! response contract.
-//!
-//! Authorization stays host-enforced: the host's auth middleware resolves the
-//! principal and this surface re-checks the `Runs/Read` permission in-handler,
-//! scopes every repository read with the principal's owner scope, and never
-//! lets a machine principal become a user resource owner.
-
 use std::{str::FromStr, sync::Arc};
 
 use async_trait::async_trait;
@@ -33,26 +18,14 @@ use phoenix_storage_surrealdb::{
 };
 use serde_json::{json, Value};
 
-/// The owner scope a request operates on.
-///
-/// Human sessions and personal access tokens own their own records. Machine
-/// principals (the static service token and the local, authentication-disabled
-/// operator) authenticate the process, not a person, so they share the single
-/// local workspace owner instead of becoming a resource owner themselves.
 pub fn owner_scope_for_principal(principal: &Principal) -> String {
     if principal.can_own_resources() {
         principal.id.to_string()
     } else {
-        // The shared local-operator scope constant: the ownership checks recognize
-        // this same value on the read side, so the write scope and the check scope
-        // cannot drift apart.
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()
     }
 }
 
-/// One transcript entry. The tool calls a message carries are part of the
-/// message: they are journaled next to the content, and a reader of the
-/// transcript needs them to show which call produced a result.
 pub fn message_json(row: MessageRow) -> Value {
     let parts: Value = serde_json::from_str(&row.parts).unwrap_or(Value::Null);
     let tool_calls: Value = row
@@ -63,7 +36,6 @@ pub fn message_json(row: MessageRow) -> Value {
     json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"tool_call_id":row.tool_call_id,"name":row.name,"created_at":row.created_at,"run_id":row.run_id})
 }
 
-/// `200` with the active-run list contract.
 pub fn active_runs_response(rows: Vec<RunRow>) -> Response {
     Json(json!({"data":rows.into_iter()
         .map(|run| json!({
@@ -75,10 +47,6 @@ pub fn active_runs_response(rows: Vec<RunRow>) -> Response {
     .into_response()
 }
 
-/// `200` with the run detail contract, or `404` when the owner-scoped
-/// repository does not know the run. The failure rule is disclosed next to the
-/// failure class so a reader can check how the class was reached instead of
-/// trusting it.
 pub fn run_detail_response(run: Option<RunRow>) -> Response {
     let Some(run) = run else {
         return surface_error(StatusCode::NOT_FOUND, "run not found");
@@ -94,13 +62,10 @@ pub fn run_detail_response(run: Option<RunRow>) -> Response {
     .into_response()
 }
 
-/// `200` with the per-run transcript contract.
 pub fn run_messages_response(rows: Vec<MessageRow>) -> Response {
     Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()})).into_response()
 }
 
-/// `200` with the child-run activity contract. The latest progress payload is
-/// parsed here so readers get the progress note without a second query.
 pub fn child_runs_response(children: Vec<ChildRunActivity>) -> Response {
     Json(json!({"data":children.into_iter().map(|activity| {
         let run = activity.run;
@@ -124,12 +89,10 @@ pub fn child_runs_response(children: Vec<ChildRunActivity>) -> Response {
     .into_response()
 }
 
-/// `200` with the bounded run event list contract.
 pub fn run_events_response(events: Vec<EventRow>) -> Response {
     Json(json!({"data":events.into_iter().map(event_json).collect::<Vec<_>>()})).into_response()
 }
 
-/// `200` with the run tool invocation ledger contract.
 pub fn run_tool_invocations_response(
     run_id: RunId,
     invocations: Vec<ToolInvocationRow>,
@@ -156,12 +119,6 @@ fn event_json(event: EventRow) -> Value {
         "severity":event.severity,"message":event.message,"payload":payload,"created_at":event.created_at})
 }
 
-/// The SSE run event stream.
-///
-/// Replays events after the caller's cursor, then follows the run until it
-/// reaches a terminal state. The cursor comes from `Last-Event-ID` or the
-/// Phoenix event cursor header; a cursor the repository has not reached yet is
-/// rejected instead of silently skipping or replaying history.
 pub async fn run_events_stream_response(
     repository: Arc<dyn RunRepository>,
     run_id: RunId,
@@ -225,11 +182,6 @@ pub async fn run_events_stream_response(
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
                 Err(_) => {
-                    // This is a transient read-model failure, not a terminal
-                    // run failure. Tell SSE clients when to rejoin, then close
-                    // cleanly so they resume from their last durable cursor.
-                    // Emitting `event: error` here makes clients treat a
-                    // temporary database read outage as a failed agent run.
                     yield Ok(Event::default().retry(std::time::Duration::from_millis(500)));
                     break;
                 }
@@ -254,7 +206,6 @@ fn surface_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({"detail": detail.into()}))).into_response()
 }
 
-/// Lifecycle-managed owner of the run read model API.
 pub struct RunsSurfacePlugin {
     manifest: PluginManifest,
     policy: Arc<RbacPolicy>,
@@ -295,8 +246,6 @@ impl PhoenixPlugin for RunsSurfacePlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // The run read model is a required surface: a host that cannot mount it
-        // fails this activation instead of hiding the capability.
         context
             .register_required_route(
                 "/api/plugins/phoenix.agent.runs/v1",
@@ -349,10 +298,6 @@ fn create_router(
         })
 }
 
-/// The authenticated caller, or a fail-closed error.
-///
-/// The host auth middleware resolves the principal before this surface runs; a
-/// request that reaches a handler without one is not authorized to read runs.
 fn require_authorized_principal(
     principal: Option<Extension<Principal>>,
     policy: &RbacPolicy,
@@ -587,7 +532,6 @@ mod tests {
         }
     }
 
-    /// Records the owner it was scoped with and answers reads from memory.
     #[derive(Default)]
     struct MockRunShared {
         scoped_owner: std::sync::Mutex<Option<String>>,
@@ -1243,11 +1187,9 @@ mod tests {
         let runs = MockRunRepository::default();
         let ledger = MockToolLedgerRepository::default();
 
-        // No principal at all: the host middleware did not run; fail closed.
         let response = active_runs(State(surface(&runs, &ledger)), None).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-        // A principal with no roles cannot read runs.
         let denied = Principal::user(
             UserId::from_uuid(uuid::Uuid::new_v4()),
             "denied@example.test",

@@ -1,5 +1,3 @@
-//! Project entity and lifecycle domain model.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +36,6 @@ impl std::fmt::Display for ProjectStatus {
     }
 }
 
-/// Project presentation preferences (color, icon, layout).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PresentationSettings {
     #[serde(default)]
@@ -51,7 +48,6 @@ pub struct PresentationSettings {
     pub pinned: bool,
 }
 
-/// A top-level Project aggregate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -62,10 +58,8 @@ pub struct Project {
     pub owner_id: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// The company the project belongs to, when a company owns it.
     #[serde(default)]
     pub company_id: Option<String>,
-    /// The folder the project's work lives in on this machine.
     #[serde(default)]
     pub folder: Option<String>,
 }
@@ -91,13 +85,11 @@ impl Project {
         }
     }
 
-    /// Put the project in a company.
     pub fn for_company(mut self, company_id: impl Into<String>) -> Self {
         self.company_id = Some(company_id.into());
         self
     }
 
-    /// Give the project a folder on this machine.
     pub fn in_folder(mut self, folder: impl Into<String>) -> Self {
         self.folder = Some(folder.into());
         self

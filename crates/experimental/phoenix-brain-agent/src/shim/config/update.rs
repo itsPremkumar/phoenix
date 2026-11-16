@@ -1,8 +1,3 @@
-//! Provider auto-update mechanism
-//!
-//! This module handles automatic updating of LLM provider information
-//! from the provider registry registry.
-
 use super::registry_client::Provider;
 use anyhow::{Context, Result};
 use std::time::{Duration, SystemTime};
@@ -12,14 +7,12 @@ use tracing::{debug, info, warn};
 use super::provider_registry::ProviderRegistry;
 use super::{Config, ProviderConfig};
 
-/// Provider update manager
 pub struct ProviderUpdater {
     provider_registry: ProviderRegistry,
     last_update: Option<SystemTime>,
 }
 
 impl ProviderUpdater {
-    /// Create a new ProviderUpdater
     pub fn new(provider_registry: ProviderRegistry) -> Self {
         Self {
             provider_registry,
@@ -27,7 +20,6 @@ impl ProviderUpdater {
         }
     }
 
-    /// Check if an update is needed based on the update interval
     pub fn should_update(&self, config: &Config) -> bool {
         if !config.provider_registry.enabled || !config.provider_registry.auto_update {
             return false;
@@ -36,7 +28,7 @@ impl ProviderUpdater {
         let interval = Duration::from_secs(config.provider_registry.update_interval_seconds);
 
         match self.last_update {
-            None => true, // Never updated, should update
+            None => true,
             Some(last) => {
                 let elapsed = SystemTime::now()
                     .duration_since(last)
@@ -46,11 +38,9 @@ impl ProviderUpdater {
         }
     }
 
-    /// Perform a provider update
     pub async fn update(&mut self, config: &mut Config) -> Result<UpdateResult> {
         info!("Starting provider update from provider registry registry");
 
-        // Check provider registry health first
         match self.provider_registry.health_check().await {
             Ok(healthy) if healthy => {
                 debug!("provider registry health check passed");
@@ -73,7 +63,6 @@ impl ProviderUpdater {
             }
         }
 
-        // Fetch providers from provider registry
         let providers = self
             .provider_registry
             .fetch_providers()
@@ -85,7 +74,6 @@ impl ProviderUpdater {
             providers.len()
         );
 
-        // Update config with provider information
         let mut updated_count = 0;
         for provider in providers {
             if self.update_provider_config(config, &provider) {
@@ -93,7 +81,6 @@ impl ProviderUpdater {
             }
         }
 
-        // Update last update timestamp
         self.last_update = Some(SystemTime::now());
 
         info!(
@@ -108,11 +95,9 @@ impl ProviderUpdater {
         })
     }
 
-    /// Update a single provider's configuration
     fn update_provider_config(&self, config: &mut Config, provider: &Provider) -> bool {
         debug!("Updating provider config for: {}", provider.id);
 
-        // Custom providers are a named BTreeMap — handle separately
         if provider.id == "custom" {
             return self.update_custom_provider_config(config, provider);
         }
@@ -134,7 +119,6 @@ impl ProviderUpdater {
         Self::apply_provider_update(provider_config, provider)
     }
 
-    /// Update a named custom provider (stored in BTreeMap)
     fn update_custom_provider_config(&self, config: &mut Config, provider: &Provider) -> bool {
         let customs = config
             .providers
@@ -159,12 +143,10 @@ impl ProviderUpdater {
         updated
     }
 
-    /// Apply a provider update to an Option<ProviderConfig>
     fn apply_provider_update(
         provider_config: &mut Option<ProviderConfig>,
         provider: &Provider,
     ) -> bool {
-        // Create or update provider config
         let mut updated = false;
         let new_config = provider_config.get_or_insert_with(|| {
             updated = true;
@@ -179,7 +161,6 @@ impl ProviderUpdater {
             }
         });
 
-        // Update base URL if provider specifies one
         if let Some(api_endpoint) = &provider.api_endpoint
             && new_config.base_url.as_ref() != Some(api_endpoint)
         {
@@ -187,9 +168,7 @@ impl ProviderUpdater {
             updated = true;
         }
 
-        // Update default model if not set and provider has models
         if new_config.default_model.is_none() && !provider.models.is_empty() {
-            // Use the first model as default
             new_config.default_model = Some(provider.models[0].id.clone());
             updated = true;
         }
@@ -197,7 +176,6 @@ impl ProviderUpdater {
         updated
     }
 
-    /// Start automatic update loop in the background
     pub async fn start_auto_update_loop(mut self, mut config: Config) {
         info!("Starting provider auto-update loop");
 
@@ -220,12 +198,10 @@ impl ProviderUpdater {
                 }
             }
 
-            // Sleep for a short period before checking again
             time::sleep(Duration::from_secs(60)).await;
         }
     }
 
-    /// Perform a one-time update (for manual updates)
     pub async fn update_once(config: &mut Config) -> Result<UpdateResult> {
         let provider_registry = ProviderRegistry::new(config.provider_registry.clone())?;
         let mut updater = Self::new(provider_registry);
@@ -233,19 +209,14 @@ impl ProviderUpdater {
     }
 }
 
-/// Result of a provider update operation
 #[derive(Debug, Clone)]
 pub struct UpdateResult {
-    /// Whether the update was successful
     pub success: bool,
-    /// Number of providers that were updated
     pub providers_updated: usize,
-    /// Error message if the update failed
     pub error: Option<String>,
 }
 
 impl UpdateResult {
-    /// Create a success result
     pub fn success(providers_updated: usize) -> Self {
         Self {
             success: true,
@@ -254,7 +225,6 @@ impl UpdateResult {
         }
     }
 
-    /// Create a failure result
     pub fn failure(error: String) -> Self {
         Self {
             success: false,

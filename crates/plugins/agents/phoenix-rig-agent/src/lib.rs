@@ -1,25 +1,3 @@
-//! Rig agent framework integration for Phoenix, on SurrealDB.
-//!
-//! This crate wires [rig](https://crates.io/crates/rig-core) — Phoenix's Rust
-//! agent framework — into the Phoenix workspace:
-//!
-//! * [`agent`] builds a rig agent from Phoenix's configuration
-//!   ([`PhoenixAgentBuilder`], [`PhoenixProvider`]);
-//! * [`tools`] are the built-in rig tools: file reading, directory listing and
-//!   fuzzy file search through Phoenix's own searcher;
-//! * [`session_log`] records rig sessions and turns to the shared SurrealDB
-//!   datastore through Phoenix's engine;
-//! * [`vector_store`] exposes SurrealDB as rig's vector/memory backend.
-//!
-//! Nothing in this crate reads an API key from the environment or calls a live
-//! provider: the tests run against rig's mock models and the engine's
-//! in-memory datastore.
-//!
-//! # Error handling
-//!
-//! All fallible operations report [`RigAgentError`], which wraps Phoenix's
-//! storage errors and this crate's own configuration failures.
-
 pub mod agent;
 pub mod session_log;
 pub mod tools;
@@ -33,16 +11,12 @@ pub use vector_store::{
     SurrealVectorStore, open_vector_store_from_url, vector_store_from_engine,
 };
 
-/// Everything that can go wrong in this crate.
 #[derive(Debug, thiserror::Error)]
 pub enum RigAgentError {
-    /// The agent or store was configured inconsistently.
     #[error("agent configuration error: {0}")]
     Config(String),
-    /// The datastore rejected a statement.
     #[error(transparent)]
     Storage(#[from] phoenix_storage_surrealdb::error::SurrealError),
-    /// A direct datastore connection (a vector store's own client) failed.
     #[error("datastore connection error: {0}")]
     Database(String),
 }
@@ -55,8 +29,6 @@ mod tests {
     use rig_core::tool::Tool;
     use rig_core::vector_store::{InsertDocuments, VectorStoreIndex, request::VectorSearchRequest};
 
-    // The tool schemas: unit structs built from plain functions, no provider,
-    // no API key, no network.
     #[test]
     fn tool_schemas_build_without_a_provider() {
         assert_eq!(ReadFileTool::NAME, "read_file");
@@ -71,9 +43,6 @@ mod tests {
             ("list_dir", ListDirTool.parameters()),
             ("search_files", SearchFilesTool.parameters()),
         ] {
-            // `parameters()` is the argument schema itself (a schemars JSON
-            // Schema), not a named tool descriptor: the tool's name lives on
-            // `NAME`/`description()`, asserted above.
             assert_eq!(
                 schema["type"], "object",
                 "{name}'s parameters must be an object schema"
@@ -85,8 +54,6 @@ mod tests {
         }
     }
 
-    // The agent assembles over a provider without touching the network or the
-    // environment: an empty credential is fine at build time.
     #[test]
     fn agent_builds_without_a_key() {
         let builder = PhoenixAgentBuilder::new(PhoenixProvider::OpenAi, "gpt-test")
@@ -104,9 +71,6 @@ mod tests {
         let _ = agent;
     }
 
-    // SurrealDB 4's SurrealQL parser overflows the default test stack (the
-    // same wall the storage crate's tests hit), so the body runs on a
-    // dedicated 64 MB-stack thread with its own single-thread runtime.
     #[test]
     fn session_log_roundtrip_on_in_memory_engine() {
         std::thread::Builder::new()
@@ -124,7 +88,6 @@ mod tests {
                         let log = RigSessionLog::new(engine)
                             .await
                             .expect("the session log schema applies");
-                        // Idempotent: a second pass over the schema must not fail.
                         log.apply_schema().await.expect("the schema is idempotent");
 
                         let session = log
@@ -151,7 +114,6 @@ mod tests {
                         assert_eq!(turns[1].role, "tool");
                         assert_eq!(turns[1].tool_name.as_deref(), Some("read_file"));
 
-                        // A second session's turns do not leak into the first's.
                         let other = log.start_session("other-agent").await.expect("a session");
                         assert!(
                             log.list_turns(&other)
@@ -167,9 +129,6 @@ mod tests {
             .expect("test body panicked");
     }
 
-    // The full vector round trip: write documents with their embeddings into
-    // the store, then rank them back — all through the deterministic mock
-    // embedding model, so no API key exists anywhere in the test.
     #[tokio::test]
     async fn vector_store_roundtrip_on_memory() {
         let store = open_vector_store_from_url(

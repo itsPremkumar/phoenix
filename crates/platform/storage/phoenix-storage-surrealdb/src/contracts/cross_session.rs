@@ -1,5 +1,3 @@
-//! Cross-session presence, inbox delivery, expiration, and repository contract.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use std::sync::Arc;
@@ -65,8 +63,6 @@ pub struct SessionMessageRow {
     pub read_at: Option<String>,
 }
 
-/// Durable proof that an inbox message entered the canonical transcript. A
-/// transport-level `read` flag alone is not this receipt.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionInputReceipt {
     pub input_id: String,
@@ -89,8 +85,6 @@ pub trait CrossSessionRepository: Send + Sync {
         false
     }
 
-    /// Commit the transcript message and inbox-consumption receipt atomically.
-    /// Older providers must refuse rather than acknowledge an unread message.
     async fn consume_session_message_into_history(
         &self,
         _input_id: &str,

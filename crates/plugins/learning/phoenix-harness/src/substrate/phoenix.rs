@@ -1,12 +1,3 @@
-//! The Phoenix substrate: the Phoenix agent runtime as a solver substrate.
-//!
-//! It carries the Phoenix surface, materialises an editable tree into the text and the
-//! components the runtime actually consumes, and runs one rollout under it.
-//!
-//! The trajectory is rendered into the shared grammar -- `[ACTION]`, `[OBSERVATION]`,
-//! `[ASSISTANT]` -- so the evidence a proposer reads is the same shape whichever substrate
-//! produced it.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +14,6 @@ use crate::spec::{Install, RunOutcome, RunRequest, Substrate};
 use crate::surface::phoenix_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-/// The Phoenix substrate.
 pub struct PhoenixSubstrate {
     config: Config,
     store: Arc<Store>,
@@ -34,10 +24,6 @@ pub struct PhoenixSubstrate {
 }
 
 impl PhoenixSubstrate {
-    /// What one rollout's model calls cost, read back from the usage journal.
-    ///
-    /// The agent runtime records every provider call against its run id; a rollout that
-    /// reports `0.0` without consulting it is claiming to have been free.
     async fn rollout_cost(&self, agent_run_id: Option<&str>) -> f64 {
         let Some(run_id) = agent_run_id else {
             return 0.0;
@@ -48,10 +34,6 @@ impl PhoenixSubstrate {
         }
     }
 
-    /// Build the substrate.
-    ///
-    /// The workspace root holds the throwaway directories the rollouts run in. The model is
-    /// the runtime's default when none is given.
     pub fn new(
         config: Config,
         store: Arc<Store>,
@@ -68,21 +50,15 @@ impl PhoenixSubstrate {
         }
     }
 
-    /// The model the rollouts use.
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
     }
 
-    /// The surface this substrate edits.
     pub fn surface(&self) -> &SurfaceSpec {
         &self.surface
     }
 
-    /// The system prompt a tree produces.
-    ///
-    /// The always-on text comes first, then the components are advertised by name and
-    /// description, so the model knows what it can invoke without paying for the bodies.
     pub fn compose_system_prompt(&self, tree: &HarnessTree) -> String {
         let mut parts: Vec<String> = Vec::new();
         for always_on in &self.surface.always_on {
@@ -149,12 +125,6 @@ impl PhoenixSubstrate {
         parts.join("\n\n")
     }
 
-    /// The hooks a tree carries.
-    ///
-    /// The surface validates events in their snake_case spelling (`pre_tool_use`) while
-    /// `HookConfig`'s serde accepts the variant name (`PreToolUse`); the entry is normalised
-    /// through the crate's own lenient parser first, so a hooks file that passes validation
-    /// does not silently lose its hooks at materialise time.
     fn hooks_of(&self, tree: &HarnessTree) -> Vec<phoenix_hooks::HookConfig> {
         let Some(file) = self.surface.hooks_file.as_deref() else {
             return Vec::new();
@@ -238,8 +208,6 @@ impl Substrate for PhoenixSubstrate {
         let workspace = run_dir.join("workspace");
         std::fs::create_dir_all(&workspace)?;
 
-        // The skills travel with the run: Phoenix discovers the project skills under
-        // `<workspace>/.phoenix/skills`.
         let skill_root = workspace.join(".phoenix").join("skills");
         for (name, body) in &install.skills {
             let dir = skill_root.join(name);
@@ -270,8 +238,6 @@ impl Substrate for PhoenixSubstrate {
 
         let mut trajectory: Vec<String> = Vec::new();
         let mut deliverable = String::new();
-        // The agent's own run id is what the usage journal is keyed on; capturing it lets the
-        // rollout report what its model calls actually cost instead of a placeholder zero.
         let mut agent_run_id: Option<String> = None;
         let mut events = runner.execute_turn_stream(thread_id, request.task_ref.clone());
         while let Some(event) = events.recv().await {
@@ -372,7 +338,6 @@ impl Substrate for PhoenixSubstrate {
     }
 }
 
-/// A short unique suffix, so two installs never collide.
 fn uuid_like() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -384,7 +349,6 @@ fn uuid_like() -> String {
     format!("{nanos:x}{count:x}")
 }
 
-/// Make a run id safe to use as a path segment.
 fn sanitize(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
     for ch in label.chars() {

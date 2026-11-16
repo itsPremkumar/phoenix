@@ -1,36 +1,10 @@
-//! Local OCR: the T3 fallback tier for image text extraction.
-//!
-//! A port of Alpha's `multimodal/engines/local.py::ocr_local` engine chain.
-//! Alpha runs RapidOCR in-process and shells out to Tesseract through
-//! pytesseract; Phoenix shells out to the same system `tesseract` binary
-//! directly, and records RapidOCR as the honest skip it is — an in-process
-//! Python engine Phoenix does not embed.
-//!
-//! Chain semantics carried over from Alpha:
-//!
-//! * engines run in order; the first one producing non-empty text wins, and
-//!   the rows of the engines that failed before it travel with the result;
-//! * an engine that is not installed is a `not_installed` skip row, never an
-//!   error and never a fabricated success;
-//! * an engine that ran and failed (or produced no text) is a failure row and
-//!   the chain advances;
-//! * when no engine ran at all the whole tier is skipped with one honest
-//!   `not_installed` row; when engines ran and all failed the tier is
-//!   exhausted with the full attempt list.
-//!
-//! Every subprocess is bounded: a 60-second timeout, a 1 MiB output cap, and
-//! the image itself is written to a temporary file that is removed afterwards.
-
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-/// The largest stdout one engine read accepts.
 const MAX_ENGINE_OUTPUT_BYTES: usize = 1024 * 1024;
-/// The longest one engine may run before Phoenix kills it.
 const ENGINE_TIMEOUT_SECONDS: u64 = 60;
 
-/// One attempt row, in Alpha's `chain.py` row shape.
 pub fn attempt_row(
     tier: &str,
     engine: &str,
@@ -47,25 +21,18 @@ pub fn attempt_row(
     })
 }
 
-/// The outcome of the local OCR tier.
 #[derive(Debug, Clone)]
 pub enum LocalOcrOutcome {
-    /// One engine produced text; the rows of the failed engines before it
-    /// travel with the result.
     Extracted {
         text: String,
         engine: &'static str,
         rows: Vec<Value>,
     },
-    /// Engines ran and all failed (or produced no text); the full attempt
-    /// list is attached.
     Exhausted { rows: Vec<Value> },
-    /// No engine was installed, so nothing ran; one honest skip row.
     NotInstalled { rows: Vec<Value> },
 }
 
 impl LocalOcrOutcome {
-    /// The attempt rows this outcome carries, for the response's `attempts`.
     pub fn rows(&self) -> &[Value] {
         match self {
             LocalOcrOutcome::Extracted { rows, .. }
@@ -74,7 +41,6 @@ impl LocalOcrOutcome {
         }
     }
 
-    /// The extracted text, when the tier succeeded.
     pub fn text(&self) -> Option<&str> {
         match self {
             LocalOcrOutcome::Extracted { text, .. } => Some(text),
@@ -82,7 +48,6 @@ impl LocalOcrOutcome {
         }
     }
 
-    /// The engine that produced the text, when the tier succeeded.
     pub fn engine(&self) -> Option<&'static str> {
         match self {
             LocalOcrOutcome::Extracted { engine, .. } => Some(engine),
@@ -91,12 +56,8 @@ impl LocalOcrOutcome {
     }
 }
 
-/// The settings of the local OCR tier.
 #[derive(Debug, Clone)]
 pub struct LocalOcrConfig {
-    /// The tesseract binary. `None` resolves `tesseract` from PATH; an
-    /// explicit path overrides it; an explicit empty string disables the
-    /// engine.
     pub tesseract_binary: Option<String>,
 }
 
@@ -108,11 +69,6 @@ impl Default for LocalOcrConfig {
     }
 }
 
-/// Run the local OCR tier over one image.
-///
-/// `run_binary` is the subprocess transport, injected so tests can drive the
-/// chain without a real tesseract install. The production transport runs the
-/// binary with the image path and reads bounded stdout.
 pub fn ocr_local(
     config: &LocalOcrConfig,
     image: &[u8],
@@ -122,9 +78,6 @@ pub fn ocr_local(
     let mut failures: Vec<Value> = Vec::new();
     let mut ran_any = false;
 
-    // Engine 1: RapidOCR. Alpha runs it in-process through
-    // rapidocr_onnxruntime; Phoenix embeds no Python runtime, so this engine
-    // is recorded as the honest skip it is rather than dropped silently.
     rows.push(attempt_row(
         "T3",
         "rapidocr",
@@ -133,8 +86,6 @@ pub fn ocr_local(
         None,
     ));
 
-    // Engine 2: Tesseract, the same system binary Alpha's pytesseract shells
-    // out to.
     let binary = match config.tesseract_binary.as_deref() {
         Some("") => None,
         Some(path) if !path.trim().is_empty() => Some(path.trim().to_string()),
@@ -194,17 +145,12 @@ pub fn ocr_local(
     LocalOcrOutcome::Exhausted { rows }
 }
 
-/// Why one binary transport failed.
 #[derive(Debug, Clone)]
 pub enum EngineFailure {
-    /// The binary is not installed or not runnable.
     NotInstalled(String),
-    /// The binary ran and failed (non-zero exit, timeout, unreadable output).
     Failed(String),
 }
 
-/// The production subprocess transport: run `binary` over the image and read
-/// bounded stdout.
 pub fn run_tesseract(binary: &str, image: &[u8]) -> Result<String, EngineFailure> {
     let temp =
         std::env::temp_dir().join(format!("phoenix-ocr-{}.png", uuid::Uuid::now_v7().simple()));
@@ -258,8 +204,6 @@ fn run_tesseract_staged(binary: &str, staged: &std::path::Path) -> Result<String
         .map_err(|_| EngineFailure::Failed("the OCR output is not valid UTF-8".to_string()))
 }
 
-/// The production entry point: run the local tier with the real transport and
-/// the configured binary.
 pub fn ocr_local_production(config: &LocalOcrConfig, image: &[u8]) -> LocalOcrOutcome {
     ocr_local(config, image, &run_tesseract)
 }
@@ -279,8 +223,6 @@ mod tests {
         let calls = std::cell::RefCell::new(0);
         let outcome = ocr_local(&config(), b"png", &|_binary, _image| {
             *calls.borrow_mut() += 1;
-            // Only tesseract is reachable through the transport; the rapidocr
-            // skip row is structural.
             Err(EngineFailure::NotInstalled(
                 "the OCR binary \"tesseract\" is not installed or not on PATH".to_string(),
             ))
@@ -322,7 +264,6 @@ mod tests {
             LocalOcrOutcome::Extracted { text, engine, rows } => {
                 assert_eq!(text, "extracted line");
                 assert_eq!(engine, "tesseract");
-                // The rapidocr skip row travels with the success.
                 assert_eq!(rows[0]["engine"], "rapidocr");
             }
             other => panic!("expected extracted, got {other:?}"),

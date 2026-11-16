@@ -1,13 +1,7 @@
-//! `phoenix queue` — line up the next instruction for a thread.
-//!
-//! A queued message is delivered with the thread's next turn, so an operator can tell a
-//! running session what to do next without interrupting it.
-
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 
-/// Run `phoenix queue THREAD_ID MESSAGE` or `phoenix queue --list THREAD_ID`.
 pub async fn run(thread_id: &str, message: Option<String>, list: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;

@@ -1,5 +1,3 @@
-//! Repository contracts and record re-exports for Phoenix persistence.
-
 pub use crate::records::affective;
 pub mod agent_message_repository;
 pub mod approval_repository;
@@ -267,8 +265,6 @@ pub use self::workforce_surface::{
     BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,
 };
 
-// Re-exports for the JCode-inspired feature set so consumers (API, CLI,
-// orchestrator) can import the durable types from the crate root.
 pub use self::assessment::{
     Assessment, AssessmentIteration, AssessmentRepository, AssessmentTarget,
 };

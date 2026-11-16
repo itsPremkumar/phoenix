@@ -1,8 +1,3 @@
-//! Phoenix Agent Eye Plugin (`phoenix.agent_eye`).
-//!
-//! Provides perceptual tracing, real-time agent observation, and multi-modal
-//! execution monitoring as an independent plugin crate.
-
 pub mod agent_eye;
 pub use agent_eye::*;
 

@@ -1,12 +1,3 @@
-//! Poll-based filesystem work source, with an injectable snapshotter and no
-//! watcher dependency. Snapshots/cursors contain fingerprints and metadata,
-//! never file contents. A first poll establishes a baseline; complete diffs
-//! are bounded and only a successful round advances the cursor.
-//!
-//! A cursor generation distinguishes repeated A -> B -> A -> B changes while
-//! keeping retries of one diff deterministic. Changed configuration resets
-//! the baseline rather than inventing deletions outside the new scope.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,15 +32,9 @@ pub type FsSnapshot = BTreeMap<String, FileSnapshot>;
 
 #[async_trait::async_trait]
 pub trait FsSnapshotter: Send + Sync {
-    /// Keys must be workdir-relative `/` paths, never absolute paths or
-    /// traversal. A snapshot is complete; returning a truncated map would
-    /// fabricate deletions and is not allowed.
     async fn snapshot(&self) -> Result<FsSnapshot, String>;
 }
 
-/// A real local metadata snapshotter over one approved root. The caller
-/// chooses the root; this adapter cannot broaden it through source config.
-/// Symlinks/reparse links are not followed. File content is never read.
 pub struct LocalFsSnapshotter {
     root: PathBuf,
 }
@@ -84,8 +69,6 @@ impl LocalFsSnapshotter {
                 if metadata.file_type().is_symlink() {
                     continue;
                 }
-                // Resolve each entry again before descending; do not traverse
-                // outside the chosen root even if a parent was replaced.
                 let resolved = path
                     .canonicalize()
                     .map_err(|_| "filesystem entry disappeared during snapshot".to_string())?;
@@ -93,8 +76,6 @@ impl LocalFsSnapshotter {
                     return Err("filesystem entry escaped the watch root".into());
                 }
                 if metadata.is_dir() {
-                    // Repository internals hold credentials, locks, and
-                    // high-churn metadata; they are not engineering inputs.
                     if entry.file_name() != ".git" {
                         pending.push(resolved);
                     }
@@ -149,8 +130,6 @@ impl FsSnapshotter for LocalFsSnapshotter {
 pub struct FsWatchSourceCfg {
     #[serde(default = "default_paths")]
     pub paths: Vec<String>,
-    /// Operator-written request carried on every change; event text cannot
-    /// override it or manufacture a human grant.
     #[serde(default)]
     pub prompt: String,
     #[serde(default = "default_enabled")]
@@ -192,8 +171,6 @@ pub struct FsWatchSource {
 }
 
 impl FsWatchSource {
-    /// Include a host-selected snapshot root in the cursor identity. Changing
-    /// roots establishes a new baseline, not false deletions in the old root.
     pub fn with_snapshot_identity(mut self, identity: &str) -> Self {
         self.config_key = ids::key(&["fs-watch-root", &self.config_key, identity]);
         self

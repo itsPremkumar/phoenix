@@ -1,5 +1,3 @@
-//! Host-scoped turns on the existing agent loop, not a second execution engine.
-
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use phoenix_core::{Budget, BudgetTracker, PhoenixError, Result, RunId, RunState};
@@ -9,9 +7,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AgentRunner, AgentTurnOutput, AgentTurnRequest};
 
-/// A trusted host execution request. Deliberately not deserializable: a model,
-/// source payload or API client cannot manufacture an invocation guard or
-/// silently widen the workspace, bot identity or budget of a run.
 pub struct ScopedAgentTurnRequest {
     pub turn: AgentTurnRequest,
     pub run_id: RunId,
@@ -26,14 +21,11 @@ pub struct ScopedAgentTurnRequest {
     pub guard: Arc<dyn ToolInvocationGuard>,
     pub processes: Arc<phoenix_tools::ToolExecutionScope>,
     pub process_policy: Option<phoenix_tools::SandboxPolicy>,
-    /// Host-assembled, bounded instructions. Original source data must remain
-    /// quoted and cannot grant permissions; the tool guard is authoritative.
     pub instructions: String,
     pub allow_delegation: bool,
 }
 
 impl AgentRunner {
-    /// Build a request-local runner, retaining every host policy and service.
     pub async fn scope_for_host_turn(&self, request: &ScopedAgentTurnRequest) -> Result<Self> {
         if request.owner_id.trim().is_empty()
             || request.owner_id.len() > 128
@@ -105,8 +97,6 @@ impl AgentRunner {
                 .map_err(PhoenixError::PermissionDenied)?;
         }
         runner.config.security.workspace_roots = vec![root];
-        // A bot is a persisted specialization, not a prompt that impersonates
-        // one. Unknown, paused or disabled profiles never fall back silently.
         if let Some(reference) = request.bot.as_deref() {
             if reference.trim().is_empty() || reference.len() > 256 {
                 return Err(PhoenixError::Invalid("invalid scoped bot reference".into()));
@@ -143,9 +133,6 @@ impl AgentRunner {
         if let Some(model) = request.model.as_deref() {
             runner = runner.with_model_override(model)?;
         }
-        // Cost reservations are made by the canonical router for every actual
-        // provider hop, including fallbacks and auxiliary work. The profile's
-        // narrower budget and the ticket's inherited budget both remain active.
         let profile_budget = Arc::new(BudgetTracker::new(runner.config.agent.budget));
         runner = runner.with_budget_observer(profile_budget.clone());
         runner.models = runner
@@ -183,7 +170,6 @@ impl AgentRunner {
         }
         let run_id = request.run_id;
         let thread_id = request.turn.thread_id;
-        // A retry is observation, never permission to repeat an admitted run.
         if let Some(existing) = runner.runs().get_run(run_id).await? {
             if existing.thread_id != thread_id.to_string()
                 || existing.input != request.turn.content
@@ -275,8 +261,6 @@ impl AgentRunner {
             .max_wall_clock_secs
             .unwrap_or(900)
             .min(1800);
-        // The canonical loop has a large future. Keep it on the heap so
-        // successive/retry turns do not exhaust Windows' small thread stack.
         let mut execution = Box::pin(runner.execute_turn_inner(
             thread_id,
             &request.turn.content,
@@ -455,10 +439,6 @@ mod tests {
         root: &std::path::Path,
         tool: &str,
     ) -> (AgentRunner, Arc<Provider>, SurrealRepositories) {
-        // The store's owner must be the same owner the turn runs as. A scoped
-        // turn re-scopes every repository to the request's owner, so a store
-        // opened under a different owner label makes the bot invisible to the
-        // turn that asks for it.
         let repositories =
             SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
@@ -482,7 +462,6 @@ mod tests {
             id: "scoped-model".into(),
             provider: "scoped-test".into(),
             model: "upstream-test".into(),
-            // This in-process deterministic provider has no external spending.
             tags: vec!["cost:free".into()],
             capabilities: Some(phoenix_core::Capabilities {
                 tool_calling: CapabilityState::Supported,
@@ -629,9 +608,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_bot_with_its_own_scope_gets_its_own_memory() {
-        // Two bots on one owner and one project used to share one memory
-        // partition, so one bot's work was another bot's memory. A bot that
-        // declares a scope of its own gets one.
         let directory = tempfile::tempdir().unwrap();
         let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
         let scoped_bot = repositories
@@ -687,14 +663,12 @@ mod tests {
         let scoped = runner.scope_for_host_turn(&first).await.unwrap();
         assert_eq!(scoped.memory_scope(), format!("bot:{}", scoped_bot.id));
 
-        // A second bot gets a second partition.
         let mut second = request(&repositories, directory.path()).await;
         second.bot = Some(other_bot.id.clone());
         let other = runner.scope_for_host_turn(&second).await.unwrap();
         assert_eq!(other.memory_scope(), format!("bot:{}", other_bot.id));
         assert_ne!(scoped.memory_scope(), other.memory_scope());
 
-        // A bot that declares no scope keeps the owner's memory.
         let plain = repositories
             .bots
             .create_bot(

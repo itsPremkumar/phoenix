@@ -25,30 +25,19 @@ use crate::{
     thinking::ThinkingEffortSupport,
 };
 
-/// Metadata about a provider's configuration requirements and capabilities
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderMetadata {
-    /// The unique identifier for this provider
     pub name: String,
-    /// Display name for the provider in UIs
     pub display_name: String,
-    /// Description of the provider's capabilities
     pub description: String,
-    /// The default/recommended model for this provider
     pub default_model: String,
-    /// A list of currently known models with their capabilities
     pub known_models: Vec<ModelInfo>,
-    /// Link to the docs where models can be found
     pub model_doc_link: String,
-    /// Required configuration keys
     pub config_keys: Vec<ConfigKey>,
-    /// step-by-step instructions for set up providers eg: api key
     #[serde(default)]
     pub setup_steps: Vec<String>,
-    /// Setup information exposed to clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<ProviderSetupMetadata>,
-    /// Structured deprecation information for providers kept for compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<ProviderDeprecation>,
 }
@@ -141,32 +130,20 @@ impl ProviderMetadata {
     }
 }
 
-/// Configuration key metadata for provider setup
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigKey {
-    /// The name of the configuration key (e.g., "API_KEY")
     pub name: String,
-    /// Whether this key is required for the provider to function
     pub required: bool,
-    /// Whether this key should be stored securely (e.g., in keychain)
     pub secret: bool,
-    /// Optional default value for the key
     pub default: Option<String>,
-    /// Whether this key should be configured using an OAuth flow
-    /// When true, the provider's configure_oauth() method will be called instead of prompting for manual input
     pub oauth_flow: bool,
-    /// Whether this OAuth flow uses the device code grant (RFC 8628)
-    /// When true, the user must enter a verification code in the browser
     #[serde(default)]
     pub device_code_flow: bool,
-    /// Whether this key should be shown prominently during provider setup
-    /// (onboarding, settings modal, CLI configure)
     #[serde(default)]
     pub primary: bool,
 }
 
 impl ConfigKey {
-    /// Create a new ConfigKey
     pub fn new(
         name: &str,
         required: bool,
@@ -185,10 +162,6 @@ impl ConfigKey {
         }
     }
 
-    /// Create a new ConfigKey that uses an OAuth flow for configuration
-    ///
-    /// This is used for providers that support OAuth authentication instead of manual API key entry.
-    /// When oauth_flow is true, the configuration system will call the provider's configure_oauth() method.
     pub fn new_oauth(
         name: &str,
         required: bool,
@@ -207,10 +180,6 @@ impl ConfigKey {
         }
     }
 
-    /// Create a new ConfigKey that uses OAuth device code flow (RFC 8628) for configuration
-    ///
-    /// Similar to new_oauth, but indicates the provider uses the device code grant where the user
-    /// must enter a verification code in the browser.
     pub fn new_oauth_device_code(
         name: &str,
         required: bool,
@@ -230,54 +199,34 @@ impl ConfigKey {
     }
 }
 
-/// How a model's thinking is replayed back to the provider on subsequent turns.
-///
-/// Cerebras rejects requests that replay `messages[].reasoning_content`, so such models
-/// declare an inline `content` form instead.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingPreservationFormat {
-    /// Prepend the thinking to the message content as plain text.
     ContentPrepend,
-    /// Prepend the thinking to the message content wrapped in `<think>` tags.
     ContentXml,
-    /// Replay in the separate `reasoning_content` field, the OpenAI-compatible default.
     ReasoningContent,
 }
 
-/// Information about a model's capabilities
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModelInfo {
-    /// The name of the model
     pub name: String,
-    /// The underlying model resolved from provider metadata, when the configured model is an alias or endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_model: Option<String>,
-    /// The maximum context length this model supports
     pub context_limit: Option<usize>,
-    /// Cost per token for input in USD (optional)
     pub input_token_cost: Option<f64>,
-    /// Cost per token for output in USD (optional)
     pub output_token_cost: Option<f64>,
-    /// Cost per cached input token read in USD
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_read_token_cost: Option<f64>,
-    /// Cost per input token written to cache in USD
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_token_cost: Option<f64>,
-    /// Currency for the costs (default: "$")
     pub currency: Option<String>,
-    /// Whether this model supports cache control
     pub supports_cache_control: Option<bool>,
-    /// Whether this model supports reasoning/thinking controls
     #[serde(default)]
     pub reasoning: bool,
-    /// Whether this model accepts image input; when set, overrides canonical detection
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_vision: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_preservation_format: Option<ThinkingPreservationFormat>,
-    /// Static params merged into the request body for this model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_params: Option<HashMap<String, Value>>,
 }
@@ -316,7 +265,6 @@ impl ModelInfo {
         self
     }
 
-    /// Create a new ModelInfo with cost information (per token)
     pub fn with_cost(
         name: impl Into<String>,
         context_limit: usize,
@@ -345,9 +293,6 @@ pub trait ProviderDescriptor {
     fn metadata() -> ProviderMetadata;
 }
 
-/// A message stream yields partial text content but complete tool calls, all within the Message object
-/// So a message with text will contain potentially just a word of a longer response, but tool calls
-/// messages will only be yielded once concatenated.
 #[cfg(not(target_arch = "wasm32"))]
 pub type MessageStream = Pin<
     Box<dyn Stream<Item = Result<(Option<Message>, Option<ProviderUsage>), ProviderError>> + Send>,
@@ -393,17 +338,10 @@ pub fn model_info_for_provider_model(provider_name: &str, model_name: &str) -> M
     }
 }
 
-/// Model IDs are case-sensitive; declarations apply only to the requested ID.
 pub fn find_declared_model<'a>(models: &'a [ModelInfo], model_name: &str) -> Option<&'a ModelInfo> {
     models.iter().find(|model| model.name == model_name)
 }
 
-/// Build `ModelInfo` for discovered model names, preferring metadata declared in
-/// provider configuration over the canonical registry.
-///
-/// Configured entries are authoritative: a statically declared model carries its
-/// own `context_limit`/`reasoning` values, which the canonical registry does not
-/// know about. Names absent from `configured` fall back to registry metadata.
 pub fn merge_configured_model_info(
     provider_name: &str,
     model_names: &[String],
@@ -428,7 +366,6 @@ pub fn known_models_from_registry(provider: &str) -> Vec<ModelInfo> {
         .collect()
 }
 
-/// Collect all chunks from a MessageStream into a single Message and ProviderUsage
 pub async fn collect_stream(
     mut stream: MessageStream,
 ) -> Result<(Message, ProviderUsage), ProviderError> {
@@ -443,17 +380,9 @@ pub async fn collect_stream(
         if let Some(msg) = msg_opt {
             final_message = Some(match final_message {
                 Some(mut prev) => {
-                    // A multi-block message is a complete unit from the
-                    // provider (e.g. a closing Thinking block bundled with the
-                    // start of subsequent content), not a raw incremental
-                    // delta — mirror Conversation::push's `content.len() == 1`
-                    // gate so thinking coalescing only fires for single-block
-                    // deltas, never absorbing the first block of a multi-block
-                    // chunk into the prior message's last block.
                     let is_single_block_delta = msg.content.len() == 1;
                     for new_content in msg.content {
                         match (&mut prev.content.last_mut(), &new_content) {
-                            // Coalesce consecutive text blocks
                             (
                                 Some(MessageContentBlock::Text(last_text)),
                                 MessageContentBlock::Text(new_text),
@@ -468,11 +397,6 @@ pub async fn collect_stream(
                             {
                                 last_text.text.push_str(&new_text.text);
                             }
-                            // Coalesce consecutive thinking blocks, mirroring
-                            // Conversation::push's signature rules: append while
-                            // the previous block is unsigned or the incoming
-                            // delta shares its signature; a signed block never
-                            // absorbs a differently-signed delta.
                             (
                                 Some(MessageContentBlock::Thinking(last_thinking)),
                                 MessageContentBlock::Thinking(new_thinking),
@@ -526,11 +450,9 @@ pub fn stream_from_single_message(message: Message, usage: ProviderUsage) -> Mes
     Box::pin(stream)
 }
 
-/// Base trait for AI providers (OpenAI, Anthropic, etc)
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait Provider: MaybeSend + MaybeSync {
-    /// Get the name of this provider instance
     fn get_name(&self) -> &str;
 
     fn provider_session_id(&self) -> Option<String> {
@@ -541,7 +463,6 @@ pub trait Provider: MaybeSend + MaybeSync {
         Ok(())
     }
 
-    /// Primary streaming method that all providers must implement.
     async fn stream(
         &self,
         model_config: &ModelConfig,
@@ -561,11 +482,6 @@ pub trait Provider: MaybeSend + MaybeSync {
         collect_stream(stream).await
     }
 
-    /// Resolve the effective context limit for a model.
-    ///
-    /// `override_limit` is consumer policy and takes precedence over provider
-    /// configuration and discovery. The method is infallible because providers
-    /// fall through to canonical metadata and the global default.
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
         crate::context_limit::ContextLimitResolver::new(self.get_name())
             .resolve(model, override_limit, || async { Ok(None) })
@@ -597,10 +513,6 @@ pub trait Provider: MaybeSend + MaybeSync {
         false
     }
 
-    /// Fetch inventory models filtered by canonical registry and usability.
-    ///
-    /// When `toolshim` is true, models that lack native tool-call support are
-    /// retained because the toolshim layer emulates tool calling.
     async fn fetch_recommended_models(&self, toolshim: bool) -> Result<Vec<String>, ProviderError> {
         let all_models = self.fetch_supported_models().await?;
 
@@ -614,7 +526,6 @@ pub trait Provider: MaybeSend + MaybeSync {
 
         let provider_name = self.get_name();
 
-        // Get all text-capable models with their release dates
         let mut models_with_dates: Vec<(String, Option<String>)> = all_models
             .iter()
             .filter_map(|model| {
@@ -645,7 +556,6 @@ pub trait Provider: MaybeSend + MaybeSync {
             })
             .collect();
 
-        // Sort by release date (most recent first), then alphabetically for models without dates
         models_with_dates.sort_by(|a, b| match (&a.1, &b.1) {
             (Some(date_a), Some(date_b)) => date_b.cmp(date_a),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -692,10 +602,6 @@ pub trait Provider: MaybeSend + MaybeSync {
         ))
     }
 
-    /// Whether the provider manages its own conversation context (e.g. CLI
-    /// wrappers like Claude Code or Gemini CLI). When true, goose-side
-    /// context management such as tool-pair summarization is skipped because
-    /// the provider's internal state is the source of truth.
     fn manages_own_context(&self) -> bool {
         false
     }
@@ -708,17 +614,6 @@ pub trait Provider: MaybeSend + MaybeSync {
         !self.manages_own_context()
     }
 
-    /// Configure OAuth authentication for this provider
-    ///
-    /// This method is called when a provider has configuration keys marked with oauth_flow = true.
-    /// Providers that support OAuth should override this method to implement their specific OAuth flow.
-    ///
-    /// # Returns
-    /// * `Ok(())` if OAuth configuration succeeds and credentials are saved
-    /// * `Err(ProviderError)` if OAuth fails or is not supported by this provider
-    ///
-    /// # Default Implementation
-    /// The default implementation returns an error indicating OAuth is not supported.
     async fn configure_oauth(&self) -> Result<(), ProviderError> {
         Err(ProviderError::ExecutionError(
             "OAuth configuration not supported by this provider".to_string(),
@@ -735,22 +630,14 @@ pub trait Provider: MaybeSend + MaybeSync {
         Ok(())
     }
 
-    /// How this provider participates in thinking-effort selection. Providers
-    /// that manage reasoning through an external harness report the harness's
-    /// advertised capability; the default keeps the model-name-based path.
     fn thinking_effort_support(&self) -> ThinkingEffortSupport {
         ThinkingEffortSupport::Unspecified
     }
 
-    /// Subscribe to provider-managed thinking-effort capability changes.
-    /// Providers without an asynchronous capability source return `None`.
     fn subscribe_thinking_effort_support(&self) -> Option<watch::Receiver<ThinkingEffortSupport>> {
         None
     }
 
-    /// Forward a thinking-effort selection to the provider. Returns `Ok(true)`
-    /// when the provider applied the value itself (no provider recreation
-    /// needed); `Ok(false)` when the caller should use the legacy path.
     async fn set_thinking_effort(
         &self,
         _session_id: &str,
@@ -759,9 +646,6 @@ pub trait Provider: MaybeSend + MaybeSync {
         Ok(false)
     }
 
-    /// Apply a session's model selection after the provider is installed.
-    /// Providers that manage their own model (e.g. ACP harnesses) override
-    /// this to sync the selection before the first prompt.
     async fn apply_model_selection(
         &self,
         _model_config: &ModelConfig,
@@ -984,8 +868,6 @@ mod tests {
 
         let delta =
             |t: &str, sig: &str| Ok((Some(Message::assistant().with_thinking(t, sig)), None));
-        // Two complete, independently-signed thinking blocks streamed back to
-        // back must stay separate, not merge into one.
         let stream = stream::iter([delta("first", "sig-a"), delta("second", "sig-b")]);
 
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
@@ -1008,8 +890,6 @@ mod tests {
 
         let delta =
             |t: &str, sig: &str| Ok((Some(Message::assistant().with_thinking(t, sig)), None));
-        // An unsigned body streamed as several deltas, closed by a delta that
-        // finally carries the signature — the whole block adopts it.
         let stream = stream::iter([
             delta("Thinking", ""),
             delta(" more", ""),
@@ -1034,9 +914,6 @@ mod tests {
 
         let delta =
             |t: &str, sig: &str| Ok((Some(Message::assistant().with_thinking(t, sig)), None));
-        // An unsigned delta arriving after a signed (closed) block belongs to
-        // the next block, not the closed one — signature-at-end streams emit
-        // the first text of block N+1 before its own signature.
         let stream = stream::iter([delta("first", "sig-a"), delta("second", "")]);
 
         let (message, _) = collect_stream(Box::pin(stream)).await.unwrap();
@@ -1058,13 +935,6 @@ mod tests {
         use futures::stream;
 
         let unsigned_delta = |t: &str| Ok((Some(Message::assistant().with_thinking(t, "")), None));
-        // A single chunk that already bundles a complete (signed) Thinking
-        // block with subsequent content is a structured unit from the
-        // provider, not a raw delta — its first block must not merge into
-        // whatever unsigned Thinking preceded it (mirrors Conversation::push's
-        // `content.len() == 1` gate). Regression for a maintainer-caught bug:
-        // this used to sign the concatenation of "prior" + "next", erasing
-        // the block boundary.
         let multi_block = Ok((
             Some(
                 Message::assistant()
@@ -1120,7 +990,6 @@ mod tests {
 
     #[test]
     fn test_model_info_creation() {
-        // Test direct ModelInfo creation
         let info = ModelInfo {
             name: "test-model".to_string(),
             resolved_model: None,
@@ -1138,7 +1007,6 @@ mod tests {
         };
         assert_eq!(info.context_limit, Some(1000));
 
-        // Test equality
         let info2 = ModelInfo {
             name: "test-model".to_string(),
             resolved_model: None,
@@ -1156,7 +1024,6 @@ mod tests {
         };
         assert_eq!(info, info2);
 
-        // Test inequality
         let info3 = ModelInfo {
             name: "test-model".to_string(),
             resolved_model: None,

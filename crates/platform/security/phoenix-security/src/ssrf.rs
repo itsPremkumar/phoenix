@@ -1,15 +1,7 @@
-//! Egress control for network-capable tools.
-//!
-//! Server-side request forgery is the dominant risk of any agent that can fetch URLs. The guard
-//! validates scheme, credentials and host, then validates every resolved IP address — including
-//! the ones returned by a redirect target — because a hostname check alone is bypassable via DNS
-//! rebinding or a redirect to `169.254.169.254`.
-
 use std::net::{IpAddr, Ipv4Addr};
 
 use url::Url;
 
-/// Errors raised by the egress guard.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EgressError {
     #[error("scheme `{0}` is not allowed; only http and https are permitted")]
@@ -26,13 +18,9 @@ pub enum EgressError {
     NoHost,
 }
 
-/// Policy for outbound HTTP.
 #[derive(Debug, Clone)]
 pub struct EgressPolicy {
-    /// Allow loopback/private/link-local targets. Required for local model servers, dangerous
-    /// for anything reachable from a model-generated URL.
     pub allow_private_networks: bool,
-    /// Optional allow-list of hostnames (`example.com` or `*.example.com`).
     pub allowed_hosts: Option<Vec<String>>,
     pub denied_hosts: Vec<String>,
     pub allow_http: bool,
@@ -50,8 +38,6 @@ impl Default for EgressPolicy {
 }
 
 impl EgressPolicy {
-    /// Permissive policy for local-only deployments (still blocks link-local metadata IPs unless
-    /// private networks are explicitly allowed).
     pub fn local() -> Self {
         Self {
             allow_private_networks: true,
@@ -59,7 +45,6 @@ impl EgressPolicy {
         }
     }
 
-    /// Validate a URL before the request is issued.
     pub fn check_url(&self, url: &Url) -> Result<(), EgressError> {
         match url.scheme() {
             "https" => {}
@@ -73,7 +58,6 @@ impl EgressPolicy {
         self.check_host(host)
     }
 
-    /// Validate a hostname without DNS resolution (also used for redirect targets).
     pub fn check_host(&self, host: &str) -> Result<(), EgressError> {
         let host_lower = host.to_ascii_lowercase();
         if self
@@ -112,8 +96,6 @@ impl EgressPolicy {
         Ok(())
     }
 
-    /// Validate the addresses a host resolved to. Call this after DNS resolution and after every
-    /// redirect.
     pub fn check_resolved(&self, host: &str, addrs: &[IpAddr]) -> Result<(), EgressError> {
         if self.allow_private_networks {
             return Ok(());
@@ -139,7 +121,6 @@ fn host_matches(host: &str, pattern: &str) -> bool {
     }
 }
 
-/// Whether an address must never be reached by a model-initiated request.
 pub fn is_blocked_ip(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_blocked_v4(v4),
@@ -150,8 +131,8 @@ pub fn is_blocked_ip(ip: &IpAddr) -> bool {
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
-                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link local fe80::/10
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -164,9 +145,7 @@ fn is_blocked_v4(ip: &Ipv4Addr) -> bool {
         || ip.is_documentation()
         || ip.is_unspecified()
         || ip.is_multicast()
-        // 100.64.0.0/10 carrier-grade NAT
         || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
-        // 169.254.169.254 cloud metadata (covered by link-local, kept explicit for clarity)
         || ip.octets() == [169, 254, 169, 254]
 }
 

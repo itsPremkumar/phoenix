@@ -1,7 +1,3 @@
-//! Configuration Module
-//!
-//! Handles application configuration loading, validation, and management.
-
 pub(crate) mod alias_merge;
 mod current;
 #[cfg(unix)]
@@ -34,7 +30,5 @@ pub use types::*;
 pub use update::{ProviderUpdater, UpdateResult};
 pub use wire_dialect::WireDialect;
 
-// `merge_provider_keys` is internal to the crate but must be reachable
-// from the regression tests in `src/tests/merge_provider_keys_test.rs`.
 #[cfg(test)]
 pub(crate) use types::merge_provider_keys;

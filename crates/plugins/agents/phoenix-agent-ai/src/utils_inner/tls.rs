@@ -3,11 +3,6 @@ use std::sync::{Arc, LazyLock};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
 
-// The OS trust store, loaded once per process: reqwest reloads it on every
-// `ClientBuilder::build`, which pays 75-85 ms per client on macOS. Keep only
-// the roots `RootCertStore::add` accepts (reqwest's skip-invalid rule), so
-// `add_root_certificate` below cannot fail the build on a real store's
-// ancient certificates.
 static NATIVE_CERTS: LazyLock<Vec<CertificateDer<'static>>> = LazyLock::new(|| {
     let mut roots = rustls::RootCertStore::empty();
     let mut certs = Vec::new();
@@ -41,19 +36,10 @@ static EXTRA_CERTS: LazyLock<Vec<CertificateDer<'static>>> = LazyLock::new(|| {
             "NODE_EXTRA_CA_CERTS could not be fully loaded; keeping certificates loaded before the error"
         );
     }
-    // Node keeps the valid prefix and stops at the first PEM or DER error.
     certs
 });
 
-/// # Panics
-///
-/// Never: every certificate below is a DER blob the root-store filter or
-/// the PEM parser already accepted.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
-    // `tls_certs_only` (reqwest 0.13) replaces `tls_built_in_native_certs(false)`
-    // + `add_root_certificate`: the client trusts exactly the preloaded OS
-    // store and the NODE_EXTRA_CA_CERTS bundle, never reqwest's own
-    // per-`build` reload of the platform trust store.
     let roots = NATIVE_CERTS
         .iter()
         .chain(EXTRA_CERTS.iter())

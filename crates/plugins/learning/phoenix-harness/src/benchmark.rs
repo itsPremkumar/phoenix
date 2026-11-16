@@ -1,10 +1,3 @@
-//! A file-based benchmark: the tasks live in a JSON file, the base harness lives in a
-//! directory, and the solver is a substrate.
-//!
-//! This is what makes the method runnable without a third-party benchmark harness. The
-//! benchmark seam is the same seam the reference implementation uses: an adapter supplies the
-//! tasks, the base harness, the rollout and the judge, and the method does the rest.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,33 +14,23 @@ use crate::spec::{
 use crate::surface::phoenix_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-/// One task of a file-based benchmark.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileTask {
-    /// The task's id. It is also the namespace segment.
     pub id: String,
-    /// The practice area the task belongs to. It groups the library.
     pub domain: String,
-    /// The task, as the agent receives it.
     pub prompt: String,
-    /// The source material the work is done against, as a directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PathBuf>,
-    /// The criteria a judge applies to this task's deliverable, when the benchmark ships
-    /// no judge of its own. They are stripped from what the solver sees.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub criteria: Vec<String>,
 }
 
-/// The tasks of a file-based benchmark.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FileTaskSet {
-    /// The tasks.
     pub tasks: Vec<FileTask>,
 }
 
 impl FileTaskSet {
-    /// Read a task file.
     pub fn load(path: &Path) -> Result<Self> {
         let body = std::fs::read_to_string(path).map_err(|error| {
             HarnessError::Config(format!(
@@ -55,7 +38,6 @@ impl FileTaskSet {
                 path.display()
             ))
         })?;
-        // Both shapes are accepted: a bare list, and an object with a `tasks` key.
         if let Ok(set) = serde_json::from_str::<FileTaskSet>(&body) {
             return Ok(set);
         }
@@ -68,7 +50,6 @@ impl FileTaskSet {
         Ok(Self { tasks })
     }
 
-    /// Write a task file.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -78,20 +59,13 @@ impl FileTaskSet {
     }
 }
 
-/// A judge that checks a deliverable against required fragments.
-///
-/// It is deliberately simple: the point is that a score exists at all, so that the selection
-/// has something to be compared against. A benchmark with a real judge plugs in through
-/// [`BenchmarkAdapter::score`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FragmentRubric {
-    /// The fragments each task's deliverable must contain, keyed by task id.
     #[serde(default)]
     pub required: BTreeMap<String, Vec<String>>,
 }
 
 impl FragmentRubric {
-    /// Read a rubric file.
     pub fn load(path: &Path) -> Result<Self> {
         let body = std::fs::read_to_string(path).map_err(|error| {
             HarnessError::Config(format!(
@@ -102,7 +76,6 @@ impl FragmentRubric {
         Ok(serde_json::from_str(&body)?)
     }
 
-    /// Score one deliverable.
     pub fn score(&self, task_id: &str, deliverable: &str) -> Option<Score> {
         let fragments = self.required.get(task_id)?;
         if fragments.is_empty() {
@@ -122,7 +95,6 @@ impl FragmentRubric {
     }
 }
 
-/// A benchmark whose tasks come from a file and whose base harness comes from a directory.
 pub struct FileTaskAdapter {
     spec: BenchSpec,
     substrate: Arc<dyn Substrate>,
@@ -134,7 +106,6 @@ pub struct FileTaskAdapter {
 }
 
 impl FileTaskAdapter {
-    /// Build the adapter.
     pub fn new(
         name: &str,
         tasks: FileTaskSet,
@@ -179,32 +150,24 @@ impl FileTaskAdapter {
         })
     }
 
-    /// Attach a judge that applies each task's own criteria to its deliverable.
-    ///
-    /// The deterministic rubric, when one was given, still runs first: a benchmark that can
-    /// score without a model should.
     pub fn with_judge(mut self, judge: Arc<dyn TaskJudge>) -> Self {
         self.judge = Some(judge);
         self
     }
 
-    /// The default wall-clock budget of one rollout, in seconds.
     pub fn with_rollout_timeout(mut self, seconds: u64) -> Self {
         self.rollout_timeout = seconds.max(1);
         self
     }
 
-    /// The surface the substrate edits.
     pub fn surface(&self) -> SurfaceSpec {
         phoenix_surface()
     }
 
-    /// The tasks.
     pub fn tasks(&self) -> &FileTaskSet {
         &self.tasks
     }
 
-    /// The base harness directory.
     pub fn base_dir(&self) -> &Path {
         &self.base_dir
     }
@@ -266,9 +229,6 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
             crate::report::harness_fingerprint(harness_dir.unwrap_or(self.base_dir.as_path()));
         let run_dir = self.substrate.run_root(&run_id);
 
-        // A finished rollout whose marker still names this configuration is reused as-is:
-        // re-running it would pay twice for the same evidence. A missing or stale marker
-        // re-rolls, and the reason is recorded where the run was headed.
         if crate::runmark::is_complete(&run_dir, harness_dir) {
             return Ok(RunExecution {
                 run_dir,
@@ -332,8 +292,6 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         if !deliverable.trim().is_empty() {
             files.insert("deliverable.md".to_string(), deliverable);
         }
-        // The rollout's own workspace files are artefacts too, and a benchmark that judges
-        // the *set* of files rather than one body needs to see them.
         if let Ok(listing) = std::fs::read_to_string(run_dir.join("files.json")) {
             if let Ok(paths) = serde_json::from_str::<Vec<String>>(&listing) {
                 for path in paths {
@@ -412,11 +370,6 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
     }
 }
 
-/// Wait for an async judge from a sync caller.
-///
-/// Inside a multi-threaded runtime this parks the calling thread without blocking a worker;
-/// outside any runtime it spins up a throwaway one. The judge path runs once per selection,
-/// so the cost is paid where it is affordable.
 fn wait_for<T>(future: impl std::future::Future<Output = T>) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
@@ -430,23 +383,13 @@ fn wait_for<T>(future: impl std::future::Future<Output = T>) -> T {
     }
 }
 
-/// A substrate that simulates a rollout without calling a model.
-///
-/// It exists so the whole loop -- propose, probe, compose, select, reflect, store -- can be
-/// exercised against a real task file and a real base harness before any money is spent.
-/// The deliverable it produces depends on the harness, so a run that carries a skill is
-/// visibly better than one that does not.
 pub struct DemoSubstrate {
-    /// The directory the simulated rollouts are written to.
     pub workspace: PathBuf,
-    /// The skill whose presence makes the deliverable complete.
     pub marker_skill: String,
-    /// What one simulated rollout is recorded as costing.
     pub cost_usd: f64,
 }
 
 impl DemoSubstrate {
-    /// Build the substrate.
     pub fn new(workspace: impl Into<PathBuf>) -> Self {
         Self {
             workspace: workspace.into(),
@@ -455,7 +398,6 @@ impl DemoSubstrate {
         }
     }
 
-    /// What one simulated rollout is recorded as costing.
     pub fn with_cost(mut self, cost_usd: f64) -> Self {
         self.cost_usd = cost_usd;
         self
@@ -544,7 +486,6 @@ impl Substrate for DemoSubstrate {
     }
 }
 
-/// Make a run id safe to use as a path segment.
 fn sanitize(label: &str) -> String {
     label
         .chars()

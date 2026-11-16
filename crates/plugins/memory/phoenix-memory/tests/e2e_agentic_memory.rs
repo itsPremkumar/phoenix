@@ -1,20 +1,3 @@
-//! Tier 1, 2, 3, 4 Comprehensive Integration Tests for Phoenix Agentic Memory
-//!
-//! Covers:
-//! - F6: 6 Lifecycle Feedback Loops (Dreamer, Consolidator, Reflector, Forgetter, Elaborator, Reconciler)
-//! - F8: Untrusted Evidence Boundary (`UNTRUSTED_PREFIX`, `ClaimGrounder`)
-//! - F9: Agent Memory Tools & Services (`remember`, `recall`, `context`, `reflect`, `forget`, `upload`, `inspect`)
-//! - F10: Host Lifecycle Supervision (`run_owner_pass`, durable watermarking, reports)
-//! - Tier 2: Boundary & Corner Cases (missing fields, invalid inputs, ungrounded reflections, empty topics)
-//! - Tier 3: Cross-Feature Interactions (Episodic -> Consolidation -> Semantic; Due Intention -> Derivation;
-//!   Authoritative vs Experiential -> Uncertainty Dilemma; Forgetter Decay -> Recall Exclusion)
-//! - Tier 4: Real-World Scenarios (Multi-turn realistic agent memory session with reflection, consolidation,
-//!   forgetting, and recall)
-//!
-//! Architectural Constraints:
-//! - Zero raw SurrealQL in `phoenix-memory` (Gate G3 compliant).
-//! - 64MB thread stack for SurrealQL AST & execution recursion on Windows.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -63,10 +46,6 @@ async fn create_test_service(owner: &str) -> MemoryService {
         .expect("apply substrate schema");
     MemoryService::new(store).for_owner(owner)
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 9 — AGENT MEMORY TOOLS & SERVICES
-// ===========================================================================
 
 #[test]
 fn test_f9_tools_remember_basic_assertion() {
@@ -195,16 +174,11 @@ fn test_f9_tools_forget_soft_deletes_and_keeps_audit() {
         let s_f = out_f.structured.unwrap();
         assert_eq!(s_f["state"], json!("forgotten"));
 
-        // Audit check: Record remains inspectable in "forgotten" state
         let out_i = inspect.execute(&json!({ "record_id": id })).await;
         assert!(!out_i.is_error);
         assert_eq!(out_i.structured.unwrap()["state"], json!("forgotten"));
     });
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 6 & 10 — LIFECYCLE FEEDBACK LOOPS & SUPERVISION
-// ===========================================================================
 
 #[test]
 fn test_f6_f10_lifecycle_runner_executes_pass_and_saves_watermark() {
@@ -228,7 +202,6 @@ fn test_f6_f10_lifecycle_pass_tracks_open_uncertainties() {
         let remember = MemoryRememberTool::new(service.clone());
         let upload = MemoryUploadTool::new(service.clone());
 
-        // Create cross-stream conflict (authoritative vs experiential)
         upload
             .execute(&json!({
                 "title": "node_version",
@@ -254,10 +227,6 @@ fn test_f6_f10_lifecycle_pass_tracks_open_uncertainties() {
         );
     });
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 8 — UNTRUSTED EVIDENCE BOUNDARY
-// ===========================================================================
 
 #[test]
 fn test_f8_untrusted_evidence_framing_in_reflect_tool() {
@@ -285,10 +254,6 @@ fn test_f8_untrusted_evidence_framing_in_reflect_tool() {
     });
 }
 
-// ===========================================================================
-// TIER 2: BOUNDARY & CORNER CASES
-// ===========================================================================
-
 #[test]
 fn test_tier2_tool_missing_required_parameters() {
     run_test(|| async {
@@ -297,21 +262,18 @@ fn test_tier2_tool_missing_required_parameters() {
         let inspect = MemoryInspectTool::new(service.clone());
         let forget = MemoryForgetTool::new(service.clone());
 
-        // Remember missing "content"
         let out_r = remember.execute(&json!({})).await;
         assert!(
             out_r.is_error,
             "Remember tool must fail when content is missing"
         );
 
-        // Inspect missing "record_id"
         let out_i = inspect.execute(&json!({})).await;
         assert!(
             out_i.is_error,
             "Inspect tool must fail when record_id is missing"
         );
 
-        // Forget missing "record_id"
         let out_f = forget.execute(&json!({})).await;
         assert!(
             out_f.is_error,
@@ -359,7 +321,6 @@ fn test_tier2_tool_recall_empty_query() {
         let recall = MemoryRecallTool::new(service.clone());
 
         let out = recall.execute(&json!({ "query": "", "limit": 10 })).await;
-        // Empty queries are rejected at the tool boundary without panic.
         assert!(out.is_error);
         assert!(out.content.contains("query is required"));
     });
@@ -386,19 +347,13 @@ fn test_tier2_tool_cross_owner_isolation_enforced() {
             .unwrap()
             .to_string();
 
-        // Bob cannot inspect Alice's record
         let out_i = inspect_bob.execute(&json!({ "record_id": id_a })).await;
         assert!(out_i.is_error, "Bob must not inspect Alice's record");
 
-        // Bob cannot forget Alice's record
         let out_f = forget_bob.execute(&json!({ "record_id": id_a })).await;
         assert!(out_f.is_error, "Bob must not forget Alice's record");
     });
 }
-
-// ===========================================================================
-// TIER 3: CROSS-FEATURE INTERACTIONS
-// ===========================================================================
 
 #[test]
 fn test_tier3_episodic_to_consolidation_to_semantic_knowledge() {
@@ -406,7 +361,6 @@ fn test_tier3_episodic_to_consolidation_to_semantic_knowledge() {
         let service = create_test_service(OWNER_ALICE).await;
         let remember = MemoryRememberTool::new(service.clone());
 
-        // Write 3 experiential observations about the same topic to trigger consolidation threshold
         for i in 1..=3 {
             remember
                 .execute(&json!({
@@ -422,7 +376,6 @@ fn test_tier3_episodic_to_consolidation_to_semantic_knowledge() {
             .await
             .expect("lifecycle pass");
 
-        // Consolidator pass evaluated records
         assert!(pass.watermark_saved);
     });
 }
@@ -433,7 +386,6 @@ fn test_tier3_prospective_intention_due_lifecycle_derivation() {
         let service = create_test_service(OWNER_ALICE).await;
         let remember = MemoryRememberTool::new(service.clone());
 
-        // Write prospective intention that is already due (asserted in the past)
         let past_time = (chrono::Utc::now() - chrono::Duration::hours(2))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
 
@@ -465,7 +417,6 @@ fn test_tier3_contradiction_reconciler_uncertainty_dilemma() {
         let upload = MemoryUploadTool::new(service.clone());
         let remember = MemoryRememberTool::new(service.clone());
 
-        // 1. Authoritative upload
         let out_auth = upload
             .execute(&json!({
                 "title": "db_port",
@@ -474,7 +425,6 @@ fn test_tier3_contradiction_reconciler_uncertainty_dilemma() {
             .await;
         assert!(!out_auth.is_error);
 
-        // 2. Conflicting experiential observation on same subject
         let out_exp = remember
             .execute(&json!({
                 "content": "Empirical check: DB observed listening on port 6432",
@@ -509,17 +459,14 @@ fn test_tier3_decay_forgetter_and_hybrid_recall_exclusion() {
             .unwrap()
             .to_string();
 
-        // Recall initially finds it
         let rec1 = recall
             .execute(&json!({ "query": "test fixture credentials xyz-987", "limit": 5 }))
             .await;
         let hits1 = rec1.structured.unwrap()["hits"].as_array().unwrap().clone();
         assert!(!hits1.is_empty());
 
-        // Soft forget
         forget.execute(&json!({ "record_id": id })).await;
 
-        // Recall after forget excludes it
         let rec2 = recall
             .execute(&json!({ "query": "test fixture credentials xyz-987", "limit": 5 }))
             .await;
@@ -531,10 +478,6 @@ fn test_tier3_decay_forgetter_and_hybrid_recall_exclusion() {
         );
     });
 }
-
-// ===========================================================================
-// TIER 4: REAL-WORLD SCENARIOS
-// ===========================================================================
 
 #[test]
 fn test_tier4_real_world_agent_multiturn_session() {
@@ -548,7 +491,6 @@ fn test_tier4_real_world_agent_multiturn_session() {
         let reflect = MemoryReflectTool::new(service.clone());
         let inspect = MemoryInspectTool::new(service.clone());
 
-        // Stage 1: Agent ingests authoritative specification
         let out_up = upload
             .execute(&json!({
                 "title": "phoenix_service_architecture",
@@ -561,7 +503,6 @@ fn test_tier4_real_world_agent_multiturn_session() {
             .unwrap()
             .to_string();
 
-        // Stage 2: Agent performs interactive coding session, recording context and observations
         let out_ctx = remember
             .execute(&json!({
                 "content": "Session 101: Implementing user authentication gRPC client in Rust",
@@ -580,7 +521,6 @@ fn test_tier4_real_world_agent_multiturn_session() {
             .await;
         assert!(!out_obs.is_error);
 
-        // Stage 3: Agent queries context during session
         let ctx_res = context
             .execute(
                 &json!({ "task": "configure mTLS certificate SAN for gRPC client", "limit": 5 }),
@@ -589,19 +529,16 @@ fn test_tier4_real_world_agent_multiturn_session() {
         assert!(!ctx_res.is_error);
         assert!(ctx_res.content.contains("gRPC") || ctx_res.content.contains("mTLS"));
 
-        // Stage 4: Lifecycle pass runs (consolidation, reflection, watermarks)
         let pass = run_owner_pass(service.repository(), OWNER_ALICE, TOOL_SCOPE)
             .await
             .expect("Stage 4 lifecycle pass");
         assert!(pass.watermark_saved);
 
-        // Stage 5: Reflection synthesis across traces and observations
         let out_ref = reflect
             .execute(&json!({ "topic": "gRPC mTLS", "limit": 5 }))
             .await;
         assert!(!out_ref.is_error);
 
-        // Stage 6: Next session — agent recalls knowledge and inspects provenance
         let out_rec = recall
             .execute(&json!({ "query": "Phoenix microservice communication timeout policy", "limit": 5 }))
             .await;

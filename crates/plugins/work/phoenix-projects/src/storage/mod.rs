@@ -1,5 +1,3 @@
-//! Storage module for Projects plugin.
-
 pub mod repository;
 pub mod surrealdb;
 

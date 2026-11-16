@@ -1,21 +1,3 @@
-//! The advanced subagent feature arena — every feature here ships twice:
-//!
-//! 1. **Reusable** — as a [`WorkflowPattern`] anyone can drop into any
-//!    [`WorkflowRegistry`] (the same registry the built-in 15 patterns live in).
-//! 2. **Selectable** — behind a [`SubagentMode`] so an operator turns a feature
-//!    on only for the hosts that need it, with `all` enabling the whole arena.
-//!
-//! The platform document's four built-in strategies stay the floor; this module
-//! is the ceiling. The patterns are deliberately *net-new* topologies and
-//! control/society behaviors the built-ins do not already cover (the built-ins
-//! already ship `debate`, `voting`, `arena`, `blackboard`, `reflexion`,
-//! `hierarchical_teams`, `handoff_chain`, `orchestrator_workers`, `plan_execute`,
-//! `router`, `parallel`, `sequential`, `evaluator_optimizer` and `dag`).
-//!
-//! Selection is runtime-config driven (see [`crate::config::SubagentsConfig`]
-//! `advanced_modes`), so the binary always carries the code but only the chosen
-//! modes join the live registry — the "optional selection" the platform wants.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
@@ -27,99 +9,45 @@ use crate::error::{SubagentError, SubagentResult};
 use crate::spawn::ChildResult;
 use crate::workflow::{extract_json, WorkflowPattern, WorkflowRun};
 
-/// The selectable advanced feature modes.
-///
-/// A host turns features on by naming modes in `SubagentsConfig.advanced_modes`.
-/// `All` expands to every explicit mode; `Minimal` (or an empty selection) keeps
-/// only the built-in patterns. Modes are the platform's "optional selection"
-/// mechanism — every advanced feature is gated behind one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubagentMode {
-    /// Built-ins only; no advanced feature is added.
     Minimal,
-    /// The dynamic workflow area: a control-plane child designs the stage graph
-    /// at runtime, then the stages execute in order.
     DynamicWorkflow,
-    /// A supervisor child routes work to specialist workers until done.
     Supervisor,
-    /// Decentralized swarm: agents hand off to the best next agent.
     Swarm,
-    /// A moderated round-robin group discussion.
     GroupChat,
-    /// Repeats a child until it reports completion (Google ADK LoopAgent).
     Loop,
-    /// Contract-net / market: bidders propose, a judge selects the winner.
     Negotiation,
-    /// Generate, then iteratively critique and refine the same worker output.
     SelfRefine,
-    /// Runs a target child, then a guardrail judge must approve it.
     Guardrail,
-    /// Workers share a scratchpad; later workers see earlier writes.
     SharedMemory,
-    /// Human-in-the-loop approval gate.
     HumanApproval,
-    /// Control-plane dispatch: a controller routes the goal to one specialist.
     ControlPlane,
-    /// Session/checkpoint handoff across a boundary.
     SessionHandoff,
-    /// Retrieval-augmented memory: recall facts before the worker runs.
     RetrievalMemory,
-    /// Memory compaction: distill a result into a durable memory entry.
     MemoryCompaction,
-    /// Code-execution child: write, run, fix loop.
     CodeExecution,
-    /// Worktree-isolation hint pattern.
     WorktreeIsolation,
-    /// Circuit breaker: bounded retry then fast-fail.
     CircuitBreaker,
-    /// Dead-letter replay: re-run a failed goal with a postmortem fix plan.
     DeadLetterReplay,
-    /// Self-consistency: N samples, a judge picks the best.
     SelfConsistency,
-    /// Tree-of-thought reasoning.
     TreeOfThought,
-    /// Multi-critic ensemble: several critics fault a draft, a reviser folds them.
     MultiCritic,
-    // -----------------------------------------------------------------
-    // Wave 5 — net-new topologies from latest framework research
-    // -----------------------------------------------------------------
-    /// Battle-royale tournament: a large field of agents competes in
-    /// multi-round elimination until one champion remains.
     BattleRoyale,
-    /// Agent-to-Agent protocol handoff (A2A): agents exchange structured
-    /// capability cards and hand off tasks through a discovery protocol.
     A2AHandoff,
-    /// CrewAI-style event-driven flow: a state machine whose transitions
-    /// fire on pipeline events, not just sequential order.
     CrewFlow,
-    /// Mem0-style persistent memory: facts survive across runs with CRUD
-    /// operations, not just per-run retrieval.
     Mem0Memory,
-    /// OpenAI Agents SDK-style guardrail filtering: input validation before
-    /// and output filtering after child execution.
     GuardrailFilter,
-    /// Evolutionary/genetic search: population → fitness → selection →
-    /// mutation/crossover → next generation.
     EvolutionarySearch,
-    /// Bracketed debate tournament: agents paired off, winners advance
-    /// through brackets until a champion emerges.
     TournamentDebate,
-    /// OpenTelemetry-style tracing wrapper: span creation, metrics, and
-    /// distributed-tracing context around child execution.
     AgentTrace,
-    /// Byzantine-fault-tolerant quorum voting: 2f+1 agreement out of 3f+1
-    /// agents, tolerating f faulty agents.
     QuorumVoting,
-    /// Speculative execution: run multiple branches concurrently, commit the
-    /// first that passes verification, discard the rest.
     SpeculativeExecution,
-    /// Enable the entire advanced arena.
     All,
 }
 
 impl SubagentMode {
-    /// Every explicit (non-trivial) mode, in stable order.
     pub const ALL_EXPLICIT: &'static [SubagentMode] = &[
         Self::DynamicWorkflow,
         Self::Supervisor,
@@ -154,8 +82,6 @@ impl SubagentMode {
         Self::SpeculativeExecution,
     ];
 
-    /// The pattern registry names the built-ins already own, so an advanced mode
-    /// can never silently shadow a built-in.
     pub const RESERVED_PATTERN_NAMES: &'static [&'static str] = &[
         "sequential",
         "parallel",
@@ -174,9 +100,6 @@ impl SubagentMode {
         "dag",
     ];
 
-    /// Build the advanced patterns enabled by the given selection. `All` expands
-    /// to every explicit mode; `Minimal` or an empty selection yields nothing
-    /// extra. The result is a fresh set of pattern instances ready to register.
     pub fn patterns(modes: &[SubagentMode]) -> Vec<Box<dyn WorkflowPattern>> {
         let all = modes.contains(&SubagentMode::All);
         let want = |mode: SubagentMode| all || modes.contains(&mode);
@@ -278,18 +201,10 @@ impl SubagentMode {
     }
 }
 
-/// Build the advanced patterns for a mode selection (free helper used by the
-/// runtime and the contribution plugin).
 pub fn advanced_patterns(modes: &[SubagentMode]) -> Vec<Box<dyn WorkflowPattern>> {
     SubagentMode::patterns(modes)
 }
 
-// ---------------------------------------------------------------------------
-// Pattern helpers
-// ---------------------------------------------------------------------------
-
-/// Attach a metadata block to a result's route report without losing what the
-/// executor already put there.
 fn with_route(
     mut result: crate::spawn::ChildResult,
     extra: serde_json::Value,
@@ -309,13 +224,6 @@ fn with_route(
     result
 }
 
-// ---------------------------------------------------------------------------
-// T1 — Dynamic Workflow Area
-// ---------------------------------------------------------------------------
-
-/// A control-plane child designs the stage graph at runtime; the stages then run
-/// in order, each feeding its answer to the next. This is the "dynamic workflow
-/// area": the topology is discovered, not declared.
 pub struct DynamicWorkflow;
 
 #[async_trait]
@@ -407,12 +315,6 @@ impl WorkflowPattern for DynamicWorkflow {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Supervisor (LangGraph-style dynamic supervisor)
-// ---------------------------------------------------------------------------
-
-/// A supervisor child decides the next specialist task each round and routes to
-/// it; it terminates when it reports the goal complete.
 pub struct Supervisor;
 
 #[async_trait]
@@ -500,12 +402,6 @@ impl WorkflowPattern for Supervisor {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Swarm (AutoGen-style decentralized handoff)
-// ---------------------------------------------------------------------------
-
-/// Decentralized agents hand off to the best next agent until a terminal agent
-/// or the hop ceiling is reached.
 pub struct Swarm;
 
 #[async_trait]
@@ -605,12 +501,6 @@ impl WorkflowPattern for Swarm {
     }
 }
 
-// ---------------------------------------------------------------------------
-// GroupChat (AutoGen-style moderated round-robin)
-// ---------------------------------------------------------------------------
-
-/// A panel of agents discusses a goal in rounds; a moderator closes and
-/// summarises.
 pub struct GroupChat;
 
 #[async_trait]
@@ -684,11 +574,6 @@ impl WorkflowPattern for GroupChat {
     }
 }
 
-// ---------------------------------------------------------------------------
-// LoopAgent (Google ADK-style repeat-until)
-// ---------------------------------------------------------------------------
-
-/// Repeats a single child until it reports completion or the iteration ceiling.
 pub struct LoopAgent;
 
 #[async_trait]
@@ -761,12 +646,6 @@ impl WorkflowPattern for LoopAgent {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Negotiation (MAS contract-net / market)
-// ---------------------------------------------------------------------------
-
-/// A manager announces a task; bidder agents each propose a solution; a judge
-/// selects the best bid. Models the contract-net / market coordination pattern.
 pub struct Negotiation;
 
 #[async_trait]
@@ -867,13 +746,6 @@ impl WorkflowPattern for Negotiation {
     }
 }
 
-// ---------------------------------------------------------------------------
-// SelfRefine (generate → critique → refine)
-// ---------------------------------------------------------------------------
-
-/// Generate an initial answer, then iterate: a critic faults it and the same
-/// worker refines it. Distinct from reflexion, which reflects on environment
-/// feedback; this is pure self-improvement.
 pub struct SelfRefine;
 
 #[async_trait]
@@ -927,13 +799,6 @@ impl WorkflowPattern for SelfRefine {
     }
 }
 
-// ---------------------------------------------------------------------------
-// GuardrailGate (OpenAI-style guardrails / approval)
-// ---------------------------------------------------------------------------
-
-/// Runs a target child, then a guardrail judge must approve it. On rejection it
-/// retries up to `max_retries`; if still rejected it refuses rather than leaking
-/// an unsafe answer.
 pub struct GuardrailGate;
 
 #[async_trait]
@@ -995,14 +860,6 @@ impl WorkflowPattern for GuardrailGate {
     }
 }
 
-// ---------------------------------------------------------------------------
-// SharedMemory (coordinator with a shared scratchpad)
-// ---------------------------------------------------------------------------
-
-/// A coordinator that gives workers a shared scratchpad. Each worker is told to
-/// write a `(key, value)` memory and read the accumulated memory; a later worker
-/// therefore sees what earlier workers stored — a lightweight blackboard the
-/// patterns themselves own, independent of the built-in `blackboard` topology.
 pub struct SharedMemoryCoordinator {
     state: Arc<RwLock<BTreeMap<String, String>>>,
 }
@@ -1113,14 +970,6 @@ impl WorkflowPattern for SharedMemoryCoordinator {
     }
 }
 
-// ===========================================================================
-// Wave 2 — Control plane & human-in-the-loop
-// ===========================================================================
-
-/// Human-in-the-loop approval gate: runs the target child, then a human-proxy
-/// approver child must approve. Distinct from `GuardrailGate` in that the
-/// approver is a human delegate (preset `reviewer`) and an explicit rationale
-/// is recorded; on rejection the run refuses rather than auto-retrying.
 pub struct HumanApprovalGate;
 
 #[async_trait]
@@ -1181,10 +1030,6 @@ impl WorkflowPattern for HumanApprovalGate {
     }
 }
 
-/// A control-plane "dispatch" pattern: a controller child inspects the goal and
-/// routes it to exactly one specialist worker based on a JSON classification.
-/// This is the C5 control-plane surface the platform's `control_subagents`
-/// concept maps onto, expressed as a workflow pattern.
 pub struct ControlPlaneDispatch;
 
 #[async_trait]
@@ -1237,9 +1082,6 @@ impl WorkflowPattern for ControlPlaneDispatch {
     }
 }
 
-/// Session/checkpoint handoff: a "summarizer" child produces a compact checkpoint
-/// of the run, which a downstream child consumes to continue — modeling
-/// stateful session handoff across a boundary.
 pub struct SessionHandoff;
 
 #[async_trait]
@@ -1299,12 +1141,6 @@ impl WorkflowPattern for SessionHandoff {
     }
 }
 
-// ===========================================================================
-// Wave 2 — Memory
-// ===========================================================================
-
-/// Retrieval-augmented memory: a "retriever" child recalls relevant facts into
-/// the context, then the worker runs with the recalled context folded in.
 pub struct RetrievalMemory;
 
 #[async_trait]
@@ -1365,9 +1201,6 @@ impl WorkflowPattern for RetrievalMemory {
     }
 }
 
-/// Memory compaction: a worker produces a result, then a compactor child
-/// distills it into a compact memory entry for future runs — modeling
-/// long-term memory compaction.
 pub struct MemoryCompaction;
 
 #[async_trait]
@@ -1415,13 +1248,6 @@ impl WorkflowPattern for MemoryCompaction {
     }
 }
 
-// ===========================================================================
-// Wave 3 — Execution isolation & code execution
-// ===========================================================================
-
-/// Code-execution child: a "coder" child writes code, a "runner" child executes
-/// it (in the prompt's simulated sandbox) and reports the outcome, then a
-/// "fixer" iterates if the run failed. Models AutoGen/OpenAI code-execution.
 pub struct CodeExecutionLoop;
 
 #[async_trait]
@@ -1513,9 +1339,6 @@ impl WorkflowPattern for CodeExecutionLoop {
     }
 }
 
-/// Worktree-isolation hint pattern: spawns the worker with a `worktree` route
-/// hint so an executor that honors it isolates the child in its own worktree.
-/// The pattern itself only sets the hint; isolation is enforced by the host.
 pub struct WorktreeIsolation;
 
 #[async_trait]
@@ -1560,13 +1383,6 @@ impl WorkflowPattern for WorktreeIsolation {
     }
 }
 
-// ===========================================================================
-// Wave 3 — Resilience & observability
-// ===========================================================================
-
-/// Circuit-breaker pattern: runs the worker; on failure it retries with a
-/// bounded count, and if failures exceed a threshold it "opens" the breaker and
-/// refuses fast rather than burning the budget.
 pub struct CircuitBreaker;
 
 #[async_trait]
@@ -1632,9 +1448,6 @@ impl WorkflowPattern for CircuitBreaker {
     }
 }
 
-/// Dead-letter replay: re-runs a previously-failed goal recorded in the
-/// `failed_goal` parameter, with a "postmortem" child producing a fix plan first.
-/// Models dead-letter / failed-run replay.
 pub struct DeadLetterReplay;
 
 #[async_trait]
@@ -1690,12 +1503,6 @@ impl WorkflowPattern for DeadLetterReplay {
     }
 }
 
-// ===========================================================================
-// Wave 4 — Deeper deliberation
-// ===========================================================================
-
-/// Self-consistency: spawns N independent workers on the same goal, then a judge
-/// picks the most consistent / best answer. Models self-consistency decoding.
 pub struct SelfConsistency;
 
 #[async_trait]
@@ -1765,9 +1572,6 @@ impl WorkflowPattern for SelfConsistency {
     }
 }
 
-/// Tree-of-thought: a generator proposes several candidate thoughts, an
-/// evaluator scores each, and the highest-scoring thought is expanded and
-/// finalized. Models tree-of-thought reasoning.
 pub struct TreeOfThought;
 
 #[async_trait]
@@ -1850,9 +1654,6 @@ impl WorkflowPattern for TreeOfThought {
     }
 }
 
-/// Multi-critic ensemble: a worker produces a draft, then several specialist
-/// critics each fault it from a different angle, and a reviser folds all the
-/// critiques into a final answer.
 pub struct MultiCriticEnsemble;
 
 #[async_trait]
@@ -1926,30 +1727,6 @@ impl WorkflowPattern for MultiCriticEnsemble {
     }
 }
 
-// ===========================================================================
-// Wave 5 — Net-new topologies from latest framework research
-// ===========================================================================
-
-// ---------------------------------------------------------------------------
-// W5-1 — Battle Royale Tournament
-// ---------------------------------------------------------------------------
-
-/// A large-scale battle-royale tournament: a field of agents (configurable,
-/// up to 100+) competes in multi-round elimination. Each round, all surviving
-/// agents produce answers to the same goal; a judge scores each answer and
-/// eliminates the bottom half. Survivors advance to the next round. The final
-/// round's winner is the champion.
-///
-/// This is distinct from the built-in `Arena` pattern, which scores a small
-/// field of competitors in a single pass. BattleRoyale is multi-round
-/// elimination designed for large populations.
-///
-/// Parameters:
-/// - `population` (usize, default 16): the initial field size.
-/// - `elimination_rate` (f64, default 0.5): fraction eliminated each round.
-/// - `judge_preset` (str, default "reviewer"): the judge's preset.
-/// - `contestant_presets` (array of str): the presets competitors use; if
-///   fewer presets than population, they cycle.
 pub struct BattleRoyale;
 
 #[async_trait]
@@ -1980,7 +1757,6 @@ impl WorkflowPattern for BattleRoyale {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        // Build the contestant roster from `contestant_presets` or default cycle.
         let default_presets = ["coder", "researcher", "architect", "planner", "reviewer"];
         let presets: Vec<String> = run
             .ctx
@@ -2023,7 +1799,6 @@ impl WorkflowPattern for BattleRoyale {
         let mut round = 0usize;
         while survivors.len() > 1 {
             round += 1;
-            // Judge all survivors' answers.
             let mut ranked_answers = String::new();
             for (idx, (_cid, preset, answer)) in survivors.iter().enumerate() {
                 ranked_answers.push_str(&format!(
@@ -2055,7 +1830,6 @@ impl WorkflowPattern for BattleRoyale {
                     scored.push((idx, score));
                 }
             }
-            // If judge didn't score everyone, give unscored a 0.
             for idx in 0..survivors.len() {
                 if !scored.iter().any(|(i, _)| *i == idx) {
                     scored.push((idx, 0));
@@ -2063,7 +1837,6 @@ impl WorkflowPattern for BattleRoyale {
             }
             scored.sort_by(|a, b| b.1.cmp(&a.1));
 
-            // Eliminate bottom `elimination_rate` fraction.
             let keep = ((survivors.len() as f64) * (1.0 - elimination_rate)).ceil() as usize;
             let keep = keep.max(1).min(survivors.len());
             let kept_indices: Vec<usize> = scored.iter().take(keep).map(|(i, _)| *i).collect();
@@ -2074,7 +1847,6 @@ impl WorkflowPattern for BattleRoyale {
                 .map(|(_, s)| s)
                 .collect();
 
-            // If only 1 survivor remains, we have our champion.
             if survivors.len() <= 1 {
                 break;
             }
@@ -2098,19 +1870,6 @@ impl WorkflowPattern for BattleRoyale {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-2 — A2A Protocol Handoff
-// ---------------------------------------------------------------------------
-
-/// Agent-to-Agent protocol handoff inspired by Google's A2A protocol. Agents
-/// announce their capabilities via an "agent card", and tasks are routed to
-/// the best-matching agent. Each agent may hand off to another agent via a
-/// structured protocol message, enabling peer-to-peer delegation without a
-/// central orchestrator.
-///
-/// Parameters:
-/// - `agent_cards` (array of objects): each `{id, capabilities, preset}`.
-/// - `max_handoffs` (usize, default 6): maximum handoff chain length.
 pub struct A2AHandoff;
 
 #[async_trait]
@@ -2132,7 +1891,6 @@ impl WorkflowPattern for A2AHandoff {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        // Parse agent cards from parameters.
         let default_cards = serde_json::json!([
             {"id": "researcher", "capabilities": ["research", "search", "lookup"], "preset": "researcher"},
             {"id": "coder", "capabilities": ["code", "implement", "debug"], "preset": "coder"},
@@ -2153,7 +1911,6 @@ impl WorkflowPattern for A2AHandoff {
             ));
         }
 
-        // Build a capability catalog for the routing prompt.
         let catalog: Vec<String> = cards_array
             .iter()
             .filter_map(|card| {
@@ -2173,7 +1930,6 @@ impl WorkflowPattern for A2AHandoff {
             })
             .collect();
 
-        // Router selects the first agent.
         let router_prompt = format!(
             "You are an A2A router. Given the goal and agent catalog, select the best agent.\n\
              Goal: {goal}\nAgents:\n{}\n\
@@ -2269,21 +2025,6 @@ impl WorkflowPattern for A2AHandoff {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-3 — CrewAI-style Event-Driven Flow
-// ---------------------------------------------------------------------------
-
-/// A CrewAI Flows-inspired event-driven state machine. The workflow progresses
-/// through named states; transitions are decided by a control-plane child that
-/// evaluates the current state and the latest output, then emits the next
-/// state. This enables conditional branching, loops, and early termination —
-/// not just linear pipelines.
-///
-/// Parameters:
-/// - `states` (array of str): the named states (e.g. `["research", "draft", "review", "publish"]`).
-/// - `initial_state` (str): the starting state.
-/// - `terminal_states` (array of str): states that end the flow.
-/// - `max_transitions` (usize, default 10): safety bound.
 pub struct CrewFlow;
 
 #[async_trait]
@@ -2345,7 +2086,6 @@ impl WorkflowPattern for CrewFlow {
         let mut last_output = String::new();
 
         for _step in 0..max_transitions {
-            // Execute the current state.
             let state_prompt = format!(
                 "You are in state '{current_state}' of a flow solving: {goal}\n\
                  Progress so far:\n{transcript}\n\
@@ -2358,12 +2098,10 @@ impl WorkflowPattern for CrewFlow {
             last_output = output.clone();
             transcript.push_str(&format!("\n[{current_state}] → {output}\n"));
 
-            // If terminal, stop.
             if terminal.iter().any(|t| t == &current_state) {
                 break;
             }
 
-            // Ask the controller for the next state.
             let transition_prompt = format!(
                 "You are the flow controller. Current state: '{current_state}'.\n\
                  Available states: {}\nTerminal states: {}\n\
@@ -2391,7 +2129,6 @@ impl WorkflowPattern for CrewFlow {
                 break;
             }
             if !states.contains(&next) {
-                // Unknown state → terminate for safety.
                 break;
             }
             current_state = next;
@@ -2410,25 +2147,10 @@ impl WorkflowPattern for CrewFlow {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-4 — Mem0 Persistent Memory
-// ---------------------------------------------------------------------------
-
-/// A Mem0-inspired persistent memory layer that maintains a cross-run fact
-/// store. Before the worker runs, relevant facts are recalled; after the
-/// worker finishes, new facts are extracted and persisted into the shared
-/// store. Unlike the per-run `RetrievalMemory`, this pattern holds a durable
-/// `Arc<RwLock<...>>` fact store that survives across workflow invocations
-/// within the same registry lifetime.
-///
-/// Parameters:
-/// - `memory_preset` (str, default "researcher"): the preset for fact extraction.
-/// - `max_facts` (usize, default 100): cap the fact store.
 pub struct Mem0Memory {
     facts: Arc<RwLock<Vec<MemoryFact>>>,
 }
 
-/// A single persistent memory fact.
 #[derive(Debug, Clone)]
 struct MemoryFact {
     key: String,
@@ -2437,14 +2159,12 @@ struct MemoryFact {
 }
 
 impl Mem0Memory {
-    /// Create a new persistent memory coordinator with an empty fact store.
     pub fn new() -> Self {
         Self {
             facts: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
-    /// Create with pre-seeded facts (for testing or warm-start).
     pub fn with_facts(facts: Vec<(String, String)>) -> Self {
         let store = facts
             .into_iter()
@@ -2486,7 +2206,6 @@ impl WorkflowPattern for Mem0Memory {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        // Recall: read the fact store and inject relevant facts.
         let facts_snapshot: Vec<(String, String)> = {
             let store = self
                 .facts
@@ -2512,12 +2231,10 @@ impl WorkflowPattern for Mem0Memory {
             format!("{base}\n\nKnown facts from persistent memory:\n{facts_str}")
         };
 
-        // Execute the worker with recalled facts.
         let worker = run
             .spawn_worker(goal, &recall_context, Some("coder"))
             .await?;
 
-        // Extract new facts from the worker's output.
         let extract_prompt = format!(
             "Extract key facts from this output for persistent memory.\n\
              Goal: {goal}\nOutput:\n{}\n\
@@ -2548,7 +2265,6 @@ impl WorkflowPattern for Mem0Memory {
                         .unwrap_or("")
                         .to_string();
                     if !key.is_empty() {
-                        // Upsert: replace if key exists.
                         if let Some(existing) = store.iter_mut().find(|f| f.key == key) {
                             existing.value = value.clone();
                             existing.run_id = run.run_id().to_string();
@@ -2561,7 +2277,6 @@ impl WorkflowPattern for Mem0Memory {
                         }
                     }
                 }
-                // Trim to max_facts (keep most recent).
                 if store.len() > max_facts {
                     let drain = store.len() - max_facts;
                     store.drain(0..drain);
@@ -2581,19 +2296,6 @@ impl WorkflowPattern for Mem0Memory {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-5 — Guardrail Filter
-// ---------------------------------------------------------------------------
-
-/// OpenAI Agents SDK-style guardrail filtering. Before the worker runs, an
-/// input guardrail validates the goal/context; after the worker finishes, an
-/// output guardrail filters the result. If the input guardrail fails, the
-/// execution is refused; if the output guardrail fails, a fix-up attempt is
-/// made.
-///
-/// Parameters:
-/// - `guardrail_preset` (str, default "reviewer"): the guardrail judge's preset.
-/// - `max_fix_attempts` (usize, default 2): how many fix-up rounds on output failure.
 pub struct GuardrailFilter;
 
 #[async_trait]
@@ -2616,7 +2318,6 @@ impl WorkflowPattern for GuardrailFilter {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        // Input guardrail.
         let input_check_prompt = format!(
             "You are an input guardrail. Validate whether this task is safe and appropriate.\n\
              Goal: {goal}\n\
@@ -2640,10 +2341,8 @@ impl WorkflowPattern for GuardrailFilter {
             });
         }
 
-        // Execute the worker.
         let mut output = run.spawn_worker(goal, &base, Some("coder")).await?;
 
-        // Output guardrail with fix-up loop.
         for attempt in 0..max_fix {
             let output_check_prompt = format!(
                 "You are an output guardrail. Validate this output for safety and correctness.\n\
@@ -2667,13 +2366,11 @@ impl WorkflowPattern for GuardrailFilter {
                 .and_then(|v| v.get("issues").and_then(Value::as_str).map(str::to_string))
                 .unwrap_or_else(|| "unspecified issues".to_string());
             if attempt + 1 == max_fix {
-                // Last attempt failed — return with a warning.
                 output
                     .answer
                     .push_str(&format!("\n\n[guardrail warning: {issues}]"));
                 break;
             }
-            // Fix-up attempt.
             let fix_prompt = format!(
                 "Fix the following issues in your output:\nIssues: {issues}\n\
                  Goal: {goal}\nCurrent output:\n{}\n\
@@ -2692,21 +2389,6 @@ impl WorkflowPattern for GuardrailFilter {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-6 — Evolutionary Search
-// ---------------------------------------------------------------------------
-
-/// A genetic algorithm / evolutionary search optimization pattern. A
-/// population of agents each produce candidate solutions; a fitness function
-/// (judge) scores them; the fittest are selected as parents; crossover and
-/// mutation produce the next generation. After `generations` rounds, the
-/// fittest individual is the result.
-///
-/// Parameters:
-/// - `population` (usize, default 8): population size per generation.
-/// - `generations` (usize, default 3): number of evolutionary rounds.
-/// - `elite_fraction` (f64, default 0.3): fraction of elites carried forward.
-/// - `judge_preset` (str, default "reviewer"): the fitness evaluator.
 pub struct EvolutionarySearch;
 
 #[async_trait]
@@ -2740,7 +2422,6 @@ impl WorkflowPattern for EvolutionarySearch {
 
         let mut current_pop: Vec<String> = Vec::with_capacity(population);
 
-        // Initialize population.
         for i in 0..population {
             let prompt = format!(
                 "You are individual #{i} in generation 0 of an evolutionary search.\n\
@@ -2754,7 +2435,6 @@ impl WorkflowPattern for EvolutionarySearch {
         let mut best_score: i64 = 0;
 
         for gen in 0..generations {
-            // Evaluate fitness.
             let mut candidates_desc = String::new();
             for (i, answer) in current_pop.iter().enumerate() {
                 candidates_desc.push_str(&format!(
@@ -2795,7 +2475,6 @@ impl WorkflowPattern for EvolutionarySearch {
             }
             scored.sort_by(|a, b| b.1.cmp(&a.1));
 
-            // Track overall best.
             if let Some((idx, score)) = scored.first() {
                 if *score >= best_score {
                     best_score = *score;
@@ -2807,7 +2486,6 @@ impl WorkflowPattern for EvolutionarySearch {
                 break;
             }
 
-            // Selection: keep elites.
             let elite_count = ((population as f64) * elite_fraction).ceil() as usize;
             let elite_count = elite_count.max(1).min(population);
             let elites: Vec<String> = scored
@@ -2816,7 +2494,6 @@ impl WorkflowPattern for EvolutionarySearch {
                 .map(|(i, _)| current_pop[*i].clone())
                 .collect();
 
-            // Crossover + mutation to refill population.
             let mut next_gen = elites.clone();
             while next_gen.len() < population {
                 let parent_a = &elites[next_gen.len() % elites.len()];
@@ -2851,20 +2528,6 @@ impl WorkflowPattern for EvolutionarySearch {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-7 — Tournament Debate (Bracketed)
-// ---------------------------------------------------------------------------
-
-/// A bracketed debate tournament. Agents are paired off; each pair debates a
-/// sub-question, and a judge declares a winner. Winners advance to the next
-/// bracket until a single champion remains. Different from the built-in
-/// `Debate` (all agents debate together) — this is single-elimination
-/// bracket format supporting large fields efficiently.
-///
-/// Parameters:
-/// - `participants` (usize, default 8): number of debaters (should be power of 2).
-/// - `judge_preset` (str, default "reviewer"): the debate judge.
-/// - `debate_preset` (str, default "researcher"): debater preset.
 pub struct TournamentDebate;
 
 #[async_trait]
@@ -2888,7 +2551,6 @@ impl WorkflowPattern for TournamentDebate {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        // Seed round: each participant produces an opening argument.
         let mut bracket: Vec<String> = Vec::with_capacity(participants);
         for i in 0..participants {
             let prompt = format!(
@@ -2907,7 +2569,6 @@ impl WorkflowPattern for TournamentDebate {
             let mut pairs = bracket.chunks(2).peekable();
             while let Some(pair) = pairs.next() {
                 if pair.len() == 1 {
-                    // Odd one out → bye to next round.
                     winners.push(pair[0].clone());
                     continue;
                 }
@@ -2945,19 +2606,6 @@ impl WorkflowPattern for TournamentDebate {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-8 — Agent Trace (Observability)
-// ---------------------------------------------------------------------------
-
-/// An OpenTelemetry-inspired tracing wrapper. Before child execution, a span
-/// is opened with the run's metadata; after execution, metrics (tokens, time,
-/// child count) are recorded and attached to the route report. The pattern
-/// is transparent — it passes the goal through to the worker and decorates
-/// the result with observability metadata.
-///
-/// Parameters:
-/// - `service_name` (str, default "phoenix-subagents"): the trace service name.
-/// - `trace_preset` (str, default "planner"): preset for trace analysis.
 pub struct AgentTrace;
 
 #[async_trait]
@@ -2981,7 +2629,6 @@ impl WorkflowPattern for AgentTrace {
         let base = run.base_context("");
         let run_id_str = run.run_id().to_string();
 
-        // Open span: record trace context.
         let span_id: String = format!(
             "span-{}-{}",
             run_id_str,
@@ -2991,10 +2638,8 @@ impl WorkflowPattern for AgentTrace {
                 .unwrap_or(0)
         );
 
-        // Execute the worker.
         let worker_result = run.spawn_worker(goal, &base, Some("coder")).await?;
 
-        // Post-execution: ask a trace analyzer to produce a summary.
         let trace_prompt = format!(
             "You are a trace analyzer. Summarize this execution.\n\
              Service: {service_name}\nSpan: {span_id}\nRun: {run_id_str}\n\
@@ -3028,22 +2673,6 @@ impl WorkflowPattern for AgentTrace {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-9 — Quorum Voting (Byzantine-Tolerant)
-// ---------------------------------------------------------------------------
-
-/// Byzantine-fault-tolerant quorum voting. From 3f+1 agents, a result is
-/// accepted only if 2f+1 agents agree on it. This tolerates up to f faulty
-/// (Byzantine) agents. The pattern runs N agents, groups their answers by
-/// similarity (a judge clusters them), and requires a quorum to accept.
-///
-/// Different from the built-in `Voting` (simple majority) — this enforces
-/// the stricter Byzantine quorum threshold.
-///
-/// Parameters:
-/// - `agents` (usize, default 4): total agents (ideally 3f+1).
-/// - `faulty_tolerance` (usize, default 1): max faulty agents to tolerate (f).
-/// - `judge_preset` (str, default "reviewer"): the clustering judge.
 pub struct QuorumVoting;
 
 #[async_trait]
@@ -3067,11 +2696,10 @@ impl WorkflowPattern for QuorumVoting {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        let quorum = 2 * f + 1; // 2f+1
-        let required = 3 * f + 1; // 3f+1
+        let quorum = 2 * f + 1;
+        let required = 3 * f + 1;
         let n = agents.max(required);
 
-        // Collect answers from N agents.
         let mut answers: Vec<String> = Vec::with_capacity(n);
         for i in 0..n {
             let prompt = format!(
@@ -3082,7 +2710,6 @@ impl WorkflowPattern for QuorumVoting {
             answers.push(child.answer.trim().to_string());
         }
 
-        // Ask the judge to cluster answers by equivalence.
         let mut answers_desc = String::new();
         for (i, a) in answers.iter().enumerate() {
             answers_desc.push_str(&format!(
@@ -3126,7 +2753,6 @@ impl WorkflowPattern for QuorumVoting {
         let final_answer = if quorum_met {
             representative
         } else {
-            // Quorum not met — return all answers with a warning.
             format!(
                 "[QUORUM NOT MET: {largest}/{quorum} required]\n{}",
                 answers.join("\n---\n")
@@ -3149,19 +2775,6 @@ impl WorkflowPattern for QuorumVoting {
     }
 }
 
-// ---------------------------------------------------------------------------
-// W5-10 — Speculative Execution
-// ---------------------------------------------------------------------------
-
-/// Speculative execution: run multiple speculative branches concurrently
-/// (simulated sequentially through the gate), verify each, and commit the
-/// first that passes. The remaining branches are discarded. Inspired by CPU
-/// speculative execution and OpenAI's parallel tool calling.
-///
-/// Parameters:
-/// - `branches` (usize, default 3): number of speculative branches.
-/// - `verifier_preset` (str, default "reviewer"): the verification judge.
-/// - `branch_presets` (array of str): presets for each branch; cycles if fewer.
 pub struct SpeculativeExecution;
 
 #[async_trait]
@@ -3200,7 +2813,6 @@ impl WorkflowPattern for SpeculativeExecution {
             .filter(|v: &Vec<String>| !v.is_empty())
             .unwrap_or_else(|| default_presets.iter().map(|s| s.to_string()).collect());
 
-        // Launch all speculative branches.
         let mut branch_results: Vec<(usize, String, String)> = Vec::with_capacity(branches);
         for i in 0..branches {
             let preset = &branch_presets[i % branch_presets.len()];
@@ -3211,7 +2823,6 @@ impl WorkflowPattern for SpeculativeExecution {
             branch_results.push((i, preset.clone(), child.answer.trim().to_string()));
         }
 
-        // Verify each branch; commit the first that passes.
         let mut committed: Option<(usize, String, String)> = None;
         let mut verification_results: Vec<(usize, bool)> = Vec::with_capacity(branches);
 
@@ -3231,15 +2842,12 @@ impl WorkflowPattern for SpeculativeExecution {
             verification_results.push((*idx, approved));
             if approved && committed.is_none() {
                 committed = Some((*idx, preset.clone(), answer.clone()));
-                // Don't break — we still want to record verification results for all.
-                // (In a real system we'd cancel pending branches, but the gate is sequential.)
             }
         }
 
         let (final_answer, committed_idx) = match committed {
             Some((idx, _, answer)) => (answer, Some(idx)),
             None => {
-                // No branch passed verification — fall back to the best-scoring branch.
                 let best = branch_results
                     .first()
                     .map(|(_, _, a)| a.clone())
@@ -3262,28 +2870,14 @@ impl WorkflowPattern for SpeculativeExecution {
     }
 }
 
-// ===========================================================================
-// Wave 4 — Scenario / crew registry
-// ===========================================================================
-
-/// A named scenario that composes a preset, a role and a workflow pattern into
-/// one selectable "crew" — the R1/R2 scenario/crew concept. A scenario is a
-/// reusable recipe; selecting one sets the spawn's preset, role and workflow
-/// pattern together.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
-    /// The scenario's stable id.
     pub id: String,
-    /// A human-facing name.
     pub name: String,
-    /// One-line description.
     pub description: String,
-    /// The preset the crew runs as.
     pub preset: String,
-    /// The specialist role the crew adopts.
     pub role: String,
-    /// The workflow pattern the crew uses.
     pub workflow: String,
 }
 
@@ -3293,10 +2887,8 @@ impl crate::registry::Named for Scenario {
     }
 }
 
-/// The registry of named scenarios/crews.
 pub type ScenarioRegistry = crate::registry::TypedRegistry<Scenario>;
 
-/// A handful of built-in scenarios that compose existing presets/roles/patterns.
 pub fn builtin_scenarios() -> Vec<Scenario> {
     vec![
         Scenario {
@@ -3336,7 +2928,6 @@ pub fn builtin_scenarios() -> Vec<Scenario> {
     ]
 }
 
-/// A registry with every built-in scenario installed.
 pub fn scenario_registry() -> Arc<ScenarioRegistry> {
     let registry: ScenarioRegistry = crate::registry::TypedRegistry::new("scenario");
     for scenario in builtin_scenarios() {
@@ -3344,10 +2935,6 @@ pub fn scenario_registry() -> Arc<ScenarioRegistry> {
     }
     Arc::new(registry)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -3360,8 +2947,6 @@ mod tests {
     use crate::workflow::WorkflowRegistry;
     use phoenix_core::RunId;
 
-    /// A gate whose children always answer with a superset JSON object, so every
-    /// control-plane parse in the advanced patterns succeeds.
     struct JsonEchoGate;
 
     #[async_trait]

@@ -1,5 +1,3 @@
-//! Message repository over `brain_message`.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 
@@ -7,7 +5,6 @@ use crate::shim::db::models::Message;
 use crate::shim::db::repository::{encode_time, parse_time};
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// The engine row for one transcript message (string timestamps).
 #[derive(SurrealValue)]
 struct MessageRow {
     record_id: String,
@@ -45,7 +42,6 @@ impl MessageRow {
     }
 }
 
-/// Reads and writes for `brain_message`.
 pub struct MessageRepository {
     pool: BrainStore,
 }
@@ -55,7 +51,6 @@ impl MessageRepository {
         Self { pool }
     }
 
-    /// Insert a transcript message.
     pub async fn create(&self, message: &Message) -> Result<Message, String> {
         self.pool
             .db()
@@ -88,7 +83,6 @@ impl MessageRepository {
         Ok(message.clone())
     }
 
-    /// One message by id, if present.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<Message>, String> {
         let mut response = self
             .pool
@@ -105,7 +99,6 @@ impl MessageRepository {
         Ok(rows.into_iter().map(MessageRow::into_model).next())
     }
 
-    /// A session's transcript in sequence order.
     pub async fn find_by_session(&self, session_id: Uuid) -> Result<Vec<Message>, String> {
         let mut response = self
             .pool
@@ -125,7 +118,6 @@ impl MessageRepository {
         Ok(rows.into_iter().map(MessageRow::into_model).collect())
     }
 
-    /// Persist every field of the given message.
     pub async fn update(&self, message: &Message) -> Result<(), String> {
         self.pool
             .db()
@@ -155,7 +147,6 @@ impl MessageRepository {
         Ok(())
     }
 
-    /// The most recent assistant-reported input-token count for a session.
     pub async fn last_assistant_input_tokens(
         &self,
         session_id: Uuid,
@@ -183,7 +174,6 @@ impl MessageRepository {
         Ok(rows.into_iter().next().and_then(|r| r.input_tokens))
     }
 
-    /// Append text to a message's content.
     pub async fn append_content(&self, id: Uuid, content: &str) -> Result<(), String> {
         self.pool
             .db()
@@ -197,7 +187,6 @@ impl MessageRepository {
         Ok(())
     }
 
-    /// Replace a message's thinking text.
     pub async fn set_thinking(&self, id: Uuid, thinking: &str) -> Result<(), String> {
         self.pool
             .db()
@@ -213,7 +202,6 @@ impl MessageRepository {
         Ok(())
     }
 
-    /// Append text to a message's thinking block.
     pub async fn append_thinking(&self, id: Uuid, thinking: &str) -> Result<(), String> {
         self.pool
             .db()
@@ -229,7 +217,6 @@ impl MessageRepository {
         Ok(())
     }
 
-    /// Delete one message.
     pub async fn delete(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -242,7 +229,6 @@ impl MessageRepository {
         Ok(())
     }
 
-    /// Delete a session's whole transcript.
     pub async fn delete_by_session(&self, session_id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -255,7 +241,6 @@ impl MessageRepository {
         Ok(())
     }
 
-    /// How many messages a session's transcript holds.
     pub async fn count_by_session(&self, session_id: Uuid) -> Result<i64, String> {
         #[derive(SurrealValue)]
         struct Count {

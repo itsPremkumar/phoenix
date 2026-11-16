@@ -1,8 +1,3 @@
-//! The `phoenix automations` command: the terminal face of the persisted scheduler.
-//!
-//! The commands mirror the OpenClaw 2.0 surface: `list`, `add`, `show`, `enable`, `disable`,
-//! `remove`, `run` and `runs`. `phoenix cron` is an alias for the whole command.
-
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use phoenix_scheduler::automations::{
@@ -13,11 +8,8 @@ use phoenix_config::{Config, ConfigError};
 
 use crate::cli::{AutomationAddArgs, AutomationsArgs, AutomationsSubcommand};
 
-/// Run the `phoenix automations` command.
 pub async fn run(args: AutomationsArgs) -> Result<()> {
     let config = load_config()?;
-    // Running an automation needs AgentRunner and its tool runtime. Schedule management
-    // only needs the backend-neutral repository and is supported by SurrealDB.
     let (store, _) = crate::exec::open_store(&config, false).await?;
     let service = match &args.command {
         AutomationsSubcommand::Run { .. } => runtime_service(&config, store).await?,
@@ -43,11 +35,6 @@ fn load_config() -> Result<Config> {
     }
 }
 
-/// Build the automation service with the executor that runs a job.
-///
-/// A forced run is a real run: it uses the same agent runtime and the same tool registry as
-/// the chat surface, so the shell allowlist, the path jail and the process sandbox still
-/// apply to a scheduled command.
 async fn runtime_service(
     config: &phoenix_config::Config,
     store: phoenix_storage_surrealdb::Store,
@@ -252,7 +239,6 @@ async fn runs(service: &AutomationService, id: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Build the schedule from the mutually exclusive `--cron`, `--at` and `--every` flags.
 fn parse_schedule(args: &AutomationAddArgs) -> Result<Schedule> {
     if let Some(expr) = args.cron.as_deref() {
         let schedule = Schedule::cron(expr);
@@ -269,8 +255,6 @@ fn parse_schedule(args: &AutomationAddArgs) -> Result<Schedule> {
     bail!("one of --cron, --at or --every is required")
 }
 
-/// Build the payload from the mutually exclusive `--system-event`, `--message` and
-/// `--command` flags.
 fn parse_payload(args: &AutomationAddArgs) -> Result<Payload> {
     if let Some(text) = args.system_event.as_deref() {
         return Ok(Payload::SystemEvent { text: text.into() });
@@ -294,7 +278,6 @@ fn parse_payload(args: &AutomationAddArgs) -> Result<Payload> {
     bail!("one of --system-event, --message or --command is required")
 }
 
-/// Parse an absolute timestamp or a relative duration such as `20m`.
 fn parse_instant(value: &str) -> Result<DateTime<Utc>> {
     let trimmed = value.trim();
     if let Ok(instant) = DateTime::parse_from_rfc3339(trimmed) {
@@ -304,7 +287,6 @@ fn parse_instant(value: &str) -> Result<DateTime<Utc>> {
     Ok(Utc::now() + duration)
 }
 
-/// Parse a duration such as `20m`, `1h`, `2d` or `90s`.
 fn parse_duration(value: &str) -> Result<Duration> {
     let trimmed = value.trim().to_ascii_lowercase();
     let (number, unit) = trimmed.split_at(

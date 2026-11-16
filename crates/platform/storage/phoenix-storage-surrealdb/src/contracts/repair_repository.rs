@@ -1,5 +1,3 @@
-//! Operator repair attempts and handoff repository contract.
-
 use crate::{RepairAttempt, RepairHandoff};
 use async_trait::async_trait;
 use phoenix_core::Result;

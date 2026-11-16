@@ -1,8 +1,3 @@
-//! Prime Inference: the live, credentialed model catalog.
-//!
-//! `X-Prime-Team-ID` (when a team is configured) is what makes
-//! private/internal models appear for entitled users.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,12 +18,10 @@ pub const PRIME_INFERENCE_BASE_URL: &str = "https://api.pinference.ai/api/v1";
 
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
-/// Minimum share of compiled entries a live fetch must cover.
 const MIN_CATALOG_COVERAGE: f64 = 0.5;
 
 const CACHE_FILE: &str = "prime-inference-models-cache.json";
 
-/// One entry of the Prime Inference `/models` response.
 #[derive(Debug, Clone, Default)]
 pub struct PrimeInferenceEntry {
     pub id: String,
@@ -41,26 +34,15 @@ pub struct PrimeInferenceEntry {
     pub max_tokens: Option<u64>,
     pub vision: Option<bool>,
     pub reasoning: Option<bool>,
-    /// Request parameter names the live route declares; absent when the
-    /// route reports none.
     pub supported_parameters: Option<Vec<String>>,
-    /// Reasoning effort values the live route declares; absent when the
-    /// route has no effort selector.
     pub reasoning_efforts: Option<Vec<String>>,
     pub reasoning_mandatory: Option<bool>,
 }
 
-/// Reasoning request controls derived from a live Prime Inference catalog
-/// entry. The gateway validates reasoning values per route and rejects
-/// undeclared efforts, so only declared values are ever sent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrimeInferenceReasoningControls {
     pub supports_reasoning_effort: bool,
-    /// Thinking format required to address the route's declared reasoning
-    /// parameters.
     pub thinking_format: Option<ThinkingFormat>,
-    /// Local-to-route effort map; absent when the route exposes no reasoning
-    /// parameter.
     pub thinking_level_map: Option<ThinkingLevelMap>,
 }
 
@@ -73,9 +55,6 @@ const REASONING_EFFORT_LEVELS: [ModelThinkingLevel; 6] = [
     ModelThinkingLevel::Max,
 ];
 
-/// Derive reasoning request controls from the parameters a live route declares. Returns `None`
-/// when the route does not report parameter support; callers then keep their bundled template
-/// compat.
 #[must_use]
 pub fn prime_inference_reasoning_controls(
     entry: &PrimeInferenceEntry,
@@ -86,14 +65,8 @@ pub fn prime_inference_reasoning_controls(
     let mandatory = entry.reasoning_mandatory == Some(true);
     let mut thinking_level_map = None;
     if supports_reasoning_effort && entry.reasoning_efforts.is_some() {
-        // Efforts are only addressable through reasoning_effort; without
-        // that parameter the route falls through to the reasoning-object
-        // toggle.
         let efforts = entry.reasoning_efforts.as_deref().unwrap_or_default();
         let mut map = ThinkingLevelMap::new();
-        // Mandatory routes cannot disable reasoning; non-mandatory effort
-        // routes accept "none" as the disable value even when they do not
-        // list it.
         map.insert(
             ModelThinkingLevel::Off,
             (!mandatory).then(|| "none".to_string()),
@@ -108,8 +81,6 @@ pub fn prime_inference_reasoning_controls(
         }
         thinking_level_map = Some(map);
     } else if includes("reasoning") {
-        // The route can only toggle reasoning on or off; expose a single
-        // generic level.
         let mut map = ThinkingLevelMap::new();
         if mandatory {
             map.insert(ModelThinkingLevel::Off, None);
@@ -154,13 +125,6 @@ pub fn is_private_prime_inference_model_id(model_id: &str) -> bool {
         || normalized.contains(':')
 }
 
-/// The scope key for a credential+team pair: HMAC-SHA256 of the team id over the api key with a
-/// domain-separation prefix (`privatePrimeAuthorizationFingerprint`). The api key is the MAC key,
-/// never a hashed password: the fingerprint stays stable for disk cache reuse without leaking it.
-///
-/// # Panics
-///
-/// Never for any input: `Hmac::<Sha256>::new_from_slice` accepts api keys of every length.
 #[must_use]
 pub fn scope_key(api_key: &str, team_id: &str) -> String {
     let mut mac =
@@ -179,18 +143,12 @@ struct WireItem {
     pricing: WirePricing,
     #[serde(default)]
     specs: WireSpecs,
-    /// The raw `supported_parameters` list: non-strings drop during
-    /// sanitization, so a mixed array must not fail the whole item. Feeds
-    /// the tool-capability filter and the reasoning controls.
     #[serde(default)]
     supported_parameters: Option<serde_json::Value>,
-    /// The raw `reasoning` object (`supported_efforts`, `mandatory`).
     #[serde(default)]
     reasoning: Option<serde_json::Value>,
 }
 
-// Wire contract: the field names mirror the Prime Inference `/models`
-// pricing keys (`*_usd_per_mtok`), so the shared postfix is not renamable.
 #[allow(clippy::struct_field_names)]
 #[derive(Debug, Default, Deserialize)]
 struct WirePricing {
@@ -228,14 +186,9 @@ fn positive_integer(value: Option<u64>) -> Option<u64> {
     value.filter(|value| *value > 0)
 }
 
-/// A non-empty, de-duplicated list of non-empty strings: absent or
-/// empty input is `None`, non-strings drop silently.
 fn parse_string_array(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
     let items = value?.as_array()?;
     let mut entries: Vec<String> = Vec::with_capacity(items.len());
-    // Membership goes through a HashSet (a hostile-but-valid item with tens
-    // of thousands of unique strings must not turn the synchronous refresh
-    // parse quadratic); `entries` keeps the first-occurrence order.
     let mut seen: std::collections::HashSet<&str> =
         std::collections::HashSet::with_capacity(items.len());
     for item in items {
@@ -248,13 +201,6 @@ fn parse_string_array(value: Option<&serde_json::Value>) -> Option<Vec<String>> 
     (!entries.is_empty()).then_some(entries)
 }
 
-/// Parse the Prime Inference `/models` payload.
-///
-/// # Errors
-///
-/// Fails when the payload carries no `data` array, on a duplicate model
-/// id, or when every entry was dropped and `allow_empty` is false.
-// TS-parity parser: entry sanitization stays one pass over each item.
 #[allow(clippy::too_many_lines)]
 pub fn parse_prime_inference_model_catalog(
     value: &serde_json::Value,
@@ -298,10 +244,6 @@ pub fn parse_prime_inference_model_catalog(
             return Err(format!("Duplicate Prime Inference model {}", wire.id));
         }
         let supported_parameters = parse_string_array(wire.supported_parameters.as_ref());
-        // Capability filtering (a documented deviation from the TS parser, which never reads this
-        // field): a route declaring its supported parameters without "tools" can never serve a
-        // session (the router answers `404 No endpoints found that support tool use`); entries
-        // without the field stay.
         if supported_parameters
             .as_ref()
             .is_some_and(|parameters| !parameters.iter().any(|parameter| parameter == "tools"))
@@ -369,10 +311,6 @@ pub fn parse_prime_inference_model_catalog(
     Ok(entries)
 }
 
-/// The compiled-template default compat for live entries: routes that do
-/// not describe their reasoning controls get no unconfirmed
-/// `reasoning_effort` parameter (live `supported_parameters` drive the
-/// override in [`build_prime_inference_models`]).
 fn default_compat() -> ModelCompat {
     ModelCompat::from_kind(CompatKind::OpenAiCompletions(Box::new(
         OpenAiCompletionsCompat {
@@ -386,13 +324,6 @@ fn default_compat() -> ModelCompat {
     )))
 }
 
-/// Build the live model list from fetched entries against the compiled
-/// templates. `None` means the coverage gate rejected the result.
-///
-/// # Panics
-///
-/// Panics if a `ThinkingFormat` fails to serialize into JSON (unreachable: a plain string enum).
-// Entry merge/coverage is one pass over the bundled templates.
 #[allow(clippy::too_many_lines)]
 pub fn build_prime_inference_models(
     bundled: &[Model],
@@ -437,9 +368,6 @@ pub fn build_prime_inference_models(
         }
         let controls = prime_inference_reasoning_controls(entry);
         if let Some(controls) = &controls {
-            // The live catalog is authoritative for which reasoning
-            // parameters the route accepts; never emit one it does not
-            // declare.
             compat.raw.insert(
                 "supportsReasoningEffort".into(),
                 serde_json::json!(controls.supports_reasoning_effort),
@@ -456,8 +384,6 @@ pub fn build_prime_inference_models(
                 }
             }
         }
-        // Live declarations rebuild the thinking levels; routes without
-        // declarations keep the stale template map.
         let thinking_level_map = match &controls {
             Some(controls) => controls.thinking_level_map.clone(),
             None => template.and_then(|t| t.thinking_level_map.clone()),
@@ -514,16 +440,12 @@ pub fn build_prime_inference_models(
             },
             context_window,
             max_tokens,
-            // Catalog chain models (the live Prime Inference snapshot)
-            // stay capped: only explicit configuration flips the flag.
             max_tokens_explicit: false,
             featured: template.and_then(|t| t.featured),
             headers: None,
             compat: Some(compat),
         });
     }
-    // Coverage gate: the float round-trip is the intended computation;
-    // `ceil()` fits `usize` for any real catalog.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
@@ -538,7 +460,6 @@ pub fn build_prime_inference_models(
     (covered >= minimum_models).then_some(models)
 }
 
-/// Replace the base list's prime-inference section with the live models.
 #[must_use]
 pub fn merge_prime_inference_models(bundled: &[Model], live: Option<&[Model]>) -> Vec<Model> {
     match live {
@@ -555,15 +476,11 @@ pub fn merge_prime_inference_models(bundled: &[Model], live: Option<&[Model]>) -
     }
 }
 
-/// The scope-keyed Prime Inference catalog: one last-good snapshot per
-/// credential+team scope, fetched live with credentials.
 pub struct PrimeInferenceCatalog {
     cache: CatalogCache<Vec<Model>>,
 }
 
 impl PrimeInferenceCatalog {
-    /// A catalog persisted beside `models_dir`, using the compiled entries
-    /// as templates.
     #[must_use]
     pub fn new(models_dir: Option<PathBuf>) -> Self {
         let templates = Arc::new(transports::prime_inference_offline_entries());
@@ -588,8 +505,6 @@ impl PrimeInferenceCatalog {
         }
     }
 
-    /// [`PrimeInferenceCatalog::new`] with an explicit API base URL (test
-    /// seam for running the credentialed flow against a local server).
     #[must_use]
     pub fn with_base_url(models_dir: Option<PathBuf>, base_url: &str) -> Self {
         let templates = Arc::new(transports::prime_inference_offline_entries());
@@ -621,26 +536,18 @@ impl PrimeInferenceCatalog {
         )
     }
 
-    /// The scope recorded in the stored disk snapshot, when one exists (the
-    /// auth-scope observation's first-request seed; a login or logout that
-    /// predates the process is still detected).
     pub fn stored_scope(&self) -> Option<String> {
         self.cache.stored_scope()
     }
 
-    /// The last-good snapshot for a scope, or None (callers fall back to the
-    /// compiled offline entries).
     pub fn get(&self, credentials: &PrimeInferenceCredentials) -> Option<Vec<Model>> {
         self.cache.get(&self.scope_for(credentials))
     }
 
-    /// Clear one scope's cache (revocation, logout).
     pub fn clear(&self, credentials: &PrimeInferenceCredentials) {
         self.cache.clear(&self.scope_for(credentials));
     }
 
-    /// Live credentialed refresh: coalesced, hourly gated, scope-isolated;
-    /// 401/403 clears only this scope. Never blocks on errors.
     pub async fn refresh(
         &self,
         credentials: &PrimeInferenceCredentials,
@@ -785,9 +692,6 @@ mod tests {
                 .take(60)
                 .collect::<Vec<_>>(),
         );
-        // A live-only anthropic entry (no compiled template): cache economics
-        // default to the Anthropic 10%/125% catalog pricing, and the compat
-        // gains the anthropic cache-control wire format.
         value
             .get_mut("data")
             .and_then(Value::as_array_mut)
@@ -946,7 +850,6 @@ mod tests {
         assert!(prime_inference_reasoning_controls(&declared_entry(None, None, None)).is_none());
     }
 
-    /// A full-spec live route without reasoning declarations.
     fn route_entry(id: &str) -> PrimeInferenceEntry {
         PrimeInferenceEntry {
             id: id.into(),
@@ -1021,8 +924,6 @@ mod tests {
         }
     }
 
-    /// The stale template: a bundled entry still carrying the zai thinking
-    /// format from before the catalog declared its controls.
     fn stale_template(id: &str) -> Model {
         let mut stale = template_model(id);
         let mut raw = stale.compat.take().expect("template compat").raw;

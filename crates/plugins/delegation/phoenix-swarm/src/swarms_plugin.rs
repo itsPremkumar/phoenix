@@ -1,5 +1,3 @@
-//! Lifecycle owner for the multi-agent workflow surface in [`crate::swarms`].
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -7,7 +5,6 @@ use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManife
 
 use crate::swarms::{api::SwarmsApiState, store::SwarmsStore, SwarmContext};
 
-/// Hosts the swarms-rs workflow API as a capability separate from worker leases and messaging.
 pub struct SwarmsApiPlugin {
     manifest: PluginManifest,
     state: SwarmsApiState,

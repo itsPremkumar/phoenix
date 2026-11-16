@@ -1,41 +1,18 @@
-//! Write-before-claim: the agent may not say it recorded something until it did.
-//!
-//! The failure this prevents is specific and common. An agent decides to capture a
-//! commitment, says "I've captured that", and then the write fails — a full disk, a
-//! permission error, a path that was never created. The user believes the obligation is
-//! tracked. It is not. Nothing will ever remind them of it.
-//!
-//! The fix is not a prompt rule. Prompts are advisory. The fix is a *postcondition*: the
-//! agent opens a claim before it writes, the write resolves it, and a confirmation
-//! phrase is refused while a claim is still open.
-//!
-//! The ledger is in memory and scoped to a run. A claim that is never resolved simply
-//! expires with the run.
-
 use std::sync::Mutex;
 
 use chrono::Utc;
 
-/// Phrases that assert something was persisted.
-///
-/// These are matched case-insensitively as whole words. The list is deliberately narrow:
-/// it names the specific claims that would mislead somebody, not every past-tense verb.
 pub const CONFIRMATION_PHRASES: &[&str] = &[
     "captured", "recorded", "tracked", "noted", "saved", "logged", "filed", "added to",
 ];
 
-/// An open claim: the agent intends to persist something, and has not yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
-    /// The claim's identifier.
     pub id: String,
-    /// What the agent said it was going to record.
     pub subject: String,
-    /// When the claim was opened.
     pub opened_at: String,
 }
 
-/// The set of claims open in a run.
 #[derive(Debug, Default)]
 pub struct ClaimLedger {
     claims: Mutex<Vec<Claim>>,
@@ -48,7 +25,6 @@ impl ClaimLedger {
         }
     }
 
-    /// Open a claim and return its identifier.
     pub fn begin(&self, subject: &str) -> String {
         let claim = Claim {
             id: uuid::Uuid::new_v4().to_string(),
@@ -61,7 +37,6 @@ impl ClaimLedger {
         id
     }
 
-    /// Resolve one claim by identifier.
     pub fn resolve(&self, id: &str) -> bool {
         let mut claims = self.lock();
         let before = claims.len();
@@ -69,11 +44,6 @@ impl ClaimLedger {
         claims.len() != before
     }
 
-    /// Resolve every claim whose subject appears in `evidence`.
-    ///
-    /// This is how a successful write clears the claims it satisfies. The match is on
-    /// normalised text, so a write of "Ship the release" resolves a claim about "ship the
-    /// release" regardless of case or surrounding whitespace.
     pub fn resolve_matching(&self, evidence: &str) -> Vec<String> {
         let normalised = normalise(evidence);
         if normalised.is_empty() {
@@ -92,32 +62,25 @@ impl ClaimLedger {
         resolved
     }
 
-    /// The claims that are still open.
     pub fn pending(&self) -> Vec<Claim> {
         self.lock().clone()
     }
 
-    /// Whether any claim is still open.
     pub fn has_pending(&self) -> bool {
         !self.lock().is_empty()
     }
 
-    /// Drop every open claim. Called when a run ends, so a claim cannot outlive it.
     pub fn clear(&self) {
         self.lock().clear();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Claim>> {
-        // A poisoned lock means a thread panicked while holding it. The claims are still
-        // readable, and dropping them is safe, so the poison is recovered rather than
-        // propagated: a panic in one run must not wedge the ledger for the next.
         self.claims
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-/// Lowercase, collapse whitespace, and strip punctuation.
 fn normalise(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut pending_space = false;
@@ -135,7 +98,6 @@ fn normalise(text: &str) -> String {
     output.trim().to_string()
 }
 
-/// Whether `text` contains a confirmation phrase.
 pub fn contains_confirmation(text: &str) -> bool {
     let lowered = text.to_lowercase();
     CONFIRMATION_PHRASES.iter().any(|phrase| {
@@ -165,11 +127,6 @@ pub fn contains_confirmation(text: &str) -> bool {
     })
 }
 
-/// The claim that a confirmation phrase in `text` would be lying about.
-///
-/// Returns `None` when there is nothing pending, or when the text contains no
-/// confirmation phrase. A returned claim means the agent is about to assert something it
-/// has not yet done.
 pub fn unfulfilled_confirmation(text: &str, pending: &[Claim]) -> Option<Claim> {
     if pending.is_empty() {
         return None;

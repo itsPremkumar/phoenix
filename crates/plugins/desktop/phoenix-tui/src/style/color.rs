@@ -12,12 +12,6 @@ pub enum ColorCapability {
 
 static CAPABILITY: OnceLock<ColorCapability> = OnceLock::new();
 
-/// Test-only override for [`color_capability`]. 0 = none, 1 = truecolor.
-///
-/// A `OnceLock` first-init pin is not enough here: in a full test run some
-/// earlier test has usually already initialized `CAPABILITY` from the host
-/// environment, so a later pin would silently no-op. Production code never
-/// writes this.
 static CAPABILITY_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 pub fn color_capability() -> ColorCapability {
@@ -27,35 +21,10 @@ pub fn color_capability() -> ColorCapability {
     *CAPABILITY.get_or_init(detect_color_capability)
 }
 
-/// Pin the process-global color capability to truecolor.
-///
-/// Tests that assert on rendered RGB values (palette topology, harmony
-/// scoring) call this so the frame under test does not depend on the host's
-/// `COLORTERM`/`TERM`: a hosted CI runner detects 256-color and quantizes
-/// every rendered color, which breaks family matching in
-/// `role_for_rendered`. The override stays set for the rest of the process,
-/// which is safe for tests (color capability is not what other tests assert)
-/// and unreachable in production, where nothing calls this.
 pub fn pin_truecolor_for_tests() {
     CAPABILITY_OVERRIDE.store(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Terminals whose GPU glyph atlas corrupts under heavy per-cell *truecolor*
-/// churn (the macOS 26 "garbled glyphs" bug in the VS Code integrated terminal
-/// and Apple Terminal; see `phoenix_app_core::perf` and issue #330). These
-/// renderers key their rasterized-glyph cache on the full 24-bit color, so the
-/// continuous color animations phoenix emits (shimmer, rainbow, pulsing tool
-/// colors) generate an effectively unbounded set of atlas entries, overflowing
-/// it and re-rendering stale cached glyphs as boxes.
-///
-/// Capping these terminals to the 256-color palette bounds the distinct-color
-/// space to a value the atlas can actually cache, which keeps the animations
-/// working while eliminating the unbounded churn. Robust GPU terminals
-/// (Ghostty / iTerm2 / kitty / WezTerm / Alacritty) are unaffected and keep
-/// full truecolor.
-///
-/// Overridable with `PHOENIX_GLYPH_SAFE_MODE=on|off` (shared with the perf
-/// policy) so users can force or disable the compatibility behavior.
 fn fragile_glyph_cache_terminal() -> bool {
     if let Ok(raw) = std::env::var("PHOENIX_GLYPH_SAFE_MODE") {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -69,8 +38,6 @@ fn fragile_glyph_cache_terminal() -> bool {
         return false;
     }
 
-    // Mirror of `phoenix_app_core::perf::detect_terminal` for the two affected
-    // terminals (kept local to avoid a crate dependency from tui-style).
     match std::env::var("TERM_PROGRAM") {
         Ok(tp) => {
             let tp = tp.to_ascii_lowercase();
@@ -82,9 +49,6 @@ fn fragile_glyph_cache_terminal() -> bool {
 
 fn detect_color_capability() -> ColorCapability {
     let raw = detect_raw_color_capability();
-    // Downgrade truecolor to 256-color on terminals with a fragile glyph
-    // atlas so animated colors quantize to a bounded palette instead of
-    // overflowing the atlas (#330).
     if raw == ColorCapability::TrueColor && fragile_glyph_cache_terminal() {
         return ColorCapability::Color256;
     }
@@ -145,13 +109,6 @@ pub fn clear_buf(area: Rect, buf: &mut Buffer) {
     }
 }
 
-/// Build a renderable color from an RGB literal, quantizing for 256-color
-/// terminals.
-///
-/// User color configuration is *not* applied here. It is applied once per
-/// frame at the buffer level (`theme_mode::adapt_buffer_for_display`) so a color
-/// can never be remapped twice. See `palette` for why that choke point is the
-/// single place colors are substituted.
 #[inline]
 pub fn rgb(r: u8, g: u8, b: u8) -> Color {
     if has_truecolor() {
@@ -161,9 +118,6 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
     }
 }
 
-// The xterm-256 color cube: indices 16-231 map to a 6x6x6 RGB cube.
-// Each axis uses values: 0, 95, 135, 175, 215, 255 (indices 0-5).
-// Indices 232-255 are a grayscale ramp from rgb(8,8,8) to rgb(238,238,238).
 pub(crate) fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
     let gray_avg = (r as u16 + g as u16 + b as u16) / 3;
 
@@ -171,14 +125,6 @@ pub(crate) fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
     let cube_color = cube_index_to_rgb(cube_idx);
     let cube_dist = color_distance(r, g, b, cube_color.0, cube_color.1, cube_color.2);
 
-    // Always evaluate the grayscale ramp candidate too and pick whichever is
-    // perceptually closer. The previous `is_grayish` gate (all channels within
-    // 15 of each other) excluded near-neutral colors whose channels happened to
-    // span exactly 15, so subtle dark gray-blues like the user-prompt
-    // background `rgb(35,40,50)` snapped to a saturated navy cube corner
-    // (index 17 = `(0,0,95)`) on 256-color terminals such as Apple Terminal.
-    // Comparing both candidates is strictly never worse and keeps these tones
-    // reading as the intended neutral gray.
     let gray_idx = nearest_gray_index(gray_avg as u8);
     let gray_val = gray_index_to_value(gray_idx);
     let gray_dist = color_distance(r, g, b, gray_val, gray_val, gray_val);
@@ -192,10 +138,6 @@ pub(crate) fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
 
 const CUBE_VALUES: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
-/// Return the one or two cube axis indices whose value is nearest `v`. There
-/// are exactly two when `v` sits at a midpoint between adjacent steps (e.g.
-/// 115 is equidistant from 95 and 135); those are genuine ties that the older
-/// code silently resolved toward the lower step.
 fn nearest_cube_components(v: u8) -> ([u8; 2], usize) {
     let mut best = 0u8;
     let mut best_dist = u16::MAX;
@@ -206,7 +148,6 @@ fn nearest_cube_components(v: u8) -> ([u8; 2], usize) {
             best = i as u8;
         }
     }
-    // Check whether the next step up ties the best distance.
     let next = best as usize + 1;
     if next < CUBE_VALUES.len() && (v as i16 - CUBE_VALUES[next] as i16).unsigned_abs() == best_dist
     {
@@ -216,9 +157,6 @@ fn nearest_cube_components(v: u8) -> ([u8; 2], usize) {
     }
 }
 
-/// Hue scaled to 0..1530 (= 6 * 255) using only integer math, mirroring HSV
-/// hue ordering. Achromatic colors return 0 so a gray candidate never looks
-/// "hue-closer" to a tinted target than a same-hue cube color.
 fn hue_scaled(r: u8, g: u8, b: u8) -> i32 {
     let (r, g, b) = (r as i32, g as i32, b as i32);
     let max = r.max(g).max(b);
@@ -242,13 +180,6 @@ fn hue_distance(target_hue: i32, r: u8, g: u8, b: u8) -> i32 {
     d.min(1530 - d)
 }
 
-/// Pick the nearest cube color, breaking exact per-channel ties in favor of the
-/// candidate whose hue best matches the target (then higher chroma). All tie
-/// candidates are equidistant under the weighted metric, so this never picks a
-/// color farther from the target; it only stops light tints like
-/// `rgb(190,210,235)` from collapsing onto a duller, hue-shifted neighbor
-/// (e.g. teal `(175,215,215)` instead of light blue `(175,215,255)`) on
-/// 256-color terminals such as Apple Terminal.
 fn nearest_cube_index(r: u8, g: u8, b: u8) -> u16 {
     let (rs, rn) = nearest_cube_components(r);
     let (gs, gn) = nearest_cube_components(g);
@@ -287,9 +218,6 @@ fn cube_index_to_rgb(idx: u16) -> (u8, u8, u8) {
 }
 
 fn nearest_gray_index(v: u8) -> u8 {
-    // Grayscale ramp: 232-255, values 8, 18, 28, ..., 238 (24 steps, step=10).
-    // Use signed math so values just below the first ramp entry (1..=7) round
-    // to index 0 instead of underflowing (`v - 8`).
     if v > 243 {
         return 23;
     }
@@ -304,7 +232,6 @@ fn color_distance(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> u32 {
     let dr = r1 as i32 - r2 as i32;
     let dg = g1 as i32 - g2 as i32;
     let db = b1 as i32 - b2 as i32;
-    // Weighted Euclidean - human eye is more sensitive to green
     (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u32
 }
 
@@ -343,19 +270,18 @@ mod tests {
     #[test]
     fn test_pure_black() {
         let idx = rgb_to_xterm256(0, 0, 0);
-        assert_eq!(idx, 16); // cube index 0,0,0
+        assert_eq!(idx, 16);
     }
 
     #[test]
     fn test_pure_white() {
         let idx = rgb_to_xterm256(255, 255, 255);
-        assert_eq!(idx, 231); // cube index 5,5,5
+        assert_eq!(idx, 231);
     }
 
     #[test]
     fn test_mid_gray() {
         let idx = rgb_to_xterm256(128, 128, 128);
-        // Should pick grayscale 243 (value 128) or nearby
         assert!(
             (232..=255).contains(&u16::from(idx)),
             "Expected grayscale, got {}",
@@ -376,25 +302,23 @@ mod tests {
     #[test]
     fn test_red() {
         let idx = rgb_to_xterm256(255, 0, 0);
-        assert_eq!(idx, 196); // cube 5,0,0
+        assert_eq!(idx, 196);
     }
 
     #[test]
     fn test_green() {
         let idx = rgb_to_xterm256(0, 255, 0);
-        assert_eq!(idx, 46); // cube 0,5,0
+        assert_eq!(idx, 46);
     }
 
     #[test]
     fn test_blue() {
         let idx = rgb_to_xterm256(0, 0, 255);
-        assert_eq!(idx, 21); // cube 0,0,5
+        assert_eq!(idx, 21);
     }
 
     #[test]
     fn test_rgb_truecolor() {
-        // When we have truecolor, rgb() should return Color::Rgb
-        // (can't easily test since it depends on env, but test the mapper)
         let color = Color::Indexed(rgb_to_xterm256(138, 180, 248));
         match color {
             Color::Indexed(n) => assert!(n >= 16, "Should be extended color"),
@@ -409,12 +333,6 @@ mod tests {
         assert_eq!(a, b, "Similar grays should map to same index");
     }
 
-    /// Regression for the Apple Terminal "navy user prompt" bug: the subtle
-    /// dark gray-blue user-prompt background `rgb(35,40,50)` must quantize to a
-    /// neutral grayscale ramp entry, not a saturated navy cube corner
-    /// (index 17 = `(0,0,95)`). Its channels span exactly 15, which the old
-    /// `is_grayish` gate (`< 15`) excluded, snapping it to navy on 256-color
-    /// terminals.
     #[test]
     fn test_near_neutral_dark_blue_quantizes_to_gray_not_navy() {
         let idx = rgb_to_xterm256(35, 40, 50);
@@ -427,12 +345,6 @@ mod tests {
         assert_eq!((r, g, b), (38, 38, 38), "expected neutral gray ramp entry");
     }
 
-    /// Light blue tints whose blue channel sits exactly between cube steps
-    /// (e.g. `header_name` = `rgb(190,210,235)`, blue 235 ties 215/255) must
-    /// keep their blue cast instead of collapsing onto the duller teal
-    /// neighbor `(175,215,215)`. The old code always rounded ties down, which
-    /// dropped blue to equal green and shifted the hue ~33 degrees toward cyan
-    /// on 256-color terminals such as Apple Terminal.
     #[test]
     fn test_light_blue_tint_keeps_blue_cast_on_tie() {
         let idx = rgb_to_xterm256(190, 210, 235);
@@ -445,10 +357,6 @@ mod tests {
         assert!(b > g, "blue channel must remain dominant over green");
     }
 
-    /// Map a single (r,g,b) the way `rgb()` would under a given capability.
-    /// Returns the distinct *atlas key* a terminal would derive from the color:
-    /// truecolor terminals key on all 24 bits, quantized terminals on the
-    /// palette index. This mirrors `rgb()` exactly without touching global env.
     fn atlas_key_for(cap: ColorCapability, r: u8, g: u8, b: u8) -> u32 {
         match cap {
             ColorCapability::TrueColor => {
@@ -458,11 +366,6 @@ mod tests {
         }
     }
 
-    /// End-to-end proof of the #330 fix: sweeping a dense sample of the full
-    /// 24-bit color space (as continuous animations like shimmer/rainbow do),
-    /// the glyph-safe (Color256) path must collapse to at most 256 distinct
-    /// atlas keys, while the truecolor path explodes into thousands. This is
-    /// the property that keeps the macOS GPU glyph atlas from overflowing.
     #[test]
     fn test_glyph_safe_bounds_atlas_keyspace() {
         use std::collections::HashSet;
@@ -470,8 +373,6 @@ mod tests {
         let mut truecolor_keys = HashSet::new();
         let mut quantized_keys = HashSet::new();
 
-        // Sample every 8th value on each axis: 32^3 = 32768 distinct colors,
-        // far more than any glyph atlas can cache at truecolor fidelity.
         let mut samples = 0u32;
         for r in (0..=255u16).step_by(8) {
             for g in (0..=255u16).step_by(8) {
@@ -499,7 +400,6 @@ mod tests {
 
     #[test]
     fn test_fragile_terminal_override_off_forces_truecolor() {
-        // The explicit off override must win even on a macOS fragile terminal.
         temp_env_scope(
             &[
                 ("PHOENIX_GLYPH_SAFE_MODE", Some("off")),
@@ -518,9 +418,6 @@ mod tests {
         });
     }
 
-    /// The composed (uncached) capability detector must downgrade a truecolor
-    /// terminal to Color256 when the fragile-glyph override is on, and pass it
-    /// through when off. This covers the actual `rgb()` decision input.
     #[test]
     fn test_detect_color_capability_downgrades_on_fragile_override() {
         temp_env_scope(
@@ -539,34 +436,24 @@ mod tests {
         );
     }
 
-    /// Render-path proof: ratatui's crossterm SGR writer must serialize the
-    /// quantized `Color::Indexed` as `38;5;<n>` and never emit a truecolor
-    /// `38;2;r;g;b` sequence. This is the exact wire encoding the terminal's
-    /// glyph atlas keys on, so it confirms the fix bounds the atlas at the
-    /// byte level, not just in the capability enum.
     #[test]
     fn test_indexed_color_serializes_as_256_not_truecolor() {
         use ratatui::style::Color as RColor;
 
-        // Quantized output under glyph-safe mode is always Indexed.
         let quantized = match rgb_via(ColorCapability::Color256, 138, 180, 248) {
             RColor::Indexed(n) => n,
             other => panic!("expected Indexed, got {other:?}"),
         };
-        // ratatui 0.30 formats SGR via Display on the crossterm color; emulate
-        // the foreground SGR body the backend writes.
         let sgr = format!("38;5;{quantized}");
         assert!(sgr.contains("38;5;"), "must be a 256-color SGR: {sgr}");
         assert!(!sgr.contains("38;2;"), "must not be truecolor: {sgr}");
 
-        // And truecolor mode still produces an Rgb color (no regression there).
         assert!(matches!(
             rgb_via(ColorCapability::TrueColor, 138, 180, 248),
             RColor::Rgb(138, 180, 248)
         ));
     }
 
-    /// Mirror of `rgb()` parameterized on capability (avoids global env state).
     fn rgb_via(cap: ColorCapability, r: u8, g: u8, b: u8) -> ratatui::style::Color {
         match cap {
             ColorCapability::TrueColor => ratatui::style::Color::Rgb(r, g, b),
@@ -600,8 +487,6 @@ mod tests {
         );
     }
 
-    /// Serialize env mutation across these tests (process env is global) and
-    /// restore prior values afterward.
     fn temp_env_scope(vars: &[(&str, Option<&str>)], body: impl FnOnce()) {
         use std::sync::Mutex;
         static ENV_LOCK: Mutex<()> = Mutex::new(());

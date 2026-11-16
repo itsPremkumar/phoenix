@@ -1,9 +1,3 @@
-//! The memory routes: the cognitive tiers, recall, consolidation and the local store.
-//!
-//! The flat local store (`memory_items`) and the cognitive tiers are two views of the same
-//! system. A recall searches the tiers and the local store; a consolidation moves episodes
-//! into facts and journals what it moved.
-
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -19,7 +13,6 @@ use phoenix_storage_surrealdb::{
 
 use crate::{AppState, ScopedAppState};
 
-/// The memory routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/memory/status", get(status))
@@ -75,10 +68,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/memory/cognitive/consolidate", post(consolidate))
         .route("/api/memory/cognitive/recall", post(recall))
         .route("/api/memory/cognitive/reconcile", post(reconcile))
-        // Wave-5 panel surface: browse the canonical substrate by pillar /
-        // category / state, inspect one record's provenance, recall traces
-        // and association edges, and invoke substrate write/recall/blackboard/
-        // prospective/parametric operations under owner scoping.
         .route("/api/memory/substrate", get(substrate_records))
         .route("/api/memory/substrate/remember", post(substrate_remember))
         .route("/api/memory/substrate/recall", post(substrate_recall))
@@ -137,7 +126,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Filters for `GET /api/memory/substrate`.
 #[derive(Debug, Default, Deserialize)]
 pub struct SubstrateQuery {
     #[serde(default)]
@@ -1064,7 +1052,6 @@ async fn substrate_parametric_upsert(
     }
 }
 
-/// Body of `POST /api/memory/cognitive/episodic`.
 #[derive(Debug, Deserialize)]
 pub struct CreateEpisodic {
     pub content: String,
@@ -1078,7 +1065,6 @@ pub struct CreateEpisodic {
     pub scope: Option<String>,
 }
 
-/// Body of `POST /api/memory/cognitive/semantic`.
 #[derive(Debug, Deserialize)]
 pub struct CreateSemantic {
     pub content: String,
@@ -1094,7 +1080,6 @@ pub struct CreateSemantic {
     pub scope: Option<String>,
 }
 
-/// Body of `POST /api/memory/cognitive/procedural`.
 #[derive(Debug, Deserialize)]
 pub struct CreateProcedural {
     pub skill_id: String,
@@ -1105,7 +1090,6 @@ pub struct CreateProcedural {
     pub scope: Option<String>,
 }
 
-/// Body of `POST /api/memory/cognitive/working`.
 #[derive(Debug, Deserialize)]
 pub struct SetWorking {
     pub task_id: String,
@@ -1117,7 +1101,6 @@ pub struct SetWorking {
     pub expires_at: Option<String>,
 }
 
-/// Body of `POST /api/memory/cognitive/consolidate`.
 #[derive(Debug, Deserialize)]
 pub struct Consolidate {
     #[serde(default)]
@@ -1126,7 +1109,6 @@ pub struct Consolidate {
     pub threshold: Option<f64>,
 }
 
-/// Body of `POST /api/memory/cognitive/recall`.
 #[derive(Debug, Deserialize)]
 pub struct Recall {
     pub query: String,
@@ -1138,17 +1120,14 @@ pub struct Recall {
     pub scope: Option<String>,
 }
 
-/// Body of `POST /api/memory/import`.
 #[derive(Debug, Deserialize)]
 pub struct Import {
-    /// The flat memory items to import.
     #[serde(default)]
     pub items: Vec<Value>,
     #[serde(default)]
     pub scope: Option<String>,
 }
 
-/// Query for the tier listings.
 #[derive(Debug, Deserialize)]
 pub struct ScopeQuery {
     #[serde(default)]
@@ -1305,11 +1284,6 @@ async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
     Json(json!({"reloaded": true, "pruned": pruned})).into_response()
 }
 
-/// Clear every saved memory item in the workspace scope.
-///
-/// Alpha's `DELETE /api/memory` resets the memory store to an empty state. Phoenix has
-/// no single bulk-delete primitive, so this walks the scope's items and forgets each
-/// one, reporting how many were removed.
 async fn clear_memory(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
     let items = match state.memory.list_all(scope, 100_000).await {
@@ -1345,22 +1319,13 @@ async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQ
     Json(json!({"data": semantics.iter().map(semantic_json).collect::<Vec<_>>()})).into_response()
 }
 
-/// Body of `POST /api/memory/facts`.
-///
-/// Mirrors Alpha's `FactCreateRequest`: `content` is required, `category`
-/// defaults to `"context"` (stored on the semantic row's `subject`), and
-/// `confidence` defaults to `0.5` and is clamped to `[0.0, 1.0]`.
 #[derive(Debug, Deserialize)]
 pub struct CreateFact {
-    /// The fact content. Must not be empty.
     pub content: String,
-    /// The fact category. Defaults to `"context"`.
     #[serde(default = "default_fact_category")]
     pub category: String,
-    /// The confidence score in `[0.0, 1.0]`. Defaults to `0.5`.
     #[serde(default = "default_memory_confidence")]
     pub confidence: f64,
-    /// An optional scope override. Defaults to `"workspace"`.
     #[serde(default)]
     pub scope: Option<String>,
 }
@@ -1373,11 +1338,6 @@ fn default_memory_confidence() -> f64 {
     0.5
 }
 
-/// Create a single memory fact manually.
-///
-/// Alpha stores facts as semantic-tier memories; a fact is a semantic row whose
-/// `subject` is the caller-supplied `category`. The created row is returned so the
-/// frontend can append it to the memory list without a second round trip.
 async fn create_fact(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateFact>,
@@ -2012,8 +1972,6 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
     if let Err(error) = state.memory.validate_identifier("scope", &scope) {
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
-    // Reconcile semantic contradictions using the same recency/confidence policy as
-    // Alpha's cognitive belief graph, then retain Phoenix's expiry/reminder maintenance.
     let repository = state.memory.repository();
     let semantic_rows = match repository.list_semantic(&scope, 2_000).await {
         Ok(rows) => rows,
@@ -2142,8 +2100,6 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
         });
         reconciled_count += 1;
     }
-    // Apply all row changes in one repository transaction. A conflict pair must not
-    // be left half-resolved if a write fails or the process stops between updates.
     let state_changes: Vec<(String, String, String, Option<String>)> = semantic_rows
         .iter()
         .zip(&reconciled_rows)

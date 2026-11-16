@@ -1,31 +1,13 @@
-//! Progressive tool disclosure.
-//!
-//! Every model tool is sent on every API call, so a large catalogue is paid for on every
-//! turn even when the model never uses most of it. Tool search replaces the deferrable tools
-//! in the model-visible array with three bridge tools:
-//!
-//! - `tool_search` — find tools by name or description,
-//! - `tool_describe` — read one tool's full schema,
-//! - `tool_call` — run a discovered tool.
-//!
-//! The catalogue is rebuilt from the live tool specs on every assembly. A catalogue cached per
-//! session drifts from the registry and silently drops tools, so nothing here is cached.
-
 use std::collections::BTreeSet;
 
 use phoenix_core::tool::{RiskLevel, ToolSpec};
 use serde_json::{json, Value};
 
-/// How the tool search bridge is applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolSearchMode {
-    /// Every tool stays directly visible. The bridge tools are not advertised.
     #[default]
     Off,
-    /// The deferrable tools are always replaced by the bridge.
     On,
-    /// The bridge replaces the deferrable tools only when the catalogue is large enough to
-    /// be worth hiding.
     Auto,
 }
 
@@ -48,17 +30,12 @@ impl ToolSearchMode {
     }
 }
 
-/// The tool search configuration.
 #[derive(Debug, Clone)]
 pub struct ToolSearchConfig {
     pub mode: ToolSearchMode,
-    /// In `auto` mode, the bridge is used once the catalogue exceeds this many tools.
     pub threshold: usize,
-    /// The default number of results `tool_search` returns.
     pub search_default_limit: usize,
-    /// The hard cap on `tool_search` results.
     pub max_search_limit: usize,
-    /// The tools that may be deferred. An empty set means "every tool that is not core".
     pub defer: BTreeSet<String>,
 }
 
@@ -75,15 +52,10 @@ impl Default for ToolSearchConfig {
 }
 
 impl ToolSearchConfig {
-    /// The tools that are never deferred, whatever the configuration says.
-    ///
-    /// A turn that cannot read a file, change a file or publish a plan is not a coding turn,
-    /// so the handful of tools that carry that capability always stay visible.
     pub fn is_core(&self, name: &str) -> bool {
         NEVER_DEFERRED.contains(&name)
     }
 
-    /// Whether a tool may be deferred.
     pub fn is_deferrable(&self, name: &str) -> bool {
         if self.is_core(name) {
             return false;
@@ -95,7 +67,6 @@ impl ToolSearchConfig {
     }
 }
 
-/// The tools that always stay directly visible.
 pub const NEVER_DEFERRED: &[&str] = &[
     "fs_read",
     "fs_list_dir",
@@ -108,30 +79,22 @@ pub const NEVER_DEFERRED: &[&str] = &[
     TOOL_CALL_NAME,
 ];
 
-/// The bridge tool that lists candidate tools.
 pub const TOOL_SEARCH_NAME: &str = "tool_search";
-/// The bridge tool that returns one tool's full schema.
 pub const TOOL_DESCRIBE_NAME: &str = "tool_describe";
-/// The bridge tool that runs a discovered tool.
 pub const TOOL_CALL_NAME: &str = "tool_call";
 
-/// Which tools the model sees and which ones it must discover first.
 #[derive(Debug, Clone, Default)]
 pub struct ToolSearchPlan {
-    /// The tools the model may call directly.
     pub visible: Vec<ToolSpec>,
-    /// The tools that were withheld and are reachable through the bridge.
     pub deferred: Vec<ToolSpec>,
 }
 
 impl ToolSearchPlan {
-    /// Whether the bridge is in effect.
     pub fn is_active(&self) -> bool {
         !self.deferred.is_empty()
     }
 }
 
-/// The spec of the `tool_search` bridge tool.
 pub fn tool_search_spec() -> ToolSpec {
     ToolSpec::new(
         TOOL_SEARCH_NAME,
@@ -153,7 +116,6 @@ pub fn tool_search_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The spec of the `tool_describe` bridge tool.
 pub fn tool_describe_spec() -> ToolSpec {
     ToolSpec::new(
         TOOL_DESCRIBE_NAME,
@@ -174,7 +136,6 @@ pub fn tool_describe_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The spec of the `tool_call` bridge tool.
 pub fn tool_call_spec() -> ToolSpec {
     ToolSpec::new(
         TOOL_CALL_NAME,
@@ -195,15 +156,10 @@ pub fn tool_call_spec() -> ToolSpec {
     .with_categories(&["meta"])
 }
 
-/// The three bridge tool specs.
 pub fn bridge_specs() -> Vec<ToolSpec> {
     vec![tool_search_spec(), tool_describe_spec(), tool_call_spec()]
 }
 
-/// Decide which tools the model sees.
-///
-/// `specs` is the live catalogue. The result never invents a tool: a deferred tool is still
-/// in the registry and still reachable through `tool_call`.
 pub fn plan(specs: &[ToolSpec], config: &ToolSearchConfig) -> ToolSearchPlan {
     if config.mode == ToolSearchMode::Off {
         return ToolSearchPlan {
@@ -236,11 +192,6 @@ pub fn plan(specs: &[ToolSpec], config: &ToolSearchConfig) -> ToolSearchPlan {
     ToolSearchPlan { visible, deferred }
 }
 
-/// Find the tools that match a search query.
-///
-/// The ranking is deliberately simple and explainable: an exact name match wins, then a name
-/// that contains the query, then a description that contains it. Ties keep the catalogue's
-/// own order, so the result is stable.
 pub fn search(specs: &[ToolSpec], query: &str, limit: usize) -> Vec<ToolSpec> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
@@ -266,7 +217,6 @@ pub fn search(specs: &[ToolSpec], query: &str, limit: usize) -> Vec<ToolSpec> {
     results
 }
 
-/// The catalogue entry for one tool, rendered for the model.
 pub fn describe(spec: &ToolSpec) -> Value {
     json!({
         "name": spec.name,
@@ -364,7 +314,6 @@ mod tests {
         };
         let plan = plan(&catalogue(), &config);
         assert!(plan.deferred.iter().any(|spec| spec.name == "web_search"));
-        // A tool that is not on the list stays visible.
         assert!(plan
             .visible
             .iter()

@@ -1,31 +1,16 @@
-//! Card Dispatcher: the outbound seam from the proactive engine to external
-//! work boards (such as Kanban tickets).
-//!
-//! The inbox remains the engine's record of truth. A dispatcher is an optional
-//! observer that turns non-shadow emitted cards into downstream tickets without
-//! coupling the proactive engine to any specific board implementation.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::inbox::SuggestionCard;
 
-/// Metadata accompanying an emitted [`SuggestionCard`] when handed to a
-/// [`CardDispatcher`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DispatchContext {
-    /// The normalized signal signature that produced the card.
     pub signature: String,
-    /// Wire name of the [`crate::signal::SignalKind`].
     pub signal_kind: String,
-    /// Wire name of the [`crate::judgment::Verdict`] (`suggest`, `ask`, `act`, `note`).
     pub verdict: String,
-    /// Arbitration priority (`0.0..=100.0`).
     pub priority: f64,
-    /// The active policy version at the time the card was emitted.
     pub policy_version: u64,
-    /// Whether the card was produced in shadow (`Observe`) mode.
     pub shadow: bool,
 }
 
@@ -49,21 +34,15 @@ impl DispatchContext {
     }
 }
 
-/// Outbound sink for newly emitted (non-shadow, non-digest) suggestion cards.
 #[async_trait]
 pub trait CardDispatcher: Send + Sync {
-    /// Dispatch a single emitted card. Failures are logged and counted by the
-    /// engine and never abort the tick.
     async fn dispatch(&self, card: &SuggestionCard, ctx: &DispatchContext) -> Result<(), String>;
 
-    /// Human-readable adapter name for diagnostics.
     fn name(&self) -> &'static str {
         "card-dispatcher"
     }
 }
 
-/// In-memory test double that records every dispatched card and can optionally
-/// simulate dispatch failures.
 #[derive(Default)]
 pub struct RecordingDispatcher {
     entries: Mutex<Vec<(SuggestionCard, DispatchContext)>>,

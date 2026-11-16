@@ -1,5 +1,3 @@
-//! Windows system proxy resolution through WinHTTP.
-
 use std::ffi::c_void;
 use std::ptr;
 
@@ -193,7 +191,6 @@ fn current_user_ie_proxy_config() -> Result<IeProxyConfig, RouteFailureClass> {
     if ok == FALSE {
         let error = last_error();
         if error == ERROR_FILE_NOT_FOUND {
-            // Match WinHTTP's fallback by attempting WPAD when no IE proxy settings exist.
             return Ok(IeProxyConfig {
                 auto_detect: true,
                 ..Default::default()

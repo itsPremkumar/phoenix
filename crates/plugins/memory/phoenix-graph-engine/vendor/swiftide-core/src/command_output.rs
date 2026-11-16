@@ -1,20 +1,14 @@
-//! Command output that retains stdout and stderr identity in observed order.
-
 use std::borrow::Cow;
 
 use bytes::Bytes;
 
-/// A chunk observed while reading a command's output pipes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandOutputChunk {
-    /// Bytes read from stdout.
     Stdout(Bytes),
-    /// Bytes read from stderr.
     Stderr(Bytes),
 }
 
 impl CommandOutputChunk {
-    /// Returns the bytes in this chunk.
     pub fn as_bytes(&self) -> &Bytes {
         match self {
             Self::Stdout(bytes) | Self::Stderr(bytes) => bytes,
@@ -28,29 +22,20 @@ impl CommandOutputChunk {
     }
 }
 
-/// Output collected from a finished command.
-///
-/// Chunks retain the order in which the executor observed stdout and stderr. This is not a
-/// guarantee of the order in which the process wrote to separate operating-system pipes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandOutput {
     chunks: Vec<CommandOutputChunk>,
 }
 
 impl CommandOutput {
-    /// Creates command output without any chunks.
     pub fn empty() -> Self {
         Self::default()
     }
 
-    /// Creates output containing one stdout chunk.
     pub fn new(stdout: impl Into<Bytes>) -> Self {
         Self::from_chunks([CommandOutputChunk::Stdout(stdout.into())])
     }
 
-    /// Creates output from chunks in the order they were observed.
-    ///
-    /// Empty chunks are discarded.
     pub fn from_chunks(chunks: impl IntoIterator<Item = CommandOutputChunk>) -> Self {
         Self {
             chunks: chunks
@@ -60,12 +45,10 @@ impl CommandOutput {
         }
     }
 
-    /// Returns the ordered stdout and stderr chunks.
     pub fn chunks(&self) -> &[CommandOutputChunk] {
         &self.chunks
     }
 
-    /// Iterates over borrowed stdout chunks in observed order.
     pub fn stdout(&self) -> impl Iterator<Item = &Bytes> {
         self.chunks.iter().filter_map(|chunk| match chunk {
             CommandOutputChunk::Stdout(bytes) => Some(bytes),
@@ -73,7 +56,6 @@ impl CommandOutput {
         })
     }
 
-    /// Iterates over borrowed stderr chunks in observed order.
     pub fn stderr(&self) -> impl Iterator<Item = &Bytes> {
         self.chunks.iter().filter_map(|chunk| match chunk {
             CommandOutputChunk::Stdout(_) => None,
@@ -81,7 +63,6 @@ impl CommandOutput {
         })
     }
 
-    /// Returns all output bytes in observed chunk order.
     pub fn as_bytes(&self) -> Cow<'_, [u8]> {
         match self.chunks.as_slice() {
             [] => Cow::Borrowed(&[]),
@@ -96,7 +77,6 @@ impl CommandOutput {
         }
     }
 
-    /// Converts all output to text in observed chunk order.
     pub fn to_string_lossy(&self) -> Cow<'_, str> {
         match self.as_bytes() {
             Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
@@ -104,10 +84,6 @@ impl CommandOutput {
         }
     }
 
-    /// Returns all output bytes in observed chunk order.
-    ///
-    /// A single chunk reuses its allocation when it is uniquely owned; multiple chunks are
-    /// concatenated with one copy.
     pub fn into_bytes(self) -> Vec<u8> {
         let output_len = self.len();
         match <[CommandOutputChunk; 1]>::try_from(self.chunks) {
@@ -122,12 +98,10 @@ impl CommandOutput {
         }
     }
 
-    /// Converts all output to owned text in observed chunk order.
     pub fn into_string_lossy(self) -> String {
         bytes_into_string_lossy(self.into_bytes())
     }
 
-    /// Returns the number of bytes across all chunks.
     pub fn len(&self) -> usize {
         self.chunks
             .iter()
@@ -136,7 +110,6 @@ impl CommandOutput {
             .sum()
     }
 
-    /// Returns `true` when there is no stdout or stderr output.
     pub fn is_empty(&self) -> bool {
         self.chunks.is_empty()
     }

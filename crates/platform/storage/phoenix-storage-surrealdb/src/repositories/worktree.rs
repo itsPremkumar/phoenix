@@ -1,5 +1,3 @@
-//! SurrealDB adapter for isolated worktrees and integration.
-
 use crate::worktree::{
     is_valid_change, is_valid_outcome, validate_worktree, ChangedFile, ChangedFileInput,
     IntegrationReport, Worktree, WorktreeRepository, WorktreeStatus,

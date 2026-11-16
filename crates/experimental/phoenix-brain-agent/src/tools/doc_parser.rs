@@ -1,7 +1,3 @@
-//! Document Parser Tool
-//!
-//! Parses various document formats (PDF, DOCX, TXT, etc.) to extract text content.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use super::vba_modules;
@@ -11,24 +7,11 @@ use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
 
-/// Decode a text event and resolve its XML entities.
-///
-/// quick-xml 0.41 dropped `BytesText::unescape`, which did both steps in one
-/// call, and split it into `decode` plus the free `escape::unescape`. The
-/// version bump was forced by RUSTSEC-2026-0194 and -0195 (both 7.5, DoS on
-/// malicious XML), so this keeps the three extraction sites reading the way
-/// they did rather than spreading the two-step dance through each of them.
-///
-/// `None` on either a decoding or an entity error, matching the previous
-/// `if let Ok(..)` sites: a document whose text will not decode is skipped
-/// rather than failing the whole extraction.
 fn decoded_text(e: &quick_xml::events::BytesText<'_>) -> Option<String> {
     let raw = e.decode().ok()?;
     Some(quick_xml::escape::unescape(&raw).ok()?.into_owned())
 }
 
-/// Dump every sheet of an already-opened calamine workbook into `output`
-/// as `=== Sheet: name ===` blocks with ` | `-joined rows (#955).
 fn dump_workbook_sheets<RS, R>(workbook: &mut R, output: &mut String)
 where
     RS: std::io::Read + std::io::Seek,
@@ -47,49 +30,28 @@ where
     }
 }
 
-/// Document Parser Tool - extracts text from various document formats
 pub struct DocParserTool;
 
-/// Maximum file size for document parsing (50MB)
-/// This prevents memory exhaustion from very large documents
 const MAX_FILE_SIZE: u64 = 50 * 1024 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct DocParserInput {
-    /// Path to the document file
     path: String,
 
-    /// Optional: Maximum characters to extract (default: no limit)
     #[serde(skip_serializing_if = "Option::is_none")]
     max_chars: Option<usize>,
 
-    /// Optional: Specific pages to extract (PDF only, 1-indexed)
     #[serde(skip_serializing_if = "Option::is_none")]
     pages: Option<Vec<usize>>,
 
-    /// Optional: Page range string like "1-30", "5,7,10-15", or
-    /// "1,3,5". Merged with `pages` if both are supplied. Easier for
-    /// the agent to use than `pages` for contiguous spans.
     #[serde(skip_serializing_if = "Option::is_none")]
     page_range: Option<String>,
 
-    /// Optional: Include metadata in output
     #[serde(skip_serializing_if = "Option::is_none")]
     include_metadata: Option<bool>,
 }
 
-/// Parse a page-range string like `"1-30"`, `"5,7,10-15"` into a
-/// flat `Vec<usize>` of 1-indexed page numbers. Invalid tokens are
-/// silently skipped — the caller's responsibility is to pass a
-/// well-formed string; we don't error on garbage so the tool stays
-/// forgiving when the model emits a slightly malformed value.
 pub(crate) fn parse_page_range(spec: &str) -> Vec<usize> {
-    // Normalise space around the dash so verbose model output like
-    // `"1 - 5"` doesn't get split as three tokens (`"1"`, `"-"`,
-    // `"5"`) and silently drop pages 2-4. We only collapse spaces
-    // *immediately adjacent* to a dash; spaces elsewhere still
-    // separate tokens, so `"1-3 5-7"` continues to parse as two
-    // ranges.
     let normalised = spec.replace(" -", "-").replace("- ", "-");
     let mut out: Vec<usize> = Vec::new();
     for token in normalised
@@ -184,7 +146,7 @@ impl Tool for DocParserTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Reading documents is generally safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -196,10 +158,8 @@ impl Tool for DocParserTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: DocParserInput = serde_json::from_value(input)?;
 
-        // Resolve path (tilde expansion + absolute/relative resolution).
         let path = super::error::resolve_tool_path(&input.path, &context.working_dir());
 
-        // Check if file exists
         if !path.exists() {
             return Ok(ToolResult::error(format!(
                 "File not found: {}",
@@ -207,7 +167,6 @@ impl Tool for DocParserTool {
             )));
         }
 
-        // Check if it's a file (not a directory)
         if !path.is_file() {
             return Ok(ToolResult::error(format!(
                 "Path is not a file: {}",
@@ -215,7 +174,6 @@ impl Tool for DocParserTool {
             )));
         }
 
-        // Check file size to prevent memory exhaustion
         let file_size = std::fs::metadata(&path).map_err(ToolError::Io)?.len();
         if file_size > MAX_FILE_SIZE {
             return Ok(ToolResult::error(format!(
@@ -226,7 +184,6 @@ impl Tool for DocParserTool {
             )));
         }
 
-        // Determine file type and parse accordingly
         let extension = path
             .extension()
             .and_then(|e| e.to_str())
@@ -253,7 +210,6 @@ impl Tool for DocParserTool {
             }
         };
 
-        // Apply character limit if specified
         let text = if let Some(max_chars) = input.max_chars {
             if text.len() > max_chars {
                 format!(
@@ -269,7 +225,6 @@ impl Tool for DocParserTool {
             text
         };
 
-        // Build output
         let output = if input.include_metadata.unwrap_or(false) {
             let meta = DocumentMetadata {
                 format: extension.clone(),
@@ -303,10 +258,6 @@ struct ParsedMetadata {
 }
 
 impl DocParserTool {
-    /// Parse PDF document. When `pages` and/or `page_range` are
-    /// supplied, only those pages (deduped + sorted) are returned
-    /// with `--- Page N ---` headers. If both produce no valid
-    /// page numbers we fall back to the full document.
     async fn parse_pdf(
         &self,
         path: &Path,
@@ -314,33 +265,26 @@ impl DocParserTool {
     ) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
 
-        // Merge `pages` + `page_range` into a single deduped list.
         let mut requested: Vec<usize> = input.pages.clone().unwrap_or_default();
         if let Some(ref spec) = input.page_range {
             requested.extend(parse_page_range(spec));
         }
         requested.sort_unstable();
         requested.dedup();
-        // Empty vec → return all pages.
         let requested = if requested.is_empty() {
             None
         } else {
             Some(requested)
         };
 
-        // Run PDF parsing in blocking task
         tokio::task::spawn_blocking(move || {
             let bytes = std::fs::read(&path).map_err(ToolError::Io)?;
 
-            // Extract text from PDF
             let text = pdf_extract::extract_text_from_mem(&bytes)
                 .map_err(|e| ToolError::Execution(format!("Failed to parse PDF: {}", e)))?;
 
-            // Count pages once so metadata reflects the source doc,
-            // not the filtered slice we return to the agent.
             let total_pages = text.matches('\u{000C}').count() + 1;
 
-            // If specific pages requested, filter them
             let text = if let Some(page_nums) = requested {
                 let pages: Vec<&str> = text.split('\u{000C}').collect();
                 let mut selected_text = String::new();
@@ -363,7 +307,7 @@ impl DocParserTool {
                 }
 
                 if selected_text.is_empty() {
-                    text // Fall back to full text if no valid pages
+                    text
                 } else {
                     selected_text
                 }
@@ -383,7 +327,6 @@ impl DocParserTool {
         .map_err(|e| ToolError::Execution(format!("PDF parsing task failed: {e}")))?
     }
 
-    /// Parse DOCX document (Office Open XML)
     async fn parse_docx(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
 
@@ -396,18 +339,15 @@ impl DocParserTool {
             let mut title = None;
             let mut author = None;
 
-            // Extract document.xml (main content)
             if let Ok(mut document_xml) = archive.by_name("word/document.xml") {
                 let mut xml_content = String::new();
                 document_xml
                     .read_to_string(&mut xml_content)
                     .map_err(ToolError::Io)?;
 
-                // Parse XML to extract text
                 text_content = Self::extract_text_from_docx_xml(&xml_content);
             }
 
-            // Extract core.xml (metadata)
             if let Ok(mut core_xml) = archive.by_name("docProps/core.xml") {
                 let mut xml_content = String::new();
                 core_xml
@@ -420,7 +360,7 @@ impl DocParserTool {
             }
 
             let metadata = ParsedMetadata {
-                page_count: None, // DOCX doesn't store page count in metadata
+                page_count: None,
                 title,
                 author,
             };
@@ -431,7 +371,6 @@ impl DocParserTool {
         .map_err(|e| ToolError::Execution(format!("DOCX parsing task failed: {}", e)))?
     }
 
-    /// Extract text from DOCX XML content
     fn extract_text_from_docx_xml(xml: &str) -> String {
         let mut text = String::new();
         let mut reader = quick_xml::Reader::from_str(xml);
@@ -441,11 +380,9 @@ impl DocParserTool {
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(quick_xml::events::Event::Start(ref e)) => {
-                    // w:t is the text element in DOCX
                     if e.name().as_ref() == b"w:t" {
                         in_text = true;
                     }
-                    // w:p is paragraph - add newline after each
                     if e.name().as_ref() == b"w:p" && !text.is_empty() {
                         text.push('\n');
                     }
@@ -468,7 +405,6 @@ impl DocParserTool {
         text.trim().to_string()
     }
 
-    /// Extract metadata from DOCX core.xml
     fn extract_metadata_from_core_xml(xml: &str) -> (Option<String>, Option<String>) {
         let mut title = None;
         let mut author = None;
@@ -500,7 +436,6 @@ impl DocParserTool {
         (title, author)
     }
 
-    /// Parse plain text files
     async fn parse_text(&self, path: &Path, _format: &str) -> Result<(String, ParsedMetadata)> {
         let text = tokio::fs::read_to_string(path)
             .await
@@ -515,13 +450,11 @@ impl DocParserTool {
         Ok((text, metadata))
     }
 
-    /// Parse HTML files
     async fn parse_html(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let html = tokio::fs::read_to_string(path)
             .await
             .map_err(ToolError::Io)?;
 
-        // Simple HTML tag removal
         let text = Self::strip_html_tags(&html);
 
         let metadata = ParsedMetadata {
@@ -533,7 +466,6 @@ impl DocParserTool {
         Ok((text, metadata))
     }
 
-    /// Strip HTML tags from content
     pub(crate) fn strip_html_tags(html: &str) -> String {
         let mut text = String::new();
         let mut in_tag = false;
@@ -548,7 +480,6 @@ impl DocParserTool {
 
             if c == '<' {
                 in_tag = true;
-                // Check for script/style tags
                 let remaining: String = chars[i..].iter().take(10).collect();
                 if remaining.to_lowercase().starts_with("<script") {
                     in_script = true;
@@ -568,7 +499,6 @@ impl DocParserTool {
             i += 1;
         }
 
-        // Clean up whitespace
         let lines: Vec<&str> = text
             .lines()
             .map(|l| l.trim())
@@ -577,7 +507,6 @@ impl DocParserTool {
         lines.join("\n")
     }
 
-    /// Extract title from HTML
     pub(crate) fn extract_html_title(html: &str) -> Option<String> {
         let lowercase = html.to_lowercase();
         if let Some(start) = lowercase.find("<title>") {
@@ -589,13 +518,11 @@ impl DocParserTool {
         None
     }
 
-    /// Parse JSON files
     async fn parse_json(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let json_text = tokio::fs::read_to_string(path)
             .await
             .map_err(ToolError::Io)?;
 
-        // Pretty print JSON
         let text = match serde_json::from_str::<Value>(&json_text) {
             Ok(value) => serde_json::to_string_pretty(&value).unwrap_or(json_text),
             Err(_) => json_text,
@@ -610,13 +537,11 @@ impl DocParserTool {
         Ok((text, metadata))
     }
 
-    /// Parse XML files
     async fn parse_xml(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let xml_text = tokio::fs::read_to_string(path)
             .await
             .map_err(ToolError::Io)?;
 
-        // Extract text content from XML
         let mut text = String::new();
         let mut reader = quick_xml::Reader::from_str(&xml_text);
         let mut buf = Vec::new();
@@ -648,14 +573,6 @@ impl DocParserTool {
         Ok((text.trim().to_string(), metadata))
     }
 
-    /// Parse spreadsheets: XLSX, XLSM (OOXML), XLSB, XLS (BIFF), ODS.
-    ///
-    /// calamine 0.36 reads all five natively; the dispatch previously only
-    /// routed xlsx/xls to it (#955). XLSM shares the XLSX reader since both
-    /// are zipped OOXML packages.
-    ///
-    /// The three macro-capable formats also get their VBA project dumped
-    /// after the sheets (#960). ODS does not: it carries Basic, not VBA.
     async fn parse_excel(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
 
@@ -714,11 +631,6 @@ impl DocParserTool {
         .map_err(|e| ToolError::Execution(format!("Excel parsing task failed: {}", e)))?
     }
 
-    /// Parse legacy binary Word documents (.doc, Word 97-2003, OLE/CFB).
-    ///
-    /// rwml's dependency-light core (default-features off: no docx/zip, no
-    /// render stack) extracts the MS-DOC text layer. We keep our own DOCX
-    /// parser for the modern format (#955).
     async fn parse_legacy_doc(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
 
@@ -739,17 +651,14 @@ impl DocParserTool {
         .map_err(|e| ToolError::Execution(format!("Legacy DOC parsing task failed: {}", e)))?
     }
 
-    /// Parse CSV files
     async fn parse_csv(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let csv_text = tokio::fs::read_to_string(path)
             .await
             .map_err(ToolError::Io)?;
 
-        // CSV is already readable, just format it nicely
         let mut output = String::new();
         let lines: Vec<&str> = csv_text.lines().collect();
 
-        // Cap at 1000 rows to prevent context overflow
         let max_rows = 1000;
         let truncated = lines.len() > max_rows;
 
@@ -762,7 +671,6 @@ impl DocParserTool {
                 break;
             }
 
-            // Replace tabs and multiple spaces with pipes for better readability
             let formatted = line.replace('\t', " | ").replace("  ", " | ");
 
             output.push_str(&formatted);

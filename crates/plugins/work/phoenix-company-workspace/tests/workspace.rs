@@ -1,5 +1,3 @@
-//! Workspace behaviour, including the tenant-isolation gate.
-
 use std::sync::Arc;
 
 use phoenix_company_workspace::{
@@ -23,11 +21,6 @@ fn request(name: &str, key: &str) -> ProvisionRequest {
 
 #[tokio::test]
 async fn a_companys_employees_are_bot_profiles() {
-    // A company's employee is a bot profile: the same bot the roster shows and
-    // the Bots view lists, with the same soul and the same capabilities.
-    //
-    // Without this, a company has two lists of bots that look alike and are not
-    // the same bots.
     let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
@@ -60,8 +53,6 @@ async fn a_companys_employees_are_bot_profiles() {
         assert!(profile.soul.is_some(), "the profile carries a soul");
     }
 
-    // And the company's bots are on the shared roster, so the Bots view lists
-    // them with the rest.
     let listed = service.list_bots(None, None, 100).await.unwrap();
     assert_eq!(listed.len(), roster.len());
 }
@@ -82,7 +73,6 @@ async fn provisioning_staffs_and_equips_a_company() {
 
     let bots = workspace.bots(&company.company_id).unwrap();
     assert_eq!(bots.len(), 6);
-    // Seeded cards are assigned, so a provisioned roster starts partly loaded.
     assert!(bots
         .iter()
         .all(|bot| matches!(bot.status, BotStatus::Available | BotStatus::Working)));
@@ -95,7 +85,6 @@ async fn provisioning_staffs_and_equips_a_company() {
         .all(|card| { card.company_id.as_deref() == Some(company.company_id.as_str()) }));
 
     let rooms = workspace.rooms(&company.company_id).unwrap();
-    // three blueprint rooms plus one room per seeded project
     assert_eq!(rooms.len(), 5);
 
     let projects = workspace.projects(&company.company_id).unwrap();
@@ -252,7 +241,6 @@ async fn bots_track_their_card_load() {
     assert_eq!(total_active, 6);
     assert!(bots.iter().any(|bot| bot.status == BotStatus::Working));
     let bot = bots[0].id.clone();
-    // An offline bot keeps its status even while holding cards.
     workspace
         .set_bot_status(&company.company_id, &bot, BotStatus::Offline)
         .unwrap();

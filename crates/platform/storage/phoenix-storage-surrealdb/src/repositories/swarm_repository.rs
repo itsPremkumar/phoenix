@@ -1,5 +1,3 @@
-//! Owner-scoped swarm records, membership, transitions, and assigned-task reads.
-
 use crate::{
     SwarmBudget, SwarmMemberRow, SwarmPlanRevisionRow, SwarmRepository, SwarmRow, SwarmStrategy,
     SwarmTaskRow, TaskRepository, WorkforceEventRow,

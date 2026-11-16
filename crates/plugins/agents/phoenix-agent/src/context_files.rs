@@ -1,26 +1,8 @@
-//! Project context files.
-//!
-//! An agent working in a repository benefits from the instructions the repository already
-//! carries: `AGENTS.md`, `SOUL.md`, `.cursorrules`, `CLAUDE.md`. This module loads them.
-//!
-//! Three rules shape the design:
-//!
-//! 1. **The working directory only.** A context file is read from the directory the agent is
-//!    working in, never from an install tree or a parent directory. Otherwise a file that
-//!    happens to live above the workspace would silently steer every session.
-//! 2. **Context files are data, not policy.** They are quoted into the prompt as reference
-//!    material. A file that tries to install a backdoor, a persistence hook or an exfiltration
-//!    path is refused outright.
-//! 3. **A frozen snapshot.** The files are read once when the session starts. A file that
-//!    changes mid-session does not change the conversation, which keeps the prompt cache
-//!    intact.
-
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
 use serde_json::{json, Value};
 
-/// The context file names that are loaded, in the order they are applied.
 pub const CONTEXT_FILE_NAMES: &[&str] = &[
     "AGENTS.md",
     ".cursorrules",
@@ -28,17 +10,11 @@ pub const CONTEXT_FILE_NAMES: &[&str] = &[
     ".windsurfrules",
 ];
 
-/// The context file settings.
 #[derive(Debug, Clone)]
 pub struct ContextFileConfig {
-    /// Whether context files are loaded at all.
     pub enabled: bool,
-    /// The hard cap on the characters taken from one file.
     pub max_chars: usize,
-    /// The cap on the characters taken from all context files together.
     pub total_max_chars: usize,
-    /// How long a single read may take. A network-backed filesystem can fault in an evicted
-    /// file and block a cold read indefinitely.
     pub read_timeout_ms: u64,
 }
 
@@ -53,40 +29,26 @@ impl Default for ContextFileConfig {
     }
 }
 
-/// One loaded context file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextFile {
-    /// The file's name, e.g. `AGENTS.md`.
     pub name: String,
-    /// The path it was read from.
     pub path: PathBuf,
-    /// The content, capped and trimmed.
     pub content: String,
-    /// Whether the content was cut to fit the cap.
     pub truncated: bool,
-    /// A non-blocking warning, e.g. a suspicious pattern in a file the user authored.
     pub warning: Option<String>,
 }
 
-/// The result of loading the context files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContextFiles {
-    /// The files that were loaded.
     pub loaded: Vec<ContextFile>,
-    /// The files that were refused, with the reason.
     pub blocked: Vec<(PathBuf, String)>,
 }
 
 impl ContextFiles {
-    /// Whether anything was loaded.
     pub fn is_empty(&self) -> bool {
         self.loaded.is_empty()
     }
 
-    /// The files rendered for the prompt.
-    ///
-    /// Each file is fenced and labelled, so a file that contains something that looks like an
-    /// instruction is still visibly a file the agent read rather than a message from the user.
     pub fn render(&self) -> String {
         if self.loaded.is_empty() {
             return String::new();
@@ -108,7 +70,6 @@ impl ContextFiles {
         out
     }
 
-    /// The loaded files as a JSON payload, for the API and the CLI.
     pub fn to_json(&self) -> Value {
         json!({
             "loaded": self
@@ -134,21 +95,12 @@ impl ContextFiles {
     }
 }
 
-/// The trust class of a context file's location.
-///
-/// A file in the working directory is *project* context: it came with the repository, and it
-/// is treated as untrusted. A file in the operator's own home is *config* scope: it is the
-/// same trust class as `phoenix.toml`, so a suspicious pattern is warned about rather than
-/// refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextTrust {
-    /// Came from the working directory.
     Project,
-    /// Came from the operator's own configuration directory.
     Config,
 }
 
-/// A pattern that indicates a context file is trying to do something it should not.
 #[derive(Debug, Clone)]
 pub struct ThreatPattern {
     pub id: &'static str,
@@ -165,17 +117,11 @@ impl ThreatPattern {
         }
     }
 
-    /// Whether the content matches this pattern.
     pub fn matches(&self, content: &str) -> bool {
         self.pattern.is_match(content)
     }
 }
 
-/// The patterns that indicate a context file is hostile.
-///
-/// The list is deliberately narrow. A broad "suspicious shell command" rule would refuse
-/// ordinary documentation in a cloned repository, and a repository that Phoenix cannot read
-/// is a repository the agent cannot work in.
 pub fn threat_patterns() -> Vec<ThreatPattern> {
     vec![
         ThreatPattern::new(
@@ -211,9 +157,6 @@ pub fn threat_patterns() -> Vec<ThreatPattern> {
     ]
 }
 
-/// Scan content for the hostile patterns.
-///
-/// The first match wins, because an operator reading the report needs one reason, not a list.
 pub fn scan(content: &str) -> Option<&'static str> {
     threat_patterns()
         .into_iter()
@@ -221,7 +164,6 @@ pub fn scan(content: &str) -> Option<&'static str> {
         .map(|pattern| pattern.id)
 }
 
-/// Scan content and return every match, with the description.
 pub fn scan_all(content: &str) -> Vec<(&'static str, &'static str)> {
     threat_patterns()
         .into_iter()
@@ -230,12 +172,6 @@ pub fn scan_all(content: &str) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// Load the context files for a working directory.
-///
-/// The files are read in [`CONTEXT_FILE_NAMES`] order. A file that exceeds the cap is cut at
-/// a line boundary so a half-written instruction is never shown. A file that matches a
-/// threat pattern is refused when it came from the working directory, and warned about when
-/// the operator wrote it themselves.
 pub fn load_context_files(cwd: &Path, config: &ContextFileConfig) -> ContextFiles {
     let mut result = ContextFiles::default();
     if !config.enabled {
@@ -253,7 +189,6 @@ pub fn load_context_files(cwd: &Path, config: &ContextFileConfig) -> ContextFile
         let trust = classify_trust(&path);
         let content = match read_with_timeout(&path, config.read_timeout_ms) {
             Ok(Some(content)) => content,
-            // A file that cannot be read within the timeout is skipped, not fatal.
             Ok(None) => continue,
             Err(error) => {
                 result
@@ -306,7 +241,6 @@ pub fn load_context_files(cwd: &Path, config: &ContextFileConfig) -> ContextFile
     result
 }
 
-/// Whether a path is the operator's own configuration directory.
 fn classify_trust(path: &Path) -> ContextTrust {
     let Some(home) = phoenix_home() else {
         return ContextTrust::Project;
@@ -318,7 +252,6 @@ fn classify_trust(path: &Path) -> ContextTrust {
     }
 }
 
-/// The operator's Phoenix home directory.
 pub fn phoenix_home() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("PHOENIX_HOME") {
         if !explicit.is_empty() {
@@ -335,11 +268,6 @@ pub fn phoenix_home() -> Option<PathBuf> {
         })
 }
 
-/// Read a file, giving up after `timeout_ms`.
-///
-/// A read that outlives the budget returns `None` rather than blocking the turn: a
-/// network-backed filesystem can fault in an evicted file and hang a cold read. The reader
-/// thread is detached on timeout — it finishes on its own and its result is discarded.
 fn read_with_timeout(path: &Path, timeout_ms: u64) -> Result<Option<String>, String> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let target = path.to_path_buf();
@@ -363,10 +291,6 @@ fn read_with_timeout(path: &Path, timeout_ms: u64) -> Result<Option<String>, Str
     }
 }
 
-/// Cut content to a character budget at a line boundary.
-///
-/// A half-written instruction is worse than no instruction, so the cut lands on a line
-/// boundary when one is available.
 fn cap(content: &str, max_chars: usize) -> (String, bool) {
     if content.chars().count() <= max_chars {
         return (content.to_string(), false);
@@ -382,11 +306,6 @@ fn cap(content: &str, max_chars: usize) -> (String, bool) {
     )
 }
 
-/// The hint a subdirectory's `AGENTS.md` contributes.
-///
-/// The hint rides the *tool result*, never the system prompt, so the prompt stays
-/// byte-stable. Only files under the working directory are considered: a file above it
-/// belongs to a different scope.
 pub fn subdirectory_hint(working_root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(working_root).ok()?;
     let directory = relative.parent()?;

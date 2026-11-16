@@ -1,13 +1,3 @@
-//! browser_act — Batched browser actions (multi_act) in ONE call.
-//!
-//! Accepts an ordered `actions` array (`click` / `fill` / `press` /
-//! `select` / `upload` / `wait`) and executes it against a STABLE view: every
-//! selector is resolved up front in a single JS pass BEFORE anything
-//! executes — a stale reference rejects the whole call instead of
-//! half-running a sequence. Execution aborts on first failure and
-//! reports the completed prefix. One screenshot at the end (the whole
-//! point of batching: fewer round-trips, one page-change capture).
-
 use super::manager::{BrowserManager, split_frame_selector};
 use crate::tools::error::Result;
 use crate::tools::r#trait::{
@@ -17,14 +7,10 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Hard cap on actions per call (#1188: "max-10 cap enforced").
 pub(crate) const MAX_ACTIONS: usize = 10;
-/// Per-`wait` cap — a single action must not eat the whole budget.
 pub(crate) const MAX_WAIT_MS: u64 = 10_000;
-/// Overall budget for the whole batch.
 pub(crate) const BATCH_TIMEOUT_SECS: u64 = 120;
 
-/// One parsed, validated action.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Act {
     Click {
@@ -41,11 +27,6 @@ pub(crate) enum Act {
         selector: String,
         value: String,
     },
-    /// Attach local files to a file input (#2112).
-    ///
-    /// Only the paths cross the tool call; the bytes go straight from disk to
-    /// the browser, so a 10 MB video costs one short string instead of a
-    /// base64 blob in the context window.
     Upload {
         selector: String,
         files: Vec<String>,
@@ -56,7 +37,6 @@ pub(crate) enum Act {
 }
 
 impl Act {
-    /// The selector this action targets, if any (drives pre-flight).
     pub(crate) fn selector(&self) -> Option<&str> {
         match self {
             Act::Click { selector }
@@ -67,7 +47,6 @@ impl Act {
         }
     }
 
-    /// Short human label for reporting ("click #submit", "wait 500ms").
     pub(crate) fn label(&self) -> String {
         match self {
             Act::Click { selector } => format!("click {selector}"),
@@ -80,8 +59,6 @@ impl Act {
     }
 }
 
-/// Parse + validate the `actions` array. Pure — every rejection reason
-/// is testable without a browser.
 pub(crate) fn parse_actions(input: &Value) -> std::result::Result<Vec<Act>, String> {
     let raw = match input["actions"].as_array() {
         Some(a) if !a.is_empty() => a,
@@ -157,13 +134,6 @@ fn req_str(a: &Value, field: &str, i: usize, kind: &str) -> std::result::Result<
     }
 }
 
-/// Validate an `upload` action's `files` array (#2112).
-///
-/// Every path is checked BEFORE any CDP call, so a bad batch has zero side
-/// effects. `DOM.setFileInputFiles` accepts anything the browser process can
-/// read, so a prompt-injected page asking for `~/.ssh/id_rsa` must be refused
-/// here rather than silently attached: the path must be absolute, exist, and
-/// be a regular file.
 fn req_upload_paths(a: &Value, i: usize) -> std::result::Result<Vec<String>, String> {
     let raw = match a["files"].as_array() {
         Some(f) if !f.is_empty() => f,
@@ -216,8 +186,6 @@ fn req_upload_paths(a: &Value, i: usize) -> std::result::Result<Vec<String>, Str
     Ok(paths)
 }
 
-/// Completed-prefix failure report: "actions 1-2 OK; action 3 failed: …".
-/// Pure — pinned by tests.
 pub(crate) fn format_prefix_report(done: usize, failed: &Act, reason: &str) -> String {
     let label = failed.label();
     if done == 0 {
@@ -232,15 +200,8 @@ pub(crate) fn format_prefix_report(done: usize, failed: &Act, reason: &str) -> S
     }
 }
 
-/// Build the one-pass pre-flight JS: resolves EVERY selector (all three
-/// shapes: CSS, `text=…`, `xpath=…`) and reports presence + visibility.
-/// Injected as a JSON array so quoting is airtight; pure fn — shape is
-/// pinned by tests.
 pub(crate) fn build_pre_flight_js(selectors: &[String]) -> String {
     let arr = serde_json::to_string(selectors).unwrap_or_else(|_| "[]".into());
-    // Pre-flight has to see exactly what execution will see: css and
-    // text resolve across open shadow roots, xpath stays main-document
-    // (the XPath spec has no shadow boundary), matching exec_click.
     super::shadow::with_deep_helpers(&format!(
         r#"
   var sels = {arr};
@@ -360,10 +321,6 @@ impl Tool for BrowserActTool {
             Err(e) => return Ok(ToolResult::error(format!("Browser error: {e}"))),
         };
 
-        // Overall batch budget (#1188): pre-flight + execution must fit
-        // inside BATCH_TIMEOUT_SECS. Wait actions are individually capped
-        // at MAX_WAIT_MS, so the sum is bounded, but a hung CDP call or a
-        // pathological sequence still gets cut off here.
         tokio::time::timeout(
             std::time::Duration::from_secs(BATCH_TIMEOUT_SECS),
             self.run_batch(&input, context, &main_page),
@@ -376,7 +333,7 @@ impl Tool for BrowserActTool {
             )))
         })
     }
-} // impl Tool for BrowserActTool
+}
 
 impl BrowserActTool {
     async fn run_batch(
@@ -390,10 +347,6 @@ impl BrowserActTool {
             Err(e) => return Ok(ToolResult::error(e)),
         };
 
-        // Resolve every action's page up front: frame-prefixed selectors
-        // (`f2:14`) route to their OOPIF page, everything else to main.
-        // A stale frame label rejects the whole call (consistent with
-        // click/type routing).
         use std::collections::HashMap;
         let mut frame_pages: HashMap<String, chromiumoxide::Page> = HashMap::new();
         for act in &acts {
@@ -425,10 +378,7 @@ impl BrowserActTool {
             }
         }
 
-        // ---- Pre-flight: one JS pass per page resolving ALL selectors ----
-        // Group selector-having actions by their page (main or frame),
-        // run the resolver, map failures back to action indices.
-        let mut page_selectors: Vec<(Option<String>, Vec<usize>)> = Vec::new(); // (frame label, action idx)
+        let mut page_selectors: Vec<(Option<String>, Vec<usize>)> = Vec::new();
         for (idx, act) in acts.iter().enumerate() {
             if let Some(sel) = act.selector() {
                 let label = split_frame_selector(sel).map(|(l, _)| l);
@@ -470,7 +420,6 @@ impl BrowserActTool {
             }
         }
 
-        // ---- Execute in order; abort on first failure ----
         let mut done = 0usize;
         for act in &acts {
             let page_ref = match act.selector().and_then(split_frame_selector) {
@@ -515,7 +464,6 @@ impl BrowserActTool {
             }
         }
 
-        // ---- Success: one screenshot, event line, summary ----
         self.manager
             .reset_identical_screenshot_count(context.session_id)
             .await;
@@ -524,9 +472,6 @@ impl BrowserActTool {
             .map(|a| a.label())
             .collect::<Vec<_>>()
             .join(", ");
-        // #2112: the attached paths are echoed in full. An upload is the one
-        // action whose effect leaves this machine, so the result has to say
-        // exactly which files went out, not just how many.
         let uploads: Vec<String> = acts
             .iter()
             .filter_map(|a| match a {
@@ -557,21 +502,14 @@ impl BrowserActTool {
 }
 
 impl BrowserActTool {
-    /// Click honoring the three selector shapes. CSS goes through
-    /// find_element (CDP-level trusted click); text=/xpath= use the
-    /// in-page evaluator — same split as browser_click.
     async fn exec_click(
         &self,
         page: &chromiumoxide::Page,
         selector: &str,
     ) -> std::result::Result<(), String> {
-        let selector = selector.to_string(); // own for the JS builds below
+        let selector = selector.to_string();
         if let Some(text) = selector.strip_prefix("text=") {
             let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
-            // Composed-tree walk, matching `browser_find` mode=text and
-            // browser_act's pre-flight: a `text=` target inside an open
-            // shadow root must click here, or pre-flight accepts a
-            // selector that execution then misses.
             let js = super::shadow::with_deep_helpers(&format!(
                 r#"
                     const needle = "{escaped}".toLowerCase();
@@ -634,7 +572,6 @@ impl BrowserActTool {
                 Err(format!("xpath '{xpath}' no longer resolves"))
             }
         } else {
-            // Plain CSS — CDP-level click like browser_click.
             let element = super::manager::resolve_element(page, &selector)
                 .await
                 .map_err(|e| format!("element '{selector}' not found: {e}"))?;
@@ -649,7 +586,6 @@ impl BrowserActTool {
         }
     }
 
-    /// Framework-safe fill — the native-setter dance from browser_type.
     async fn exec_fill(
         &self,
         page: &chromiumoxide::Page,
@@ -697,7 +633,6 @@ impl BrowserActTool {
         }
     }
 
-    /// Fresh `<select>` handling: set value + dispatch change.
     async fn exec_select(
         &self,
         page: &chromiumoxide::Page,
@@ -737,12 +672,6 @@ impl BrowserActTool {
         }
     }
 
-    /// Attach local files to a file input via CDP (#2112).
-    ///
-    /// `DOM.setFileInputFiles` sets the input's file list as if the user had
-    /// picked them, so the page's own `change` handler fires and every upload
-    /// flow that exists for a human works here too. The paths were validated
-    /// at parse time; the bytes never pass through this process.
     async fn exec_upload(
         &self,
         page: &chromiumoxide::Page,

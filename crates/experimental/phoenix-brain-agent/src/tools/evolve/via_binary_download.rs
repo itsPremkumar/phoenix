@@ -1,7 +1,3 @@
-//! The pre-built-binary upgrade strategy: download the release asset for
-//! this platform, health-check it, swap it over the running binary with
-//! rollback on failure, then schedule the restart.
-
 use super::super::error::Result;
 use super::super::r#trait::ToolResult;
 use super::EvolveTool;
@@ -17,7 +13,6 @@ use crate::shim::utils::install::{binary_name, platform_suffix};
 use serde_json::Value;
 
 impl EvolveTool {
-    /// Update by downloading a pre-built binary from GitHub releases.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn evolve_via_binary_download(
         &self,
@@ -40,11 +35,6 @@ impl EvolveTool {
             }
         };
 
-        // Root-swap opt-out (OC-03). Default allows it, so an existing root
-        // daemon keeps auto-updating and a forgotten flag never breaks updates.
-        // Only an operator who explicitly set evolve_allow_root=false is
-        // refused here, with a note on what to do. The checksum verification
-        // below is the real integrity gate and runs regardless.
         if super::verify::running_as_root()
             && !crate::config::Config::current().agent.evolve_allow_root
         {
@@ -74,7 +64,6 @@ impl EvolveTool {
                 })
             })
             .or_else(|| {
-                // Fallback: try legacy naming without version tag
                 let legacy_asset = format!("opencrabs-{}.{}", suffix, ext);
                 assets.and_then(|arr| {
                     arr.iter().find_map(|a| {
@@ -108,8 +97,6 @@ impl EvolveTool {
             }
         };
 
-        // Pin the asset host before fetching (OC-03): a release JSON whose
-        // browser_download_url points off-GitHub must not be fetched at all.
         if !super::verify::is_allowed_download_host(&download_url) {
             return Ok(ToolResult::error(format!(
                 "Refusing to download the release asset from an unexpected host: {download_url}. \
@@ -117,7 +104,6 @@ impl EvolveTool {
             )));
         }
 
-        // Download
         if let Some(ref cb) = self.progress {
             cb(
                 sid,
@@ -212,11 +198,6 @@ impl EvolveTool {
             "evolve: download complete"
         );
 
-        // Integrity: verify the archive against the release's SHA256SUMS before
-        // it is ever extracted or swapped in (OC-03). The prior gate was only a
-        // `--version` health probe, which a hostile binary passes. Fails closed:
-        // no SHA256SUMS, no entry, or a mismatch aborts the swap. The asset name
-        // in SHA256SUMS is the download URL's basename.
         let sums_asset =
             super::verify::asset_basename(&download_url).unwrap_or_else(|| expected_asset.clone());
         if let Some(ref cb) = self.progress {
@@ -249,7 +230,6 @@ impl EvolveTool {
             "evolve: checksum verified against SHA256SUMS"
         );
 
-        // Extract
         let bin_name = binary_name();
         let binary_data = if is_windows {
             extract_from_zip(&archive_bytes, bin_name)?
@@ -257,10 +237,6 @@ impl EvolveTool {
             extract_from_tar_gz(&archive_bytes, bin_name)?
         };
 
-        // Locate current executable. Use running_binary_path() (not raw
-        // current_exe()) so a retry after a previous in-place swap doesn't
-        // capture a "<path> (deleted)" path and write the next binary to a
-        // literal "opencrabs (deleted)" file.
         let exe_path = match crate::self_update::running_binary_path() {
             Ok(p) => p,
             Err(e) => {
@@ -276,11 +252,6 @@ impl EvolveTool {
             }
         };
 
-        // Write temp file. The temp name is process-unique so a second
-        // opencrabs process evolving at the same time (the in-process
-        // single-flight guard can't see other processes) doesn't write to and
-        // exec the same file — that collision produced the ETXTBSY/ENOENT
-        // health-check failures.
         let tmp_path = exe_path.with_extension(format!("evolve_tmp.{}", std::process::id()));
         if let Err(e) = tokio::fs::write(&tmp_path, &binary_data).await {
             tracing::warn!(
@@ -316,7 +287,6 @@ impl EvolveTool {
             }
         }
 
-        // Health-check before swap
         if let Some(ref cb) = self.progress {
             cb(
                 sid,
@@ -341,7 +311,6 @@ impl EvolveTool {
             )));
         }
 
-        // Migration compatibility check: ensure new binary can handle the current DB schema
         if let Some(db_version) = current_user_version {
             match get_binary_migration_count(&tmp_path).await {
                 Ok(new_migration_count) => {
@@ -378,7 +347,6 @@ impl EvolveTool {
             }
         }
 
-        // Backup
         let backup_path = exe_path.with_extension("evolve_backup");
         if let Err(e) = std::fs::copy(&exe_path, &backup_path) {
             tracing::warn!(
@@ -391,27 +359,6 @@ impl EvolveTool {
             );
         }
 
-        // Unlink old binary first so the directory entry is freed. On Linux,
-        // rename(2) by itself already replaces the directory entry atomically
-        // without touching the old inode (the running process keeps its mapped
-        // memory).  We still do remove_file first as a belt-and-suspenders
-        // guard against NFS / FUSE mounts where rename(2) may behave
-        // differently when the target is a running executable.
-        //
-        // Failure here is non-fatal: if exe_path is already gone or we lack
-        // permission, the rename below will surface the real error. Logged
-        // at debug so a future incident can still see whether the unlink
-        // succeeded (helps distinguish "rename failed because exe was
-        // busy" from "rename failed because directory is read-only" etc.).
-        // Windows cannot unlink a running image at all: the OS keeps the file
-        // open for the mapped executable, so remove_file always fails with
-        // sharing violation (32) AND the subsequent rename onto the path
-        // fails too. What Windows DOES allow is renaming a loaded exe — the
-        // mapping follows the file, not the path. So move the live binary
-        // aside to a sibling name first; the shared `rename(tmp -> exe)`
-        // below then lands unobstructed, and the existing health-check
-        // rollback (which renames the backup copy back) keeps working
-        // unchanged. The .old sibling is cleaned up next to the backup.
         #[cfg(windows)]
         let aside_path = {
             let stamp = std::time::SystemTime::now()
@@ -424,17 +371,7 @@ impl EvolveTool {
         };
         #[cfg(windows)]
         {
-            // Interrupted evolves leave .old-* siblings beside the binary,
-            // so collect them here as hygiene: the success path deletes its
-            // own copy, which bounds a crash to one leftover file. Deleting
-            // an image another live process is running from fails with a
-            // sharing violation, which we ignore; only truly dead orphans
-            // get collected, so this can never pull a running binary's rug.
             if let (Some(dir), Some(name)) = (exe_path.parent(), exe_path.file_name()) {
-                // Only the exact shape this code writes: "<name>.old-<nanos>",
-                // where the suffix is a decimal stamp. A bare `starts_with`
-                // on ".old" would also collect an operator's own
-                // `opencrabs.exe.old.bak` sitting beside the binary.
                 let prefix = format!("{}.old-", name.to_string_lossy());
                 if let Ok(rd) = std::fs::read_dir(dir) {
                     for entry in rd.flatten() {
@@ -490,12 +427,6 @@ impl EvolveTool {
                 "evolve: atomic rename of tmp -> exe failed"
             );
             let _ = std::fs::remove_file(&tmp_path);
-            // The Windows move-aside above means exe_path is EMPTY right
-            // now: the live image sits at aside_path. Restore it before
-            // returning, or a failed swap takes the installation offline
-            // until a human notices. The running process keeps executing
-            // from its mapped image either way; this is about the next
-            // launch, not this one.
             #[cfg(windows)]
             {
                 if let Err(re) = std::fs::rename(&aside_path, &exe_path) {
@@ -516,11 +447,6 @@ impl EvolveTool {
                     )));
                 }
             }
-            // Report the state that actually holds, not the state the
-            // Windows branch is supposed to have produced. The restore above
-            // is cfg(windows); on Unix the pre-rename unlink already removed
-            // exe_path, so a hardcoded "was restored" told the operator to
-            // retry with a binary that is not there. exists() is the fact.
             let still_there = exe_path.exists();
             return Ok(ToolResult::error(if still_there {
                 format!(
@@ -538,19 +464,8 @@ impl EvolveTool {
             }));
         }
 
-        // Post-swap verification
         if let Err(reason) = health_check_binary(&exe_path).await {
             if backup_path.exists() {
-                // std::fs::rename does overwrite an existing target on
-                // Windows (MoveFileExW with a SetFileInformationByHandle
-                // fallback), so clearing the health-check-failed exe first
-                // is belt-and-braces for pre-1607 hosts and for filesystems
-                // without FileRenameInfoEx, not a prerequisite. The file is
-                // no longer a loaded image (the running process is served by
-                // the .old copy), so the delete should succeed; if it does
-                // not, the rename below lands in the CRITICAL arm with a
-                // truthful error. On Unix rename(2) replaces atomically, so
-                // there is nothing to do.
                 #[cfg(windows)]
                 let _ = std::fs::remove_file(&exe_path);
                 if let Err(e) = std::fs::rename(&backup_path, &exe_path) {
@@ -595,20 +510,11 @@ impl EvolveTool {
         }
 
         let _ = std::fs::remove_file(&backup_path);
-        // Success: the moved-aside .old copy is dead weight — this process
-        // is served by its image mapping, not its directory entry. Best
-        // effort: a leftover .old is removed at the start of the next
-        // evolve's move-aside, so a crash here never accumulates cruft
-        // beyond one file.
         #[cfg(windows)]
         {
             let _ = std::fs::remove_file(&aside_path);
         }
 
-        // Extract the bundled RTK binary from the same archive.
-        // The release workflow packs `rtk` alongside `opencrabs` into the
-        // release asset. This is best-effort: older releases without RTK
-        // or extraction failures should not block the evolve.
         let rtk_bin_name = if is_windows { "rtk.exe" } else { "rtk" };
         let rtk_result = if is_windows {
             extract_from_zip(&archive_bytes, rtk_bin_name)
@@ -655,7 +561,6 @@ impl EvolveTool {
                 }
             }
             Err(e) => {
-                // Older releases may not bundle RTK — not a failure
                 tracing::debug!(
                     target: "evolve",
                     error = %e,
@@ -665,34 +570,6 @@ impl EvolveTool {
             }
         }
 
-        // Schedule a delayed daemon restart for systemd-managed services.
-        // This runs 3 seconds after the tool returns, giving the current
-        // response enough time to be delivered before the daemon exits.
-        //
-        // We use systemd-run --on-active=N, which creates a transient timer
-        // unit tracked by PID 1, outside our service cgroup.  This means the
-        // timer survives even after the restart kills the current process.
-        //
-        // The restart target is a resolved unit list, never the discovery
-        // glob. The transient unit systemd-run creates is named
-        // `opencrabs-evolve-<pid>`, which the glob also matches, so a glob
-        // used as the restart target contains its own executor: systemd
-        // SIGTERMs the transient unit mid-job, retries until
-        // `start-limit-hit`, and every retry re-issues the restart job, so
-        // the daemon is churned several times inside one second (#2081).
-        // Adding a new profile (e.g. opencrabs-staging.service) is still
-        // picked up automatically, because the glob remains the discovery
-        // pattern the resolver lists with.
-        //
-        // Pre-flight resolves the units and the bus. A confirmed zero match
-        // means the scheduled restart would be a no-op, the same
-        // user-visible symptom as #136 (agent says "Evolved!", daemon never
-        // restarts) for a different reason (unit name mismatch instead of a
-        // missing restart), so we skip the spawn and tell the user honestly.
-        //
-        // OpenCrabs is commonly installed as a user-level systemd service
-        // (`systemctl --user`), so if system-level units return 0 the
-        // resolver falls through and checks user-level units too.
         let mut restart_status = RestartStatus::NotSystemd;
         if std::path::Path::new("/run/systemd/system").exists() {
             match select_restart_targets(sid) {
@@ -705,21 +582,7 @@ impl EvolveTool {
                 RestartPlan::Targets(targets) => {
                     let pid = std::process::id();
                     let unit_name = format!("{EVOLVE_UNIT_PREFIX}{pid}");
-                    // Garbage-collect spent evolve units from prior runs before
-                    // scheduling a fresh one. Without --collect (unsupported on
-                    // old systemd) finished/failed `opencrabs-evolve-<pid>`
-                    // units pile up indefinitely; reset-failed clears them and
-                    // works on every systemd we target. Best-effort: a cleanup
-                    // failure must not block the restart.
                     sweep_stale_evolve_units(targets.user, sid);
-                    // Failure to spawn systemd-run is the most user-visible
-                    // regression mode: the binary on disk is updated, the
-                    // agent says "Evolved!", but the daemon keeps running
-                    // the old inode forever because no restart was ever
-                    // scheduled. Log at warn so the user has actionable
-                    // forensic evidence when "evolve said success but
-                    // didn't restart" happens, exactly the symptom this
-                    // whole code path was added to prevent (#136).
                     match build_systemd_restart_command(pid, targets.user, &targets.units).spawn() {
                         Ok(child) => {
                             tracing::info!(
@@ -751,7 +614,6 @@ impl EvolveTool {
             }
         }
 
-        // Signal restart
         if let Some(ref cb) = self.progress {
             cb(
                 sid,
@@ -760,12 +622,6 @@ impl EvolveTool {
                         "Evolved: v{} -> v{}. Restarting now.",
                         current_version, latest_version
                     ),
-                    // Hand the restart the exact path we just wrote the new
-                    // binary to — captured BEFORE the unlink/rename swap. If we
-                    // passed None the handler would re-resolve via
-                    // current_exe() AFTER the swap, and /proc/self/exe reads
-                    // back as "<path> (deleted)" (the old inode was unlinked),
-                    // so the exec would ENOENT on a literal "… (deleted)" path.
                     binary_path: Some(exe_path.clone()),
                 },
             );

@@ -1,35 +1,13 @@
-//! The adaptive recursion.
-//!
-//! A recursion that runs a fixed number of iterations is either wasting time or stopping
-//! early. The adaptive recursion stops when it has nothing left to learn: it measures
-//! how much the last iteration improved on the best so far, it estimates how complex
-//! the candidate has become, and it stops when the improvement has fallen below the
-//! threshold or the complexity has passed the budget.
-//!
-//! The base bundle may be overridden. A run normally starts from the target's current
-//! body; naming a bundle starts it from that exact content instead, so a run can be
-//! repeated against a known starting point.
-
 use serde::{Deserialize, Serialize};
 
-/// How complex a candidate has become.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ComplexityEstimate {
-    /// The size of the body, in bytes.
     pub bytes: usize,
-    /// The number of lines.
     pub lines: usize,
-    /// The number of the words that carry meaning.
     pub words: usize,
-    /// The score the budget is compared against.
     pub score: f64,
 }
 
-/// Estimate how complex a body is.
-///
-/// The score is the length of the body plus a weight for its structure, so a body that
-/// grew by a hundred lines scores higher than one that grew by a hundred words on the
-/// same line. A body that is emptied scores zero.
 pub fn estimate_complexity(body: &str) -> ComplexityEstimate {
     let bytes = body.len();
     let lines = body.lines().count();
@@ -43,10 +21,6 @@ pub fn estimate_complexity(body: &str) -> ComplexityEstimate {
     }
 }
 
-/// The improvement of a score over the best score so far.
-///
-/// A first score has nothing to improve on, so it counts as no improvement. A negative
-/// improvement is a regression and is reported as one.
 pub fn marginal_improvement(previous: Option<f64>, current: f64) -> f64 {
     match previous {
         Some(previous) => current - previous,
@@ -54,47 +28,30 @@ pub fn marginal_improvement(previous: Option<f64>, current: f64) -> f64 {
     }
 }
 
-/// What the recursion should do next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecursionAction {
-    /// Run another iteration.
     Continue,
-    /// Stop the recursion.
     Stop,
 }
 
-/// The decision the recursion made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecursionDecision {
-    /// What to do.
     pub action: RecursionAction,
-    /// Why.
     pub reason: String,
-    /// How much the last iteration improved on the best so far.
     pub marginal_improvement: f64,
-    /// How complex the candidate is.
     pub complexity: ComplexityEstimate,
 }
 
-/// The state the decision is made from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecursionState {
-    /// How many iterations have run.
     pub iteration: usize,
-    /// The most iterations the recursion may run.
     pub max_iterations: usize,
-    /// The best score so far.
     pub best_score: Option<f64>,
-    /// The score of the last iteration.
     pub last_score: Option<f64>,
-    /// How complex the candidate is.
     pub complexity: ComplexityEstimate,
-    /// The largest complexity score the recursion tolerates.
     pub max_complexity: f64,
-    /// The smallest improvement that counts as progress.
     pub min_improvement: f64,
-    /// The time, in seconds since the epoch, before which nothing may change.
     #[serde(default)]
     pub cooldown_until: Option<i64>,
 }
@@ -114,10 +71,6 @@ impl Default for RecursionState {
     }
 }
 
-/// Decide whether the recursion continues.
-///
-/// The order of the checks matters: a spent budget and an elapsed cooldown stop the
-/// recursion before anything is measured, because there is nothing to measure it for.
 pub fn decide(state: &RecursionState, now: i64) -> RecursionDecision {
     let improvement = marginal_improvement(state.best_score, state.last_score.unwrap_or(0.0));
     let mut stop = |reason: String| RecursionDecision {
@@ -176,8 +129,6 @@ mod tests {
     #[test]
     fn the_first_score_improves_on_nothing() {
         assert_eq!(marginal_improvement(None, 0.9), 0.0);
-        // The values are exactly representable in binary floating point, so the
-        // subtraction is exact and the equality is honest.
         assert_eq!(marginal_improvement(Some(0.5), 0.75), 0.25);
         assert_eq!(marginal_improvement(Some(0.5), 0.25), -0.25);
     }

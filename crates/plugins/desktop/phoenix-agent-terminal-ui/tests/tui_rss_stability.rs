@@ -1,22 +1,13 @@
-//! TUI RSS stability regression: a long scripted session through the real
-//! interactive loop must not grow memory monotonically; a sampler reads
-//! `/proc/self/statm` and asserts a plateau in the last quarter. Linux-only
-//! by construction (compiles to nothing elsewhere).
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -30,7 +21,6 @@ use phoenix_agent_terminal_ui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// Resident memory of this process in bytes.
 fn resident_bytes() -> u64 {
     let statm = std::fs::read_to_string("/proc/self/statm").expect("read statm");
     let pages: u64 = statm
@@ -42,8 +32,6 @@ fn resident_bytes() -> u64 {
     pages * 4096
 }
 
-/// The plateau allowance: transient allocator growth plus the headless harness's own retained
-/// frames (one small text per distinct frame).
 const PLATEAU_BYTES: u64 = 256 * 1024 * 1024;
 
 struct MockSupervisor {
@@ -173,7 +161,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach snapshot shape (`createAttachResult`).
 fn attach_data() -> Value {
     json!({
         "type": "response",
@@ -206,13 +193,8 @@ fn attach_data() -> Value {
     })
 }
 
-/// The per-turn pacing floor: unloaded, the scripted session ran faster than the 100ms RSS sampler
-/// could collect the eight samples the plateau analysis needs. Pacing the producer gives a
-/// deterministic minimum duration (40 turns x 50ms = 2s), so the samples stay above the floor.
 const TURN_PACE: Duration = Duration::from_millis(50);
 
-/// One scripted turn: streamed assistant text deltas, a tool call with a large result, and turn
-/// completion. Larger than typical turns on purpose: per-frame retention becomes visible quickly.
 fn stream_turn(writer: &mut UnixStream) {
     const DELTAS: usize = 30;
     std::thread::sleep(TURN_PACE);
@@ -302,8 +284,6 @@ fn stream_turn(writer: &mut UnixStream) {
     write_json(writer, &event(json!({ "type": "agent_end" })));
 }
 
-/// A long scripted session must not grow the TUI's resident memory without bound: the transcript
-/// grows with the session (as designed), but no per-frame or per-event class may accumulate.
 #[test]
 fn interactive_session_rss_plateaus_over_long_stream() {
     const TURNS: usize = 40;

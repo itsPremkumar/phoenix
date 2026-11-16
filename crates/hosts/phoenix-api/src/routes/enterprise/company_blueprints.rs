@@ -1,18 +1,8 @@
-//! The bundled organization blueprints, ported from Alpha's
-//! `alpha/company_os/blueprints.py`.
-//!
-//! A blueprint is a *proposal*: it is previewed before anything exists, and
-//! applying one is what mints roles, units, duties and objectives and hires the
-//! planned workforce. The bot template slugs here are the real Phoenix
-//! specialist roles where one exists, so a hire lands on a profile with a
-//! sensible role instead of a blank generic agent.
-
 use phoenix_storage_surrealdb::company_os::{
     new_id, now_ts, Accountability, Charter, KeyResult, Objective, OrgUnit, Role,
 };
 use serde_json::{json, Value};
 
-/// The bundled organization archetypes an operator can start from.
 pub(crate) const ARCHETYPE_CATALOGUE: [(&str, &str, &str); 5] = [
     (
         "company",
@@ -41,7 +31,6 @@ pub(crate) const ARCHETYPE_CATALOGUE: [(&str, &str, &str); 5] = [
     ),
 ];
 
-/// The archetype vocabulary, as Alpha's `detect_archetype_from_prompt` resolves it.
 pub(crate) const KNOWN_ARCHETYPES: [&str; 5] = [
     "company",
     "open_source",
@@ -50,17 +39,6 @@ pub(crate) const KNOWN_ARCHETYPES: [&str; 5] = [
     "custom",
 ];
 
-// --------------------------------------------------------------------------- #
-// Handles
-// --------------------------------------------------------------------------- #
-
-/// Build a bot-handle-shaped slug from arbitrary text.
-///
-/// Handles become real bot profile names, so they satisfy the registry's own
-/// expectations: lowercase, alphanumeric with dashes, no leading or trailing
-/// separator, and a leading letter (a name made entirely of punctuation still
-/// needs a stable handle rather than a crash, because this is derived from
-/// operator input).
 pub(crate) fn slugify_handle(raw: &str) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
@@ -85,8 +63,6 @@ pub(crate) fn slugify_handle(raw: &str) -> String {
     slug.chars().take(64).collect()
 }
 
-/// A department-shaped slug: `a-z 0-9 _ -`, at most 64 characters, which is
-/// what the bot registry accepts.
 pub(crate) fn slugify_department(raw: &str) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
@@ -111,7 +87,6 @@ pub(crate) fn slugify_department(raw: &str) -> String {
     slug.chars().take(64).collect()
 }
 
-/// A display name derived from a handle: `product-manager` → `Product Manager`.
 pub(crate) fn display_from_handle(handle: &str) -> String {
     handle
         .replace('-', " ")
@@ -127,36 +102,21 @@ pub(crate) fn display_from_handle(handle: &str) -> String {
         .join(" ")
 }
 
-// --------------------------------------------------------------------------- #
-// Planned employees
-// --------------------------------------------------------------------------- #
-
-/// A proposed hire, before any bot profile exists.
 #[derive(Clone)]
 pub(crate) struct Planned {
-    /// Slug that becomes the real bot profile name.
     pub handle: String,
     pub display_name: String,
     pub role_title: String,
     pub unit_name: String,
     pub reports_to_handle: Option<String>,
-    /// `executive` | `manager` | `employee` | `contractor`.
     pub employment_type: String,
-    /// `L1_WORKER` … `L5_EXECUTIVE`.
     pub clearance: String,
     pub responsibilities: Vec<String>,
-    /// The real bot template slug to hire against, when one exists.
     pub bot_template: Option<String>,
-    /// Free-form **domain tags** used to match this role to work. Deliberately
-    /// never sent to the registry's capability grant.
     pub domain_tags: Vec<String>,
-    /// An optional authority grant from the real capability vocabulary. `None`
-    /// means "let the registry default apply", the right answer for an ordinary
-    /// hire.
     pub authority_grant: Option<Vec<String>>,
     pub decision_authority: Vec<String>,
     pub max_concurrent_assignments: u32,
-    /// Filled in by `build_blueprint` once unit and role ids are minted.
     pub role_id: Option<String>,
     pub unit_id: Option<String>,
 }
@@ -194,7 +154,6 @@ impl Planned {
         }
     }
 
-    /// The preview projection the onboarding wizard renders.
     pub fn preview(&self) -> Value {
         json!({
             "handle": self.handle,
@@ -218,11 +177,6 @@ const LEAD: &str = "L3_LEAD";
 const SPECIALIST: &str = "L2_SPECIALIST";
 const WORKER: &str = "L1_WORKER";
 
-// --------------------------------------------------------------------------- #
-// Bundled rosters
-// --------------------------------------------------------------------------- #
-
-/// Executive → Product & Engineering → Security & SRE → Research & Growth.
 fn company_roster() -> Vec<Planned> {
     vec![
         Planned::new(
@@ -662,7 +616,6 @@ fn research_lab_roster() -> Vec<Planned> {
     ]
 }
 
-/// (keywords, archetype label, default unit theme, template hint).
 const CUSTOM_DOMAIN_PROFILES: [(&[&str], &str, &str, &str); 5] = [
     (
         &["game", "rpg", "engine", "physics", "graphics", "gameplay"],
@@ -703,9 +656,6 @@ const CUSTOM_DOMAIN_PROFILES: [(&[&str], &str, &str, &str); 5] = [
     ),
 ];
 
-/// Synthesize a plausible org for any prompt. This is keyword-derived and makes
-/// no claim of understanding the domain; the blueprint is a proposal, so being
-/// roughly right is acceptable and pretending to be exactly right would not be.
 fn custom_roster(prompt: &str) -> (String, String, Vec<Planned>) {
     let lowered = prompt.to_lowercase();
     let mut label = "Custom Collective".to_string();
@@ -800,13 +750,6 @@ fn custom_roster(prompt: &str) -> (String, String, Vec<Planned>) {
     (label, unit_theme, employees)
 }
 
-// --------------------------------------------------------------------------- #
-// Archetype detection
-// --------------------------------------------------------------------------- #
-
-/// Detect the most appropriate archetype from prompt keywords — the same
-/// vocabulary as Alpha's `detect_archetype_from_prompt`, so there is exactly one
-/// definition of the keyword sets.
 pub(crate) fn detect_archetype(prompt: &str) -> &'static str {
     let p = prompt.to_lowercase();
     const OPEN_SOURCE: [&str; 8] = [
@@ -862,11 +805,6 @@ pub(crate) fn detect_archetype(prompt: &str) -> &'static str {
     "company"
 }
 
-// --------------------------------------------------------------------------- #
-// Blueprint assembly
-// --------------------------------------------------------------------------- #
-
-/// A complete proposed organization, ready to preview and then apply.
 pub(crate) struct Blueprint {
     pub name: String,
     pub archetype: String,
@@ -880,7 +818,6 @@ pub(crate) struct Blueprint {
 }
 
 impl Blueprint {
-    /// The preview projection: what the operator sees before anything exists.
     pub fn preview(&self) -> Value {
         json!({
             "name": self.name,
@@ -907,10 +844,6 @@ impl Blueprint {
     }
 }
 
-/// Mint one role per distinct job title, sharing a role across holders: several
-/// people genuinely share a job, so a role is a job, not a person. This is what
-/// makes "who is accountable for this?" answerable — the role carries the
-/// authority, the employment carries the holder.
 fn make_roles(employees: &mut [Planned]) -> Vec<Role> {
     let mut roles: Vec<Role> = Vec::new();
     for employee in employees.iter_mut() {
@@ -918,7 +851,6 @@ fn make_roles(employees: &mut [Planned]) -> Vec<Role> {
         let mut matched = None;
         for (index, role) in roles.iter_mut().enumerate() {
             if role.title.trim().to_lowercase() == key {
-                // Merge so a role shared by two holders keeps both scopes.
                 for responsibility in &employee.responsibilities {
                     if !role.responsibilities.contains(responsibility) {
                         role.responsibilities.push(responsibility.clone());
@@ -959,8 +891,6 @@ fn make_roles(employees: &mut [Planned]) -> Vec<Role> {
     roles
 }
 
-/// One org unit per distinct unit name, with its lead resolved from the plan:
-/// the first planner listed for a unit is its lead.
 fn make_units(employees: &mut [Planned], unit_kinds: &[(&str, &str)]) -> Vec<OrgUnit> {
     let mut units: Vec<OrgUnit> = Vec::new();
     for employee in employees.iter_mut() {
@@ -1002,13 +932,6 @@ fn make_units(employees: &mut [Planned], unit_kinds: &[(&str, &str)]) -> Vec<Org
     units
 }
 
-/// Build failover chains from `(duty, primary handle, backup handle)`.
-///
-/// The escalation contact is the top of the reporting chain, so a duty can
-/// never end with nobody responsible even if both named holders fail. When the
-/// duty's primary *is* the executive there is nobody above them, so the chain
-/// falls to any other employee — a duty held only by the CEO with no backup is
-/// a single point of failure, not a valid roster.
 fn wire_accountabilities(
     employees: &[Planned],
     duties: Vec<(String, String, Option<String>)>,
@@ -1053,7 +976,6 @@ fn wire_accountabilities(
     out
 }
 
-/// Seed failover chains from each unit lead and their most senior report.
 fn default_duties(employees: &[Planned]) -> Vec<(String, String, Option<String>)> {
     let mut duties = Vec::new();
     let mut seen_units: Vec<&str> = Vec::new();
@@ -1075,11 +997,6 @@ fn default_duties(employees: &[Planned]) -> Vec<(String, String, Option<String>)
     duties
 }
 
-/// Seed objectives whose key results are declared targets, not measurements.
-///
-/// `baseline` and `target` are operator intent. The resulting key results
-/// report `current=None` until the loop measures something, so a brand-new
-/// company never opens with invented progress.
 fn default_objectives(archetype: &str) -> Vec<(String, Vec<(String, Option<f64>, Option<f64>)>)> {
     match archetype {
         "company" => vec![
@@ -1148,11 +1065,6 @@ fn default_objectives(archetype: &str) -> Vec<(String, Vec<(String, Option<f64>,
     }
 }
 
-/// Assemble a complete proposed org chart.
-///
-/// Key results start with `current = None` and `current_basis = unmeasured`:
-/// baselines and targets are operator-declared, and a declared target is not a
-/// measurement.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_blueprint(
     name: String,
@@ -1172,8 +1084,6 @@ pub(crate) fn build_blueprint(
     let roles = make_roles(&mut employees);
     let units = make_units(&mut employees, &[]);
 
-    // An objective is owned by a unit that contains a non-employee (a manager or
-    // an executive); failing that, by the first unit.
     let owner_unit_id = units
         .iter()
         .find(|unit| {
@@ -1216,9 +1126,6 @@ pub(crate) fn build_blueprint(
         });
     }
 
-    // The failover chains need the finished roster (the escalation contact is
-    // the top of the reporting chain), so they are wired before the roster moves
-    // into the blueprint.
     let accountabilities = wire_accountabilities(&employees, accountabilities);
 
     Blueprint {
@@ -1243,8 +1150,6 @@ pub(crate) fn build_blueprint(
     }
 }
 
-/// Build the bundled blueprint for an archetype, auto-detecting when the
-/// archetype is absent or unknown.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn blueprint_for(
     name: String,

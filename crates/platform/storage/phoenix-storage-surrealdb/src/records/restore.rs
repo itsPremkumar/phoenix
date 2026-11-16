@@ -1,5 +1,3 @@
-//! Transcript restore options, identifier remapping, and outcome reports.
-
 pub const RESTORABLE_VERSIONS: &[&str] = &["1.0.0"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

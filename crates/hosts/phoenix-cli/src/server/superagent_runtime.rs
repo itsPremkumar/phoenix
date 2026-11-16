@@ -1,6 +1,3 @@
-//! Host adapter from durable Superagent assignments to Phoenix's canonical loop.
-//! Construction, caller identity, isolation and usage remain host responsibilities.
-
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -199,8 +196,6 @@ impl phoenix_superagent::engine::intake::AdmissionReuse for AdmissionReuseAdapte
     }
 }
 
-/// Compose one capability over canonical Phoenix project records. No project,
-/// run, or database is created as a substitute for a missing configured owner.
 pub async fn compose_superagent(
     config: &phoenix_config::Config,
     settings: SuperagentConfig,
@@ -1403,8 +1398,6 @@ async fn prepare_git_worktree(
             return Err("existing checkout has no durable execution ownership; automatic adoption is refused".into());
         }
         if !path.exists() {
-            // A repository-specified filter/include may execute outside Git's
-            // fixed preparation path. Require an explicit provider for those repos.
             if !git_output(
                 &root,
                 &[

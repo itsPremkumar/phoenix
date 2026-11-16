@@ -1,5 +1,3 @@
-//! Owner-scoped bot and swarm lifecycle, workforce events, and dispatch contracts.
-
 use crate::{
     BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow,
     SwarmBudget, SwarmMemberRow, SwarmPlanRevisionRow, SwarmRow, SwarmStrategy,
@@ -37,10 +35,6 @@ pub trait BotRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<BotRow>>;
     async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow>;
-    /// Record that a bot reported in, and what it is working on.
-    ///
-    /// This is how the fleet learns that a bot is alive. Without it the fleet
-    /// can only guess from the row's age.
     async fn heartbeat_bot(
         &self,
         id: &str,
@@ -51,10 +45,6 @@ pub trait BotRepository: Send + Sync {
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
     async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
     async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
-    /// Remove a bot row outright, with its model config and routines.
-    ///
-    /// Archive keeps the profile for history; delete is the operator's "this
-    /// bot should never come back". Returns whether a row was removed.
     async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool>;
     async fn list_bot_profile_revisions(
         &self,
@@ -62,11 +52,6 @@ pub trait BotRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<BotProfileRevisionRow>>;
 
-    // ------------------------------------------------- the evolution pipeline
-
-    /// Draft a profile proposal: a pending review artifact. Nothing about the
-    /// active profile changes here — the proposal is the thing an operator
-    /// reviews.
     async fn create_bot_profile_proposal(
         &self,
         bot_id: &str,
@@ -76,16 +61,12 @@ pub trait BotRepository: Send + Sync {
         evidence: Option<&str>,
         proposer: &str,
     ) -> Result<BotProfileProposalRow>;
-    /// The bot's proposals, newest first, optionally filtered by state.
     async fn list_bot_profile_proposals(
         &self,
         bot_id: &str,
         state: Option<&str>,
         limit: usize,
     ) -> Result<Vec<BotProfileProposalRow>>;
-    /// Review a pending proposal. Approval with a proposed soul APPLIES it —
-    /// the soul is patched through the normal path (which journals a soul
-    /// revision), so an approved proposal is traceable end to end.
     async fn review_bot_profile_proposal(
         &self,
         bot_id: &str,
@@ -94,7 +75,6 @@ pub trait BotRepository: Send + Sync {
         reviewer: &str,
         review_note: Option<&str>,
     ) -> Result<BotProfileProposalRow>;
-    /// Restore the soul recorded at `target_revision` as a new revision.
     async fn rollback_bot_profile(
         &self,
         bot_id: &str,

@@ -1,5 +1,3 @@
-//! Phoenix Superagent Engine Subsystem.
-
 pub mod automerge;
 pub mod coordinator;
 pub mod cron_source;

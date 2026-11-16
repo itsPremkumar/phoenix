@@ -1,69 +1,25 @@
-//! Windows notification-area integration.
-//!
-//! `phoenix tray` puts a real icon in the notification area that reports the agent's
-//! health, opens the UI, starts/stops/restarts the always-on service, and toggles
-//! "run at login".
-//!
-//! The icon itself is a WinForms `NotifyIcon` hosted by a hidden PowerShell process.
-//! That is a deliberate split, not a shortcut:
-//!
-//! * the tray needs a Windows message loop and shell integration (`Shell_NotifyIcon`);
-//! * Phoenix's Rust binary must stay a console/server program that works with no
-//!   window station at all (services, CI, SSH);
-//! * a crash in the tray host cannot take the agent down, and `phoenix tray` stays a
-//!   thin launcher that is trivial to observe and restart.
-//!
-//! The host script is embedded in the binary (`assets/tray.ps1`), written next to the
-//! runtime state on each launch so it can never drift from the binary, and started
-//! hidden. Registration for login is a per-user `Run` key, which is what
-//! `phoenix service install` does for the server itself.
-//!
-//! The icon is the project's own logo (`assets/phoenix.ico`), embedded the same way
-//! and written next to the host on each launch. The notification area shows the same
-//! mark the product's own surfaces use, rather than a drawing of it.
-
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-/// Per-user startup key, the same mechanism Windows uses for login items.
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-/// Value name under [`RUN_KEY`].
 const RUN_VALUE: &str = "PhoenixTray";
-/// The tray host, embedded so the written copy always matches this binary.
 const SCRIPT: &str = include_str!("../../assets/tray.ps1");
-/// The Phoenix logo, embedded so the notification area shows the product's own
-/// mark rather than a drawn approximation of it.
-///
-/// The file carries the sizes Windows asks for (16 to 256), so the icon is crisp
-/// at whatever scale the desktop runs.
 const ICON: &[u8] = include_bytes!("../../assets/phoenix.ico");
 
-/// What `phoenix tray` was asked to do.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
-    /// Register the tray to start with Windows.
     pub install: bool,
-    /// Remove the startup registration.
     pub uninstall: bool,
-    /// Report the registration and the server's health, then exit.
     pub status: bool,
-    /// Open the web UI instead of starting the tray.
     pub open: bool,
-    /// Do not print the launch banner.
     pub quiet: bool,
 }
 
-/// Directory holding the written host script and its pid file.
 fn tray_dir() -> PathBuf {
     phoenix_supervisor::state::state_home().join("tray")
 }
 
-/// The marker a tray quit leaves behind.
-///
-/// The watchdog reads it: a quit is a sanctioned stop of the icon, so the watchdog
-/// must not bring the icon straight back. An explicit `phoenix tray` (including the
-/// login entry) clears it, so the tray returns at the next logon.
 pub(crate) fn stop_marker() -> PathBuf {
     tray_dir().join("tray.stop")
 }
@@ -79,7 +35,6 @@ fn frontend_url() -> Result<String> {
         }
         return Ok(url.to_string());
     }
-    // If port 3000 is already active, prefer it (e.g. dev server)
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], 3000)),
         std::time::Duration::from_millis(200),
@@ -88,15 +43,10 @@ fn frontend_url() -> Result<String> {
     {
         return Ok(DEFAULT_UI_URL.to_string());
     }
-    // Otherwise open the server's own port where phoenix-api serves the web UI
     Ok(format!("http://127.0.0.1:{}", server_port()))
 }
 
-/// Login entries have no working directory. Locate the project instead of
-/// trying to write tray state beneath Windows/System32.
 fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
-    // A global AppData config must not make a project-specific login entry use
-    // Windows/System32 as its working directory for relative datastore paths.
     if std::env::var_os("PHOENIX_CONFIG").is_none()
         && !std::env::current_dir()?.join("phoenix.toml").is_file()
     {
@@ -112,14 +62,12 @@ fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
     std::env::current_dir().context("the Phoenix tray working directory could not be located")
 }
 
-/// Port the tray probes and opens.
 fn server_port() -> u16 {
     phoenix_config::Config::load()
         .map(|config| config.server.port)
         .unwrap_or(8181)
 }
 
-/// Run the requested tray action.
 pub fn run(options: Options) -> Result<i32> {
     let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
     let _workspace = prepare_workspace(&exe)?;
@@ -168,18 +116,10 @@ pub fn run(options: Options) -> Result<i32> {
     Ok(0)
 }
 
-/// Quote a string as a single-quoted PowerShell literal.
 fn ps_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// Spawn a long-lived child fully detached from the launching terminal.
-///
-/// A direct `CreateProcess` child inherits every inheritable handle the
-/// launcher holds, including the terminal's stdout/stderr pipes: the terminal
-/// then hangs until the child exits, and closing the terminal takes the child
-/// (the tray icon) with it. `Start-Process` goes through ShellExecute, which
-/// inherits no handles; the short-lived outer PowerShell exits immediately.
 pub(crate) fn spawn_detached(
     program: &str,
     args: &[String],
@@ -188,12 +128,6 @@ pub(crate) fn spawn_detached(
     spawn_detached_with_env(program, args, working_dir, &[])
 }
 
-/// Spawn a detached child with explicit environment variables.
-///
-/// The watchdog is started by Task Scheduler, whose process has no inherited Phoenix
-/// environment. It uses this to pass `PHOENIX_CONFIG` and the workspace to the process
-/// it starts, so a repaired supervisor or tray is the same installation the operator
-/// registered rather than a second, empty one.
 pub(crate) fn spawn_detached_with_env(
     program: &str,
     args: &[String],
@@ -249,20 +183,12 @@ pub(crate) fn spawn_detached_with_env(
     }
 }
 
-/// Start the supervised agent when it is not already answering.
-///
-/// The tray is the surface an operator sees at login, so it is the right place to bring
-/// the agent up. Doing it here (rather than inside the PowerShell host) keeps the one
-/// step that decides "is Phoenix running" in the binary that owns the service, and it
-/// happens before the icon appears, so the icon never starts in a wrong state.
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
-    // A sanctioned stop must not be bypassed by the tray bringing the agent up.
     let paths =
         phoenix_supervisor::state::ServicePaths::new(phoenix_supervisor::state::state_home());
     if phoenix_supervisor::state::stop_requested(&paths) {
         return false;
     }
-    // An alive-but-starting server must not trigger a duplicate supervisor.
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         std::time::Duration::from_secs(1),
@@ -283,12 +209,6 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     .is_ok()
 }
 
-/// The environment the supervised agent needs to find the operator's configuration.
-///
-/// The supervisor resolves its configuration from `PHOENIX_CONFIG` first and only
-/// then from the working directory. A tray that starts the agent without it would
-/// start a supervisor that reads a different configuration than the operator's shell
-/// does.
 fn config_environment() -> Vec<(String, String)> {
     match phoenix_config::Config::discover_path() {
         Ok(path) => {
@@ -299,11 +219,7 @@ fn config_environment() -> Vec<(String, String)> {
     }
 }
 
-/// Write the host script and start it hidden, detached from this process.
 fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
-    // An explicit launch (including the login entry) overrules an earlier quit.
-    // Clear the marker before `ensure_agent` asks whether the agent may start, or
-    // the launch would bring back the icon but leave the supervisor stopped.
     let _ = std::fs::remove_file(stop_marker());
     let agent_started = ensure_agent(exe, port);
     launch_host(exe, port, quiet)?;
@@ -313,11 +229,6 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     Ok(())
 }
 
-/// Start the tray host without touching the supervisor.
-///
-/// The watchdog calls this after it has made its own decision about the supervisor.
-/// Keeping the host launch separate means the two repairs cannot race each other into
-/// starting a second supervisor.
 pub(crate) fn ensure_running() -> Result<()> {
     let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
     let _workspace = prepare_workspace(&exe)?;
@@ -325,7 +236,6 @@ pub(crate) fn ensure_running() -> Result<()> {
     launch_host(&exe, port, true)
 }
 
-/// Write the host script and start it hidden, detached from this process.
 fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let dir = tray_dir();
     std::fs::create_dir_all(&dir)
@@ -333,8 +243,6 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let script = dir.join("tray.ps1");
     std::fs::write(&script, SCRIPT)
         .with_context(|| format!("the tray host could not be written to {}", script.display()))?;
-    // The logo travels with the binary: the host is written next to the runtime
-    // state, and the icon is written next to the host.
     let icon = dir.join("phoenix.ico");
     std::fs::write(&icon, ICON)
         .with_context(|| format!("the tray icon could not be written to {}", icon.display()))?;
@@ -343,9 +251,6 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let working_dir = std::env::current_dir()?;
     let ui_url = frontend_url()?;
 
-    // The host runs under an inner PowerShell whose output streams are
-    // redirected to the tray logs; the outer Start-Process detaches it without
-    // inheriting any of the launcher's handles.
     let mut host_command = format!(
         "& {} -Exe {} -Port {} -UiUrl {} -StateDir {} -WorkingDir {} -LogDir {} -IconPath {}",
         ps_quote(&script.to_string_lossy()),
@@ -382,8 +287,6 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
 
     spawn_detached("powershell", &host_args, &working_dir)
         .context("the PowerShell tray host could not be started")?;
-    // The host owns its PID file. A duplicate host exits at the mutex and must
-    // never overwrite the live host's PID with its short-lived launcher PID.
 
     if !quiet {
         println!("Phoenix tray host launched for http://127.0.0.1:{port}");
@@ -395,17 +298,10 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     Ok(())
 }
 
-/// The launcher the login entry runs.
-///
-/// A login entry has neither a working directory nor the environment the operator
-/// installed with. Running `"<exe>" tray` directly therefore resolves a different
-/// workspace — and, with a relative database path, a second empty datastore. The
-/// launcher pins both before the tray starts.
 pub(crate) fn launcher_path() -> PathBuf {
     tray_dir().join("phoenix-tray.ps1")
 }
 
-/// The environment and directory the launcher pins.
 fn launcher_contents(exe: &std::path::Path) -> Result<String> {
     let mut script = String::from("# Generated by `phoenix tray --install`: do not edit.\n");
     if let Ok(path) = phoenix_config::Config::discover_path() {
@@ -425,7 +321,6 @@ fn launcher_contents(exe: &std::path::Path) -> Result<String> {
     Ok(script)
 }
 
-/// Register the tray launcher under the per-user Run key.
 pub(crate) fn install_autostart(exe: &std::path::Path) -> Result<()> {
     let dir = tray_dir();
     std::fs::create_dir_all(&dir)
@@ -455,7 +350,6 @@ pub(crate) fn install_autostart(exe: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove the startup registration. Absent is success.
 pub(crate) fn uninstall_autostart() -> Result<()> {
     let status = Command::new("reg")
         .args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
@@ -465,13 +359,11 @@ pub(crate) fn uninstall_autostart() -> Result<()> {
         .context("reg.exe could not be run")?;
     let _ = std::fs::remove_file(launcher_path());
     if !status.success() {
-        // `reg delete` fails when the value is already absent; that is the desired state.
         return Ok(());
     }
     Ok(())
 }
 
-/// Whether the startup entry exists.
 pub(crate) fn autostart_installed() -> bool {
     Command::new("reg")
         .args(["query", RUN_KEY, "/v", RUN_VALUE])
@@ -482,7 +374,6 @@ pub(crate) fn autostart_installed() -> bool {
         .unwrap_or(false)
 }
 
-/// Whether the recorded tray process is still alive.
 pub(crate) fn pid_alive() -> bool {
     let pid_path = tray_dir().join("tray.pid");
     let Ok(raw) = std::fs::read_to_string(&pid_path) else {
@@ -506,11 +397,6 @@ pub(crate) fn pid_alive() -> bool {
         .unwrap_or(false)
 }
 
-/// A one-line health answer for `--status`.
-///
-/// Only the status line is read. Draining the whole response waits for a close that a
-/// kept-alive connection may never send, which reported a healthy server as "no
-/// response".
 fn health_summary(port: u16) -> String {
     use std::io::{BufRead, BufReader, Write};
 
@@ -539,7 +425,6 @@ fn health_summary(port: u16) -> String {
     }
 }
 
-/// Open the web UI in the default browser.
 fn open_ui() -> Result<()> {
     let url = frontend_url()?;
     ensure_frontend(&url)?;
@@ -551,8 +436,6 @@ fn open_ui() -> Result<()> {
     Ok(())
 }
 
-/// Opening the tray's UI starts the already-built local frontend on demand.
-/// It never installs services, rebuilds source, or starts a second listener.
 fn ensure_frontend(url: &str) -> Result<()> {
     let address = reqwest::Url::parse(url)?;
     if !matches!(address.host_str(), Some("127.0.0.1" | "localhost")) {

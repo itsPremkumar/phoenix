@@ -1,5 +1,3 @@
-//! Destination matching, bootstrap scope, and account revocation behavior.
-
 use std::collections::BTreeSet;
 
 use pretty_assertions::assert_eq;

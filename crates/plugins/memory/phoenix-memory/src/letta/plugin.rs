@@ -1,9 +1,3 @@
-//! Plugin-host lifecycle boundary for the stateful-agent service.
-//!
-//! `LettaService` remains the implementation authority. This adapter exposes the configured
-//! instance to the agent and API layers, reports datastore health and owns registration cleanup;
-//! it does not create a second store or database connection.
-
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde_json::Value;

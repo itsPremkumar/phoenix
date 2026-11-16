@@ -1,18 +1,5 @@
-//! Where a file pulled over the drop tunnel lands on this machine (#1311).
-//!
-//! The copy keeps the client's own filename so `<home>/tmp/` stays readable:
-//! a drop called `Screenshot 2026-09-02.png` is a file called
-//! `Screenshot 2026-09-02.png` here too, not `dropped-1725300000000.png`. A
-//! timestamp is spliced in only when that name is already taken, because two
-//! screenshots called `Screenshot.png` must not clobber each other.
-
 use std::path::{Path, PathBuf};
 
-/// The filename the client dropped, as it will be reused on this side.
-///
-/// Splits on both separators because the client may be Windows while this
-/// side is not, in which case `Path::file_name` would keep the whole
-/// `C:\Users\...` string as the "name".
 pub fn client_file_name(client_path: &str) -> String {
     let name = client_path
         .trim()
@@ -28,11 +15,6 @@ pub fn client_file_name(client_path: &str) -> String {
     }
 }
 
-/// Where the pulled bytes go inside `dir`: the client's filename, or on a
-/// collision `<stem>-<stamp>.<ext>`.
-///
-/// `taken` is injected rather than read from the disk so the choice is a pure
-/// function and every branch is testable.
 pub fn landing_path(
     dir: &Path,
     client_path: &str,
@@ -57,8 +39,6 @@ pub fn landing_path(
     dir.join(format!("{stem}-{stamp}{ext}"))
 }
 
-/// The one-line receipt shown in the TUI after a pull, so the user can see
-/// that the file was copied to this machine and where it now lives.
 pub fn pulled_notice(name: &str, landed: &str, bytes: usize) -> String {
     format!(
         "Pulled {name} ({}) from your machine to {landed}",
@@ -66,7 +46,6 @@ pub fn pulled_notice(name: &str, landed: &str, bytes: usize) -> String {
     )
 }
 
-/// `1.2 MB` style size for the receipt.
 pub fn human_size(bytes: usize) -> String {
     const KB: f64 = 1024.0;
     let b = bytes as f64;

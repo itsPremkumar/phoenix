@@ -1,13 +1,3 @@
-//! The self-awareness surface: one route that answers "how is the agent
-//! doing, and what is it doing about it?"
-//!
-//! Beyond Hermes, which has no aggregate self-view at all — its telemetry is
-//! scattered across JSON sidecars (`skill_usage`, curator state) and its
-//! review fork keeps no verdict history. Phoenix composes the picture from
-//! the durable stores: the turn scorecards' rolling efficacy, the learning
-//! flags, the staged memory proposals awaiting an operator, and the active
-//! goal loops.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -19,7 +9,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The self-awareness routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/self/status", get(self_status))
@@ -29,15 +18,12 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The status window query.
 #[derive(Debug, Deserialize)]
 pub struct StatusQuery {
-    /// How many recent turns the rolling efficacy covers (default 20).
     #[serde(default)]
     pub window: Option<usize>,
 }
 
-/// The aggregate self picture, scoped to the caller.
 async fn self_status(
     State(state): State<AppState>,
     principal: Principal,
@@ -65,8 +51,6 @@ async fn self_status(
         ),
     };
 
-    // The next-turn improvement the most recent scorecard proposed: the
-    // live self-improvement cue, surfaced instead of buried in a table.
     let latest_improvement = recent
         .last()
         .filter(|scorecard| !scorecard.next_turn_improvement.is_empty())
@@ -79,14 +63,12 @@ async fn self_status(
         })
         .unwrap_or(serde_json::Value::Null);
 
-    // The staged memory proposals awaiting an operator decision.
     let pending_proposals = if state.memory_plugin_available {
         state.memory.pending_proposals().await.unwrap_or_default()
     } else {
         Vec::new()
     };
 
-    // The learning posture.
     let learning = &state.config.learning;
 
     Json(json!({
@@ -110,7 +92,6 @@ async fn self_status(
     .into_response()
 }
 
-/// One thread's scorecards, oldest first.
 async fn list_thread_scorecards(
     State(state): State<AppState>,
     principal: Principal,
@@ -134,9 +115,6 @@ async fn list_thread_scorecards(
 
 use phoenix_security::identity::Principal;
 
-/// The caller's scorecard view: the injected SurrealDB repository,
-/// owner-scoped per request. Without one, the efficacy section reads empty —
-/// scorecards record nowhere else, per the storage rule.
 fn scorecard_repository(
     state: &AppState,
     principal: &Principal,

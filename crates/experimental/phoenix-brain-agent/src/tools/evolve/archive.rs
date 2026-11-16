@@ -1,9 +1,5 @@
-//! In-memory extraction of the released binary from its archive
-//! (`.tar.gz` on Linux/macOS, `.zip` on Windows).
-
 use super::super::error::{Result, ToolError};
 
-/// Extract a named file from a .tar.gz archive in memory.
 pub(super) fn extract_from_tar_gz(data: &[u8], file_name: &str) -> Result<Vec<u8>> {
     use std::io::Read;
 
@@ -37,7 +33,6 @@ pub(super) fn extract_from_tar_gz(data: &[u8], file_name: &str) -> Result<Vec<u8
     )))
 }
 
-/// Extract a named file from a .zip archive in memory.
 pub(super) fn extract_from_zip(data: &[u8], file_name: &str) -> Result<Vec<u8>> {
     use std::io::Read;
 

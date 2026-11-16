@@ -1,15 +1,3 @@
-//! Security primitives: secrets, redaction, path jails, SSRF guards and permission policy.
-//!
-//! All crates that perform I/O should import `phoenix_security` and route their untrusted
-//! inputs through the appropriate guard before a network request or filesystem write.
-//!
-//! The former `phoenix-trust`, `phoenix-secrets`, `phoenix-keyring-store`,
-//! `phoenix-identity`, `phoenix-execpolicy`, `phoenix-process-hardening` and
-//! `phoenix-bwrap` crates now live here as [`trust`], [`secrets`],
-//! [`keyring_store`], [`identity`], [`execpolicy`], [`process_hardening`] and
-//! the `bwrap` binary (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 3 #15);
-//! the old crate names remain as compatibility shims.
-
 pub mod capture;
 pub mod consequence;
 pub mod execpolicy;

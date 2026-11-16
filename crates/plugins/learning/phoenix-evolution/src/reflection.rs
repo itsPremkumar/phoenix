@@ -1,11 +1,3 @@
-//! Reflection: turning failure evidence into specific improvement proposals.
-//!
-//! This is the heart of the reference implementation's approach. GEPA does not merely ask a
-//! model for "a better version"; it reads the execution traces, works out *why* the run
-//! failed, and asks for a targeted change. The reflection is therefore grounded in evidence: a
-//! proposal that cites no observed failure is rejected, because a change with no diagnosed cause
-//! is a guess.
-
 use phoenix_core::Message;
 use phoenix_models::{ChatRequest, ModelRouter};
 use serde::{Deserialize, Serialize};
@@ -14,32 +6,22 @@ use crate::error::{EvolutionError, Result};
 use crate::fitness::FitnessScore;
 use crate::trace::ExecutionTrace;
 
-/// A diagnosed weakness and the change proposed for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reflection {
-    /// The weakness that was observed.
     pub weakness: String,
-    /// The change proposed for it.
     pub proposed_change: String,
-    /// The evidence the diagnosis rests on.
     #[serde(default)]
     pub evidence: Vec<String>,
-    /// The examples that showed the weakness.
     #[serde(default)]
     pub example_ids: Vec<String>,
 }
 
 impl Reflection {
-    /// Whether the reflection cites any evidence.
-    ///
-    /// A reflection without evidence is not actionable, and the engine refuses to generate a
-    /// candidate from one.
     pub fn is_grounded(&self) -> bool {
         !self.evidence.is_empty() || !self.example_ids.is_empty()
     }
 }
 
-/// Produces reflections from execution traces.
 #[derive(Clone)]
 pub struct ReflectionEngine {
     router: ModelRouter,
@@ -47,7 +29,6 @@ pub struct ReflectionEngine {
 }
 
 impl ReflectionEngine {
-    /// Build a reflection engine.
     pub fn new(router: ModelRouter, model: impl Into<String>) -> Self {
         Self {
             router,
@@ -55,7 +36,6 @@ impl ReflectionEngine {
         }
     }
 
-    /// The prompt that asks for a diagnosis.
     pub fn reflection_prompt(
         artifact_text: &str,
         failures: &[ExecutionTrace],
@@ -95,7 +75,6 @@ impl ReflectionEngine {
         prompt
     }
 
-    /// Parse a reflection reply.
     pub fn parse_reflections(text: &str, failures: &[ExecutionTrace]) -> Vec<Reflection> {
         let mut reflections = Vec::new();
         let mut current: Option<Reflection> = None;
@@ -120,7 +99,6 @@ impl ReflectionEngine {
         if let Some(previous) = current.take() {
             reflections.push(previous);
         }
-        // Attach the evidence: the examples that failed, and the errors they recorded.
         for reflection in reflections.iter_mut() {
             for trace in failures {
                 let errors = trace.errors();
@@ -138,7 +116,6 @@ impl ReflectionEngine {
         reflections
     }
 
-    /// Produce reflections from the recorded failures.
     pub async fn reflect(
         &self,
         artifact_text: &str,
@@ -162,19 +139,12 @@ impl ReflectionEngine {
     }
 }
 
-/// Produce a reflection without a provider.
-///
-/// The failure clusters are the evidence: the error that repeats across examples is the
-/// weakness. A trace that failed without an error — because it scored below the threshold —
-/// contributes its score as the evidence. This is the deterministic fallback used when the
-/// provider is unavailable, and it is grounded by construction.
 pub fn deterministic_reflections(failures: &[ExecutionTrace]) -> Vec<Reflection> {
     let mut clusters: std::collections::BTreeMap<String, Vec<&ExecutionTrace>> =
         std::collections::BTreeMap::new();
     for trace in failures {
         let key = match trace.errors().first() {
             Some(error) => (*error).to_string(),
-            // The attempt produced an answer but it did not score well enough.
             None => format!(
                 "the answer scored {:.3}, below the acceptable threshold",
                 trace.score

@@ -1,32 +1,15 @@
-//! The interactive transcript surface: rows, composer, status bar, themes,
-//! keymap, and the pending-approval prompt state.
-//!
-//! This is the presentation state a terminal driver renders and mutates; it
-//! knows nothing about the host runtime. A driver (today `phoenix tui`'s event
-//! loop in the CLI) owns an [`App`], feeds it submitted lines and streamed
-//! events, and draws it with [`draw`] on every frame. The [`App`] fields are
-//! the driver's state: the module keeps the slash-command vocabulary and
-//! rendering, the driver keeps input, sessions, and approvals.
-
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-/// A row in the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
-    /// A system notice.
     Notice(String),
-    /// A user message.
     User(String),
-    /// An assistant message (possibly still streaming).
     Assistant(String),
-    /// A tool call and its outcome.
     Tool { name: String, detail: String },
-    /// The plan the model published.
     Plan(String),
-    /// An error line.
     Error(String),
 }
 
@@ -62,7 +45,6 @@ impl Row {
     }
 }
 
-/// A pending approval awaiting a keyboard answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
     pub id: String,
@@ -70,10 +52,6 @@ pub struct PendingApproval {
     pub detail: String,
 }
 
-/// The colour theme of the interface.
-///
-/// A theme is a small, explicit set of colours: the operator can pick one, and every
-/// colour the interface uses comes from here (nothing is hard-coded in the widgets).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub notice: Color,
@@ -85,7 +63,6 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The built-in themes.
     pub const ALL: &'static [(&'static str, Theme)] = &[
         (
             "default",
@@ -122,7 +99,6 @@ impl Theme {
         ),
     ];
 
-    /// Look a theme up by name.
     pub fn by_name(name: &str) -> Option<Theme> {
         Theme::ALL
             .iter()
@@ -130,17 +106,11 @@ impl Theme {
             .map(|(_, theme)| *theme)
     }
 
-    /// The theme names, for diagnostics.
     pub fn names() -> Vec<&'static str> {
         Theme::ALL.iter().map(|(name, _)| *name).collect()
     }
 }
 
-/// The TUI state.
-///
-/// The fields are the driver's state: the terminal driver reads and mutates
-/// them between frames, while [`App::submit`] owns the slash-command
-/// vocabulary that must never reach the model.
 pub struct App {
     pub rows: Vec<Row>,
     pub composer: String,
@@ -148,48 +118,25 @@ pub struct App {
     pub model: String,
     pub pending_approval: Option<PendingApproval>,
     pub should_quit: bool,
-    /// A model the operator asked for with `/model`; the turn loop applies it to the runner
-    /// before the next turn. The TUI cannot specialise the runner itself.
     pub requested_model: Option<String>,
-    /// Whether `/insights` asked for a usage report, optionally scoped to one run id. The
-    /// event loop owns the store, so it renders the report instead of the App.
     pub insights_request: Option<Option<String>>,
-    /// The model ids and aliases `/model` accepts. An empty list accepts any name, which is
-    /// only the case in tests and in a configuration with no `[[models]]`.
     pub known_models: Vec<String>,
-    /// The text of the assistant row that is currently streaming.
     pub streaming: Option<String>,
-    /// How far the transcript is scrolled back from the tail (`0` is the tail).
     pub scroll: usize,
-    /// The last turn's diff, shown in the diff pane.
     pub diff: Option<String>,
-    /// Every turn's diff, oldest first. The pane shows all of them with a turn header, so a
-    /// review after several turns does not lose the earlier changes.
     pub diff_history: Vec<String>,
-    /// Whether the diff pane is visible.
     pub show_diff: bool,
-    /// The colours in use.
     pub theme: Theme,
-    /// The keymap: the action bound to a key.
     pub keymap: Keymap,
 }
 
-/// The keymap of the interface.
-///
-/// Every binding is named so the operator can rebind it through `[tui] keymap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
-    /// Insert a line break in the composer.
     pub newline: String,
-    /// Send the composer.
     pub send: String,
-    /// Scroll the transcript one page back.
     pub page_up: String,
-    /// Scroll the transcript one page forward.
     pub page_down: String,
-    /// Toggle the diff pane.
     pub toggle_diff: String,
-    /// Quit.
     pub quit: String,
 }
 
@@ -207,7 +154,6 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Apply the configured overrides.
     pub fn apply(&mut self, overrides: &[(String, String)]) {
         for (action, binding) in overrides {
             match action.as_str() {
@@ -222,9 +168,6 @@ impl Keymap {
         }
     }
 
-    /// The key an action fires on. A configured binding that does not parse
-    /// falls back to the action's default, so a typo can never strand an
-    /// action.
     pub fn binding(
         &self,
         action: KeyAction,
@@ -242,25 +185,16 @@ impl Keymap {
     }
 }
 
-/// The actions an operator can rebind through `[tui] keymap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
-    /// Insert a line break in the composer.
     Newline,
-    /// Send the composer.
     Send,
-    /// Scroll the transcript one page back.
     PageUp,
-    /// Scroll the transcript one page forward.
     PageDown,
-    /// Toggle the diff pane.
     ToggleDiff,
-    /// Quit (or interrupt the active turn).
     Quit,
 }
 
-/// Parse a key binding like `ctrl+d`, `alt+enter`, `shift+tab`, `pageup`, or a
-/// single character.
 pub fn parse_binding(
     binding: &str,
 ) -> Option<(crossterm::event::KeyCode, crossterm::event::KeyModifiers)> {
@@ -340,7 +274,6 @@ impl App {
         }
     }
 
-    /// Apply the `[tui]` configuration.
     pub fn configure(&mut self, theme: Option<&str>, keymap: &[(String, String)]) {
         if let Some(theme) = theme.and_then(Theme::by_name) {
             self.theme = theme;
@@ -348,24 +281,18 @@ impl App {
         self.keymap.apply(keymap);
     }
 
-    /// The model ids and aliases `/model` accepts.
     pub fn set_known_models(&mut self, models: Vec<String>) {
         self.known_models = models;
     }
 
-    /// Take the model the operator asked for, if any. The turn loop applies it to the agent
-    /// before the next turn.
     pub fn take_requested_model(&mut self) -> Option<String> {
         self.requested_model.take()
     }
 
-    /// Take the `/insights` request, if any. The event loop has the store. `Some(None)` means
-    /// the whole journal; `Some(Some(run))` scopes the report to one run.
     pub fn take_insights_request(&mut self) -> Option<Option<String>> {
         self.insights_request.take()
     }
 
-    /// Append a turn's diff. The combined view is what the pane and `/diff` report.
     pub fn record_diff(&mut self, diff: String) {
         if diff.trim().is_empty() {
             return;
@@ -397,7 +324,6 @@ impl App {
         Ok(())
     }
 
-    /// Handle a submitted composer line. Slash commands never reach the model.
     pub fn submit(&mut self, line: &str) -> Option<String> {
         let line = line.trim();
         if line.is_empty() {
@@ -481,26 +407,17 @@ impl App {
     }
 }
 
-/// Restore the terminal when the guard's scope unwinds, including through a
-/// panic.
-///
-/// `ratatui::init` installs its own panic hook; this guard is the second line
-/// of defense for every other exit path a driver can take (a returned error, a
-/// panic in a drop path, an early bail). The default restore is
-/// [`ratatui::restore`]; tests inject a counting closure.
 pub struct TerminalRestoreGuard {
     restore: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl TerminalRestoreGuard {
-    /// Guard the current scope with the standard ratatui restore.
     pub fn new() -> Self {
         Self {
             restore: Some(Box::new(ratatui::restore)),
         }
     }
 
-    /// Guard the scope with a caller-supplied restore (test seam).
     #[cfg(test)]
     fn with_restore(restore: Box<dyn FnOnce() + Send>) -> Self {
         Self {
@@ -523,7 +440,6 @@ impl Drop for TerminalRestoreGuard {
     }
 }
 
-/// Render the terminal interface.
 pub fn draw(frame: &mut ratatui::Frame, app: &App) {
     let show_diff = app.show_diff && app.diff.is_some();
     let mut constraints: Vec<Constraint> = vec![Constraint::Min(3), Constraint::Length(3)];
@@ -537,7 +453,6 @@ pub fn draw(frame: &mut ratatui::Frame, app: &App) {
         .split(frame.area());
     let theme = app.theme;
     let lines: Vec<Line> = app.rows.iter().map(|row| row.render(theme)).collect();
-    // The transcript follows the tail unless the operator scrolled back.
     let visible = chunks[0].height.saturating_sub(2) as usize;
     let total = app.rows.len();
     let offset = total
@@ -575,8 +490,6 @@ pub fn draw(frame: &mut ratatui::Frame, app: &App) {
             .wrap(Wrap { trim: false });
         frame.render_widget(diff_pane, chunks[2]);
     }
-    // A pending approval is shown in the status bar, so the operator knows a tool call is
-    // waiting for a decision.
     let mut spans = vec![
         Span::styled("model ", Style::default().fg(theme.dim)),
         Span::raw(app.model.clone()),
@@ -624,7 +537,6 @@ mod tests {
         assert_eq!(app.submit("/model other"), None);
         assert_eq!(app.take_requested_model(), Some("other".into()));
         assert_eq!(app.model, "other");
-        // An unknown name is refused and does not queue a switch.
         assert_eq!(app.submit("/model nope"), None);
         assert_eq!(app.take_requested_model(), None);
         assert_eq!(app.model, "other");
@@ -644,7 +556,6 @@ mod tests {
         assert_eq!(app.take_insights_request(), None);
         assert_eq!(app.submit("/insights run_123"), None);
         assert_eq!(app.take_insights_request(), Some(Some("run_123".into())));
-        // The command never becomes a model turn.
         assert_eq!(app.submit("/insights"), None);
         assert!(app.take_insights_request().is_some());
     }
@@ -671,7 +582,6 @@ mod tests {
         let mut app = App::new("m".into());
         app.configure(Some("night"), &[]);
         assert_eq!(app.theme, Theme::by_name("night").unwrap());
-        // An unknown theme leaves the current one in place.
         app.configure(Some("nope"), &[]);
         assert_eq!(app.theme, Theme::by_name("night").unwrap());
 
@@ -705,7 +615,6 @@ mod tests {
         assert!(combined.contains("--- turn 2 ---"));
         assert!(combined.contains("+new"));
         assert!(combined.contains("+later"));
-        // An empty diff is not a turn.
         app.record_diff("   ".into());
         assert_eq!(app.diff_history.len(), 2);
     }
@@ -830,7 +739,6 @@ mod tests {
             keymap.binding(KeyAction::Quit),
             (KeyCode::Char('q'), KeyModifiers::CONTROL)
         );
-        // An unparseable override falls back to the default, never to nothing.
         keymap.apply(&[("quit".to_string(), "not a key".to_string())]);
         assert_eq!(
             keymap.binding(KeyAction::Quit),

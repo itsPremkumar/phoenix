@@ -1,5 +1,3 @@
-//! Durability: a fresh repository instance rehydrates projects.
-
 use phoenix_projects::{Project, ProjectPluginRepository, SurrealProjectStore};
 use phoenix_storage_surrealdb::Store;
 

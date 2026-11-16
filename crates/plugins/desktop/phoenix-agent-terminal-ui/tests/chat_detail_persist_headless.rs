@@ -1,22 +1,13 @@
-//! Headless e2e for the persisted conversation-detail level (TS #2709):
-//! Ctrl+O saves the cycled level as the `chatDetail` setting, and a later
-//! chat — the same session re-entered or a fresh one — opens at the saved
-//! level instead of the `overview` startup default.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -32,8 +23,6 @@ use phoenix_agent_terminal_ui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The session identity one run attaches to: the second run uses a different id, so the saved
-/// level is shown to apply to another chat too.
 struct MockSession {
     active: &'static str,
     wire: &'static str,
@@ -129,7 +118,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str, session: &MockSession) -> Value {
     json!({
         "type": "response",
@@ -163,15 +151,12 @@ fn attach_data(id: &str, session: &MockSession) -> Value {
     })
 }
 
-/// A minimal settings seam for the harness: every getter returns its TS default; the `chatDetail`
-/// pair is stateful — the store models the settings file a fresh process re-reads.
 #[derive(Default)]
 struct StubSettings {
     chat_detail: Mutex<Option<String>>,
 }
 
 impl StubSettings {
-    /// The stored level (what the settings file holds after a save).
     fn stored(&self) -> Option<String> {
         self.chat_detail.lock().expect("chat detail lock").clone()
     }
@@ -285,8 +270,6 @@ impl phoenix_agent_terminal_ui::client_settings::ClientSettings for StubSettings
         Ok(())
     }
     fn chat_detail(&self) -> String {
-        // `getChatDetail`: unset reads as the `overview` startup level (the collapse mode; operator
-        // directive 2026-09-28).
         self.stored().unwrap_or_else(|| "overview".to_string())
     }
     fn set_chat_detail(&self, detail: &str) -> Result<()> {
@@ -409,13 +392,8 @@ fn wait_label(label: &str) -> HeadlessStep {
     }
 }
 
-/// TS #2709's regression shape: pick a level with Ctrl+O in one chat; the pick is saved as the
-/// `chatDetail` setting, and a later run — a fresh process re-reading the store — opens at the
-/// saved level. The later run attaches to a DIFFERENT session id: the setting is global.
 #[test]
 fn ctrl_o_pick_persists_and_a_later_chat_reopens_at_it() {
-    // Run one: an unset store, so the chat starts at the `overview` startup level (the collapse
-    // mode); one Ctrl+O reveals the thinking (details-with-thinking) and saves it.
     let run_one = Arc::new(StubSettings::default());
     let frames = run_plan(
         run_one.clone(),
@@ -445,8 +423,6 @@ fn ctrl_o_pick_persists_and_a_later_chat_reopens_at_it() {
         "the ctrl+o pick saves the chatDetail setting"
     );
 
-    // Run two: a fresh process whose store carries the saved level, opening a different chat. TS
-    // #2709 (`next = createMode(harness)`): it starts at `details`, no key pressed.
     let run_two = Arc::new(StubSettings {
         chat_detail: Mutex::new(Some("details".to_string())),
     });

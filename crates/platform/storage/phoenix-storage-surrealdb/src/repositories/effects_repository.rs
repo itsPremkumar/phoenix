@@ -1,5 +1,3 @@
-//! Owner-fenced external-effect journal. Unknown effects are never replayed here.
-
 use std::sync::Arc;
 
 use crate::effects::{payload_digest, EffectSummary, EffectVerdict, EffectsRepository, SideEffect};

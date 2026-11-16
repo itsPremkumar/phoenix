@@ -1,5 +1,3 @@
-//! Rule shapes: prefix patterns, network rules and rule matches.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use crate::execpolicy::decision::Decision;
 use crate::execpolicy::error::{Error, Result};
 
-/// Matches a single command token, either a fixed string or one of several allowed
-/// alternatives.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PatternToken {
     Single(String),
@@ -24,7 +20,6 @@ impl PatternToken {
         }
     }
 
-    /// The literal alternatives this token accepts.
     pub fn alternatives(&self) -> &[String] {
         match self {
             Self::Single(expected) => std::slice::from_ref(expected),
@@ -33,9 +28,6 @@ impl PatternToken {
     }
 }
 
-/// Prefix matcher for commands with support for alternative match tokens.
-///
-/// The first token is fixed because policies are keyed by it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PrefixPattern {
     pub first: Arc<str>,
@@ -43,7 +35,6 @@ pub struct PrefixPattern {
 }
 
 impl PrefixPattern {
-    /// The matched prefix when `cmd` starts with this pattern, `None` otherwise.
     pub fn matches_prefix(&self, cmd: &[String]) -> Option<Vec<String>> {
         let pattern_length = self.rest.len() + 1;
         if cmd.len() < pattern_length || cmd[0] != self.first.as_ref() {
@@ -58,7 +49,6 @@ impl PrefixPattern {
     }
 }
 
-/// One prefix rule: a command prefix plus its decision and optional rationale.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PrefixRule {
     pub pattern: PrefixPattern,
@@ -67,12 +57,10 @@ pub struct PrefixRule {
 }
 
 impl PrefixRule {
-    /// The program name (first token) this rule is keyed by.
     pub fn program(&self) -> &str {
         self.pattern.first.as_ref()
     }
 
-    /// The match this rule produces for `cmd`, if its prefix matches.
     pub fn matches(&self, cmd: &[String]) -> Option<RuleMatch> {
         self.pattern
             .matches_prefix(cmd)
@@ -85,10 +73,8 @@ impl PrefixRule {
     }
 }
 
-/// Shared handle to one rule.
 pub type RuleRef = Arc<PrefixRule>;
 
-/// A network rule protocol.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NetworkRuleProtocol {
     Http,
@@ -120,8 +106,6 @@ impl NetworkRuleProtocol {
     }
 }
 
-/// One network rule. Network rules are recorded and validated even though no Phoenix component
-/// consumes them yet; the network tooling slices will read them through [`crate::execpolicy::Policy`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetworkRule {
     pub host: String,
@@ -130,7 +114,6 @@ pub struct NetworkRule {
     pub justification: Option<String>,
 }
 
-/// Normalize a `network_rule` host: strip scheme/path/port, lowercase, trim trailing dot.
 pub fn normalize_network_rule_host(raw: &str) -> Result<String> {
     let mut host = raw.trim();
     if host.is_empty() {
@@ -185,10 +168,6 @@ pub fn normalize_network_rule_host(raw: &str) -> Result<String> {
     Ok(normalized)
 }
 
-/// One rule that matched a command, with the decision it carries.
-///
-/// Serialization matches Codex's `execpolicy check` output: externally tagged variants with
-/// camelCase names, `resolvedProgram`/`justification` omitted when absent.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RuleMatch {
@@ -198,7 +177,6 @@ pub enum RuleMatch {
         decision: Decision,
         #[serde(rename = "resolvedProgram", skip_serializing_if = "Option::is_none")]
         resolved_program: Option<PathBuf>,
-        /// Optional rationale for why this rule exists.
         #[serde(skip_serializing_if = "Option::is_none")]
         justification: Option<String>,
     },
@@ -217,8 +195,6 @@ impl RuleMatch {
         }
     }
 
-    /// Record the absolute program path that made an absolute-path command match a basename
-    /// rule.
     pub fn with_resolved_program(self, resolved_program: &Path) -> Self {
         match self {
             Self::PrefixRuleMatch {
@@ -240,8 +216,6 @@ impl RuleMatch {
 #[cfg(windows)]
 const WINDOWS_EXECUTABLE_SUFFIXES: [&str; 4] = [".exe", ".cmd", ".bat", ".com"];
 
-/// Case-folded lookup key for a bare executable name; on Windows the `.exe`/`.cmd`/`.bat`/`.com`
-/// suffix is stripped as well.
 pub(crate) fn executable_lookup_key(raw: &str) -> String {
     #[cfg(windows)]
     {
@@ -283,7 +257,6 @@ mod tests {
             pattern.matches_prefix(&tokens(&["git", "status", "--short"])),
             Some(tokens(&["git", "status"]))
         );
-        // Extra command tokens are fine; a shorter command or a different token is not.
         assert!(pattern.matches_prefix(&tokens(&["git"])).is_none());
         assert!(pattern.matches_prefix(&tokens(&["git", "log"])).is_none());
         assert!(pattern

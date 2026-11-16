@@ -1,5 +1,3 @@
-//! Project membership and bot workforce presence.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -76,7 +74,6 @@ impl Default for PresenceStatus {
     }
 }
 
-/// A bot membership row in a project crew.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectMember {
     pub project_id: String,

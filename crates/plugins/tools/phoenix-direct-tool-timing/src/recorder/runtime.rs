@@ -1,8 +1,3 @@
-//! Records runtime execution-lock handoffs.
-//!
-//! Admission guards must finish before their execution lock is released, so the
-//! next admitted invocation can inherit the completed dependency path.
-
 use super::CompletedWork;
 use super::ToolTimingGuard;
 use std::sync::Arc;

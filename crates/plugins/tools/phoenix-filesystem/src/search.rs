@@ -1,22 +1,11 @@
-//! Workspace search: finding files by name and searching their contents.
-//!
-//! An agent that can only read a path it already knows cannot explore a repository. These
-//! two tools close that gap: `fs_find` locates files by name (fuzzy, gitignore-aware) and
-//! `fs_grep` searches their contents.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// The maximum number of files `fs_find` walks.
 const MAX_WALKED_FILES: usize = 20_000;
-/// The maximum depth `fs_find` walks.
 const MAX_DEPTH: usize = 12;
-/// The maximum number of matches either tool returns.
 const MAX_MATCHES: usize = 100;
-/// The maximum size of a file `fs_grep` reads.
 const MAX_GREP_FILE_BYTES: usize = 2 * 1024 * 1024;
-/// Directories that are never searched.
 const SKIPPED_DIRECTORIES: &[&str] = &[
     ".git",
     ".hg",
@@ -34,24 +23,14 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
     ".turbo",
 ];
 
-/// One file match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileMatch {
-    /// The path relative to the root it was found under.
     pub path: String,
-    /// The root it was found under.
     pub root: String,
-    /// A higher score means a better match.
     pub score: u32,
-    /// Whether the match is a file or a directory.
     pub is_dir: bool,
 }
 
-/// Find files whose path matches `query`.
-///
-/// The match is fuzzy: the query's characters must appear in order in the path, and the
-/// score rewards a match that starts early, matches on a path segment boundary and has a
-/// short path.
 pub fn find_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<FileMatch> {
     let query = query.trim();
     if query.is_empty() {
@@ -111,10 +90,6 @@ pub fn find_files(roots: &[PathBuf], query: &str, limit: usize) -> Vec<FileMatch
     matches
 }
 
-/// Score a fuzzy match of `needle` in `path`.
-///
-/// The characters must appear in order. The score rewards an early match, a match at a
-/// path-segment boundary and a short path.
 pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
     if needle.is_empty() {
         return None;
@@ -138,7 +113,6 @@ pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
             index += 1;
         }
         let position = found?;
-        // A match at the start of the path or right after a separator is a strong signal.
         let boundary =
             position == 0 || matches!(haystack[position - 1], '/' | '\\' | '.' | '-' | '_' | ' ');
         if boundary && !previous_boundary {
@@ -149,12 +123,10 @@ pub fn fuzzy_score(needle: &[char], path: &Path) -> Option<u32> {
         score -= (position as i64) / 8;
         previous_boundary = boundary;
     }
-    // A shorter path is a better match for the same query.
     score -= (haystack.len() as i64) / 16;
     Some(score.max(1) as u32)
 }
 
-/// One content match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentMatch {
     pub path: String,
@@ -162,9 +134,6 @@ pub struct ContentMatch {
     pub text: String,
 }
 
-/// Search the files under `roots` for `pattern`.
-///
-/// The pattern is a regular expression; an invalid pattern is reported to the caller.
 pub fn grep_files(
     roots: &[PathBuf],
     pattern: &str,
@@ -233,7 +202,6 @@ pub fn grep_files(
     Ok(matches)
 }
 
-/// Render the file matches as text.
 pub fn render_file_matches(matches: &[FileMatch]) -> String {
     if matches.is_empty() {
         return "no matching files".into();
@@ -245,7 +213,6 @@ pub fn render_file_matches(matches: &[FileMatch]) -> String {
         .join("\n")
 }
 
-/// Render the content matches as text.
 pub fn render_content_matches(matches: &[ContentMatch]) -> String {
     if matches.is_empty() {
         return "no matches".into();
@@ -257,7 +224,6 @@ pub fn render_content_matches(matches: &[ContentMatch]) -> String {
         .join("\n")
 }
 
-/// The structured payload of a file search.
 pub fn file_matches_payload(matches: &[FileMatch]) -> Value {
     serde_json::json!({
         "matches": matches
@@ -271,7 +237,6 @@ pub fn file_matches_payload(matches: &[FileMatch]) -> Value {
     })
 }
 
-/// The structured payload of a content search.
 pub fn content_matches_payload(matches: &[ContentMatch]) -> Value {
     serde_json::json!({
         "matches": matches

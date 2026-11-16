@@ -1,52 +1,32 @@
-//! The `/update`, `/traces`, `/copy`, `/export`, and `/share` runs — the
-//! spawned one-way tasks and their note outcomes.
 use super::{
     export_share, key_event_to_id, AgentView, DaemonCommand, Duration, GhAuthStatus, GistOutcome,
     InfoContent, KeyEvent, Map, Result, SessionUi, ShareLoader, StatusKind, Value,
     UI_REQUEST_TIMEOUT_MS,
 };
 
-/// The `/share` upload task's report: the created gist or the failure
-/// message.
 pub(crate) type ShareNote = Result<GistOutcome, String>;
 
-/// The background `/update` run's report: the new build's version line, or
-/// the failure message.
 pub(crate) type UpdateNote = std::result::Result<String, String>;
 
-/// The `/traces upload-all` sweep's reports: the live progress counter and
-/// the settled summary.
 pub(crate) type TracesUploadNote = crate::traces::TraceUploadAllNote;
 
-/// A `/share` upload in flight: the abortable task and the temp export.
 pub(crate) struct ShareRun {
-    /// The upload task; aborting it kills `gh` (`kill_on_drop`).
     task: tokio::task::JoinHandle<()>,
-    /// The temp HTML export `gh gist create` uploads (removed on settle).
     tmp_file: std::path::PathBuf,
 }
 
-/// A `/traces upload-all` run in flight.
 pub(super) struct TraceUploadAllRun {
-    /// The sweep task; aborting it drops the engine's requests mid-flight.
     task: tokio::task::JoinHandle<()>,
-    /// The cancel handle the clear key fires.
     pub(super) cancel: crate::traces::TraceUploadCancel,
 }
 
-/// Why the parked traces login runs: the `login` arm, or the `on` arm's
-/// credential-less entry.
 pub(super) enum TracesLoginIntent {
     Login,
     Enable,
 }
 
 impl SessionUi {
-    // Update (/update)
 
-    /// The confirmed update: spawn the download+install OUT-OF-BAND. The run replaces only the
-    /// on-disk binary (the running binary is in-memory), so the TUI stays mounted, the daemon keeps
-    /// running, and the outcome lands as a row through [`Self::update_notes`].
     pub(super) fn spawn_update(&mut self, view: &mut AgentView) {
         let Some(update) = self.update_commands.clone() else {
             self.note("/update is not available in this client yet", view);
@@ -64,8 +44,6 @@ impl SessionUi {
         });
     }
 
-    /// The landed outcome: the success row names the new build (restart runs
-    /// it), else the error row carries the installer's failure.
     pub(crate) fn apply_update_note(&mut self, outcome: UpdateNote, view: &mut AgentView) {
         self.update_in_flight = false;
         match outcome {
@@ -81,10 +59,6 @@ impl SessionUi {
         }
     }
 
-    // Trace sharing (/traces)
-
-    /// `/traces [status|on|off|preview|upload|upload-current|upload-all|login]`:
-    /// the full TS command family over the composition root's trace engine.
     pub(crate) async fn handle_traces_command(
         &mut self,
         resolved: &phoenix_agent_types::slash_commands::ResolvedSlashCommand,
@@ -95,8 +69,6 @@ impl SessionUi {
             return Ok(());
         };
         let command = resolved.args.trim().to_lowercase();
-        // The connection state serves the session file (and the upload-all sweep
-        // the session dir).
         let state = self.connection_state(view).await;
         let state_field = |name: &str| {
             state
@@ -109,7 +81,6 @@ impl SessionUi {
         let session_dir = state_field("sessionDir");
         match command.as_str() {
             "" | "status" => {
-                // The reads are the reload's post-state.
                 let enabled = traces.0.enabled().await;
                 let credential = traces.0.credential().await;
                 let rows = crate::traces::status_block(
@@ -118,8 +89,6 @@ impl SessionUi {
                     session_file.as_deref(),
                     &crate::traces::traces_base_url(),
                 );
-                // In the read-only info panel (the operator's 2026-09-26 directive),
-                // never as transcript rows.
                 self.open_info_panel(view, None, InfoContent::Rows(rows));
                 self.track_menu_opened("traces", "command");
             }
@@ -134,8 +103,6 @@ impl SessionUi {
                 self.note("Trace sharing disabled.", view);
             }
             "on" | "enable" => {
-                // A missing credential runs the login flow first (the run loop parks it);
-                // a cancelled or failed login stops here.
                 let credential = traces.0.credential().await;
                 if credential.is_none() {
                     self.pending_traces_login = Some(TracesLoginIntent::Enable);
@@ -145,7 +112,6 @@ impl SessionUi {
                     .await?;
             }
             "preview" => {
-                // The block, or the fallback status rows.
                 match traces.0.preview(session_file.as_deref()).await {
                     crate::traces::TracePreviewOutcome::Ready(info) => {
                         let rows = crate::traces::preview_block(&info);
@@ -217,8 +183,6 @@ impl SessionUi {
                 self.trace_upload = Some(TraceUploadAllRun { task, cancel });
             }
             "login" => {
-                // The terminal port parks the flow against the inline auth panel (the run
-                // loop mounts it right after this key).
                 self.pending_traces_login = Some(TracesLoginIntent::Login);
             }
             _ => {
@@ -253,16 +217,11 @@ impl SessionUi {
         Ok(())
     }
 
-    /// Whether a parked `/traces login` waits for the panel mount.
     pub(crate) fn pending_traces_login(&self) -> bool {
         self.pending_traces_login.is_some()
     }
 
-    /// The parked traces login: mount the inline auth panel and spawn the flow against it; the
-    /// settled outcome folds in through the panel channel and continues the enable intent.
     pub(crate) fn run_traces_login(&mut self, view: &mut AgentView) {
-        // The park is consumed here: the key-path check spawns the flow exactly
-        // once.
         let Some(intent) = self.pending_traces_login.take() else {
             return;
         };
@@ -282,8 +241,6 @@ impl SessionUi {
         });
     }
 
-    /// A settled traces login: the outcome row lands, and the enable intent
-    /// continues.
     pub(crate) async fn finish_traces_login(
         &mut self,
         outcome: crate::traces::TraceLoginOutcome,
@@ -297,8 +254,6 @@ impl SessionUi {
             crate::traces::TraceLoginOutcome::Status(message) => {
                 self.note(&message, view);
                 if matches!(intent, Some(TracesLoginIntent::Enable)) {
-                    // A still-missing credential is the error row; a resolved one continues
-                    // the enable.
                     let credential = traces.0.credential().await;
                     if credential.is_none() {
                         self.error_row("Trace sharing needs a Prime API key.", view);
@@ -321,20 +276,15 @@ impl SessionUi {
             crate::traces::TraceLoginOutcome::Error(message) => {
                 self.error_row(&message, view);
             }
-            // A cancelled login stays silent.
             crate::traces::TraceLoginOutcome::Cancelled => {}
         }
         self.dirty = true;
     }
 
-    /// Whether a `/traces upload-all` sweep is in flight (the run loop
-    /// must not end before its outcome row lands).
     pub(crate) fn traces_upload_pending(&self) -> bool {
         self.trace_upload.is_some()
     }
 
-    /// One upload-all note (the run loop folds it in): the live counter rewrites the status row in
-    /// place; the settled run reports the summary (or the cancel row).
     pub(crate) fn apply_traces_upload_note(
         &mut self,
         note: crate::traces::TraceUploadAllNote,
@@ -349,13 +299,9 @@ impl SessionUi {
                 );
             }
             crate::traces::TraceUploadAllNote::Done { result, cancelled } => {
-                // A late outcome after the run went away is ignored (the sweep was superseded); the
-                // settled run's task is reaped here.
                 let Some(run) = self.trace_upload.take() else {
                     return;
                 };
-                // Aborting the task cancels the engine's sweep the same
-                // way the handle does; the outcome note still folds in.
                 run.task.abort();
                 if cancelled {
                     self.note("Trace upload cancelled.", view);
@@ -400,10 +346,6 @@ impl SessionUi {
         }
     }
 
-    // Clipboard (/copy)
-
-    /// Fetch the last assistant text from the daemon and copy it to the
-    /// clipboard.
     pub(crate) async fn handle_copy_command(&mut self, view: &mut AgentView) -> Result<()> {
         let data = self
             .bounded_request(
@@ -437,10 +379,6 @@ impl SessionUi {
         Ok(())
     }
 
-    // Session export and share (/export, /share)
-
-    /// Export the session to HTML — or, for an explicit `.jsonl` path, the
-    /// current branch as a JSONL file — and report the written path.
     pub(crate) async fn handle_export_command(
         &mut self,
         resolved: &phoenix_agent_types::slash_commands::ResolvedSlashCommand,
@@ -486,8 +424,6 @@ impl SessionUi {
         Ok(())
     }
 
-    /// Gate on the GitHub CLI, export the session to a temp file, then upload it
-    /// as a secret gist while the cancellable loader replaces the editor.
     pub(crate) async fn handle_share_command(&mut self, view: &mut AgentView) -> Result<()> {
         match export_share::probe_gh_auth() {
             GhAuthStatus::NotLoggedIn => {
@@ -506,7 +442,6 @@ impl SessionUi {
             }
             GhAuthStatus::Ok => {}
         }
-        // The temp export `gh` uploads.
         let tmp_file = std::env::temp_dir().join("session.html");
         let export = self
             .bounded_request(
@@ -523,8 +458,6 @@ impl SessionUi {
             self.error_row(&format!("Failed to export session: {error:#}"), view);
             return Ok(());
         }
-        // The upload runs in the background: the loader keeps the UI live,
-        // the run loop folds the outcome in when it lands.
         let child = match export_share::spawn_gist_create(&tmp_file) {
             Ok(child) => child,
             Err(error) => {
@@ -547,14 +480,10 @@ impl SessionUi {
         Ok(())
     }
 
-    /// Whether a `/share` upload is in flight (the run loop must not end
-    /// before its outcome row lands).
     pub(crate) fn share_pending(&self) -> bool {
         self.share.is_some()
     }
 
-    /// A `/share` upload settled: drop the loader, clean the temp file, and surface the share URL,
-    /// or the failure. A late outcome after a cancel is ignored.
     pub(crate) fn apply_share_outcome(&mut self, outcome: ShareNote, view: &mut AgentView) {
         let Some(run) = self.share.take() else {
             return;
@@ -575,8 +504,6 @@ impl SessionUi {
         self.dirty = true;
     }
 
-    /// One key press while the `/share` loader is open: the cancel binding aborts
-    /// the upload, every other key is the loader's.
     pub(crate) fn handle_share_loader_key(
         &mut self,
         key: KeyEvent,
@@ -586,8 +513,6 @@ impl SessionUi {
             let kb = view.editor.keybindings();
             if kb.matches(&id, "tui.select.cancel") {
                 if let Some(run) = self.share.take() {
-                    // Aborting the task drops the child and kills `gh`
-                    // (kill-on-drop); the temp file goes with the run.
                     run.task.abort();
                     let _ = std::fs::remove_file(&run.tmp_file);
                 }

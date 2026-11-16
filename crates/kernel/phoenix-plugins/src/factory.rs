@@ -7,7 +7,6 @@ use crate::{
     validate_manifest, PhoenixPlugin, PluginContext, PluginError, PluginFactory, PluginManifest,
 };
 
-/// A lazy linked plugin. Inspecting it never constructs the service implementation.
 pub struct FactoryPlugin {
     manifest: PluginManifest,
     factory: Arc<dyn PluginFactory>,
@@ -48,7 +47,6 @@ impl PhoenixPlugin for FactoryPlugin {
             }
             *slot = Some(instance.clone());
         }
-        // Retain the returned instance before validation so failed admission still disposes it.
         if instance.manifest() != self.manifest {
             return Err("factory instance manifest differs from its preflight descriptor".into());
         }

@@ -1,17 +1,3 @@
-//! Which opportunities are capability gaps, and what must answer them (#842).
-//!
-//! The detectors that emit promotion, command-pattern and skill-sequence
-//! opportunities already know the answer: they name `rsi_propose` and the kind
-//! in the text they build. That knowledge was then thrown away, leaving the
-//! agent to classify each one from a flat bullet list. It classified them all
-//! as guidance and answered with `self_improve`, writing another brain-file
-//! rule. A recurring command shape is a missing capability; no rule closes it,
-//! so the gap survives into the next cycle and is answered the same way.
-//!
-//! This module recovers the disposition from the opportunity text and turns it
-//! into an instruction the agent cannot read as optional.
-
-/// What a capability-gap opportunity must be filed as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProposalKind {
     Tool,
@@ -29,16 +15,8 @@ impl ProposalKind {
     }
 }
 
-/// The kind an opportunity demands, or `None` when it is a guidance issue.
-///
-/// Keyed off the `rsi_propose kind=<k>` marker the detectors embed. Matching
-/// the marker rather than re-deriving the classification keeps this in step
-/// with the detectors by construction: an opportunity that does not name the
-/// tool is guidance work, which is the correct default.
 pub fn required_kind(opportunity: &str) -> Option<ProposalKind> {
     let lower = opportunity.to_lowercase();
-    // A single opportunity may offer a choice ("a tool ... or a skill ...").
-    // First marker wins, matching the order the detector presents them in.
     let first = |needle: &str| lower.find(needle);
     let mut found: Vec<(usize, ProposalKind)> = [
         ("kind=tool", ProposalKind::Tool),
@@ -52,7 +30,6 @@ pub fn required_kind(opportunity: &str) -> Option<ProposalKind> {
     found.first().map(|(_, kind)| *kind)
 }
 
-/// How many of these opportunities are capability gaps.
 pub fn capability_count(opportunities: &[String]) -> usize {
     opportunities
         .iter()
@@ -60,10 +37,6 @@ pub fn capability_count(opportunities: &[String]) -> usize {
         .count()
 }
 
-/// The required-actions block appended to the cycle prompt.
-///
-/// Empty when nothing in the batch is a capability gap, so a guidance-only
-/// cycle keeps its original shape.
 pub fn required_actions_block(opportunities: &[String]) -> String {
     let gaps: Vec<(usize, ProposalKind)> = opportunities
         .iter()

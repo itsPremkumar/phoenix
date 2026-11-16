@@ -1,5 +1,3 @@
-//! macOS system proxy resolution through SystemConfiguration and CFNetwork.
-
 use std::ffi::c_void;
 use std::ptr;
 use std::time::Duration;
@@ -166,9 +164,6 @@ fn proxy_array_decision(
     let mut saw_unsupported = false;
     let mut saw_unavailable = false;
 
-    // CFNetwork returns candidates in failover order, but the shared resolver currently carries
-    // only one route. This matches the Windows limitation; cross-platform retry requires request
-    // replay semantics and is intentionally deferred.
     for proxy in proxies {
         match proxy_entry_decision(&proxy, target_url, origin) {
             ProxyEntryDecision::Direct => return SystemProxyDecision::Direct,
@@ -209,8 +204,6 @@ fn proxy_entry_decision(
     }
 
     if cf_string_equals(&proxy_type, unsafe { kCFProxyTypeHTTPS }) {
-        // CFNetwork's HTTPS proxy type is a tunneling proxy for HTTPS destinations; it does not
-        // preserve an explicit TLS-to-proxy transport. See https://developer.apple.com/documentation/cfnetwork/kcfproxytypehttps.
         return concrete_proxy_entry(proxy, "http");
     }
 

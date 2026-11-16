@@ -6,12 +6,6 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Reminder appended to the system prompt for Xiaomi MiMo models. mimo
-/// habitually narrates tool calls in prose ("Running checks now.") or emits
-/// them as `<tool_call_list>{…}</tool_call_list>` text instead of using the
-/// structured tool-call field, which leaves the turn doing nothing. The
-/// phantom self-heal and the `<tool_call_list>` parser recover most of these
-/// after the fact; this addresses the cause up front.
 pub(crate) const MIMO_TOOL_CALL_HINT: &str = "## Tool calls — required format\n\
 When you need to run a tool, emit it ONLY as a real structured tool call. Never \
 write a tool call as text or JSON in your visible message or in your reasoning \
@@ -21,31 +15,10 @@ announce that you are about to act (\"Running the tests now.\", \"Let me check \
 the logs.\") and then stop: in the same turn, actually call the tool. Only write \
 a plain-text reply once the work is genuinely done.";
 
-/// True for Xiaomi MiMo models (`mimo-v2.5-pro`, `mimo-v2-flash`, …), which
-/// need the structured-tool-call reminder above.
 pub(crate) fn is_mimo_model(model: &str) -> bool {
     model.to_ascii_lowercase().contains("mimo")
 }
 
-/// The system nudge injected when a model produced a reasoning-only turn (#692
-/// follow-up). CRITICAL: when `no_tools_yet` (no tool has executed this turn),
-/// the model reasoned but never acted, so it most likely still needs to CALL a
-/// tool — the nudge must ENCOURAGE the structured tool call, never suppress it.
-/// The old text ("tool results above are sufficient — do not call more tools")
-/// sabotaged exactly that and left the agent narrating with no way to act. Only
-/// once a tool HAS run do we steer toward "write the answer from the results".
-/// Should a completed iteration that produced no answer be nudged (#978)?
-///
-/// The trigger is an empty ANSWER and nothing else. It previously also demanded
-/// 40+ characters of reasoning, which let the worst case escape: a reply with no
-/// answer AND no reasoning failed the check, so it was never nudged and the turn
-/// simply ended delivering nothing. That capped the counter at 1/5 in practice,
-/// which in turn meant the retry budget was never exhausted and the fallback
-/// chain was never walked. Going quieter must not be a way out of the guard.
-///
-/// CLI providers are excluded because they run their own loop internally, and
-/// iteration 0 is excluded because the opening call has not yet had a chance to
-/// act on anything.
 pub(crate) fn should_nudge_empty_answer(
     iteration: usize,
     is_cli_provider: bool,
@@ -104,32 +77,6 @@ pub(crate) fn empty_reasoning_nudge(no_tools_yet: bool, attempt: u32) -> &'stati
     }
 }
 
-/// Assistant message for the empty-reasoning nudge (#692): a preserve_thinking
-/// model produced a reasoning-only turn (reasoning_content, no visible answer),
-/// and we are about to nudge it for the answer. The reasoning MUST be echoed
-/// back — qwen3.8-max-preview keeps thinking always on and requires the COMPLETE
-/// reasoning_content in history — so carry it as a leading `Thinking` block (the
-/// encoder emits it as `reasoning_content`). Dropping it (an empty message) makes
-/// the model re-reason from scratch on every nudge, i.e. the 200s runaway loop.
-/// Returns `None` when there is no reasoning to preserve: the caller must then
-/// append NOTHING. It previously returned an empty assistant message in that
-/// case, which was harmless while only one nudge could ever fire, and actively
-/// destructive once the escalation reached 5/5 (#979). Five `[empty assistant]
-/// [nudge]` pairs accumulated on the context, and that same context was handed
-/// to every fallback provider, so all of them answered a conversation full of
-/// empty assistant turns and returned nothing.
-/// Conversation to hand a fallback provider after the nudges failed (#979).
-///
-/// A fallback is a fresh attempt at what the user asked, not a continuation of
-/// the dialogue that just failed. `pre_nudge_len` is where the conversation
-/// stood before the first nudge, so everything after it is scaffolding: "you
-/// reasoned without answering", repeated up to five times. Sending that made
-/// every fallback answer a conversation full of failure notices and return
-/// nothing.
-///
-/// Falls back to the full list when no boundary was recorded (no nudge ever
-/// fired) or when it is out of range, so this can only ever trim scaffolding,
-/// never lose real history.
 pub(crate) fn fallback_messages(
     pre_nudge_len: Option<usize>,
     messages: &[Message],
@@ -153,16 +100,6 @@ pub(crate) fn assistant_reasoning_stub(reasoning: Option<&str>) -> Option<Messag
     }
 }
 
-/// Reduce a CLI text block to its `<<react:…>>` directive when clearing the
-/// displayable text after an IntermediateText flush (#547). The displayable
-/// text was already delivered as an intermediate message, so it is dropped to
-/// avoid duplication — but a `<<react:…>>` marker is a DIRECTIVE, not display
-/// text. Clearing it left a react-only CLI turn reaching delivery with empty
-/// `response.content`, so delivery never took the react-only path and settled a
-/// bare "Finished" flow block. Keeping the marker (rebuilt from the first
-/// recognized emoji) lets delivery treat the turn as react-only, matching the
-/// API providers. Returns the bare directive `<<react:EMOJI>>`, or "" when the
-/// block carried no react directive.
 pub(crate) fn retain_react_directive(text: &str) -> String {
     match crate::utils::extract_react_marker(text) {
         (_, Some(emoji)) => format!("<<react:{emoji}>>"),
@@ -170,33 +107,6 @@ pub(crate) fn retain_react_directive(text: &str) -> String {
     }
 }
 
-/// Pick the stream-handshake timeout based on what kind of provider
-/// we're calling. Pulled out as a free `pub(crate)` function so the
-/// matrix is unit-testable without spinning up a real async stream.
-///
-/// Branches:
-///   - CLI providers (claude-cli, opencode-cli, etc.): **10 min**.
-///     Subprocess startup + auth refresh can be slow.
-///   - Local HTTP (llama.cpp / MLX / Ollama / LM Studio): **90s**.
-///     30s killed real Unsloth cold starts (2026-04-17 20:18: 35B
-///     gguf loading KV cache succeeded at +38s); 90s still fails an
-///     unrecoverable wedge in under 2 min via the retry chain.
-///   - The built-in OpenCrabs endpoint (`inference.opencrabs.com`):
-///     **120s**. It is a proxy in front of upstream models, so a cold
-///     upstream can legitimately need longer than 60s to produce
-///     response headers. A handshake that lands at 70s or 100s is slow,
-///     not broken, and the 60s cloud budget was killing it and burning
-///     a retry on a healthy request (#2232).
-///   - Cloud HTTP (OpenAI, Anthropic, Zhipu, opencode.ai, NVIDIA NIM,
-///     etc.): **60s**. Healthy cloud gateways return headers in <5s,
-///     but routing proxies (dialagram, openrouter) can take 20-45s
-///     when upstream is slow. Wedged servers are >120s, so 60s still
-///     catches real hangs in under 3 min via the retry chain. Previous
-///     30s killed legitimate requests to slower-but-healthy providers.
-///
-/// The endpoint class is a host check, not a provider-name check, so a
-/// `[providers.custom.*]` section that reaches the same endpoint gets the
-/// same budget.
 pub(crate) fn handshake_timeout_for(cli_handles_tools: bool, base_url: Option<&str>) -> Duration {
     if cli_handles_tools {
         Duration::from_secs(600)
@@ -209,20 +119,6 @@ pub(crate) fn handshake_timeout_for(cli_handles_tools: bool, base_url: Option<&s
     }
 }
 
-/// The connect budget for **one HTTP send** — connect + TLS + response headers.
-///
-/// Each HTTP provider applies this at its own `.send()` call
-/// (`custom_openai_compatible.rs`, `anthropic.rs`, `gemini.rs`). It must NOT be
-/// applied by the caller: `stream_complete` wraps `provider.stream(request)`,
-/// the whole subtree, so a wall there is shared by the provider-internal
-/// rate-limit wait, the in-place retry backoff and the fallback chain walk
-/// (#680/#682). A timeout raised by this function means one send failed — the
-/// interval it was sized for — so a log line stops reporting our own backoff as
-/// a connect failure.
-///
-/// `cli_handles_tools` providers spawn a subprocess instead of sending HTTP, so
-/// there is no send to bound: `None`, and such a provider bounds its own
-/// subprocess instead.
 pub(crate) fn send_handshake_timeout_for(
     cli_handles_tools: bool,
     base_url: Option<&str>,
@@ -234,18 +130,6 @@ pub(crate) fn send_handshake_timeout_for(
     }
 }
 
-/// The **caller-level** handshake wall, for subprocess providers only.
-///
-/// `stream_complete` applies this around `provider.stream(request)`. That
-/// subtree is the wrong place for an HTTP budget (#680/#682): it also holds the
-/// provider-internal rate-limit wait, the retry backoff and the fallback chain
-/// walk, all of which stretch on a loaded host, so the wall fired while no
-/// single hop had failed. An HTTP provider now applies its own budget at each
-/// `.send()` instead, and returns `None` here.
-///
-/// A CLI provider spawns a subprocess, so its budget is a **process-startup**
-/// one and this level is the only one that can carry it — nothing inside those
-/// providers bounds startup on its own.
 pub(crate) fn cli_startup_timeout_for(
     cli_handles_tools: bool,
     base_url: Option<&str>,
@@ -257,12 +141,6 @@ pub(crate) fn cli_startup_timeout_for(
     }
 }
 
-/// Sleep for `dur`, aborting early when the cancel token fires (#1148).
-///
-/// Returns `false` only when cancellation won — the caller should stop
-/// whatever retry/backoff sequence it is inside of. With no token this is a
-/// plain sleep and always returns `true`. Shared by every stream-retry
-/// backoff site so `/stop` never rides out an exponential backoff chain.
 pub(crate) async fn cancellable_backoff(token: Option<&CancellationToken>, dur: Duration) -> bool {
     let Some(token) = token else {
         tokio::time::sleep(dur).await;
@@ -274,18 +152,6 @@ pub(crate) async fn cancellable_backoff(token: Option<&CancellationToken>, dur: 
     }
 }
 
-/// #1984: drop-time cleanup of the claude mirror rows a stream leaves behind.
-///
-/// Each `task_started` event mirrors a row into the background manager so
-/// surfaces show the CLI's backgrounded work (#1776 seam 2), and the CLI's
-/// own `task_notification` removes it. When that notification never arrives
-/// (the task was stopped, the CLI died mid-run) the row lived forever and
-/// every later turn's typing tick pinged on it: the stuck indicator #1984
-/// reports. The marker set is exactly the rows this process mirrored in, so
-/// draining it when the stream (and with it the CLI process) ends closes
-/// every row this process could still own. A genuine survivor is unaffected:
-/// its late completion wakes the session through the synthetic survival
-/// delivery, which keys on the notification, not on the row.
 struct ClaudeMirrorExitGuard<'a> {
     service: &'a AgentService,
     session_id: Uuid,
@@ -296,10 +162,6 @@ impl Drop for ClaudeMirrorExitGuard<'_> {
         let Some(mgr) = self.service.background_manager() else {
             return;
         };
-        // No `expect` inside Drop: a poisoned lock means another turn died
-        // mid-marker-update, and panicking from a destructor would abort the
-        // process over a cosmetic row. Skipping silently is safe because the
-        // next turn's entry clear still removes the markers.
         if let Ok(mut tasks) = self.service.claude_turn_tasks.lock() {
             super::background_tasks::clear_claude_mirrors_for_session(
                 &mut tasks,
@@ -311,28 +173,16 @@ impl Drop for ClaudeMirrorExitGuard<'_> {
 }
 
 impl AgentService {
-    /// Token count for the serialized schemas of ALL registered tools — the
-    /// upper-bound tool overhead. Used as the cl100k baseline and as the
-    /// calibration guard's `expected` ceiling, where over-counting (vs the
-    /// lazy-filtered set actually sent) only makes the guard more lenient.
-    /// The per-request filtering lives in `tool_schemas_for_session`.
     pub(super) fn actual_tool_schema_tokens(&self) -> usize {
         crate::tokenizer::count_tokens(
             &serde_json::to_string(&self.tool_registry.get_tool_definitions()).unwrap_or_default(),
         )
     }
 
-    /// The tool schemas to attach to a request for `session_id`. In lazy-tools
-    /// mode this is the CORE set + `tool_search` + whatever EXTENDED tools the
-    /// session has activated via `tool_search`; otherwise it's every
-    /// registered tool (the historical behaviour). Single source of truth so
-    /// the ~9 request-build sites in the tool loop stay in lock-step.
     pub(super) fn tool_schemas_for_session(
         &self,
         session_id: uuid::Uuid,
     ) -> Vec<crate::provider::Tool> {
-        // #2134: a guest turn is scoped before the lazy split, so a stranger is
-        // never shown a schema the registry would refuse.
         let guest_scope = self.is_guest_session(session_id);
         let mut defs = if self.lazy_tools {
             let active = self.tool_registry.active_tools(session_id);
@@ -343,9 +193,6 @@ impl AgentService {
         } else {
             self.tool_registry.get_tool_definitions()
         };
-        // #1706: append recorded-success-rate warnings to the descriptions
-        // the model routes on, so a dead tool's schema can no longer outrank
-        // reality. Cache-backed, never blocks the request path.
         let health = self.tool_health_annotations();
         if !health.is_empty() {
             for def in defs.iter_mut() {
@@ -357,18 +204,6 @@ impl AgentService {
         defs
     }
 
-    /// Stream a request and accumulate into an LLMResponse.
-    ///
-    /// Sends text deltas to the progress callback as `StreamingChunk` events
-    /// so the TUI can display them in real-time. Returns the full response
-    /// once the stream completes, ready for tool extraction.
-    ///
-    /// `override_cb` takes precedence over the service-level `self.progress_callback`
-    /// so per-call callbacks (e.g. Telegram) receive real-time streaming chunks.
-    ///
-    /// `queue_cb` + `queued_out`: CLI providers only. When a queued user message
-    /// is consumed mid-stream at a tool boundary, it is written to `queued_out`
-    /// so the caller can inject it into context after the stream ends.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn stream_complete(
         &self,
@@ -384,8 +219,6 @@ impl AgentService {
         use crate::provider::{ContentDelta, StreamEvent, TokenUsage};
         use futures::StreamExt;
 
-        // suppress_callback=true skips all progress events (used during compaction
-        // to prevent the compaction LLM response from leaking as visible TUI text).
         let effective_cb: Option<&ProgressCallback> = if suppress_callback {
             None
         } else {
@@ -394,17 +227,6 @@ impl AgentService {
 
         let provider = self.provider_for_session(session_id);
 
-        // Invariant: never send a {provider, model} pair the user didn't
-        // configure. If the request's model isn't in this provider's
-        // supported list, remap to the provider's own default. This
-        // catches every path that might end up with a mismatched pair —
-        // cancelled fallback that bypassed its Drop guard, stale
-        // session_providers entry, upstream bug — so the HTTP call
-        // always goes out with a valid pair. 2026-04-18 18:14:
-        // zhipu was sent `model=qwen3.6-plus` (a custom provider's model)
-        // because the session's provider got stuck on a fallback
-        // after a cancelled turn. That exact case is now prevented
-        // at the stream site regardless of the cached state.
         let mut request = request;
         let supported = provider.supported_models();
         if !supported.is_empty() && !supported.iter().any(|m| m == &request.model) {
@@ -419,21 +241,8 @@ impl AgentService {
         }
         let request_model = request.model.clone();
 
-        // Bound the stream handshake. For HTTP providers the budget is applied
-        // INSIDE each provider at its own `.send()` (#680/#682): wrapping
-        // `provider.stream(request)` here would charge our own rate-limit wait,
-        // retry backoff and fallback walk to a clock sized for connect + TLS +
-        // response headers — the wall then fired while no single hop had failed,
-        // and the failure was reported as a handshake timeout. Only a CLI
-        // provider — a subprocess, not an HTTP send — keeps a wall at this
-        // level, bounding process startup + auth refresh.
         let handshake_timeout =
             cli_startup_timeout_for(provider.cli_handles_tools(), provider.base_url());
-        // /stop must win over the pre-first-token window too (#1148): the
-        // call below contains the provider-internal rate-limit retries and
-        // the fallback chain walk, none of which observe the token. Racing
-        // the whole subtree drops all of it instantly on cancel instead of
-        // riding out minutes of backoff.
         let handshake = async {
             match handshake_timeout {
                 Some(wall) => tokio::time::timeout(wall, provider.stream(request)).await,
@@ -455,19 +264,10 @@ impl AgentService {
         };
         let mut stream = match handshake_result {
             Ok(Ok(s)) => {
-                // Per-call provenance (#969): which chain entry actually
-                // served this call, with the session id so an incident
-                // can tell "fallback advanced" apart from "different
-                // session". Read AFTER the await: a sticky promote
-                // happens inside provider.stream(), so the label must
-                // reflect the entry that won the handshake.
                 tracing::info!(
                     "Streaming call served: session={} {} model='{}'",
                     session_id,
                     provider.provenance_label(),
-                    // The model that RAN, not the one asked for (#1254): a
-                    // chain entry without the requested model remapped to its
-                    // own default inside the call above.
                     provider.served_model(&request_model),
                 );
                 s
@@ -477,9 +277,6 @@ impl AgentService {
                 return Err(e);
             }
             Err(_elapsed) => {
-                // Reachable only when a wall exists at this level — the CLI
-                // class. An HTTP provider's send budget is enforced inside the
-                // provider, where the error is already a `Timeout`/`HttpError`.
                 let secs = handshake_timeout.map_or(0, |wall| wall.as_secs());
                 tracing::warn!(
                     "⏱️ stream handshake timeout after {}s ({}); retry chain will fire",
@@ -494,7 +291,6 @@ impl AgentService {
             }
         };
 
-        // Accumulate state from stream events
         let mut id = String::new();
         let mut model = String::new();
         let mut stop_reason: Option<StopReason> = None;
@@ -504,28 +300,8 @@ impl AgentService {
         let mut cache_read_tokens = 0u32;
         let mut billing_cache_creation = 0u32;
         let mut billing_cache_read = 0u32;
-        // Provider-reported dollars: the LAST report wins — OpenRouter and
-        // friends put the authoritative total on the final usage chunk, and
-        // MiniMax-style double deltas start at zero (#1707).
         let mut cost_usd: Option<f64> = None;
 
-        // --- Active-streaming-time accumulator ---
-        // Tracks the wall-clock time spent actually receiving output
-        // deltas (text / reasoning / thinking / tool-use JSON), with
-        // gaps longer than IDLE_GAP_SECS treated as idle (tool exec,
-        // network round-trip between message blocks, throttling).
-        // Used as the tok/s denominator instead of total turn wall-
-        // clock so the rate reflects the model's actual sustained
-        // generation speed, not the average-including-tool-exec rate.
-        //
-        // Invariant matches the TUI's StreamingTpsTracker: a window
-        // starts at the first delta event and extends to the most
-        // recent delta event. A delta arriving more than 1s after the
-        // previous one closes the current window and opens a new one.
-        // The wall-clock measured for each window is
-        // last_in_window - first_in_window, so a single isolated
-        // delta contributes 0 seconds (correct — one event has no
-        // measurable duration on its own).
         const IDLE_GAP_SECS: f64 = 1.0;
         let mut active_secs: f64 = 0.0;
         let mut window_start: Option<std::time::Instant> = None;
@@ -551,32 +327,21 @@ impl AgentService {
             *last_delta_at = Some(now);
         };
 
-        // --- Text repetition detection ---
-        // Some providers (e.g. MiniMax) loop the same content indefinitely without
-        // sending a stop signal. We keep a sliding window of recent text chunks and
-        // detect when a long enough substring repeats, indicating a stuck loop.
         let mut total_text_len: usize = 0;
-        let mut text_window = String::new(); // rolling window of recent text
-        const REPEAT_WINDOW: usize = 2048; // bytes to keep in window
-        const REPEAT_MIN_MATCH: usize = 200; // minimum repeated substring to trigger
+        let mut text_window = String::new();
+        const REPEAT_WINDOW: usize = 2048;
+        const REPEAT_MIN_MATCH: usize = 200;
 
-        // Track partial content blocks by index
-        // Text blocks: accumulate text deltas
-        // ToolUse blocks: accumulate JSON deltas
         struct BlockState {
             block: ContentBlock,
-            json_buf: String, // for tool use JSON accumulation
+            json_buf: String,
         }
         let mut block_states: Vec<BlockState> = Vec::new();
         let mut reasoning_buf = String::new();
-        let mut reasoning_window = String::new(); // rolling window for reasoning repetition
-        const REASONING_REPEAT_WINDOW: usize = 8192; // reasoning can legitimately be longer
-        const REASONING_REPEAT_MIN_MATCH: usize = 300; // min substring to detect reasoning loops
+        let mut reasoning_window = String::new();
+        const REASONING_REPEAT_WINDOW: usize = 8192;
+        const REASONING_REPEAT_MIN_MATCH: usize = 300;
         let is_cli = provider.cli_handles_tools();
-        // #1984: the CLI process ends with this stream, on every path
-        // (clean, errored, unwound). Its mirror rows must end with it, or
-        // one lost notification holds a row alive forever and every later
-        // typing tick pings on it (see ClaudeMirrorExitGuard).
         let _claude_mirror_exit = if is_cli {
             Some(ClaudeMirrorExitGuard {
                 service: self,
@@ -585,34 +350,8 @@ impl AgentService {
         } else {
             None
         };
-        // CLI: track unflushed text so we can emit IntermediateText at tool
-        // boundaries, giving the TUI real-time text→tools→text interleaving
-        // during streaming instead of one massive wall after stream ends.
         let mut cli_unflushed_text = String::new();
 
-        // Maximum idle time between SSE events before treating as a dropped
-        // connection. NVIDIA/Kimi and some other providers occasionally hang
-        // silently without sending [DONE] — this timeout lets the retry logic
-        // in tool_loop.rs recover instead of blocking the TUI forever.
-        //
-        // Three-way split:
-        //
-        //   CLI: 1h. Subprocess runs tools internally (cargo build, gh, etc.).
-        //
-        //   Local HTTP server (llama.cpp / Unsloth / LM Studio / Ollama / MLX):
-        //   1h. Hardware + model size varies too much to pick a smaller
-        //   number confidently — 4B on an M3 Ultra emits in seconds, but a
-        //   70B gguf on an older Mac or a LAN box running MoE 100B+ can
-        //   spend tens of minutes on prefill for a full-context prompt. The
-        //   handshake timeout (90s) above still catches genuinely dead
-        //   servers fast; once headers arrive the server is clearly alive
-        //   and just working — don't cut it off on a guess. The user can
-        //   always Esc if a turn truly runs away.
-        //
-        //   Remote HTTP: 20s default (or custom stream_idle_timeout_secs).
-        //   Cross-continent latency plus LLM warmup is covered during handshake;
-        //   once streaming, inter-chunk silence exceeding 20s indicates a frozen
-        //   stream proxy or dropped TCP connection.
         let is_local = provider
             .base_url()
             .map(crate::provider::factory::is_local_base_url)
@@ -625,27 +364,6 @@ impl AgentService {
             std::time::Duration::from_secs(20)
         };
 
-        // --- Thinking-loop guard (#890, scoped and disarming per #1690) ---
-        // If the model streams for `thinking_loop_timeout_secs` without
-        // emitting a single tool call, the guard fires. Two things changed
-        // here:
-        //
-        // 1. SCOPE. The ceiling resolves [providers.<name>] → [agent], asked
-        //    of the provider that is actually streaming, so a long-reasoning
-        //    model no longer inherits the global number and a phantom-prone
-        //    one can be tightened without touching every other provider.
-        //    `0` disables the guard for that provider (CLI providers force 0:
-        //    they run tools internally, so a tool-less stream is normal).
-        //
-        // 2. DISARM ON DELIVERY. The guard used to `return Err` unconditionally,
-        //    which threw away whatever the model had already written and made
-        //    the tool loop replay the whole turn. Now it only kills a stream
-        //    that delivered NOTHING — the genuine "thinking forever, saying
-        //    nothing" signature. A stream that is delivering tokens but emitting
-        //    no tool calls stands the clock down and finishes its answer:
-        //    silence is `stream_idle_timeout`'s job, narrated tool intent is the
-        //    post-success phantom detector's job (#1672), and a runaway
-        //    repetition is caught by the windows below.
         let thinking_loop_timeout_secs = if is_cli {
             0
         } else {
@@ -663,21 +381,16 @@ impl AgentService {
         } else {
             None
         };
-        // Separate from `thinking_loop_deadline` because the select future above
-        // borrows the deadline; this flag is what the arm is allowed to clear.
         let mut thinking_loop_armed = thinking_loop_deadline.is_some();
         let mut has_tool_call = false;
 
         loop {
-            // Race stream.next() against cancellation token and idle timeout.
-            // This ensures /stop takes effect immediately even mid-chunk.
             let next = tokio::select! {
                 biased;
                 _ = async {
                     if let Some(token) = cancel_token {
                         token.cancelled().await;
                     } else {
-                        // No cancel token — never resolves
                         std::future::pending::<()>().await;
                     }
                 } => {
@@ -691,11 +404,6 @@ impl AgentService {
                     }
                 }, if !has_tool_call && thinking_loop_armed => {
                     if last_delta_at.is_some() {
-                        // #1690: the clock expired on a stream that IS delivering.
-                        // Discarding it would throw away the answer the user waited
-                        // for and make the tool loop replay the whole turn, so stand
-                        // the guard down and keep consuming. Silence is still
-                        // bounded by `stream_idle_timeout` below.
                         tracing::warn!(
                             "🧠 Thinking-loop guard (#890/#1690): {}s elapsed with zero tool calls, \
                              but the stream has delivered content — standing the clock down \
@@ -713,22 +421,19 @@ impl AgentService {
                             thinking_loop_timeout_secs,
                         ));
                     }
-                    // Disarmed on a delivering stream. `biased` above means the
-                    // stream branch was never polled for this iteration, so
-                    // re-polling without a value loses no chunk.
                     continue;
                 }
                 result = tokio::time::timeout(stream_idle_timeout, stream.next()) => {
                     match result {
                         Ok(Some(item)) => item,
-                        Ok(None) => break, // Stream ended normally
+                        Ok(None) => break,
                         Err(_elapsed) => {
                             tracing::warn!(
                                 "⏱️ Stream idle timeout after {}s — no event received from provider. \
                                  Treating as dropped stream (stop_reason=None → will retry).",
                                 stream_idle_timeout.as_secs()
                             );
-                            break; // stop_reason stays None → triggers retry in tool_loop
+                            break;
                         }
                     }
                 }
@@ -752,7 +457,6 @@ impl AgentService {
                     index,
                     content_block,
                 } => {
-                    // Ensure block_states has enough capacity
                     while block_states.len() <= index {
                         block_states.push(BlockState {
                             block: ContentBlock::Text {
@@ -761,12 +465,10 @@ impl AgentService {
                             json_buf: String::new(),
                         });
                     }
-                    // Separate thinking blocks from different rounds with a blank line
                     if matches!(content_block, ContentBlock::Thinking { .. })
                         && !reasoning_buf.is_empty()
                     {
                         reasoning_buf.push_str("\n\n");
-                        // Also emit separator to TUI so streaming display stays in sync
                         if let Some(cb) = effective_cb {
                             cb(
                                 session_id,
@@ -776,8 +478,6 @@ impl AgentService {
                             );
                         }
                     }
-                    // #890: flag a tool call BEFORE moving content_block
-                    // into block_states, then assign.
                     if matches!(content_block, ContentBlock::ToolUse { .. }) {
                         has_tool_call = true;
                     }
@@ -788,11 +488,6 @@ impl AgentService {
                 }
                 StreamEvent::ContentBlockDelta { index, delta } => {
                     if index < block_states.len() {
-                        // Every output-bearing delta — text, reasoning,
-                        // thinking, tool-use JSON — extends the active
-                        // streaming window. Done once up-front so the
-                        // four match arms below don't each need to
-                        // remember to call note_delta.
                         note_delta(
                             std::time::Instant::now(),
                             &mut active_secs,
@@ -801,30 +496,25 @@ impl AgentService {
                         );
                         match delta {
                             ContentDelta::TextDelta { text } => {
-                                // Forward to TUI / per-call callback for real-time display
                                 if let Some(cb) = effective_cb {
                                     cb(
                                         session_id,
                                         ProgressEvent::StreamingChunk { text: text.clone() },
                                     );
                                 }
-                                // CLI: track unflushed text for tool-boundary flushing
                                 if is_cli {
                                     cli_unflushed_text.push_str(&text);
                                 }
-                                // Accumulate into block
                                 if let ContentBlock::Text { text: ref mut t } =
                                     block_states[index].block
                                 {
                                     t.push_str(&text);
                                 }
 
-                                // --- Repetition & size detection ---
                                 total_text_len += text.len();
                                 text_window.push_str(&text);
                                 if text_window.len() > REPEAT_WINDOW {
                                     let mut drain = text_window.len() - REPEAT_WINDOW;
-                                    // Advance to a valid char boundary
                                     while !text_window.is_char_boundary(drain)
                                         && drain < text_window.len()
                                     {
@@ -833,16 +523,6 @@ impl AgentService {
                                     text_window.drain(..drain);
                                 }
 
-                                // Check for repeated substring in window, with
-                                // fenced code excluded. Repeated literal blocks
-                                // are NORMAL in a correct technical answer — two
-                                // SQL variants differing by a table name, a
-                                // before/after diff, a pair of migrations — and
-                                // byte-identical runs there look exactly like a
-                                // loop. One such answer was terminated at 3322
-                                // bytes and reached the user torn in half (#788).
-                                // Prose repetition, which is the real loop signal,
-                                // is still fully detected.
                                 if detect_text_repetition(
                                     &strip_fenced_code(&text_window),
                                     REPEAT_MIN_MATCH,
@@ -866,7 +546,6 @@ impl AgentService {
                                         ProgressEvent::ReasoningChunk { text: text.clone() },
                                     );
                                 }
-                                // Always accumulate for DB persistence
                                 reasoning_buf.push_str(&text);
                                 reasoning_window.push_str(&text);
                                 if reasoning_window.len() > REASONING_REPEAT_WINDOW {
@@ -892,9 +571,6 @@ impl AgentService {
                                     stop_reason = Some(StopReason::EndTurn);
                                     break;
                                 }
-                                // A `!!!!!` style run (GLM-5.3-Flash degeneration,
-                                // #1351): end the stream the same way, so the
-                                // empty-answer nudge path takes over.
                                 if let Some((ch, len)) = super::reasoning_run::degenerate_run(
                                     &reasoning_window,
                                     super::reasoning_run::MIN_RUN,
@@ -910,7 +586,6 @@ impl AgentService {
                                 }
                             }
                             ContentDelta::ThinkingDelta { thinking } => {
-                                // Anthropic native thinking_delta — same as reasoning
                                 if let Some(cb) = effective_cb {
                                     cb(
                                         session_id,
@@ -963,9 +638,6 @@ impl AgentService {
                 }
                 StreamEvent::ContentBlockStop { index } => {
                     if index < block_states.len() {
-                        // Finalize tool use blocks: parse accumulated JSON with
-                        // partial-repair fallback so a truncated stream surfaces
-                        // partial intent instead of {}.
                         {
                             let state = &mut block_states[index];
                             if let ContentBlock::ToolUse { ref mut input, .. } = state.block
@@ -976,13 +648,6 @@ impl AgentService {
                                 );
                             }
                         }
-                        // CLI: flush accumulated text as IntermediateText before
-                        // emitting tool events, so TUI shows text→tools sequentially
-                        // during streaming instead of one wall after stream ends.
-                        // Also clear the text from prior text blocks so the final
-                        // response.content only contains text emitted AFTER the
-                        // last flush (preventing complete_response from
-                        // overwriting the last intermediate msg with duplicate text).
                         let is_tool =
                             matches!(block_states[index].block, ContentBlock::ToolUse { .. });
                         if is_cli
@@ -994,8 +659,6 @@ impl AgentService {
                                 session_id,
                                 ProgressEvent::IntermediateText {
                                     text: cli_unflushed_text.clone(),
-                                    // None lets the TUI pull from its
-                                    // accumulated streaming_reasoning
                                     reasoning: None,
                                 },
                             );
@@ -1006,21 +669,6 @@ impl AgentService {
                                 }
                             }
                         }
-                        // Emit ToolStarted + ToolCompleted with fully parsed input
-                        // so the TUI shows real tool context (command, file path, etc.)
-                        //
-                        // CLI-ONLY: for CLI providers (claude-cli, qwen-cli, opencode),
-                        // the CLI runs tools itself and the stream-close is the ONLY
-                        // signal we get — so we synthesize the lifecycle here.
-                        //
-                        // For non-CLI providers (OpenAI-compatible, Anthropic, etc.)
-                        // tool_loop owns the full lifecycle: it fires ToolStarted
-                        // before invoking the tool and ToolCompleted with the real
-                        // output. Firing here too would DOUBLE every event, bloat
-                        // the tool-call count in the TUI, and leave a phantom
-                        // "Processing: <tool>" indicator because the premature
-                        // fake completion races the real one. See the 6-in-85µs
-                        // duplication observed in logs.
                         if is_cli {
                             let state = &mut block_states[index];
                             if let ContentBlock::ToolUse {
@@ -1051,18 +699,12 @@ impl AgentService {
                                     },
                                 );
 
-                                // CLI only: check if user queued a message during
-                                // tool execution. Consume it and break the stream
-                                // so tool_loop can inject it into context.
                                 if let Some(qcb) = queue_cb
                                     && let Some(queued) = qcb(session_id).await
                                 {
                                     tracing::info!(
                                         "Queued user message at CLI tool boundary — storing for tool_loop"
                                     );
-                                    // Only store — don't emit QueuedUserMessage here.
-                                    // tool_loop emits it AFTER CLI interleaving so it
-                                    // appears in the correct position (after all tools).
                                     if let Some(buf) = queued_out {
                                         *buf.lock().await = Some(queued);
                                     }
@@ -1074,29 +716,21 @@ impl AgentService {
                     }
                 }
                 StreamEvent::MessageDelta { delta, usage } => {
-                    // Only update stop_reason if the delta carries one — deferred
-                    // usage chunks send a second MessageDelta with stop_reason=None
-                    // that must not overwrite the real stop_reason.
                     if delta.stop_reason.is_some() {
                         stop_reason = delta.stop_reason;
                     }
-                    // Take the largest values — MiniMax sends two deltas:
-                    // first (0,0), then the real usage. Other providers
-                    // may only send one. Using max() handles both cases.
                     if usage.input_tokens > input_tokens {
                         input_tokens = usage.input_tokens;
                     }
                     if usage.output_tokens > output_tokens {
                         output_tokens = usage.output_tokens;
                     }
-                    // Per-call cache tokens (context window proxy)
                     if usage.cache_creation_tokens > cache_creation_tokens {
                         cache_creation_tokens = usage.cache_creation_tokens;
                     }
                     if usage.cache_read_tokens > cache_read_tokens {
                         cache_read_tokens = usage.cache_read_tokens;
                     }
-                    // Billing cache tokens (cumulative across CLI rounds)
                     if usage.billing_cache_creation > billing_cache_creation {
                         billing_cache_creation = usage.billing_cache_creation;
                     }
@@ -1109,12 +743,6 @@ impl AgentService {
                 }
                 StreamEvent::MessageStop => break,
                 StreamEvent::Ping => {
-                    // CLI providers (opencode, claude-cli, qwen-cli) emit Ping
-                    // at step_finish / tool_result boundaries. Use them as flush
-                    // points so the TUI shows each step's tool calls + thinking
-                    // live, instead of batching everything into one giant group
-                    // at end-of-stream. Skip if there's nothing pending — empty
-                    // flushes inflate the message count and waste vertical space.
                     if is_cli
                         && !cli_unflushed_text.is_empty()
                         && let Some(cb) = effective_cb
@@ -1126,17 +754,6 @@ impl AgentService {
                                 reasoning: None,
                             },
                         );
-                        // Clear DISPLAYABLE text from prior text blocks so the
-                        // final response.content only contains text emitted
-                        // AFTER this flush — prevents complete_response from
-                        // overwriting the last intermediate msg with duplicate
-                        // text. BUT preserve a `<<react:…>>` DIRECTIVE: it is not
-                        // displayable text, and clearing it meant a react-only
-                        // CLI turn reached delivery with empty content, so the
-                        // react-only path never ran and a bare "Finished" flow
-                        // block was left behind (#547). Keeping the marker lets
-                        // delivery treat the turn as react-only (react + block
-                        // cleanup), matching the API providers.
                         for bs in block_states.iter_mut() {
                             if let ContentBlock::Text { text: ref mut t } = bs.block {
                                 *t = retain_react_directive(t);
@@ -1144,16 +761,6 @@ impl AgentService {
                         }
                     }
                 }
-                // #1776 seams 2+3: mirror the CLI's background-task lifecycle
-                // into the session's background manager (surfaces show a
-                // backgrounded claude task as in-flight work), and deliver
-                // post-exit survivor notifications synthetically: a
-                // notification for a task started THIS turn is claude's to
-                // see natively (silent); one for an earlier turn's task is a
-                // survivor — the spawning process is gone — so it rides the
-                // ONE gated route (fork #19, interrupt=true per fork #13).
-                // Cosmetic mirror / missing id = skip silently, never fail a
-                // turn over it.
                 StreamEvent::BackgroundTask {
                     subtype,
                     task_id,
@@ -1176,15 +783,6 @@ impl AgentService {
                             }
                         }
                         ("task_notification", st) => {
-                            // #1984: any status a notification carries is
-                            // terminal. Claude also reports stopped, cancelled
-                            // and killed, and the old arm keyed the row removal
-                            // on completed|failed only, so every other status
-                            // left the mirror row alive forever, which is the
-                            // stuck typing indicator this issue reports. Clear
-                            // first, unconditionally; the synthetic wake stays
-                            // limited to the two statuses that carry a result
-                            // worth delivering.
                             if let Some(mgr) = self.background_manager() {
                                 mgr.mirror_finished(session_id, &label);
                             }
@@ -1233,7 +831,6 @@ impl AgentService {
             }
         }
 
-        // CLI: flush any trailing text after the last tool
         if is_cli
             && !cli_unflushed_text.is_empty()
             && let Some(cb) = effective_cb
@@ -1247,26 +844,6 @@ impl AgentService {
             );
         }
 
-        // Detect premature stream termination — if we accumulated blocks
-        // but never got a stop_reason, the connection MAY have dropped
-        // before [DONE]/MessageStop. BUT not every provider honours the
-        // `[DONE]` protocol; some (observed: dialagram + qwen-3.7-max-
-        // thinking, 2026-05-30) simply close the TCP connection at end
-        // of response without emitting `finish_reason` or `[DONE]`.
-        //
-        // Treating those as failures triggered the user-visible
-        // pathology: a complete response rendered in the chat, then 3
-        // pointless retries (~minutes each) regenerating the same
-        // content, then a fallback-provider switch — all while the
-        // "is responding..." indicator climbed past 8 minutes.
-        //
-        // Discriminator: if the response carries a tool_use block, we
-        // MUST retry — incomplete tool calls produce broken state. For
-        // text-only responses, check whether the accumulated text
-        // looks structurally complete (ends with terminal punctuation,
-        // closing fence, etc.) and synthesise stop_reason = EndTurn
-        // when it does. Only bail to retry when the content truly
-        // looks mid-sentence.
         if stop_reason.is_none() && !block_states.is_empty() {
             let has_tool_use = block_states
                 .iter()
@@ -1305,15 +882,6 @@ impl AgentService {
             }
         }
 
-        // Self-heal: detect truncated responses disguised as complete.
-        // Some providers (notably Qwen) occasionally send finish_reason="stop"
-        // with a usage chunk after only a handful of tokens, producing a response
-        // like "Let me check the current state:" — clearly mid-thought.  The
-        // premature-termination guard above can't catch this because stop_reason
-        // IS set (from the finish_reason chunk).  Detect it by checking: very low
-        // output tokens + text that looks like an incomplete preamble (ends with
-        // `:` or `...`).  Returning StreamError lets retry/rotation/fallback
-        // re-issue the request instead of accepting garbage.
         if stop_reason == Some(StopReason::EndTurn) && output_tokens > 0 && output_tokens < 100 {
             let has_tool_use = block_states
                 .iter()
@@ -1328,11 +896,6 @@ impl AgentService {
                     .collect();
                 let trimmed = text.trim();
                 if trimmed.ends_with(':') || trimmed.ends_with("...") {
-                    // Heuristic to reduce false positives: if the text contains
-                    // multiple sentences (period, exclamation) it's more likely
-                    // a legitimate short instruction than a truncated preamble.
-                    // Real truncations are single preamble sentences like
-                    // "Let me check the current state:" — no prior punctuation.
                     let before_last = crate::utils::string::prefix_before_last_char(trimmed);
                     let has_prior_sentence = before_last.contains('.') || before_last.contains('!');
                     if has_prior_sentence {
@@ -1366,18 +929,12 @@ impl AgentService {
             }
         }
 
-        // Build final content blocks from accumulated state
-        // Filter out empty text blocks — Anthropic rejects "text content blocks must be non-empty"
         let content_blocks: Vec<ContentBlock> = block_states
             .into_iter()
             .map(|s| s.block)
             .filter(|b| !matches!(b, ContentBlock::Text { text } if text.is_empty()))
             .collect();
 
-        // Track provider health. (last-good config snapshotting moved to the
-        // config watcher, which fires when config actually changes and parses
-        // cleanly — an LLM call succeeding says nothing about config validity,
-        // and the once-per-process gate left the snapshot months stale.)
         crate::config::health::record_success(provider.name());
 
         let reasoning = if reasoning_buf.is_empty() {
@@ -1386,14 +943,6 @@ impl AgentService {
             Some(reasoning_buf)
         };
 
-        // Finalize the active-streaming window: close the currently-
-        // open window using (last_delta - window_start). Same shape as
-        // the TUI's StreamingTpsTracker::finalize — window time is
-        // always measured between first and last delta, never extended
-        // to "now", so a long idle tail after the last token doesn't
-        // dilute the rate. Returns None when the stream never
-        // delivered a delta (active_secs == 0), so the channel footer
-        // shows no tok/s instead of a fake "0 tok/s" or NaN.
         let final_active_secs = match (window_start, last_delta_at) {
             (Some(start), Some(last)) => active_secs + (last - start).as_secs_f64().max(0.0),
             _ => active_secs,
@@ -1404,21 +953,12 @@ impl AgentService {
             None
         };
 
-        // Streaming leak flag (fork #66, ex-upstream opencrabs/opencrabs#1260):
-        // text was already emitted to display as deltas, so there is no
-        // retro-strip here — the flag lets the tool loop attempt one
-        // corrective retry and otherwise fail clean instead of accepting
-        // the residue as a final answer.
         let tool_text_leak =
             crate::provider::json_repair::content_has_unrecovered_tool_text(&content_blocks);
 
         Ok((
             LLMResponse {
                 id,
-                // OpenAI-compatible gateways may return a backend-local model
-                // ID in stream chunks (for example, without the provider
-                // prefix). Keep the requested ID for the persisted session
-                // pair, just like the non-streaming response path does.
                 model: if request_model.is_empty() {
                     model
                 } else {
@@ -1443,26 +983,11 @@ impl AgentService {
         ))
     }
 
-    /// Build a user Message from text, converting any `<<IMG:path>>` markers into
-    /// a plain-text `[image attached: path]` hint.
-    ///
-    /// Images are deliberately NOT inlined as multimodal `image_url` content
-    /// blocks. The agent views an attached image on demand via the
-    /// `analyze_image` tool, which uses the provider's configured `vision_model`,
-    /// or Gemini from onboarding — that's the intended, working design.
-    ///
-    /// Inlining the raw base64 image here (the previous behaviour) attached an
-    /// `image_url` content block that rode along to EVERY provider, including
-    /// text-only fallbacks like zhipu/glm. Those reject it with
-    /// `400 messages.content.type is invalid, allowed values: ['text']`, which
-    /// broke the fallback chain whenever an image message hit a text-only
-    /// provider (Telegram, 2026-06-12). Keeping the user message text-only means
-    /// any provider can handle it and vision stays in `analyze_image`.
     pub(crate) fn build_user_message(text: &str) -> Message {
         let mut clean_text = text.to_string();
         while let Some(start) = clean_text.find("<<IMG:") {
             let Some(end) = clean_text[start..].find(">>") else {
-                break; // malformed marker
+                break;
             };
             let marker_end = start + end + 2;
             let img_path = clean_text[start + 6..start + end].to_string();
@@ -1477,10 +1002,6 @@ impl AgentService {
         Message::user(clean_text.trim().to_string())
     }
 
-    /// Compact tool description for DB persistence (mirrors TUI's format_tool_description).
-    /// Paths / commands collapse `$HOME` → `~` so channel displays don't expose
-    /// the user's full home path and don't waste the truncation budget on
-    /// a constant prefix.
     pub(super) fn format_tool_summary(tool_name: &str, tool_input: &Value) -> String {
         use crate::shim::utils::string::tilde_home;
         let raw = match tool_name {
@@ -1489,7 +1010,6 @@ impl AgentService {
                     .get("command")
                     .and_then(|v| v.as_str())
                     .unwrap_or("?");
-                // Drop the leading `cd` and flatten newlines (#790, #791).
                 let label = crate::utils::command_label::command_label(cmd);
                 let label = if label.is_empty() { "?" } else { &label };
                 format!("bash: {}", tilde_home(label))
@@ -1580,25 +1100,13 @@ impl AgentService {
             }
             other => other.to_string(),
         };
-        // Redact inline secrets (Bearer tokens, api_key=, URL passwords)
-        // before this summary is persisted to the DB and rendered on
-        // channels. Without this a `curl -H "Authorization: Bearer …"`
-        // command leaked the key into the session history and channel
-        // tool bubbles (2026-06-07). The agent still runs the real command;
-        // only the persisted/displayed summary is redacted.
         crate::utils::sanitize::redact_command(&raw)
     }
 
-    /// Normalize hallucinated tool names from providers.
-    ///
-    /// Some models (e.g. MiniMax) send tool names like `"Plan: complete_task"`
-    /// instead of `tool="plan"` with `operation="complete_task"` in the input.
-    /// This recovers the intended call so it doesn't fail with "Tool not found".
     pub(crate) fn normalize_tool_call(
         name: String,
         mut input: serde_json::Value,
     ) -> (String, serde_json::Value) {
-        // "Plan: <op>" or "plan: <op>" → tool="plan", inject operation into input
         if let Some(op) = name
             .strip_prefix("Plan: ")
             .or_else(|| name.strip_prefix("plan: "))
@@ -1620,8 +1128,6 @@ impl AgentService {
             }
         }
 
-        // Generic fallback: if name contains ": " and isn't a registered tool,
-        // try the part before ": " as the tool name (lowercased)
         if name.contains(": ") {
             let parts: Vec<&str> = name.splitn(2, ": ").collect();
             if parts.len() == 2 {
@@ -1643,8 +1149,6 @@ impl AgentService {
             }
         }
 
-        // Claude Code tool name mapping (capitalized → OpenCrabs lowercase)
-        // The cc-max-proxy returns Claude Code tool names which differ from ours.
         let mapped = match name.as_str() {
             "Bash" => Some("bash"),
             "Read" => Some("read_file"),
@@ -1666,7 +1170,6 @@ impl AgentService {
             return (canonical.to_string(), input);
         }
 
-        // Final fallback: lowercase the name (catches simple case mismatches)
         let lowered = name.to_lowercase();
         if lowered != name {
             tracing::info!("[TOOL_NORM] Lowercased tool '{}' → '{}'", name, lowered);
@@ -1676,13 +1179,6 @@ impl AgentService {
         (name, input)
     }
 
-    /// Strip XML tool-call blocks from text so raw XML
-    /// doesn't get persisted to DB or shown to the user.
-    /// Catches `<tool_call>`, `<tool_code>`, `<StartToolCall>`, `<minimax:tool_call>`,
-    /// `<tool_use>`, `<result>`, and any `<parameter>` blocks providers hallucinate.
-    /// Check if text contains actual XML tool-call blocks (not just mentions).
-    /// Requires BOTH opening AND closing tags to exist so that prose mentions
-    /// like `` `<tool_use>` `` don't trigger false positives.
     pub(crate) fn has_xml_tool_block(text: &str) -> bool {
         (text.contains("<tool_call>") && text.contains("</tool_call>"))
             || (text.contains("<tool_code>") && text.contains("</tool_code>"))
@@ -1692,11 +1188,6 @@ impl AgentService {
             || (text.contains("<tool_use>") && text.contains("</tool_use>"))
     }
 
-    /// Parse XML tool-call blocks into (name, input) pairs.
-    /// Handles multiple formats MiniMax uses:
-    ///   <tool_call>{"tool_name":"bash","args":{"command":"..."}}</tool_call>
-    ///   <tool_call>{"name":"bash","arguments":{"command":"..."}}</tool_call>
-    ///   <tool_use>{"name":"bash","input":{"command":"..."}}</tool_use>
     pub(crate) fn parse_xml_tool_calls(text: &str) -> Vec<(String, serde_json::Value)> {
         use regex::Regex;
         use std::sync::LazyLock;
@@ -1708,9 +1199,7 @@ impl AgentService {
         let mut results = Vec::new();
         for cap in XML_BLOCK_RE.captures_iter(text) {
             let inner = cap[1].trim();
-            // Try parsing as JSON
             if let Ok(obj) = serde_json::from_str::<serde_json::Value>(inner) {
-                // Extract tool name from various field names
                 let name = obj
                     .get("tool_name")
                     .or_else(|| obj.get("name"))
@@ -1723,7 +1212,6 @@ impl AgentService {
                     continue;
                 }
 
-                // Extract input/arguments from various field names
                 let input = obj
                     .get("args")
                     .or_else(|| obj.get("arguments"))
@@ -1747,33 +1235,17 @@ impl AgentService {
         use regex::Regex;
         use std::sync::LazyLock;
 
-        // Match only properly closed XML tool-call blocks.
-        // NO |$ fallback — unclosed tags (prose mentions) must NOT match.
         static TOOL_CALL_BLOCK_RE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#"(?s)(<tool_call>.*?</tool_call>|<tool_code>.*?</tool_code>|<StartToolCall>.*?</StartToolCall>|<minimax:tool_call>.*?</minimax:tool_call>|<qwen:tool_call>.*?</qwen:tool_call>|<function_calls>.*?</function_calls>|<invoke\b.*?</invoke>|<param(?:eter)?\b[^>]*>.*?</param(?:eter)?>|<tool_use>.*?</tool_use>|<tool_result>.*?</tool_result>|<result>.*?</result>)"#).unwrap()
         });
 
         let result = TOOL_CALL_BLOCK_RE.replace_all(text, "");
 
-        // Orphan close-tag stripping. Models routinely emit standalone
-        // `</tool_result>`, `</tool_call>`, `</invoke>`, `</function_calls>`,
-        // `</qwen:tool_call>` lines without a matching opener — either
-        // because the opener was already stripped by an earlier pass or
-        // the model never produced one. The matched-pair regex above
-        // doesn't catch these and they leak straight to the TUI.
-        // 2026-05-28 user report: `</tool_result>` rendered visibly
-        // between paragraphs of normal prose.
         static ORPHAN_CLOSE_RE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#"(?im)^\s*</(?:tool_result|tool_call|tool_code|tool_use|invoke|function_calls|qwen:tool_call|minimax:tool_call|StartToolCall|param(?:eter)?|result)>\s*$"#).unwrap()
         });
         let result = ORPHAN_CLOSE_RE.replace_all(&result, "");
 
-        // Also strip inline orphan close tags that appear mid-line (rare
-        // but happens when the model wraps a paragraph with only the
-        // closing tag at the end). Keep tight wording so we don't eat
-        // prose like "we fixed the </tool_result> bug" — require the
-        // close tag to be the last thing on its line OR surrounded by
-        // whitespace at line edges.
         static INLINE_ORPHAN_CLOSE_RE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#"(?im)\s*</(?:tool_result|tool_call|tool_code|tool_use|invoke|function_calls|qwen:tool_call|minimax:tool_call)>\s*$"#).unwrap()
         });
@@ -1782,19 +1254,6 @@ impl AgentService {
         result.trim().to_string()
     }
 
-    /// Strip ALL HTML comments from text.
-    ///
-    /// LLMs echo or hallucinate various HTML comment markers from context:
-    /// `<!-- tools-v2: ... -->`, `<!-- lens -->`, `<!-- /tools-v2>`, etc.
-    ///
-    /// `<!-- tools-v2: [JSON] -->` is special-cased because its JSON payload
-    /// embeds arbitrary tool output — including rustc's ` --> src/foo.rs:10`
-    /// span arrows, React/JSX `{/* --> */}` fragments, markdown arrow
-    /// glyphs, etc. A naive non-greedy `<!--.*?-->` terminates at the FIRST
-    /// inner `-->` and leaks the rest of the JSON array as visible text in
-    /// the TUI (screenshot 2026-04-17 16:58 — `cargo check` output bled
-    /// into chat). For the v2 marker we parse the balanced JSON array and
-    /// then consume the trailing ` -->`. Generic comments keep the regex.
     pub(crate) fn strip_html_comments(text: &str) -> String {
         use regex::Regex;
         use std::sync::LazyLock;
@@ -1807,16 +1266,12 @@ impl AgentService {
             let array_start = match after_prefix.find('[') {
                 Some(i) => i,
                 None => {
-                    // Malformed — drop the opener and stop scanning v2.
                     rest = after_prefix;
                     break;
                 }
             };
             let scan = &after_prefix[array_start..];
             let Some(array_end_rel) = find_balanced_json_end(scan) else {
-                // Array never closes: drop the whole tail (well-formed
-                // writers always close; an unclosed marker would dump raw
-                // JSON otherwise).
                 rest = "";
                 break;
             };
@@ -1826,38 +1281,21 @@ impl AgentService {
             if let Some(stripped_end) = post.strip_prefix("-->") {
                 rest = stripped_end;
             } else {
-                // No closing ` -->` — conservatively skip just the array so
-                // downstream regex can still catch a stray `-->` later.
                 rest = tail;
             }
         }
         stripped.push_str(rest);
 
-        // Generic HTML comments (reasoning, lens, etc.) — safe with non-greedy
-        // since none of those embed tool output.
         static HTML_COMMENT_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r#"(?s)<!--.*?-->"#).unwrap());
         let result = HTML_COMMENT_RE.replace_all(&stripped, "");
 
-        // Collapse any runs of 3+ newlines left by stripping
         let collapsed = result.lines().collect::<Vec<_>>().join("\n");
         let trimmed = collapsed.trim().to_string();
         static MULTI_BLANK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
         MULTI_BLANK.replace_all(&trimmed, "\n\n").to_string()
     }
 
-    /// Strip the `[CONTEXT COMPACTION — …]` banner prefix from a stored
-    /// message. The marker exists in DB so `messages_from_last_compaction`
-    /// can find the load point, but once that scan has run we don't want
-    /// the model to see the literal banner — chatty models (notably
-    /// qwen-3.7-max-preview-thinking on long Telegram sessions, 2026-05-18)
-    /// imitate the format and emit their own `[[CONTEXT COMPACTION` +
-    /// structured summary as their visible response.
-    ///
-    /// Removes the banner LINE plus the blank line that follows it
-    /// (`…\n\n`). The summary body that follows stays intact so the model
-    /// still has the task snapshot it needs to continue. No-op when the
-    /// message doesn't start with the marker.
     pub(crate) fn strip_compaction_banner(content: &mut String) {
         if !content.starts_with("[CONTEXT COMPACTION") {
             return;
@@ -1868,10 +1306,6 @@ impl AgentService {
     }
 }
 
-/// Walk a JSON array starting at `s[0] == '['` and return the byte offset
-/// one-past the matching `]`. Tracks string + escape state so braces,
-/// brackets, quotes or `-->` arrows embedded in string values don't fool
-/// the depth counter. Returns `None` if the array never closes.
 fn find_balanced_json_end(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'[') {
@@ -1908,23 +1342,16 @@ fn find_balanced_json_end(s: &str) -> Option<usize> {
     None
 }
 
-/// Detect repetition in a streaming text window.
-///
-/// Returns `true` if a substring of `min_match` bytes from the second half
-/// of `window` also appears in the first half, indicating the provider is
-/// looping the same content.
 pub fn detect_text_repetition(window: &str, min_match: usize) -> bool {
     if min_match == 0 || window.len() < min_match * 2 {
         return false;
     }
-    // Find a valid char boundary at or after the midpoint
     let mut half = window.len() / 2;
     while !window.is_char_boundary(half) && half < window.len() {
         half += 1;
     }
     let second_half = &window[half..];
     let mut check_len = min_match.min(second_half.len());
-    // Ensure check_len lands on a char boundary within second_half
     while !second_half.is_char_boundary(check_len) && check_len < second_half.len() {
         check_len += 1;
     }
@@ -1935,23 +1362,10 @@ pub fn detect_text_repetition(window: &str, min_match: usize) -> bool {
     }
 }
 
-/// #705: did the turn START on the session's OWN saved provider?
-///
-/// A session with no saved provider counts as matched — it legitimately
-/// captures its first pair. Otherwise the resolved (active) provider must equal
-/// the saved one. `false` means the turn ran on the wrong provider (a #704
-/// restore gap): an involuntary remap whose {provider, model} pair must NOT be
-/// persisted over the session's saved choice.
 pub fn provider_matches_session(saved_provider: Option<&str>, active_provider: &str) -> bool {
     saved_provider.is_none_or(|saved| saved == active_provider)
 }
 
-/// Blank out fenced code blocks so repetition detection sees only prose.
-///
-/// Fences are replaced by their newlines rather than removed, so the window
-/// keeps its shape and an unclosed fence (the normal case mid-stream) masks to
-/// the end. A model looping inside a code block still loops in the prose around
-/// it; a correct answer quoting two similar queries does not.
 pub fn strip_fenced_code(window: &str) -> String {
     let mut out = String::with_capacity(window.len());
     let mut in_fence = false;
@@ -1962,7 +1376,6 @@ pub fn strip_fenced_code(window: &str) -> String {
             continue;
         }
         if in_fence {
-            // Preserve the line break only, so offsets stay roughly aligned.
             if line.ends_with('\n') {
                 out.push('\n');
             }
@@ -1973,19 +1386,8 @@ pub fn strip_fenced_code(window: &str) -> String {
     out
 }
 
-/// Cap on normalized length for loop-match text (#957).
 const LOOP_MATCH_MAX_CHARS: usize = 400;
 
-/// Normalize text for loop detection (#957).
-///
-/// Lowercase, drop digits and punctuation/symbols, collapse whitespace, cap
-/// at [`LOOP_MATCH_MAX_CHARS`]. Letters from any script survive (Cyrillic
-/// included), so a counter-incremented repeat like "Отправляю 1
-/// подтверждение" collides with "Отправляю 2 подтверждение" while genuinely
-/// different commands stay apart.
-///
-/// Shared by both loop-guard layers: the bash near-match in the tool loop
-/// and the cross-turn announcement ring buffer.
 pub fn normalize_loop_text(text: &str) -> String {
     let mut buf = String::with_capacity(text.len().min(LOOP_MATCH_MAX_CHARS * 4));
     for ch in text.chars() {
@@ -1996,29 +1398,11 @@ pub fn normalize_loop_text(text: &str) -> String {
         } else if ch.is_whitespace() {
             buf.push(' ');
         }
-        // digits, punctuation, symbols: dropped
     }
     let collapsed = buf.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(LOOP_MATCH_MAX_CHARS).collect()
 }
 
-/// Normalize one STRING tool argument for the near-match signature (#1397).
-///
-/// Same rules as [`normalize_loop_text`] with one difference: a digit is
-/// dropped only when it is a LONE token. A digit that sits inside a longer
-/// alphanumeric run survives. The distinction is counter versus identifier:
-/// counter loops step through `1`, `2`, `3` (`"attempt 1 of 6"`, the Luna
-/// echo loop), while the numbers a shell command carries are identifiers
-/// (`gh pr merge 1394`, `sed -n '490,570p'`, `git show b3b615ee`, port
-/// `:8080`). [`normalize_loop_text`] erased both, so paging through one
-/// file or merging PRs one by one looked like a loop, and the guard nudged
-/// then broke the turn on legitimate work (#1397, four trips on
-/// 2026-09-05, a PR merge and a conflict resolution dropped).
-///
-/// A counter that reaches two digits stops collapsing here. By then the
-/// guard has already had nine near-identical iterations to fire on, and the
-/// cross-turn announcement ring (which stays on [`normalize_loop_text`])
-/// catches the narration that accompanies such loops.
 pub fn normalize_loop_arg(text: &str) -> String {
     let mut buf = String::with_capacity(text.len().min(LOOP_MATCH_MAX_CHARS * 4));
     let mut token = String::new();
@@ -2040,8 +1424,6 @@ pub fn normalize_loop_arg(text: &str) -> String {
             if ch.is_whitespace() {
                 buf.push(' ');
             } else {
-                // Punctuation and symbols split tokens but are not kept, so
-                // `'490,570p'` and `490,570p` still collide.
                 buf.push(' ');
             }
         }
@@ -2051,14 +1433,6 @@ pub fn normalize_loop_arg(text: &str) -> String {
     collapsed.chars().take(LOOP_MATCH_MAX_CHARS).collect()
 }
 
-/// Whether an argument key represents a pagination or continuation token (#199).
-///
-/// Pagination arguments (offsets, page numbers/tokens, cursors, markers)
-/// advance legitimate multi-step iteration loops over large datasets. When passed
-/// as string values (e.g. `"page": "2"`, `"cursor": "cur-2"`, `"offset": "50"`),
-/// running them through [`normalize_loop_arg`] would strip lone digits and punctuation,
-/// collapsing distinct pages into identical signatures and causing false-positive
-/// loop detection.
 pub fn is_pagination_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     matches!(
@@ -2087,22 +1461,6 @@ pub fn is_pagination_key(key: &str) -> bool {
         || k.ends_with("_page")
 }
 
-/// Normalized near-match signature for one tool call (#961).
-///
-/// Tool name + ':' + one normalized part per argument field. STRING values
-/// go through [`normalize_loop_arg`]: punctuation and whitespace stripped,
-/// lone digits dropped so counter-incremented repeats (`"attempt 1 of 6"`
-/// vs `2`) still collapse to the SAME signature, digits inside longer
-/// tokens kept so identifiers (`gh pr merge 1394` vs `1390`, `sed -n
-/// '490,570p'` vs `'495,580p'`) stay apart (#1397). NUMERIC and BOOLEAN
-/// values are kept EXACT as `key=value` parts: they are parameters, not
-/// counters — `task_order: 1` vs `2`, `start_line: 100` vs `150`,
-/// `timeout_secs: 30` vs `60` are genuinely different calls, and
-/// digit-stripping made the guard flag that legitimate work as a loop
-/// (#82: a plan checklist progression was nudged, then broken,
-/// 2026-09-02). Pagination arguments (page, cursor, offset, continuation tokens)
-/// are preserved intact (#199) so legitimate paging loops do not collapse.
-/// Parts are sorted so argument insertion order never changes the signature.
 pub fn normalized_call_signature(name: &str, args: &Value) -> String {
     let mut sig = String::from(name);
     sig.push(':');

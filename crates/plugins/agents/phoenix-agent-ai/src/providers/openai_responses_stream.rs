@@ -1,9 +1,3 @@
-//! `OpenAI` Responses stream event processor: hook types and service-tier pricing live in
-//! [`super::openai_responses_hooks`].
-//!
-//! `handle_event` stays one large function: a 1:1 port of the TS event match, kept whole for
-//! traceability to the TS source.
-
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
@@ -24,16 +18,12 @@ use crate::utils_inner::stream_failure::{
     StreamFailureKind,
 };
 
-/// Streaming slot state for one output item.
 struct Slot {
-    /// The provider's item object (reasoning/message), kept for replay.
     item: Value,
-    /// Scratch for tool-call argument accumulation.
     partial_json: StreamingJsonAccumulator,
     content_index: usize,
 }
 
-/// Incremental Responses stream event processor (port of `processResponsesStream`).
 pub struct ResponsesStreamProcessor<'a> {
     model: &'a Model,
     output: &'a mut AssistantMessage,
@@ -77,8 +67,6 @@ impl<'a> ResponsesStreamProcessor<'a> {
         }
     }
 
-    /// Process one parsed stream event. Errors mirror the TS thrown `StreamFailureError`s.
-    // Long by design: mirrors the provider's stream shape.
     #[allow(clippy::too_many_lines)]
     pub fn handle_event(&mut self, event: &Value) -> Result<(), ProviderError> {
         let event_type = event
@@ -668,7 +656,6 @@ impl<'a> ResponsesStreamProcessor<'a> {
                                     partial: self.output.clone(),
                                 });
                             } else {
-                                // No live block: emit a synthesized tool call.
                                 let arguments_text = item
                                     .get("arguments")
                                     .and_then(|value| value.as_str())
@@ -777,7 +764,6 @@ impl<'a> ResponsesStreamProcessor<'a> {
                         .get("input_tokens")
                         .and_then(serde_json::Value::as_u64)
                         .unwrap_or(0);
-                    // OpenAI includes cached tokens in input_tokens; subtract them.
                     self.output.usage = Usage {
                         input: input_tokens.saturating_sub(cached_tokens),
                         output: usage
@@ -891,20 +877,14 @@ impl<'a> ResponsesStreamProcessor<'a> {
         Ok(())
     }
 
-    /// Terminal stop reason of the message under construction (read through the processor so
-    /// error-path checks can run while the borrow of the output message lives here).
     pub fn stop_reason(&self) -> StopReason {
         self.output.stop_reason
     }
 
-    /// Raw stop-reason string of the message under construction.
     pub fn stop_reason_raw(&self) -> Option<&str> {
         self.output.stop_reason_raw.as_deref()
     }
 
-    /// The TS catch settle: finalize tool-call blocks whose parsed preview may lag the accumulated
-    /// text under the growth throttle. The outer providers call this on their error paths before
-    /// the error event carries the message.
     pub fn settle_partial_tool_calls(&mut self) {
         for slot in self.slots.values_mut() {
             let Some(parsed) = slot.partial_json.flush() else {
@@ -918,7 +898,6 @@ impl<'a> ResponsesStreamProcessor<'a> {
         }
     }
 
-    /// Check invariants after the stream ended (port of the trailing checks).
     pub fn finish(&self) -> Result<(), ProviderError> {
         if self.model.provider == "xai" && !self.saw_terminal_response {
             return Err(ProviderError::StreamFailure(StreamFailureError {

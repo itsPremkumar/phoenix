@@ -1,9 +1,3 @@
-//! The peer-network routes.
-//!
-//! Cross-installation identity, invites, pairing and receipts. The transport reports
-//! itself unavailable, because until a real libp2p adapter is wired, "reachable" would
-//! be a lie, and the routes are not in the business of lying.
-
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -16,7 +10,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The peer routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/peers", get(list_peers).post(upsert_identity))
@@ -29,18 +22,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/peers/receipts", get(get_receipt).post(record_receipt))
 }
 
-/// The query for the peer list.
 #[derive(Debug, Deserialize)]
 pub struct LimitQuery {
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The discovered peers.
-///
-/// The transport state is reported beside them, and it is what the identities carry:
-/// `unavailable` until a real adapter is wired. Discovery is advertisement, not proof
-/// of reachability.
 async fn list_peers(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<LimitQuery>,
@@ -70,23 +57,14 @@ async fn list_peers(
     }
 }
 
-/// The body of an identity write.
 #[derive(Debug, Deserialize)]
 pub struct IdentityRequest {
-    /// The identity's fingerprint, which is its durable identifier.
     pub fingerprint: String,
-    /// The operator's name for the installation.
     pub name: String,
-    /// The addresses the installation advertises.
     #[serde(default)]
     pub addresses: Vec<String>,
 }
 
-/// Record an identity.
-///
-/// The store reports the transport honestly whatever the body claims, so the route
-/// does not carry a transport_state field at all: there is nothing here for a caller
-/// to overclaim.
 async fn upsert_identity(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<IdentityRequest>,
@@ -110,21 +88,14 @@ async fn upsert_identity(
     }
 }
 
-/// The body of an invite.
 #[derive(Debug, Deserialize)]
 pub struct InviteRequest {
-    /// The name the invite carries for the peer to see.
     #[serde(default)]
     pub suggested_name: String,
-    /// How long the invite lives, in seconds. Clamped to 60..86400 by the store.
     #[serde(default)]
     pub ttl_secs: Option<i64>,
 }
 
-/// Produce an invite.
-///
-/// The code in the answer is the whole secret, and the payload a QR code would render.
-/// The route reports that plainly, because the invite is single-use and it expires.
 async fn create_invite(
     axum::extract::State(state): axum::extract::State<AppState>,
     principal: Principal,
@@ -159,8 +130,6 @@ async fn create_invite(
                 Json(json!({
                     "data": {
                         "invite": invite,
-                        // The code *is* the QR payload: what the operator projects has to
-                        // be exactly what the peer needs, so it is carried verbatim.
                         "qr_payload": invite.code,
                     }
                 })),
@@ -171,18 +140,13 @@ async fn create_invite(
     }
 }
 
-/// The body of an acceptance.
 #[derive(Debug, Deserialize)]
 pub struct AcceptRequest {
-    /// The code that was carried over.
     pub code: String,
-    /// The accepting installation's fingerprint.
     pub peer_id: String,
-    /// Its name.
     pub peer_name: String,
 }
 
-/// Accept an invite.
 async fn accept_invite(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<AcceptRequest>,
@@ -207,10 +171,6 @@ async fn accept_invite(
                     .bind_peer_inbound_token(&body.peer_id, &body.code)
                     .await
                 {
-                    // Acceptance consumes the invite and creates the pairing in
-                    // one storage transaction. If the credential cannot be
-                    // attached, immediately revoke it so the API never reports
-                    // a usable pairing whose transport cannot authenticate.
                     let _ = repository.revoke_peer_pairing(&body.peer_id).await;
                     return crate::api_error(
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -233,7 +193,6 @@ async fn accept_invite(
     }
 }
 
-/// The pairing with a peer.
 async fn get_pairing(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(peer_id): Path<String>,
@@ -248,23 +207,18 @@ async fn get_pairing(
     }
 }
 
-/// The body of a pairing.
 #[derive(Debug, Deserialize)]
 pub struct PairRequest {
-    /// What the peer may read: `reports`, `transcript` or `full`.
     #[serde(default = "default_scope")]
     pub scope: String,
-    /// Whether the pair is hidden from the operator's lists.
     #[serde(default)]
     pub hide_from_ui: bool,
 }
 
-/// The default scope of a pairing.
 fn default_scope() -> String {
     "reports".into()
 }
 
-/// Pair with a peer.
 async fn pair(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(peer_id): Path<String>,
@@ -304,10 +258,6 @@ async fn pair(
     }
 }
 
-/// Revoke a pairing.
-///
-/// Revoking does not delete: the row stays, saying revoked, because "we used to be
-/// paired" is a fact worth keeping, and because a deleted pairing loses the reason.
 async fn revoke(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(peer_id): Path<String>,
@@ -323,16 +273,12 @@ async fn revoke(
     }
 }
 
-/// The query for one receipt.
 #[derive(Debug, Deserialize)]
 pub struct ReceiptQuery {
-    /// The message.
     pub message_id: String,
-    /// The peer it went to.
     pub to_peer_id: String,
 }
 
-/// The receipt for a message and a peer.
 async fn get_receipt(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<ReceiptQuery>,
@@ -356,22 +302,15 @@ async fn get_receipt(
     }
 }
 
-/// The body of a receipt.
 #[derive(Debug, Deserialize)]
 pub struct ReceiptRequest {
-    /// The message.
     pub message_id: String,
-    /// The peer it went to.
     pub to_peer_id: String,
-    /// `sent`, `delivered`, `read` or `failed`. There is no default state a caller can
-    /// fall into: say what happened.
     pub state: String,
-    /// What actually happened, when it failed.
     #[serde(default)]
     pub detail: Option<String>,
 }
 
-/// Record a receipt.
 async fn record_receipt(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ReceiptRequest>,

@@ -1,5 +1,3 @@
-//! Phoenix tool-invocation ledger backed by SurrealDB.
-
 use crate::{
     ToolEffectReconciliation, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository,
 };

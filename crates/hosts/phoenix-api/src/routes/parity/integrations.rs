@@ -1,23 +1,3 @@
-//! Integrations: the Lark (Feishu) installation lifecycle.
-//!
-//! Alpha exposes a seven-step Lark integration flow. Phoenix had no route for any of it,
-//! so the frontend's integration page had nothing to talk to.
-//!
-//! This module implements the **lifecycle as a durable state machine**:
-//!
-//! `not_installed -> installed -> configuring -> configured -> authorizing -> linked`
-//!
-//! Every step is guarded: credentials cannot be submitted before configuration starts,
-//! authorisation cannot start before credentials exist, and completing an authorisation
-//! requires a session that was actually started.
-//!
-//! Secrets are never accepted or stored here. `config/credentials` takes a
-//! `credential_ref` (the id returned by `/api/credentials/submit`) and rejects request
-//! bodies containing raw secret fields. The network exchanges themselves (Lark app
-//! install, OAuth code exchange) are **not** performed: each response says
-//! `state_only: true` and names the step that a real client would perform. Recording
-//! intent and refusing to pretend is the honest half of the integration.
-
 use axum::extract::State;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -35,7 +15,6 @@ use crate::AppState;
 const LARK: &str = "integration_lark";
 const LARK_ID: &str = "lark";
 
-/// Fields that must never be sent to an API route; a reference is required instead.
 const FORBIDDEN_SECRETS: [&str; 8] = [
     "app_secret",
     "appsecret",
@@ -47,7 +26,6 @@ const FORBIDDEN_SECRETS: [&str; 8] = [
     "refresh_token",
 ];
 
-/// The integration routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/integrations/lark/status", get(status))

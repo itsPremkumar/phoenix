@@ -1,12 +1,3 @@
-//! Comms channels (`swarms/structs/*_channel.py` port).
-//!
-//! A [`CommsChannel`] is an append-only message board agents read as prior turns
-//! and post to. Structures attach one channel to a shared conversation; agents
-//! post tasks and final answers to it. Implementations: in-file markdown
-//! ([`FileChannel`]), an in-process queue ([`QueueChannel`]), a remote HTTP board
-//! ([`HttpChannel`], feature `http`), and a SurrealDB-backed board
-//! ([`SurrealChannel`], feature `surrealdb`).
-
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::store::{now_string, ConversationRecord, SwarmsStore};
 use crate::swarms::types::generate_id;
@@ -14,7 +5,6 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// One posted message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommsMessage {
     pub agent_name: String,
@@ -22,7 +12,6 @@ pub struct CommsMessage {
     pub created_at: String,
 }
 
-/// Append-only message board contract.
 #[async_trait]
 pub trait CommsChannel: Send + Sync {
     async fn post(&self, agent_name: &str, content: &str) -> Result<()>;
@@ -32,12 +21,6 @@ pub trait CommsChannel: Send + Sync {
     }
 }
 
-// ---------------------------------------------------------------------------
-// FileChannel
-// ---------------------------------------------------------------------------
-
-/// Markdown file channel: `## @{agent_name}` headers delimit messages
-/// (`.md`/`.txt` paths only, matching the Python contract).
 pub struct FileChannel {
     path: std::path::PathBuf,
     lock: std::sync::Arc<tokio::sync::Mutex<()>>,
@@ -127,12 +110,6 @@ impl CommsChannel for FileChannel {
     }
 }
 
-// ---------------------------------------------------------------------------
-// QueueChannel
-// ---------------------------------------------------------------------------
-
-/// In-process queue channel with a history (`queue.Queue` equivalent); `wait`
-/// blocks until a message arrives or the timeout elapses.
 pub struct QueueChannel {
     state: Arc<parking_lot::Mutex<Vec<CommsMessage>>>,
     notify: Arc<tokio::sync::Notify>,
@@ -195,13 +172,6 @@ impl CommsChannel for QueueChannel {
     }
 }
 
-// ---------------------------------------------------------------------------
-// HttpChannel (feature "http")
-// ---------------------------------------------------------------------------
-
-/// Remote HTTP board. Contract: `GET {url}` → JSON array of
-/// `{"agent_name", "content"}`; `POST {url}` body `{"agent_name", "content"}`
-/// appends; `DELETE {url}` clears.
 #[cfg(feature = "http")]
 pub struct HttpChannel {
     url: String,
@@ -261,12 +231,6 @@ impl CommsChannel for HttpChannel {
     }
 }
 
-// ---------------------------------------------------------------------------
-// SurrealChannel (feature "surrealdb")
-// ---------------------------------------------------------------------------
-
-/// SurrealDB-backed board: each channel is one `ConversationRecord` whose
-/// `messages` array grows with every post (durable, shared across hosts).
 #[cfg(feature = "surrealdb")]
 pub struct SurrealChannel {
     store: Arc<dyn SwarmsStore>,

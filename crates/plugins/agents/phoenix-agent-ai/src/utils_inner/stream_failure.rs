@@ -1,7 +1,3 @@
-//! Shared classification and reporting for provider stream failures, so no
-//! provider collapses a specific cause (refusal, safety filter, overload, ...)
-//! into a generic string before it is logged and persisted.
-
 use std::fmt::Write as _;
 
 use serde::Serialize;
@@ -18,8 +14,6 @@ use crate::utils::diagnostics::{
 pub enum StreamFailureKind {
     Refusal,
     Safety,
-    /// A payment/balance rejection (HTTP 402), deterministic by status (credits do not refill
-    /// inside a retry ladder).
     PaymentRequired,
     Overloaded,
     RateLimit,
@@ -28,9 +22,6 @@ pub enum StreamFailureKind {
     Permission,
     InvalidRequest,
     MalformedResponse,
-    /// The provider ended the response stream without its terminal marker:
-    /// mid-block, no stop signal, no error frame (the connection just
-    /// ends). Transient by nature — the same request can be re-issued.
     StreamDrop,
     Unknown,
 }
@@ -38,7 +29,6 @@ pub enum StreamFailureKind {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StreamFailureInfo {
     pub kind: StreamFailureKind,
-    /// Provider's own error/stop identifier, e.g. "`overloaded_error`" or "SAFETY".
     #[serde(
         rename = "providerErrorType",
         default,
@@ -49,14 +39,12 @@ pub struct StreamFailureInfo {
     pub status: Option<u16>,
     #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Server-requested wait before retrying (Retry-After header or reset info), in milliseconds.
     #[serde(
         rename = "retryAfterMs",
         default,
         skip_serializing_if = "Option::is_none"
     )]
     pub retry_after_ms: Option<u64>,
-    /// Truncated raw provider payload for post-mortems.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
@@ -91,59 +79,33 @@ impl std::error::Error for StreamFailureError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionErrorKind {
-    /// The transport could not be established (refused, unreachable, DNS).
     Connect,
     Timeout,
-    /// The peer closed or reset the connection before a response arrived. For the AWS http1 handler
-    /// surface this is node's `read ECONNRESET`.
     Reset,
-    /// An http2-level failure before any response arrived (bedrock's default transport): the
-    /// `H2Failure` text without the deserialization hint.
     H2Request(H2Failure),
-    /// An http2-level failure inside a received response body (bedrock's default transport): the
-    /// AWS SDK's event-stream reader fails, so the message carries its deserialization hint.
     H2MidStream(H2Failure),
 }
 
-/// The http2 transport failure detail, with the byte-exact user-facing text the TS bedrock client
-/// surfaces (bun's node:http2 behind the AWS SDK's `NodeHttp2Handler`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum H2Failure {
-    /// A `RST_STREAM` received from the peer.
     StreamReset { nghttp2_code: String },
-    /// A GOAWAY received from the peer.
     SessionClosed { code: u32 },
-    /// A stream/socket failure: peer reset or closed mid-stream.
     Canceled,
-    /// Any other http2 protocol violation (e.g. an HTTP/1.1 answer at a prior-knowledge h2 peer).
     Protocol,
 }
 
-/// Connection-error shapes per provider family: each family surfaces a fixed text and records a
-/// fixed diagnostic `error.name` / `err.code` (TS-binary verified).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionErrorProfile {
-    /// The openai/anthropic SDK family (openai-completions, openai-responses, azure, anthropic): a
-    /// plain `Error` name with no error code.
     Sdk,
-    /// Raw `fetch` providers (openai-codex-responses, google): the runtime's own error text.
     RawFetch,
-    /// The mistral SDK's `UnexpectedClientError` wrapper shape.
     MistralSdk,
-    /// The AWS node/http1 handler: the TS `AWS_BEDROCK_FORCE_HTTP1` surface (and the proxy-env
-    /// handler mode).
     AwsHttp1 { host: String, port: u16 },
-    /// The AWS `NodeHttp2Handler` surface — the TS default bedrock transport (h2c prior knowledge
-    /// over cleartext), TS-binary verified.
     AwsHttp2 { host: String, port: u16 },
 }
 
-/// The AWS SDK's deserialization hint the TS binary appends to failures inside a received response
-/// body.
 pub const AWS_DESERIALIZATION_HINT: &str =
     "\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.";
 
-/// The base failure text of an http2 transport failure (without the deserialization hint).
 #[must_use]
 pub fn h2_failure_text(failure: &H2Failure) -> String {
     match failure {
@@ -156,7 +118,6 @@ pub fn h2_failure_text(failure: &H2Failure) -> String {
     }
 }
 
-/// The user-facing failure text, with the AWS SDK deserialization hint for mid-body failures.
 #[must_use]
 pub fn h2_failure_message(failure: &H2Failure, mid_stream: bool) -> String {
     let mut message = h2_failure_text(failure);
@@ -166,8 +127,6 @@ pub fn h2_failure_message(failure: &H2Failure, mid_stream: bool) -> String {
     message
 }
 
-/// Errors raised by provider HTTP/SSE plumbing, carrying the raw pieces the TS reference extracts
-/// from provider SDK exceptions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderHttpError {
     pub message: String,
@@ -175,14 +134,8 @@ pub struct ProviderHttpError {
     pub body: Option<String>,
     pub headers: std::collections::HashMap<String, String>,
     pub request_id: Option<String>,
-    /// The TS SDK error class name recorded in the `provider_stream_failure` diagnostic (e.g.
-    /// "`BadRequestError`").
     pub sdk_name: Option<String>,
-    /// Server-requested wait already resolved by the provider (Retry-After header, `resets_at`
-    /// body); overrides header re-parsing.
     pub retry_after_ms: Option<u64>,
-    /// The provider error's own wire `code`, which the classification prefers over the class name
-    /// when the body carries no error type.
     pub provider_error_type: Option<String>,
 }
 
@@ -194,8 +147,6 @@ impl std::fmt::Display for ProviderHttpError {
 
 impl std::error::Error for ProviderHttpError {}
 
-/// A connection-level transport failure. `Display` is the fixed per-family user-facing text the TS
-/// binary surfaces; the raw `cause` is kept for logging.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderConnectionError {
     pub kind: ConnectionErrorKind,
@@ -203,18 +154,12 @@ pub struct ProviderConnectionError {
     pub cause: String,
 }
 
-/// The runtime's refused-connect message the TS binary (bun `fetch`) surfaces verbatim on the
-/// raw-`fetch` providers (codex, google).
 pub const RUNTIME_CONNECT_REFUSED_MESSAGE: &str =
     "Unable to connect. Is the computer able to access the url?";
 
 impl ProviderConnectionError {
-    /// The user-facing text the TS binary surfaces for this failure.
     #[must_use]
     pub fn message(&self) -> String {
-        // A peer reset before the response carries the same fixed text as the connect failure for
-        // the raw-fetch/SDK families; reset-vs-refused is only distinguishable on the AWS handler
-        // surfaces.
         match (&self.profile, &self.kind) {
             (
                 ConnectionErrorProfile::Sdk,
@@ -227,8 +172,6 @@ impl ProviderConnectionError {
                 ConnectionErrorProfile::Sdk | ConnectionErrorProfile::AwsHttp1 { .. },
                 ConnectionErrorKind::Timeout,
             ) => "Request timed out.".to_string(),
-            // Raw `fetch` (bun) and the mistral `RequestTimeoutError` append the raw cause to a
-            // fixed timeout prefix.
             (
                 ConnectionErrorProfile::RawFetch,
                 ConnectionErrorKind::Connect
@@ -262,20 +205,14 @@ impl ProviderConnectionError {
                 ConnectionErrorKind::H2Request(_) | ConnectionErrorKind::H2MidStream(_),
             ) => "read ECONNRESET".to_string(),
             (ConnectionErrorProfile::AwsHttp2 { host, port }, ConnectionErrorKind::Connect) => {
-                // The refused connect surfaces as a canceled pending stream with the node-style
-                // connect cause embedded.
                 format!(
                     "The pending stream has been canceled (caused by: connect ECONNREFUSED {host}:{port})"
                 )
             }
             (ConnectionErrorProfile::AwsHttp2 { .. }, ConnectionErrorKind::Timeout) => {
-                // No TS ground truth: the TS client configures no transport timeout
-                // (NodeHttp2Handler without requestTimeout).
                 "Request timed out.".to_string()
             }
             (ConnectionErrorProfile::AwsHttp2 { .. }, ConnectionErrorKind::Reset) => {
-                // A pre-response non-connect failure at a cleartext prior- knowledge h2 peer
-                // (HTTP/1.1 answer): bun's protocol error.
                 "Protocol error".to_string()
             }
             (ConnectionErrorProfile::AwsHttp2 { .. }, ConnectionErrorKind::H2Request(failure)) => {
@@ -288,7 +225,6 @@ impl ProviderConnectionError {
         }
     }
 
-    /// The TS runtime/SDK error class name recorded in the `provider_stream_failure` diagnostic.
     #[must_use]
     pub fn error_name(&self) -> &'static str {
         if matches!(self.profile, ConnectionErrorProfile::RawFetch) {
@@ -297,8 +233,6 @@ impl ProviderConnectionError {
         if matches!(self.profile, ConnectionErrorProfile::MistralSdk) {
             return "UnexpectedClientError";
         }
-        // bun records the http1 pre-response reset as a TimeoutError (TS-binary verified); every
-        // other AWS handler failure is a plain Error.
         if matches!(self.profile, ConnectionErrorProfile::AwsHttp1 { .. })
             && matches!(self.kind, ConnectionErrorKind::Reset)
         {
@@ -307,8 +241,6 @@ impl ProviderConnectionError {
         "Error"
     }
 
-    /// The TS `err.code` the classification uses as the provider error type; the openai/anthropic
-    /// SDK family records none.
     #[must_use]
     pub fn error_code(&self) -> Option<&'static str> {
         match (&self.profile, &self.kind) {
@@ -320,8 +252,6 @@ impl ProviderConnectionError {
             (ConnectionErrorProfile::AwsHttp1 { .. }, ConnectionErrorKind::Reset) => {
                 Some("ECONNRESET")
             }
-            // The TS client configures no AWS transport timeout, so there is no ground-truth code;
-            // the classification records none.
             (ConnectionErrorProfile::Sdk, _)
             | (
                 ConnectionErrorProfile::AwsHttp1 { .. },
@@ -350,8 +280,6 @@ impl ProviderConnectionError {
     }
 }
 
-/// A WebSocket transport failure thrown out of a provider stream (the codex WS path): `Display` is
-/// the raw runtime text, verbatim like the TS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderWsTransportError {
     pub message: String,
@@ -359,7 +287,6 @@ pub struct ProviderWsTransportError {
 }
 
 impl ProviderWsTransportError {
-    /// The runtime WS error class name recorded in the diagnostic; the close code decides it.
     #[must_use]
     pub fn error_name(&self) -> &'static str {
         match self.close_code {
@@ -377,15 +304,12 @@ impl std::fmt::Display for ProviderWsTransportError {
 
 impl std::error::Error for ProviderWsTransportError {}
 
-/// Unified provider error used across the crate.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProviderError {
     StreamFailure(StreamFailureError),
     Http(ProviderHttpError),
     Connection(ProviderConnectionError),
-    /// WebSocket transport failure (codex WS path).
     Transport(ProviderWsTransportError),
-    /// Plain error message; classified from its text.
     Message(String),
     Aborted,
 }
@@ -406,16 +330,12 @@ impl std::fmt::Display for ProviderError {
 impl std::error::Error for ProviderError {}
 
 impl ProviderError {
-    /// Build an HTTP error from a status code and response body, classifying the failure from the
-    /// body text.
     #[must_use]
     pub fn from_http_status_body(
         status: u16,
         body: &str,
         headers: std::collections::HashMap<String, String>,
     ) -> Self {
-        // The OpenAI SDK surfaces `400 <body>` as the error message; the user-facing message is
-        // rebuilt from the classified parts.
         let message = if body.trim().is_empty() {
             format!("{status}")
         } else {
@@ -495,7 +415,6 @@ fn kind_message(kind: StreamFailureKind) -> &'static str {
         .map_or("Provider stream failed", |(_, message)| *message)
 }
 
-/// Build a user-facing message like "Provider overloaded (`overloaded_error`, 529) [`request_id`: `req_abc`]".
 #[must_use]
 pub fn stream_failure_message(info: &StreamFailureInfo, detail: Option<&str>) -> String {
     let mut qualifiers: Vec<String> = Vec::new();
@@ -518,20 +437,12 @@ pub fn stream_failure_message(info: &StreamFailureInfo, detail: Option<&str>) ->
     message
 }
 
-/// Classify a stream failure from the provider's error type and status code.
-///
-/// # Panics
-///
-/// Panics only if one of the built-in regex patterns fails to compile (static literals).
 #[must_use]
 pub fn classify_stream_failure(
     provider_error_type: Option<&str>,
     status: Option<u16>,
 ) -> StreamFailureKind {
     let type_lower = provider_error_type.unwrap_or("").to_lowercase();
-    // A 402 is a payment failure regardless of the body's `error.type` text: gateways surface
-    // wallet drains as `insufficient_credits`, `insufficient_balance`, or bare numeric codes.
-    // Credits do not refill inside a retry ladder, so the status wins.
     if status == Some(402) {
         return StreamFailureKind::PaymentRequired;
     }
@@ -548,13 +459,11 @@ pub fn classify_stream_failure(
     if type_lower.contains("overloaded") || status == Some(529) {
         return StreamFailureKind::Overloaded;
     }
-    // usage_not_included is Codex's plan-entitlement rejection, not bad credentials.
     let rate_limit = regex::Regex::new(r"rate_limit|usage_limit|usage_not_included|throttl")
         .expect("static regex");
     if rate_limit.is_match(&type_lower) || status == Some(429) {
         return StreamFailureKind::RateLimit;
     }
-    // Permission/403 shapes are entitlement or policy denials, not bad credentials: never auth-stale.
     if type_lower.contains("authentication")
         || type_lower.contains("unauthorized")
         || status == Some(401)
@@ -586,8 +495,6 @@ pub fn classify_stream_failure(
     StreamFailureKind::Unknown
 }
 
-/// Failure for a stream that terminated with a provider stop/finish reason that maps to "error"
-/// (e.g. Anthropic "refusal", Gemini "SAFETY").
 pub fn stream_failure_from_stop_reason(
     raw_stop_reason: Option<&str>,
     request_id: Option<&str>,
@@ -617,23 +524,14 @@ pub fn stream_failure_from_stop_reason(
     StreamFailureError { message, info }
 }
 
-/// Which content block a dropped stream was inside when the provider ended
-/// it (the disclosure detail names what the turn was mid-way through).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpenStreamBlock {
     Thinking,
     Text,
     ToolCall,
-    /// No content block had opened yet (the stream died before any).
     None,
 }
 
-/// Failure for a stream the provider ended without its terminal marker:
-/// the connection closed mid-block with no stop signal and no error frame
-/// (the silent drop class: the turn would otherwise settle as a completed
-/// message with no error anywhere). Retryable by nature — the auto-retry
-/// arms re-issue the same request — and disclosed as the `stream_drop`
-/// class when the retries exhaust.
 #[must_use]
 pub(crate) fn stream_drop_failure(open_block: OpenStreamBlock) -> StreamFailureError {
     let detail = match open_block {
@@ -665,8 +563,6 @@ const MAX_RAW_LENGTH: usize = 2000;
 #[must_use]
 pub fn truncate_raw_payload(raw: &str) -> String {
     if raw.len() > MAX_RAW_LENGTH {
-        // Match the TS slice-by-16-bit-code-unit behavior closely enough for post-mortem truncation
-        // while staying on char boundaries in Rust.
         let mut end = MAX_RAW_LENGTH;
         while end > 0 && !raw.is_char_boundary(end) {
             end -= 1;
@@ -691,8 +587,6 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
     let mut body_message: Option<String> = None;
     if let Some(body) = &error.body {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(body) {
-            // Error bodies come nested differently per SDK: Anthropic/OpenAI expose `error.error =
-            // {type|code, message}` (sometimes doubly nested).
             let mut node = &parsed;
             if let Some(nested) = node.get("error") {
                 if nested.is_object() && nested.get("error").is_some() {
@@ -718,13 +612,10 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
     let header_request_id = header_value(&error.headers, "request-id")
         .or_else(|| header_value(&error.headers, "x-request-id"));
     let request_id = error.request_id.clone().or(header_request_id);
-    // An error-resolved wait (Retry-After vs resets_at maximum) overrides the raw header.
     let retry_after_ms = error
         .retry_after_ms
         .or_else(|| parse_retry_after_ms(&error.headers));
 
-    // The SDK error's own `code` and then its class `name` stand in for the provider error type
-    // when the body carries none (TS `extractStreamFailureParts`).
     let provider_error_type = body_type
         .or_else(|| error.provider_error_type.clone())
         .or_else(|| error.sdk_name.clone());
@@ -734,7 +625,6 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
             .or(Some(error.message.as_str())),
         error.status,
     );
-    // Message text is too weak for these verdicts: without a structured type, only the status decides.
     if (kind == StreamFailureKind::Auth || kind == StreamFailureKind::Permission)
         && provider_error_type.is_none()
     {
@@ -754,19 +644,14 @@ fn extract_parts_from_http(error: &ProviderHttpError) -> ExtractedParts {
     }
 }
 
-/// Best-effort extraction of structured failure info from any provider error.
 pub fn extract_stream_failure_info(error: &ProviderError) -> StreamFailureInfo {
     match error {
         ProviderError::StreamFailure(failure) => failure.info.clone(),
         ProviderError::Http(http) => extract_parts_from_http(http).info,
-        // TS connection errors never classify (their names/codes match no kind pattern); the
-        // provider error type is the recorded `err.code`.
         ProviderError::Connection(connection) => StreamFailureInfo {
             provider_error_type: connection.error_code().map(str::to_string),
             ..StreamFailureInfo::unknown()
         },
-        // TS WS transport errors never classify; the provider error type is the error's class name,
-        // like `err.name !== "Error"` in TS.
         ProviderError::Transport(transport) => StreamFailureInfo {
             provider_error_type: match transport.error_name() {
                 "Error" => None,
@@ -782,17 +667,12 @@ pub fn extract_stream_failure_info(error: &ProviderError) -> StreamFailureInfo {
     }
 }
 
-/// User-facing message for a thrown stream error: a classified one-liner with the provider's own
-/// short message, never the raw payload/trace. Unrecognized errors pass through verbatim so their
-/// text (which downstream retry matching may depend on) is preserved.
 #[must_use]
 pub fn format_stream_failure_message(error: &ProviderError) -> String {
     match error {
         ProviderError::StreamFailure(failure) => failure.message.clone(),
         ProviderError::Aborted => "Request was aborted".to_string(),
         ProviderError::Connection(connection) => connection.message(),
-        // WS transport errors classify as "unknown", so the raw runtime text passes through
-        // verbatim.
         ProviderError::Transport(transport) => transport.message.clone(),
         ProviderError::Http(http) => {
             let parts = extract_parts_from_http(http);
@@ -813,9 +693,6 @@ pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInf
             error.to_string(),
             None,
         ),
-        // The TS diagnostic records the provider SDK's error class name; Stainless-generated SDKs
-        // (openai, anthropic, azure) do not set `error.name`, so JS records the inherited plain
-        // "Error".
         ProviderError::Http(http) => (
             Some(http.sdk_name.clone().unwrap_or_else(|| "Error".to_string())),
             error.to_string(),
@@ -826,8 +703,6 @@ pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInf
             error.to_string(),
             None,
         ),
-        // The TS diagnostic records the runtime WS error class name and, for close events, the
-        // numeric close code as `error.code`.
         ProviderError::Transport(transport) => (
             Some(transport.error_name().to_string()),
             transport.message.clone(),
@@ -851,9 +726,6 @@ pub(crate) fn diagnostic_error_info(error: &ProviderError) -> DiagnosticErrorInf
     }
 }
 
-/// Record a terminal stream failure on the message (structured diagnostic that persists to session
-/// JSONL) and emit one structured log line. Call from the provider's terminal catch after
-/// `stop_reason/error_message` are set; no-op for user-initiated aborts.
 pub fn record_stream_failure(
     model: (&str, &str, &str),
     output: &mut AssistantMessage,

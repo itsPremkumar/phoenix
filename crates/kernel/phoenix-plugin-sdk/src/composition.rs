@@ -1,5 +1,3 @@
-//! Declarative composition data. Patches cannot grant permissions or execute code.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +19,6 @@ fn schema_version() -> u32 {
 pub struct PluginComposition {
     pub profile: Option<PluginProfile>,
     pub bundles: Vec<PluginBundle>,
-    /// Final invocation overlays; these still cannot alter grants or service access.
     pub overlays: Vec<PluginPatch>,
 }
 
@@ -85,7 +82,6 @@ impl PluginPatch {
 }
 
 impl PluginComposition {
-    /// Structural preflight needs no factory, provider, secret, or database access.
     pub fn validate(&self) -> Result<(), PluginError> {
         if self.bundles.len() > MAX_BUNDLES {
             return Err(invalid("too many bundles"));

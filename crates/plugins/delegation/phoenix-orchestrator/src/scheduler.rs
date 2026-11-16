@@ -1,23 +1,3 @@
-//! The wall-clock scheduler.
-//!
-//! Phoenix stored cron-shaped rows for a long time but nothing ever evaluated them, so a
-//! "scheduled" job was an inert row. This module is the thing that makes those rows
-//! real.
-//!
-//! Three properties matter more than the scheduling itself:
-//!
-//! * **A scheduled job has no privileged path.** It runs through the same
-//!   [`AgentRunner`] an operator drives, with the same tools, the same budget and the
-//!   same approval rules. A job that could do more than an interactive turn would be a
-//!   way around the approval flow, not a feature.
-//! * **A failure is isolated.** One job that errors does not stop the loop, and does
-//!   not stop the other jobs. The error is recorded on the job, and `phoenix doctor`
-//!   reports it.
-//! * **The next fire time is written before the job runs.** A crash in the middle of a
-//!   run must not make the job fire twice on the next start. A row whose `next_run_at`
-//!   is far in the past is a row whose scheduler died; `phoenix doctor --fix` repairs
-//!   it.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,19 +8,12 @@ use phoenix_scheduler::cron::CronSchedule;
 use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, CronRepository, Store};
 use tokio_util::sync::CancellationToken;
 
-/// The settings the scheduler runs with.
 #[derive(Debug, Clone)]
 pub struct SchedulerSettings {
-    /// How often the scheduler looks for a job that is due.
     pub tick: Duration,
-    /// How many jobs may run at the same time.
     pub max_concurrency: usize,
-    /// The wall-clock budget for one scheduled run.
     pub run_timeout: Duration,
-    /// Fire the runs that were missed while Phoenix was stopped.
     pub catch_up: bool,
-    /// How far in the past a job may be and still fire. A job that is older than this is
-    /// skipped rather than run late.
     pub max_catch_up_age: Duration,
 }
 
@@ -56,20 +29,14 @@ impl Default for SchedulerSettings {
     }
 }
 
-/// What one tick did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SchedulerTick {
-    /// The jobs that were due.
     pub due: usize,
-    /// The jobs that ran.
     pub ran: usize,
-    /// The jobs that failed.
     pub failed: usize,
-    /// The jobs that were skipped, with the reason.
     pub skipped: Vec<(String, String)>,
 }
 
-/// The scheduler.
 pub struct CronScheduler {
     store: Store,
     cron_repository: Option<Arc<dyn CronRepository>>,
@@ -78,7 +45,6 @@ pub struct CronScheduler {
 }
 
 impl CronScheduler {
-    /// Build a scheduler.
     pub fn new(store: Store, agent: Arc<AgentRunner>, settings: SchedulerSettings) -> Self {
         Self {
             store,
@@ -88,10 +54,6 @@ impl CronScheduler {
         }
     }
 
-    /// Build a scheduler whose cron definitions and run history use a selected backend.
-    ///
-    /// Thread creation and agent execution still use `store`; this constructor only
-    /// replaces cron persistence and is not a full SurrealDB runtime by itself.
     pub fn with_repository(
         store: Store,
         cron_repository: Arc<dyn CronRepository>,
@@ -106,18 +68,12 @@ impl CronScheduler {
         }
     }
 
-    /// The store the scheduler reads and writes.
     pub fn store(&self) -> &Store {
         &self.store
     }
 
-    /// Run the scheduler until the cancellation token is cancelled.
-    ///
-    /// A tick that panics or errors does not stop the loop: the next tick still runs.
     pub async fn run(&self, cancellation: CancellationToken) {
         let mut ticker = tokio::time::interval(self.settings.tick);
-        // The first tick fires immediately; that is how a job that came due while
-        // Phoenix was stopped gets picked up.
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
@@ -131,7 +87,6 @@ impl CronScheduler {
         }
     }
 
-    /// Evaluate the due jobs once.
     pub async fn tick_once(&self) -> Result<SchedulerTick> {
         let now = Utc::now();
         let jobs = match &self.cron_repository {
@@ -182,7 +137,6 @@ impl CronScheduler {
     }
 }
 
-/// Run one job.
 async fn run_job(
     store: &Store,
     cron_repository: Option<&dyn CronRepository>,
@@ -194,8 +148,6 @@ async fn run_job(
         .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
     let now = Utc::now();
 
-    // A job that is badly overdue is skipped rather than run late. Running a week-old
-    // "send the daily summary" job a week late is worse than not running it.
     let overdue = job
         .next_run_at
         .as_deref()
@@ -219,8 +171,6 @@ async fn run_job(
         return Ok(());
     }
 
-    // The next fire time is written before the job runs, so a crash cannot make it fire
-    // twice.
     let next = schedule.next_after(now);
     update_cron_job(
         store,
@@ -329,7 +279,6 @@ async fn record_cron_run(
     Ok(())
 }
 
-/// Create the thread a scheduled run writes into.
 async fn create_thread(store: &Store, job: &CronJobRow) -> Result<ThreadId> {
     let thread_id = ThreadId::new();
     let title = format!("Scheduled: {}", job.name);

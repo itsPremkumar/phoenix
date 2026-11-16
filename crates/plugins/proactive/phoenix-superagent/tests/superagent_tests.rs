@@ -1,5 +1,3 @@
-//! Comprehensive Integration Test Suite for Phoenix Superagent Plugin.
-
 use phoenix_plugin_sdk::PhoenixTool;
 use phoenix_storage_surrealdb::SurrealEngine;
 use serde_json::json;
@@ -37,49 +35,41 @@ use phoenix_superagent::{
 
 #[test]
 fn test_eight_tier_stage_priority_resolution() {
-    // 1. Delivery failure wins over everything
     assert_eq!(
         compute_ticket_stage(true, true, Some(ReportStatus::Ready), true),
         TicketStage::DeliveryFailed
     );
 
-    // 2. Attention wins over reports
     assert_eq!(
         compute_ticket_stage(false, true, Some(ReportStatus::Ready), true),
         TicketStage::AwaitingAnswer
     );
 
-    // 3. Ready report gives AwaitingReview
     assert_eq!(
         compute_ticket_stage(false, false, Some(ReportStatus::Ready), true),
         TicketStage::AwaitingReview
     );
 
-    // 4. Blocked gives Blocked
     assert_eq!(
         compute_ticket_stage(false, false, Some(ReportStatus::Blocked), true),
         TicketStage::Blocked
     );
 
-    // 5. Failed gives Failed
     assert_eq!(
         compute_ticket_stage(false, false, Some(ReportStatus::Failed), true),
         TicketStage::Failed
     );
 
-    // 6. Inactive assignment gives Queued
     assert_eq!(
         compute_ticket_stage(false, false, None, false),
         TicketStage::Queued
     );
 
-    // 7. Waiting report gives Idle
     assert_eq!(
         compute_ticket_stage(false, false, Some(ReportStatus::Waiting), true),
         TicketStage::Idle
     );
 
-    // 8. Default active execution gives Working
     assert_eq!(
         compute_ticket_stage(false, false, Some(ReportStatus::Working), true),
         TicketStage::Working
@@ -96,7 +86,6 @@ fn test_admission_policy_gate() {
         .bot_whitelist
         .insert("github".into(), ["dependabot[bot]".to_string()].into());
 
-    // Alice mentioning agent -> Explicit
     assert_eq!(
         policy.evaluate_gate(
             "github",
@@ -107,7 +96,6 @@ fn test_admission_policy_gate() {
         AdmissionStrength::Explicit
     );
 
-    // Bob (unlisted) mentioning agent -> Inferred (under Observe mode)
     assert_eq!(
         policy.evaluate_gate(
             "github",
@@ -118,7 +106,6 @@ fn test_admission_policy_gate() {
         AdmissionStrength::Inferred
     );
 
-    // Bob unaddressed -> NotAdmitted
     assert_eq!(
         policy.evaluate_gate(
             "github",
@@ -129,7 +116,6 @@ fn test_admission_policy_gate() {
         AdmissionStrength::NotAdmitted
     );
 
-    // Dependabot -> Inferred
     assert_eq!(
         policy.evaluate_gate(
             "github",
@@ -143,26 +129,19 @@ fn test_admission_policy_gate() {
 
 #[tokio::test]
 async fn test_slot_manager_concurrency_and_human_reserve() {
-    // 2 worker slots, 1 reserved human slot
     let slots = SlotManager::new(2, 1);
 
-    // Allocate 2 worker slots
     assert!(slots.try_acquire_slot("t1", false).await);
     assert!(slots.try_acquire_slot("t2", false).await);
 
-    // 3rd worker slot rejected
     assert!(!slots.try_acquire_slot("t3", false).await);
 
-    // Human wake can use the dedicated reserved slot!
     assert!(slots.try_acquire_slot("t3", true).await);
 
-    // 2nd human wake rejected (reserved pool capacity = 1)
     assert!(!slots.try_acquire_slot("t4", true).await);
 
-    // Release t1
     slots.release_slot("t1").await;
 
-    // Now t4 can acquire standard worker slot
     assert!(slots.try_acquire_slot("t4", false).await);
 }
 
@@ -175,17 +154,14 @@ async fn test_surrealdb_repository_lifecycle() {
     );
     let repo = SuperagentRepository::new(engine);
 
-    // 1. Initialize schema
     repo.initialize_schema().await.expect("schema init failed");
 
-    // 2. Thread creation and deduplication
     let thread = repo
         .get_or_create_thread("github", "issue:101", Some("Fix flaky test".into()))
         .await
         .expect("thread create");
     assert_eq!(thread.external_id, "issue:101");
 
-    // 3. Ticket creation
     let ticket = phoenix_superagent::domain::model::Ticket {
         id: "ticket-123".into(),
         short_slug: "fix-flaky".into(),
@@ -222,7 +198,6 @@ async fn test_surrealdb_repository_lifecycle() {
     assert_eq!(loaded.short_slug, "fix-flaky");
     assert_eq!(loaded.stage, TicketStage::Queued);
 
-    // 4. Subscriptions
     repo.add_subscription("ticket-123", &thread.id, false)
         .await
         .expect("subscribe failed");
@@ -246,7 +221,6 @@ async fn test_end_to_end_coordinator_processing() {
     let temp_work = tempfile::tempdir().expect("tempdir");
     let temp_repo = tempfile::tempdir().expect("tempdir");
 
-    // Initialize git repo for worktree
     let _ = std::process::Command::new("git")
         .current_dir(temp_repo.path())
         .args(["init"])
@@ -260,10 +234,6 @@ async fn test_end_to_end_coordinator_processing() {
         eval,
     ));
 
-    // Save active policy with Alice allowed. `save_policy` deliberately
-    // leaves `is_active` to the schema default (false) — see the lib test
-    // fixtures, which activate explicitly — so activate it here too, or the
-    // gate sees no active policy and refuses Alice as unlisted.
     let mut policy = Policy::default();
     policy
         .allowed_members
@@ -275,7 +245,6 @@ async fn test_end_to_end_coordinator_processing() {
         .await
         .expect("activate policy");
 
-    // Process event from Alice (Explicit request)
     let ticket_id = coordinator
         .process_event(
             "github",
@@ -284,7 +253,7 @@ async fn test_end_to_end_coordinator_processing() {
             "alice",
             "Alice Smith",
             false,
-            true, // addresses agent
+            true,
             json!({ "comment": "Please fix this bug" }),
             Some("Bug 500".into()),
         )
@@ -297,7 +266,6 @@ async fn test_end_to_end_coordinator_processing() {
     );
     let tid = ticket_id.unwrap();
 
-    // Verify ticket in storage
     let ticket = repo
         .get_ticket(&tid)
         .await
@@ -305,7 +273,6 @@ async fn test_end_to_end_coordinator_processing() {
         .expect("must exist");
     assert_eq!(ticket.stage, TicketStage::Working);
 
-    // Test Worker Report Tool
     let report_tool = SuperagentWorkerReportTool::new(coordinator.clone());
     let assignment = repo
         .get_active_assignment_for_ticket(&tid)
@@ -322,7 +289,6 @@ async fn test_end_to_end_coordinator_processing() {
     let out = report_tool.execute(&report_args).await;
     assert!(!out.is_error, "report tool should succeed: {}", out.content);
 
-    // Stage should now be AwaitingReview
     let updated = repo.get_ticket(&tid).await.expect("get").expect("exists");
     assert_eq!(updated.stage, TicketStage::AwaitingReview);
 }
@@ -348,7 +314,6 @@ async fn test_outbox_exponential_backoff() {
         .await
         .expect("enqueue");
 
-    // Sender that always fails
     struct FailingSender;
     #[async_trait::async_trait]
     impl ChannelSender for FailingSender {
@@ -366,9 +331,7 @@ async fn test_outbox_exponential_backoff() {
     let processed = worker.process_due_entries(10).await;
     assert_eq!(processed, 1);
 
-    // Check item updated with attempt = 1 and error
     let items = repo.fetch_due_outbox(10).await.expect("fetch");
-    // Should be 0 now because next_attempt_at is moved to future!
     assert_eq!(items.len(), 0);
 }
 
@@ -378,7 +341,6 @@ fn test_prompt_assembler_and_diff_engine() {
     let prompt = assembler.assemble(PromptRole::Router, &std::collections::HashMap::new(), None);
     assert!(prompt.contains("Attention Conservation"));
 
-    // Diff engine
     let current = "Custom team instructions";
     let default = "Builtin team instructions";
     let base = "Old builtin instructions";
@@ -418,7 +380,6 @@ fn test_strategic_goal_decomposition_and_dag() {
     assert!(dag.dependencies.get("step2").unwrap().contains("step1"));
     assert!(dag.dependencies.get("step3").unwrap().contains("step2"));
 
-    // Evaluate progress
     goal.milestones[0].completed = true;
     goal.milestones[1].completed = true;
     goal.milestones[2].completed = true;
@@ -433,7 +394,6 @@ fn test_multi_agent_council_deliberation() {
         0.75,
     );
 
-    // Auditor 1: Security approved
     session.submit_opinion(CouncilOpinion {
         reviewer_id: "agent-sec".into(),
         role: CouncilRole::SecurityAuditor,
@@ -444,7 +404,6 @@ fn test_multi_agent_council_deliberation() {
         created_at: chrono::Utc::now(),
     });
 
-    // Auditor 2: Performance approved with conditions
     session.submit_opinion(CouncilOpinion {
         reviewer_id: "agent-perf".into(),
         role: CouncilRole::PerformanceArchitect,
@@ -481,7 +440,6 @@ fn test_dynamic_bounded_swarm_pool() {
     assert_eq!(pool.total_workers(), 2);
     assert_eq!(pool.active_workers(), 0);
 
-    // Match worker for coding
     let matched = pool
         .match_worker(&["coding.rust".into()])
         .expect("match worker");
@@ -499,7 +457,6 @@ fn test_working_memory_token_budget_spill() {
     let mut wm = WorkingMemory::new("ticket-wm-1", 100);
     wm.set_goal("Refactor parser");
 
-    // Add lots of scratch notes to trigger spill
     for i in 0..50 {
         wm.put_scratch(
             format!("note_{i}"),
@@ -598,7 +555,6 @@ fn test_reflection_engine_post_mortem() {
 fn test_evolution_evaluator_and_synthesizer() {
     let mut evaluator = EvolutionEvaluator::new();
 
-    // Trigger multiple friction records
     for i in 0..6 {
         evaluator.record_friction(
             "Missing tool: git.cherry_pick",
@@ -611,7 +567,6 @@ fn test_evolution_evaluator_and_synthesizer() {
     assert_eq!(critical.len(), 1);
     assert_eq!(critical[0].severity, FrictionSeverity::Critical);
 
-    // Synthesize a skill to resolve this friction
     let skill = SkillSynthesizer::synthesize_skill(
         "git-cherry-pick-skill",
         "Executes isolated git cherry-pick on worktree",
@@ -641,7 +596,6 @@ fn test_knowledge_graph_claims_and_contradictions() {
         "Autonomous Agent System",
     );
 
-    // Source A asserts release year 2026
     let _claim1_id = kg.add_claim(
         &entity_id,
         "release_year",
@@ -651,7 +605,6 @@ fn test_knowledge_graph_claims_and_contradictions() {
         "Official Docs",
     );
 
-    // Source B agrees
     let claim2_id = kg.add_claim(
         &entity_id,
         "release_year",
@@ -663,7 +616,6 @@ fn test_knowledge_graph_claims_and_contradictions() {
     let c2 = kg.get_claim(&claim2_id).unwrap();
     assert_eq!(c2.status, VerificationStatus::Verified);
 
-    // Source C contradicts!
     let claim3_id = kg.add_claim(
         &entity_id,
         "release_year",
@@ -691,7 +643,6 @@ fn test_execution_dag_cycle_detection() {
     dag.add_dependency("A", "B").expect("A -> B");
     dag.add_dependency("B", "C").expect("B -> C");
 
-    // Attempting C -> A forms a cycle and must be rejected!
     let res = dag.add_dependency("C", "A");
     assert!(
         res.is_err(),
@@ -704,7 +655,6 @@ fn test_execution_dag_cycle_detection() {
 
 #[test]
 fn test_universal_catalogue_and_plugin_scaffolder() {
-    // Check catalogue contains all major families
     assert!(UNIVERSAL_CATALOGUE.len() >= 10);
     assert!(UNIVERSAL_CATALOGUE
         .iter()
@@ -713,7 +663,6 @@ fn test_universal_catalogue_and_plugin_scaffolder() {
         .iter()
         .any(|c| c.id == "phoenix.browser.session"));
 
-    // Scaffold a new plugin manifest
     let manifest = PluginScaffolder::scaffold_manifest(
         "phoenix.data.duckdb",
         "DuckDB Analytics Engine",
@@ -731,9 +680,6 @@ fn test_universal_catalogue_and_plugin_scaffolder() {
     assert!(template.contains("#[phoenix_plugin]"));
 }
 
-// Wave 3 exercises the real repository/queue/API path with in-memory
-// SurrealDB and injected transports. It does NOT certify a live model,
-// authenticated frontend, external SCM account, or OS sandbox.
 mod wave3 {
     use super::*;
     use chrono::Utc;

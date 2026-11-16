@@ -1,5 +1,3 @@
-//! Durable workflow persistence on the configured SurrealDB engine.
-
 use crate::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRepository, WorkflowRow, WorkflowRunEventRow,
     WorkflowRunRow, WorkflowTriggerRow, WorkflowWorktreeRow,

@@ -1,8 +1,3 @@
-//! Event Graph Domain (EvG) Specification.
-//!
-//! Models what changed and why: Events, Triggers, Rule Evaluations, and Autonomous Actions.
-//! Tracks causal chains and correlation across heterogeneous event streams.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

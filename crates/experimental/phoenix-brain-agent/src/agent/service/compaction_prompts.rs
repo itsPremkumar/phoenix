@@ -1,81 +1,20 @@
-//! Post-compaction continuation prompts.
-//!
-//! When the loop auto-compacts a session it appends a system message
-//! that tells the model how to resume. There are two emission modes:
-//!
-//! - **Fun** (default): the original POST-COMPACTION PROTOCOL prompts.
-//!   They explicitly invite the model to drop a brief, in-character
-//!   one-liner ("brain refresh — what was I doing?") before continuing.
-//!   Users have flagged these moments as a delight feature — emergent
-//!   personality lines, sometimes per-language (e.g. Russian мат in
-//!   frustration moments), generate organic shareable screenshots that
-//!   read as "this thing has a soul."
-//!
-//! - **Silent**: tells the model to resume without acknowledging the
-//!   compaction at all. Right for formal / corporate / customer-facing
-//!   deployments where dropping mid-session profanity is inappropriate.
-//!   Selected by setting `[agent] silent_compaction = true` in
-//!   `~/.opencrabs/config.toml`.
-//!
-//! Why a dedicated module: tool_loop.rs already carries the four
-//! compaction sites + a lot of other state. Inlining the prompt
-//! strings inflates each site and forces every prompt edit to touch
-//! the loop. Centralising here keeps both variants side-by-side so
-//! anyone editing the fun version is one screen away from the silent
-//! mirror — they cannot accidentally drift apart.
-
-/// Which compaction trigger fired. Each kind has a slightly different
-/// recovery story (mid-loop edits vs. provider 4xx vs. async budget),
-/// so the prompts differ in detail even though the shape is the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactionKind {
-    /// Async budget compaction that runs before the next turn starts.
-    /// The model is not mid-tool-call; it just needs to know the older
-    /// history was summarised.
     Regular,
-    /// Compaction that fired between tool iterations inside the same
-    /// turn. The model may have had a file open / mid-edit; the prompt
-    /// reassures that re-reading is fine.
     MidLoop,
-    /// Provider rejected the prompt with a context-length 4xx. The
-    /// summary above is the recovered state. Used to be the home of
-    /// the most-shared one-liner moments, so the fun variant keeps the
-    /// "cursing allowed" energy explicit.
     Emergency,
-    /// Compaction that fired after a tool call completed, with the
-    /// model about to receive the result. Same shape as MidLoop but
-    /// the recovered state already includes the tool result.
     PostTool,
-    /// User-triggered `/compact` command. Brief continuation — the
-    /// user explicitly asked for compaction, so the agent just needs
-    /// a short "resume from summary" hint, not the full protocol.
     Manual,
 }
 
-/// Build the continuation text appended after a compaction marker.
-///
-/// `silent`: mirrors `AgentConfig.silent_compaction`. `true` selects
-/// the silent variant; `false` (the default) selects the fun variant.
-///
-/// `auto_approve`: when false, we tail the prompt with the standard
-/// tool-approval reminder so the model does not batch tool calls
-/// after a fresh context.
-///
-/// Session plan-mode state relevant to compaction recovery: which (if
-/// any) plan-recovery hint the continuation carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanRecovery {
-    /// No plan artifacts: omit plan recovery entirely.
     NoPlan,
-    /// Editing (pre-init or design prose): re-read the `.md`, never
-    /// `start`, never edit project files.
     Editing,
-    /// Active checklist: `plan start` (no args) resurfaces the task.
     Active,
 }
 
 impl PlanRecovery {
-    /// Derive from the session's plan files.
     pub async fn for_session(session_id: uuid::Uuid) -> Self {
         use crate::shim::utils::plan_files::{PlanModeState, plan_mode_state};
         match plan_mode_state(session_id).await {
@@ -86,9 +25,6 @@ impl PlanRecovery {
     }
 }
 
-/// `plan_recovery`: branches the recovery hint by the session's plan
-/// state. Telling an Editing session to `plan start` would corrupt the
-/// design track, and a NoPlan session gets no plan chatter at all.
 pub fn build_continuation(
     kind: CompactionKind,
     silent: bool,
@@ -100,11 +36,7 @@ pub fn build_continuation(
     } else {
         fun_body(kind).to_string()
     };
-    // Issue #499: section 0 carries an explicit status; every body
-    // defers to it, so a finished obligation is never re-blessed.
     text.push_str(OBLIGATION_STATUS_RULE);
-    // Session-recovery hint: applies to ALL variants (fun + silent).
-    // Branches on plan state; the coding-standards hint rides along.
     match plan_recovery {
         PlanRecovery::NoPlan => {
             text.push_str(
@@ -144,18 +76,6 @@ pub fn build_continuation(
     text
 }
 
-/// Advisory skill-inventory stamp (#125): names the skills that were
-/// active (slash-invoked) in this session before the compaction, framed
-/// as CONSIDER-not-RELOAD — the session's focus may have shifted while
-/// the context was compacting, so the waking agent weighs each skill's
-/// relevance against the IMMEDIATE TASK instead of blindly re-reading
-/// bodies it may no longer need. An empty slice produces NO stamp at
-/// all: zero marginal tokens for sessions that never touched a skill.
-///
-/// The list rides the continuation prompt (mechanically composed from
-/// in-memory session state at build time), so it is immune to the
-/// summarizer's token-budget drops — the durable-state property the
-/// research phase identified as the gap.
 pub fn append_skill_stamp(mut text: String, active_skills: &[String]) -> String {
     if active_skills.is_empty() {
         return text;
@@ -170,15 +90,6 @@ pub fn append_skill_stamp(mut text: String, active_skills: &[String]) -> String 
     ));
     text
 }
-/// Status gate for the continuation document's section 0.
-///
-/// Issue #499: a continuation document re-blessed a COMPLETED task as the
-/// critical immediate task across five compactions, because section 0 was
-/// carried near-verbatim and every body told the model to continue it
-/// unconditionally. Section 0 now opens with an explicit status line, and
-/// every body defers to it. Appended to ALL variants (fun + silent, all 5
-/// kinds) like the session-recovery hint, so no body can re-bless a
-/// finished task.
 const OBLIGATION_STATUS_RULE: &str = "\n\nOBLIGATION STATUS (section 0 of the summary): section 0 opens with a status \
      line reading 'Obligation status: OPEN|DONE|UNKNOWN'. Read it BEFORE acting:\n\
      - OPEN - the obligation is genuinely unfinished: resume it exactly where it left off.\n\

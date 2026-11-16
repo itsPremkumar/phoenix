@@ -1,8 +1,3 @@
-//! The repository map route.
-//!
-//! The map is the shape of the codebase: what depends on what, which modules everything
-//! leans on, and which groups of files depend on each other in a circle.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -14,23 +9,18 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The repository map routes.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/repo-map", get(read_map))
 }
 
-/// The query for the map.
 #[derive(Debug, Deserialize)]
 pub struct MapQuery {
-    /// The maximum number of files the walk reads.
     #[serde(default)]
     pub max_files: Option<usize>,
-    /// How many of the most-depended-on files are reported.
     #[serde(default)]
     pub top: Option<usize>,
 }
 
-/// The dependency map of the workspace.
 async fn read_map(State(state): State<AppState>, Query(query): Query<MapQuery>) -> Response {
     let roots = state.config.security.workspace_roots.clone();
     if roots.is_empty() {

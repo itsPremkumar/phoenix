@@ -1,7 +1,3 @@
-//! Council family (`llm_council.py`, `council_as_judge.py`, `debate_with_judge.py`
-//! ports): anonymized peer ranking with a chairman, per-dimension judge panels,
-//! and pro/con/judge debate rounds.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -13,11 +9,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-// ---------------------------------------------------------------------------
-// LLMCouncil
-// ---------------------------------------------------------------------------
-
-/// A council member.
 #[derive(Clone)]
 pub struct CouncilMember {
     pub name: String,
@@ -35,7 +26,6 @@ impl CouncilMember {
     }
 }
 
-/// Default council (GPT-5.1, Gemini, Claude, Grok councilors).
 pub fn default_council() -> Vec<CouncilMember> {
     vec![
         CouncilMember::new("GPT-Councilor", "gpt-5.1", 0.7),
@@ -45,8 +35,6 @@ pub fn default_council() -> Vec<CouncilMember> {
     ]
 }
 
-/// Council members answer independently, rank each other's anonymized responses,
-/// and a chairman synthesizes the final answer.
 pub struct LlmCouncil {
     ctx: SwarmContext,
     name: String,
@@ -93,7 +81,6 @@ impl LlmCouncil {
         let conversation = Arc::new(Conversation::new(None, None, None, "User", 8192));
         conversation.add_user(task);
         *self.conversation.write() = conversation.clone();
-        // 1. All members answer concurrently.
         let jobs: Vec<_> = self
             .members
             .iter()
@@ -120,7 +107,6 @@ impl LlmCouncil {
             conversation.add(&name, answer.clone(), None, None);
             answers.push((name, answer));
         }
-        // 2. Anonymize to letters A, B, C, ...
         let letters: Vec<char> = (b'A'..=b'Z').map(|b| b as char).collect();
         let anonymized: Vec<String> = answers
             .iter()
@@ -133,7 +119,6 @@ impl LlmCouncil {
                 )
             })
             .collect();
-        // 3. Every member ranks all anonymized responses concurrently.
         let ranking_jobs: Vec<_> = self
             .members
             .iter()
@@ -169,7 +154,6 @@ impl LlmCouncil {
                 None,
             );
         }
-        // 4. Chairman synthesizes the final answer.
         let synthesis_request = LlmRequest::new(
             self.chairman_model.clone(),
             vec![
@@ -207,11 +191,6 @@ impl LlmCouncil {
 
 impl_structure!(LlmCouncil, SwarmType::LlmCouncil);
 
-// ---------------------------------------------------------------------------
-// CouncilAsAJudge
-// ---------------------------------------------------------------------------
-
-/// Evaluation dimensions (EVAL_DIMENSIONS).
 pub const EVAL_DIMENSIONS: &[&str] = &[
     "accuracy",
     "helpfulness",
@@ -240,7 +219,6 @@ fn dimension_prompt(dimension: &str) -> String {
     }
 }
 
-/// One judge agent per dimension, then an aggregator produces the final report.
 pub struct CouncilAsAJudge {
     ctx: SwarmContext,
     name: String,
@@ -350,7 +328,6 @@ impl CouncilAsAJudge {
                 conversation.add(&judge, findings, None, None);
             }
         }
-        // Aggregator over the judges' findings.
         let aggregation = LlmRequest::new(
             self.model_name.clone(),
             vec![
@@ -377,12 +354,6 @@ impl CouncilAsAJudge {
 
 impl_structure!(CouncilAsAJudge, SwarmType::CouncilAsAJudge);
 
-// ---------------------------------------------------------------------------
-// DebateWithJudge
-// ---------------------------------------------------------------------------
-
-/// Pro/con/judge debate: per round the pro argues, the con rebuts, and the
-/// judge evaluates and synthesizes; the synthesis becomes the next topic.
 pub struct DebateWithJudge {
     ctx: SwarmContext,
     name: String,

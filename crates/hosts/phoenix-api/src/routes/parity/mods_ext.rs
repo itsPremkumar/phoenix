@@ -1,19 +1,3 @@
-//! Mods: the registry view, UI cards, audit export, hold decisions and command runs.
-//!
-//! Phoenix already served `/api/mods` (list), `/api/mods/audit`, `/api/mods/holds` and
-//! `/api/mods/preview`. Alpha's frontend additionally reads a dependency *chain*, the
-//! *UI cards* projection, an audit *export*, per-mod detail, and decides individual
-//! holds.
-//!
-//! Everything is a projection over two durable collections this codebase already
-//! writes: `mod_hold` (placed by `parity::surfaces`) and `mod_command`. The registry
-//! itself is read from the same store the existing `/api/mods` route uses through the
-//! `mod_repository` when it is configured; otherwise the route answers 503 rather than
-//! pretending the registry is empty.
-//!
-//! Hold decisions are real: approve releases the hold and journals who released it,
-//! reject closes it as refused. A closed hold cannot be decided twice.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
@@ -35,7 +19,6 @@ const COMMAND: &str = "mod_command";
 const REGISTRY: &str = "mod_registry";
 const AUDIT: &str = "mod_audit";
 
-/// The mod routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/mods/chain", get(chain))
@@ -57,7 +40,6 @@ async fn chain(State(state): State<AppState>, principal: Principal) -> Response 
         Ok(mods) => mods,
         Err(error) => return map_error(error),
     };
-    // Topological order over declared `depends_on`, stable by name for ties.
     let mut by_name: BTreeMap<String, Value> = BTreeMap::new();
     for record in &mods {
         by_name.insert(record.record_id.clone(), record.body.clone());

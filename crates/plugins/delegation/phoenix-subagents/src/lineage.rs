@@ -1,24 +1,3 @@
-//! Run lineage: who spawned whom, how deep the tree grows, and what a cascade
-//! cancellation reaches.
-//!
-//! Every subagent carries its lineage — its own id, the parent run, the full
-//! ancestry from the root, and its children as they are spawned. Three
-//! invariants make the tree safe:
-//!
-//! 1. **Depth is budgeted.** A child may only spawn when its parent's resolved
-//!    budget still has depth left; the depth shrinks by one per generation
-//!    ([`Budget::child_budget`]), so an infinite regress is impossible without
-//!    any explicit per-run bookkeeping.
-//! 2. **Cancellation flows down.** Cancelling a parent cancels every live
-//!    descendant, because a child whose ancestor is cancelled is working on a
-//!    goal nobody will collect.
-//! 3. **Ancestry is append-only history.** The ancestry chain is immutable once
-//!    written; children are added as they are spawned and never removed, so the
-//!    record always answers "what ran under this run?".
-//!
-//! The tracker is intentionally free of I/O: the runtime owns the store and
-//! applies these decisions to it.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
@@ -27,24 +6,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{SubagentError, SubagentResult};
 
-/// The recorded family position of one run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lineage {
-    /// The id of the run this lineage describes.
     pub run_id: String,
-    /// The run that spawned this one, if it has a parent. `None` is a root.
     pub parent_run_id: Option<String>,
-    /// The root of this run's tree: itself for a root, else the parent's root.
     pub root_run_id: String,
-    /// The ancestry above this run, from the tree root down to the parent.
     pub ancestry: Vec<String>,
-    /// How deep this run sits: 0 for a root, parent depth + 1 otherwise.
     pub depth: u32,
 }
 
 impl Lineage {
-    /// The lineage of a tree root.
     pub fn root(run_id: &RunId) -> Self {
         Self {
             run_id: run_id.to_string(),
@@ -55,7 +27,6 @@ impl Lineage {
         }
     }
 
-    /// The lineage of a child spawned by the given parent.
     pub fn child(parent: &Lineage, run_id: &RunId) -> Self {
         let mut ancestry = parent.ancestry.clone();
         ancestry.push(parent.run_id.clone());
@@ -68,8 +39,6 @@ impl Lineage {
         }
     }
 
-    /// The lineage of a run rebuilt from stored facts (the recovery path), when
-    /// the parent record is available.
     pub fn reconstruct(
         run_id: &RunId,
         parent_run_id: Option<&str>,
@@ -86,19 +55,16 @@ impl Lineage {
         }
     }
 
-    /// Whether this lineage is a tree root.
     pub fn is_root(&self) -> bool {
         self.parent_run_id.is_none()
     }
 
-    /// Whether `ancestor_id` appears anywhere above this run.
     pub fn descends_from(&self, ancestor_id: &str) -> bool {
         self.root_run_id == ancestor_id
             || self.parent_run_id.as_deref() == Some(ancestor_id)
             || self.ancestry.iter().any(|id| id == ancestor_id)
     }
 
-    /// Whether the run may spawn a child given its resolved depth budget.
     pub fn may_spawn_child(&self, max_depth: Option<u32>) -> SubagentResult<()> {
         match max_depth {
             Some(max) if self.depth >= max => Err(SubagentError::BudgetExceeded(format!(
@@ -110,9 +76,6 @@ impl Lineage {
     }
 }
 
-/// The live family tree the runtime keeps in memory: every run's lineage plus
-/// its live children, so a cascade cancellation and parent-child listings are
-/// one lookup, not a store scan.
 #[derive(Default)]
 pub struct LineageTracker {
     nodes: RwLock<BTreeMap<String, LineageNode>>,
@@ -129,8 +92,6 @@ impl LineageTracker {
         Self::default()
     }
 
-    /// Register a run's lineage. Registering the same id twice replaces the
-    /// entry (the resume path does this deliberately).
     pub fn register(&self, lineage: Lineage) {
         let run_id = lineage.run_id.clone();
         self.nodes
@@ -145,7 +106,6 @@ impl LineageTracker {
             );
     }
 
-    /// Record that `child` is a live child of `parent`.
     pub fn attach_child(&self, parent: &str, child: &str) {
         let mut nodes = self
             .nodes
@@ -159,8 +119,6 @@ impl LineageTracker {
         }
     }
 
-    /// Remove a run from the live tree (it closed); its history lives in the
-    /// store, not here.
     pub fn detach(&self, run_id: &str) -> Option<Lineage> {
         let mut nodes = self
             .nodes
@@ -175,7 +133,6 @@ impl LineageTracker {
         Some(node.lineage)
     }
 
-    /// The recorded lineage of one run, if it is still live here.
     pub fn lineage_of(&self, run_id: &str) -> Option<Lineage> {
         self.nodes
             .read()
@@ -184,7 +141,6 @@ impl LineageTracker {
             .map(|node| node.lineage.clone())
     }
 
-    /// The live child ids of one run.
     pub fn live_children(&self, run_id: &str) -> Vec<String> {
         self.nodes
             .read()
@@ -194,8 +150,6 @@ impl LineageTracker {
             .unwrap_or_default()
     }
 
-    /// Every live descendant of the run, breadth-first: the exact set a cascade
-    /// cancellation must reach. The run itself is not included.
     pub fn descendants(&self, run_id: &str) -> Vec<String> {
         let nodes = self.nodes.read().unwrap_or_else(|error| error.into_inner());
         let mut queue: VecDeque<String> = nodes
@@ -215,7 +169,6 @@ impl LineageTracker {
         seen
     }
 
-    /// How many runs are live in the tree.
     pub fn len(&self) -> usize {
         self.nodes
             .read()
@@ -228,7 +181,6 @@ impl LineageTracker {
     }
 }
 
-/// The shared tracker handle the runtime and its strategies hold.
 pub type SharedLineageTracker = Arc<LineageTracker>;
 
 #[cfg(test)]

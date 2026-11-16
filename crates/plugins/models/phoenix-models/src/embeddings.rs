@@ -1,18 +1,3 @@
-//! Embeddings: the vector half of hybrid retrieval.
-//!
-//! Phoenix's memory needs a vector index as well as a keyword index, and the vector
-//! has to come from somewhere. This module is that somewhere: a small trait and three
-//! provider implementations — the OpenAI-compatible `/v1/embeddings` contract, Ollama's
-//! `/api/embed`, and Gemini's `batchEmbedContents`.
-//!
-//! The trait lives here rather than in the memory crate because an embedding is a
-//! *provider* concern, exactly like an image generation. The memory crate depends on
-//! this crate and re-exports the trait, so the dependency still points one way.
-//!
-//! Every implementation is bounded: the request has a timeout, the response is size
-//! limited, and a vector with a non-finite component or an unexpected dimension is
-//! rejected rather than stored.
-
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -20,32 +5,20 @@ use phoenix_core::{PhoenixError, Result};
 use phoenix_security::Secret as SecretType;
 use serde_json::{json, Value};
 
-/// The maximum size of an embedding response, in bytes. A vector is a few kilobytes;
-/// anything larger is a misconfigured endpoint.
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-/// The maximum number of texts one batch request may carry.
 const MAX_BATCH: usize = 64;
 
-/// The maximum number of dimensions a vector may have.
 const MAX_DIMENSIONS: usize = 8192;
 
-/// Produces embedding vectors for text.
 #[async_trait]
 pub trait Embedder: Send + Sync {
-    /// Host-safe local computation with no model/provider request. Unknown
-    /// embedders are conservatively treated as metered external capabilities.
     fn is_local_computation(&self) -> bool {
         false
     }
 
-    /// Embed one text.
     async fn embed(&self, text: &str) -> Result<Vec<f32>>;
 
-    /// Embed several texts.
-    ///
-    /// The default implementation embeds them one at a time. A provider with a real
-    /// batch endpoint overrides it.
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let mut vectors = Vec::with_capacity(texts.len());
         for text in texts {
@@ -54,36 +27,26 @@ pub trait Embedder: Send + Sync {
         Ok(vectors)
     }
 
-    /// The number of dimensions the vectors have, or zero when it is unknown.
     fn dimensions(&self) -> usize {
         0
     }
 
-    /// The name recorded alongside a stored vector.
     fn model_name(&self) -> &str {
         "unknown"
     }
 }
 
-/// The configuration of an embedding provider.
 #[derive(Debug, Clone)]
 pub struct EmbedderConfig {
-    /// The provider: `openai`, `ollama` or `gemini`.
     pub provider: String,
-    /// The base URL of the provider.
     pub base_url: String,
-    /// The model to embed with.
     pub model: String,
-    /// The API key, if the provider needs one.
     pub api_key: Option<SecretType>,
-    /// The request timeout, in milliseconds.
     pub timeout_ms: u64,
-    /// The expected number of dimensions, when the operator knows it.
     pub dimensions: Option<usize>,
 }
 
 impl EmbedderConfig {
-    /// Build a configuration for one provider.
     pub fn new(
         provider: impl Into<String>,
         base_url: impl Into<String>,
@@ -99,26 +62,22 @@ impl EmbedderConfig {
         }
     }
 
-    /// Attach an API key.
     pub fn with_api_key(mut self, api_key: SecretType) -> Self {
         self.api_key = Some(api_key);
         self
     }
 
-    /// Set the request timeout.
     pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = timeout_ms;
         self
     }
 
-    /// Declare the expected number of dimensions.
     pub fn with_dimensions(mut self, dimensions: usize) -> Self {
         self.dimensions = Some(dimensions);
         self
     }
 }
 
-/// Build the embedder a configuration describes.
 pub fn build_embedder(config: &EmbedderConfig) -> Result<Box<dyn Embedder>> {
     let provider = config.provider.to_lowercase();
     match provider.as_str() {
@@ -133,15 +92,6 @@ pub fn build_embedder(config: &EmbedderConfig) -> Result<Box<dyn Embedder>> {
     }
 }
 
-/// Build the embedder the configuration names.
-///
-/// The provider named by `memory.embedding_provider` is looked up in the provider
-/// list, so the base URL and the API key come from the same place every other model
-/// call gets them. `memory.embedding_base_url` overrides the base URL when the
-/// operator runs the embeddings somewhere else.
-///
-/// `Ok(None)` means the operator did not configure an embedding provider, and the
-/// caller should fall back to the local embedder.
 pub fn embedder_from_config(config: &phoenix_config::Config) -> Result<Option<Box<dyn Embedder>>> {
     let Some(name) = config
         .memory
@@ -175,7 +125,6 @@ pub fn embedder_from_config(config: &phoenix_config::Config) -> Result<Option<Bo
     }
     let mut embedder = EmbedderConfig::new(provider.kind.as_str(), base_url, model)
         .with_timeout_ms(config.memory.embedding_timeout_ms);
-    // The provider's secret was already resolved when the configuration was loaded.
     if !provider.api_key.is_empty() {
         embedder = embedder.with_api_key(provider.api_key.clone());
     }
@@ -185,7 +134,6 @@ pub fn embedder_from_config(config: &phoenix_config::Config) -> Result<Option<Bo
     Ok(Some(build_embedder(&embedder)?))
 }
 
-/// A shared HTTP client for the embedding providers.
 fn build_client(timeout_ms: u64) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms.max(1)))
@@ -198,7 +146,6 @@ fn build_client(timeout_ms: u64) -> Result<reqwest::Client> {
         })
 }
 
-/// Read one vector out of a JSON array, rejecting anything malformed.
 fn parse_vector(value: &Value) -> Result<Vec<f32>> {
     let array = value.as_array().ok_or_else(|| PhoenixError::Provider {
         provider: "embeddings".into(),
@@ -235,10 +182,6 @@ fn parse_vector(value: &Value) -> Result<Vec<f32>> {
     Ok(vector)
 }
 
-/// The OpenAI-compatible `/v1/embeddings` contract.
-///
-/// This is the contract every OpenAI-compatible server speaks: Ollama's OpenAI shim,
-/// vLLM, LM Studio, Together, and OpenAI itself.
 pub struct OpenAiCompatibleEmbedder {
     client: reqwest::Client,
     base_url: String,
@@ -348,7 +291,6 @@ impl Embedder for OpenAiCompatibleEmbedder {
     }
 }
 
-/// Ollama's `/api/embed` endpoint.
 pub struct OllamaEmbedder {
     client: reqwest::Client,
     base_url: String,
@@ -446,7 +388,6 @@ impl Embedder for OllamaEmbedder {
     }
 }
 
-/// Gemini's `batchEmbedContents` endpoint.
 pub struct GeminiEmbedder {
     client: reqwest::Client,
     base_url: String,
@@ -555,7 +496,6 @@ impl Embedder for GeminiEmbedder {
     }
 }
 
-/// The maximum response size an embedding endpoint may answer with.
 pub const fn max_response_bytes() -> usize {
     MAX_RESPONSE_BYTES
 }

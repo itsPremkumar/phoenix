@@ -1,17 +1,3 @@
-//! The subagent tools: plugin-format tool contributions.
-//!
-//! These implement [`phoenix_plugins::PhoenixTool`] so the plugin host can
-//! register them like any other tool: the same policy, approval, timeout and
-//! output-bound machinery as every built-in. Two tools ship:
-//!
-//! - **`delegate_task`** — spawn one child or a batch. The schema is built from
-//!   the runtime's registries at construction time, so the model sees exactly
-//!   the presets, roles and strategies that are actually available, and the
-//!   schema is deterministic for a given configuration (the prompt-cache rule
-//!   the delegation core fixes).
-//! - **`list_subagents`** — the monitoring surface: live runs, a run's
-//!   children, or a run's journal.
-
 use phoenix_core::{RiskLevel, ToolOutput, ToolSource, ToolSpec};
 use phoenix_plugins::PhoenixTool;
 use serde_json::{json, Value};
@@ -20,14 +6,12 @@ use crate::error::SubagentError;
 use crate::spawn::SpawnRequest;
 use crate::SubagentRuntime;
 
-/// The `delegate_task` tool.
 pub struct DelegateTaskTool {
     runtime: std::sync::Arc<SubagentRuntime>,
     spec: ToolSpec,
 }
 
 impl DelegateTaskTool {
-    /// Build the tool with a schema assembled from the runtime's registries.
     pub fn new(runtime: std::sync::Arc<SubagentRuntime>) -> Self {
         let presets: Vec<String> = runtime.presets().names();
         let roles: Vec<String> = runtime.roles().names();
@@ -129,7 +113,6 @@ impl DelegateTaskTool {
         Self { runtime, spec }
     }
 
-    /// Parse one tool call into a spawn request.
     pub fn parse_request(arguments: &Value) -> Result<SpawnRequest, SubagentError> {
         let goal = arguments
             .get("goal")
@@ -189,8 +172,6 @@ impl DelegateTaskTool {
         Ok(request)
     }
 
-    /// The spawn message, matching the delegation core's wording so callers
-    /// trained on either surface see the same thing.
     fn spawn_message(run_id: &str) -> String {
         format!(
             "Subagent started. Collect its result with run_id `{run_id}` or inspect it with \
@@ -227,7 +208,6 @@ impl PhoenixTool for DelegateTaskTool {
 
 impl DelegateTaskTool {
     async fn dispatch(&self, arguments: &Value) -> Result<(String, Value), SubagentError> {
-        // A batch of tasks fans out; a single goal spawns one child.
         if let Some(tasks) = arguments.get("tasks").and_then(Value::as_array) {
             if !tasks.is_empty() {
                 return self.dispatch_batch(arguments, tasks).await;
@@ -287,14 +267,12 @@ impl DelegateTaskTool {
     }
 }
 
-/// The `list_subagents` tool: the monitoring surface.
 pub struct ListSubagentsTool {
     runtime: std::sync::Arc<SubagentRuntime>,
     spec: ToolSpec,
 }
 
 impl ListSubagentsTool {
-    /// Build the tool over one runtime.
     pub fn new(runtime: std::sync::Arc<SubagentRuntime>) -> Self {
         let spec = ToolSpec::new(
             "list_subagents",
@@ -492,7 +470,6 @@ mod tests {
             .to_string();
         assert!(output.content.contains(&run_id));
 
-        // The spawned run is collectable through the runtime.
         let record = runtime.store().get(&run_id).await.unwrap().unwrap();
         assert_eq!(record.preset.as_deref(), Some("quick-research"));
     }

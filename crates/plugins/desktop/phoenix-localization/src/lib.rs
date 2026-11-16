@@ -1,7 +1,3 @@
-//! Lightweight localization registry for high-visibility TUI strings.
-//!
-//! This intentionally covers UI chrome only. It does not change model prompts,
-//! model output language, provider behavior, or media payload semantics.
 use rust_i18n::i18n;
 include!(concat!(env!("OUT_DIR"), "/i18n_init.rs"));
 mod localization_backend;
@@ -70,7 +66,6 @@ impl Locale {
         }
     }
 
-    /// Every locale the TUI exposes in pickers and runtime resolution.
     pub fn shipped() -> &'static [Self] {
         &[
             Self::En,
@@ -91,7 +86,6 @@ impl Locale {
         ]
     }
 
-    /// Complete UI packs held to `en.json` parity.
     pub fn shipped_complete() -> &'static [Self] {
         &[
             Self::En,
@@ -204,7 +198,6 @@ pub enum MessageId {
     RequestImageWindow,
     ImageCountRejected,
     ProviderToolCallMissing,
-    // First-run anonymous usage disclosure.
     TelemetryNoticeDefaultOn,
     TelemetryNoticeHeadline,
     TelemetryNoticeBody,
@@ -223,7 +216,6 @@ pub enum MessageId {
     TelemetryPreferenceDisabledWithWarning,
     TelemetryPreferenceDisabledForSession,
     TelemetryPreferenceSaveFailed,
-    // StatusPicker — `/statusline` multi-select footer-item picker.
     StatusPickerTitle,
     StatusPickerInstruction,
     StatusPickerActionToggle,
@@ -243,7 +235,6 @@ pub enum MessageId {
     StatusPickerOutputRateHint,
     StatusPickerWorkspaceHint,
     StatusPickerGitBranchHint,
-    // Hotbar setup wizard chrome and validation.
     HotbarSetupTitle,
     HotbarSetupSourceApp,
     HotbarSetupSourceSlash,
@@ -516,7 +507,6 @@ pub enum MessageId {
     AutoReviewReceiptDeterministicBlocked,
     AutoReviewReceiptHeld,
     FooterHintEscInterrupt,
-    /// `{enter}` and `{steer}` are key names composed in code.
     PostureHintEnterAgain,
     PermissionsPostureHeader,
     PermissionsPostureAsk,
@@ -1063,20 +1053,12 @@ pub enum MessageId {
     KbPasteAttach,
     KbCopySelection,
     ClipboardSshPasteHint,
-    /// Copy receipt when a native clipboard confirmed the write.
     ClipboardCopied,
-    /// Copy receipt when the text went to the terminal (OSC 52 / tmux),
-    /// which never acknowledges it.
     ClipboardSentToTerminal,
-    /// Cut when only the terminal took the copy: the text is kept, because
-    /// the terminal never confirms it.
     ClipboardCutKeptText,
-    /// Paste found nothing: the clipboard read came back empty or failed.
     ClipboardNothingToPaste,
     ClipboardCopyFailed,
     ComposerOversizedSubmitHeld,
-    /// Short toast form of [`Self::ComposerOversizedSubmitHeld`]; the toast row
-    /// sheds clauses to fit, so the full text goes to the transcript instead.
     ComposerOversizedSubmitHeldShort,
     KbContextMenu,
     KbPointerScroll,
@@ -1194,14 +1176,12 @@ pub enum MessageId {
     HomeOperateModeTip,
     HomeOperateModeFleetTip,
     HomeGoalModeTip,
-    // Onboarding screens — calm first-run welcome (#3938 rewrite).
     OnboardWelcomeTitle,
     OnboardWelcomeLead,
     OnboardWelcomeBegin,
     OnboardActionBack,
     OnboardActionExit,
     OnboardStepsTitle,
-    // Onboarding screens — language picker.
     OnboardLanguageTitle,
     OnboardLanguageBlurb,
     OnboardLanguagePick,
@@ -1220,7 +1200,6 @@ pub enum MessageId {
     StepfunPlanApiKeyHint,
     StepfunPlanRouteHint,
     OnboardApiKeyRejectedEnv,
-    // Onboarding screens — workspace trust prompt.
     OnboardTrustTitle,
     OnboardTrustQuestion,
     OnboardTrustLocationPrefix,
@@ -1242,22 +1221,17 @@ pub enum MessageId {
     RedactionGateActionConfirm,
     RedactionGateActionKeep,
     RedactionGateActionQuit,
-    // Startup gate — second-stage final confirmation before the opt-out
-    // really takes effect.
     RedactionGateConfirmTitle,
     RedactionGateConfirmQuestion,
     RedactionGateActionBack,
-    // Onboarding screens — explicit offline ("explore") choice (#3927).
     OnboardOfflineOption,
     OnboardOfflineNotice,
-    // Onboarding screens — ready screen and the seeded first task.
     OnboardReadyTitle,
     OnboardReadyLead,
     OnboardReadyStart,
     OnboardReadyCustomize,
     OnboardSeedCodeProject,
     OnboardSeedFolder,
-    // Constitution-first setup wizard.
     SetupWizardTitle,
     SetupWizardWhy,
     SetupWizardProgress,
@@ -1435,7 +1409,6 @@ pub enum MessageId {
     SetupReportNextActionOperate,
     SetupReportNextActionRequired,
     SetupReportRecorded,
-    // Context menu.
     CtxMenuTitle,
     CtxMenuCopySelection,
     CtxMenuCopySelectionDesc,
@@ -1461,42 +1434,25 @@ pub enum MessageId {
     CtxMenuContextInspectorDesc,
     CtxMenuHelp,
     CtxMenuHelpDesc,
-    /// Right-click menu: pin/unpin the host terminal window into an
-    /// always-on-top mini window.
     CtxMenuWindowPin,
-    /// Right-click menu: unpin label shown while the window is pinned.
     CtxMenuWindowUnpin,
-    /// Right-click menu: description for the window-pin entry.
     CtxMenuWindowPinDesc,
-    /// Right-click menu: a work-surface row's own command, `{command}`.
     CtxMenuRunCommand,
     CtxMenuOpen,
-    /// Right-click menu on an agent row: the one agent destination.
     CtxMenuFocusAgent,
     CtxMenuFocusAgentDesc,
     CtxMenuCopyId,
     CtxMenuCopyRow,
     CtxMenuStopAgent,
-    /// Right-click menu: stop a work item (job, task, workflow run).
     CtxMenuStopWork,
-    /// Right-click menu: label an armed destructive row shows until the
-    /// second activation runs it.
     CtxMenuConfirmArmed,
-    /// Open in editor refused at launch: `{path}` is no longer a regular
-    /// file inside the workspace reached without links.
     CtxMenuEditorRefused,
-    /// `/pin` command description (always-on-top mini-window toggle).
     CmdPinDescription,
-    /// Status toast: host window is now the always-on-top mini window.
     WindowPinActive,
-    /// Status toast: host window restored from the pinned mini window.
     WindowPinReleased,
-    /// Status toast: window change failed or was not observed before timeout.
     WindowPinFailed,
-    // Agent fanout card.
     FanoutCounts,
 
-    // App mode picker (names, hints) and composer vim indicator.
     AppModeAgent,
     AppModeAuto,
     AppModeYolo,
@@ -1511,7 +1467,6 @@ pub enum MessageId {
     VimModeInsert,
     VimModeVisual,
 
-    // Approval dialog — risk badges, category labels, field labels, options.
     ApprovalEffectReadsOnly,
     ApprovalEffectChangesFiles,
     ApprovalRiskDestructive,
@@ -1569,7 +1524,6 @@ pub enum MessageId {
     ApprovalIntentLabel,
     ApprovalMoreLines,
     ApprovalAutoDeniedSession,
-    // Sandbox elevation dialog.
     ElevationTitleRequired,
     ElevationFieldTool,
     ElevationFieldCmd,
@@ -1588,7 +1542,6 @@ pub enum MessageId {
     ElevationOptionFullAccessDesc,
     ElevationOptionAbortDesc,
 
-    // Context compaction status and errors.
     ContextAutoCompacting,
     ContextManualCompacting,
     ContextCompactionQueued,
@@ -1644,7 +1597,6 @@ pub enum MessageId {
     CtxInspChangesByTurn,
     CtxInspStablePrefixOnly,
     CtxInspCacheTip,
-    // Tool family labels (card headers, sidebar, footer).
     ToolFamilyRead,
     ToolFamilyPatch,
     ToolFamilyRun,
@@ -1655,7 +1607,6 @@ pub enum MessageId {
     ToolFamilyVerify,
     ToolFamilyThink,
     ToolFamilyGeneric,
-    // Tool execution receipt labels (card headers).
     ToolReceiptDone,
     ToolReceiptLinesSingular,
     ToolReceiptLinesPlural,
@@ -1674,7 +1625,6 @@ pub enum MessageId {
     TodoStatusInProgress,
     TodoStatusCompleted,
     TodoStatusCancelled,
-    // Voice commands (/voice, /voice-send, /voice-control)
     CmdVoiceDescription,
     CmdVoiceSendDescription,
     CmdVoiceControlDescription,
@@ -1690,12 +1640,9 @@ pub enum MessageId {
     VoiceErrEmptySend,
     VoiceErrTooShort,
     VoiceRecording,
-    /// Recording ends on its own after a short silence; nothing reads keys
-    /// while the capture runs, so the cue names the pause, not a key.
     VoiceRecordingStopHint,
     VoiceProcessing,
     VoiceTranscribed,
-    // Notifications (turn/agent completion).
     NotificationApprovalNeeded,
     NotificationInputNeeded,
     NotificationElevationNeeded,
@@ -1739,7 +1686,6 @@ pub enum MessageId {
     BackgroundFilesChanged,
     NotificationBackgroundStopped,
     NotificationFullResultPointer,
-    // Footer chips.
     FooterWorkedChip,
     FooterPermissionKeyHint,
     ApprovalSummaryRunCommand,
@@ -1772,12 +1718,9 @@ pub enum MessageId {
     ApprovalSummaryMcpTool,
     ApprovalSummaryUseName,
     ApprovalSummaryUseTool,
-    // Fleet setup wizard.
     FleetDraftTitle,
     FleetDraftHeader,
-    // Remote setup on-ramp.
     SetupRemoteOnRampText,
-    // Approval dialog — localized descriptions.
     ApprovalDescSafe,
     ApprovalDescFileWrite,
     ApprovalDescShell,
@@ -1786,7 +1729,6 @@ pub enum MessageId {
     ApprovalDescMcpAction,
     ApprovalDescAgent,
     ApprovalDescUnknown,
-    // Approval impact summaries.
     ApprovalImpactSafe,
     ApprovalImpactFileWrite,
     ApprovalImpactShell,
@@ -1795,7 +1737,6 @@ pub enum MessageId {
     ApprovalImpactMcpAction,
     ApprovalImpactAgent,
     ApprovalImpactUnknown,
-    // Approval detail labels.
     ApprovalLabelCommand,
     ApprovalLabelDir,
     ApprovalLabelFile,
@@ -1810,10 +1751,8 @@ pub enum MessageId {
     ApprovalLabelAction,
     ApprovalLabelType,
     ApprovalLabelPrompt,
-    // Approval header labels.
     ApprovalLabelAbout,
     ApprovalLabelImpact,
-    // Setup wizard — constitution file state.
     SetupConstitutionFileNotChecked,
     SetupConstitutionFileMissing,
     SetupConstitutionFileLoadedSelected,
@@ -1823,7 +1762,6 @@ pub enum MessageId {
     SetupConstitutionFileInvalid,
     SetupConstitutionFileUnreadable,
     SetupConstitutionFilePathError,
-    // Setup wizard — expert override state.
     SetupExpertOverrideNotChecked,
     SetupExpertOverrideMissing,
     SetupExpertOverrideActive,
@@ -1831,33 +1769,24 @@ pub enum MessageId {
     SetupExpertOverrideEmpty,
     SetupExpertOverrideUnreadable,
     SetupExpertOverridePathError,
-    // Setup wizard — autonomy fallback.
     SetupAutonomyUnspecified,
-    // Setup wizard — purpose labels.
     SetupGuidedPurposeCoding,
     SetupGuidedPurposeResearch,
     SetupGuidedPurposeOperations,
     SetupGuidedPurposeMixed,
-    // Setup wizard — purpose about descriptions.
     SetupGuidedPurposeAboutCoding,
     SetupGuidedPurposeAboutResearch,
     SetupGuidedPurposeAboutOperations,
     SetupGuidedPurposeAboutMixed,
-    // Setup wizard — working style descriptions.
     SetupGuidedStyleCoding,
     SetupGuidedStyleResearch,
     SetupGuidedStyleOperations,
     SetupGuidedStyleMixed,
-    // Setup wizard — evidence labels.
     SetupGuidedEvidenceAssumptions,
     SetupGuidedEvidenceTestsAndReceipts,
     SetupGuidedEvidenceReleaseReceipts,
-    // Setup wizard — guided answer notes.
     SetupGuidedNotes,
-    // Underwater launch screen (pre-session menu + worktree flow).
     LaunchStartTitle,
-    /// Arming line for a clicked recent-work row. Resuming replaces the whole
-    /// session context, so the click arms and a second activation confirms.
     LaunchResumeConfirm,
     LaunchResumeConfirmTitle,
     LaunchResumeConfirmBody,
@@ -1915,24 +1844,18 @@ pub enum MessageId {
     LaunchMenuQuit,
     LaunchNoticeClaude,
     ReceiptSessionHooks,
-    // Underwater shell phase words (footer status band).
     PhaseIdle,
     PhaseDraft,
     PhaseWorking,
     PhaseReasoning,
     PhaseReading,
     PhaseUsingTool,
-    /// Live sub-users (agent spawns) are running — reading differently from
-    /// tool work so the shell can signal orchestration.
     PhaseSubagents,
-    /// Metered verification pass (tests/checks) — distinct from `working`
-    /// so checking reads differently from searching (ocean state model).
     PhaseVerifying,
     PhaseWaitingOnYou,
     PhaseDone,
     PhaseFailed,
     PhaseFinishing,
-    // Underwater header chips: mode and permission words.
     ChipModeAct,
     ChipModePlan,
     ChipModeOperate,
@@ -1942,7 +1865,6 @@ pub enum MessageId {
     ChipPermissionFullAccess,
     ChipPermissionNever,
     PermissionsChangedReceipt,
-    // Underwater footer right-hand hint words (keys stay literal in code).
     FooterHintKeys,
     FooterHintOutput,
     FooterHintContext,
@@ -1955,7 +1877,6 @@ pub enum MessageId {
     InfoLineAutomation,
     InfoLineNotConnected,
     InfoLineThinking,
-    // Session metrics strip short labels (phase strip ledger and /status).
     SessionMetricsTurn,
     SessionMetricsTurns,
     SessionMetricsStep,
@@ -1975,7 +1896,6 @@ pub enum MessageId {
     SessionMetricsCache,
     SessionMetricsInput,
     SessionMetricsStatusLine,
-    // `/status` report labels and runtime summaries.
     StatusLabelRoute,
     StatusLabelDirectory,
     StatusLabelProjectDocs,
@@ -2036,11 +1956,9 @@ pub enum MessageId {
     StatusSafetyDisabledSetuidAllowed,
     StatusSafetyExternal,
     StatusPointers,
-    // Underwater post-launch empty state.
     EmptyStateNoGit,
     EmptyStateMcpLabel,
     EmptyStatePrompt,
-    // Session picker surface.
     SessionsSurfaceTitle,
     SessionsPaneTitle,
     SessionsHistoryPaneTitle,
@@ -2116,7 +2034,6 @@ pub enum MessageId {
     SessionsTimeMinutesAgo,
     SessionsTimeHoursAgo,
     SessionsTimeDaysAgo,
-    // Compact context inspector (Alt+C surface).
     CtxInspRowSystemPrompt,
     CtxInspRowMessages,
     CtxInspRowFree,
@@ -2139,7 +2056,6 @@ pub enum MessageId {
     CtxInspCompactionAssistantKept,
     CtxInspAnchorsNone,
     CtxInspAnchorsPresent,
-    // Model picker route surface.
     RouteSurfaceTitle,
     RouteBrowseCatalog,
     RouteActionType,
@@ -2176,7 +2092,6 @@ pub enum MessageId {
     ProviderNoConfiguredTitle,
     ProviderNoConfiguredHint,
     ProviderNoCatalogModels,
-    // Provider picker — informed external-credential consent.
     ProviderExternalActionRevoke,
     ProviderExternalActionChoices,
     ProviderExternalActionReuseGrok,
@@ -2240,9 +2155,7 @@ pub enum MessageId {
     ProviderExternalSaveFailedToast,
     ProviderExternalRevokedToast,
     ProviderExternalRevokeFailedToast,
-    // Theme picker surface.
     ThemeSurfaceTitle,
-    // Fleet roster room.
     FleetRosterHeaderLabel,
     FleetRosterTabRoster,
     FleetRosterTabSetup,
@@ -2250,29 +2163,17 @@ pub enum MessageId {
     FleetRosterMembersCount,
     FleetRosterOperatorFirst,
     FleetRosterOperatorRow,
-    /// Roster row badge when a project file is winning the same id.
     FleetRosterShadowBadgeProjectOverride,
-    /// Roster row badge when a personal file exists but is ignored.
     FleetRosterShadowBadgePersonalIgnored,
-    /// Roster row badge when a personal file is winning the same id.
     FleetRosterShadowBadgePersonalOverride,
-    /// Roster row badge when `[fleet.profiles]` is winning the same id.
     FleetRosterShadowBadgeConfigOverride,
-    /// Detail-pane heading for the full per-id layer stack.
     FleetRosterLayersLabel,
-    /// Marker on the winning layer in the detail stack.
     FleetRosterLayerWins,
-    /// Marker on a displaced layer in the detail stack.
     FleetRosterLayerIgnored,
     FleetReadyNotice,
-    /// Sticky error when Fleet profile save cannot prove collision safety.
     FleetProfileIdentityVerifyFailed,
-    /// Sticky error when the drafted profile id collides with another file.
     FleetProfileIdConflict,
-    /// Sticky error when the drafted profile pins an unconfigured provider.
     FleetProfileProviderUnconfigured,
-    // The fleet as models: `/fleet models|add|remove`, the picker's ⇧F, and
-    // the fleet lines of `/models` (design MODEL-ROUTING-CATALOG §10 F1).
     FleetModelAdded,
     FleetModelAddedAs,
     FleetModelAddedCreatedNote,
@@ -2303,7 +2204,6 @@ pub enum MessageId {
     FleetRemoveUsage,
     FleetRemoveFailed,
     FleetToggleFailed,
-    // Fleet setup destination step and review actions (save-scope redesign).
     FleetDestStepTitle,
     FleetDestStepSubtitle,
     FleetDestProjectLabel,
@@ -2333,7 +2233,6 @@ pub enum MessageId {
     FleetReviewSavesTo,
     FleetModelRowBlockedNotice,
     FleetDestProjectDisabledSave,
-    // Workflow panel.
     WorkflowStatusWaiting,
     WorkflowStatusDegraded,
     WorkflowRunFailedToast,
@@ -2351,7 +2250,6 @@ pub enum MessageId {
     WorkflowReceiptUnknown,
     WorkflowReceiptProviderReported,
     WorkflowReceiptEstimated,
-    // Sidebar work strip.
     SidebarTasksLabel,
     TaskOwnershipUnverified,
     TaskInventoryUnavailable,
@@ -2409,18 +2307,14 @@ pub enum MessageId {
     CoordinationStatusProposed,
     CoordinationStatusAccepted,
     CoordinationStatusSuperseded,
-    // Composer slash menu.
     ComposerSlashMenuHint,
-    // Approval modal — repository law band.
     ApprovalRepoLawBadge,
     ApprovalRepoLawTitle,
     ApprovalRepoLawWarning,
     ApprovalRepoLawRuleLabel,
-    // Fuzzy file picker (@ attach overlay).
     FilePickerMatchSingular,
     FilePickerMatchesPlural,
     FilePickerScanning,
-    // Quiet action-triggered product guidance.
     BehavioralTipPlanning,
     BehavioralTipBackgroundReceipt,
     BehavioralTipClearedInput,
@@ -2431,7 +2325,6 @@ pub enum MessageId {
     ConfigLabelContextualTips,
     ConfigHintContextualTips,
     ContextualTipsNotSaved,
-    // Live-route settings lock (#2982): refusals and startup-default receipts.
     SettingLockedDuringTurn,
     SettingSubjectMode,
     SettingSubjectThinking,
@@ -2459,7 +2352,6 @@ pub enum MessageId {
     StartupDefaultSubjectThinking,
     StartupDefaultSubjectModel,
     StartupDefaultSubjectAll,
-    // Durable scheduled automation operator receipts.
     AutomationUsage,
     AutomationManagerUnavailable,
     AutomationListFailed,
@@ -2535,7 +2427,6 @@ pub enum MessageId {
     AutomationTaskLabel,
     AutomationDeletePreview,
     AutomationDeleteConfirmationStale,
-    // Activity-band slot and typed receipt cards (AUTOMATION-VISIBILITY §2).
     AutomationBandScheduled,
     AutomationReceiptFired,
     AutomationReceiptStarted,
@@ -2546,16 +2437,12 @@ pub enum MessageId {
     AutomationReceiptDeleted,
     AutomationRunLabel,
     AutomationDeletedRunsDetail,
-    /// Whale Teams state words, species, and jobs (crates/tui/src/tui/whales.rs).
     WhaleStateResting,
     WhaleStateThinking,
     WhaleStateWorking,
     WhaleStateWaiting,
     WhaleStateBlocked,
     WhaleStateOffline,
-    /// Parked-child status word and its recovery line (#5906). A child parked
-    /// at the parent's turn end is not "waiting for input": nothing will
-    /// answer it, so the surfaces name the state and the two ways out.
     AgentStatusParked,
     AgentStatusParkedRecovery,
     WhaleAnimalScout,
@@ -2642,7 +2529,6 @@ pub enum MessageId {
     ToastCouldNotSendIntoTurn,
     ToastHookBlockedFollowUp,
     ToastOfflineQueuedCount,
-    // Operate plan board chrome (contract tokens stay untranslated).
     OperateBoardHeader,
     OperateBoardBurnObserved,
     OperateBoardBurnNoCap,
@@ -2651,8 +2537,6 @@ pub enum MessageId {
     OperateBoardPlanMissing,
     OperateBoardPlanHeader,
     OperateBoardGantt,
-    // Tideline settings shell: categories, detail facts, sources, apply
-    // semantics, editor kinds, and navigation copy.
     ConfigCategoryAppearance,
     ConfigCategoryModelsProviders,
     ConfigCategoryFleet,
@@ -2833,11 +2717,7 @@ pub enum MessageId {
     AuthReplacedPreviousSignIn,
     AuthSameAccountAsBefore,
     AuthEnvTokenOutranksSignIn,
-    /// Hover label for the pinned user-prompt header above the transcript:
-    /// clicking the header jumps to the user message it names.
     PinnedPromptJumpToMessage,
-    /// Plan hand-off: the question asked when a Plan turn ends with open
-    /// To-do steps, its three choices, and the message sent on "Work".
     PlanHandoffHeader,
     PlanHandoffQuestion,
     PlanHandoffWorkAsk,
@@ -4170,7 +4050,6 @@ pub const ALL_MESSAGE_IDS: &[MessageId] = &[
     MessageId::SetupReportNextActionOperate,
     MessageId::SetupReportNextActionRequired,
     MessageId::SetupReportRecorded,
-    // Context menu.
     MessageId::CtxMenuTitle,
     MessageId::CtxMenuCopySelection,
     MessageId::CtxMenuCopySelectionDesc,
@@ -5520,12 +5399,6 @@ pub fn tr(locale: Locale, id: MessageId) -> Cow<'static, str> {
     rust_i18n::t!(format!("{id:?}"), locale = locale.tag())
 }
 
-/// Resolve a message by its registry key — the `MessageId` variant name.
-///
-/// The settings schema (the settings schema) names the string
-/// a setting shows rather than carrying its prose, so it needs to resolve a
-/// key it holds as a `&str`. An unknown key returns the key itself, which the
-/// schema binding test in `crate::tui::views` fails on.
 pub fn tr_key(locale: Locale, key: &'static str) -> Cow<'static, str> {
     rust_i18n::t!(key, locale = locale.tag())
 }
@@ -5638,8 +5511,6 @@ pub fn normalize_configured_locale(input: &str) -> Option<&'static str> {
     parse_locale(&normalized).map(Locale::tag)
 }
 
-/// Whether a configured locale selects a shipped pack that intentionally
-/// relies on English fallback for missing messages.
 #[must_use]
 pub fn configured_locale_is_partial_pack(input: &str) -> bool {
     let normalized = normalize_locale_input(input);
@@ -5653,9 +5524,6 @@ pub fn configured_locale_is_partial_pack(input: &str) -> bool {
     })
 }
 
-/// Human-facing list of accepted `locale` setting values, derived from the
-/// shipped packs so config hints and error messages cannot go stale as new
-/// locales land. `separator` is `", "` for prose and `" | "` for hints.
 #[must_use]
 pub fn configured_locale_values(separator: &str) -> String {
     let mut out = String::from("auto");
@@ -5706,10 +5574,6 @@ pub fn truncate_to_width(text: &str, max_width: usize) -> String {
     let limit = max_width - ellipsis_width;
     let mut out = String::new();
     let mut width = 0usize;
-    // Iterate extended grapheme clusters, not chars: a Devanagari conjunct
-    // (क + ् + ष), a combined mark (e + ́), or a ZWJ emoji sequence must
-    // never be cut apart — a trailing virama or orphaned combining mark
-    // renders as visibly broken shaping in the terminal.
     for cluster in text.graphemes(true) {
         let cluster_width = UnicodeWidthStr::width(cluster);
         if width + cluster_width > limit {
@@ -6023,10 +5887,6 @@ mod tests {
         }
     }
 
-    /// #5906: the parked-agent vocabulary is new copy on the busiest rows in
-    /// the product, so it gets the same hard parity gate coordination copy
-    /// has — and the recovery line must keep the tool tokens it names, or it
-    /// tells an operator to type a verb that does not exist.
     #[test]
     fn parked_agent_copy_is_translated_and_keeps_its_tool_verbs() {
         for locale in Locale::shipped_complete() {
@@ -6133,7 +5993,6 @@ mod tests {
             .keys()
             .filter(|key| key.starts_with("Automation"))
             .collect::<Vec<_>>();
-        // New room/editor strings are part of the same complete-pack contract.
         assert!(!automation_keys.is_empty());
 
         for locale in Locale::shipped_complete() {
@@ -6157,12 +6016,6 @@ mod tests {
         }
     }
 
-    /// The `/cost` and `/tokens` honesty block is assembled by `{placeholder}`
-    /// substitution, so a translation that drops or renames one silently ships a
-    /// line with a literal `{priced}` in it — or worse, omits the count that
-    /// makes the sentence true. Cost copy is exactly where a mistranslation
-    /// becomes a false claim about money, so it gets the same hard parity gate
-    /// the coordination pack has (#4318).
     #[test]
     fn cost_copy_has_raw_key_and_placeholder_parity_across_complete_packs() {
         let english = raw_locale_messages(Locale::En);
@@ -6171,12 +6024,10 @@ mod tests {
             .filter(|key| key.starts_with("CmdCost") || key.starts_with("CmdTokensCache"))
             .cloned()
             .collect::<Vec<_>>();
-        // Guard against the filter silently matching nothing after a rename.
         assert!(
             cost_keys.len() >= 12,
             "expected the full CmdCost*/CmdTokensCache* set, found {cost_keys:?}"
         );
-        // The keys this pass added must be in the set the gate covers.
         for required in [
             "CmdCostEstimateOnly",
             "CmdCostCoverage",
@@ -6216,12 +6067,6 @@ mod tests {
         }
     }
 
-    /// Key parity proves a pack *has* the subtotal and audited-route lines; it
-    /// does not prove anyone translated them. A pack that copies the English
-    /// string passes every structural gate and still ships English text to a
-    /// Japanese user — and these two lines are the ones that say a money figure
-    /// is incomplete and name the routes it was built from, which is exactly
-    /// the copy a reader must be able to understand (#4318).
     #[test]
     fn every_complete_pack_localizes_the_subtotal_and_audited_route_copy() {
         for locale in Locale::shipped_complete()
@@ -6249,9 +6094,6 @@ mod tests {
                     locale.tag()
                 );
             }
-            // The subtotal headline must still carry its amount, and must not
-            // reuse the complete-total wording — those two states are the whole
-            // point of having separate keys.
             let subtotal = tr(*locale, MessageId::CmdCostReportSubtotal);
             assert!(
                 subtotal.contains("{cost}"),
@@ -6264,7 +6106,6 @@ mod tests {
                 "{} cannot distinguish a subtotal from a complete total",
                 locale.tag()
             );
-            // The unknown headline names no amount at all.
             let unknown = tr(*locale, MessageId::CmdCostReportUnknown);
             assert!(
                 !unknown.contains("{cost}"),
@@ -6274,8 +6115,6 @@ mod tests {
         }
     }
 
-    /// Both money surfaces must say "estimate". `/tokens` quotes the same total
-    /// as `/cost`, so it cannot present it as settled while `/cost` hedges.
     #[test]
     fn every_complete_pack_marks_the_cost_total_as_an_estimate() {
         for locale in Locale::shipped_complete() {
@@ -6294,10 +6133,6 @@ mod tests {
         }
     }
 
-    /// `missing_message_ids` is blind to keys that exist in en but not in a
-    /// "complete" pack — the English fallback returns the English string, so
-    /// nothing looks missing. Keep the enum, en.json, and ALL_MESSAGE_IDS in
-    /// exact sync so every other parity gate actually sees every message.
     #[test]
     fn message_id_list_english_pack_stay_in_exact_sync() {
         let en = raw_locale_keys(Locale::En);
@@ -6320,9 +6155,6 @@ mod tests {
         );
     }
 
-    /// Raw key-set parity for every pack that claims completeness, in both
-    /// directions. This is the test that fails when a new en key ships
-    /// without translations instead of silently falling back to English.
     #[test]
     fn shipped_complete_packs_have_raw_key_parity_with_english() {
         let en = raw_locale_keys(Locale::En);
@@ -6347,9 +6179,6 @@ mod tests {
         }
     }
 
-    /// #6715 review: the sign-in account summary is filled by `{provider}` and
-    /// `{account}` substitution, so a pack that drops a placeholder or ships the
-    /// English sentence would silently name no account or stay untranslated.
     #[test]
     fn auth_sign_in_copy_is_translated_and_keeps_its_placeholders() {
         let english = raw_locale_messages(Locale::En);
@@ -6742,9 +6571,6 @@ mod tests {
         assert!(setup_intro.contains("Codewhale"));
         assert!(setup_intro.contains("宪章"));
         assert!(!setup_intro.contains("代码"));
-        // The romanized-brand guard lives on `setup_intro` above: the welcome
-        // lead names commands, not the product, so asserting "Codewhale" here
-        // would only force a brand into copy that does not need one (#5442).
         let welcome = tr(Locale::ZhHans, MessageId::OnboardWelcomeLead);
         assert!(!welcome.contains("代码"));
         assert!(
@@ -6758,10 +6584,6 @@ mod tests {
 
     #[test]
     fn home_quick_rows_name_flagship_capabilities_in_every_complete_pack() {
-        // #5442: /home must name the shipped surfaces a new user never finds
-        // from governance copy alone. First-run onboarding no longer carries a
-        // command tour — contextual help and /setup own that job — so the
-        // flagship-command guard lives on the /home surface that still shows it.
         for locale in Locale::shipped_complete() {
             for id in [
                 MessageId::HomeQuickWorkspace,
@@ -6791,9 +6613,6 @@ mod tests {
 
     #[test]
     fn home_quick_action_rows_share_one_command_column_in_every_pack() {
-        // The quick-action block is a fixed-width list. The command name and
-        // its padding are composed in English and must survive translation
-        // byte-for-byte, or the column goes ragged in that locale alone.
         const ROWS: &[MessageId] = &[
             MessageId::HomeQuickWorkspace,
             MessageId::HomeQuickRestore,
@@ -6824,9 +6643,6 @@ mod tests {
 
     #[test]
     fn restore_copy_never_promises_to_rewind_the_conversation() {
-        // #5442: `/restore` rolls *workspace files* back to a snapshot. `/undo`
-        // is what drops a conversation turn. Copy that says "rewind a turn"
-        // sends new users to the wrong command.
         for locale in Locale::shipped_complete() {
             let text = tr(*locale, MessageId::HomeQuickRestore);
             assert!(
@@ -6844,8 +6660,6 @@ mod tests {
 
     #[test]
     fn route_and_provider_picker_strings_are_translated_in_complete_locales() {
-        // High-visibility model/provider empty states and footers must not
-        // leak English through the fallback chain in complete packs.
         let ids = [
             MessageId::PickerActionMove,
             MessageId::PickerActionSwitch,
@@ -6889,9 +6703,6 @@ mod tests {
             for id in ids {
                 let localized = tr(*locale, id);
                 assert!(!localized.is_empty(), "{} empty for {id:?}", locale.tag());
-                // Catalan "models" is the correct translation of the English
-                // picker action — the words coincide. Every other id must
-                // differ from English, or the pack is leaking the fallback.
                 if matches!((*locale, id), (Locale::Ca, MessageId::PickerActionModels)) {
                     continue;
                 }
@@ -7065,9 +6876,6 @@ mod tests {
             "ExtensionsNoMatches",
             "ExtensionsProductChromeDescription",
             "ExtensionsProductPlaywrightDescription",
-            // The sentence that replaced the word "untrusted" is the most
-            // load-bearing prose on the panel: a pack that ships it in
-            // English has not localized the one row a person gets stuck on.
             "ExtensionsReviewExplainer",
         ];
         for locale in Locale::shipped_complete() {
@@ -7179,9 +6987,6 @@ mod tests {
 
     #[test]
     fn mode_picker_strings_are_translated_in_non_english_locales() {
-        // The mode hints are full sentences; every shipped non-English locale
-        // must provide a real translation rather than leaking the English
-        // string through the fallback chain.
         let sentences = [
             MessageId::AppModeAgentHint,
             MessageId::AppModeAutoHint,
@@ -7317,30 +7122,18 @@ mod tests {
         out
     }
 
-    // --- Unicode / CJK / terminal-width QA (issue #3488) -------------------
-    // `truncate_to_width` is the localization-layer truncation helper. These
-    // verify it clips by display width (never byte/char count), preserves
-    // semantic prefixes, never splits a grapheme cluster, and that mixed
-    // English/CJK rows wrap inside a narrow (40-col) and medium (80-col)
-    // terminal buffer without overflowing the column.
-
     #[test]
     fn truncate_to_width_clips_cjk_by_display_width_and_keeps_prefix_intact() {
-        // Each Han glyph is two columns. A 12-column budget fits the six-glyph
-        // title exactly, so no truncation/ellipsis happens and the prefix survives.
-        let title = "项目报告结果"; // 12 columns
+        let title = "项目报告结果";
         assert_eq!(truncate_to_width(title, 12), title);
 
-        // Oversized: clip on a whole-glyph boundary, append the ellipsis, and
-        // stay within the budget by display width.
-        let out = truncate_to_width("数据库迁移任务结果", 7); // 10 glyphs = 20 cols
+        let out = truncate_to_width("数据库迁移任务结果", 7);
         assert!(
             UnicodeWidthStr::width(out.as_str()) <= 7,
             "{out:?} overflowed"
         );
         assert!(out.ends_with('…'), "expected ellipsis, got {out:?}");
         assert!(!out.contains('\u{FFFD}'), "split a wide glyph: {out:?}");
-        // The kept body is whole wide glyphs (each two columns) — never a half cell.
         let body = out.strip_suffix('…').unwrap_or(&out);
         assert!(
             body.chars()
@@ -7350,7 +7143,6 @@ mod tests {
             "body exceeded budget-minus-ellipsis: {out:?}"
         );
 
-        // A semantic ASCII prefix (e.g. a status verb) survives when it fits.
         let row = "running 数据库迁移任务结果预览测试";
         let out = truncate_to_width(row, 16);
         assert!(
@@ -7363,15 +7155,12 @@ mod tests {
 
     #[test]
     fn truncate_to_width_never_splits_combining_marks_or_emoji() {
-        // Combining mark (U+0301) and ZWJ are zero-width; they must not be
-        // counted as columns and must never be cut mid-cluster into U+FFFD.
-        let cafe = "cafe\u{0301}"; // "café", 4 columns
+        let cafe = "cafe\u{0301}";
         assert_eq!(truncate_to_width(cafe, 10), cafe);
         let out = truncate_to_width("cafe\u{0301} overflow here", 6);
         assert!(UnicodeWidthStr::width(out.as_str()) <= 6);
         assert!(!out.contains('\u{FFFD}'));
 
-        // Emoji is two columns; truncation lands on a cluster boundary.
         let out = truncate_to_width("\u{1F433}\u{1F433}\u{1F433} whales everywhere", 5);
         assert!(UnicodeWidthStr::width(out.as_str()) <= 5);
         assert!(!out.contains('\u{FFFD}'));
@@ -7379,10 +7168,6 @@ mod tests {
 
     #[test]
     fn narrow_and_medium_terminal_wraps_mixed_width_rows_without_overflow() {
-        // Issue #3488 acceptance: at a 40-col (narrow, macOS-Terminal-like) and
-        // 80-col (medium) terminal, mixed English/CJK task titles and transcript
-        // lines must (a) truncate to the column by display width, and (b) wrap
-        // inside the buffer so no rendered row exceeds the terminal width.
         let fixtures = [
             "Task: 数据库迁移任务 — verify provider routing for issue #3488",
             "抹香鲸 is running codex/issue-3439-zhipu-glm-fixture @ issue-3439",
@@ -7390,7 +7175,6 @@ mod tests {
         ];
 
         for width in [40usize, 80] {
-            // (a) The truncation helper clips by display width.
             for fixture in fixtures {
                 let out = truncate_to_width(fixture, width);
                 assert!(
@@ -7403,8 +7187,6 @@ mod tests {
                 );
             }
 
-            // (b) Wrapping the full mixed-width line inside a buffer of `width`
-            // columns never lets a rendered row exceed the terminal width.
             for fixture in fixtures {
                 let area = Rect::new(0, 0, width as u16, 6);
                 let mut buf = Buffer::empty(area);
@@ -7430,14 +7212,6 @@ mod tests {
         }
     }
 
-    // --- Cyrillic script fixtures (ru/uk, #3092 / #4791) -------------------
-    // Russian and Ukrainian share the Cyrillic script but are different
-    // languages. These fixtures lock the failure modes seen in real
-    // machine-translated packs: Russian-only letters (ы/э/ъ) leaking into
-    // the Ukrainian pack, Ukrainian-only letters (і/ї/є/ґ) leaking into the
-    // Russian pack, untranslated English prose hiding behind the fallback,
-    // and one pack copied into the other.
-
     fn has_cyrillic(value: &str) -> bool {
         value
             .chars()
@@ -7450,11 +7224,6 @@ mod tests {
             .any(|ch| ('\u{0900}'..='\u{097F}').contains(&ch))
     }
 
-    /// Latin words remaining after the exempt categories are stripped:
-    /// `code spans`, {placeholders}, URLs, slash commands, env-style
-    /// ALL-CAPS tokens, and the product-term allowlist from
-    /// `locales/AGENTS.md`. Anything left over in a Cyrillic or Devanagari
-    /// string is mixed-language copy.
     fn latin_words_in_translated_copy(value: &str) -> Vec<String> {
         const ALLOWED: &[&str] = &[
             "codewhale",
@@ -7563,7 +7332,6 @@ mod tests {
             .collect()
     }
 
-    /// High-visibility chrome where mixed-language copy is most visible.
     const SCRIPT_FIXTURE_IDS: &[MessageId] = &[
         MessageId::ComposerPlaceholder,
         MessageId::HistorySearchTitle,
@@ -7624,8 +7392,6 @@ mod tests {
                 );
             }
         }
-        // The two packs are translations of the same source, not copies of
-        // each other: sentence-length fixtures must differ between ru and uk.
         for id in [
             MessageId::ComposerPlaceholder,
             MessageId::StatusPickerInstruction,
@@ -7669,8 +7435,6 @@ mod tests {
 
     #[test]
     fn no_shipped_locale_renders_a_missing_message_marker() {
-        // rust_i18n falls back to en for absent keys, so a "{MessageId}"
-        // debug string in the UI would mean the fallback chain itself broke.
         for locale in Locale::shipped() {
             assert!(
                 missing_message_ids(*locale).is_empty(),
@@ -7680,13 +7444,8 @@ mod tests {
         }
     }
 
-    // --- Devanagari grapheme safety (#4790 spike) --------------------------
-
     #[test]
     fn truncate_to_width_never_splits_devanagari_clusters() {
-        // क्ष is क + ् + ष — a single cluster. A budget landing inside it
-        // must drop the whole cluster; a dangling virama (U+094D) renders as
-        // visibly broken shaping (क् instead of a conjunct).
         let conjuncts = "क्षत्रिय ज्ञान श्रृंखला प्रत्यक्ष";
         for budget in [1usize, 2, 3, 5, 7, 40, 60, 80] {
             let out = truncate_to_width(conjuncts, budget);
@@ -7717,9 +7476,6 @@ mod tests {
 
     #[test]
     fn cyrillic_latin_extended_and_devanagari_rows_wrap_within_terminal_columns() {
-        // Width/grapheme QA for the v0.9.2 scripts at narrow (40), medium
-        // (60), and standard (80) terminal columns: truncation clips by
-        // display width and wrapped rows never overflow the buffer.
         let fixtures = [
             (
                 "ru",

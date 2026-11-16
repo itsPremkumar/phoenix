@@ -1,5 +1,3 @@
-//! Queued conversation message record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedMessage {
     pub id: String,

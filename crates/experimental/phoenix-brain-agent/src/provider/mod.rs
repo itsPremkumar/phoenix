@@ -1,9 +1,3 @@
-//! LLM Provider Abstraction Layer
-//!
-//! Provides a unified interface for interacting with different LLM providers.
-//! This file is declarations only — no function definitions live here
-//! (CONTRIBUTING.md).
-
 pub mod cooldown;
 pub mod error;
 pub mod json_repair;
@@ -14,13 +8,11 @@ pub(crate) mod r#trait;
 pub mod types;
 mod which;
 
-// Re-exports
 pub use error::{ProviderError, Result};
 pub use placeholder::PlaceholderProvider;
 pub use r#trait::{Provider, ProviderCapabilities, ProviderStream};
 pub use types::*;
 
-// Provider implementations
 pub mod anthropic;
 pub(crate) mod bare_tool_call_extractor;
 pub(crate) mod chain_order;

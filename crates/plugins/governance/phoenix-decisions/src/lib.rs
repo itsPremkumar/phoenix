@@ -1,39 +1,4 @@
-//! Exact-decision reuse.
 #![allow(unused_imports, unused_variables, dead_code)]
-//!
-//! Sometimes a question has already been answered and the answer has not changed. The
-//! agent asks "what does `main.rs` import?" twice in a session; the second answer costs
-//! a model call and a tool call and returns the same thing. This is a ring of decisions
-//! the runtime already made, keyed by a canonical form of the question.
-//!
-//! # The hard rule: only deterministic, side-effect-free work is cached
-//!
-//! A cached answer is only safe when re-deriving it would produce the same result. That
-//! means:
-//!
-//! * **Deterministic.** The same inputs must give the same output. A call that reads the
-//!   clock, a random source or a counter is not cacheable.
-//! * **Side-effect free.** Re-running it must not change anything. A write, a network
-//!   request and a shell command are never cacheable, however deterministic they look.
-//! * **Not stale.** The inputs must still be what they were. A file read is cacheable
-//!   only while the file's digest is unchanged.
-//!
-//! The cache therefore does not guess. It stores a **fingerprint** with every entry, and
-//! the caller is responsible for supplying one that captures the inputs. A caller that
-//! cannot supply a trustworthy fingerprint must not use the cache.
-//!
-//! # Three modes, and why the default is the cautious one
-//!
-//! | Mode | Behaviour |
-//! |------|-----------|
-//! | `off` | nothing is recorded and nothing is served |
-//! | `shadow` | decisions are recorded and counted, but the work is still done |
-//! | `live` | a matching decision is served instead of doing the work |
-//!
-//! `shadow` is the default, and it is the mode to run in first. It produces the
-//! accounting — how many calls would have been served, how many tokens they cost —
-//! *before* anything is served from the cache. Turning on `live` before the shadow
-//! numbers are known is how a stale decision reaches a user.
 
 pub mod decisions;
 pub mod plugin;
@@ -45,21 +10,15 @@ use phoenix_core::{Result, ToolOutput};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The largest number of entries the ring holds.
 pub const DEFAULT_CAPACITY: usize = 512;
 
-/// The largest a single decision's output may be.
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// How the cache behaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DecisionMode {
-    /// Nothing is recorded and nothing is served.
     Off,
-    /// Decisions are recorded and counted, but the work is still done.
     Shadow,
-    /// A matching decision is served instead of doing the work.
     Live,
 }
 
@@ -70,7 +29,6 @@ impl Default for DecisionMode {
 }
 
 impl DecisionMode {
-    /// The mode, parsed back.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "off" => DecisionMode::Off,
@@ -80,7 +38,6 @@ impl DecisionMode {
         })
     }
 
-    /// The mode's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             DecisionMode::Off => "off",
@@ -90,28 +47,14 @@ impl DecisionMode {
     }
 }
 
-/// The identity of a decision.
-///
-/// The key is derived from the tool, the canonical arguments and the fingerprint of the
-/// inputs. Every part of it is hashed, so the key never contains the arguments
-/// themselves and can never leak content into a log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionKey {
-    /// The hex SHA-256 of the canonical request.
     pub digest: String,
-    /// The tool the decision belongs to.
     pub tool: String,
-    /// The canonical form of the arguments.
     pub canonical: String,
 }
 
 impl DecisionKey {
-    /// Derive the key of a call.
-    ///
-    /// `fingerprint` captures the state the decision depends on — a file's digest, the
-    /// model's identity, whatever else makes the answer change. An empty fingerprint
-    /// means "the decision does not depend on anything outside the arguments", and it is
-    /// only correct for a call that is genuinely closed over its arguments.
     pub fn derive(tool: &str, arguments: &serde_json::Value, fingerprint: &str) -> Self {
         let canonical = canonicalize(arguments);
         let mut hasher = Sha256::new();
@@ -128,11 +71,6 @@ impl DecisionKey {
     }
 }
 
-/// The canonical form of a JSON value.
-///
-/// The object keys are sorted, so `{"a":1,"b":2}` and `{"b":2,"a":1}` produce the same
-/// canonical form. Without that, a model that reorders its arguments would miss the
-/// cache for no reason.
 pub fn canonicalize(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(map) => {
@@ -158,53 +96,36 @@ pub fn canonicalize(value: &serde_json::Value) -> String {
     }
 }
 
-/// A cached decision.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CachedDecision {
     pub key: DecisionKey,
-    /// The recorded output.
     pub output: String,
-    /// Whether the recorded output was an error.
     pub is_error: bool,
-    /// When the decision was recorded.
     pub recorded_at: DateTime<Utc>,
-    /// How many tokens the original call cost, when it is known.
     pub saved_tokens: u64,
 }
 
 impl CachedDecision {
-    /// The recorded output as a tool output.
     pub fn to_output(&self) -> ToolOutput {
         let mut output = ToolOutput::ok(self.output.clone());
         output.is_error = self.is_error;
-        // A cached failure is replayed as the failure it was: the cache does not
-        // remember whether the tool was broken or the work it did was.
         output.tool_failed = self.is_error;
         output
     }
 }
 
-/// What the cache has seen.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DecisionStats {
-    /// The calls that were offered to the cache.
     pub lookups: u64,
-    /// The calls that matched an existing decision.
     pub hits: u64,
-    /// The calls that did not match.
     pub misses: u64,
-    /// The decisions that were recorded.
     pub stored: u64,
-    /// The decisions that were served instead of doing the work.
     pub served: u64,
-    /// The decisions that were recorded but not served, because the mode is `shadow`.
     pub shadow_hits: u64,
-    /// The tokens the served decisions avoided.
     pub saved_tokens: u64,
 }
 
 impl DecisionStats {
-    /// The share of the lookups that matched.
     pub fn hit_rate(&self) -> f64 {
         if self.lookups == 0 {
             0.0
@@ -214,13 +135,11 @@ impl DecisionStats {
     }
 }
 
-/// The decision ring.
 #[derive(Debug, Clone)]
 pub struct DecisionCache {
     mode: DecisionMode,
     capacity: usize,
     entries: std::collections::HashMap<String, CachedDecision>,
-    /// The insertion order, for the least-recently-used eviction.
     order: Vec<String>,
     stats: DecisionStats,
 }
@@ -232,7 +151,6 @@ impl Default for DecisionCache {
 }
 
 impl DecisionCache {
-    /// Build a cache.
     pub fn new(mode: DecisionMode, capacity: usize) -> Self {
         Self {
             mode,
@@ -243,30 +161,22 @@ impl DecisionCache {
         }
     }
 
-    /// The cache's mode.
     pub fn mode(&self) -> DecisionMode {
         self.mode
     }
 
-    /// The cache's statistics.
     pub fn stats(&self) -> DecisionStats {
         self.stats.clone()
     }
 
-    /// The number of stored decisions.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Whether the cache holds nothing.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Look a decision up.
-    ///
-    /// The result says what the caller should do: serve the decision, do the work, or do
-    /// the work *and* record it.
     pub fn lookup(&mut self, key: &DecisionKey) -> Lookup {
         self.stats.lookups += 1;
         match self.entries.get(&key.digest) {
@@ -292,7 +202,6 @@ impl DecisionCache {
         }
     }
 
-    /// Record a decision.
     pub fn store(&mut self, key: DecisionKey, output: &str, is_error: bool, saved_tokens: u64) {
         if self.mode == DecisionMode::Off {
             return;
@@ -316,7 +225,6 @@ impl DecisionCache {
             )
             .is_some()
         {
-            // The entry was already there; its position does not change.
             return;
         }
         self.order.push(digest);
@@ -326,10 +234,6 @@ impl DecisionCache {
         }
     }
 
-    /// Look a decision up and record the outcome in one step.
-    ///
-    /// The caller does the work when the result is [`Lookup::Miss`], then hands the
-    /// result here.
     pub fn resolve(
         &mut self,
         key: &DecisionKey,
@@ -338,8 +242,6 @@ impl DecisionCache {
         match self.lookup(key) {
             Lookup::Serve(decision) => Ok(decision.to_output()),
             Lookup::ShadowHit(decision) => {
-                // The work is still done in shadow mode; that is the point of shadow
-                // mode: the accounting is real and the behaviour is unchanged.
                 let output = work()?;
                 self.store(key.clone(), &output.content, output.is_error, 0);
                 Ok(output)
@@ -352,7 +254,6 @@ impl DecisionCache {
         }
     }
 
-    /// Forget every decision and reset the statistics.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
@@ -360,14 +261,10 @@ impl DecisionCache {
     }
 }
 
-/// What a lookup found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup {
-    /// The decision can be served instead of doing the work.
     Serve(CachedDecision),
-    /// A matching decision exists, but the mode is `shadow`: do the work anyway.
     ShadowHit(CachedDecision),
-    /// No matching decision.
     Miss,
 }
 

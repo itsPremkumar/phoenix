@@ -1,5 +1,3 @@
-//! Autopilot HTTP routes and handlers for Phoenix Superagent.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

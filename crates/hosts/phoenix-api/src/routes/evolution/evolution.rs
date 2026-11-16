@@ -1,17 +1,3 @@
-//! The evolution routes: launching, observing, approving and rolling back self-evolution runs.
-//!
-//! The routes are deliberately thin. The workflow lives in `phoenix-evolution`'s service,
-//! which the command line uses too, so the two front ends cannot disagree about what a
-//! promotion requires.
-//!
-//! Two rules hold at the HTTP boundary:
-//!
-//! 1. **Nothing is promoted implicitly.** `POST /api/evolution/{id}/promote` refuses unless
-//!    the candidate was approved and the promotion gate still accepts it.
-//! 2. **A run never touches the live artifact.** A candidate is text; it becomes live only
-//!    through the promote route, and the previous version is always kept so it can be rolled
-//!    back.
-
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -31,7 +17,6 @@ use phoenix_skills::default_skill_dirs;
 use crate::{memory_owner_for_principal, AppState};
 use phoenix_security::identity::Principal;
 
-/// The evolution routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -65,104 +50,71 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Body of `POST /api/evolution`.
 #[derive(Debug, Deserialize)]
 pub struct StartEvolution {
-    /// What to optimise: `skill`, `prompt` or `tool_description`.
     pub target_kind: String,
-    /// The artifact's name. For a skill this is the skill's name.
     pub target_name: String,
-    /// Where the evaluation examples come from: `synthetic`, `golden` or `session_history`.
     #[serde(default)]
     pub dataset_source: Option<String>,
-    /// A JSON array of golden examples, used when the source is `golden`.
     #[serde(default)]
     pub dataset_json: Option<String>,
-    /// The model that evaluates the candidate.
     #[serde(default)]
     pub eval_model: Option<String>,
-    /// The model that generates candidates.
     #[serde(default)]
     pub optimizer_model: Option<String>,
-    /// How many iterations to run. Bounded by the configured maximum.
     #[serde(default)]
     pub iterations: Option<usize>,
-    /// How many candidates to generate per iteration. Bounded by the configured maximum.
     #[serde(default)]
     pub population_size: Option<usize>,
-    /// The current text of the target.
-    ///
-    /// A skill is read from disk and does not need this. A prompt or a tool description has no
-    /// canonical file, so the caller supplies the current text here.
     #[serde(default)]
     pub baseline: Option<String>,
 }
 
-/// Query of `GET /api/evolution`.
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
-    /// The target kind to filter by.
     #[serde(default)]
     pub kind: Option<String>,
-    /// The target name to filter by.
     #[serde(default)]
     pub target: Option<String>,
-    /// How many records to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// Body of `POST /api/evolution/{experiment_id}/approve`.
 #[derive(Debug, Deserialize)]
 pub struct ApproveBody {
-    /// The candidate to approve. The best candidate is used when this is absent.
     #[serde(default)]
     pub candidate_id: Option<String>,
-    /// Who made the decision.
     #[serde(default)]
     pub decided_by: Option<String>,
-    /// A note recorded with the decision.
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-/// Body of `POST /api/evolution/{experiment_id}/promote`.
 #[derive(Debug, Deserialize)]
 pub struct PromoteBody {
-    /// The candidate to promote. The approved candidate is used when this is absent.
     #[serde(default)]
     pub candidate_id: Option<String>,
-    /// Who authorised the promotion.
     #[serde(default)]
     pub decided_by: Option<String>,
-    /// A note recorded with the decision.
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-/// Body of `POST /api/evolution/{experiment_id}/rollback`.
 #[derive(Debug, Deserialize)]
 pub struct RollbackBody {
-    /// The version to restore. The previous version is used when this is absent.
     #[serde(default)]
     pub version: Option<i64>,
-    /// Who authorised the rollback.
     #[serde(default)]
     pub decided_by: Option<String>,
-    /// A note recorded with the decision.
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-/// The skill roots an evolution run may read from.
-///
-/// The current directory is the workspace, so the routes see the same skills the agent sees.
 fn skill_dirs() -> Vec<std::path::PathBuf> {
     let root = std::env::current_dir().ok();
     default_skill_dirs(root.as_deref())
 }
 
-/// The service for this request.
 fn repository_for(
     state: &AppState,
     principal: &Principal,
@@ -175,12 +127,9 @@ fn repository_for(
 fn service(state: &AppState, principal: &Principal) -> EvolutionService {
     let config = EvolutionConfig::from(&state.config.evolution);
     let registry = CandidateRegistry::new(repository_for(state, principal));
-    // The provider layer is shared with the agent runtime, so a run uses the same configured
-    // cloud or local models, the same circuit breaker and the same usage accounting.
     EvolutionService::new(registry, config, Some(state.models.clone()))
 }
 
-/// The engine's configuration for this run, with the request's overrides applied.
 fn run_config(state: &AppState, body: &StartEvolution) -> Result<EvolutionConfig, String> {
     let mut config = EvolutionConfig::from(&state.config.evolution);
     if let Some(model) = body
@@ -215,10 +164,6 @@ fn run_config(state: &AppState, body: &StartEvolution) -> Result<EvolutionConfig
         .map(|_| config)
 }
 
-/// Read the baseline text of a target.
-///
-/// A skill is read from disk. A prompt or a tool description is supplied by the caller in the
-/// request, because Phoenix does not own a single canonical file for either.
 fn baseline_text(
     body: &StartEvolution,
     baseline: Option<&str>,
@@ -231,7 +176,6 @@ fn baseline_text(
     }
     let text = match kind {
         TargetKind::Skill => {
-            // The skill name is validated before it reaches the filesystem.
             phoenix_evolution::skill::validate_skill_name(&target.name)
                 .map_err(|error| error.to_string())?;
             let document = phoenix_evolution::skill::find_skill(&target.name, None)
@@ -248,7 +192,6 @@ fn baseline_text(
     Ok((target, text))
 }
 
-/// `GET /api/evolution/targets` — the artifacts that can be optimised.
 async fn list_targets(_state: State<AppState>) -> Response {
     let mut targets: Vec<Value> = Vec::new();
     for dir in skill_dirs() {
@@ -299,7 +242,6 @@ async fn list_targets(_state: State<AppState>) -> Response {
     Json(json!({"data": targets})).into_response()
 }
 
-/// `GET /api/evolution/config` — the configured bounds.
 async fn get_config(State(state): State<AppState>) -> Response {
     let config = &state.config.evolution;
     Json(json!({
@@ -326,7 +268,6 @@ async fn get_config(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// `GET /api/evolution` — the experiment history.
 async fn list_experiments(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
@@ -344,7 +285,6 @@ async fn list_experiments(
     Json(json!({"data": data})).into_response()
 }
 
-/// The JSON shape of an experiment.
 fn experiment_json(row: &phoenix_storage_surrealdb::evolution::EvolutionExperimentRow) -> Value {
     json!({
         "id": row.id,
@@ -361,7 +301,6 @@ fn experiment_json(row: &phoenix_storage_surrealdb::evolution::EvolutionExperime
     })
 }
 
-/// `GET /api/evolution/{experiment_id}` — one experiment's state.
 async fn get_experiment(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -383,7 +322,6 @@ async fn get_experiment(
     }
 }
 
-/// `GET /api/evolution/{experiment_id}/candidates` — the candidates a run produced.
 async fn list_candidates(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -416,7 +354,6 @@ async fn list_candidates(
     Json(json!({"data": data})).into_response()
 }
 
-/// `GET /api/evolution/{experiment_id}/evaluations` — the scores a run earned.
 async fn list_evaluations(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -445,7 +382,6 @@ async fn list_evaluations(
     Json(json!({"data": data})).into_response()
 }
 
-/// `GET /api/evolution/{experiment_id}/report` — the exportable JSON report.
 async fn export_report(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -503,7 +439,6 @@ async fn export_report(
     Json(report).into_response()
 }
 
-/// `POST /api/evolution` — start a run.
 async fn start_evolution(
     State(state): State<AppState>,
     principal: Principal,
@@ -535,8 +470,6 @@ async fn start_evolution(
         }
     };
 
-    // The dataset is built once up front so a malformed golden set is refused before the
-    // run starts.
     if let Err(error) = build_dataset(
         &config,
         source,
@@ -595,7 +528,6 @@ async fn start_evolution(
     .into_response()
 }
 
-/// `POST /api/evolution/{experiment_id}/approve` — approve a candidate.
 async fn approve_candidate(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -623,7 +555,6 @@ async fn approve_candidate(
     }
 }
 
-/// `POST /api/evolution/{experiment_id}/promote` — promote an approved candidate.
 async fn promote_candidate(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -653,7 +584,6 @@ async fn promote_candidate(
     }
 }
 
-/// `POST /api/evolution/{experiment_id}/rollback` — restore a previous version.
 async fn rollback_target(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
@@ -682,7 +612,6 @@ async fn rollback_target(
     }
 }
 
-/// `GET /api/evolution/versions` — the version history of a target.
 async fn list_versions(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,

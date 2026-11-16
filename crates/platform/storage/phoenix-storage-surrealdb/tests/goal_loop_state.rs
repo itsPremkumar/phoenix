@@ -1,11 +1,3 @@
-//! Goal-loop operator state (`Paused`/`Cancelled`) exercised against real isolated SurrealDB.
-//!
-//! `/goal pause|resume|cancel` and `/loop pause|resume` sit on
-//! `GoalRepository::set_goal_state`; these tests pin the durable semantics the
-//! slash commands promise: a paused loop stops being the thread's active loop,
-//! resumes back into rotation, and a judged turn cannot resurrect an operator-
-//! stopped loop.
-
 use phoenix_storage_surrealdb::{GoalState, Judgement, SurrealRepositories, Verdict};
 
 async fn repositories() -> SurrealRepositories {
@@ -37,8 +29,6 @@ async fn a_paused_loop_leaves_the_active_rotation_and_resume_restores_it() {
         .unwrap();
     assert_eq!(state, GoalState::Paused);
 
-    // Pausing removes the loop from dispatch: the agent driver reads
-    // `active_goal_loop` and stops continuing when it is gone.
     assert!(repositories
         .goals
         .active_goal_loop("thread-1")
@@ -88,7 +78,6 @@ async fn a_judged_turn_does_not_resurrect_a_paused_loop() {
         .await
         .unwrap()
         .is_none());
-    // The turn itself is still recorded as evidence.
     assert_eq!(repositories.goals.list_goal_turns(&goal_id).await.unwrap().len(), 1);
 }
 
@@ -141,8 +130,6 @@ async fn one_owners_pause_does_not_touch_another_owners_loop() {
         .await
         .unwrap();
 
-    // The same repositories instance re-scoped to a different owner must not
-    // see — or be able to stop — alice's loop.
     let other = repositories.goals.scoped_to("mallory");
     assert!(other.get_goal_loop(&goal_id).await.unwrap().is_none());
     assert!(other.set_goal_state(&goal_id, GoalState::Paused).await.is_err());
@@ -160,12 +147,10 @@ async fn one_owners_pause_does_not_touch_another_owners_loop() {
 
 #[test]
 fn goal_state_parse_keeps_preexisting_rows_readable() {
-    // Rows written before Paused/Cancelled existed must parse unchanged.
     assert_eq!(GoalState::parse("active"), GoalState::Active);
     assert_eq!(GoalState::parse("satisfied"), GoalState::Satisfied);
     assert_eq!(GoalState::parse("failed"), GoalState::Failed);
     assert_eq!(GoalState::parse("exhausted"), GoalState::Exhausted);
-    // The new states round-trip, and unknown spellings keep the fallback.
     assert_eq!(GoalState::parse("paused"), GoalState::Paused);
     assert_eq!(GoalState::parse("cancelled"), GoalState::Cancelled);
     assert_eq!(GoalState::parse("mystery"), GoalState::Active);

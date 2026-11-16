@@ -1,8 +1,3 @@
-//! `compat` validation for catalog entries: keys must match the schema
-//! the model's `api` selects, values their declared type. The check is
-//! structural per the TS validators, deliberately independent of the
-//! permissive `phoenix_agent_types` wire structs.
-
 use serde_json::Value;
 
 const OPENAI_COMPLETIONS_KEYS: &[&str] = &[
@@ -42,15 +37,6 @@ const THINKING_FORMATS: &[&str] = &[
     "qwen-chat-template",
 ];
 
-/// Whether a catalog entry's `compat` object is valid for its `api`.
-///
-/// `None` (no compat) is always valid. APIs without a declared compat shape
-/// reject every compat object: catalog data can only select among transports
-/// the client knows, and unknown compat surfaces are exactly that.
-///
-/// # Panics
-///
-/// Never panics: the key-table `expect` is unreachable behind the preceding `keys.is_none()` guard.
 #[must_use]
 pub fn is_model_compat(api: &str, compat: Option<&serde_json::Map<String, Value>>) -> bool {
     let Some(compat) = compat else {
@@ -76,7 +62,6 @@ pub fn is_model_compat(api: &str, compat: Option<&serde_json::Map<String, Value>
 
 fn field_valid(api: &str, key: &str, value: &Value) -> bool {
     if api != "openai-completions" {
-        // Responses/anthropic compat: every declared key is a boolean.
         return value.is_boolean();
     }
     match key {

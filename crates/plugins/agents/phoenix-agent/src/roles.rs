@@ -1,9 +1,3 @@
-//! Plugin contributions for the specialist roles already understood by Phoenix.
-//!
-//! The canonical role vocabulary remains in `phoenix-core` for persisted/API compatibility.
-//! These adapters make its focus instructions discoverable and lifecycle-managed without
-//! turning a role into a permission or tool grant.
-
 #[derive(Debug, Clone, Copy)]
 pub struct SpecialistRoleExtension(pub phoenix_core::SpecialistRole);
 

@@ -1,14 +1,7 @@
-//! `phoenix context` — inspect the context window archive.
-//!
-//! A context window is the complete set of messages the model was holding when the
-//! window filled up and the conversation had to be compacted. The archive keeps those
-//! windows whole, so a long-running task can be read back one window at a time.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 
-/// List the archived windows of a thread, oldest first.
 pub async fn list(thread_id: &str, limit: usize, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false).await?;
@@ -16,7 +9,6 @@ pub async fn list(thread_id: &str, limit: usize, json: bool) -> Result<()> {
         .parse::<ThreadId>()
         .with_context(|| format!("`{thread_id}` is not a thread id"))?;
     let mut windows = store.list_context_windows(&id.to_string(), limit).await?;
-    // The store returns the newest first; a sequence of windows reads oldest first.
     windows.reverse();
     if json {
         let payload: Vec<_> = windows
@@ -70,7 +62,6 @@ pub async fn list(thread_id: &str, limit: usize, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Read one archived window back, message by message.
 pub async fn show(
     thread_id: &str,
     window: i64,
@@ -144,7 +135,6 @@ pub async fn show(
     Ok(())
 }
 
-/// Search every archived window of a thread.
 pub async fn search(thread_id: &str, query: &str, limit: usize, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false).await?;

@@ -1,61 +1,29 @@
-//! The failure taxonomy for a node's work.
-//!
-//! A run that stops says "something went wrong" and leaves a free-form message. That is
-//! not enough to act on: the operator has to read the message to learn whether to retry,
-//! to fix a credential, or to ask a human.
-//!
-//! The taxonomy answers that question with a *class* and a *rule*. There are nineteen
-//! classes, each with the rule that produced it, and the rule is disclosed so a reader can
-//! check the classification instead of trusting it. A failure that matches no rule is
-//! `unknown` — never a class that suggests the work was fine.
-
 use crate::error::PhoenixError;
 
-/// Why a node's work stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeFailureClass {
-    /// The credential was missing, expired or rejected.
     Auth,
-    /// The provider asked the caller to slow down.
     RateLimit,
-    /// A security control refused the action.
     SecurityBlock,
-    /// The process sandbox refused the action.
     SandboxDenied,
-    /// The worker that owned the work died; the run was recovered.
     WorkerLost,
-    /// A declared budget stopped the work.
     BudgetExhausted,
-    /// The context window could not hold the work.
     ContextExhausted,
-    /// The work needs an operator decision that never came.
     ApprovalRequired,
-    /// The tool policy refused the call.
     ToolDenied,
-    /// The tool ran and failed.
     ToolFailed,
-    /// The provider answered with an error.
     ProviderError,
-    /// The provider could not be reached.
     ProviderUnavailable,
-    /// The operation ran out of time.
     Timeout,
-    /// The work was cancelled.
     Cancelled,
-    /// The request was malformed or invalid.
     InvalidInput,
-    /// The referenced entity does not exist.
     NotFound,
-    /// The database failed.
     StorageError,
-    /// The configuration is wrong.
     ConfigurationError,
-    /// No rule matched; the cause is not known.
     Unknown,
 }
 
 impl NodeFailureClass {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             NodeFailureClass::Auth => "auth",
@@ -80,10 +48,6 @@ impl NodeFailureClass {
         }
     }
 
-    /// The rule that produced the class.
-    ///
-    /// The rule is disclosed so that a reader can check the classification: it names the
-    /// condition that matched, not a suggestion of what to do about it.
     pub fn rule(self) -> &'static str {
         match self {
             NodeFailureClass::Auth => {
@@ -136,7 +100,6 @@ impl NodeFailureClass {
         }
     }
 
-    /// Whether the same work may be tried again unchanged.
     pub fn is_retryable(self) -> bool {
         matches!(
             self,
@@ -147,7 +110,6 @@ impl NodeFailureClass {
         )
     }
 
-    /// Whether a human has to look at it.
     pub fn needs_human(self) -> bool {
         matches!(
             self,
@@ -160,7 +122,6 @@ impl NodeFailureClass {
         )
     }
 
-    /// Every class, in a stable order.
     pub fn all() -> [NodeFailureClass; 19] {
         [
             NodeFailureClass::Auth,
@@ -185,7 +146,6 @@ impl NodeFailureClass {
         ]
     }
 
-    /// Parse a stored class name.
     pub fn parse(raw: &str) -> Option<NodeFailureClass> {
         NodeFailureClass::all()
             .into_iter()
@@ -193,10 +153,6 @@ impl NodeFailureClass {
     }
 }
 
-/// Classify an error.
-///
-/// The classification is deterministic: the same error always yields the same class, and
-/// the rule that matched is published with the class.
 pub fn classify(error: &PhoenixError) -> NodeFailureClass {
     match error {
         PhoenixError::Config(_) => NodeFailureClass::ConfigurationError,
@@ -226,10 +182,6 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
                 NodeFailureClass::ToolDenied
             }
         }
-        // A stale optimistic-concurrency version is a bad precondition in the request,
-        // not a refused permission and not a lost worker: the caller is allowed to act,
-        // it just acted on an outdated read. Classified as invalid input so run
-        // diagnostics do not suggest a security or infrastructure fault.
         PhoenixError::Conflict(_) => NodeFailureClass::InvalidInput,
         PhoenixError::ApprovalRequired { .. } => NodeFailureClass::ApprovalRequired,
         PhoenixError::UnsupportedCapability { .. } => NodeFailureClass::InvalidInput,
@@ -246,8 +198,7 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
             } else {
                 NodeFailureClass::Unknown
             }
-        } // Every variant is classified. A new error variant is a compile error here, so
-          // the taxonomy cannot fall behind the error space without anyone noticing.
+        }
     }
 }
 

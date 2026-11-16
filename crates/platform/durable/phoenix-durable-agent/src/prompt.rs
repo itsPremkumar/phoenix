@@ -1,11 +1,6 @@
-//! Prompt assembly: committed transcript entries → provider messages.
-//! Sections render into the system message; `instructions` render last.
-
 use phoenix_core::{Message, Role};
 use phoenix_durable_core::entry::{Entry, EntryData};
 
-/// Assemble messages from the committed transcript (entries since the last
-/// reset, with compaction summaries included) plus the system preamble.
 pub fn assemble(
     entries: &[Entry],
     system_sections: &[String],
@@ -77,8 +72,6 @@ pub fn assemble(
                 }
             }
             EntryData::System { .. } | EntryData::Reset { .. } => {
-                // Positional deltas are folded into the system preamble by the
-                // caller; resets only bound the window.
             }
         }
     }

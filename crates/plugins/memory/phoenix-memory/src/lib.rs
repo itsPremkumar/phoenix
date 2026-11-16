@@ -1,38 +1,5 @@
-//! Durable memory for Phoenix agents.
 #![recursion_limit = "256"]
 #![allow(unused_imports, dead_code)]
-//!
-//! Phoenix implements the full set of agent-memory types in one record store, rather
-//! than one service per category. The taxonomy lives in [`MemoryType`], the rules that
-//! govern a record's life live in [`policy`], and focused systems are grouped by
-//! responsibility in the source tree:
-//!
-//! * [`service`] — the typed record store: write, read, update, invalidate, deduplicate;
-//! * [`retrieval`] — hybrid retrieval: a lexical index and a vector index, fused;
-//! * [`context`] — context budgeting: what the agent is allowed to hold right now;
-//! * [`consolidation`] — how records are promoted, merged, contradicted and expired;
-//! * [`consensus`], [`epistemic`], [`grounding`], and [`consequence`] — reasoning over
-//!   the same canonical records;
-//! * [`failure`] — bounded failure/recovery lessons linked to authoritative run history;
-//! * [`backup`], [`health`], and [`benchmark`] — operational memory capabilities.
-//!
-//! The `core`, `retrieval`, `context`, `lifecycle`, `cognition`, `operations`, and
-//! `plugins` directories are the physical organization. Root-level module paths remain
-//! stable through explicit path declarations for source and API compatibility.
-//!
-//! The service owns the *persistence and retrieval* of memories. It does not own the
-//! policy of when to write them (that belongs to the agent loop) nor the meaning of
-//! memories (that belongs to the model).
-//!
-//! Retrieved memory is always *data*. It is never an instruction source, and a
-//! retrieved record's relevance is never a truth-confidence score.
-//!
-//! The former `phoenix-brain`, `phoenix-epistemic`, `phoenix-cognition` and
-//! `phoenix-letta` crates now live here as [`brain`], [`epistemics`],
-//! [`cognition_engine`] and [`letta`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`,
-//! Tier 2 #8; the cognition crate is `cognition_engine` because this crate's own
-//! `cognition/` source directory holds the consensus/epistemic/grounding modules).
-//! The old crate names remain as compatibility shims.
 
 use std::sync::Arc;
 
@@ -62,8 +29,6 @@ pub mod failure;
 pub mod grounding;
 #[path = "operations/health.rs"]
 pub mod health;
-/// Wave-5 surfaces: the seven agent memory tools (`memory_remember / recall /
-/// context / reflect / forget / upload / inspect`).
 pub mod memory_tools;
 #[path = "plugins/plugin.rs"]
 pub mod plugin;
@@ -80,8 +45,6 @@ pub mod router;
 pub mod sentinel;
 #[path = "core/service.rs"]
 pub mod service;
-/// The per-type retrieval presets (plan §per-type read paths) and the recall
-/// adapter they ride on.
 pub mod strategies;
 #[path = "cognition/summarize.rs"]
 pub mod summarize;
@@ -147,7 +110,6 @@ pub use service::{
 pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;
 
-/// Errors raised by the memory subsystem.
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
     #[error("storage error: {0}")]
@@ -162,7 +124,6 @@ impl From<phoenix_core::PhoenixError> for MemoryError {
     }
 }
 
-/// Compute a stable content hash used for de-duplication / consolidation.
 pub fn content_hash(content: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -176,42 +137,32 @@ pub struct MemoryConfig {
     pub retention_days: u64,
 }
 
-/// Convenience constructor used by the runtime to wire memory to a store.
 pub fn memory_service(store: Arc<dyn MemoryRepository>) -> MemoryService {
     MemoryService::new(store)
 }
 
-/// Build the memory subsystem over a backend-neutral Phoenix repository.
 pub fn memory_service_with_repository(repository: Arc<dyn MemoryRepository>) -> MemoryService {
     MemoryService::with_repository(repository)
 }
 
-/// The whole memory subsystem, wired together.
-///
-/// This is the entry point an application uses: one object that owns the record store,
-/// the retriever, the context assembler and the consolidation pipeline.
 #[derive(Clone)]
 pub struct AgentMemory {
     service: MemoryService,
 }
 
 impl AgentMemory {
-    /// Build the subsystem over a store.
     pub fn new(store: Arc<dyn MemoryRepository>) -> Self {
         AgentMemory {
             service: MemoryService::new(store),
         }
     }
 
-    /// Build the subsystem over any Phoenix memory repository.
     pub fn with_repository(repository: Arc<dyn MemoryRepository>) -> Self {
         AgentMemory {
             service: MemoryService::with_repository(repository),
         }
     }
 
-    /// Build the subsystem with the default retention and a local embedder, so hybrid
-    /// retrieval works without any provider configuration.
     pub fn with_defaults(store: Arc<dyn MemoryRepository>, retention_days: u64) -> Self {
         AgentMemory {
             service: MemoryService::new(store)
@@ -220,22 +171,18 @@ impl AgentMemory {
         }
     }
 
-    /// The record service.
     pub fn service(&self) -> &MemoryService {
         &self.service
     }
 
-    /// The hybrid retriever.
     pub fn retriever(&self) -> HybridRetriever {
         HybridRetriever::new(self.service.clone())
     }
 
-    /// The context assembler.
     pub fn assembler(&self) -> ContextAssembler {
         ContextAssembler::new(self.service.clone())
     }
 
-    /// The consolidation pipeline.
     pub fn consolidation(&self) -> ConsolidationService {
         ConsolidationService::new(self.service.clone())
     }
@@ -355,7 +302,6 @@ mod agent_memory_tests {
         assert!(rendered.contains("workspace (2)"));
         assert!(rendered.contains("semantic (1)"));
         assert!(rendered.contains("router (1)"));
-        // Depth 3 stops before the items.
         assert!(!rendered.contains("untagged") || !rendered.contains("item"));
     }
 
@@ -366,7 +312,6 @@ mod agent_memory_tests {
             .await
             .unwrap();
         let tree = s.tree(None, 1, 10).await.unwrap();
-        // At depth one the scope nodes exist but have no children.
         assert!(tree.children.iter().all(|node| node.children.is_empty()));
     }
 

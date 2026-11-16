@@ -1,5 +1,3 @@
-//! Owner-scoped persistence for adopted and managed subagents.
-
 use crate::{ManagedSubagentRepository, ManagedSubagentRow};
 use async_trait::async_trait;
 use chrono::Utc;

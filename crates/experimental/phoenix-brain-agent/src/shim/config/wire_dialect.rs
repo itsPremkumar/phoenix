@@ -1,39 +1,15 @@
-//! Wire dialect selection for [OI]-compatible providers (#2059).
-//!
-//! An [OI]-compatible endpoint can serve a request two ways: the classic
-//! Chat Completions route (`POST {base}/chat/completions`) or the newer
-//! Responses route (`POST {base}/responses`). The two are not
-//! interchangeable. They take a different request body, return a different
-//! response shape, and stream a different event vocabulary, so the route a
-//! provider uses is a property of the endpoint, not of the caller.
-//!
-//! `[providers.<name>] wire_dialect` selects it: `auto`, `chat`, or
-//! `responses`. Unset means `auto`, which resolves by provider kind: the
-//! official host is `auto` (Chat first, Responses when the endpoint refuses
-//! the model), and every other compatible endpoint is `chat`, because a
-//! third-party gateway almost never implements `/responses` at all.
-//!
-//! Pure module: no config, no client, no IO, so the resolution rules are
-//! unit tested directly.
-
 use serde::{Deserialize, Serialize};
 
-/// How a request reaches an [OI]-compatible endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WireDialect {
-    /// Chat Completions first, Responses only when the endpoint refuses the
-    /// model on the chat route. The default for the official host.
     #[default]
     Auto,
-    /// Always `POST {base}/chat/completions`.
     Chat,
-    /// Always `POST {base}/responses`.
     Responses,
 }
 
 impl WireDialect {
-    /// The config spelling, for logs and docs.
     pub fn as_str(self) -> &'static str {
         match self {
             WireDialect::Auto => "auto",
@@ -42,12 +18,6 @@ impl WireDialect {
         }
     }
 
-    /// The route this provider actually uses.
-    ///
-    /// An explicit `chat` or `responses` is returned unchanged. `auto` (and
-    /// an unset key) resolves by provider kind: the official host keeps
-    /// `auto`, every other compatible endpoint is pinned to `chat` so a
-    /// gateway that has no `/responses` route is never sent there.
     pub fn resolve(configured: Option<Self>, is_official_host: bool) -> Self {
         match configured {
             Some(explicit) => explicit,
@@ -57,12 +27,6 @@ impl WireDialect {
     }
 }
 
-/// True when `base_url` points at the official [OI] host, which is the only
-/// endpoint assumed to implement the Responses route.
-///
-/// Deliberately a host check and not a model-name check: routing by model
-/// name is the pattern that already failed twice in this tree, because the
-/// model list is a moving target no compile-time table keeps up with.
 pub(crate) fn is_official_host(base_url: Option<&str>) -> bool {
     base_url
         .map(str::trim)
@@ -71,10 +35,6 @@ pub(crate) fn is_official_host(base_url: Option<&str>) -> bool {
 }
 
 impl<'de> Deserialize<'de> for WireDialect {
-    /// Accepts `auto`, `chat`, and `responses`, case-insensitively and
-    /// trimmed. Anything else is a hard parse error naming the valid values:
-    /// a typo here would otherwise silently pin the provider to Chat and
-    /// look like the feature never landed.
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -95,11 +55,6 @@ impl<'de> Deserialize<'de> for WireDialect {
 mod tests {
     use super::*;
 
-    // A bare string is not a valid TOML document (a TOML file is always
-    // `key = value` tables), so bare-value parsing is exercised through
-    // serde_json, where a JSON string IS a document. The hand-written
-    // Deserialize is deserializer-agnostic. The real TOML surface is
-    // covered through a ProviderConfig table below.
     use crate::shim::config::ProviderConfig;
 
     #[test]

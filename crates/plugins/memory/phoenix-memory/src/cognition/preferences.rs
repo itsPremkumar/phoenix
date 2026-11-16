@@ -1,31 +1,14 @@
-//! User preferences, with the privacy controls the specification demands.
-//!
-//! A preference is not an ordinary memory record. It is something a person said about
-//! how they want to be treated, so it carries two extra pieces of policy:
-//!
-//! * **sensitivity** — decides what may leave the machine. A `secret` preference is
-//!   never included in a shared context, an export or a multi-agent broadcast;
-//! * **consent** — decides whether the record may be used at all. A preference whose
-//!   consent was withheld or revoked is kept for audit but is never applied.
-//!
-//! Both controls are enforced on the read path, not only on the write path. Storing a
-//! secret and then leaking it through a recall is the failure mode this module exists
-//! to prevent.
-
 use phoenix_core::{MemoryId, PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::policy::{Consent, Sensitivity};
 use crate::service::MemoryService;
 
-/// One user preference.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryPreference {
     pub id: String,
     pub scope: String,
-    /// Who the preference is about.
     pub subject: String,
-    /// The preference's key, unique inside its scope and subject.
     pub key: String,
     pub value: String,
     pub category: String,
@@ -40,17 +23,14 @@ pub struct MemoryPreference {
 }
 
 impl MemoryPreference {
-    /// Whether the preference may be applied to the agent's behaviour.
     pub fn is_applicable(&self) -> bool {
         self.consent.is_applicable() && !self.is_expired()
     }
 
-    /// Whether the preference may be shared outside its scope.
     pub fn is_shareable(&self) -> bool {
         self.sensitivity.is_shareable() && self.is_applicable()
     }
 
-    /// Whether the preference has outlived its retention window.
     pub fn is_expired(&self) -> bool {
         let Some(expires_at) = &self.expires_at else {
             return false;
@@ -62,7 +42,6 @@ impl MemoryPreference {
     }
 }
 
-/// Reads and writes user preferences.
 #[derive(Clone)]
 pub struct PreferenceService {
     service: MemoryService,
@@ -73,13 +52,10 @@ impl PreferenceService {
         PreferenceService { service }
     }
 
-    /// The memory service this preference view currently uses.
     pub fn service(&self) -> &MemoryService {
         &self.service
     }
 
-    /// Record a preference. Writing the same key again replaces the value, so a
-    /// preference never accumulates duplicates.
     pub async fn set(
         &self,
         scope: &str,
@@ -145,7 +121,6 @@ impl PreferenceService {
         Ok(preference)
     }
 
-    /// Every preference of a scope.
     pub async fn list(&self, scope: &str) -> Result<Vec<MemoryPreference>> {
         Ok(self
             .service
@@ -157,7 +132,6 @@ impl PreferenceService {
             .collect())
     }
 
-    /// The preferences of one subject in a scope.
     pub async fn list_for(&self, scope: &str, subject: &str) -> Result<Vec<MemoryPreference>> {
         Ok(self
             .service
@@ -169,7 +143,6 @@ impl PreferenceService {
             .collect())
     }
 
-    /// The preferences that may be applied: consent granted and not expired.
     pub async fn applicable(&self, scope: &str) -> Result<Vec<MemoryPreference>> {
         Ok(self
             .list(scope)
@@ -179,7 +152,6 @@ impl PreferenceService {
             .collect())
     }
 
-    /// The preferences that may be shared with another agent.
     pub async fn shareable(&self, scope: &str) -> Result<Vec<MemoryPreference>> {
         Ok(self
             .list(scope)
@@ -189,25 +161,14 @@ impl PreferenceService {
             .collect())
     }
 
-    /// Withdraw a preference.
     pub async fn remove(&self, id: &str) -> Result<bool> {
         self.service.store().delete_memory_preference(id).await
     }
 
-    /// Render the applicable preferences as a bounded, untrusted context block.
-    ///
-    /// The block is data, not instruction, and it never includes a preference whose
-    /// consent was withheld or revoked. It *does* include a secret preference: this
-    /// block is the owner's own agent talking to itself. Use
-    /// [`PreferenceService::shared_context_block`] for anything that leaves the
-    /// machine.
     pub async fn context_block(&self, scope: &str, max_bytes: usize) -> Result<String> {
         self.render(self.applicable(scope).await?, max_bytes)
     }
 
-    /// Render the preferences that may be shared outside this machine.
-    ///
-    /// A secret preference never appears here, whatever else is true of it.
     pub async fn shared_context_block(&self, scope: &str, max_bytes: usize) -> Result<String> {
         self.render(self.shareable(scope).await?, max_bytes)
     }

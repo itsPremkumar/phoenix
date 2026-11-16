@@ -1,21 +1,7 @@
-//! A query is the main object going through a query pipeline
-//!
-//! It acts as a statemachine, with the following transitions:
-//!
-//! `states::Pending`: No documents have been retrieved
-//! `states::Retrieved`: Documents have been retrieved
-//! `states::Answered`: The query has been answered
 use derive_builder::Builder;
 
 use crate::{Embedding, SparseEmbedding, document::Document, util::debug_long_utf8};
 
-/// A query is the main object going through a query pipeline
-///
-/// It acts as a statemachine, with the following transitions:
-///
-/// `states::Pending`: No documents have been retrieved
-/// `states::Retrieved`: Documents have been retrieved
-/// `states::Answered`: The query has been answered
 #[derive(Clone, Default, Builder, PartialEq)]
 #[builder(setter(into))]
 pub struct Query<STATE: QueryState> {
@@ -27,16 +13,12 @@ pub struct Query<STATE: QueryState> {
     #[builder(default)]
     transformation_history: Vec<TransformationEvent>,
 
-    // TODO: How would this work when doing a rollup query?
     #[builder(default)]
     pub embedding: Option<Embedding>,
 
     #[builder(default)]
     pub sparse_embedding: Option<SparseEmbedding>,
 
-    /// Documents the query will operate on
-    ///
-    /// A query can retrieve multiple times, accumulating documents
     #[builder(default)]
     pub documents: Vec<Document>,
 }
@@ -65,12 +47,10 @@ impl<STATE: Clone + QueryState> Query<STATE> {
         QueryBuilder::default().clone()
     }
 
-    /// Return the query it started with
     pub fn original(&self) -> &str {
         &self.original
     }
 
-    /// Return the current query (or after retrieval!)
     pub fn current(&self) -> &str {
         &self.current
     }
@@ -92,19 +72,16 @@ impl<STATE: Clone + QueryState> Query<STATE> {
         &self.transformation_history
     }
 
-    /// Returns the current documents that will be used as context for answer generation
     pub fn documents(&self) -> &[Document] {
         &self.documents
     }
 
-    /// Returns the current documents as mutable
     pub fn documents_mut(&mut self) -> &mut Vec<Document> {
         &mut self.documents
     }
 }
 
 impl<STATE: Clone + CanRetrieve> Query<STATE> {
-    /// Add retrieved documents and transition to `states::Retrieved`
     pub fn retrieved_documents(mut self, documents: Vec<Document>) -> Query<states::Retrieved> {
         self.documents.extend(documents.clone());
         self.transformation_history
@@ -128,7 +105,6 @@ impl Query<states::Pending> {
         }
     }
 
-    /// Transforms the current query
     pub fn transformed_query(&mut self, new_query: impl Into<String>) {
         let new_query = new_query.into();
 
@@ -147,7 +123,6 @@ impl Query<states::Retrieved> {
         Self::default()
     }
 
-    /// Transforms the current response
     pub fn transformed_response(&mut self, new_response: impl Into<String>) {
         let new_response = new_response.into();
 
@@ -160,7 +135,6 @@ impl Query<states::Retrieved> {
         self.current = new_response;
     }
 
-    /// Transition the query to `states::Answered`
     #[must_use]
     pub fn answered(mut self, answer: impl Into<String>) -> Query<states::Answered> {
         self.current = answer.into();
@@ -174,31 +148,24 @@ impl Query<states::Answered> {
         Self::default()
     }
 
-    /// Returns the answer of the query
     pub fn answer(&self) -> &str {
         &self.current
     }
 }
 
-/// Marker trait for query states
 pub trait QueryState: Send + Sync + Default {}
-/// Marker trait for query states that can still retrieve
 pub trait CanRetrieve: QueryState {}
 
-/// States of a query
 pub mod states {
     use super::{CanRetrieve, QueryState};
 
     #[derive(Debug, Default, Clone, PartialEq)]
-    /// The query is pending and has not been used
     pub struct Pending;
 
     #[derive(Debug, Default, Clone, PartialEq)]
-    /// Documents have been retrieved
     pub struct Retrieved;
 
     #[derive(Debug, Default, Clone, PartialEq)]
-    /// The query has been answered
     pub struct Answered;
 
     impl QueryState for Pending {}
@@ -221,7 +188,6 @@ impl<T: AsRef<str>> From<T> for Query<states::Pending> {
 }
 
 #[derive(Clone, PartialEq)]
-/// Records changes to a query
 pub enum TransformationEvent {
     Transformed {
         before: String,
@@ -235,17 +201,14 @@ pub enum TransformationEvent {
 }
 
 impl TransformationEvent {
-    /// Returns true if the event is a retrieval
     pub fn is_retrieval(&self) -> bool {
         matches!(self, TransformationEvent::Retrieved { .. })
     }
 
-    /// Returns true if the event is a transformation
     pub fn is_transformation(&self) -> bool {
         matches!(self, TransformationEvent::Transformed { .. })
     }
 
-    /// Returns the query before the transformation/retrieval
     pub fn before(&self) -> &str {
         match self {
             TransformationEvent::Transformed { before, .. }
@@ -253,7 +216,6 @@ impl TransformationEvent {
         }
     }
 
-    /// Returns the query after the transformation/retrieval
     pub fn after(&self) -> &str {
         match self {
             TransformationEvent::Transformed { after, .. }
@@ -261,7 +223,6 @@ impl TransformationEvent {
         }
     }
 
-    /// Returns the documents retrieved, if any
     pub fn documents(&self) -> Option<&[Document]> {
         match self {
             TransformationEvent::Retrieved { documents, .. } => Some(documents),

@@ -1,5 +1,3 @@
-//! Search — hybrid FTS5 + vector search via Reciprocal Rank Fusion.
-
 use super::db::{SearchResult, Store};
 use std::path::Path;
 use std::sync::Mutex;
@@ -10,41 +8,19 @@ use super::{
     embedding_api_configured, extra_paths_config,
 };
 
-/// Minimum effective cap for structural graph listings (#89): callers/callees/
-/// definitions are rank-1 one-liners where the full set is the answer, so a
-/// search-default n=5 would truncate arbitrarily. Applies to structural
-/// listings only — never to ranked FTS/vector search paths.
 #[cfg(feature = "code-graph")]
 pub(crate) const MIN_STRUCTURAL_RESULTS: usize = 25;
 
-/// Impact chains walk at most this many hops (#89): depth 1 = direct
-/// callers, depth 2 adds callers-of-callers. Deeper than that the noise
-/// outweighs the signal for a one-screen answer.
 #[cfg(feature = "code-graph")]
 pub(crate) const IMPACT_MAX_DEPTH: usize = 2;
 
-/// Impact chains cap total rows across all depths (#89): a hub symbol in a
-/// 96k-edge graph can have hundreds of transitive callers; beyond this many
-/// indented lines the model stops reading them anyway.
 #[cfg(feature = "code-graph")]
 pub(crate) const MAX_IMPACT_ROWS: usize = 50;
 
-/// Detect if a query is asking for structural code relationships.
-///
-/// Returns `Some((query_type, symbol))` where query_type is one of:
-/// - "calls" - "who calls X", "what calls X"
-/// - "called_by" - "what does X call", "what X calls"
-/// - "implements" - "show implementations of X", "who implements X"
-/// - "defined_in" - "where is X defined", "show definition of X"
-///
-/// Returns `None` for conceptual queries that should use BM25+vector.
 #[cfg(feature = "code-graph")]
 pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
     let query_lower = query.to_lowercase();
 
-    // "who calls X transitively" / "transitive callers of X" → impact chain (#89).
-    // MUST precede the plain "who calls X" pattern, which would otherwise
-    // swallow the same query and answer depth-0 only.
     if let Some(caps) = regex::Regex::new(
         r"(?i)(?:who\s+calls|transitive\s+callers\s+of)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+transitively",
     )
@@ -54,7 +30,6 @@ pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
         return Some(("impact".to_string(), caps[1].to_string()));
     }
 
-    // "impact of X" / "what breaks if I change X" → impact chain (#89)
     if let Some(caps) = regex::Regex::new(
         r"(?i)(?:impact\s+(?:of|for)|what\s+breaks\s+if\s+(?:i|we)\s+(?:change|touch|modify))\s+([a-zA-Z_][a-zA-Z0-9_]*)",
     )
@@ -64,7 +39,6 @@ pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
         return Some(("impact".to_string(), caps[1].to_string()));
     }
 
-    // "who calls X" / "what calls X" → find callers of X
     if let Some(caps) = regex::Regex::new(r"(?i)(who|what)\s+calls\s+([a-zA-Z_][a-zA-Z0-9_]*)")
         .ok()
         .and_then(|re| re.captures(&query_lower))
@@ -72,7 +46,6 @@ pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
         return Some(("calls".to_string(), caps[2].to_string()));
     }
 
-    // "what does X call" / "what X calls" → find callees of X
     if let Some(caps) = regex::Regex::new(r"(?i)what\s+(?:does\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s+call")
         .ok()
         .and_then(|re| re.captures(&query_lower))
@@ -80,7 +53,6 @@ pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
         return Some(("called_by".to_string(), caps[1].to_string()));
     }
 
-    // "show implementations of X" / "who implements X" → find impl blocks
     if let Some(caps) = regex::Regex::new(
         r"(?i)(?:show\s+)?(?:implementations?\s+of|who\s+implements)\s+([a-zA-Z_][a-zA-Z0-9_]*)",
     )
@@ -90,7 +62,6 @@ pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
         return Some(("implements".to_string(), caps[1].to_string()));
     }
 
-    // "where is X defined" / "show definition of X" → find symbol definition
     if let Some(caps) = regex::Regex::new(
         r"(?i)(?:where\s+is|show\s+(?:the\s+)?definition\s+of)\s+([a-zA-Z_][a-zA-Z0-9_]*)",
     )
@@ -103,13 +74,6 @@ pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
     None
 }
 
-/// Execute a structural query against the symbol graph.
-///
-/// Structural listings ("who calls X") are RANK-1 result sets, not a ranked
-/// search: every hit matters, so the search-default n=5 cap would truncate
-/// the answer arbitrarily. The effective cap is floored at
-/// [`MIN_STRUCTURAL_RESULTS`] here — and ONLY here. Ranked FTS/vector paths
-/// keep the caller's requested `n` by design (Issue-Ref: leshchenko1979/opencrabs#89).
 #[cfg(feature = "code-graph")]
 pub(crate) fn search_symbol_graph(
     store: &Store,
@@ -121,10 +85,6 @@ pub(crate) fn search_symbol_graph(
     let n = n.max(MIN_STRUCTURAL_RESULTS);
     match query_type {
         "calls" => {
-            // Who calls this symbol. Real caller sets are unbounded —
-            // measured in a live index: to_string=5404 callers — so the
-            // listing reports its own truncation, paginates via offset, and
-            // switches to a per-file rollup on mega-sets (#89).
             let callers = store.query_callers_of(symbol)?;
             let total = callers.len();
             if total > MAX_CALLER_LINE_ROWS {
@@ -148,7 +108,6 @@ pub(crate) fn search_symbol_graph(
             Ok(results)
         }
         "called_by" => {
-            // Find what this symbol calls
             let callees = store.query_callees_of(symbol)?;
             let total = callees.len();
             let mut results: Vec<MemoryResult> = callees
@@ -169,7 +128,6 @@ pub(crate) fn search_symbol_graph(
             Ok(results)
         }
         "impact" => {
-            // Transitive callers, indented by depth, breadth-capped (#89).
             let rows = store.query_transitive_callers(symbol, IMPACT_MAX_DEPTH)?;
             let total = rows.len();
             let mut results: Vec<MemoryResult> = rows
@@ -193,7 +151,6 @@ pub(crate) fn search_symbol_graph(
             Ok(results)
         }
         "implements" | "defined_in" => {
-            // Find symbol definitions
             let symbols = store.query_symbols_by_name(symbol)?;
             let total = symbols.len();
             let mut results: Vec<MemoryResult> = symbols
@@ -220,17 +177,9 @@ pub(crate) fn search_symbol_graph(
     }
 }
 
-/// Mega-set threshold for caller listings (#89): above this many callers the
-/// one-line-per-caller listing would blow the response budget (measured live:
-/// `to_string` has 5404 callers), so the listing collapses to a per-file
-/// rollup the model can target.
 #[cfg(feature = "code-graph")]
 pub(crate) const MAX_CALLER_LINE_ROWS: usize = 500;
 
-/// The trailing truncation line for a structural listing (#89): silent
-/// truncation on mega-symbols hid most of the answer; when anything is cut,
-/// the listing says how much remains and how to page to it. Rendered as a
-/// result with an empty path — the formatter prints it bare.
 #[cfg(feature = "code-graph")]
 pub(crate) fn truncation_marker(kind: &str, symbol: &str, remaining: usize) -> MemoryResult {
     MemoryResult {
@@ -243,9 +192,6 @@ pub(crate) fn truncation_marker(kind: &str, symbol: &str, remaining: usize) -> M
     }
 }
 
-/// Per-file rollup of a mega caller set (#89): one line per file with its
-/// call-site count, sorted by file, plus the total line. Keeps a 5k-caller
-/// answer at ~tens of lines and gives the model a file to target.
 #[cfg(feature = "code-graph")]
 fn caller_rollup(callers: Vec<(String, String, usize)>, symbol: &str) -> Vec<MemoryResult> {
     use std::collections::BTreeMap;
@@ -264,8 +210,6 @@ fn caller_rollup(callers: Vec<(String, String, usize)>, symbol: &str) -> Vec<Mem
             corpus: COLLECTION_EXTERNAL,
         })
         .collect();
-    // Rollup totals read differently from a paged remainder: nothing was
-    // shown per-line, so the line states the full count (HQ amendment #89).
     results.push(MemoryResult {
         path: String::new(),
         snippet: format!(
@@ -277,29 +221,15 @@ fn caller_rollup(callers: Vec<(String, String, usize)>, symbol: &str) -> Vec<Mem
     results
 }
 
-/// Hybrid search across ALL collections in the store: FTS5 (BM25) + vector
-/// (cosine) via RRF.
-///
-/// Kept collection-wide so existing callers (e.g. a2a debate context) see
-/// everything. Scope-specific variants: `search_memory`, `search_brain`,
-/// `search_external` (#1051).
-///
-/// Falls back to FTS-only when the embedding engine is unavailable.
-/// Returns up to `n` results sorted by relevance.
 pub async fn search(
     store: &'static Mutex<Store>,
     query: &str,
     n: usize,
 ) -> Result<Vec<MemoryResult>, String> {
-    // Refresh brain files whose mtime moved since indexing (#1018). The index
-    // was a boot-time snapshot, so a rule written mid-session was invisible
-    // here until the next restart — precisely when a duplicate check needs it.
-    // Stat-only for unchanged files, single-flight guarded, never fatal.
     super::freshness::refresh_stale_brain_files().await;
     search_core(store, query, n, None).await
 }
 
-/// Hybrid search over the memory-log collection only (#1051 scope="memory").
 pub(crate) async fn search_memory(
     store: &'static Mutex<Store>,
     query: &str,
@@ -308,23 +238,12 @@ pub(crate) async fn search_memory(
     search_core(store, query, n, Some(COLLECTION_MEMORY)).await
 }
 
-/// Hybrid search over the EXTERNAL collection (#1051 scope="external").
-///
-/// Tier-1 freshness (ADR-002): after the first pass, refresh any hit whose
-/// mtime moved and re-query once, so an in-place edit is reflected. The
-/// tier-2 sweep handles additions and deletions; this catches content edits
-/// that don't bump the parent directory's mtime.
-///
-/// Structural queries (code-graph feature): "who calls X", "what does X call",
-/// etc. route to the symbol graph instead of BM25+vector search.
 pub(crate) async fn search_external(
     store: &'static Mutex<Store>,
     query: &str,
     n: usize,
     offset: usize,
 ) -> Result<Vec<MemoryResult>, String> {
-    // Check for structural query (code-graph feature). Offset applies ONLY
-    // here — ranked FTS/vector pagination is by rank, not by window (#89).
     #[cfg(feature = "code-graph")]
     if let Some((query_type, symbol)) = detect_structural_query(query) {
         let store_lock = store
@@ -332,7 +251,7 @@ pub(crate) async fn search_external(
             .map_err(|e| format!("Store lock poisoned: {e}"))?;
         return search_symbol_graph(&store_lock, &query_type, &symbol, n, offset);
     }
-    let _ = offset; // ranked path: offset deliberately unused
+    let _ = offset;
     let results = search_core(store, query, n, Some(COLLECTION_EXTERNAL)).await?;
     let paths: Vec<String> = results.iter().map(|r| r.path.clone()).collect();
     if super::freshness::refresh_stale_external(&paths).await > 0 {
@@ -341,8 +260,6 @@ pub(crate) async fn search_external(
     Ok(results)
 }
 
-/// Core hybrid search over one collection, or all collections when
-/// `collection` is `None`.
 async fn search_core(
     store: &'static Mutex<Store>,
     query: &str,
@@ -356,7 +273,6 @@ async fn search_core(
 
     let query_owned = query.to_string();
 
-    // API path: embed query via HTTP before entering spawn_blocking
     let api_embedding = if embedding_api_configured() {
         match embed_query_api(query).await {
             Ok(emb) => Some(emb),
@@ -370,7 +286,6 @@ async fn search_core(
     };
 
     tokio::task::spawn_blocking(move || {
-        // Local engine path: embed query via GGUF
         let query_embedding: Option<Vec<f32>> = if !embedding_api_configured() {
             engine_if_ready().and_then(|em| {
                 em.lock()
@@ -378,10 +293,9 @@ async fn search_core(
                     .and_then(|mut e| e.embed_query(&query_owned).ok().map(|r| r.embedding))
             })
         } else {
-            api_embedding // Use the pre-fetched API embedding
+            api_embedding
         };
 
-        // Store lock → search
         let store = store
             .lock()
             .map_err(|e| format!("Store lock poisoned: {e}"))?;
@@ -391,11 +305,7 @@ async fn search_core(
             .search_fts(&fts_query, n, collection)
             .map_err(|e| format!("FTS search failed: {e}"))?;
 
-        // Hybrid path: combine FTS + vector results via Reciprocal Rank Fusion
         if let Some(ref query_emb) = query_embedding {
-            // Chunk-aware (#998): a vector search that joins on
-            // `hash || '_0'` only ever sees a document's first chunk, which
-            // would make chunked embeddings write-only.
             let db_path = super::store::memory_dir().join("memory.db");
             let vec_hits = super::vector_search::search_chunks(&db_path, query_emb, n, collection)
                 .unwrap_or_default();
@@ -419,7 +329,6 @@ async fn search_core(
             }
         }
 
-        // FTS-only fallback
         Ok(fts_results
             .iter()
             .map(|r| {
@@ -443,21 +352,11 @@ async fn search_core(
     .map_err(|e| format!("spawn_blocking failed: {e}"))?
 }
 
-/// FTS-only search over the brain-file collection (no vector overhead).
-///
-/// Sub-millisecond BM25 over the indexed brain files (SOUL/USER/AGENTS/TOOLS/
-/// CODE/SECURITY/MEMORY/BOOT/HEARTBEAT). Used by the harness brain-hints layer
-/// (#767) to inject relevant guidance into tool errors and `tool_search`
-/// results without paying the embedding round-trip the hybrid `search` does.
 pub async fn search_brain(
     store: &'static Mutex<Store>,
     query: &str,
     n: usize,
 ) -> Result<Vec<MemoryResult>, String> {
-    // Refresh brain files whose mtime moved since indexing (#1018). The index
-    // was a boot-time snapshot, so a rule written mid-session was invisible
-    // here until the next restart — precisely when a duplicate check needs it.
-    // Stat-only for unchanged files, single-flight guarded, never fatal.
     super::freshness::refresh_stale_brain_files().await;
 
     let fts_query = sanitize_fts_query(query);
@@ -498,12 +397,6 @@ pub async fn search_brain(
     .map_err(|e| format!("spawn_blocking failed: {e}"))?
 }
 
-/// Convert chunk hits to RRF tuple format: (file_path, display_path, title, body).
-///
-/// The BODY is the whole document, not the matching chunk. The chunk decided
-/// WHICH document is relevant; the caller still snippets the full text, and
-/// handing back only the chunk would lose the surrounding context that makes a
-/// snippet readable.
 fn chunk_hits_to_tuples(
     store: &Store,
     home: &Path,
@@ -523,15 +416,6 @@ fn chunk_hits_to_tuples(
         .collect()
 }
 
-/// Convert SearchResults to RRF tuple format: (file_path, display_path, title,
-/// body), narrowing each hit to its best matching chunk when a query is given
-/// (#1000).
-///
-/// `search_fts` matches whole documents, so without this the lexical half of
-/// hybrid search ranks files while the vector half ranks chunks, and RRF fuses
-/// two lists describing different units. Passing the query narrows the body to
-/// the passage that earned the hit, which is also what the snippet should be
-/// cut from.
 fn results_to_tuples_for(
     store: &Store,
     home: &Path,
@@ -562,18 +446,8 @@ fn results_to_tuples_for(
         .collect()
 }
 
-/// Resolve filesystem path for a search result based on its collection.
 pub(crate) fn resolve_path(home: &Path, collection: &str, doc_path: &str) -> String {
     if collection == COLLECTION_EXTERNAL {
-        // External documents are keyed by ABSOLUTE path (#1051): the stored
-        // path IS the filesystem path. Rebuilding it as home/memory/<key>
-        // would point every external hit at a nonexistent file, so pass it
-        // through unchanged (mine map #3).
-        //
-        // (#89) When the absolute path sits under a configured [memory]
-        // extra_paths root, emit it relative to that root instead — the
-        // shared prefix is the same on every hit and drowns the informative
-        // part. Paths outside every configured root pass through unchanged.
         for ep in extra_paths_config() {
             let root = ep.path().trim_end_matches('/');
             if let Some(rest) = doc_path
@@ -593,8 +467,6 @@ pub(crate) fn resolve_path(home: &Path, collection: &str, doc_path: &str) -> Str
     p.to_string_lossy().to_string()
 }
 
-/// Sanitize a search query for FTS5: wrap each word in double quotes
-/// to avoid syntax errors from special characters, then join with spaces (implicit AND).
 pub(crate) fn sanitize_fts_query(query: &str) -> String {
     query
         .split_whitespace()
@@ -606,7 +478,6 @@ pub(crate) fn sanitize_fts_query(query: &str) -> String {
         .join(" ")
 }
 
-/// Extract a snippet from body text around the first query term match.
 pub(crate) fn extract_snippet(body: &str, query: &str, max_len: usize) -> String {
     let query_lower = query.to_lowercase();
     let body_lower = body.to_lowercase();
@@ -640,11 +511,6 @@ pub(crate) fn extract_snippet(body: &str, query: &str, max_len: usize) -> String
     snippet
 }
 
-// ---------------------------------------------------------------------------
-// Reciprocal Rank Fusion
-// ---------------------------------------------------------------------------
-
-/// One fused hybrid-search hit.
 pub struct RrfResult {
     pub file: String,
     pub display_path: String,
@@ -653,14 +519,6 @@ pub struct RrfResult {
     pub score: f64,
 }
 
-/// Combine two ranked lists (FTS, vector) with Reciprocal Rank Fusion.
-///
-/// RRF score = sum(weight / (k + rank + 1)) across the lists a document
-/// appears in; k=60 is the standard balance between top and lower ranks.
-/// Position-aware bonuses protect top retrieval results from disagreement
-/// between the two halves: rank 1-3 get 0.08, rank 4-10 get 0.04, rank
-/// 11-20 get 0.01. These numbers are ranking behavior, not decoration —
-/// they shipped with the first hybrid search and stayed.
 pub fn hybrid_search_rrf(
     fts_results: Vec<(String, String, String, String)>,
     vec_results: Vec<(String, String, String, String)>,
@@ -694,9 +552,9 @@ pub fn hybrid_search_rrf(
         .into_iter()
         .map(|(file, (score, display_path, title, body, best_rank))| {
             let bonus = match best_rank {
-                0..=2 => 0.08,   // Top 3: high protection
-                3..=9 => 0.04,   // Rank 4-10: medium protection
-                10..=19 => 0.01, // Rank 11-20: low protection
+                0..=2 => 0.08,
+                3..=9 => 0.04,
+                10..=19 => 0.01,
                 _ => 0.0,
             };
 

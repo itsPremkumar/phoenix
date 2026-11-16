@@ -1,8 +1,3 @@
-//! Mistral Conversations streaming provider: `chat/completions` SSE streaming with camelCase-free
-//! `snake_case` wire keys (verified against the `@mistralai/mistralai` SDK outbound schemas),
-//! thinking text-block accumulation, tool-call argument streaming, the `x-affinity` KV-cache
-//! header, and usage accounting. Conversion lives in [`convert`], the streaming core in [`stream`].
-
 use serde_json::Map;
 
 use crate::env_api_keys::get_env_api_key;
@@ -28,7 +23,6 @@ pub use stream::stream_mistral;
 
 pub const API_MISTRAL_CONVERSATIONS: &str = "mistral-conversations";
 
-/// Mistral reasoning-effort values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MistralReasoningEffort {
     None,
@@ -44,7 +38,6 @@ impl MistralReasoningEffort {
     }
 }
 
-/// `promptMode` request option; only `reasoning` exists in the API surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MistralPromptMode {
     Reasoning,
@@ -58,8 +51,7 @@ impl MistralPromptMode {
     }
 }
 
-/// Tool selection.
-#[allow(dead_code)] // full TS option surface; variants set by callers
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum MistralToolChoice {
     Auto,
@@ -83,7 +75,6 @@ impl MistralToolChoice {
     }
 }
 
-/// Provider-specific request options.
 #[derive(Clone, Default)]
 pub struct MistralOptions {
     pub base: StreamOptions,
@@ -108,8 +99,6 @@ pub(crate) fn build_request_headers(
     options: &MistralOptions,
     api_key: &str,
 ) -> Vec<(String, String)> {
-    // The default authorization goes in first so model and caller headers replace it (header names
-    // compare case-insensitively) instead of shipping a second Authorization alongside theirs.
     let mut headers: Vec<(String, String)> =
         vec![("authorization".into(), format!("Bearer {api_key}"))];
     for (name, value) in model.headers.iter().flatten() {
@@ -122,8 +111,6 @@ pub(crate) fn build_request_headers(
             headers.push((name.clone(), value.clone()));
         }
     }
-    // Mistral infrastructure uses `x-affinity` for KV-cache reuse (prefix caching). Respect
-    // explicit caller-provided header values.
     if let Some(session_id) = &options.base.session_id {
         if !headers.iter().any(|(name, _)| name == "x-affinity") {
             headers.push(("x-affinity".into(), session_id.clone()));
@@ -215,7 +202,6 @@ pub fn stream_simple_mistral(
     stream_mistral(model, context, Some(&stream_options))
 }
 
-/// Registry provider for the `mistral-conversations` API.
 pub struct MistralConversationsProvider;
 
 impl Provider for MistralConversationsProvider {
@@ -247,9 +233,6 @@ impl Provider for MistralConversationsProvider {
 mod tests {
     use super::*;
 
-    /// An explicit Authorization from the model or the caller (a custom provider's `authHeader:
-    /// true` puts one in the caller headers) replaces the default bearer header instead of
-    /// shipping beside it, whatever the header name's case.
     #[test]
     fn explicit_authorization_replaces_the_default() {
         let authorizations = |model: &Model, caller: Option<&str>| {

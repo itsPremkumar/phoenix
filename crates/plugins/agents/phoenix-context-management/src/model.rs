@@ -7,8 +7,6 @@ use phoenix_provider_types::conversation::token_usage::ProviderUsage;
 use phoenix_provider_types::errors::ProviderError;
 use phoenix_provider_types::model::ModelConfig;
 
-/// The single completion call compaction needs. Implementations decide model
-/// selection, fallbacks and session plumbing.
 #[async_trait]
 pub trait CompactionModel: Send + Sync {
     async fn complete(
@@ -18,7 +16,6 @@ pub trait CompactionModel: Send + Sync {
     ) -> Result<(Message, ProviderUsage), ProviderError>;
 }
 
-/// Counts tokens for usage estimation and retained-context reporting.
 #[async_trait]
 pub trait TokenEstimator: Send + Sync {
     async fn count_chat_tokens(&self, system: &str, messages: &[Message]) -> usize;

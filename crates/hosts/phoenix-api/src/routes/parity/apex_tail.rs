@@ -1,14 +1,3 @@
-//! Apex session detail: events, explicit state change, deletion.
-//!
-//! `routes/apex.rs` owns session creation, listing, dispatch, cycle, steer, replan and
-//! acceptance - all on the `apex_session` collection. These three routes complete the
-//! resource without a second store: they read and write **the same collection**, so a
-//! session created by the operator's cycle flow is the one deleted here.
-//!
-//! State changes are guarded against Alpha's state vocabulary and the journal records
-//! every one, so a state left behind by a crashed dispatcher is visible in
-//! `/events` rather than silently overwritten.
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
@@ -23,10 +12,8 @@ use super::{
 };
 use crate::AppState;
 
-/// The collection `routes/apex.rs` writes.
 const SESSIONS: &str = "apex_session";
 
-/// States an Apex session may hold.
 const STATES: [&str; 7] = [
     "idle",
     "active",
@@ -37,7 +24,6 @@ const STATES: [&str; 7] = [
     "cancelled",
 ];
 
-/// The apex tail routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/apex/sessions/{session_id}", delete(delete_session))

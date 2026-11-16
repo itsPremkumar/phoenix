@@ -1,12 +1,5 @@
-//! Phoenix state-directory discovery shared by the platform backends.
-
 use std::path::PathBuf;
 
-/// The Phoenix state directory (`sandbox.json`, `cap_sid`-style files live here).
-///
-/// `PHOENIX_HOME` overrides everything (tests use it to stay inside a temporary directory).
-/// Otherwise the platform convention applies: `%APPDATA%\phoenix` on Windows,
-/// `$XDG_STATE_HOME/phoenix` (or `~/.local/state/phoenix`) elsewhere.
 pub fn phoenix_home() -> PathBuf {
     if let Ok(home) = std::env::var("PHOENIX_HOME") {
         if !home.trim().is_empty() {
@@ -32,7 +25,6 @@ pub fn phoenix_home() -> PathBuf {
     PathBuf::from(".phoenix")
 }
 
-/// Path of the persisted sandbox state file.
 pub fn state_path() -> PathBuf {
     phoenix_home().join("sandbox.json")
 }
@@ -43,7 +35,6 @@ mod tests {
 
     #[test]
     fn phoenix_home_honors_the_override() {
-        // The override is process-global, so only assert the shape of the default path.
         let path = phoenix_home();
         assert!(path.is_absolute() || path == PathBuf::from(".phoenix"));
     }

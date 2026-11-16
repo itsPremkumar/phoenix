@@ -1,5 +1,3 @@
-//! Memory utility observations and extraction-health record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryUtility {
     pub memory_id: String,

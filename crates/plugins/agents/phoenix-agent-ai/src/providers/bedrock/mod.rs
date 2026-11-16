@@ -1,8 +1,3 @@
-//! Amazon Bedrock Converse Stream provider. Raw-HTTP implementation of the TS `amazon-bedrock.ts`:
-//! SigV4-signed `POST /model/{modelId}/converse-stream`, binary eventstream decoding, message
-//! conversion and cache points, credential/region resolution; bearer-token auth, `SigV4` skip for
-//! local gateways, GovCloud-safe request fields.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -46,8 +41,7 @@ use crate::utils_inner::stream_failure::{
 
 pub const API_BEDROCK_CONVERSE_STREAM: &str = "bedrock-converse-stream";
 
-/// How Claude's thinking content is returned (`thinkingDisplay` in the TS).
-#[allow(dead_code)] // full TS option surface; variants set by callers
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BedrockThinkingDisplay {
     Summarized,
@@ -63,7 +57,6 @@ impl BedrockThinkingDisplay {
     }
 }
 
-/// Provider-specific request options.
 #[derive(Clone, Default)]
 pub struct BedrockOptions {
     pub base: StreamOptions,
@@ -74,8 +67,6 @@ pub struct BedrockOptions {
     pub thinking_budgets: Option<ThinkingBudgets>,
     pub interleaved_thinking: Option<bool>,
     pub thinking_display: Option<BedrockThinkingDisplay>,
-    /// Ordered (`BTreeMap`): the metadata serializes into the request body (`requestMetadata`), and
-    /// unordered iteration would leak random key order into the cacheable prefix.
     pub request_metadata: Option<std::collections::BTreeMap<String, String>>,
     pub bearer_token: Option<String>,
 }
@@ -89,8 +80,6 @@ impl BedrockOptions {
     }
 }
 
-/// Human-readable prefixes for Bedrock SDK exception names: the downstream retry logic matches
-/// patterns like `server.?error`, so the legacy prefix format is preserved.
 const BEDROCK_ERROR_PREFIXES: [(&str, &str); 5] = [
     ("InternalServerException", "Internal server error"),
     ("ModelStreamErrorException", "Model stream error"),
@@ -108,14 +97,10 @@ pub(crate) fn bedrock_error_prefix(exception_name: &str) -> String {
     exception_name.to_string()
 }
 
-/// `formatBedrockError`'s composed form for an AWS SDK exception: `{prefix}: {message}` with the
-/// human-readable prefix for known exception names (`prefix` falls back to the raw SDK exception
-/// name).
 pub(crate) fn bedrock_exception_message(exception_name: &str, message: &str) -> String {
     format!("{}: {}", bedrock_error_prefix(exception_name), message)
 }
 
-/// The endpoint's connection port (explicit, else the scheme default).
 fn bedrock_endpoint_port(endpoint: &str) -> u16 {
     url::Url::parse(endpoint)
         .ok()
@@ -123,9 +108,6 @@ fn bedrock_endpoint_port(endpoint: &str) -> u16 {
         .unwrap_or(443)
 }
 
-/// The AWS SDK error deserialization for a non-2xx response: the error name comes from the body
-/// `__type`/`code`, the message from the body `message` (defaulting to "`UnknownError`"); unknown
-/// names fall through `parsedBody.code || errorCode || statusCode`.
 fn bedrock_http_error(
     status: u16,
     body: &str,
@@ -149,7 +131,6 @@ fn bedrock_http_error(
     let header_code = headers
         .get("x-amzn-errortype")
         .map(|value| value.split(':').next().unwrap_or(value).to_string());
-    // The generic fallback names the error by the raw status code text.
     let exception_name = body_code
         .or(header_code)
         .unwrap_or_else(|| status.to_string());
@@ -157,12 +138,9 @@ fn bedrock_http_error(
         .as_ref()
         .and_then(|parsed| parsed.get("message").or_else(|| parsed.get("Message")))
         .and_then(serde_json::Value::as_str)
-        // `decorateServiceException`: `message || Message || "UnknownError"`
         .map_or_else(|| "UnknownError".to_string(), str::to_string);
     ProviderError::Http(ProviderHttpError {
         message: bedrock_exception_message(&exception_name, &message),
-        // AWS SDK exceptions carry no `.status` field for the TS classifier
-        // (`$metadata.httpStatusCode` is not read).
         status: None,
         body: None,
         headers: HashMap::default(),
@@ -173,8 +151,6 @@ fn bedrock_http_error(
     })
 }
 
-/// The opened bedrock response, whichever transport produced it: the reqwest path (http1 handler,
-/// https ALPN) or the direct h2c path.
 enum BedrockResponse {
     Http(HttpResponse),
     H2(crate::providers::bedrock::h2::H2Response),
@@ -217,13 +193,10 @@ impl BedrockResponse {
     }
 }
 
-/// The TS `AWS_BEDROCK_FORCE_HTTP1` request-handler switch.
 fn bedrock_force_http1() -> bool {
     std::env::var("AWS_BEDROCK_FORCE_HTTP1").as_deref() == Ok("1")
 }
 
-/// The TS proxy-env request-handler switch: any configured proxy environment variable selects the
-/// http1 handler (reqwest honors the proxy environment natively).
 fn bedrock_proxy_configured() -> bool {
     [
         "HTTP_PROXY",
@@ -279,8 +252,6 @@ pub fn stream_bedrock(
                 } else {
                     StopReason::Error
                 };
-                // TS surfaces `formatBedrockError(error)`: the SDK exception name prefix form, not
-                // the classified stream-failure rewrite.
                 output.error_message = Some(error.to_string());
                 record_stream_failure(
                     (&model.provider, &model.id, &model.api),
@@ -328,8 +299,6 @@ fn build_additional_model_request_fields(model: &Model, options: &BedrockOptions
     }
 
     if reasoning == ModelThinkingLevel::Off {
-        // Haiku 5.x thinks by default when the request carries no `thinking` field, so "off" has to
-        // say so explicitly, as the Anthropic route does.
         let thinks_by_default = is_anthropic_claude_model(model)
             && get_model_match_candidates(&model.id, Some(&model.name))
                 .iter()
@@ -338,8 +307,6 @@ fn build_additional_model_request_fields(model: &Model, options: &BedrockOptions
     }
 
     if is_anthropic_claude_model(model) {
-        // GovCloud Bedrock currently rejects the Claude thinking.display field. Omit it there until
-        // the GovCloud Converse schema catches up.
         let display = if is_gov_cloud_bedrock_target(model, options) {
             None
         } else {
@@ -368,13 +335,9 @@ fn build_additional_model_request_fields(model: &Model, options: &BedrockOptions
                 (ModelThinkingLevel::Low, 2048),
                 (ModelThinkingLevel::Medium, 8192),
                 (ModelThinkingLevel::High, 16384),
-                // Budget-based Claude has no xhigh tier, clamp to high
                 (ModelThinkingLevel::Xhigh, 16384),
-                // Budget-based Claude has no max tier, clamp to high
                 (ModelThinkingLevel::Max, 16384),
             ];
-            // Custom budgets are keyed by the clamped level; xhigh/max resolve through the `high`
-            // entry, matching the TS.
             let clamped_level = clamp_reasoning(reasoning);
             let custom_budget =
                 options
@@ -415,8 +378,6 @@ fn build_additional_model_request_fields(model: &Model, options: &BedrockOptions
 
 use serde_json::Map;
 
-/// Percent-encode the model id for the `/model/{modelId}/converse-stream` path, matching the SDK's
-/// URI-component encoding of path labels.
 fn encode_model_id(model_id: &str) -> String {
     let mut encoded = String::new();
     for byte in model_id.bytes() {
@@ -430,7 +391,6 @@ fn encode_model_id(model_id: &str) -> String {
     encoded
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
@@ -440,7 +400,7 @@ async fn run_stream(
     writer: &AssistantMessageEventWriter,
 ) -> Result<(), ProviderError> {
     let options = options.cloned().unwrap_or_default();
-    let _ = get_env_api_key(&model.provider); // Bedrock auth never uses provider env keys
+    let _ = get_env_api_key(&model.provider);
 
     if options
         .base
@@ -512,7 +472,6 @@ async fn run_stream(
         let _ = (name, value);
     }
 
-    // requestMetadata also travels as the X-Amzn-Bedrock-Request-Metadata header.
     let mut extra_signed_headers: Vec<(String, String)> = Vec::new();
     if let Some(metadata) = &options.request_metadata {
         extra_signed_headers.push((
@@ -521,7 +480,6 @@ async fn run_stream(
         ));
     }
 
-    // Bearer-token auth bypasses SigV4 entirely.
     let bearer_token = options
         .bearer_token
         .clone()
@@ -539,8 +497,6 @@ async fn run_stream(
             headers.push((name.clone(), value.clone()));
         }
     } else {
-        // Resolution may run the profile's credential_process, so it honours the request's signal;
-        // leaving the select drops the resolution, which kills a stalled process.
         let cancelled = async {
             match &options.base.signal {
                 Some(signal) => signal.cancelled().await,
@@ -576,9 +532,6 @@ async fn run_stream(
         }
     }
 
-    // The TS request-handler selection: http2 by default, http1 for AWS_BEDROCK_FORCE_HTTP1 or a
-    // proxy environment. Cleartext endpoints speak h2c prior-knowledge HTTP/2 directly; https
-    // endpoints negotiate h2 via TLS ALPN through reqwest.
     let scheme = url::Url::parse(&url)
         .map(|parsed| parsed.scheme().to_string())
         .unwrap_or_default();
@@ -643,8 +596,6 @@ async fn run_stream(
         on_response(
             crate::types::ProviderResponse {
                 status: response.status(),
-                // Collected into the ordered map: the hook payload can serialize, and the HTTP
-                // header arrival order is not a stable serialization order.
                 headers: response.headers().into_iter().collect(),
             },
             model,
@@ -663,8 +614,6 @@ async fn run_stream(
         .or_else(|| response.header("x-amzn-request-id"));
 
     let mut state = BedrockStreamState::new();
-    // The TS try/catch encloses this whole streaming section, including the abort and stop-reason
-    // checks; the catch settles partial tool calls before the error event carries the message.
     let stream_result: Result<(), ProviderError> = async {
         let mut decoder = EventStreamDecoder::new();
         let mut stream_error: Option<ProviderError> = None;
@@ -831,7 +780,6 @@ pub fn stream_simple_bedrock(
     )
 }
 
-/// Registry provider for the `bedrock-converse-stream` API.
 pub struct BedrockConverseStreamProvider;
 
 impl Provider for BedrockConverseStreamProvider {
@@ -866,9 +814,6 @@ mod tests {
         get_standard_bedrock_endpoint_region, should_use_explicit_bedrock_endpoint,
     };
 
-    /// The TS `formatBedrockError` shape for an HTTP-level failure: the AWS SDK exception name
-    /// (from the body `__type` after the namespace) maps to a stable human-readable prefix; unknown
-    /// names keep the raw name.
     #[test]
     fn bedrock_http_error_prefix_shape() {
         let error = bedrock_http_error(
@@ -882,7 +827,6 @@ mod tests {
             info.provider_error_type.as_deref(),
             Some("ValidationException")
         );
-        // AWS exceptions carry no HTTP status to the TS classifier.
         assert_eq!(info.status, None);
         assert_eq!(
             info.kind,
@@ -892,8 +836,6 @@ mod tests {
         assert_eq!(diagnostic.name.as_deref(), Some("ValidationException"));
     }
 
-    /// Throttling exceptions keep their name as the classification key ("throttl" -> `rate_limit`),
-    /// like the TS rethrown stream exception.
     #[test]
     fn bedrock_throttling_error_classifies() {
         let error = bedrock_http_error(
@@ -909,17 +851,12 @@ mod tests {
         );
     }
 
-    /// An unrecognized error body names the generic fallback by the raw status text
-    /// (`parsedBody.code || errorCode || statusCode || "UnknownError"`), and a missing message
-    /// defaults to "`UnknownError`".
     #[test]
     fn bedrock_http_error_generic_fallback() {
         let error = bedrock_http_error(400, "{\"foo\":1}", &HashMap::default());
         assert_eq!(error.to_string(), "400: UnknownError");
     }
 
-    /// Connection failures surface undici's raw `TypeError` message (the AWS SDK does not wrap
-    /// them). The in-stream exception message composition (`{prefix}: {message}`).
     #[test]
     fn bedrock_exception_message_shape() {
         assert_eq!(
@@ -1022,8 +959,6 @@ mod tests {
         ));
     }
 
-    /// Haiku 5.x thinks by default, so thinking off must send `thinking: {type: "disabled"}` on
-    /// Bedrock, as the Anthropic route does. Haiku 4.5 does not think unasked and gets no field.
     #[tokio::test]
     async fn thinking_off_disables_haiku_5_default_thinking() {
         for (id, name, expected) in [
@@ -1040,7 +975,6 @@ mod tests {
         ] {
             let model = Model {
                 name: name.into(),
-                // A closed local port: the payload hook below cancels the request before it sends.
                 base_url: "http://127.0.0.1:9".into(),
                 ..test_model(id)
             };

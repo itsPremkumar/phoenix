@@ -1,5 +1,3 @@
-//! Collaboration, Swarms, Teams, and Subagent routes.
-
 pub mod arena;
 pub mod assistants;
 pub mod capability_mesh;
@@ -20,7 +18,6 @@ use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-/// Phoenix Collaboration API Plugin (`phoenix.api.collaboration`).
 #[derive(Default)]
 pub struct CollaborationApiPlugin;
 

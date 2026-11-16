@@ -1,12 +1,3 @@
-//! Which voice engine flags a config reload switched OFF (#1399).
-//!
-//! The owner watched voice disable itself after every restart and the log
-//! could not say when or by whom: the watcher logged "reloaded", the
-//! channel agent logged the derived STT/TTS booleans, and nothing named the
-//! flag that flipped. This diff runs on every reload so the next
-//! true-to-false flip leaves a fingerprint with the key that changed and
-//! the file's modification time.
-
 use crate::shim::config::Config;
 
 const STT_ENGINES: [&str; 4] = ["groq", "local", "openai_compatible", "voicebox"];
@@ -38,10 +29,6 @@ fn tts_enabled(config: &Config, engine: &str) -> bool {
     }
 }
 
-/// Dotted config keys whose `enabled` went from true in `prev` to false in
-/// `next`, e.g. `providers.tts.openai.enabled`. Flags that turned on are
-/// not reported: switching voice on is what the user asked for, switching
-/// it off behind their back is the incident.
 pub fn voice_flags_switched_off(prev: &Config, next: &Config) -> Vec<String> {
     let mut off = Vec::new();
     for engine in STT_ENGINES {

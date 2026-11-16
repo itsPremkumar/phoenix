@@ -1,5 +1,3 @@
-//! Workflows, execution, repos, and control plane routes.
-
 pub mod checkpoints;
 pub mod control_plane;
 pub mod engines;

@@ -1,15 +1,6 @@
-//! Tool context hint extraction for channel display.
-//!
-//! Extracts a short, meaningful description from a tool's input parameters
-//! so channels can show what each tool call is doing (e.g. "grep (`pattern`)").
-
 use super::sanitize::redact_tool_input;
 use super::string::{tilde_home, truncate_middle};
 
-/// Extract a short, meaningful context hint from a tool's input for channel display.
-/// Runs the input through the secret sanitizer first so no API keys or tokens
-/// can leak into the streaming indicator via command or url fields.
-/// Returns a formatted string like ` ("hint")` or empty string if no hint found.
 pub fn tool_context_hint(name: &str, input: &serde_json::Value) -> String {
     let safe = redact_tool_input(input);
     let hint: Option<String> = match name {
@@ -81,7 +72,6 @@ pub fn tool_context_hint(name: &str, input: &serde_json::Value) -> String {
             .get("operation")
             .and_then(|v| v.as_str())
             .map(String::from),
-        // Fallback: build "action: detail" from common field patterns
         _ => safe.as_object().and_then(|m| {
             let action = m
                 .get("action")
@@ -109,7 +99,6 @@ pub fn tool_context_hint(name: &str, input: &serde_json::Value) -> String {
                 (Some(act), Some(det)) => Some(format!("{}: {}", act, det)),
                 (None, Some(det)) => Some(det.to_string()),
                 (Some(act), None) => {
-                    // Action-only — find any other string field
                     let other = m
                         .iter()
                         .find(|(k, v)| *k != "action" && *k != "operation" && v.is_string())
@@ -129,11 +118,6 @@ pub fn tool_context_hint(name: &str, input: &serde_json::Value) -> String {
     };
     match hint {
         Some(h) if !h.is_empty() => {
-            // Collapse $HOME → ~ first so the truncation budget is spent on
-            // meaningful suffix instead of the user's home prefix. Then
-            // middle-truncate so filenames / final args survive (much more
-            // informative than the leading directory components that the
-            // old tail-truncation kept).
             let tilde = tilde_home(&h);
             let truncated = truncate_middle(&tilde, 80);
             format!(" (`{truncated}`)")
@@ -142,14 +126,6 @@ pub fn tool_context_hint(name: &str, input: &serde_json::Value) -> String {
     }
 }
 
-/// Raw, untruncated status source for a tool call: the redacted bash `command`,
-/// verbatim. This is the input the flow's `#`-comment status extractor reads
-/// (#482/#488) — it must NOT be decorated or truncated like `tool_context_hint`.
-/// The display hint wraps the command as `` (`…`) `` and middle-truncates to 80
-/// bytes, which drops a first-line `#` comment (the wrapper prefix hides the
-/// leading `#`) and can elide comments mid-command; feeding that to the
-/// extractor was the #488 bug. Empty for non-bash tools (the extractor only
-/// runs on bash lines).
 pub fn tool_status_source(name: &str, input: &serde_json::Value) -> String {
     if name != "bash" {
         return String::new();

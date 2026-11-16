@@ -1,5 +1,3 @@
-//! The application-facing boundary for live voice providers.
-
 use anyhow::Result;
 use async_trait::async_trait;
 

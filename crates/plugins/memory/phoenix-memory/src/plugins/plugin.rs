@@ -1,9 +1,3 @@
-//! Plugin-host composition for Phoenix's shared durable-memory implementation.
-//!
-//! The plugin exposes the existing service and its reusable retrieval, context and
-//! consolidation facets. They all share one repository and record model; registering
-//! a facet never creates another database or memory store.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
@@ -19,15 +13,12 @@ use crate::{
     PreferenceService, Reranker, TrustReranker,
 };
 
-/// Stable identities for the memory retrieval extension boundary.
 pub const MEMORY_RERANKER_REGISTRY_PLUGIN: &str = "phoenix.memory.reranker.registry";
 pub const MEMORY_RERANKER_REGISTRY_SERVICE: &str = "phoenix.memory.reranker.registry.service";
 pub const TRUST_RERANKER_PLUGIN: &str = "phoenix.memory.reranker.trust";
 pub const FAILURE_RECOVERY_PLUGIN: &str = "phoenix.memory.failure_recovery";
 pub const FAILURE_RECOVERY_SERVICE: &str = "phoenix.memory.failure_recovery.service";
 
-/// The host-owned registry for reranker contributions. Registry keys are plugin IDs,
-/// so operators and recall traces can refer to one stable strategy name.
 #[derive(Default)]
 pub struct MemoryRerankerRegistry {
     rerankers: RwLock<BTreeMap<String, Arc<dyn Reranker>>>,
@@ -59,7 +50,6 @@ impl MemoryRerankerRegistry {
         Ok(())
     }
 
-    /// Remove only the exact strategy instance that registered this ID.
     pub fn unregister_if_current(&self, id: &str, expected: &Arc<dyn Reranker>) -> bool {
         let mut rerankers = self
             .rerankers
@@ -115,7 +105,6 @@ impl Reranker for RegisteredReranker {
     }
 }
 
-/// Lifecycle plugin that owns the shared memory reranker registry.
 pub struct MemoryRerankerRegistryPlugin {
     manifest: PluginManifest,
     registry: Arc<MemoryRerankerRegistry>,
@@ -150,8 +139,6 @@ impl PhoenixPlugin for MemoryRerankerRegistryPlugin {
     }
 }
 
-/// A lifecycle-managed reranker contribution. Third-party rerankers implement the same
-/// `Reranker` interface and use this adapter to join the host-selected memory pipeline.
 pub struct MemoryRerankerPlugin {
     manifest: PluginManifest,
     id: String,
@@ -224,9 +211,6 @@ impl PhoenixPlugin for MemoryRerankerPlugin {
     }
 }
 
-/// The configurable retrieval plugin. It preserves hybrid RRF when no reranker is
-/// selected and resolves a named contribution on use, so a disabled strategy fails
-/// explicitly rather than silently changing the recall pipeline.
 pub struct MemoryRetrievalPlugin {
     manifest: PluginManifest,
     service: MemoryService,
@@ -328,9 +312,6 @@ impl PhoenixPlugin for MemoryRetrievalPlugin {
     }
 }
 
-/// A plugin service that must be rebound to the request or job's scoped memory repository
-/// before use. The host stores shared service prototypes; callers receive a lightweight clone
-/// bound to their authorized repository view.
 pub trait MemoryServiceBinding: Clone + Send + Sync + 'static {
     fn bind_memory(&self, service: MemoryService) -> Self;
 }
@@ -391,12 +372,6 @@ impl MemoryPlugin {
         &self.service
     }
 
-    /// Build the built-in memory plugin family over one shared repository-backed service.
-    ///
-    /// The core plugin retains its stable service names for existing callers. The additional
-    /// plugins expose the memory crate's already implemented specialist systems behind their
-    /// own lifecycle and dependency boundaries. Every adapter receives a clone of the same
-    /// `MemoryService`, which shares its repository and does not open another database.
     pub fn builtin_plugins(
         service: MemoryService,
     ) -> Result<Vec<std::sync::Arc<dyn PhoenixPlugin>>, phoenix_plugins::PluginError> {
@@ -530,7 +505,6 @@ impl MemoryPlugin {
     }
 }
 
-/// Lifecycle-managed access to memory-store health diagnostics.
 #[derive(Clone)]
 pub struct MemoryHealthService(MemoryService);
 
@@ -550,7 +524,6 @@ impl MemoryServiceBinding for MemoryHealthService {
     }
 }
 
-/// Lifecycle-managed backup and restore over the configured memory repository.
 #[derive(Clone)]
 pub struct MemoryBackupService(MemoryService);
 
@@ -577,7 +550,6 @@ impl MemoryServiceBinding for MemoryBackupService {
     }
 }
 
-/// Lifecycle-managed retrieval evaluation over the configured memory repository.
 #[derive(Clone)]
 pub struct MemoryBenchmarkService(MemoryService);
 
@@ -608,8 +580,6 @@ impl MemoryServiceBinding for MemoryBenchmarkService {
     }
 }
 
-/// Lifecycle-managed assessment of memory fading using Phoenix's canonical decay policy.
-/// The service is stateless; it contributes the shared policy rather than a second store.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MemoryDecayService;
 

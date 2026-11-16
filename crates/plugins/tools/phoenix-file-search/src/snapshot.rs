@@ -1,5 +1,3 @@
-//! Converts matcher snapshots without associating old results with a new query.
-
 use crate::FileMatch;
 use crate::FileSearchSnapshot;
 use crate::IndexedEntry;
@@ -18,8 +16,6 @@ pub(super) fn for_query(
 ) -> Option<FileSearchSnapshot> {
     let snapshot = nucleo.snapshot();
     let pattern = snapshot.pattern().column_pattern(0);
-    // A tick can collect the previous query's results while the new query is
-    // still running. Wait for a matching snapshot before using the new label.
     if pattern.atoms != nucleo.pattern.column_pattern(0).atoms {
         return None;
     }

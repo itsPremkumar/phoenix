@@ -1,5 +1,3 @@
-//! Shared outbound proxy policy tests.
-
 use super::*;
 use crate::HttpClientBuilder;
 use http::HeaderMap;
@@ -325,8 +323,6 @@ async fn async_resolution_uses_cached_route_before_global_permit() {
 
     let route = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            // A concurrent cache writer may cause a miss. Drop that attempt before retrying
-            // so it does not wait for the permit deliberately held by this test.
             if let Some(route) = futures::FutureExt::now_or_never(
                 factory.resolve_proxy_route_async(request_url.to_string()),
             ) {
@@ -358,7 +354,6 @@ async fn async_resolution_yields_while_cache_is_locked() {
         let cache = SYSTEM_PROXY_CACHE.get().expect("initialized proxy cache");
         let guard = cache.lock().expect("proxy cache should not be poisoned");
         locked_tx.send(()).expect("test should still be running");
-        // Bound a blocking regression without using elapsed time as the assertion.
         let released = release_rx.recv_timeout(Duration::from_secs(5));
         drop(guard);
         released

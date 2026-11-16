@@ -1,33 +1,10 @@
-//! The self-tuning policy.
-//!
-//! Tuning the runtime at runtime is the most dangerous thing Phoenix can do, because a
-//! bad change to the runtime is a change to the thing that is supposed to notice the
-//! change was bad. The policy is therefore narrow and fails closed:
-//!
-//! * **A bounded observation window.** Only the last few observations are read. A
-//!   decision made from an unbounded window is a decision made from history.
-//! * **A canary clock.** The canary has to have been healthy for a while before
-//!   anything changes.
-//! * **A maximum step ratio.** The candidate may not take materially more steps than
-//!   the baseline.
-//! * **A cooldown.** After a change, nothing else changes for a while.
-//! * **Protected paths are refused**, even when the operator asked for it. A path the
-//!   operator has declared untouchable is not touchable by the operator either.
-//! * **An unavailable canary, health check or audit fails closed.** If Phoenix cannot
-//!   see whether it is well, it does not change.
-
 use serde::{Deserialize, Serialize};
 
-/// The policy the tuner runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TuningPolicy {
-    /// How many observations the decision reads.
     pub observation_window: usize,
-    /// How long the canary has to have been healthy, in milliseconds.
     pub canary_clock_ms: u64,
-    /// The largest step ratio the candidate may show against the baseline.
     pub max_step_ratio: f64,
-    /// How long to wait after a change, in milliseconds.
     pub cooldown_ms: u64,
 }
 
@@ -42,77 +19,50 @@ impl Default for TuningPolicy {
     }
 }
 
-/// One observation of the runtime's behaviour.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Observation {
-    /// When it was taken, in milliseconds since the epoch.
     pub at: i64,
-    /// How many steps the run took.
     pub steps: usize,
-    /// Whether the run was healthy.
     pub ok: bool,
 }
 
 impl Observation {
-    /// An observation.
     pub fn new(at: i64, steps: usize, ok: bool) -> Self {
         Self { at, steps, ok }
     }
 }
 
-/// What the tuner decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TuningAction {
-    /// The change may be made.
     Apply,
-    /// The change waits: the clock, the cooldown or the window says so.
     Defer,
-    /// The change must not be made.
     Refuse,
 }
 
-/// The decision the tuner made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TuningDecision {
-    /// What to do.
     pub action: TuningAction,
-    /// Why.
     pub reason: String,
-    /// The baseline step count the ratio was measured against.
     pub baseline_steps: usize,
-    /// The candidate's step count.
     pub candidate_steps: usize,
-    /// The ratio of the two.
     pub step_ratio: f64,
-    /// How many observations were read.
     pub observations_used: usize,
 }
 
-/// The state the tuner reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TuningInputs {
-    /// The observations, oldest first.
     pub observations: Vec<Observation>,
-    /// The path the change would touch.
     pub candidate_path: String,
-    /// How many steps the candidate would take.
     pub candidate_steps: usize,
-    /// The paths that may never be changed by the tuner.
     pub protected_paths: Vec<String>,
-    /// Whether the canary is healthy. `None` means it cannot be seen.
     pub canary_healthy: Option<bool>,
-    /// When the canary became healthy, in milliseconds since the epoch.
     pub canary_healthy_since: Option<i64>,
-    /// When the last change was made, in milliseconds since the epoch.
     pub last_change_at: Option<i64>,
-    /// Whether the audit trail is available. `false` means it cannot be written.
     pub audit_available: bool,
-    /// Now, in milliseconds since the epoch.
     pub now: i64,
 }
 
-/// Decide whether a self-tuning change may be made.
 pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
     let window: Vec<&Observation> = inputs
         .observations
@@ -125,8 +75,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         .collect();
     let observations_used = window.len();
 
-    // The baseline is the mean of the healthy observations in the window: the steps the
-    // runtime normally takes.
     let healthy: Vec<usize> = window
         .iter()
         .filter(|observation| observation.ok)
@@ -156,7 +104,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         observations_used,
     };
 
-    // A protected path is refused, whatever the operator asked for.
     if inputs
         .protected_paths
         .iter()
@@ -171,7 +118,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         );
     }
 
-    // An unseen canary, an unwritable audit and an unseen health check fail closed.
     match inputs.canary_healthy {
         None => {
             return decision(
@@ -194,7 +140,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         );
     }
 
-    // The cooldown.
     if let Some(last) = inputs.last_change_at {
         let since = inputs.now - last;
         if since < policy.cooldown_ms as i64 {
@@ -208,7 +153,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         }
     }
 
-    // The canary clock.
     if policy.canary_clock_ms > 0 {
         match inputs.canary_healthy_since {
             None => {
@@ -232,7 +176,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
         }
     }
 
-    // The step ratio.
     if step_ratio > policy.max_step_ratio {
         return decision(
             TuningAction::Refuse,
@@ -251,10 +194,6 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
     )
 }
 
-/// Whether a protected path covers a path.
-///
-/// A protected path covers itself and everything under it. The comparison is on the
-/// path's separators, so `/etc` does not cover `/etcetera`.
 fn path_matches(protected: &str, path: &str) -> bool {
     let protected = protected
         .trim()
@@ -332,8 +271,6 @@ mod tests {
     #[test]
     fn the_cooldown_defers_the_change() {
         let mut inputs = inputs();
-        // Halfway into the cooldown: the last change was 500 ms ago and the
-        // cooldown asks for 1 000 ms of quiet.
         inputs.last_change_at = Some(999_500);
         let decision = decide(&policy(), &inputs);
         assert_eq!(decision.action, TuningAction::Defer);

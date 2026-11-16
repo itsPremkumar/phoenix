@@ -30,8 +30,6 @@ pub enum ProviderError {
     #[error("Request failed: {0}")]
     RequestFailed(String),
 
-    /// Bad input rather than an operational failure: retrying is pointless, but
-    /// a different value may succeed.
     #[error("Invalid value: {0}")]
     InvalidValue(String),
 
@@ -84,7 +82,6 @@ impl ProviderError {
         }
     }
 
-    /// Mutable access to the detail text, for annotating an error after it was built.
     pub fn details_mut(&mut self) -> Option<&mut String> {
         match self {
             ProviderError::NotConfigured => None,
@@ -108,9 +105,6 @@ impl ProviderError {
         matches!(self, ProviderError::EndpointNotFound(_))
     }
 
-    /// Recover a typed `ProviderError` from a streaming decode error, falling
-    /// back to a retryable stream decode error for errors that did not
-    /// originate as one.
     pub fn from_stream_error(error: anyhow::Error) -> Self {
         error
             .downcast()
@@ -123,7 +117,6 @@ fn is_connect_error(error: &reqwest::Error) -> bool {
     error.is_connect()
 }
 
-// reqwest's wasm client does not expose is_connect
 #[cfg(target_arch = "wasm32")]
 fn is_connect_error(_error: &reqwest::Error) -> bool {
     false

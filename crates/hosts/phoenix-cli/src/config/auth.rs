@@ -1,8 +1,3 @@
-//! `phoenix auth` — manage Phoenix accounts, sessions and personal access tokens.
-//!
-//! These commands use the configured identity repository, so accounts and credentials are
-//! immediately available to the API and browser workspace regardless of the selected engine.
-
 use std::sync::Arc;
 
 use phoenix_config::Config;
@@ -10,7 +5,6 @@ use phoenix_storage_surrealdb::IdentityRepository;
 
 use crate::cli::{AuthArgs, AuthSubcommand};
 
-/// Run the requested authentication command.
 pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let config = Config::load()?;
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
@@ -77,14 +71,11 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             let email = require_value(args.email.clone(), "email", "email: ")?;
             let password = require_value(args.password.clone(), "password", "password: ")?;
             let (token, user_id) = auth.login(&email, &password).await?;
-            // The token is written to the credential store so the CLI and the server agree.
             crate::login::store_session(&email, &token)?;
             println!("signed in as {user_id} ({email})");
             Ok(0)
         }
         AuthSubcommand::Logout => {
-            // The session is revoked server-side first, so the token is dead even if the local
-            // copy survives.
             let revoked = match crate::login::load_session() {
                 Ok(Some((_, token))) => auth.logout(&token).await.unwrap_or(false),
                 _ => false,
@@ -169,7 +160,6 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
     }
 }
 
-/// The principal behind the stored session, if there is one.
 async fn require_session(
     identity: &dyn IdentityRepository,
 ) -> Result<phoenix_security::identity::Principal, Box<dyn std::error::Error>> {
@@ -205,7 +195,6 @@ async fn require_session(
     })
 }
 
-/// Read a value from the argument, the environment, or the terminal.
 fn require_value(
     provided: Option<String>,
     name: &str,

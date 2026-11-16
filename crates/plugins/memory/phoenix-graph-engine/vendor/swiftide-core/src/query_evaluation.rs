@@ -1,10 +1,7 @@
 use crate::querying::{Query, states};
 
-/// Wraps a query for evaluation. Used by the [`crate::query_traits::EvaluateQuery`] trait.
 pub enum QueryEvaluation {
-    /// Retrieve documents
     RetrieveDocuments(Query<states::Retrieved>),
-    /// Answer the query
     AnswerQuery(Query<states::Answered>),
 }
 
@@ -31,7 +28,6 @@ impl From<Query<states::Answered>> for QueryEvaluation {
     }
 }
 
-// TODO: must be a nicer way, maybe not needed and full encapsulation is better anyway
 impl QueryEvaluation {
     pub fn retrieve_documents_query(self) -> Option<Query<states::Retrieved>> {
         if let QueryEvaluation::RetrieveDocuments(query) = self {
@@ -56,7 +52,7 @@ mod tests {
 
     #[test]
     fn test_from_retrieved() {
-        let query = Query::<states::Retrieved>::new(); // Assuming Query has a new() method
+        let query = Query::<states::Retrieved>::new();
         let evaluation = QueryEvaluation::from(query.clone());
 
         match evaluation {
@@ -67,7 +63,7 @@ mod tests {
 
     #[test]
     fn test_from_answered() {
-        let query = Query::<states::Answered>::new(); // Assuming Query has a new() method
+        let query = Query::<states::Answered>::new();
         let evaluation = QueryEvaluation::from(query.clone());
 
         match evaluation {
@@ -78,7 +74,7 @@ mod tests {
 
     #[test]
     fn test_retrieve_documents_query() {
-        let query = Query::<states::Retrieved>::new(); // Assuming Query has a new() method
+        let query = Query::<states::Retrieved>::new();
         let evaluation = QueryEvaluation::RetrieveDocuments(query.clone());
 
         match evaluation.retrieve_documents_query() {
@@ -89,7 +85,7 @@ mod tests {
 
     #[test]
     fn test_answer_query() {
-        let query = Query::<states::Answered>::new(); // Assuming Query has a new() method
+        let query = Query::<states::Answered>::new();
         let evaluation = QueryEvaluation::AnswerQuery(query.clone());
 
         match evaluation.answer_query() {

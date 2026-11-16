@@ -1,7 +1,3 @@
-//! Assistant message event stream: `start` first, then partial updates, terminating with exactly
-//! one of `done` (success) or `error` (failure/abort). The event type is owned by `phoenix-agent-types`, so
-//! the helpers below are an extension trait.
-
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -12,9 +8,7 @@ use serde_json::Map;
 
 pub use crate::types::{AssistantContent, AssistantMessage, AssistantMessageEvent, StopReason};
 
-/// Provider-side helpers over the shared [`AssistantMessageEvent`] wire enum.
 pub trait AssistantMessageEventExt {
-    /// Stable event-type name matching the TS wire `type` tag.
     fn event_type(&self) -> &'static str;
     fn is_terminal(&self) -> bool;
     fn terminal_message(&self) -> Option<AssistantMessage>;
@@ -110,7 +104,6 @@ struct SharedState {
 }
 
 impl SharedState {
-    /// Push a terminal event's message as the final result. First writer wins.
     fn resolve(&mut self, message: AssistantMessage) {
         if self.resolved.is_none() {
             self.resolved = Some(message);
@@ -164,8 +157,6 @@ pub struct AssistantMessageEventWriter {
 }
 
 impl AssistantMessageEventWriter {
-    /// Queue an event; events pushed after the stream terminated are
-    /// dropped.
     pub fn push(&self, event: AssistantMessageEvent) {
         self.shared.push(event);
     }
@@ -179,14 +170,11 @@ impl AssistantMessageEventWriter {
     }
 }
 
-/// Async iterable stream of [`AssistantMessageEvent`] with a
-/// final-result future.
 pub struct AssistantMessageEventStream {
     shared: Arc<Shared>,
 }
 
 impl AssistantMessageEventStream {
-    /// Create a linked writer/stream pair.
     #[must_use]
     pub fn new() -> (AssistantMessageEventWriter, Self) {
         let shared = Arc::new(Shared {
@@ -208,16 +196,10 @@ impl AssistantMessageEventStream {
         events
     }
 
-    /// Await the next event, or None once the stream terminated.
     pub async fn next_event(&mut self) -> Option<AssistantMessageEvent> {
         futures::future::poll_fn(|cx| self.poll_next_event(cx)).await
     }
 
-    /// Poll for the next queued event, or `None` once the stream terminated.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the shared-state `Mutex` is poisoned.
     pub fn poll_next_event(
         &mut self,
         cx: &mut TaskContext<'_>,
@@ -233,14 +215,6 @@ impl AssistantMessageEventStream {
         Poll::Pending
     }
 
-    /// Await the final assistant message carried by the terminal event.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the shared-state `Mutex` is poisoned.
-    ///
-    /// A stream terminated without a resolved message (`end(None)`) never resolves: this future
-    /// hangs.
     pub async fn result(self) -> AssistantMessage {
         if let Some(message) = self.try_result() {
             return message;
@@ -256,7 +230,6 @@ impl AssistantMessageEventStream {
         match rx.await {
             Ok(message) => message,
             Err(_) => {
-                // Sender dropped without send: re-check the resolved slot.
                 self.try_result()
                     .expect("event stream resolved without a final message")
             }
@@ -287,10 +260,8 @@ pub fn create_assistant_message_event_stream(
     AssistantMessageEventStream::new()
 }
 
-/// Initial assistant message shape shared by every provider.
-#[allow(dead_code)] // provider constructors use this once each port lands
+#[allow(dead_code)]
 pub fn initial_assistant_message(api: &str, provider: &str, model_id: &str) -> AssistantMessage {
-    // Epoch millis fit u64 for ~584 million years; the u128 duration's millis are the wire's u64 convention.
     #[allow(clippy::cast_possible_truncation)]
     let timestamp_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -312,7 +283,7 @@ pub fn initial_assistant_message(api: &str, provider: &str, model_id: &str) -> A
     }
 }
 
-#[allow(dead_code)] // provider constructors use this once each port lands
+#[allow(dead_code)]
 pub fn empty_content() -> Vec<AssistantContent> {
     Vec::new()
 }

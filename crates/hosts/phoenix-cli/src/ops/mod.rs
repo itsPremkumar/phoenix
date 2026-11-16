@@ -1,5 +1,3 @@
-//! Daily developer operations and interactive workflows.
-
 pub mod apply;
 pub mod board;
 pub mod bots;

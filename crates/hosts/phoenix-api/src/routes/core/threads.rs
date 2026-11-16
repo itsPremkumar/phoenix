@@ -1,9 +1,3 @@
-//! The thread routes: the conversation surface.
-//!
-//! A thread holds the conversation, its resumable state, the edit history, the branch tree,
-//! the feedback on a run, the uploads, the artifacts, the suggestions, the scheduled tasks and
-//! the agent message plane.
-
 use std::str::FromStr;
 
 use axum::extract::{Path, Query, State};
@@ -75,7 +69,6 @@ async fn inspection_events(
     repository.list_events_after(id, 0, 2_000).await
 }
 
-/// The thread routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/threads/search", post(search_threads))
@@ -201,9 +194,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/threads/{thread_id}/fork", post(fork_thread))
 }
 
-/// Read a run only when it belongs to this thread and the authenticated owner.
-/// Keep the Alpha response fields that Phoenix can measure from its durable run
-/// row; fields without a Phoenix source retain the response model defaults.
 async fn get_thread_run(
     State(state): State<AppState>,
     Path((thread_raw, run_raw)): Path<(String, String)>,
@@ -259,10 +249,6 @@ struct RunMessagesQuery {
     after_seq: Option<usize>,
 }
 
-/// Return an owner-checked, run-scoped transcript page.
-///
-/// Message sequence numbers are stable 1-based positions within the run. This
-/// keeps the Alpha cursor contract without adding a second message store.
 async fn list_run_messages(
     State(state): State<AppState>,
     Path((thread_raw, run_raw)): Path<(String, String)>,
@@ -323,7 +309,6 @@ async fn list_run_messages(
     Json(json!({"data": data, "has_more": has_more})).into_response()
 }
 
-/// Body of `POST /api/threads/search`.
 #[derive(Debug, Deserialize)]
 pub struct SearchThreads {
     pub q: String,
@@ -333,7 +318,6 @@ pub struct SearchThreads {
     pub offset: Option<usize>,
 }
 
-/// Body of `POST /api/threads/search/content`.
 #[derive(Debug, Deserialize)]
 pub struct SearchContent {
     pub q: String,
@@ -341,14 +325,12 @@ pub struct SearchContent {
     pub limit: Option<usize>,
 }
 
-/// Body of `POST /api/threads/{thread_id}/state`.
 #[derive(Debug, Deserialize)]
 pub struct SetState {
     pub key: String,
     pub value: Value,
 }
 
-/// Body of `POST /api/threads/{thread_id}/history`.
 #[derive(Debug, Deserialize)]
 pub struct AppendHistory {
     #[serde(default = "default_history_kind")]
@@ -363,7 +345,6 @@ fn default_history_kind() -> String {
     "edit".into()
 }
 
-/// Body of `POST /api/threads/{thread_id}/branches`.
 #[derive(Debug, Deserialize)]
 pub struct CreateBranch {
     pub name: String,
@@ -373,7 +354,6 @@ pub struct CreateBranch {
     pub state: Option<Value>,
 }
 
-/// Body of `POST /api/threads/{thread_id}/scheduled-tasks`.
 #[derive(Debug, Deserialize)]
 pub struct CreateScheduledTask {
     #[serde(default = "default_task_kind")]
@@ -388,7 +368,6 @@ fn default_task_kind() -> String {
     "cron".into()
 }
 
-/// Body of `POST /api/threads/{thread_id}/runs/{run_id}/feedback`.
 #[derive(Debug, Deserialize)]
 pub struct CreateFeedback {
     #[serde(default = "default_feedback_category")]
@@ -403,7 +382,6 @@ fn default_feedback_category() -> String {
     "general".into()
 }
 
-/// Body of `POST /api/threads/{thread_id}/agent-messages/messages`.
 #[derive(Debug, Deserialize)]
 pub struct PostAgentMessage {
     pub content: String,
@@ -415,7 +393,6 @@ pub struct PostAgentMessage {
     pub from_agent: Option<String>,
 }
 
-/// Body of `POST /api/threads/{thread_id}/agent-messages/register`.
 #[derive(Debug, Deserialize)]
 pub struct RegisterAgent {
     #[serde(alias = "name")]
@@ -426,7 +403,6 @@ pub struct RegisterAgent {
     pub status: Option<String>,
 }
 
-/// Query for the paged listings.
 #[derive(Debug, Deserialize)]
 pub struct PageQuery {
     #[serde(default)]
@@ -435,7 +411,6 @@ pub struct PageQuery {
     pub offset: Option<usize>,
 }
 
-/// Query for the agent inbox.
 #[derive(Debug, Deserialize)]
 pub struct InboxQuery {
     #[serde(default, alias = "agent_name")]
@@ -455,8 +430,6 @@ async fn search_threads(
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
     let offset = body.offset.unwrap_or(0);
     let repository = conversation_repository(&state, &principal);
-    // Fetch one lookahead row so `has_more` is accurate even when the final
-    // page is exactly `limit` rows long.
     let mut threads = match repository
         .list_threads_page(offset, limit.saturating_add(1))
         .await
@@ -867,8 +840,6 @@ async fn compact_thread(
         Ok(messages) => messages,
         Err(error) => return thread_error(error),
     };
-    // Compaction records a summary in the thread state and journals the event; the transcript
-    // itself is never rewritten, so the history stays authoritative.
     let summary = format!(
         "compacted {} message(s) into a {} byte summary",
         messages.len(),
@@ -1007,10 +978,6 @@ async fn token_usage(
     .into_response()
 }
 
-/// Export a thread as JSON, Markdown or HTML.
-///
-/// The export is bounded and says so when it truncates, so a client never has to guess
-/// whether it received the whole conversation.
 async fn export_thread(
     State(state): State<AppState>,
     principal: Principal,
@@ -1088,36 +1055,21 @@ async fn export_thread(
     }
 }
 
-/// The query for `GET /api/threads/{thread_id}/export`.
 #[derive(Debug, Default, Deserialize)]
 pub struct ExportQuery {
-    /// `json`, `markdown` or `html`. Defaults to `json`.
     #[serde(default)]
     pub format: Option<String>,
 }
 
-/// The per-thread network-outage timeline.
-///
-/// Phoenix never parks a run on a connectivity loss, so there is no park to
-/// record: the answer is `reported: true` with an empty timeline, which the
-/// operator UI renders as nothing at all. This is deliberately different from
-/// `reported: false` ("this process keeps no timeline"), which prints an
-/// unavailable bubble for every conversation. The live link reading itself is
-/// served by `GET /api/ops/network`.
 async fn network_waits(Path(raw_id): Path<String>) -> Response {
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // Deliberately no database read. The answer is a property of the runtime
-    // (it never parks a run on a connectivity loss), and the UI polls one of
-    // these per open chat every five seconds: a store round-trip on that cadence
-    // would queue behind the transcript reads it is displayed beside.
     Json(json!({
         "reported": true,
         "reason": "",
         "detail": "Phoenix does not park runs on a connectivity loss, so this thread has no network-outage timeline; GET /api/ops/network reports the live link.",
         "connectivity": {},
-        // The runtime never gives up on a network wait it did not create.
         "bounded": false,
         "max_attempts": Value::Null,
         "waits": [],
@@ -1220,8 +1172,6 @@ fn default_suggestion_count() -> usize {
     5
 }
 
-/// Generate follow-up suggestions as a bounded auxiliary model call. The request
-/// does not create a run or mutate the transcript.
 async fn create_suggestion(
     State(state): State<AppState>,
     principal: Principal,
@@ -1449,8 +1399,6 @@ async fn run_event_summary(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
@@ -1479,11 +1427,6 @@ struct RunEventsQuery {
     task_id: Option<String>,
 }
 
-/// Read a cursor page of events for a run that belongs to this owned thread.
-///
-/// The route is shared by the frontend's run inspector and the replay API. Filtering
-/// happens after the ordered database page is read, and the cursor advances over every
-/// scanned event so a sparse filter cannot make the client loop over the same records.
 async fn list_thread_run_events(
     State(state): State<AppState>,
     principal: Principal,
@@ -1595,8 +1538,6 @@ async fn run_usage(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     match match parsed {
@@ -1624,8 +1565,6 @@ async fn run_verification(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
@@ -1641,7 +1580,6 @@ async fn run_verification(
     Json(json!({
         "run_id": run_id.clone(),
         "evidence": evidence,
-        // Verification is fail-closed: without an evidence source the run is not verified.
         "verified": false,
         "reason": "no trusted evidence collector is configured",
     }))
@@ -1656,8 +1594,6 @@ async fn run_verification_recheck(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
@@ -1687,8 +1623,6 @@ async fn run_workspace_changes(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
@@ -1738,8 +1672,6 @@ async fn list_feedback(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let feedback = match conversation_repository(&state, &principal)
@@ -1761,8 +1693,6 @@ async fn create_feedback(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let feedback = ThreadFeedbackRow {
@@ -1783,10 +1713,6 @@ async fn create_feedback(
     (StatusCode::CREATED, Json(feedback_json(&feedback))).into_response()
 }
 
-/// `PUT /api/threads/{thread_id}/runs/{run_id}/feedback`
-///
-/// One rating per run. Setting it again replaces the previous one instead of piling up
-/// ratings that a scorecard would then count twice.
 async fn upsert_feedback(
     State(state): State<AppState>,
     principal: Principal,
@@ -1827,10 +1753,6 @@ async fn upsert_feedback(
     Json(feedback_json(&feedback)).into_response()
 }
 
-/// `DELETE /api/threads/{thread_id}/runs/{run_id}/feedback`
-///
-/// Clears every rating recorded against one run. A run nobody rated is `404`, not a
-/// silent success that would hide a wrong run identifier.
 async fn delete_run_feedback(
     State(state): State<AppState>,
     principal: Principal,
@@ -1858,11 +1780,6 @@ async fn delete_run_feedback(
     Json(json!({"success": true})).into_response()
 }
 
-/// `GET /api/runs/{run_id}/feedback`
-///
-/// The run-scoped read Alpha's client uses. The run is resolved first so the answer is
-/// about a run that exists and belongs to the caller, and the feedback is read through
-/// that run's thread rather than by scanning every thread.
 async fn list_run_feedback(
     State(state): State<AppState>,
     principal: Principal,
@@ -1912,8 +1829,6 @@ async fn feedback_stats(
     if ThreadId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
     }
-    // The run identifier is taken verbatim: feedback and verification may address a run that
-    // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
     let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let feedback = match conversation_repository(&state, &principal)
@@ -1928,14 +1843,9 @@ async fn feedback_stats(
     } else {
         feedback.iter().map(|entry| entry.rating).sum::<i64>() as f64 / feedback.len() as f64
     };
-    // The tally the operator's feedback panel shows: the measured counts and
-    // the per-category breakdown. A rating the server did not record is
-    // counted in neither column.
     let ratings = feedback
         .iter()
         .map(|entry| {
-            // An empty category names no category, so the rating is counted
-            // but no category is created for it.
             let category = entry.category.trim();
             (
                 entry.rating,
@@ -2258,7 +2168,6 @@ async fn delete_upload(
     }
 }
 
-/// Read the permission mode a session runs under.
 async fn get_mode(
     State(state): State<AppState>,
     principal: Principal,
@@ -2285,10 +2194,6 @@ async fn get_mode(
     .into_response()
 }
 
-/// Set the permission mode a session runs under.
-///
-/// The mode is set by the operator, so it may be any mode — including the ones a
-/// settings file may not name.
 async fn set_mode(
     State(state): State<AppState>,
     principal: Principal,
@@ -2330,7 +2235,6 @@ async fn set_mode(
     }
 }
 
-/// Read the name other sessions address this one by.
 async fn get_name(
     State(state): State<AppState>,
     principal: Principal,
@@ -2350,7 +2254,6 @@ async fn get_name(
     Json(json!({"thread_id": id.to_string(), "name": name})).into_response()
 }
 
-/// Name this session, so another session can address it.
 async fn set_name(
     State(state): State<AppState>,
     principal: Principal,
@@ -2387,10 +2290,6 @@ async fn set_name(
     }
 }
 
-/// Fork a session.
-///
-/// The fork is a new session that carries the conversation up to a point. The original
-/// keeps its own history, so the session it came from can still be resumed unchanged.
 async fn fork_thread(
     State(state): State<AppState>,
     principal: Principal,

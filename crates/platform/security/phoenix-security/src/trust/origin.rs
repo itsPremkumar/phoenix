@@ -1,28 +1,12 @@
-//! The per-origin gate matrix.
-//!
-//! The same capability can deserve different treatment depending on *who is asking*.
-//! A tool that is safe inside an interactive loop run may be unacceptable inside an
-//! automated job that fires at 3am with nobody watching. A matrix expresses that: the
-//! requirement is a function of the capability **and** the origin.
-//!
-//! The property that matters is the fold. **A capability with no matrix entry is
-//! forbidden.** The alternative — treating a missing entry as "no gate" — means a
-//! capability nobody classified is unrestricted, which is the opposite of what an
-//! unconfigured system should be.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Where a dispatch came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
-    /// An interactive agent loop, with a person watching.
     LoopRun,
-    /// A product surface acting on a user's request.
     Product,
-    /// A scheduled automation, with nobody watching.
     Automation,
 }
 
@@ -43,7 +27,6 @@ impl Origin {
         })
     }
 
-    /// Every origin, in a stable order.
     pub fn all() -> [Origin; 3] {
         [Origin::LoopRun, Origin::Product, Origin::Automation]
     }
@@ -55,19 +38,13 @@ impl std::fmt::Display for Origin {
     }
 }
 
-/// What a capability requires at an origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateRequirement {
-    /// The capability may run without a decision.
     Ungated,
-    /// The capability may run if a grant already covers it.
     GatedUnlessGranted,
-    /// The capability may never run at this origin.
     Forbidden,
-    /// A human must approve each use.
     Ask,
-    /// The capability is explicitly permitted.
     Allow,
 }
 
@@ -82,17 +59,14 @@ impl GateRequirement {
         }
     }
 
-    /// Whether the requirement forbids the call outright.
     pub fn is_forbidden(&self) -> bool {
         matches!(self, GateRequirement::Forbidden)
     }
 
-    /// Whether the requirement needs a decision from a human.
     pub fn needs_approval(&self) -> bool {
         matches!(self, GateRequirement::Ask)
     }
 
-    /// Whether the requirement is satisfied by an existing grant.
     pub fn accepts_grant(&self) -> bool {
         matches!(
             self,
@@ -101,20 +75,16 @@ impl GateRequirement {
     }
 }
 
-/// The matrix of requirements.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OriginGateMatrix {
     entries: BTreeMap<String, BTreeMap<String, GateRequirement>>,
 }
 
 impl OriginGateMatrix {
-    /// An empty matrix. Every capability is forbidden at every origin, because nothing
-    /// has been classified.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Set the requirement for one capability at one origin.
     pub fn set(&mut self, capability: &str, origin: Origin, requirement: GateRequirement) {
         self.entries
             .entry(capability.to_string())
@@ -122,17 +92,12 @@ impl OriginGateMatrix {
             .insert(origin.as_str().to_string(), requirement);
     }
 
-    /// Set the requirement for a capability at every origin.
     pub fn set_all(&mut self, capability: &str, requirement: GateRequirement) {
         for origin in Origin::all() {
             self.set(capability, origin, requirement);
         }
     }
 
-    /// The requirement for a capability at an origin.
-    ///
-    /// **A missing entry folds to `Forbidden`.** A capability nobody classified is not
-    /// permitted; it is refused, and the operator can classify it.
     pub fn requirement(&self, capability: &str, origin: Origin) -> GateRequirement {
         self.entries
             .get(capability)
@@ -141,12 +106,10 @@ impl OriginGateMatrix {
             .unwrap_or(GateRequirement::Forbidden)
     }
 
-    /// Whether the capability is permitted at the origin at all.
     pub fn is_permitted(&self, capability: &str, origin: Origin) -> bool {
         !self.requirement(capability, origin).is_forbidden()
     }
 
-    /// The capabilities the matrix classifies.
     pub fn capabilities(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
     }

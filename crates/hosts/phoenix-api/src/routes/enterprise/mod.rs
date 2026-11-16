@@ -1,5 +1,3 @@
-//! Enterprise Company OS and Workforce routes.
-
 pub mod apex;
 pub mod companies;
 pub mod company;
@@ -15,7 +13,6 @@ use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-/// Phoenix Enterprise Company OS API Plugin (`phoenix.api.enterprise`).
 #[derive(Default)]
 pub struct EnterpriseApiPlugin;
 

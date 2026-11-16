@@ -1,24 +1,3 @@
-//! The stateful-agent layer over HTTP.
-//!
-//! These routes expose the layer that gives an agent a memory it *owns*: named
-//! blocks it can rewrite, a filesystem of memories with a history, subagents with
-//! their own identity, custom commands, a searchable transcript, the dreaming
-//! pass and the mod registry.
-//!
-//! # What the surface refuses to do
-//!
-//! * **It never widens a limit.** A block's limit is in the block and the
-//!   filesystem's limits are in the constraints; a request that would exceed one
-//!   is refused, and the refusal says by how much.
-//! * **It never lets the agent edit the operator's memory.** A read-only block
-//!   refuses an agent's write and accepts the operator's, and the two are
-//!   different paths rather than a flag on one.
-//! * **It never applies a dream by itself.** A proposal is offered, and applying
-//!   it is a separate request that names the decision.
-//!
-//! When the layer is not enabled, every route answers `501` with a reason. A
-//! surface that is not implemented reads as unavailable rather than as empty.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -33,7 +12,6 @@ use phoenix_memory::letta::{
 
 use crate::AppState;
 
-/// The stateful-agent routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/letta/status", get(status))
@@ -60,17 +38,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/letta/mods/{mod_id}/state", post(set_mod_state))
 }
 
-/// The owner the caller's records belong to.
-///
-/// The layer scopes every read and write by an owner, and the owner is the
-/// authenticated principal. The identifier is taken as a string because the layer
-/// stores it as one, and because an anonymous caller's nil identifier is still a
-/// distinct owner rather than a shared bucket.
 fn owner_of(principal: &crate::Principal) -> String {
     principal.id.to_string()
 }
 
-/// The scope a request works in.
 fn scope_of(query: &ScopeQuery) -> String {
     query
         .scope
@@ -78,184 +49,134 @@ fn scope_of(query: &ScopeQuery) -> String {
         .unwrap_or_else(|| "workspace".to_string())
 }
 
-/// The query that carries the scope.
 #[derive(Debug, Default, Deserialize)]
 pub struct ScopeQuery {
-    /// The scope to work in.
     pub scope: Option<String>,
-    /// The most entries to return.
     pub limit: Option<usize>,
 }
 
-/// The body of a block write.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlockRequest {
-    /// The block's text.
     pub value: String,
-    /// The block's description.
     #[serde(default)]
     pub description: Option<String>,
-    /// The block's character limit.
     #[serde(default)]
     pub limit: Option<i64>,
-    /// Whether the block belongs to the operator.
     #[serde(default)]
     pub read_only: Option<bool>,
-    /// The scope the block lives in.
     #[serde(default)]
     pub scope: Option<String>,
 }
 
-/// The body of a block edit.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlockEditRequest {
-    /// The new text.
     pub value: String,
-    /// Who is writing: `agent` or `operator`.
     #[serde(default = "default_actor")]
     pub actor: String,
-    /// Why the block is being written.
     #[serde(default)]
     pub reason: Option<String>,
-    /// The version the caller believes the block is at.
     #[serde(default)]
     pub expected_version: Option<i64>,
-    /// The scope the block lives in.
     #[serde(default)]
     pub scope: Option<String>,
 }
 
-/// The default actor for a block edit.
 fn default_actor() -> String {
     "operator".to_string()
 }
 
-/// The body of a memory filesystem sync.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SyncRequest {
-    /// The scope to work in.
     #[serde(default)]
     pub scope: Option<String>,
-    /// The commit message.
     #[serde(default = "default_sync_message")]
     pub message: String,
-    /// Who made the change.
     #[serde(default = "default_actor_name")]
     pub author: String,
 }
 
-/// The default commit message.
 fn default_sync_message() -> String {
     "Update the memory filesystem".to_string()
 }
 
-/// The default author of a commit.
 fn default_actor_name() -> String {
     "agent".to_string()
 }
 
-/// The body of a command expansion.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExpandRequest {
-    /// The arguments the command was invoked with.
     #[serde(default)]
     pub arguments: Vec<String>,
-    /// The scope to work in.
     #[serde(default)]
     pub scope: Option<String>,
 }
 
-/// The body of a message index request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IndexRequest {
-    /// The message's identifier.
     pub message_id: String,
-    /// The thread it belongs to.
     #[serde(default)]
     pub thread_id: String,
-    /// The run it belongs to.
     #[serde(default)]
     pub run_id: Option<String>,
-    /// The agent that produced it.
     #[serde(default)]
     pub agent_id: Option<String>,
-    /// Who said it.
     #[serde(default = "default_role")]
     pub role: String,
-    /// What was said.
     pub content: String,
-    /// The scope to work in.
     #[serde(default)]
     pub scope: Option<String>,
-    /// When it was said.
     #[serde(default)]
     pub created_at: Option<String>,
 }
 
-/// The default role of an indexed message.
 fn default_role() -> String {
     "user".to_string()
 }
 
-/// The query of a message search.
 #[derive(Debug, Default, Deserialize)]
 pub struct SearchRequest {
-    /// What to search for.
     #[serde(default)]
     pub q: String,
-    /// The scope to search in.
     #[serde(default)]
     pub scope: Option<String>,
-    /// Which halves to run: `lexical`, `vector` or `hybrid`.
     #[serde(default)]
     pub mode: Option<String>,
-    /// The most results to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The body of a dream start request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DreamRequest {
-    /// What made the dream run: `steps`, `compaction`, `scheduled` or `manual`.
     #[serde(default = "default_trigger")]
     pub trigger: String,
-    /// The scope to work in.
     #[serde(default)]
     pub scope: Option<String>,
 }
 
-/// The default dream trigger.
 fn default_trigger() -> String {
     "manual".to_string()
 }
 
-/// The body of a proposal decision.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecideRequest {
-    /// The decision: `applied` or `rejected`.
     pub decision: String,
-    /// The scope the proposal lives in.
     #[serde(default)]
     pub scope: Option<String>,
 }
 
-/// The body of a mod state request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModStateRequest {
-    /// Whether the mod is enabled.
     pub enabled: bool,
 }
 
-/// The state of the layer.
 async fn status(State(state): State<AppState>) -> Response {
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
@@ -264,7 +185,6 @@ async fn status(State(state): State<AppState>) -> Response {
     Json(json!({"data": report})).into_response()
 }
 
-/// The memory blocks in a scope.
 async fn list_blocks(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -283,7 +203,6 @@ async fn list_blocks(
     }
 }
 
-/// One memory block.
 async fn get_block(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -305,10 +224,6 @@ async fn get_block(
     }
 }
 
-/// Define a memory block.
-///
-/// This is the operator's route: it sets the rules as well as the text, and it is
-/// the only route that may set `read_only`.
 async fn put_block(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -353,7 +268,6 @@ async fn put_block(
     }
 }
 
-/// Write to a memory block, honouring every protection.
 async fn edit_block(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -405,7 +319,6 @@ async fn edit_block(
     }
 }
 
-/// The revisions of a memory block.
 async fn revisions(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -440,7 +353,6 @@ async fn revisions(
     }
 }
 
-/// The memory filesystem.
 async fn read_tree(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -480,7 +392,6 @@ async fn read_tree(
     }
 }
 
-/// Project the blocks into the memory filesystem.
 async fn sync_tree(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -524,7 +435,6 @@ async fn sync_tree(
     }
 }
 
-/// The commits of the memory repository.
 async fn commits(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -557,7 +467,6 @@ async fn commits(
     }
 }
 
-/// The subagents the caller can use.
 async fn list_subagents(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
@@ -591,7 +500,6 @@ async fn list_subagents(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// The custom commands the caller can use.
 async fn list_commands(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
@@ -622,11 +530,6 @@ async fn list_commands(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// Expand a custom command.
-///
-/// The expansion substitutes the arguments and reads the files, and it does not
-/// run the shell: a command that wants a shell substitution is refused here,
-/// because the HTTP surface has no shell policy of its own to apply.
 async fn expand_command(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -672,7 +575,6 @@ async fn expand_command(
     }
 }
 
-/// Search the transcript.
 async fn search_messages(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -727,7 +629,6 @@ async fn search_messages(
     }
 }
 
-/// Index a message for search.
 async fn index_message(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -764,7 +665,6 @@ async fn index_message(
     }
 }
 
-/// The dream runs.
 async fn list_dreams(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -799,7 +699,6 @@ async fn list_dreams(
     }
 }
 
-/// Start a dream run.
 async fn start_dream(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -825,7 +724,6 @@ async fn start_dream(
     }
 }
 
-/// The proposals a dream produced.
 async fn list_proposals(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -866,10 +764,6 @@ async fn list_proposals(
     }
 }
 
-/// Decide a proposal.
-///
-/// The decision is the point of the whole dream: a proposal that nobody decides
-/// stays a proposal, and the memory it describes is not written.
 async fn decide_proposal(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -905,7 +799,6 @@ async fn decide_proposal(
     }
 }
 
-/// The mod registry.
 async fn list_mods(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
@@ -958,7 +851,6 @@ async fn list_mods(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// Enable or disable a mod.
 async fn set_mod_state(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -980,7 +872,6 @@ async fn set_mod_state(
     }
 }
 
-/// The JSON shape of a memory block.
 fn block_json(block: &MemoryBlock) -> serde_json::Value {
     json!({
         "label": block.label,
@@ -995,7 +886,6 @@ fn block_json(block: &MemoryBlock) -> serde_json::Value {
     })
 }
 
-/// The answer when the layer is not enabled.
 fn unavailable() -> Response {
     crate::api_error(
         StatusCode::NOT_IMPLEMENTED,

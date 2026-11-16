@@ -1,23 +1,7 @@
-//! File classification + vision-aware file ingestion pipeline.
-//!
-//! Two entry points:
-//! - `classify_file()` — legacy, no vision (text-extract only)
-//! - `process_file_with_vision()` — new, checks vision availability and routes
-
 use crate::shim::config::Config;
 use std::fs;
 use std::path::PathBuf;
 
-// ── Legacy classify_file (kept for backward compat) ──
-
-/// Returns `true` if any provider has a `vision_model` configured,
-/// or if `image.vision` is enabled with an API key.
-///
-/// When this returns `false`, channel handlers route incoming images
-/// to the "unsupported format" notice — and previously the user got
-/// no clue WHY. We now log each failed branch at `info` so a user
-/// asking "the bot ignored my image, what happened?" can read the
-/// log instead of source-diving (#141).
 pub fn is_vision_available(config: &Config) -> bool {
     if crate::brain::provider::factory::active_provider_vision(config).is_some() {
         return true;
@@ -57,42 +41,18 @@ pub fn is_vision_available(config: &Config) -> bool {
     false
 }
 
-// ── FileContent enum ──
-
-/// Result of classifying and extracting content from a user-sent file.
 pub enum FileContent {
-    /// UTF-8 text extracted inline (capped at 8 000 chars)
     Text(String),
-    /// Single image — caller should write bytes to the returned temp path
     Image(PathBuf),
-    /// PDF rendered to page images (vision path)
     PdfPages { paths: Vec<PathBuf>, label: String },
-    /// Video attachment — caller should write bytes to the returned temp path.
-    /// The agent gets a `<<VID:path>>` marker and is told to call
-    /// `analyze_video` (Gemini-native video support; future fallback path
-    /// handles non-video-capable providers via frame extraction).
     Video(PathBuf),
-    /// Unsupported format or failed extraction
     Unsupported(String),
 }
 
-// ── Helpers ──
-
-/// Generic text file inline cap. Keeps short notes / small source
-/// files fully visible without burning the entire context window on
-/// a single ingestion. PDFs use the larger `PDF_TEXT_LIMIT` below
-/// because PDFs commonly contain whole documents that the agent
-/// needs end-to-end.
 const TEXT_LIMIT: usize = 8_000;
-/// Inline cap for extracted PDF text. Sized so a ~60-page report
-/// fits without forcing the agent to chase pages through tool calls.
-/// When exceeded we still save the original PDF to temp and tell the
-/// agent how to call `parse_document` with `pages=[...]` for the
-/// remainder, so nothing is silently lost.
 const PDF_TEXT_LIMIT: usize = 200_000;
 const MAX_PDF_PAGES: usize = 100;
 
-/// Determine whether a MIME type is a text file.
 pub fn is_text_mime(mime: &str) -> bool {
     let lower = mime.to_lowercase();
     lower.starts_with("text/")
@@ -111,15 +71,8 @@ pub fn is_text_mime(mime: &str) -> bool {
         )
 }
 
-/// Collapse trailing double extensions (e.g. "file.docx.docx" → "file.docx").
-/// Telegram preserves the original filename from forwarded messages; if the source
-/// already had an extension matching its MIME type, Telegram appends the same
-/// extension again, producing e.g. `zaiavlenie_s_ekzamena.docx.docx`.
 pub(crate) fn collapse_double_extension(name: &str) -> String {
-    // Split off the last two dot-separated parts
     let parts: Vec<&str> = name.rsplitn(3, '.').collect();
-    // parts_rev = [base, inner_ext, outer_ext]
-    // e.g. "file.docx.docx" → ["docx", "docx", "file"] → rev: ["file", "docx", "docx"]
     if parts.len() < 3 {
         return name.to_string();
     }
@@ -127,14 +80,12 @@ pub(crate) fn collapse_double_extension(name: &str) -> String {
     let inner = parts_rev[1];
     let outer = parts_rev[2];
     if inner.eq_ignore_ascii_case(outer) && !inner.is_empty() {
-        // Rebuild: base + "." + inner (preserve original case of inner ext)
         format!("{}.{}", parts_rev[0], inner)
     } else {
         name.to_string()
     }
 }
 
-/// Guess MIME from filename extension.
 pub fn mime_from_ext(filename: &str) -> &'static str {
     match filename
         .rsplit('.')
@@ -176,17 +127,10 @@ pub fn mime_from_ext(filename: &str) -> &'static str {
     }
 }
 
-/// Returns true for video MIME types we route to `analyze_video`.
 pub fn is_video_mime(mime: &str) -> bool {
     mime.to_lowercase().starts_with("video/")
 }
 
-/// Returns true if a video-capable analysis backend is configured.
-///
-/// Mirrors [`is_vision_available`]: any active provider `vision_model` counts,
-/// not just Gemini. A provider with image vision can describe ffmpeg-extracted
-/// frames, so video vision is available wherever image vision is. Gemini adds
-/// native video understanding on top, but is no longer required.
 pub(crate) fn is_video_vision_available(config: &Config) -> bool {
     if crate::brain::provider::factory::active_provider_vision(config).is_some() {
         return true;
@@ -200,7 +144,6 @@ pub(crate) fn is_video_vision_available(config: &Config) -> bool {
             .is_some_and(|k| !k.is_empty())
 }
 
-/// Write file bytes to a temp path under `~/.opencrabs/tmp/files/` and return the path.
 fn save_to_temp(bytes: &[u8], filename: &str) -> Result<PathBuf, String> {
     let tmp_dir = crate::config::opencrabs_home().join("tmp").join("files");
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("Failed to create temp dir: {e}"))?;
@@ -209,23 +152,12 @@ fn save_to_temp(bytes: &[u8], filename: &str) -> Result<PathBuf, String> {
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
         .collect::<String>();
-    // Collapse double extensions (e.g. "file.docx.docx") — Telegram preserves the
-    // original filename from forwarded messages; if the source already had the
-    // extension, Telegram appends it again based on MIME type.
     let safe_name = collapse_double_extension(&safe_name);
     let path = tmp_dir.join(format!("{}_{safe_name}", uuid::Uuid::new_v4()));
     fs::write(&path, bytes).map_err(|e| format!("Failed to write temp file: {e}"))?;
     Ok(path)
 }
 
-/// Extract text from PDF bytes. The inline content is capped at
-/// `PDF_TEXT_LIMIT` chars (~60 pages of a typical report). The
-/// original PDF is also saved to `~/.opencrabs/tmp/files/` and the
-/// path is included in the message so the agent can call
-/// `parse_document(path, pages=[...])` to pull the remainder
-/// without losing fidelity. Form-feed (`\u{000C}`) page boundaries
-/// are preserved so `parse_document`'s `pages` filter works on the
-/// same text the agent already saw.
 fn extract_pdf_text(bytes: &[u8], filename: &str) -> FileContent {
     let raw = match pdf_extract::extract_text_from_mem(bytes) {
         Ok(t) => t,
@@ -243,12 +175,6 @@ fn extract_pdf_text(bytes: &[u8], filename: &str) -> FileContent {
         ));
     }
 
-    // Save the original PDF so the agent has a path to pass to
-    // `parse_document` when it needs pages we truncated. We always
-    // save (not only on truncation) so the agent can re-query for
-    // any page even when the inline preview was complete — it can
-    // verify a quote, paginate, or pull just one page for focused
-    // analysis without re-uploading.
     let saved_path = save_to_temp(bytes, filename).ok();
 
     let full_len = trimmed.chars().count();
@@ -287,9 +213,6 @@ fn extract_pdf_text(bytes: &[u8], filename: &str) -> FileContent {
         trimmed
     };
 
-    // Text extraction drops embedded figures/screenshots/charts. Point the
-    // agent at the on-demand page renderer for anything visual the text
-    // can't convey (only when we have a saved path to hand it).
     let visual_hint = saved_path
         .as_ref()
         .map(|p| {
@@ -308,16 +231,6 @@ fn extract_pdf_text(bytes: &[u8], filename: &str) -> FileContent {
     ))
 }
 
-// ── Vision-aware pipeline ──
-
-/// Process file bytes with vision-first routing.
-///
-/// Priority:
-/// 1. **Vision available** → render PDF pages to images, or save image for vision
-/// 2. **No vision** → extract text (PDFs/text files) or return unsupported
-///
-/// Channels pass the result to `inject_file_content()` to format
-/// for the agent prompt, or match on `FileContent` directly.
 pub fn process_file_with_vision(
     bytes: &[u8],
     mime: &str,
@@ -332,7 +245,6 @@ pub fn process_file_with_vision(
 
     let has_vision = is_vision_available(config);
 
-    // ── Images ──
     if effective.starts_with("image/") {
         if has_vision {
             return match save_to_temp(bytes, filename) {
@@ -349,7 +261,6 @@ pub fn process_file_with_vision(
         ));
     }
 
-    // ── Videos ──
     if is_video_mime(effective) {
         if is_video_vision_available(config) {
             return match save_to_temp(bytes, filename) {
@@ -366,24 +277,21 @@ pub fn process_file_with_vision(
         ));
     }
 
-    // ── PDFs ──
     if effective == "application/pdf" {
         return process_pdf_smart(bytes, filename, has_vision);
     }
 
-    // ── ZIP archives ──
     if effective == "application/zip" || effective == "application/x-zip-compressed" {
         return extract_zip_contents(bytes, filename, config);
     }
 
-    // ── Excel spreadsheets ──
     if matches!(
         effective,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" // .xlsx
-        | "application/vnd.ms-excel" // .xls
-        | "application/vnd.ms-excel.sheet.binary.macroEnabled.12" // .xlsb
-        | "application/vnd.ms-excel.sheet.macroEnabled.12"       // .xlsm
-        | "application/vnd.oasis.opendocument.spreadsheet"       // .ods
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        | "application/vnd.ms-excel"
+        | "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+        | "application/vnd.ms-excel.sheet.macroEnabled.12"
+        | "application/vnd.oasis.opendocument.spreadsheet"
         | "application/xlsx"
         | "application/xls"
     ) {
@@ -401,7 +309,6 @@ pub fn process_file_with_vision(
         };
     }
 
-    // ── Text files ──
     if is_text_mime(effective) {
         let raw = String::from_utf8_lossy(bytes);
         let truncated = if raw.len() > TEXT_LIMIT {
@@ -420,32 +327,9 @@ pub fn process_file_with_vision(
     ))
 }
 
-/// Minimum chars / page for a PDF to count as "text-rich". Below
-/// this we assume the doc is scanned or image-only and reach for
-/// vision. Tuned to catch even sparse layouts (e.g. one paragraph
-/// per page in a slide deck) while rejecting OCR-empty scans.
 const PDF_TEXT_DENSITY_MIN_CHARS_PER_PAGE: usize = 100;
-/// Minimum total chars before we trust `pdf_extract` enough to
-/// avoid the vision path. Combined with the per-page floor this
-/// rejects PDFs where the metadata bled into the first page as a
-/// single short line.
 const PDF_TEXT_DENSITY_MIN_TOTAL: usize = 500;
 
-/// Route a PDF to the right backend based on extractable text density.
-///
-/// Always tries `pdf_extract` first. For text-rich PDFs (~95% of
-/// real-world reports, contracts, papers, books) this returns the
-/// text inline + the saved PDF path so the agent can call
-/// `parse_document` for any remaining pages. No page images are
-/// bundled — the request body stays small (typically ~200 KB),
-/// providers never hit body-size limits, and vision tokens are not
-/// burned on every page upfront.
-///
-/// Only when `pdf_extract` returns empty or sparse text (likely a
-/// scanned PDF) do we render pages via the vision pipeline. Even
-/// then, the rendered page paths are surfaced as a list for the
-/// agent to call `analyze_image` on lazily — one page per tool
-/// call, never bundled.
 fn process_pdf_smart(bytes: &[u8], filename: &str, has_vision: bool) -> FileContent {
     let raw_text = pdf_extract::extract_text_from_mem(bytes).ok();
     let trimmed = raw_text
@@ -490,7 +374,6 @@ fn process_pdf_smart(bytes: &[u8], filename: &str, has_vision: bool) -> FileCont
 }
 
 fn process_pdf_vision(bytes: &[u8], filename: &str) -> FileContent {
-    // Save PDF to temp so pdfium-render can read it
     let pdf_path = match save_to_temp(bytes, filename) {
         Ok(p) => p,
         Err(e) => {
@@ -500,11 +383,6 @@ fn process_pdf_vision(bytes: &[u8], filename: &str) -> FileContent {
         }
     };
 
-    // Render pages into a DEDICATED sub-directory, never the shared
-    // tmp/files/ dir. `render_pdf_pages` wipes its output dir on failure;
-    // pointing it at the PDF's parent would delete the file we just saved
-    // (and every other session's files in there) — the exact reason an
-    // uploaded scanned PDF vanished and the agent's `find` came up empty.
     let stem = pdf_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -531,10 +409,6 @@ fn process_pdf_vision(bytes: &[u8], filename: &str) -> FileContent {
             FileContent::PdfPages { paths, label }
         }
         other => {
-            // Rendering is unavailable here (no pdfium feature / no
-            // pdftoppm). The saved PDF still exists — DO NOT lose it.
-            // Hand the agent the real path so it can retry with
-            // parse_document / pdf_to_images instead of blindly `find`ing.
             let render_err = match other {
                 Ok(_) => "renderer produced no output".to_string(),
                 Err(e) => e,
@@ -555,17 +429,6 @@ fn process_pdf_vision(bytes: &[u8], filename: &str) -> FileContent {
     }
 }
 
-// ── Channel injection helper ──
-
-/// Format `FileContent` into an injectable string for the agent prompt.
-///
-/// Returns `(text, needs_vision)` where `needs_vision` is true when
-/// the result contains `<<IMG:...>>` or `<<VID:...>>` markers that
-/// `build_user_message` will base64-inline into the user Message.
-/// PdfPages deliberately does NOT use those markers — see the
-/// comment on that branch for why — so for scanned PDFs the bool is
-/// false and the agent reaches images via per-page `analyze_image`
-/// tool calls instead.
 pub fn inject_file_content(content: &FileContent) -> (String, bool) {
     match content {
         FileContent::Image(path) => {
@@ -578,16 +441,6 @@ pub fn inject_file_content(content: &FileContent) -> (String, bool) {
             )
         }
         FileContent::PdfPages { paths, label } => {
-            // Surface page paths as a plain text list. We deliberately
-            // do NOT emit `<<IMG:...>>` markers here — those would
-            // make `build_user_message` base64-inline every page
-            // image into a single user Message, which on a 32-page
-            // PDF balloons the request body past most providers'
-            // limits (Dialagram caps at 10 MB; OpenRouter 20 MB).
-            // Instead, the agent calls `analyze_image` per page as
-            // it needs them, so each request ships at most one
-            // image and vision tokens are paid only for pages
-            // actually read.
             let path_list: String = paths
                 .iter()
                 .enumerate()
@@ -622,10 +475,7 @@ pub fn inject_file_content(content: &FileContent) -> (String, bool) {
     }
 }
 
-/// Legacy classify_file — text-extract only, no vision routing.
 pub fn classify_file(bytes: &[u8], mime: &str, filename: &str) -> FileContent {
-    // ... (backward compat — delegates to process_file_with_vision with a dummy config)
-    // Actually, keep original behavior to not break callers that don't have Config
     let effective = if mime.is_empty() || mime == "application/octet-stream" {
         mime_from_ext(filename)
     } else {
@@ -658,16 +508,6 @@ pub fn classify_file(bytes: &[u8], mime: &str, filename: &str) -> FileContent {
     ))
 }
 
-/// Extract and process files from a ZIP archive.
-///
-/// For each entry in the archive:
-/// - Text files → inline content
-/// - Images → save to temp + vision marker
-/// - PDFs → text extraction
-/// - Nested archives → skip with note
-/// - Binary/unsupported → note with filename
-///
-/// Returns a combined FileContent with all extracted files.
 fn extract_zip_contents(bytes: &[u8], archive_name: &str, config: &Config) -> FileContent {
     use std::io::Read as _;
 
@@ -701,18 +541,15 @@ fn extract_zip_contents(bytes: &[u8], archive_name: &str, config: &Config) -> Fi
             }
         };
 
-        // Skip directories
         if file.is_dir() {
             continue;
         }
 
-        // Skip hidden files and macOS metadata
         let basename = name.rsplit('/').next().unwrap_or(&name);
         if basename.starts_with('.') || basename.starts_with("__MACOSX") {
             continue;
         }
 
-        // Read file bytes (cap at 10MB per entry)
         let mut buf = Vec::new();
         if let Err(e) = file.read_to_end(&mut buf) {
             parts.push(format!("[{name} — read error: {e}]"));
@@ -738,11 +575,6 @@ fn extract_zip_contents(bytes: &[u8], archive_name: &str, config: &Config) -> Fi
                 parts.push(format!("<<VID:{}>>", path.display()));
             }
             FileContent::PdfPages { paths, label } => {
-                // Same reasoning as the `inject_file_content`
-                // PdfPages branch: list page paths as plain text so
-                // the agent calls `analyze_image` per page on
-                // demand, instead of base64-inlining every page
-                // upfront and busting provider body limits.
                 let path_list: String = paths
                     .iter()
                     .enumerate()
@@ -758,7 +590,6 @@ fn extract_zip_contents(bytes: &[u8], archive_name: &str, config: &Config) -> Fi
             }
         }
 
-        // Safety cap: stop after 50 files
         if parts.len() >= 50 {
             parts.push(format!(
                 "[... and {} more files truncated]",

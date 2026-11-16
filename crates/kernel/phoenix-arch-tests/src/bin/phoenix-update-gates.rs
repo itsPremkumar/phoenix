@@ -1,10 +1,3 @@
-//! `phoenix-update-gates`: rewrite the gate declarations to the current state.
-//!
-//! The gates are ratchets. Running this is how a crate that shrank gets a lower
-//! budget, and how a fixed panic gets removed from the baseline. It is deliberately a
-//! separate binary rather than a flag on the test, so that updating the declarations
-//! is a deliberate act.
-
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -17,8 +10,6 @@ fn main() -> ExitCode {
     let mut budget = composition::CompositionBudget {
         budgets: measured.clone(),
     };
-    // The arch-tests crate measures itself; including it makes the budget depend on
-    // the size of the gate, which is circular.
     budget.budgets.remove("phoenix-arch-tests");
     let budget_path = declarations_dir().join("composition_budget.toml");
     let rendered = toml::to_string_pretty(&budget).unwrap_or_default();

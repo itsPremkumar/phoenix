@@ -1,30 +1,14 @@
-//! The Agentic Variation Operators.
-//!
-//! The evolution crate mutates candidates, but a mutation is only useful if it is
-//! *driven*: the operator that is applied is chosen by what the compiler said about the
-//! code the previous body produced. An error that names a missing thing is answered by
-//! making the body say what is missing; a warning that names something unused is
-//! answered by taking it out.
-//!
-//! Every operator is deterministic. The same body and the same feedback always produce
-//! the same mutation, so a run can be replayed and a mutation can be compared.
-
 use serde::{Deserialize, Serialize};
 
-/// One thing the compiler said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
-    /// The compiler's code, for example `E0425`.
     pub code: String,
-    /// What the compiler said.
     pub message: String,
-    /// The line the compiler named, when it named one.
     #[serde(default)]
     pub line: Option<usize>,
 }
 
 impl Diagnostic {
-    /// A diagnostic.
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             code: code.into(),
@@ -33,26 +17,20 @@ impl Diagnostic {
         }
     }
 
-    /// The diagnostic, with a line.
     pub fn at_line(mut self, line: usize) -> Self {
         self.line = Some(line);
         self
     }
 }
 
-/// What the compiler said about the code the body produced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompilerFeedback {
-    /// The compiler's exit code.
     pub exit_code: i32,
-    /// The errors it reported.
     pub errors: Vec<Diagnostic>,
-    /// The warnings it reported.
     pub warnings: Vec<Diagnostic>,
 }
 
 impl CompilerFeedback {
-    /// Feedback that says nothing is wrong.
     pub fn clean() -> Self {
         Self {
             exit_code: 0,
@@ -61,32 +39,23 @@ impl CompilerFeedback {
         }
     }
 
-    /// Whether the compiler reported an error.
     pub fn failed(&self) -> bool {
         !self.errors.is_empty() || self.exit_code != 0
     }
 }
 
-/// The operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operator {
-    /// Say the same thing in different words.
     Paraphrase,
-    /// Say what is missing.
     Expand,
-    /// Leave out what is not needed.
     Compress,
-    /// Put the constraints first.
     Restructure,
-    /// Narrow the body to the subject that was named.
     Specialize,
-    /// Take the subject out of the body.
     Generalize,
 }
 
 impl Operator {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             Operator::Paraphrase => "paraphrase",
@@ -98,7 +67,6 @@ impl Operator {
         }
     }
 
-    /// Every operator.
     pub fn all() -> [Operator; 6] {
         [
             Operator::Paraphrase,
@@ -111,11 +79,6 @@ impl Operator {
     }
 }
 
-/// The operator the feedback calls for.
-///
-/// An error means something is missing, so the body has to say more. A warning means
-/// something is not needed, so the body has to say less. A clean compile means there is
-/// nothing to fix, so the body is broadened to see whether it still holds.
 pub fn choose_operator(feedback: &CompilerFeedback) -> Operator {
     if !feedback.errors.is_empty() {
         return Operator::Expand;
@@ -126,18 +89,13 @@ pub fn choose_operator(feedback: &CompilerFeedback) -> Operator {
     Operator::Generalize
 }
 
-/// One mutation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mutation {
-    /// The operator that was applied.
     pub operator: Operator,
-    /// The body after the mutation.
     pub body: String,
-    /// Why the operator was chosen and what it did.
     pub rationale: String,
 }
 
-/// Mutate a body under the operator the feedback calls for.
 pub fn mutate(body: &str, feedback: &CompilerFeedback) -> Mutation {
     let operator = choose_operator(feedback);
     let (mutated, rationale) = apply(body, operator, feedback);
@@ -148,7 +106,6 @@ pub fn mutate(body: &str, feedback: &CompilerFeedback) -> Mutation {
     }
 }
 
-/// Apply an operator to a body.
 pub fn apply(body: &str, operator: Operator, feedback: &CompilerFeedback) -> (String, String) {
     let lines: Vec<&str> = body.lines().collect();
     match operator {
@@ -196,7 +153,6 @@ pub fn apply(body: &str, operator: Operator, feedback: &CompilerFeedback) -> (St
             )
         }
         Operator::Restructure => {
-            // The constraints come first; everything else keeps its order.
             let mut constraints = Vec::new();
             let mut rest = Vec::new();
             for line in &lines {
@@ -267,12 +223,7 @@ pub fn apply(body: &str, operator: Operator, feedback: &CompilerFeedback) -> (St
     }
 }
 
-/// The subject a diagnostic is about.
-///
-/// The compiler names it in backticks: ``cannot find value `foo` `` is about `foo`.
 fn subject_of(message: &str) -> String {
-    // The compiler names the subject in backticks: ``cannot find value `foo` `` is
-    // about `foo`.
     let backticked: Vec<&str> = message.split('`').collect();
     if backticked.len() >= 2 {
         return backticked[1].trim().to_string();
@@ -287,9 +238,6 @@ fn subject_of(message: &str) -> String {
         .to_string()
 }
 
-/// Rewrite a line in different words.
-///
-/// The rewrites are lexical and fixed: the same line always comes out the same way.
 fn paraphrase(line: &str) -> String {
     let mut out = line.to_string();
     for (from, to) in [

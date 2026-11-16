@@ -1,26 +1,7 @@
-//! Redaction for debug captures of provider traffic.
-//!
-//! A capture writes provider requests and responses to disk, so it can leak a credential if
-//! the policy is wrong. The policy therefore lives in one leaf module that every capture
-//! writer imports, rather than being duplicated per writer: a capture that leaks credentials
-//! is worse than no capture.
-//!
-//! Two mechanisms are combined, exactly as they are for the log and event redactors:
-//!
-//! 1. **Header names** — a header whose name is credential-shaped is replaced wholesale.
-//!    Names are matched exactly *and* by fragment, because providers use many token and key
-//!    naming variants.
-//! 2. **Values** — a header or body value that survives the name check still runs through
-//!    the value redactor, so a credential pasted into an innocuous field does not survive.
-//!
-//! The Gemini transport carries its credential in the query string, so a captured URL is
-//! redacted too.
-
 use std::collections::BTreeMap;
 
 use crate::redact::{Redactor, REDACTED};
 
-/// The header names that are always replaced.
 pub const SENSITIVE_HEADER_NAMES: &[&str] = &[
     "authorization",
     "proxy-authorization",
@@ -36,7 +17,6 @@ pub const SENSITIVE_HEADER_NAMES: &[&str] = &[
     "x-goog-api-key",
 ];
 
-/// The fragments that mark a header name as credential-shaped.
 pub const SENSITIVE_HEADER_FRAGMENTS: &[&str] = &[
     "api-key",
     "apikey",
@@ -47,7 +27,6 @@ pub const SENSITIVE_HEADER_FRAGMENTS: &[&str] = &[
     "session",
 ];
 
-/// Is this header name credential-shaped?
 pub fn is_sensitive_header(name: &str) -> bool {
     let normalized = name.trim().to_lowercase();
     if normalized.is_empty() {
@@ -61,7 +40,6 @@ pub fn is_sensitive_header(name: &str) -> bool {
         .any(|fragment| normalized.contains(fragment))
 }
 
-/// Replace the credential-shaped headers and redact the values of the rest.
 pub fn redact_headers(
     headers: &[(String, String)],
     redactor: &Redactor,
@@ -77,12 +55,7 @@ pub fn redact_headers(
     redacted
 }
 
-/// Redact a URL.
-///
-/// A credential in the query string is a credential in the URL, and the Gemini transport
-/// puts its key there.
 pub fn redact_url(url: &str, redactor: &Redactor) -> String {
-    // The key is a query parameter, so the value is replaced rather than the whole URL.
     let Some((base, query)) = url.split_once('?') else {
         return redactor.redact(url);
     };
@@ -101,11 +74,6 @@ pub fn redact_url(url: &str, redactor: &Redactor) -> String {
     format!("{base}?{}", parts.join("&"))
 }
 
-/// Redact a JSON document, recursively.
-///
-/// Every string value goes through the value redactor, and the keys are checked too, so a
-/// credential stored under a credential-shaped key is removed even when its value does not
-/// look like a token.
 pub fn redact_json(value: &serde_json::Value, redactor: &Redactor) -> serde_json::Value {
     match value {
         serde_json::Value::Object(map) => {

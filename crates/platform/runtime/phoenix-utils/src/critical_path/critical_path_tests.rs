@@ -1,5 +1,3 @@
-//! Reducer coverage for exclusive attribution, parallel joins, ties, and incomplete evidence.
-
 use super::*;
 
 #[test]
@@ -104,7 +102,6 @@ fn equal_finish_times_select_one_path_without_double_counting() {
     let reviewed_tool_path =
         CriticalPath::default().work(turn_start, turn_end, WorkKind::AutoReview);
     let inference_path = CriticalPath::default().work(turn_start, turn_end, WorkKind::Inference);
-    // A tie has multiple valid paths. Stable left selection does not sum both.
     assert_eq!(
         reviewed_tool_path
             .clone()
@@ -263,7 +260,6 @@ fn overlapping_work_only_attributes_time_after_the_existing_path() {
 
 #[test]
 fn long_path_debug_output_is_bounded_on_a_small_stack() {
-    // Match a typical 2 MiB worker stack rather than nextest's larger test stack.
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
@@ -298,7 +294,6 @@ fn retained_prefixes_can_be_released_concurrently_on_small_stacks() {
             );
             prefixes[index % 2].push(path.clone());
         }
-        // Only the workers retain nodes when they begin releasing prefixes.
         drop(path);
         let ready = Arc::new(std::sync::Barrier::new(3));
         let workers = prefixes.map(|mut prefixes| {
@@ -307,8 +302,6 @@ fn retained_prefixes_can_be_released_concurrently_on_small_stacks() {
                 .stack_size(2 * 1024 * 1024)
                 .spawn(move || {
                     ready.wait();
-                    // Release newest first so adjacent retained prefixes race
-                    // to become the last owner of the shared chain.
                     while let Some(prefix) = prefixes.pop() {
                         drop(prefix);
                     }

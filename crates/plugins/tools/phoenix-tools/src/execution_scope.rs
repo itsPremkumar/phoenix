@@ -1,5 +1,3 @@
-//! One host-owned process group shared only by a ticket and its descendants.
-
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use tokio_util::sync::CancellationToken;
@@ -20,7 +18,6 @@ impl Default for ToolExecutionScope {
 impl ToolExecutionScope {
     pub fn new() -> Self {
         Self {
-            // Reserve half a second for dispatch/bookkeeping under the 5 s ceiling.
             processes: Arc::new(
                 phoenix_unified_exec::SessionManager::with_foreground_budget(4_500),
             ),
@@ -36,8 +33,6 @@ impl ToolExecutionScope {
         self.processes.terminate_all().await;
     }
 
-    /// Wait in the worker's supervised background phase, not in source intake.
-    /// Expiry or cancellation kills only processes in this owned group.
     pub async fn wait_until_idle(
         &self,
         cancellation: &CancellationToken,
@@ -68,8 +63,6 @@ impl ToolRegistry {
         self
     }
 
-    /// Add a tighter contained process policy; never remove an existing read,
-    /// network, or syscall restriction. Workspace rebinding is separate.
     pub fn with_contained_process_policy(
         &self,
         policy: phoenix_sandbox::SandboxPolicy,
@@ -112,8 +105,6 @@ impl ToolRegistry {
             }
         }
         if !policy.network_access && policy.proxy.is_none() {
-            // Turning off a proxy is a restriction. Retaining a wider global
-            // proxy here would let a deny-network ticket reach its allowlist.
             runtime.policy.proxy = None;
             runtime.policy.allowed_hosts.clear();
             runtime.env.retain(|(key, _)| {

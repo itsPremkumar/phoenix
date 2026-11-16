@@ -1,8 +1,3 @@
-//! Phoenix Bot Plugin (`phoenix.bot.core`).
-//!
-//! Provides specialist bot profiles, capabilities resolution, fleet health,
-//! autonomous routines, and agent-to-agent inbox management.
-
 pub mod api;
 pub mod domain;
 pub mod forge;
@@ -31,11 +26,6 @@ pub use storage::{
     bot_json, event_json, BotDirectory, BotDirectoryPlugin, BotProfileRepository, SurrealBotStore,
 };
 
-/// The bot a durable row describes.
-///
-/// A row is the storage provider's shape; a profile is the bot's. The mapper
-/// is public so a host that already holds a row does not have to read it
-/// again to ask the bot crate what it means.
 pub fn profile_from_row(row: &phoenix_storage_surrealdb::BotRow) -> crate::domain::BotProfile {
     crate::storage::SurrealBotStore::to_domain_bot(row.clone())
 }
@@ -111,8 +101,6 @@ impl PhoenixTool for BotFleetTool {
             .as_str()
             .unwrap_or("agent")
             .to_string();
-        // Pull a string array the agent may have sent as a list or a comma
-        // separated string.
         fn str_list(value: &Value) -> Vec<String> {
             match value {
                 Value::Array(items) => items
@@ -373,9 +361,6 @@ impl PhoenixPlugin for PhoenixBotPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // Every registration is checked. A failed tool registration used to be
-        // discarded, which left the plugin healthy with a missing tool and
-        // nothing to say so.
         context
             .register_service(Self::SERVICE, self.service.clone())
             .map_err(|error| error.to_string())?;
@@ -384,8 +369,6 @@ impl PhoenixPlugin for PhoenixBotPlugin {
                 service: self.service.clone(),
             }))
             .map_err(|error| error.to_string())?;
-        // The bot fleet's HTTP surface is plugin-owned and required; a host that cannot mount
-        // it fails this activation instead of hiding the surface.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
@@ -402,8 +385,6 @@ impl PhoenixPlugin for PhoenixBotPlugin {
     }
 
     async fn health_check(&self) -> Result<(), String> {
-        // The health check looks at the fleet. A plugin that always answers
-        // "yes" tells the operator nothing.
         match self.service.get_health_overview().await {
             Ok(overview) => {
                 if overview.kill_switch {

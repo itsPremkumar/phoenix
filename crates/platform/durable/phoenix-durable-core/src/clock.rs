@@ -1,6 +1,3 @@
-//! Pluggable clock. All processes on one storage must share a clock; the
-//! single-owner rule (§9.3 of the plan) makes that trivial for Phoenix.
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -8,9 +5,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::Notify;
 
 pub trait Clock: Send + Sync {
-    /// Unix time in milliseconds.
     fn now(&self) -> i64;
-    /// Resolve when the wall clock reaches `at_ms` (or immediately if due).
     fn sleep_until(&self, at_ms: i64) -> BoxFuture<'static, ()>;
 }
 
@@ -21,7 +16,6 @@ pub fn unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Production clock: `SystemTime::now` + `tokio::time::sleep`.
 pub struct TokioClock;
 
 impl Clock for TokioClock {
@@ -42,8 +36,6 @@ struct ClockState {
     sleepers: Vec<(i64, Arc<Notify>)>,
 }
 
-/// Test clock: time only moves when [`DeterministicClock::advance`] is called.
-/// Sleepers are woken by `advance` with no real waiting.
 pub struct DeterministicClock {
     state: Arc<Mutex<ClockState>>,
 }
@@ -73,7 +65,6 @@ impl DeterministicClock {
         }
     }
 
-    /// Move the clock forward, waking every sleeper due at or before the new now.
     pub fn advance(&self, to_ms: i64) {
         let due: Vec<Arc<Notify>> = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,8 +80,6 @@ impl DeterministicClock {
             due
         };
         for notify in due {
-            // Each sleeper owns one Notify and has one waiter. `notify_one`
-            // retains a permit if the sleep future has not been polled yet.
             notify.notify_one();
         }
     }
@@ -114,8 +103,6 @@ impl Clock for DeterministicClock {
         };
         Box::pin(async move {
             if let Some(notify) = notify {
-                // `notify_one` stores a permit when advance happened before this
-                // future was polled, so this cannot lose an early advance.
                 notify.notified().await;
             }
         })

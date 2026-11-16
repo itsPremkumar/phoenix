@@ -1,16 +1,3 @@
-//! A full browser session over a persistent browser-level CDP WebSocket.
-//!
-//! The [`Browser`](crate::Browser) client talks to individual pages through the
-//! HTTP discovery endpoints — that works on Chromium, but Obscura serves only
-//! the browser-level WebSocket (`ws://127.0.0.1:{port}/devtools/browser`). A
-//! [`BrowserSession`] connects once to that browser endpoint and drives pages
-//! through `Target.createTarget` / `Target.attachToTarget` / `sessionId`-scoped
-//! commands, which works identically on Chromium and Obscura.
-//!
-//! [`BrowserSession::launch`] is the one-call setup: resolve the engine
-//! (downloading Obscura on first use), start the process, wait for readiness,
-//! and hand back a session ready to drive pages.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::{SinkExt, StreamExt};
@@ -24,31 +11,22 @@ use crate::{BrowserConfig, BrowserError, PageInfo, MAX_SCREENSHOT_BYTES};
 
 type WsStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// One attached page: its target, its CDP session, and its current URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageHandle {
-    /// The DevTools target id.
     pub target_id: String,
-    /// The flat session id from `Target.attachToTarget`.
     pub session_id: String,
-    /// The URL the page had when the handle was created or last navigated.
     pub url: String,
 }
 
-/// A launched-or-connected browser driven over one persistent CDP connection.
 pub struct BrowserSession {
     pub engine: Engine,
     config: BrowserConfig,
     socket: Mutex<WsStream>,
     next_id: AtomicU64,
-    /// `Some` when we started the process ourselves; killed on drop.
     _launched: Option<crate::engine::LaunchedEngine>,
 }
 
 impl BrowserSession {
-    /// Full setup: resolve the engine (downloading it when missing), start it,
-    /// wait for readiness, and connect. A configured `remote_endpoint`
-    /// short-circuits the local launch entirely.
     pub async fn launch(config: BrowserConfig) -> Result<Self, BrowserError> {
         let spec = LaunchSpec {
             engine: config.engine,
@@ -77,7 +55,6 @@ impl BrowserSession {
             })
     }
 
-    /// Attach to an already-running engine's browser WebSocket.
     pub async fn connect(
         config: BrowserConfig,
         ws_url: impl Into<String>,
@@ -95,12 +72,10 @@ impl BrowserSession {
         })
     }
 
-    /// The configuration the session was built with.
     pub fn config(&self) -> &BrowserConfig {
         &self.config
     }
 
-    /// Send one raw browser-level command without a session scope.
     pub async fn browser_command(
         &self,
         method: &str,
@@ -109,7 +84,6 @@ impl BrowserSession {
         self.send(None, method, params).await
     }
 
-    /// Send one `sessionId`-scoped command and await its result.
     pub async fn command(
         &self,
         page: &PageHandle,
@@ -152,7 +126,7 @@ impl BrowserSession {
                     continue;
                 };
                 if payload.get("id").and_then(Value::as_u64) != Some(id) {
-                    continue; // events and other in-flight answers
+                    continue;
                 }
                 if let Some(error) = payload.get("error") {
                     return Err(BrowserError::Protocol(error.to_string()));
@@ -166,7 +140,6 @@ impl BrowserSession {
         result
     }
 
-    /// All open pages, via `Target.getTargets` (works on both engines).
     pub async fn pages(&self) -> Result<Vec<PageInfo>, BrowserError> {
         let result = self.browser_command("Target.getTargets", json!({})).await?;
         Ok(result
@@ -198,7 +171,6 @@ impl BrowserSession {
             .unwrap_or_default())
     }
 
-    /// Open a new page and attach to it.
     pub async fn new_page(&self, url: &str) -> Result<PageHandle, BrowserError> {
         self.config.check_url(url)?;
         let result = self
@@ -212,7 +184,6 @@ impl BrowserSession {
         self.attach(&target_id).await
     }
 
-    /// Attach a flat session to an existing target.
     pub async fn attach(&self, target_id: &str) -> Result<PageHandle, BrowserError> {
         let result = self
             .browser_command(
@@ -243,16 +214,12 @@ impl BrowserSession {
         })
     }
 
-    /// Close a page.
     pub async fn close_page(&self, page: &PageHandle) -> Result<(), BrowserError> {
         self.browser_command("Target.closeTarget", json!({"targetId": page.target_id}))
             .await?;
         Ok(())
     }
 
-    // -- High-level page operations (mirrors of Browser) ---------------------
-
-    /// Navigate and return where the page ended up.
     pub async fn navigate(&self, page: &mut PageHandle, url: &str) -> Result<String, BrowserError> {
         self.config.check_url(url)?;
         self.command(page, "Page.navigate", json!({"url": url}))
@@ -261,7 +228,6 @@ impl BrowserSession {
         Ok(url.to_owned())
     }
 
-    /// The visible text of the page.
     pub async fn content(&self, page: &PageHandle) -> Result<String, BrowserError> {
         let result = self
             .command(
@@ -276,7 +242,6 @@ impl BrowserSession {
         Ok(extract_value_string(&result))
     }
 
-    /// Run JavaScript in the page and return its value.
     pub async fn evaluate(
         &self,
         page: &PageHandle,
@@ -296,7 +261,6 @@ impl BrowserSession {
         Ok(result.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    /// A screenshot of the page, as a PNG.
     pub async fn screenshot(&self, page: &PageHandle) -> Result<Vec<u8>, BrowserError> {
         let result = self
             .command(page, "Page.captureScreenshot", json!({"format": "png"}))
@@ -315,7 +279,6 @@ impl BrowserSession {
         Ok(bytes)
     }
 
-    /// Click an element, by a CSS selector.
     pub async fn click(&self, page: &PageHandle, selector: &str) -> Result<bool, BrowserError> {
         let expression = format!(
             "(() => {{ const element = document.querySelector({}); if (!element) return false; \
@@ -329,7 +292,6 @@ impl BrowserSession {
             .unwrap_or(false))
     }
 
-    /// Type into an element, by a CSS selector.
     pub async fn type_text(
         &self,
         page: &PageHandle,
@@ -350,7 +312,6 @@ impl BrowserSession {
             .unwrap_or(false))
     }
 
-    /// Find the elements that match a selector, and report their text.
     pub async fn find(
         &self,
         page: &PageHandle,
@@ -375,7 +336,6 @@ impl BrowserSession {
             .unwrap_or_default())
     }
 
-    /// Wait for a selector to appear, up to a number of milliseconds.
     pub async fn wait_for(
         &self,
         page: &PageHandle,
@@ -401,8 +361,6 @@ impl BrowserSession {
         Ok(false)
     }
 
-    /// Close the session socket. The engine process, when we launched it, is
-    /// killed when this session is dropped.
     pub async fn shutdown(&self) {
         let mut socket = self.socket.lock().await;
         let _ = socket.close(None).await;
@@ -418,7 +376,6 @@ fn extract_value_string(result: &Value) -> String {
         .to_string()
 }
 
-/// Resolve Chromium's browser WebSocket from the HTTP discovery endpoint.
 async fn http_websocket_url(port: u16, timeout_ms: u64) -> Result<String, BrowserError> {
     let url = format!("http://127.0.0.1:{port}/json/version");
     let response = reqwest::Client::new()

@@ -1,5 +1,3 @@
-//! Routing candidates, selection rationale, and decision record types.
-
 use phoenix_core::ids::RunId;
 use serde::{Deserialize, Serialize};
 

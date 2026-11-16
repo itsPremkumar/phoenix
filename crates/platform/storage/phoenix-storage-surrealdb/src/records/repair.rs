@@ -1,5 +1,3 @@
-//! Repair attempt evidence and operator handoff records.
-
 pub const OUTCOME_PASSED: &str = "passed";
 
 pub const OUTCOME_FAILED: &str = "failed";

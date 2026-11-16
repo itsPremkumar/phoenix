@@ -1,52 +1,20 @@
-//! The stateful-agent layer as the model sees it.
-//!
-//! The layer gives the agent three things it does not otherwise have:
-//!
-//! * **Its own memory blocks.** A block is a named piece of text the agent may
-//!   rewrite. The read-only blocks are the operator's, and the agent cannot write
-//!   them however the request is phrased.
-//! * **A searchable transcript.** Every message the agent ever sent or received,
-//!   findable by what was said.
-//! * **A catalogue of subagents.** The focused workers it can call.
-//!
-//! The tools live here rather than in the tool registry because they need the
-//! layer's store, and the layer's store is opened by the host, not by the
-//! registry. The same pattern the clarification tool uses.
-//!
-//! # The write path
-//!
-//! `memory_block_write` writes as [`Actor::Agent`]. That is the whole point: the
-//! agent's writes are bounded by the block's limit and stopped by the block's
-//! read-only flag, and the operator's writes go through the operator's own
-//! surface. The tool is not a way around the operator's rules, and it is not
-//! meant to be.
-
 use phoenix_core::{RiskLevel, ToolCall, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
 use phoenix_memory::letta::{Actor, LettaService, SearchMode, SearchQuery};
 
-/// The tool that reads a memory block.
 pub const BLOCK_READ_TOOL: &str = "memory_block_read";
 
-/// The tool that writes a memory block.
 pub const BLOCK_WRITE_TOOL: &str = "memory_block_write";
 
-/// The tool that searches the transcript.
 pub const MESSAGE_SEARCH_TOOL: &str = "message_search";
 
-/// The names of the tools the layer contributes.
 pub const LETTA_TOOLS: &[&str] = &[BLOCK_READ_TOOL, BLOCK_WRITE_TOOL, MESSAGE_SEARCH_TOOL];
 
-/// Whether a call name is one of the layer's tools.
 pub fn is_letta_tool(name: &str) -> bool {
     LETTA_TOOLS.contains(&name)
 }
 
-/// The tool specifications the layer contributes.
-///
-/// The tools are advertised only when the layer is enabled, because a tool the
-/// model cannot use is a tool the model will try to use.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
@@ -81,10 +49,6 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// The subagent catalogue the agent may call.
-///
-/// The catalogue is a list of what exists and what each one may touch, because a
-/// read-only subagent that is called to write is a bug the model cannot see.
 pub fn render_subagents() -> String {
     let catalogue = phoenix_memory::letta::discover_subagents(
         std::env::current_dir().ok().as_deref(),
@@ -93,15 +57,10 @@ pub fn render_subagents() -> String {
     catalogue.render()
 }
 
-/// The memory blocks rendered as standing context.
-///
-/// The rendering is synchronous-friendly: the caller awaits the block list and
-/// formats it. This helper only formats.
 pub fn render_blocks(blocks: &[phoenix_memory::letta::MemoryBlock]) -> String {
     phoenix_memory::letta::blocks::render_blocks(blocks)
 }
 
-/// Resolve a call the layer owns.
 pub async fn resolve(
     service: &LettaService,
     call: &ToolCall,
@@ -116,7 +75,6 @@ pub async fn resolve(
     }
 }
 
-/// Read a memory block.
 async fn read_block(
     service: &LettaService,
     call: &ToolCall,
@@ -146,7 +104,6 @@ async fn read_block(
     }
 }
 
-/// Write a memory block.
 async fn write_block(
     service: &LettaService,
     call: &ToolCall,
@@ -179,7 +136,6 @@ async fn write_block(
     }
 }
 
-/// Search the transcript.
 async fn search_messages(
     service: &LettaService,
     call: &ToolCall,
@@ -226,7 +182,6 @@ async fn search_messages(
     }
 }
 
-/// The names of the blocks the agent has, for an error message that helps.
 async fn available_blocks(service: &LettaService, scope: &str, owner: &str) -> String {
     match service.blocks().list(owner, scope).await {
         Ok(blocks) if blocks.is_empty() => "none yet".to_string(),
@@ -239,22 +194,12 @@ async fn available_blocks(service: &LettaService, scope: &str, owner: &str) -> S
     }
 }
 
-/// The user's home directory, when there is one.
 fn home_directory() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
 }
 
-// ---------------------------------------------------------------------------
-// The dreaming pass
-// ---------------------------------------------------------------------------
-
-/// The system prompt the reflection reads.
-///
-/// The pass **proposes**. It never writes to memory, and it is told so, because a
-/// reflection that writes is a reflection that can destroy a good memory with a
-/// confident bad one, and the operator would have no way to see it happen.
 pub const DREAM_SYSTEM_PROMPT: &str = "\
 You review an agent's recent conversation and decide what is worth remembering.
 
@@ -274,23 +219,14 @@ something about your own way of working.
 - Never include a secret, a credential or a one-off detail.
 - You propose; you do not apply. The operator decides.";
 
-/// A proposed memory change, as the reflection described it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DreamProposalDraft {
-    /// What kind of change it is: `block`, `update` or `forget`.
     pub kind: String,
-    /// The memory block it touches.
     pub label: String,
-    /// The text it proposes.
     pub value: String,
-    /// Why it is proposing this.
     pub reason: String,
 }
 
-/// Build the prompt the reflection reads.
-///
-/// The transcript is bounded, and the bound keeps the *end*: the recent turns are
-/// what the reflection is about, and the beginning is what it already knows.
 pub fn build_dream_prompt(
     history: &[phoenix_core::Message],
     blocks: &[phoenix_memory::letta::MemoryBlock],
@@ -322,7 +258,6 @@ pub fn build_dream_prompt(
         transcript.push_str("\n\n");
     }
     if transcript.len() > MAX_CHARS {
-        // Keep the end. The recent turns are the ones the reflection is about.
         let start = transcript.len() - MAX_CHARS;
         let mut cut = start;
         while cut < transcript.len() && !transcript.is_char_boundary(cut) {
@@ -354,12 +289,6 @@ pub fn build_dream_prompt(
     )
 }
 
-/// Read the proposals out of the reflection's answer.
-///
-/// The answer is parsed leniently: the model may wrap the JSON in prose, and a
-/// reflection that produced prose instead of JSON produced nothing worth keeping.
-/// A malformed answer is therefore an empty proposal list, not an error — the
-/// pass is a background one, and a failure to parse must not fail the turn.
 pub fn parse_dream_proposals(text: &str) -> Vec<DreamProposalDraft> {
     let Some(start) = text.find('{') else {
         return Vec::new();

@@ -1,20 +1,3 @@
-//! `/api/scheduled-tasks`: the frontend's scheduled-task surface.
-//!
-//! Phoenix already served `/api/scheduled-jobs` over the durable
-//! [`ScheduledJobRepository`]. The shared frontend calls `/api/scheduled-tasks`
-//! instead, so this module is a *compatibility surface over the same repository* -
-//! not a second scheduler and not a second store. A task created here is the same
-//! record the scheduler claims, pauses and runs; `/api/scheduled-jobs` keeps working
-//! unchanged.
-//!
-//! Two behaviours are deliberate:
-//!
-//! * `trigger` queues the job by moving its next due instant to now. The durable
-//!   worker remains the only component that claims an occurrence and executes it.
-//!   This avoids recording a `running` occurrence that no worker can discover.
-//! * blueprints are stored in the capability ledger. A blueprint is a template, not
-//!   a schedule, so it has no place in the job table until it is launched.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
@@ -35,7 +18,6 @@ use crate::AppState;
 
 const BLUEPRINTS: &str = "scheduled_blueprint";
 
-/// The scheduled-task routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/scheduled-tasks", get(list_tasks).post(create_task))
@@ -572,9 +554,6 @@ async fn launch_blueprint(
         Err(response) => response,
     }
 }
-// ---------------------------------------------------------------------------
-// Detail, edit, delete, delivery ledger, incidents, cron preview, queue health
-// ---------------------------------------------------------------------------
 
 const DELIVERY: &str = "scheduled_delivery";
 const INCIDENT: &str = "scheduled_incident";
@@ -682,16 +661,12 @@ async fn patch_task(
         Err(error) => return map_error(error),
     };
     if !patch.touches_schedule() {
-        // Only a lifecycle change: use the repository's own transition.
         let next = patch.state.unwrap_or(job.state.clone());
         return match repository.set_scheduled_job_state(&job_id, next).await {
             Ok(()) => ok(json!({"id": job_id, "state": next.as_str()})),
             Err(error) => map_error(error),
         };
     }
-    // A schedule/field edit is a rewrite: the repository exposes create + remove, not
-    // an update. Run history lives in `scheduled_runs`, which is keyed by job id and is
-    // preserved; the denormalised `last_run_at`/`last_status` columns restart.
     let replaced = NewScheduledJob {
         id: job_id.clone(),
         name: patch.name.unwrap_or(job.name.clone()),
@@ -836,7 +811,6 @@ async fn mark_delivery(
         Ok(record) => record,
         Err(response) => return response,
     };
-    // One version-guarded write, so a concurrent claim cannot be silently overwritten.
     let mut value = record.body.clone();
     value["outcome"] = json!(outcome);
     value["detail"] = body.get("detail").cloned().unwrap_or(Value::Null);

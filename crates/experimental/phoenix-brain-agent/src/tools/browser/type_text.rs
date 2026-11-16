@@ -1,5 +1,3 @@
-//! browser_type — Type text into an element or the focused element.
-
 use super::manager::{BrowserManager, split_frame_selector};
 use crate::tools::error::Result;
 use crate::tools::r#trait::{
@@ -83,8 +81,6 @@ impl Tool for BrowserTypeTool {
             Err(e) => return Ok(ToolResult::error(format!("Browser error: {e}"))),
         };
 
-        // Frame-routed selectors (#1190): `f2:14` — resolve the owning
-        // OOPIF page and strip the prefix (same contract as click).
         let (page, selector): (chromiumoxide::Page, Option<String>) =
             if let Some(sel) = selector_input {
                 if let Some((label, rest)) = split_frame_selector(sel) {
@@ -110,25 +106,11 @@ impl Tool for BrowserTypeTool {
             };
         let selector = selector.as_deref();
 
-        // JSON-encode both values so any quotes/backslashes/newlines in the
-        // text or selector are injected into the script safely.
         let sel_js = selector
             .map(|s| serde_json::to_string(s).unwrap_or_else(|_| "null".into()))
             .unwrap_or_else(|| "null".into());
         let val_js = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
 
-        // React/Vue/Svelte controlled inputs ignore a plain `el.value = x`
-        // assignment — the framework overrides the value setter, so its
-        // internal state never updates and a later submit sees an empty
-        // field. We must: (1) REPLACE the value via the *native* setter so
-        // the framework's value tracker registers the change, then (2)
-        // dispatch bubbling `input` + `change` events so onChange fires.
-        // `+=` (the old behaviour) also appended to placeholder/stale text,
-        // producing the "placeholder + credentials" garbage. This replaces.
-        // `__ocQueryOne` instead of `document.querySelector`: an input
-        // rendered inside an open shadow root is invisible to the latter,
-        // so a selector `browser_find` just handed back would resolve to
-        // nothing here. Outcome strings are unchanged.
         let js = super::shadow::with_deep_helpers(&format!(
             r#"
   var sel = {sel_js};
@@ -167,7 +149,6 @@ impl Tool for BrowserTypeTool {
             .unwrap_or_else(|| "focused element".into());
         match outcome.as_str() {
             "ok" => {
-                // Reset consecutive-identical screenshot counter — typing is a page change
                 self.manager
                     .reset_identical_screenshot_count(context.session_id)
                     .await;
@@ -175,7 +156,6 @@ impl Tool for BrowserTypeTool {
                     format!("Typed into {target}"),
                     self.manager.drain_recent_events(),
                 ));
-                // Auto-screenshot: give the model vision after typing.
                 self.manager
                     .attach_screenshot(context.session_id, &mut result)
                     .await;

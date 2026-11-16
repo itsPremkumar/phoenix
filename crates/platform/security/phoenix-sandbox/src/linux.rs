@@ -1,17 +1,8 @@
-//! Linux bubblewrap (`bwrap`) argument construction.
-//!
-//! The argv builder is pure and compiled on every platform so it can be unit-tested from any
-//! host; only the spawn path is platform-gated. Flags follow the Codex Linux sandbox shape:
-//! user/IPC/PID namespaces, a read-only `/`, `--dev`/`--proc`, `--bind` for writable roots,
-//! `--perm 000 --tmpfs` masks for deny-read directories, and `--unshare-net` when the policy
-//! does not allow network access.
-
 use std::path::{Path, PathBuf};
 
 use crate::policy::{SandboxPolicy, SandboxScope};
 use crate::SandboxError;
 
-/// Locate `bwrap` on `PATH`.
 pub fn find_bwrap() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for directory in std::env::split_paths(&path) {
@@ -23,7 +14,6 @@ pub fn find_bwrap() -> Option<PathBuf> {
     None
 }
 
-/// Build the full `bwrap` argument vector for `program args...`.
 pub fn bwrap_args(
     policy: &SandboxPolicy,
     program: &str,
@@ -42,7 +32,6 @@ pub fn bwrap_args(
     if !policy.network_access && policy.proxy.is_none() {
         out.push("--unshare-net".to_string());
     }
-    // Full-disk read access, then scoped write binds on top of it.
     out.push("--ro-bind".to_string());
     out.push("/".to_string());
     out.push("/".to_string());
@@ -78,8 +67,6 @@ pub fn bwrap_args(
         }
     }
 
-    // The syscall filter is the last thing the sandbox applies: a child that cannot make
-    // a forbidden syscall dies instead of escaping the namespace.
     if policy.seccomp {
         out.push("--seccomp".to_string());
         out.push("10".to_string());
@@ -139,7 +126,6 @@ mod tests {
             &args[separator + 1..],
             &["cargo".to_string(), "test".into()]
         );
-        // A read-only root must never be the target of a write bind.
         assert_eq!(
             args.windows(3).filter(|w| w[0] == "--bind").count(),
             1,

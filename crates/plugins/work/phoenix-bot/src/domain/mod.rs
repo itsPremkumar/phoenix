@@ -1,5 +1,3 @@
-//! Domain models, state machines, and contracts for Bot Mode.
-
 pub mod bot;
 pub mod capabilities;
 pub mod comms;

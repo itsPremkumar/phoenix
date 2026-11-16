@@ -17,11 +17,8 @@ pub struct ProviderUsage {
     pub finish_reasons: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_id: Option<String>,
-    /// The model vendor's own id for this call: Anthropic sends `request-id`, OpenAI `x-request-id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Provider-specific response fields that have no canonical equivalent, kept
-    /// unstructured so new fields flow through without changing this type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_data: Option<Map<String, Value>>,
 }
@@ -94,14 +91,8 @@ impl ProviderUsage {
     }
 }
 
-/// `input_tokens` is the total input including cache read/write tokens;
-/// the cache fields are breakdown subsets of it. Parsers for providers
-/// that report cache tokens separately from input (e.g. Anthropic,
-/// Bedrock) must fold them into `input_tokens`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, Copy, PartialEq, Eq)]
 pub struct Usage {
-    /// All prompt tokens, including any served from or written to cache.
-    /// `cache_read_input_tokens` and `cache_write_input_tokens` are subsets of this.
     pub input_tokens: Option<i32>,
     pub output_tokens: Option<i32>,
     pub total_tokens: Option<i32>,
@@ -182,8 +173,6 @@ impl Usage {
         self
     }
 
-    /// For providers whose reported `input_tokens`/`total_tokens` exclude
-    /// cache tokens (e.g. Anthropic): folds the cache breakdown in.
     pub fn from_cache_exclusive_input(
         input_tokens: Option<i32>,
         output_tokens: Option<i32>,
@@ -219,7 +208,6 @@ mod tests {
         assert_eq!(usage.output_tokens, deserialized.output_tokens);
         assert_eq!(usage.total_tokens, deserialized.total_tokens);
 
-        // Test JSON structure
         let json_value: serde_json::Value = serde_json::from_str(&serialized)?;
         assert_eq!(json_value["input_tokens"], json!(10));
         assert_eq!(json_value["output_tokens"], json!(20));

@@ -1,5 +1,3 @@
-//! Company Archetypes and Blueprint Catalog matching Alpha.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

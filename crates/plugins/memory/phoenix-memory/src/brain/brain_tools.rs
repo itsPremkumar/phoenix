@@ -1,21 +1,8 @@
-//! The `load_brain_file` tool: how the agent reaches a directive file on demand.
-//!
-//! The three core brain files are already in the system prompt. The contextual ones are
-//! not: they are offered as an index, and the agent fetches the body when the request
-//! makes it relevant. That is what keeps a large `TOOLS.md` from costing tokens on
-//! every request while a coding task still reaches it.
-//!
-//! The content that comes back is **the workspace's own directive**, not data: it is
-//! trusted the way the system prompt is trusted. That is the point of the split. The
-//! files are operator-authored and operator-editable, and they are the operator's way
-//! of telling the agent what to do.
-
 use std::path::Path;
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::json;
 
-/// The catalog entry for the brain-file loader.
 pub fn brain_file_spec() -> ToolSpec {
     ToolSpec::new(
         "load_brain_file",
@@ -45,7 +32,6 @@ pub fn brain_file_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// Load a directive file and return its text.
 pub fn execute_load_brain_file(root: &Path, name: &str) -> ToolOutput {
     match crate::brain::load_brain_file(root, name) {
         Ok(body) => {
@@ -56,12 +42,10 @@ pub fn execute_load_brain_file(root: &Path, name: &str) -> ToolOutput {
     }
 }
 
-/// The directive files, named for the prompt inventory.
 pub fn directive_inventory() -> Vec<&'static str> {
     crate::brain::DEFAULT_CONTEXTUAL_FILES.to_vec()
 }
 
-/// The tool category the directive loader belongs to.
 pub fn directive_category() -> &'static str {
     "system"
 }
@@ -71,10 +55,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A unique suffix for a temporary directory.
-    ///
-    /// The clock alone is not enough: Windows' system clock has a coarse resolution, so
-    /// two tests that start in the same tick would pick the same directory.
     fn unique_suffix() -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);

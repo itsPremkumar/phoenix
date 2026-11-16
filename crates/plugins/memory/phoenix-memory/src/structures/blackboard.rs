@@ -1,36 +1,13 @@
-//! The blackboard (plan W3.6): the multi-agent coordination store.
-//!
-//! A swarm's shared scratch surface: agents **post** payloads into named
-//! sections (`plans`, `findings`, `claims`), keyed so the newest entry for a
-//! key is the current one, and **read** whole sections back. Three properties
-//! matter more than the API's size:
-//!
-//! * **Audit-safe clearing.** [`Blackboard::clear_section`] never deletes: it
-//!   writes a tombstone entry per key (payload `{"__tombstone": true, ...}`),
-//!   so the section reads empty while every prior entry remains queryable for
-//!   provenance and post-mortems.
-//! * **Store+read here, push elsewhere.** The substrate's LIVE SELECT
-//!   subscriptions — the "<1s push to every subscribed agent" gate — live in
-//!   the superagent realtime layer (see [`Blackboard::SUBSCRIBE_NOTE`]); this
-//!   surface is deliberately the durable store and read side only. A caller
-//!   that wants push wires the realtime layer to the same section tables.
-//! * **No section schema.** Payloads are opaque JSON values; the sections are
-//!   conventions the agents agree on, not types this crate enforces.
-
 use serde::{Deserialize, Serialize};
 
 use crate::lifecycle_jobs::{storage_error, BlackboardRow, JobResult, Substrate};
 
-/// The payload flag marking a tombstone entry (see [`Blackboard::clear_section`]).
 pub const TOMBSTONE_FLAG: &str = "__tombstone";
 
-/// The payload field recording who cleared a section.
 pub const CLEARED_BY: &str = "cleared_by";
 
-/// The payload field recording when a section was cleared.
 pub const CLEARED_AT: &str = "cleared_at";
 
-/// Whether a payload is a tombstone entry.
 pub fn is_tombstone(payload: &serde_json::Value) -> bool {
     payload
         .get(TOMBSTONE_FLAG)
@@ -38,29 +15,22 @@ pub fn is_tombstone(payload: &serde_json::Value) -> bool {
         .unwrap_or(false)
 }
 
-/// The blackboard over the substrate.
 #[derive(Clone)]
 pub struct Blackboard {
     substrate: Substrate,
 }
 
 impl Blackboard {
-    /// Build the blackboard over a substrate handle.
     pub fn new(substrate: Substrate) -> Self {
         Blackboard { substrate }
     }
 
-    /// Where the push half lives: LIVE SELECT subscriptions are the superagent
-    /// realtime layer's job, not this store's. Exposed as a constant so callers
-    /// can surface the boundary in their own docs and errors.
     pub const SUBSCRIBE_NOTE: &'static str = "LIVE SELECT push lives in the superagent realtime layer; the blackboard is the store+read surface over the same section tables. Subscribe there, post and read here.";
 
-    /// The subscribe note, for callers that want it as a value.
     pub fn subscribe_note() -> &'static str {
         Self::SUBSCRIBE_NOTE
     }
 
-    /// Post one entry into a section. Returns the entry id the substrate assigned.
     pub async fn post(
         &self,
         owner: &str,
@@ -82,9 +52,6 @@ impl Blackboard {
             .map_err(|error| storage_error(format!("blackboard: post: {error}")))
     }
 
-    /// Read a section's live entries, oldest first: tombstones are hidden, and
-    /// for each key only the newest live entry survives (the current claim for
-    /// that key). The audit trail stays in the substrate.
     pub async fn read(
         &self,
         owner: &str,
@@ -99,8 +66,6 @@ impl Blackboard {
         Ok(latest_live_per_key(rows))
     }
 
-    /// Read a section's full history including tombstones — the post-mortem
-    /// view `read` deliberately hides.
     pub async fn read_with_history(
         &self,
         owner: &str,
@@ -113,9 +78,6 @@ impl Blackboard {
             .map_err(|error| storage_error(format!("blackboard: read history: {error}")))
     }
 
-    /// Clear a section audit-safely: write one tombstone entry per live key and
-    /// return how many keys were tombstoned. Nothing is deleted — `read`
-    /// reports an empty section, `read_with_history` still shows everything.
     pub async fn clear_section(
         &self,
         owner: &str,
@@ -144,7 +106,6 @@ impl Blackboard {
                 CLEARED_AT.to_string(),
                 serde_json::Value::String(cleared_at),
             );
-            // The tombstone reuses the cleared key so it shadows it.
             self.substrate
                 .blackboard_post(
                     owner,
@@ -162,14 +123,12 @@ impl Blackboard {
     }
 }
 
-/// The newest live entry per key, in first-seen key order.
 fn latest_live_per_key(rows: Vec<BlackboardRow>) -> Vec<BlackboardRow> {
     let mut order: Vec<String> = Vec::new();
     let mut latest: std::collections::HashMap<String, BlackboardRow> =
         std::collections::HashMap::new();
     for row in rows {
         if is_tombstone(&row.payload) {
-            // A tombstone hides the key entirely, including older live rows.
             latest.remove(&row.key);
             order.retain(|key| key != &row.key);
             continue;
@@ -185,14 +144,10 @@ fn latest_live_per_key(rows: Vec<BlackboardRow>) -> Vec<BlackboardRow> {
         .collect()
 }
 
-/// What one blackboard section read yields, as a serde-friendly projection the
-/// swarm layers can log.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SectionSnapshot {
-    /// The section the snapshot came from.
     #[serde(default)]
     pub section: String,
-    /// The live entries, oldest first.
     #[serde(default)]
     pub entries: Vec<BlackboardRow>,
 }
@@ -257,7 +212,6 @@ mod tests {
         assert_eq!(rows[0].by, "agent-b");
         assert_eq!(rows[1].key, "cache");
 
-        // The raw store keeps both db-choice entries: the audit trail survives.
         let history = board
             .read_with_history("owner-a", "ws", "findings")
             .await
@@ -299,11 +253,9 @@ mod tests {
             .unwrap();
         assert_eq!(cleared, 2);
 
-        // The section reads empty...
         let rows = board.read("owner-a", "ws", "plans").await.unwrap();
         assert!(rows.is_empty());
 
-        // ...but the history still shows the originals AND their tombstones.
         let history = board
             .read_with_history("owner-a", "ws", "plans")
             .await
@@ -321,7 +273,6 @@ mod tests {
             .iter()
             .all(|row| row.payload[TOMBSTONE_FLAG] == true));
 
-        // The mock's delete path was never touched: posts only.
         let state = mock.lock();
         assert!(state.calls.iter().all(|call| !call.starts_with("forget:")));
         assert_eq!(
@@ -347,7 +298,6 @@ mod tests {
             .post("owner-a", "ws", "claims", "b", json!(2), "agent-a")
             .await
             .unwrap();
-        // agent-b disputes claim `a` by tombstoning just that key.
         board
             .post(
                 "owner-a",

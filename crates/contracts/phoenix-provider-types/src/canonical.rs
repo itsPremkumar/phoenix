@@ -28,16 +28,6 @@ impl ModelMapping {
     }
 }
 
-/// Return recommended model names for a provider using only the bundled canonical registry.
-///
-/// This avoids network calls by looking up all known models for the provider,
-/// filtering to text-input + tool-calling models, and sorting by release date.
-/// The returned names are the canonical short names (e.g. "claude-sonnet-4.5").
-///
-/// TODO: This trades speed for correctness — the canonical registry may not perfectly
-/// match what the provider API returns (new models not yet in the registry, deprecated
-/// models still listed, or locally-installed models for providers like Ollama). Consider
-/// whether to reconcile with a live API call in the background.
 pub fn recommended_models_from_registry(provider: &str) -> Vec<String> {
     let registry = match CanonicalModelRegistry::bundled() {
         Ok(r) => r,
@@ -153,16 +143,6 @@ fn dotted_version_to_dash(name: &str) -> String {
     out
 }
 
-/// Catalog pricing is not valid for local inference: models served via ollama or a
-/// local runtime are actually free to run, so any catalog price would be misleading.
-///
-/// Azure Foundry is different: it's a meta-provider that proxies models from third-party
-/// providers (Anthropic, OpenAI, Meta, etc.). `map_to_canonical_model` already infers the
-/// real underlying provider from the model name (e.g. "claude-sonnet-5" -> anthropic,
-/// "gpt-5" -> openai) and resolves its public catalog price. That price is a reasonable
-/// estimate of the real cost even though it's not guaranteed to match exactly, since Azure
-/// billing can vary by deployment region, SKU, offer, and contract/discounts. Callers should
-/// treat this as `CostSource::Estimated` rather than `CostSource::ProviderReported`.
 fn should_clear_catalog_pricing(provider: &str) -> bool {
     matches!(provider, "ollama" | "local")
 }
@@ -171,7 +151,6 @@ pub fn maybe_get_canonical_model(provider: &str, model: &str) -> Option<Canonica
     maybe_get_canonical_model_with_variant_fallback(provider, model).map(|(canonical, _)| canonical)
 }
 
-/// Resolve model metadata and report whether an OpenRouter variant used its base row.
 pub fn maybe_get_canonical_model_with_variant_fallback(
     provider: &str,
     model: &str,
@@ -194,9 +173,7 @@ pub fn maybe_get_canonical_model_with_variant_fallback(
     };
 
     if is_variant_fallback {
-        // Variants share capabilities, but endpoint output caps and prices can differ.
         canonical.limit.output = None;
-        // `:thinking` is the one tag that changes capabilities: it serves the reasoning mode.
         if model.ends_with(":thinking") {
             canonical.reasoning = Some(true);
         }
@@ -212,21 +189,12 @@ pub fn maybe_get_canonical_model_with_variant_fallback(
     } else if should_clear_catalog_pricing(provider) {
         canonical.cost = Pricing::default();
     } else if name_builder::is_meta_provider(provider) && canonical.cost.has_no_usable_rate() {
-        // A meta-provider model can infer to a first-party catalog entry that carries literal
-        // 0.0 prices (open-weights publishers such as meta-llama do). The host's own catalog
-        // row carries the rate it actually charges to proxy that model, so prefer it. Where
-        // there is no such row, report nothing: billing paid proxied inference as free is
-        // worse than showing no estimate at all.
         canonical.cost = host_catalog_pricing(provider, model, &registry).unwrap_or_default();
     }
 
     Some((canonical, is_variant_fallback))
 }
 
-/// Pricing from the meta-provider's own catalog rows (`azure/*`, `databricks/*`,
-/// `amazon-bedrock/*`), which price proxied inference directly rather than by inferring the
-/// upstream publisher. Only the rate is taken: model identity and capabilities stay on the
-/// canonical entry that `map_to_canonical_model` resolved.
 fn host_catalog_pricing(
     provider: &str,
     model: &str,
@@ -343,8 +311,6 @@ mod tests {
 
     #[test]
     fn ollama_models_have_zero_cost() {
-        // "mistral-nemo" resolves to mistralai/mistral-nemo which has non-zero cloud pricing.
-        // When accessed via ollama, cost must be zeroed out.
         let canonical = maybe_get_canonical_model("ollama", "mistral-nemo")
             .expect("mistral-nemo should resolve via ollama");
         assert_eq!(canonical.cost.input, None);
@@ -370,9 +336,6 @@ mod tests {
 
     #[test]
     fn meta_provider_zero_priced_inference_prefers_the_host_catalog_rate() {
-        // "llama-3.3-70b-instruct" infers to meta-llama/llama-3.3-70b-instruct, priced 0.0/0.0
-        // because the weights are free to download — but Azure bills to serve them. The
-        // azure/llama-3.3-70b-instruct row carries the rate Azure actually charges.
         let canonical = maybe_get_canonical_model("azure_foundry", "llama-3.3-70b-instruct")
             .expect("llama-3.3-70b-instruct should resolve");
         assert_eq!(canonical.cost.input, Some(0.71));
@@ -382,8 +345,6 @@ mod tests {
 
     #[test]
     fn meta_provider_zero_priced_inference_reports_no_cost_without_a_host_rate() {
-        // Databricks bills for llama-3.3-70b-instruct but publishes no catalog row for it.
-        // Reporting nothing beats reporting the publisher's 0.0/0.0 as if it were free.
         let canonical = maybe_get_canonical_model("databricks", "llama-3.3-70b-instruct")
             .expect("llama-3.3-70b-instruct should resolve");
         assert_eq!(canonical.cost.input, None);

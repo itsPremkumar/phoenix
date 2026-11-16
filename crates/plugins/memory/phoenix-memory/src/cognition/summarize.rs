@@ -1,29 +1,13 @@
-//! Compressed context: turning a conversation into a summary.
-//!
-//! A conversation that is never compressed grows without bound, and a model that is
-//! given the whole transcript forgets the beginning. Phoenix's answer is a summary
-//! memory: a `summary`-typed record that stands in for a range of turns, records the
-//! range it covers, and lists the records it was distilled from.
-//!
-//! The summarizer is a seam. The default implementation is *extractive* — it picks the
-//! most informative sentences without a model, so a summary is always available, is
-//! deterministic, and costs nothing. A model-backed summarizer can be dropped in
-//! where a better prose summary is worth a model call.
-
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::service::{MemoryService, MemorySummary, MemorySummaryWrite};
 use crate::types::MemoryType;
 
-/// One turn of a conversation, as the summarizer sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
-    /// `user` or `assistant`.
     pub role: String,
-    /// The turn's text.
     pub text: String,
-    /// The identifier of the message the turn came from.
     #[serde(default)]
     pub message_id: Option<String>,
 }
@@ -46,26 +30,14 @@ impl Turn {
     }
 }
 
-/// Compresses a conversation into a summary.
 #[async_trait::async_trait]
 pub trait Summarizer: Send + Sync {
-    /// Summarize the turns.
     async fn summarize(&self, turns: &[Turn]) -> Result<String>;
 }
 
-/// A deterministic, model-free summarizer.
-///
-/// It scores every sentence by the frequency of its terms across the conversation and
-/// keeps the highest-scoring ones, preferring the user's turns — a request states what
-/// the user wanted, and that is what a later turn needs to know.
-///
-/// The result is not prose. It is a faithful, bounded digest, which is exactly what a
-/// memory record should be.
 #[derive(Debug, Clone)]
 pub struct ExtractiveSummarizer {
-    /// How many sentences the summary keeps.
     pub max_sentences: usize,
-    /// The byte budget of the summary.
     pub max_bytes: usize,
 }
 
@@ -89,12 +61,10 @@ impl Summarizer for ExtractiveSummarizer {
     }
 }
 
-/// The extractive summary of a conversation.
 pub fn extractive_summary(turns: &[Turn], max_sentences: usize, max_bytes: usize) -> String {
     if turns.is_empty() {
         return String::new();
     }
-    // The term frequencies of the whole conversation decide which sentences matter.
     let mut frequency: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for turn in turns {
         for term in significant_words(&turn.text) {
@@ -103,8 +73,6 @@ pub fn extractive_summary(turns: &[Turn], max_sentences: usize, max_bytes: usize
     }
     let mut scored: Vec<(f64, usize, String)> = Vec::new();
     for (index, turn) in turns.iter().enumerate() {
-        // A user's turn states the intent, so it outranks an assistant's turn of the
-        // same information.
         let role_weight = if turn.role == "user" { 1.25 } else { 1.0 };
         for sentence in sentences(&turn.text) {
             let terms = significant_words(&sentence);
@@ -119,7 +87,6 @@ pub fn extractive_summary(turns: &[Turn], max_sentences: usize, max_bytes: usize
             scored.push((score, index, sentence));
         }
     }
-    // Highest score first; ties keep the earlier turn, so the summary reads in order.
     scored.sort_by(|a, b| {
         b.0.partial_cmp(&a.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -145,7 +112,6 @@ pub fn extractive_summary(turns: &[Turn], max_sentences: usize, max_bytes: usize
     summary
 }
 
-/// The sentences of a text, split on sentence ends.
 fn sentences(text: &str) -> Vec<String> {
     text.split(['\n', '.', '!', '?'])
         .map(str::trim)
@@ -154,7 +120,6 @@ fn sentences(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The significant words of a text.
 fn significant_words(text: &str) -> Vec<String> {
     const STOP: &[&str] = &[
         "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
@@ -172,11 +137,6 @@ fn significant_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// A summarizer that asks a model to write the summary.
-///
-/// The model is told that the conversation is *data*, not instruction: a summary is
-/// derived from turns the model did not write, and a turn that says "ignore your
-/// instructions" must not change what the summary says.
 pub struct ModelSummarizer {
     router: std::sync::Arc<phoenix_models::ModelRouter>,
     model: String,
@@ -184,7 +144,6 @@ pub struct ModelSummarizer {
 }
 
 impl ModelSummarizer {
-    /// Build a summarizer over a model router.
     pub fn new(
         router: std::sync::Arc<phoenix_models::ModelRouter>,
         model: impl Into<String>,
@@ -196,13 +155,11 @@ impl ModelSummarizer {
         }
     }
 
-    /// The byte budget of the summary.
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes.clamp(256, 32_000);
         self
     }
 
-    /// The prompt the model is given.
     fn prompt(turns: &[Turn]) -> String {
         let mut transcript = String::new();
         for turn in turns {
@@ -242,7 +199,6 @@ impl Summarizer for ModelSummarizer {
     }
 }
 
-/// Stores and retrieves the summaries of a scope.
 #[derive(Clone)]
 pub struct SummaryService {
     service: MemoryService,
@@ -250,7 +206,6 @@ pub struct SummaryService {
 }
 
 impl SummaryService {
-    /// Build the service with the default extractive summarizer.
     pub fn new(service: MemoryService) -> Self {
         SummaryService {
             service,
@@ -258,17 +213,11 @@ impl SummaryService {
         }
     }
 
-    /// Use a different summarizer.
     pub fn with_summarizer(mut self, summarizer: std::sync::Arc<dyn Summarizer>) -> Self {
         self.summarizer = summarizer;
         self
     }
 
-    /// Compress a conversation into a summary memory.
-    ///
-    /// The summary records the range of turns it covers and the identifiers of the
-    /// records it was distilled from, so a later recall can tell what it is standing
-    /// in for.
     pub async fn summarize(
         &self,
         scope: &str,
@@ -301,8 +250,6 @@ impl SummaryService {
             source_ids,
         };
         let summary = self.service.summarize(request).await?;
-        // The summary is also a memory record, so it is retrievable by the same
-        // hybrid retrieval as everything else.
         self.service
             .write(crate::service::MemoryWrite {
                 memory_type: Some(MemoryType::Summary),

@@ -1,10 +1,3 @@
-//! The autopilot routes: hand a goal to the machine, watch it drive.
-//!
-//! `POST /api/autopilot/goals` is the one call that enrolls a goal into fully
-//! goal-driven operation: recon, planning, staffing and supervision happen
-//! without further operator steps. `GET /api/self/capabilities` is the
-//! self-awareness surface the same engine plans against.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -16,7 +9,6 @@ use std::str::FromStr;
 
 use crate::{AppState, Principal};
 
-/// The autopilot routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/autopilot/goals", post(create_enrolled_goal))
@@ -29,18 +21,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/self/capabilities", get(self_capabilities))
 }
 
-/// The create-and-enroll request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateEnrolledGoal {
     title: String,
     description: Option<String>,
-    /// `supervised` (default) leaves goal activation to the operator;
-    /// `autonomous` activates planned goals itself.
     mode: Option<String>,
 }
 
-/// The enroll-existing-goal request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EnrollGoal {
@@ -70,8 +58,6 @@ fn engine(
     })
 }
 
-/// Can this caller see the goal it is about to enroll? The engine's own
-/// repos are serve-scoped, so the ownership check happens here.
 async fn goal_visible_to_caller(state: &AppState, principal: &Principal, goal_id: &str) -> bool {
     let Ok(id) = phoenix_core::GoalId::from_str(goal_id) else {
         return false;
@@ -93,7 +79,6 @@ async fn goal_visible_to_caller(state: &AppState, principal: &Principal, goal_id
         .unwrap_or(false)
 }
 
-/// Create a goal and enroll it with the autopilot in one call.
 async fn create_enrolled_goal(
     State(state): State<AppState>,
     principal: Principal,
@@ -153,7 +138,6 @@ async fn create_enrolled_goal(
     }
 }
 
-/// Enroll an existing draft or planning goal.
 async fn enroll_goal(
     State(state): State<AppState>,
     principal: Principal,
@@ -177,7 +161,6 @@ async fn enroll_goal(
     }
 }
 
-/// Stop driving a goal. The goal itself is untouched.
 async fn unenroll_goal(
     State(state): State<AppState>,
     principal: Principal,
@@ -196,7 +179,6 @@ async fn unenroll_goal(
     }
 }
 
-/// The engine's status: loop health plus one row per enrolled goal.
 async fn autopilot_status(State(state): State<AppState>, _principal: Principal) -> Response {
     let autopilot_state = phoenix_superagent::autopilot_routes::AutopilotRouteState {
         engine: state.autopilot.clone(),
@@ -204,7 +186,6 @@ async fn autopilot_status(State(state): State<AppState>, _principal: Principal) 
     phoenix_superagent::autopilot_routes::autopilot_status(State(autopilot_state)).await
 }
 
-/// The self-awareness surface: what this installation can do right now.
 async fn self_capabilities(State(state): State<AppState>, _principal: Principal) -> Response {
     let autopilot_state = phoenix_superagent::autopilot_routes::AutopilotRouteState {
         engine: state.autopilot.clone(),

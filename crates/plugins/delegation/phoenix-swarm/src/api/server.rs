@@ -1,9 +1,3 @@
-//! Server bootstrap for the operator API (local-only).
-//!
-//! [`serve`] builds the router from a [`SwarmApiState`], prints the route table, and
-//! binds a TCP listener. This standalone server has no TLS termination or trusted
-//! reverse-proxy contract yet, so it refuses non-loopback bind addresses.
-
 #[cfg(feature = "server")]
 use std::net::SocketAddr;
 
@@ -12,10 +6,6 @@ use crate::api::routes::{router, SwarmApiState};
 #[cfg(feature = "server")]
 use crate::error::Result;
 
-/// Bind and serve the operator API.
-///
-/// Constructs the router, logs the route table, then binds `addr` and serves until the
-/// process is terminated. Returns a [`SwarmError`] if binding or serving fails.
 #[cfg(feature = "server")]
 pub async fn serve(state: SwarmApiState, addr: SocketAddr) -> Result<()> {
     validate_bind_address(addr)?;
@@ -44,7 +34,6 @@ fn validate_bind_address(addr: SocketAddr) -> Result<()> {
     }
 }
 
-/// Human-readable list of mounted routes (used for the startup banner).
 #[cfg(feature = "server")]
 fn route_table() -> String {
     let routes = [

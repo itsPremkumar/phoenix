@@ -1,34 +1,20 @@
-//! What the service reports about itself.
-//!
-//! The report is the answer to the question an operator asks when the service is not
-//! behaving: *is it running, and if not, what stopped it?* It is read from the files
-//! the service writes, so it works when the service is down — which is exactly when it
-//! is needed.
-
 use serde::{Deserialize, Serialize};
 
 use crate::health::{HealthReport, HealthState};
 use crate::journal::{CrashLoop, SupervisorJournal};
 use crate::state::{PidRecord, ServicePaths};
 
-/// What the service is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceState {
-    /// The supervisor is running.
     Running,
-    /// The supervisor is not running, and nothing says it should be.
     Stopped,
-    /// The supervisor is not running, but it is registered to start by itself.
     Registered,
-    /// The supervisor is not running because it refused to restart a broken server.
     CrashLooped,
-    /// The state could not be determined.
     Unknown,
 }
 
 impl ServiceState {
-    /// The stable label used in reports.
     pub fn as_str(&self) -> &'static str {
         match self {
             ServiceState::Running => "running",
@@ -39,59 +25,34 @@ impl ServiceState {
         }
     }
 
-    /// Whether the service is in a state an operator has to look at.
     pub fn needs_attention(&self) -> bool {
         matches!(self, ServiceState::CrashLooped | ServiceState::Unknown)
     }
 }
 
-/// The report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceReport {
-    /// What the service is doing.
     pub state: ServiceState,
-    /// The supervisor's process identifier, when it is running.
     pub supervisor_pid: Option<u32>,
-    /// The supervised server's process identifier, when it is running.
     pub server_pid: Option<u32>,
-    /// When the supervisor started.
     pub started_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// How long the supervisor has been running, in seconds.
     pub uptime_seconds: Option<u64>,
-    /// How many times the server has been started, in total.
     pub total_starts: u64,
-    /// The last exit of the server.
     pub last_exit: Option<crate::journal::ExitRecord>,
-    /// The crash loop, when one was detected.
     pub crash_loop: Option<CrashLoop>,
-    /// What the health probe found, when it was run.
     pub health: Option<HealthReport>,
-    /// How long ago the supervisor last refreshed its heartbeat, in seconds.
-    ///
-    /// `None` means the heartbeat is missing or unreadable. The watchdog treats that as
-    /// unknown rather than as a failure, so the report says so instead of implying one.
     #[serde(default)]
     pub heartbeat_age_seconds: Option<u64>,
-    /// Whether the operating system watchdog is registered, when that applies.
     #[serde(default)]
     pub watchdog_registered: Option<bool>,
-    /// Whether the service is registered to start by itself.
     pub autostart: bool,
-    /// The registration the service uses, when there is one.
     pub registration: Option<String>,
-    /// Where the journal is.
     pub journal_path: String,
-    /// Where the logs are.
     pub log_dir: String,
-    /// The notes about anything that needed attention.
     pub notes: Vec<String>,
 }
 
 impl ServiceReport {
-    /// Read the report from the files the service writes.
-    ///
-    /// The report is read, not computed from a running process, so it says something
-    /// useful when the service is down.
     pub fn read(paths: &ServicePaths, autostart: bool) -> Self {
         let mut notes = Vec::new();
         let loaded = SupervisorJournal::load(&paths.journal_file);
@@ -139,7 +100,6 @@ impl ServiceReport {
         }
     }
 
-    /// The report as a human-readable block of text.
     pub fn render(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!("state:     {}\n", self.state.as_str()));
@@ -193,7 +153,6 @@ impl ServiceReport {
     }
 }
 
-/// The health of a server, as a probe saw it.
 pub fn health_is_healthy(report: &HealthReport) -> bool {
     report.state == HealthState::Healthy
 }

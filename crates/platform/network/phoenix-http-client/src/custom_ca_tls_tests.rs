@@ -1,5 +1,3 @@
-//! Handshake and fresh-file-read coverage for shared custom trust configuration.
-
 use super::CODEX_CA_CERT_ENV;
 use super::ConfiguredCaBundle;
 use super::build_rustls_client_config;

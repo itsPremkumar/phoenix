@@ -1,5 +1,3 @@
-//! Primary datastore readiness contract used by application services.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use std::sync::Arc;

@@ -1,15 +1,7 @@
-//! Python syntax highlighting for expanded ipython cells, the
-//! highlight.js python grammar's scope coloring. Cell-level scope
-//! coloring only: one color per cell. F-string substitutions and
-//! backslash escapes keep the string color (cli-highlight renders those
-//! scopes with the identity function).
-
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 use ratatui::style::Style;
 
-/// The resolved `syntax*` theme colors the scopes render with, shared
-/// by every surface that renders highlighted code.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SyntaxPalette {
     pub keyword: Style,
@@ -35,7 +27,6 @@ impl SyntaxPalette {
     }
 }
 
-/// The scope a token renders with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
     Plain,
@@ -65,21 +56,18 @@ impl Scope {
     }
 }
 
-/// Flush the pending plain-text buffer into the token list.
 fn flush_plain(plain: &mut String, tokens: &mut Vec<(String, Scope)>) {
     if !plain.is_empty() {
         tokens.push((std::mem::take(plain), Scope::Plain));
     }
 }
 
-/// Reserved words (`keyword` scope).
 const KEYWORDS: [&str; 32] = [
     "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
     "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
     "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
 ];
 
-/// Built-in callables (`built_in` scope).
 const BUILT_INS: [&str; 69] = [
     "__import__",
     "abs",
@@ -152,7 +140,6 @@ const BUILT_INS: [&str; 69] = [
     "zip",
 ];
 
-/// Built-in value names (`literal` scope).
 const LITERALS: [&str; 6] = [
     "__debug__",
     "Ellipsis",
@@ -162,7 +149,6 @@ const LITERALS: [&str; 6] = [
     "True",
 ];
 
-/// Typing names (`type` scope).
 const TYPES: [&str; 13] = [
     "Any",
     "Callable",
@@ -179,8 +165,6 @@ const TYPES: [&str; 13] = [
     "Union",
 ];
 
-/// The scope a bare word carries. The grammar's `$pattern` is
-/// `[A-Za-z]\w+|__\w+__`: only those shapes can carry a keyword scope.
 fn word_scope(word: &str) -> Scope {
     let starts_alpha = word.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
     let all_word = word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -206,7 +190,6 @@ fn word_scope(word: &str) -> Scope {
     }
 }
 
-/// `digitpart = [0-9](_?[0-9])*`: the length of the digit run at `i`.
 fn digitpart_at(bytes: &[u8], i: usize) -> Option<usize> {
     if !bytes.get(i)?.is_ascii_digit() {
         return None;
@@ -218,7 +201,6 @@ fn digitpart_at(bytes: &[u8], i: usize) -> Option<usize> {
     Some(len)
 }
 
-/// One `_digit` or `digit` continuation.
 fn digit_step(bytes: &[u8], i: usize) -> Option<usize> {
     if bytes.get(i) == Some(&b'_') && bytes.get(i + 1)?.is_ascii_digit() {
         Some(2)
@@ -229,8 +211,6 @@ fn digit_step(bytes: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// `pointfloat`: `((\\b(digitpart))?\\.(digitpart)|\\b(digitpart)\\.)`;
-/// a float must contain a decimal point, so no word boundary is needed.
 fn pointfloat_at(text: &str, i: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     if let Some(int_len) = digitpart_at(bytes, i) {
@@ -239,7 +219,6 @@ fn pointfloat_at(text: &str, i: usize) -> Option<usize> {
             if let Some(frac) = digitpart_at(bytes, after) {
                 return Some(frac + 1 + int_len);
             }
-            // `123.` matches the trailing-dot variant.
             return Some(int_len + 1);
         }
     }
@@ -250,13 +229,10 @@ fn pointfloat_at(text: &str, i: usize) -> Option<usize> {
     None
 }
 
-/// The grammar's number variants, tried in order at the position:
-/// exponentfloat, pointfloat, decinteger, binary, octal, hex, imaginary.
 fn number_at(text: &str, i: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let digit = digitpart_at(bytes, i);
     let point = pointfloat_at(text, i);
-    // exponentfloat: `(\\b(digitpart)|pointfloat)[eE][+-]?digitpart[jJ]?\\b`.
     if let Some(base) = point.or(digit) {
         let mut end = i + base;
         if matches!(bytes.get(end), Some(b'e' | b'E')) {
@@ -275,7 +251,6 @@ fn number_at(text: &str, i: usize) -> Option<usize> {
             }
         }
     }
-    // pointfloat (a float must contain a decimal point).
     if let Some(point) = point {
         let mut end = i + point;
         if matches!(bytes.get(end), Some(b'j' | b'J')) {
@@ -283,7 +258,6 @@ fn number_at(text: &str, i: usize) -> Option<usize> {
         }
         return Some(end - i);
     }
-    // decinteger `\\b([1-9](_?[0-9])*|0+(_?0)*)[lLjJ]?\\b`.
     if let Some(digit) = digit {
         let mut end = i + digit;
         if matches!(bytes.get(end), Some(b'j' | b'J')) {
@@ -299,7 +273,6 @@ fn number_at(text: &str, i: usize) -> Option<usize> {
             return Some(end - i);
         }
     }
-    // Binary, octal, and hex integers: `0[bBoOxX]` then the digit run.
     let radix_high = match (bytes.get(i).copied(), bytes.get(i + 1).copied()) {
         (Some(b'0'), Some(b'b' | b'B')) => b'1',
         (Some(b'0'), Some(b'o' | b'O')) => b'7',
@@ -342,7 +315,6 @@ fn number_at(text: &str, i: usize) -> Option<usize> {
     Some(end - i)
 }
 
-/// True when a word char continues at `i` (would break the `\\b` anchors).
 fn ident_continues(text: &str, i: usize) -> bool {
     text[i..]
         .chars()
@@ -350,8 +322,6 @@ fn ident_continues(text: &str, i: usize) -> bool {
         .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// A python string starting at `i`: prefix and body form one `string`
-/// token. Substitutions and escapes keep the string color.
 fn string_at(text: &str, i: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut end = i;
@@ -372,7 +342,6 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
     while cursor < text.len() {
         let rest = &text[cursor..];
         if rest.starts_with('\\') {
-            // Backslash escape: consumed inside the string.
             let escaped = rest.char_indices().nth(1).map_or(1, |(idx, _)| idx + 1);
             cursor += escaped;
             continue;
@@ -386,8 +355,6 @@ fn string_at(text: &str, i: usize) -> Option<usize> {
         } else if ch == quote_char(*quote) {
             return Some(cursor + ch.len_utf8() - i);
         }
-        // Single-quoted strings never cross a line break; an unterminated
-        // triple-quoted string runs to the end of the block.
         if ch == '\n' && !triple {
             return None;
         }
@@ -408,14 +375,11 @@ fn quote_char(byte: u8) -> char {
     }
 }
 
-/// Highlight python `code` into per-line spans. The whole block is one
-/// highlight.js pass, so multi-line strings carry across lines.
 pub(crate) fn highlight_python(code: &str, palette: &SyntaxPalette) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut current: Line = Vec::new();
     for (text, scope) in tokenize(code) {
         let style = scope.style(palette);
-        // A token carries at most one line break (comments stop at it).
         for (index, part) in text.split('\n').enumerate() {
             if index > 0 {
                 lines.push(std::mem::take(&mut current));
@@ -430,15 +394,12 @@ pub(crate) fn highlight_python(code: &str, palette: &SyntaxPalette) -> Vec<Line>
         }
     }
     lines.push(current);
-    // A trailing newline in the source produces a final empty line.
     if code.ends_with('\n') {
         lines.push(Vec::new());
     }
     lines
 }
 
-/// The token stream: word/number/string/comment scopes plus the def/class
-/// header modes (title name, params parens).
 fn tokenize(code: &str) -> Vec<(String, Scope)> {
     let mut tokens: Vec<(String, Scope)> = Vec::new();
     let mut plain = String::new();
@@ -479,8 +440,6 @@ fn tokenize(code: &str) -> Vec<(String, Scope)> {
                 .unwrap_or(1);
             let word = &rest[..word_len];
             let scope = word_scope(word);
-            // `def`/`class` open the function/class mode: the name (title)
-            // and the parameter parens (params) follow.
             if (word == "def" || word == "class") && !ident_continues(code, i + word_len) {
                 if let Some(next) = header_mode(code, i, word_len, &mut plain, &mut tokens) {
                     i = next;
@@ -508,8 +467,6 @@ fn tokenize(code: &str) -> Vec<(String, Scope)> {
     tokens
 }
 
-/// The def/class header: keyword, title name, params parens (bare content
-/// carries the params color; sub-modes inside keep their own scopes).
 fn header_mode(
     code: &str,
     at: usize,
@@ -541,8 +498,6 @@ fn header_mode(
     if !code[i..].starts_with('(') {
         return Some(i);
     }
-    // The opening paren renders plain (hljs emits it outside the `params`
-    // span; the paren must reach the stream or the line loses it).
     flush_plain(plain, tokens);
     tokens.push(("(".to_string(), Scope::Plain));
     i += 1;

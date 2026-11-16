@@ -1,63 +1,35 @@
-//! Company blueprints.
-//!
-//! A blueprint turns one archetype key into a staffing and workspace plan: the
-//! departments, the roles inside them, the board, and the rooms every company of
-//! that kind starts with. Provisioning applies the plan; it never invents a
-//! structure at runtime.
-
 use serde::{Deserialize, Serialize};
 
-/// One role inside a department.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueprintRole {
-    /// Job title.
     pub title: String,
-    /// Short seniority label.
     pub seniority: String,
-    /// Capabilities the role is expected to have.
     pub capabilities: Vec<String>,
-    /// Day-one responsibilities.
     pub responsibilities: Vec<String>,
 }
 
-/// One department and its roles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueprintDepartment {
-    /// Department name.
     pub name: String,
-    /// Why the department exists.
     pub purpose: String,
-    /// Roles inside it.
     pub roles: Vec<BlueprintRole>,
 }
 
-/// One room every company of this kind starts with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueprintRoom {
-    /// Room name inside the company.
     pub name: String,
-    /// What the room is for.
     pub purpose: String,
-    /// Room mode: mention, moderated, quorum, parallel or round_robin.
     pub mode: String,
 }
 
-/// A complete staffing and workspace plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanyBlueprint {
-    /// Archetype key, matching phoenix-company's catalogue.
     pub key: String,
-    /// Display name.
     pub display_name: String,
-    /// One-line tagline used as the company description.
     pub tagline: String,
-    /// Departments.
     pub departments: Vec<BlueprintDepartment>,
-    /// Board name.
     pub board_name: String,
-    /// Rooms.
     pub rooms: Vec<BlueprintRoom>,
-    /// Seed project names.
     pub seed_projects: Vec<String>,
 }
 
@@ -94,7 +66,6 @@ fn room(name: &str, purpose: &str, mode: &str) -> BlueprintRoom {
     }
 }
 
-/// Every shipped blueprint.
 pub fn blueprints() -> Vec<CompanyBlueprint> {
     vec![
         CompanyBlueprint {
@@ -391,12 +362,10 @@ pub fn blueprints() -> Vec<CompanyBlueprint> {
     ]
 }
 
-/// Look one blueprint up by key.
 pub fn blueprint(key: &str) -> Option<CompanyBlueprint> {
     blueprints().into_iter().find(|plan| plan.key == key)
 }
 
-/// The total number of roles a blueprint staffs.
 pub fn headcount(plan: &CompanyBlueprint) -> usize {
     plan.departments.iter().map(|dept| dept.roles.len()).sum()
 }

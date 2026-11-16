@@ -1,7 +1,3 @@
-//! Session Context Tool
-//!
-//! Manage conversation context, store session variables, and maintain state.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -12,11 +8,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-/// Monotonic counter for unique context-store temp-file names, so concurrent
-/// `session_context` saves never race on the same temp path.
 static CONTEXT_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Session context management tool
 pub struct ContextTool;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,26 +66,11 @@ impl ContextStore {
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| ToolError::Execution(format!("Failed to serialize context: {}", e)))?;
 
-        // Ensure parent directory exists
         let parent = path.parent().ok_or_else(|| {
             ToolError::Execution("context store path has no parent directory".to_string())
         })?;
         fs::create_dir_all(parent).await.map_err(ToolError::Io)?;
 
-        // Atomic, race-free write — against concurrent WRITERS, not against
-        // power loss: there is no fsync before the rename, so a crash can leave
-        // the rename applied and the bytes unflushed (#906). Acceptable for a
-        // transient context store; stated so the next reader does not assume
-        // durability. `fs::write` truncates per call, but two
-        // concurrent `session_context` saves in one turn (e.g. several `set`
-        // ops fired together) don't serialize: a shorter write landing over a
-        // longer one leaves the longer object's tail bytes in place, producing
-        // "trailing characters" parse failures on the next read. Write a
-        // uniquely-named temp file in the same directory, then atomically
-        // rename it over the target — the store is always either the previous
-        // complete object or the new one, never a mix. The unique temp name
-        // (pid + monotonic counter) prevents two saves from racing on the temp
-        // file itself.
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -100,10 +78,6 @@ impl ContextStore {
         let seq = CONTEXT_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = parent.join(format!("{}.{}.{}.tmp", file_name, std::process::id(), seq));
         fs::write(&tmp, content).await.map_err(ToolError::Io)?;
-        // A failed rename must not strand its temp file (#906). Without this
-        // the `.tmp` stays beside the store indefinitely, accumulating silently
-        // in the same directory. Cleanup is best-effort and never masks the
-        // rename error, which is the failure the caller needs to see.
         if let Err(e) = fs::rename(&tmp, path).await {
             if let Err(cleanup) = fs::remove_file(&tmp).await {
                 tracing::warn!(
@@ -238,7 +212,7 @@ impl Tool for ContextTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Context management is safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -251,41 +225,6 @@ impl Tool for ContextTool {
         let input: ContextInput = serde_json::from_value(input)?;
         let store_path = get_store_path(context);
 
-        // Serialise the whole read-modify-write, not just the save (#600).
-        // `ContextStore::save` renames a uniquely-named temp file over the
-        // target, which makes each write atomic but leaves the window between
-        // the load below and that write wide open: two mutations in one
-        // parallel batch both read the same baseline, the later save replaces
-        // the file outright, and both calls return success carrying their own
-        // stale count. The guard is taken BEFORE the read — the #593 lesson
-        // that `edit.rs` applies to the same class of defect. It stays
-        // advisory (a contended writer waits briefly, then proceeds), so any
-        // residual overlap is reported rather than silent. A short hold is
-        // NECESSARY BUT NOT SUFFICIENT, and this comment used to claim the
-        // former as a reason for the latter: measured, a hold far shorter than
-        // the wait still serialised nothing, because the waiter stalled the
-        // task the holder needed to finish on. The two paragraphs below are
-        // what actually makes it work.
-        //
-        // The wait must NOT run on this task. A parallel batch is polled
-        // cooperatively on one task (`buffered` in `parallel_tools.rs`), so a
-        // blocking sleep here stalls every sibling future — including the one
-        // already holding the lock, whose critical section then cannot finish
-        // and whose guard is never released. Measured with the wait inline:
-        // three mutations in one batch, all three read the same baseline, two
-        // lost, and the batch took 1.72 s — two 750 ms waits burned against a
-        // holder that could not make progress. Offloading the wait to the
-        // blocking pool lets the holder complete, and the waiters then contend
-        // against a lock that is actually released.
-        //
-        // But the PATH must be resolved on THIS task, not in the blocking
-        // closure. `resolve_profile_home` reads a `tokio::task_local` override,
-        // and `spawn_blocking` starts a new task that cannot see it: resolving
-        // there keyed the lock to the real profile home while the store stayed
-        // in the scoped one, so contending writers took different lock files,
-        // each reported `is_held()` true, and the arbitration was silently
-        // inert. `a_contended_write_is_reported_not_swallowed` is that defect's
-        // receipt — it failed with a plain success where the notice belongs.
         let lock_at = super::path_lock::lock_path(&store_path);
         let write_lock = match lock_at {
             Some(path) => tokio::task::spawn_blocking(move || super::path_lock::acquire_at(&path))
@@ -494,11 +433,6 @@ impl Tool for ContextTool {
             }
         };
 
-        // An overlapping mutation is reported, not swallowed: the counts above
-        // were computed from the store we read AND wrote under the lock, so
-        // they describe the persisted state — but a contended writer cannot
-        // prove no peer interleaved, and only the caller can decide what that
-        // means. Same idiom as `edit.rs`.
         if contended {
             result.push_str(&super::path_lock::contention_notice(&store_path));
         }

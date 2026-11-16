@@ -1,8 +1,3 @@
-//! AST-Aware Code & Document Structure Graph Chunker.
-//!
-//! Deconstructs source code into semantic graph nodes (functions, structs, traits, modules)
-//! and preserves structural dependency edges (calls, imports, implements, defines).
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +28,7 @@ pub struct AstSymbolNode {
 pub struct AstDependencyEdge {
     pub from_symbol: String,
     pub to_symbol: String,
-    pub dependency_kind: String, // "calls", "defines", "imports", "implements", "references"
+    pub dependency_kind: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -46,7 +41,6 @@ pub struct AstCodeGraph {
 pub struct AstGraphExtractor;
 
 impl AstGraphExtractor {
-    /// Parses line-oriented heuristics to extract symbols and dependency edges from Rust source files.
     pub fn extract_rust_symbols(file_path: &str, content: &str) -> AstCodeGraph {
         let mut symbols = Vec::new();
         let mut dependencies = Vec::new();
@@ -57,7 +51,6 @@ impl AstGraphExtractor {
         for (i, line) in lines.iter().enumerate() {
             let trimmed = line.trim();
 
-            // Detect struct definitions
             if trimmed.starts_with("pub struct ") || trimmed.starts_with("struct ") {
                 let name = extract_identifier(trimmed, &["pub struct ", "struct "]);
                 if let Some(sname) = name {
@@ -75,7 +68,6 @@ impl AstGraphExtractor {
                     });
                 }
             }
-            // Detect enum definitions
             else if trimmed.starts_with("pub enum ") || trimmed.starts_with("enum ") {
                 let name = extract_identifier(trimmed, &["pub enum ", "enum "]);
                 if let Some(ename) = name {
@@ -92,7 +84,6 @@ impl AstGraphExtractor {
                     });
                 }
             }
-            // Detect function or method definitions
             else if trimmed.starts_with("pub fn ")
                 || trimmed.starts_with("fn ")
                 || trimmed.starts_with("pub async fn ")

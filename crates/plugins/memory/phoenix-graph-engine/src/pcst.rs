@@ -1,12 +1,3 @@
-//! Prize-Collecting Steiner Tree (PCST) Subgraph Pruning Engine.
-//!
-//! Implements G-Retriever's PCST subgraph extraction algorithm:
-//! Maximizes node relevance prizes while penalizing edge traversal costs:
-//! Maximize: Sum(prizes(v)) - Sum(costs(e)) for a connected subgraph T.
-//!
-//! Prevents context window saturation, eliminates hallucination cascades,
-//! and supplies the LLM with the minimal sufficient evidence tree.
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,14 +5,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub struct PcstNode {
     pub id: String,
     pub label: String,
-    pub prize: f64, // Normalized relevance score (0.0 to 1.0)
+    pub prize: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcstEdge {
     pub source: String,
     pub target: String,
-    pub cost: f64, // Edge traversal penalty (e.g. 0.05 to 0.20)
+    pub cost: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,7 +27,6 @@ pub struct PrunedSubgraph {
 pub struct PcstPruner;
 
 impl PcstPruner {
-    /// Extracts the highest-utility connected Steiner tree starting from seed nodes.
     pub fn extract_steiner_tree(
         all_nodes: &[PcstNode],
         all_edges: &[PcstEdge],
@@ -46,7 +36,6 @@ impl PcstPruner {
         let node_map: HashMap<String, &PcstNode> =
             all_nodes.iter().map(|n| (n.id.clone(), n)).collect();
 
-        // Build adjacency graph with costs
         let mut adj: HashMap<String, Vec<&PcstEdge>> = HashMap::new();
         for edge in all_edges {
             adj.entry(edge.source.clone()).or_default().push(edge);
@@ -57,14 +46,12 @@ impl PcstPruner {
         let mut included_edges: Vec<PcstEdge> = Vec::new();
         let mut edge_keys_seen: HashSet<(String, String)> = HashSet::new();
 
-        // 1. Initialize with valid seed nodes
         for seed in seed_node_ids {
             if node_map.contains_key(seed) {
                 included_nodes.insert(seed.clone());
             }
         }
 
-        // 2. Greedy Steiner expansion: iteratively add neighbor that yields positive net gain
         let mut queue: VecDeque<String> = included_nodes.iter().cloned().collect();
 
         while let Some(curr) = queue.pop_front() {
@@ -83,7 +70,6 @@ impl PcstPruner {
                     if !included_nodes.contains(neighbor_id) {
                         if let Some(neighbor_node) = node_map.get(neighbor_id) {
                             let net_gain = neighbor_node.prize - edge.cost;
-                            // Only include if positive contribution to utility
                             if net_gain > 0.0 {
                                 included_nodes.insert(neighbor_id.clone());
 

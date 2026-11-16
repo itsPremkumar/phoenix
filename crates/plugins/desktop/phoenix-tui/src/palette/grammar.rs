@@ -1,17 +1,7 @@
-//! Closed color vocabulary for status-bar chrome.
-//!
-//! Five visual families: surface, neutral text, action, live/outcome, and
-//! attention. Semantic roles stay explicit even when they share a hue;
-//! modes and outcomes are named by their labels, not extra rainbow lanes.
-//! Attention preserves each theme's permission, warning and danger shades.
-//!
-//! Contract: `docs/design/STATUS_BAR_COLOR_GRAMMAR.md`.
-
 use ratatui::style::{Color, Style};
 
 use super::themes::UiTheme;
 
-/// The five visual families. Surface is the canvas, not a foreground ink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticFamily {
     Surface,
@@ -32,8 +22,6 @@ impl SemanticFamily {
     ];
 }
 
-/// Named status-bar inks. Each variant is an existing `UiTheme` slot, not a
-/// new theme. Adding a variant requires assigning one of the five families.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeInk {
     Outcome,
@@ -98,9 +86,6 @@ impl ChromeInk {
         }
     }
 
-    /// Resolve through the live theme. Ordinary navigation and mode share
-    /// its action hue; active and completed work share its live hue. Safety
-    /// retains the existing permission and warning/error distinctions.
     #[must_use]
     pub fn color(self, theme: &UiTheme) -> Color {
         match self {
@@ -154,7 +139,6 @@ mod tests {
     fn every_selectable_theme_limits_ordinary_chrome_to_action_and_live() {
         for id in SELECTABLE_THEMES {
             let theme = id.ui_theme();
-            // Changing a mode or finishing work must not add a third hue.
             for ink in [
                 ChromeInk::Identity,
                 ChromeInk::Info,

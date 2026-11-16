@@ -1,8 +1,5 @@
-//! Error types for the roaming transport.
-
 use thiserror::Error;
 
-/// Errors produced by the roaming subsystem.
 #[derive(Debug, Error)]
 pub enum RoamingError {
     #[error("io error: {0}")]

@@ -1,24 +1,8 @@
-//! The sensory buffer: an echoic ring with an attention gate.
-//!
-//! Cognition's first stage is a buffer that holds raw input briefly and loses most
-//! of it. That loss is the feature: everything the agent sees — tool spew, system
-//! noise, passing mentions — lands here at O(1) cost, and only what the current
-//! query attends to is promoted onward into the working set. Entries age out of
-//! attention exponentially (a thirty-second half-life, roughly echoic memory's
-//! span), and the ring is bounded in-process because a buffer that grows is a leak
-//! wearing a memory system's clothes. The durable layer sees only snapshots, when
-//! a turn wants its pre-attention state preserved.
-
 use std::collections::VecDeque;
 
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{CognitionResult, SensoryEntry};
 
-/// The in-process echoic ring buffer.
-///
-/// One buffer belongs to one agent. It is deliberately not shared: sensory memory
-/// is the agent's own recent perception, and cross-agent perception sharing is what
-/// the blackboard is for.
 #[derive(Debug, Clone)]
 pub struct SensoryBuffer {
     entries: VecDeque<SensoryEntry>,
@@ -26,11 +10,9 @@ pub struct SensoryBuffer {
     dropped: i64,
 }
 
-/// The attention half-life, in milliseconds: roughly thirty seconds.
 const ATTENTION_HALF_LIFE_MS: f64 = 30_000.0;
 
 impl SensoryBuffer {
-    /// A buffer that holds at most `capacity` entries.
     pub fn new(capacity: usize) -> Self {
         Self {
             entries: VecDeque::with_capacity(capacity.max(1)),
@@ -39,7 +21,6 @@ impl SensoryBuffer {
         }
     }
 
-    /// Push a raw perception. The oldest entry is dropped when the ring is full.
     pub fn push(&mut self, text: &str, modality: &str, source: &str, now_ms: i64, attention: f32) {
         if self.entries.len() >= self.capacity {
             self.entries.pop_front();
@@ -54,27 +35,18 @@ impl SensoryBuffer {
         });
     }
 
-    /// How many entries the ring currently holds.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Whether the ring is empty.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// How many entries the ring has dropped since it was created.
     pub fn dropped(&self) -> i64 {
         self.dropped
     }
 
-    /// The attention gate: the `top_k` entries this query should notice, best first.
-    ///
-    /// The score is a third term overlap with the query, a third exponential
-    /// recency, a tenth the entry's own attention weight — the Generative-Agents
-    /// triad compressed for a buffer whose contents are seconds old, where recency
-    /// carries most of the signal and importance has not been computed yet.
     pub fn attend(&self, query_terms: &[String], top_k: usize, now_ms: i64) -> Vec<SensoryEntry> {
         let terms: Vec<&str> = query_terms
             .iter()
@@ -106,11 +78,6 @@ impl SensoryBuffer {
             .collect()
     }
 
-    /// Promote: attend, then remove the promoted entries from the ring.
-    ///
-    /// Promotion is a hand-off, not a copy. An entry that moved into the working
-    /// set no longer competes for attention, which keeps the gate's answer stable
-    /// across a turn instead of re-surfacing the same loud tool output every step.
     pub fn promote(
         &mut self,
         query_terms: &[String],
@@ -125,8 +92,6 @@ impl SensoryBuffer {
         promoted
     }
 
-    /// Persist a snapshot of the ring, for turns that want their pre-attention
-    /// state durably recorded.
     pub async fn snapshot(
         &self,
         repo: &CognitionRepo,
@@ -139,12 +104,6 @@ impl SensoryBuffer {
     }
 }
 
-/// Render promoted sensory entries for a prompt, budget-trimmed.
-///
-/// The budget bounds the perceived content (the entry text), not the modality
-/// tag that decorates it: a short perception still surfaces under a tight budget
-/// instead of being dropped whole because its `[modality] ` prefix pushed the
-/// formatted line over the limit.
 pub fn render(entries: &[SensoryEntry], budget_bytes: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;

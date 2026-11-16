@@ -1,8 +1,4 @@
-//! Phoenix Superagent Plugin.
 #![allow(unused_imports, dead_code)]
-//!
-//! A proactive autonomous engineering superagent implementing the full
-//! DeepSeek Superagent paradigm with SurrealDB multi-model persistence.
 
 pub mod a2a;
 pub mod api;
@@ -54,7 +50,6 @@ pub use engine::SuperagentCoordinator;
 pub use router::create_router as create_superagent_router;
 pub use storage::SuperagentRepository;
 
-/// The Phoenix Superagent Plugin instance.
 pub struct SuperagentPlugin {
     config: SuperagentConfig,
     coordinator: Arc<SuperagentCoordinator>,
@@ -63,8 +58,6 @@ pub struct SuperagentPlugin {
     panel_authorizer: Option<Arc<dyn router::PanelAuthorizer>>,
 }
 
-/// Project instances are internal runtime contexts of the same capability,
-/// not plugins that activate other plugins or duplicate project ownership.
 #[derive(Clone)]
 struct SuperagentInstance {
     config: SuperagentConfig,
@@ -165,9 +158,6 @@ impl SuperagentPlugin {
         .collect()
     }
 
-    /// Host-supplied transports (webhook/GitLab/GitHub) use the same source
-    /// runner as local cron/fs sources. No additional listener or channel is
-    /// opened by the plugin, and duplicate source instances are refused.
     pub fn with_source(
         mut self,
         registration: engine::source_runner::SourceRegistration,
@@ -300,8 +290,6 @@ impl PhoenixPlugin for SuperagentPlugin {
         context
             .register_required_route(format!("/api/plugins/{}/v1", Self::ID), surface)
             .map_err(|error| error.to_string())?;
-        // Start sources only after every scope, catalog and required route is
-        // ready. Partial activation is unwound by the same host effect journal.
         for instance in prepared {
             instance.start(&context)?;
         }
@@ -361,7 +349,6 @@ impl SuperagentInstance {
                 Ok(())
             };
 
-        // 1. Initialize SurrealDB Schema
         if self.config.auto_schema {
             self.coordinator
                 .repo()
@@ -371,7 +358,6 @@ impl SuperagentInstance {
             info!("SurrealDB superagent schema initialized successfully.");
         }
 
-        // 2. Register Router & Worker Tools (if granted permission)
         register_tool(Arc::new(tools::SuperagentRouteTool::new(
             self.coordinator.clone(),
         )))?;
@@ -388,13 +374,6 @@ impl SuperagentInstance {
                 .with_capabilities(capability_guard.clone()),
         ))?;
 
-        // 2b. Durable spine schema (effect queue + outbox receipts), built
-        // over the shared engine and attached to the coordinator (set-once,
-        // see `SuperagentCoordinator::attach_spine`). From here on the 2s
-        // pass cycle drains the real durable queue — no host composition
-        // change is required. A host that wired its own spine through
-        // `with_effects` / `with_outbox` re-attaching the same engine is a
-        // no-op; a genuinely different spine fails activation.
         let spine_store =
             durable_store::DurableStore::new(self.coordinator.repo().engine().clone())
                 .for_scope(self.coordinator.repo().scope().clone())?;
@@ -409,15 +388,10 @@ impl SuperagentInstance {
         self.coordinator
             .attach_spine(spine_effects, (*spine_outbox).clone())
             .map_err(|e| format!("Superagent durable spine attach failed: {e}"))?;
-        // Recover before source admission starts. Compatibility-only test/host
-        // coordinators without a production executor keep their manual assignments.
         if self.coordinator.executor_requires_isolation() {
             self.coordinator.recover_interrupted_assignments().await?;
         }
 
-        // 2c. Assessment context + policy snapshot for the eval tool family.
-        // The snapshot is the safe default (no enabled rules) until the
-        // policy table wave provides the live seal.
         let read_model = Arc::new(tools::EngineEvalReadModel::new(
             self.coordinator.repo().clone(),
         ));
@@ -597,8 +571,6 @@ impl PreparedInstance {
             }).map_err(|e| format!("failed to supervise source task: {e}"))?;
         }
 
-        // 4. Spawn Background Passes Loop (fallback tick: 2s while the
-        // realtime watcher is not live, 30s once LIVE SELECT push is up)
         let coord = self.coordinator.clone();
         let cancel = context.cancellation();
         let cancel_watcher = cancel.clone();
@@ -626,8 +598,6 @@ impl PreparedInstance {
             })
             .map_err(|e| format!("Failed to spawn superagent background passes task: {e}"))?;
 
-        // 5. Realtime watcher (U3): LIVE SELECT push wakes the pass; the loop
-        //    above is the fallback when the watcher cannot subscribe.
         let coord_wake = self.coordinator.clone();
         let watcher = crate::realtime::RealtimeWatcher::new(self.coordinator.engine().db().clone())
             .in_workspace(self.coordinator.repo().scope().workspace.clone())

@@ -1,30 +1,12 @@
-//! Typed name-keyed registries for every subagent contribution.
-//!
-//! One generic [`TypedRegistry`] serves presets, roles, strategies and any
-//! future contribution family. The registry discipline is the delegation
-//! registry's, verbatim:
-//!
-//! - **Fail closed.** A lookup for an unregistered name returns `None`, and the
-//!   caller turns it into a named [`SubagentError::NotRegistered`] — never a
-//!   quiet fallback to another contribution.
-//! - **Plugins register safely.** [`TypedRegistry::register_plugin`] refuses a
-//!   duplicate name; [`TypedRegistry::unregister_plugin`] removes an entry only
-//!   when the exact same instance is still installed, so one plugin's shutdown
-//!   cannot evict a provider installed later by another owner.
-//! - **Hot replacement is explicit.** [`TypedRegistry::register`] replaces by
-//!   name for callers that documented the replacement (tests, admin reload).
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use crate::error::{SubagentError, SubagentResult};
 
-/// The one method a registrable contribution must offer: its stable short name.
 pub trait Named {
     fn name(&self) -> &str;
 }
 
-/// A generic, name-keyed registry of shareable contributions.
 pub struct TypedRegistry<T: Named + Send + Sync> {
     kind: &'static str,
     entries: RwLock<BTreeMap<String, Arc<T>>>,
@@ -40,8 +22,6 @@ impl<T: Named + Send + Sync> Default for TypedRegistry<T> {
 }
 
 impl<T: Named + Send + Sync> TypedRegistry<T> {
-    /// A registry that names its family in errors: `"preset"`, `"role"`,
-    /// `"strategy"`, so a refusal always says what was missing.
     pub fn new(kind: &'static str) -> Self {
         Self {
             kind,
@@ -49,12 +29,10 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
         }
     }
 
-    /// The family name used in error messages.
     pub fn kind(&self) -> &'static str {
         self.kind
     }
 
-    /// Register or replace by name. The legacy path for tests and admin reload.
     pub fn register(&self, item: Arc<T>) {
         let key = normalize(item.name());
         self.entries
@@ -63,8 +41,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
             .insert(key, item);
     }
 
-    /// Register a host-managed plugin contribution without replacing another
-    /// plugin's entry. A duplicate name is a named refusal.
     pub fn register_plugin(&self, item: Arc<T>) -> SubagentResult<String> {
         let key = normalize(item.name());
         if key.is_empty() {
@@ -88,9 +64,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
         Ok(key)
     }
 
-    /// Remove a plugin contribution only if the registry still holds that exact
-    /// instance, so a latecomer with the same name is never evicted by an
-    /// earlier owner's shutdown.
     pub fn unregister_plugin(&self, name: &str, expected: &Arc<T>) -> bool {
         let key = normalize(name);
         let mut entries = self
@@ -106,8 +79,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
         is_owner
     }
 
-    /// The contribution under `name`, normalized (`trim().to_lowercase()`), or
-    /// `None` — the caller fails closed with the name and the fix.
     pub fn get(&self, name: &str) -> Option<Arc<T>> {
         let key = normalize(name);
         self.entries
@@ -117,8 +88,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
             .cloned()
     }
 
-    /// The contribution under `name`, or a fail-closed error naming the family,
-    /// the name and the fix.
     pub fn require(&self, name: &str) -> SubagentResult<Arc<T>> {
         self.get(name).ok_or_else(|| SubagentError::NotRegistered {
             kind: self.kind,
@@ -130,7 +99,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
         })
     }
 
-    /// Every contribution, sorted by name.
     pub fn list(&self) -> Vec<Arc<T>> {
         self.entries
             .read()
@@ -140,7 +108,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
             .collect()
     }
 
-    /// Every registered name, sorted.
     pub fn names(&self) -> Vec<String> {
         self.entries
             .read()
@@ -150,7 +117,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
             .collect()
     }
 
-    /// How many contributions are registered.
     pub fn len(&self) -> usize {
         self.entries
             .read()
@@ -163,8 +129,6 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
     }
 }
 
-/// Registry names normalize the way delegation backend names do, so
-/// `"Deep-Research"` in a request and `deep-research` in a preset agree.
 fn normalize(name: &str) -> String {
     name.trim().to_lowercase()
 }
@@ -205,13 +169,11 @@ mod tests {
             .expect_err("a duplicate name is refused");
         assert!(error.to_string().contains("already registered"), "{error}");
 
-        // A different owner with the same name cannot evict the first.
         let impostor = Arc::new(Widget("reviewer".into()));
         registry.register(impostor);
         assert!(!registry.unregister_plugin("reviewer", &first));
         assert!(registry.get("reviewer").is_some(), "the impostor stays");
 
-        // The rightful owner removes only itself.
         registry.register(first.clone());
         assert!(registry.unregister_plugin("reviewer", &first));
         assert!(registry.get("reviewer").is_none());

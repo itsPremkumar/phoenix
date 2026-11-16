@@ -1,86 +1,33 @@
-//! Fully user-configurable TUI colors.
-//!
-//! The TUI's colors come from two places:
-//!
-//! 1. Named semantic roles ([`Role`]) used by `theme.rs` accessors
-//!    (`user_color()`, `ai_color()`, ...).
-//! 2. Hundreds of ad hoc `rgb(r, g, b)` literals scattered across widgets.
-//!
-//! Both funnel through this module. Once per frame,
-//! [`crate::style::theme_mode::adapt_buffer_for_display`] rewrites any buffer color
-//! that is exactly a role's default onto that role's configured color, and maps
-//! ratatui's named colors to the role they conventionally stand for. Ad hoc
-//! `rgb(...)` literals carry no role, so they are not configurable: give a shade
-//! a role if it needs to follow `/colors`. An unconfigured palette is
-//! byte-identical to the historical hard-coded look.
-//!
-//! Configuration lives in `~/.phoenix/config.toml`:
-//!
-//! ```toml
-//! [display.colors]
-//! user = "#8ab4f8"
-//! ai = "#81c784"
-//! accent = "#ba8bff"
-//! ```
-
 use ratatui::style::Color;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A semantic color slot in the TUI.
-///
-/// Every role has a built-in default equal to the historical hard-coded value,
-/// so adding a role never changes the default look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Role {
-    /// User message text accent.
     User,
-    /// Assistant message accent.
     Ai,
-    /// Tool row label color.
     Tool,
-    /// Clickable file paths.
     FileLink,
-    /// Low-emphasis text (hints, separators).
     Dim,
-    /// Primary brand accent (headers, highlights).
     Accent,
-    /// System / harness notices.
     System,
-    /// Queued-prompt indicator.
     Queued,
-    /// ASAP-priority indicator.
     Asap,
-    /// Pending / not-yet-run indicator.
     Pending,
-    /// User message foreground text.
     UserText,
-    /// User message panel background.
     UserBg,
-    /// Assistant message foreground text.
     AiText,
-    /// Header session icon.
     HeaderIcon,
-    /// Header model/agent name.
     HeaderName,
-    /// Header session id.
     HeaderSession,
-    /// Success / additions.
     Success,
-    /// Warnings.
     Warning,
-    /// Errors / deletions.
     Error,
-    /// Informational highlights.
     Info,
-    /// Borders and rules.
     Border,
-    /// Selected row background.
     SelectionBg,
 }
 
-/// All roles, in declaration order. Used by `/colors` listings and harmony
-/// analysis so a new role is automatically covered by both.
 pub const ALL_ROLES: &[Role] = &[
     Role::User,
     Role::Ai,
@@ -107,7 +54,6 @@ pub const ALL_ROLES: &[Role] = &[
 ];
 
 impl Role {
-    /// Stable config key (also the `/colors` name).
     pub const fn key(self) -> &'static str {
         match self {
             Role::User => "user",
@@ -135,7 +81,6 @@ impl Role {
         }
     }
 
-    /// Look up a role by its config key (case/separator insensitive).
     pub fn from_key(key: &str) -> Option<Role> {
         let normalized = key.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         ALL_ROLES
@@ -144,7 +89,6 @@ impl Role {
             .find(|role| role.key() == normalized)
     }
 
-    /// Built-in default RGB, matching phoenix's historical hard-coded palette.
     pub const fn default_rgb(self) -> (u8, u8, u8) {
         match self {
             Role::User => (138, 180, 248),
@@ -172,19 +116,14 @@ impl Role {
         }
     }
 
-    /// Whether this role is used as a background. Backgrounds are graded on
-    /// different harmony criteria than foreground text.
     pub const fn is_background(self) -> bool {
         matches!(self, Role::UserBg | Role::SelectionBg)
     }
 }
 
-/// A complete set of role colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     entries: [(u8, u8, u8); ALL_ROLES.len()],
-    /// Which roles the user explicitly configured. Only overridden roles
-    /// participate in literal remapping, so a default palette is a no-op.
     overridden: [bool; ALL_ROLES.len()],
 }
 
@@ -201,13 +140,6 @@ impl Default for Palette {
     }
 }
 
-/// Index of `role` within [`ALL_ROLES`].
-///
-/// A missing role would be a programming error (a variant added without listing
-/// it), but this sits on the render path, so it must not panic a live session
-/// over a palette lookup. Falling back to index 0 renders one role with another
-/// role's color, which is cosmetic; `every_role_is_indexable` catches the
-/// mistake in CI instead.
 fn index_of(role: Role) -> usize {
     ALL_ROLES
         .iter()
@@ -216,37 +148,29 @@ fn index_of(role: Role) -> usize {
 }
 
 impl Palette {
-    /// RGB for `role`.
     pub fn rgb(&self, role: Role) -> (u8, u8, u8) {
         self.entries[index_of(role)]
     }
 
-    /// Ratatui color for `role`, quantized for 256-color terminals.
     pub fn color(&self, role: Role) -> Color {
         let (r, g, b) = self.rgb(role);
         crate::style::color::rgb(r, g, b)
     }
 
-    /// Whether the user explicitly set `role`.
     pub fn is_overridden(&self, role: Role) -> bool {
         self.overridden[index_of(role)]
     }
 
-    /// Override `role`.
     pub fn set(&mut self, role: Role, rgb: (u8, u8, u8)) {
         let index = index_of(role);
         self.entries[index] = rgb;
         self.overridden[index] = true;
     }
 
-    /// Whether any role is overridden (fast path guard for remapping).
     pub fn has_overrides(&self) -> bool {
         self.overridden.iter().any(|flag| *flag)
     }
 
-    /// Build a palette from `key = "#rrggbb"` pairs, returning per-entry
-    /// errors instead of failing the whole palette so one typo cannot make the
-    /// TUI unstyled.
     pub fn from_pairs<'a, I>(pairs: I) -> (Self, Vec<String>)
     where
         I: IntoIterator<Item = (&'a str, &'a str)>,
@@ -267,12 +191,8 @@ impl Palette {
     }
 }
 
-/// Parse `#rrggbb`, `#rgb`, or a bare `rrggbb` hex string.
 pub fn parse_hex(text: &str) -> Option<(u8, u8, u8)> {
     let hex = text.trim().trim_start_matches('#');
-    // `from_str_radix` failing here just means "not a hex color", which callers
-    // surface to the user as an invalid-color message, so the error value itself
-    // carries nothing extra.
     let byte = |slice: &str| u8::from_str_radix(slice, 16).ok();
     match hex.len() {
         3 => {
@@ -288,23 +208,15 @@ pub fn parse_hex(text: &str) -> Option<(u8, u8, u8)> {
     }
 }
 
-/// Format an RGB triple as `#rrggbb`.
 pub fn to_hex((r, g, b): (u8, u8, u8)) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 static ACTIVE: RwLock<Option<Palette>> = RwLock::new(None);
 
-/// Lock-free fast path for the per-cell substitution, which sits on the render
-/// hot path. Palettes without overrides (the default) must not pay a lock.
 static HAS_OVERRIDES: AtomicBool = AtomicBool::new(false);
 
-/// Install the active palette. Called once at startup from config, and again
-/// when the user changes colors at runtime.
 pub fn set_palette(palette: Palette) {
-    // Recover from a poisoned lock rather than silently keeping the old
-    // palette: a panic elsewhere must not leave the user's configured colors
-    // permanently unapplied for the rest of the session.
     let mut active = ACTIVE
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -313,33 +225,17 @@ pub fn set_palette(palette: Palette) {
     HAS_OVERRIDES.store(palette.has_overrides(), Ordering::Relaxed);
 }
 
-/// The active palette.
-///
-/// Before configuration is loaded this is the built-in palette, which is what
-/// every historical call site rendered, so an unconfigured session looks exactly
-/// as it always has.
 pub fn palette() -> Palette {
-    // `unwrap_or_default` here is the built-in palette, not a swallowed error:
-    // `None` means "config has not been loaded yet", and the default palette is
-    // exactly what every historical call site rendered.
     (*ACTIVE
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner()))
     .unwrap_or_default()
 }
 
-/// Avoid locking/copying the palette on the default render path.
 pub(crate) fn configured_palette() -> Option<Palette> {
     HAS_OVERRIDES.load(Ordering::Relaxed).then(palette)
 }
 
-/// Resolve an override from the original, native-palette color, before light
-/// contrast repair can collapse two distinct muted roles to the same ink.
-///
-/// A color is attributed only when it *is* a role's default (or a named color
-/// with a role), so an override can never recolor a color some other role
-/// carries. Ad hoc `rgb(...)` literals are unattributed and returned as-is:
-/// give a shade a role if it should follow `/colors`.
 pub(crate) fn configured_native_color(palette: &Palette, color: Color) -> Option<Color> {
     let rgb = match color {
         Color::Reset => return None,
@@ -350,13 +246,6 @@ pub(crate) fn configured_native_color(palette: &Palette, color: Color) -> Option
             return (mapped != named).then_some(mapped);
         }
     };
-    // Only the role whose own default this is may claim it.
-    //
-    // On a 256-color terminal the default was rendered through `color::rgb`,
-    // which quantizes it to an xterm index. Dequantizing that index rarely gives
-    // back the original default, so indexed cells are matched in index space
-    // instead (#1663). `is_overridden` is checked first so a single override
-    // still wins when two defaults share an index.
     let role = ALL_ROLES.iter().copied().find(|role| {
         if !palette.is_overridden(*role) {
             return false;
@@ -373,26 +262,11 @@ pub(crate) fn configured_native_color(palette: &Palette, color: Color) -> Option
     Some(crate::style::color::rgb(r, g, b))
 }
 
-/// Resolve a role to a renderable color.
-///
-/// This deliberately returns the role's *default* color, not the configured
-/// one: substitution happens once per frame in
-/// [`crate::style::theme_mode::adapt_buffer_for_display`]. Returning the configured
-/// color here would let
-/// the same cell be remapped twice (once by the accessor, once by the buffer
-/// pass), which compounds the hue/lightness offsets.
 pub fn role_color(role: Role) -> Color {
     let (r, g, b) = role.default_rgb();
     crate::style::color::rgb(r, g, b)
 }
 
-/// Map a terminal-named color (`Color::White`, `Color::Red`, ...) onto the
-/// configured palette.
-///
-/// Widgets also use ratatui's named colors, which carry no RGB for literal
-/// matching. Named colors are mapped to the semantic role they conventionally
-/// stand for, and left untouched when that role is not configured, so default
-/// behavior is unchanged.
 pub fn remap_named_with(palette: &Palette, color: Color) -> Color {
     let role = match color {
         Color::Red | Color::LightRed => Role::Error,
@@ -403,10 +277,7 @@ pub fn remap_named_with(palette: &Palette, color: Color) -> Color {
         Color::Cyan | Color::LightCyan => Role::HeaderIcon,
         Color::White => Role::AiText,
         Color::Gray | Color::DarkGray => Role::Dim,
-        // Used as a panel/inverse background rather than as text.
         Color::Black => Role::UserBg,
-        // `Reset` is the terminal's own default and must stay untouched, which
-        // is what lets the user's real background show through.
         _ => return color,
     };
     if !palette.is_overridden(role) {
@@ -416,18 +287,8 @@ pub fn remap_named_with(palette: &Palette, color: Color) -> Color {
     crate::style::color::rgb(r, g, b)
 }
 
-/// Maximum perceptual distance (in oklab units) at which a rendered color is
-/// considered "an instance of" a role color, for the measurement helper
-/// [`role_for_rendered`]. Roughly a same-hue family match.
 const FAMILY_RADIUS: f32 = 0.16;
 
-/// Which role a rendered color belongs to, if any.
-///
-/// Measurement only, for tooling that attributes *rendered frames* back to
-/// roles. Measuring which roles actually cover and touch each other on screen is
-/// what [`crate::style::harmony::graph`] needs, and hard-coding that layout by hand
-/// would encode an assumption about the UI instead of an observation of it. It
-/// is not on the render path and never applies an override.
 pub fn role_for_rendered(color: Color) -> Option<Role> {
     let rgb = match color {
         Color::Rgb(r, g, b) => (r, g, b),
@@ -455,13 +316,10 @@ mod tests {
         for role in ALL_ROLES.iter().copied() {
             assert!(keys.insert(role.key()), "duplicate key {}", role.key());
             assert_eq!(Role::from_key(role.key()), Some(role));
-            // Accept the friendlier dashed/uppercase spellings too.
             assert_eq!(Role::from_key(&role.key().replace('_', "-")), Some(role));
         }
     }
 
-    /// `index_of` falls back instead of panicking on the render path, so the
-    /// invariant it relies on is enforced here.
     #[test]
     fn every_role_is_indexable() {
         for (expected, role) in ALL_ROLES.iter().copied().enumerate() {
@@ -490,9 +348,6 @@ mod tests {
         assert!(!palette.has_overrides());
     }
 
-    /// The contract, in one place: only a color that *is* a role's default is
-    /// attributed to that role. Ad hoc shades carry no role and are left alone,
-    /// which is the trade this design makes: configurable means role-tagged.
     #[test]
     fn only_exact_role_defaults_follow_an_override() {
         let mut palette = Palette::default();
@@ -502,22 +357,16 @@ mod tests {
             configured_native_color(&palette, Color::Rgb(r, g, b)),
             Some(crate::style::color::rgb(80, 220, 120))
         );
-        // An amber shade near the warning default is a plain literal, not the role.
         assert_eq!(
             configured_native_color(&palette, Color::Rgb(200, 150, 70)),
             None
         );
-        // An unconfigured palette attributes nothing, so the default frame is
-        // untouched.
         assert_eq!(
             configured_native_color(&Palette::default(), Color::Rgb(r, g, b)),
             None
         );
     }
 
-    /// On a 256-color terminal a role default reaches the buffer as the
-    /// quantized xterm index, which rarely dequantizes back to the default.
-    /// The override must still be applied (#1663).
     #[test]
     fn quantized_role_defaults_follow_an_override() {
         let mut overridden = 0;
@@ -535,7 +384,6 @@ mod tests {
             overridden += 1;
         }
         assert_eq!(overridden, ALL_ROLES.len());
-        // Unconfigured palettes still attribute nothing.
         let (r, g, b) = Role::Warning.default_rgb();
         assert_eq!(
             configured_native_color(
@@ -566,12 +414,8 @@ mod buffer_tests {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    // The active palette and theme mode are process-global; the crate-level
-    // lock serializes every test that touches them.
     use crate::style::STYLE_TEST_LOCK as TEST_LOCK;
 
-    /// Install `palette` for the duration of `body`, always restoring the
-    /// default so a failure cannot leak state into another test.
     fn with_palette(palette: Palette, body: impl FnOnce()) {
         struct Restore;
         impl Drop for Restore {
@@ -581,7 +425,6 @@ mod buffer_tests {
         }
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _restore = Restore;
-        // The assertions compare exact truecolor output; never depend on the runner's COLORTERM.
         crate::style::color::pin_truecolor_for_tests();
         set_palette(palette);
         body();
@@ -595,9 +438,6 @@ mod buffer_tests {
         buf
     }
 
-    // The default palette must render byte-identically to the historical
-    // hard-coded look. This is the regression that would silently recolor
-    // every existing user's terminal.
     #[test]
     fn default_palette_leaves_the_frame_untouched() {
         with_palette(Palette::default(), || {
@@ -621,9 +461,9 @@ mod buffer_tests {
         with_palette(palette, || {
             crate::style::theme_mode::set_theme_mode(ThemeMode::Dark);
             let mut buf = buffer_with(&[
-                role_color(Role::Error), // the role's own output
-                Color::Red,              // the named stand-in for error
-                Color::Rgb(40, 200, 90), // unrelated green, no role
+                role_color(Role::Error),
+                Color::Red,
+                Color::Rgb(40, 200, 90),
                 Color::Reset,
             ]);
             adapt_buffer_for_display(&mut buf);
@@ -639,8 +479,6 @@ mod buffer_tests {
         });
     }
 
-    // Applying the pass twice must be a no-op beyond the first, otherwise a
-    // double-render path would compound shifts.
     #[test]
     fn palette_substitution_is_idempotent() {
         let mut palette = Palette::default();
@@ -666,15 +504,6 @@ mod light_theme_interaction {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
-    /// A user on a light terminal who configures a dark, readable color must get
-    /// that color, not its inverse.
-    ///
-    /// The light adapter exists because phoenix's *built-in* palette is designed
-    /// for dark backgrounds, so it flips luminance to make that palette work on
-    /// light terminals. A color the user chose explicitly is already the color
-    /// they want, so flipping it turns a readable dark red into an unreadable
-    /// pale one. This is the ordering bug that pipeline is prone to, so pin the
-    /// behavior.
     #[test]
     fn configured_colors_survive_the_light_theme_pass() {
         let _lock = crate::style::STYLE_TEST_LOCK
@@ -688,19 +517,15 @@ mod light_theme_interaction {
             }
         }
         let _restore = Restore;
-        // The buffer pass reads the global theme mode, so set it to the mode
-        // being exercised.
         crate::style::theme_mode::set_theme_mode(ThemeMode::Light);
 
-        // A dark red: exactly what a user would pick for errors on white.
         let chosen = (171, 60, 58);
         let mut palette = Palette::default();
         palette.set(Role::Error, chosen);
         set_palette(palette);
 
         let mut buf = Buffer::empty(Rect::new(0, 0, 1, 1));
-        buf.content[0].fg = Color::Rgb(255, 100, 100); // the error default
-        // The actual display pipeline attributes overrides before contrast repair.
+        buf.content[0].fg = Color::Rgb(255, 100, 100);
         adapt_buffer_for_display(&mut buf);
 
         let rendered = match buf.content[0].fg {
@@ -713,8 +538,6 @@ mod light_theme_interaction {
             "the user's configured color must reach the terminal unmodified"
         );
 
-        // These three native grays all need contrast repair. Matching after
-        // clamping loses their identities and sends all three to Tool's color.
         let roles = [
             (Role::Tool, (171, 60, 58)),
             (Role::Dim, (20, 80, 100)),
@@ -747,12 +570,6 @@ mod light_theme_interaction {
 mod named_colors {
     use super::*;
 
-    /// Every ratatui named color the TUI actually uses must map to a role,
-    /// except `Reset`.
-    ///
-    /// Named colors carry no RGB for literal matching to work with, so an
-    /// unmapped one is a color the user simply cannot change. `Color::Black`
-    /// was exactly that until this test existed.
     #[test]
     fn every_named_color_used_by_the_tui_is_configurable() {
         let used = [
@@ -774,8 +591,6 @@ mod named_colors {
             Color::LightCyan,
         ];
 
-        // Override every role so the only reason a color stays put is that it
-        // has no mapping at all.
         let mut palette = Palette::default();
         for role in ALL_ROLES.iter().copied() {
             let (r, g, b) = role.default_rgb();
@@ -791,8 +606,6 @@ mod named_colors {
         }
     }
 
-    /// `Reset` must survive: it is how the terminal's own background shows
-    /// through, on both light and dark themes.
     #[test]
     fn reset_is_never_substituted() {
         let mut palette = Palette::default();
@@ -807,17 +620,6 @@ mod named_colors {
 mod default_palette_is_frozen {
     use super::*;
 
-    /// The exact hand-tuned palette phoenix has always shipped.
-    ///
-    /// This is a deliberate, redundant copy of [`Role::default_rgb`]. It exists
-    /// so the shipped look cannot drift: the generator, the harmony scorer, and
-    /// the repair pass all consume these values, and it would be easy to "improve"
-    /// a default while tuning one of them. Any change here is a change to what
-    /// every existing user sees on launch, so it must be a deliberate edit to
-    /// this table rather than a side effect of tooling work.
-    ///
-    /// Values were chosen by hand and are not derived from any metric. A low
-    /// harmony score on this table is not a reason to change it.
     const HAND_TUNED: &[(Role, (u8, u8, u8))] = &[
         (Role::User, (138, 180, 248)),
         (Role::Ai, (129, 199, 132)),
@@ -861,8 +663,6 @@ mod default_palette_is_frozen {
         );
     }
 
-    /// An unconfigured palette must resolve to exactly that table, so the
-    /// default *experience* is the hand-tuned one and not merely the constants.
     #[test]
     fn unconfigured_palette_resolves_to_the_hand_tuned_table() {
         let palette = Palette::default();
@@ -880,9 +680,6 @@ mod default_palette_is_frozen {
         );
     }
 
-    /// Generation and scoring must never mutate the shipped default. They take
-    /// `&Palette` and return new values, but a future refactor could plausibly
-    /// reach for the global, so assert the global is untouched by both.
     #[test]
     fn generating_and_scoring_do_not_disturb_the_default() {
         let before = Palette::default();

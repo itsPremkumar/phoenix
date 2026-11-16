@@ -1,6 +1,3 @@
-//! Application-independent skill argument substitution and rendering.
-//! Native targets also support filesystem discovery under explicit roots.
-
 mod arguments;
 #[cfg(not(target_arch = "wasm32"))]
 mod discovery;
@@ -29,7 +26,6 @@ fn skill_argument_names(skill: &SourceEntry) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Returns skill content with optional argument substitution.
 pub fn skill_content_with_args(skill: &SourceEntry, args: Option<&str>) -> Result<String> {
     let content = if let Some(args) = args {
         apply_skill_arguments(&skill.content, args, &skill_argument_names(skill))?
@@ -40,7 +36,6 @@ pub fn skill_content_with_args(skill: &SourceEntry, args: Option<&str>) -> Resul
     Ok(content)
 }
 
-/// Formats a loaded skill using caller-supplied, postprocessed content.
 pub fn loaded_skill_context(skill: &SourceEntry, content: &str) -> String {
     let title = format!("{} ({})", skill.name, skill.source_type);
     let mut output = format!(

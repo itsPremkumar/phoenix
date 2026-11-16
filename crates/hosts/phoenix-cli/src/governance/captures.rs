@@ -1,15 +1,8 @@
-//! `phoenix captures` — the recorded provider traffic.
-//!
-//! The capture is a diagnostic surface: it answers "what did Phoenix actually send?" when a
-//! provider behaves unexpectedly. It is off by default, and everything it holds is redacted,
-//! so it never contains a credential.
-
 use anyhow::Result;
 use phoenix_config::Config;
 
 use crate::cli::{CapturesArgs, CapturesSubcommand};
 
-/// Run `phoenix captures`.
 pub async fn run(args: CapturesArgs) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     match args.command {
@@ -20,7 +13,6 @@ pub async fn run(args: CapturesArgs) -> Result<()> {
     }
 }
 
-/// The capture directory of a configuration.
 fn capture_directory(config: &Config) -> std::path::PathBuf {
     std::path::PathBuf::from(&config.observability.capture_dir)
 }

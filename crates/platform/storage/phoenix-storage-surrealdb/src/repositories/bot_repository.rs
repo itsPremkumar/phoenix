@@ -1,5 +1,3 @@
-//! Owner-scoped workforce bot persistence on SurrealDB.
-
 use crate::{
     BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRepository, BotRow, BotUsageTotals,
     KillSwitchRow, WorkforceEventRow,
@@ -277,10 +275,6 @@ impl SurrealBotRepository {
     }
 
     async fn get_record(&self, id: &str) -> Result<Option<BotRecord>> {
-        // v4: `SELECT * FROM $id WHERE …` returned the record without
-        // evaluating the WHERE on a direct record-id fetch, leaking rows
-        // across owners. Table-scoped with `id = $id` evaluates the owner
-        // filter on both 3.3.5 and 4.0.0.
         let rows: Vec<BotRecord> = self
             .core
             .engine()
@@ -433,11 +427,6 @@ impl BotRepository for SurrealBotRepository {
         if let Some(row) = self.get_record(id).await?.map(Self::row) {
             return Ok(Some(row));
         }
-        // SurrealDB 4 binds record-id parameters as proper record values, so the
-        // `id = $id` arm of this fallback now matches the row it names. On SurrealDB 2
-        // the same comparison never matched, which silently hid that the fallback was
-        // missing its owner filter and let one owner fetch another owner's bot by id.
-        // The owner filter is now explicit so the lookup stays owner-scoped on v4.
         let records: Vec<BotRecord> = self
             .core
             .engine()
@@ -717,10 +706,6 @@ impl BotRepository for SurrealBotRepository {
         task_id: Option<&str>,
         details: Option<&str>,
     ) -> Result<BotRow> {
-        // A bot that says hello is alive. This is how the fleet learns that,
-        // and it is the only way: without a heartbeat the fleet can only guess
-        // from the row's age, which is what made a paused bot look healthy and
-        // a dead bot look fine.
         let current = self
             .get_record(id)
             .await?
@@ -730,8 +715,6 @@ impl BotRepository for SurrealBotRepository {
             })?;
         Self::validate_text(task_id, "task_id", 128)?;
         Self::validate_text(details, "details", 8 * 1024)?;
-        // The heartbeat's task is a link to the task the bot is working on, so
-        // a task that is deleted takes the link with it.
         let task = task_id
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -925,11 +908,6 @@ impl BotRepository for SurrealBotRepository {
                 entity: "bot",
                 id: id.to_string(),
             })?;
-        // The record's own event_seq counts the delete as its last breath, so
-        // the audit trail keeps a monotonic seq for the entity even though the
-        // profile row is gone. The row's existence was just confirmed by
-        // `get_record` under this owner, so a committed transaction removed
-        // exactly that row.
         self.core
             .engine()
             .execute_with(
@@ -1098,8 +1076,6 @@ impl BotRepository for SurrealBotRepository {
         })
     }
 
-    // ------------------------------------------------- the evolution pipeline
-
     async fn create_bot_profile_proposal(
         &self,
         bot_id: &str,
@@ -1235,8 +1211,6 @@ impl BotRepository for SurrealBotRepository {
             .await
             .map_err(Self::storage_error)?;
 
-        // Approval APPLIES the proposed soul through the normal patch path, so
-        // the change journals a soul revision exactly like an operator edit.
         if approve {
             if let Some(soul) = proposal.proposed_soul.as_deref() {
                 self.patch_bot(
@@ -1302,9 +1276,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_bot_with_metadata_survives_being_read_back() {
-        // A bot is often created with metadata - its focus modes, its memory
-        // scope, its model settings - and a bot that cannot be read back is a
-        // bot that cannot be used.
         let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
@@ -1430,7 +1401,6 @@ mod tests {
             .await
             .unwrap();
         assert!(owner.get_kill_switch().await.unwrap().active);
-        // The kill switch is intentionally fleet-wide, not account-local.
         assert!(other.get_kill_switch().await.unwrap().active);
         owner
             .set_kill_switch(false, None, "operator")

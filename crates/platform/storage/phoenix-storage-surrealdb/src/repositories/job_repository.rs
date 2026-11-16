@@ -1,5 +1,3 @@
-//! Native operational jobs and idempotent run/kind delivery receipts.
-
 use std::sync::Arc;
 
 use crate::contracts::{Delivery, Job, JobRepository};
@@ -242,8 +240,6 @@ impl JobRepository for SurrealJobRepository {
             detail: detail.map(str::to_owned),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        // The reference identity is run/kind, not target. Structured encoding
-        // avoids ambiguous delimiter concatenation across owners and kinds.
         let identity = serde_json::to_vec(&(&receipt.owner_id, &receipt.run_id, &receipt.kind))
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let id = RecordId::new(

@@ -1,14 +1,3 @@
-//! Delta-driven turn-diff tracking.
-//!
-//! A turn's workspace mutations are accumulated from the committed [`AppliedPatch`] deltas
-//! the `apply_patch` tool reports, without re-reading the filesystem: the first delta that
-//! mentions a path captures the pre-turn baseline, and later deltas update its current
-//! content. Rendering is git-style — `diff --git` headers, mode lines, blob SHA-1 `index`
-//! lines and unified hunks with three lines of context — so the result can be attached to a
-//! review or applied with `git apply`. An inexact delta (a pre-state that could not be read)
-//! invalidates the whole turn diff instead of reporting content the tracker cannot vouch for;
-//! once invalidated, the tracker stays invalid for the rest of the turn.
-
 use std::collections::{HashMap, HashSet};
 
 use phoenix_apply_patch::{AppliedChange, AppliedPatch};
@@ -17,10 +6,7 @@ use sha1::Digest as _;
 const ZERO_OID: &str = "0000000000000000000000000000000000000000";
 const DEV_NULL: &str = "/dev/null";
 const REGULAR_FILE_MODE: &str = "100644";
-/// Lines of context on each side of a hunk, like `git diff`.
 const CONTEXT_LINES: usize = 3;
-/// Above this many cells in the longest-common-subsequence table the renderer falls back to
-/// a single coarse, content-exact replacement hunk instead of stalling on a pathological diff.
 const MAX_DIFF_CELLS: usize = 4_000_000;
 
 #[derive(Clone, Debug)]
@@ -46,10 +32,6 @@ struct DiffCacheKey {
     right_revision: Option<u64>,
 }
 
-/// Accumulates the net text diff for one turn from committed `apply_patch` deltas.
-///
-/// Paths are opaque, display-normalized strings supplied by the caller (the tool registry
-/// resolves them through the path jail), so the tracker never touches the filesystem.
 #[derive(Debug, Default, Clone)]
 pub struct TurnDiffTracker {
     valid: bool,
@@ -71,11 +53,6 @@ impl TurnDiffTracker {
         }
     }
 
-    /// Record a committed patch delta.
-    ///
-    /// Returns what the caller should publish: `Some(diff)` when a turn diff exists (or
-    /// existed) after this delta — an empty string means the diff was invalidated — and
-    /// `None` when there is still nothing to say. Once invalid, later deltas are ignored.
     pub fn track_delta(&mut self, delta: &AppliedPatch) -> Option<String> {
         if !self.valid {
             return None;
@@ -96,14 +73,12 @@ impl TurnDiffTracker {
         }
     }
 
-    /// Permanently invalidate the turn diff for the rest of the run.
     pub fn invalidate(&mut self) {
         self.valid = false;
         self.rendered_diffs.clear();
         self.unified_diff = None;
     }
 
-    /// The current git-style unified diff, if the turn has one.
     pub fn unified_diff(&self) -> Option<&str> {
         self.unified_diff.as_deref()
     }
@@ -138,9 +113,6 @@ impl TurnDiffTracker {
         }
     }
 
-    /// Additions do not create a baseline unless they overwrite existing content; an addition
-    /// at a path that was a move destination resets its origin so the pair is not treated as
-    /// a rename.
     fn apply_add(&mut self, path: String, content: &str, overwritten: Option<&str>) {
         self.origin_by_current_path.remove(&path);
         if !self.current_by_path.contains_key(&path) && !self.baseline_by_path.contains_key(&path) {
@@ -166,9 +138,6 @@ impl TurnDiffTracker {
         self.origin_by_current_path.remove(&path);
     }
 
-    /// Applies an update and records the rename origin. The move destination is handled first
-    /// so a move over existing content and a delete of the source in the same patch stay
-    /// ordered like the filesystem operations were.
     fn apply_update(
         &mut self,
         source_path: String,
@@ -225,8 +194,6 @@ impl TurnDiffTracker {
         revision
     }
 
-    /// Destinations whose original path still has a meaningful baseline and no longer exists
-    /// are rendered as a single rename diff from the origin to the destination.
     fn rename_pairs(&self) -> HashMap<String, String> {
         self.origin_by_current_path
             .iter()
@@ -313,7 +280,6 @@ impl TurnDiffTracker {
     }
 }
 
-/// Renders one file pair as a git-style diff, or `None` when both sides are equal.
 fn render_diff(
     left_path: &str,
     left_content: Option<&str>,
@@ -353,8 +319,6 @@ fn render_diff(
         right_content.unwrap_or_default(),
     );
     if hunks.is_empty() {
-        // Empty content on both sides (for example adding an empty file): git emits the mode
-        // and index lines without `---`/`+++` headers or hunks.
         return Some(diff);
     }
     let old_header = if left_content.is_some() {
@@ -371,7 +335,6 @@ fn render_diff(
     Some(diff)
 }
 
-/// A maximal run of changed lines, in 0-based half-open line coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ChangeBlock {
     old_start: usize,
@@ -387,8 +350,6 @@ enum LineKind {
     Added,
 }
 
-/// Renders unified hunks for `old` against `new`, including `\ No newline at end of file`
-/// markers where git would emit them.
 fn render_unified_hunks(old: &str, new: &str) -> String {
     let old_lines = split_lines(old);
     let new_lines = split_lines(new);
@@ -397,8 +358,6 @@ fn render_unified_hunks(old: &str, new: &str) -> String {
         return String::new();
     }
 
-    // Merge blocks that are separated by at most twice the context radius; git grows a single
-    // hunk while the unchanging gap fits inside both context windows.
     let mut groups: Vec<Vec<ChangeBlock>> = Vec::new();
     for block in blocks {
         let merges = groups
@@ -485,7 +444,6 @@ fn hunk_header(old_start: usize, old_len: usize, new_start: usize, new_len: usiz
 
 fn format_range(start: usize, len: usize) -> String {
     if len == 0 {
-        // An empty side shows the zero-based index of the line before the change.
         return format!("{start},0");
     }
     let display_start = start + 1;
@@ -496,12 +454,6 @@ fn format_range(start: usize, len: usize) -> String {
     }
 }
 
-/// Computes the changed line runs between `old` and `new`.
-///
-/// Common prefix and suffix lines are trimmed first, then a longest-common-subsequence pass
-/// derives the edit script (minimal runs). Files whose remaining product exceeds
-/// [`MAX_DIFF_CELLS`] fall back to a single coarse replacement block, which stays exact and
-/// applies cleanly even though it is not minimal.
 fn change_blocks(old: &[&str], new: &[&str]) -> Vec<ChangeBlock> {
     let mut prefix = 0;
     while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
@@ -556,7 +508,6 @@ fn change_blocks(old: &[&str], new: &[&str]) -> Vec<ChangeBlock> {
     blocks
 }
 
-/// One longest common subsequence of `old` and `new`, as index pairs.
 fn lcs_matches(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     let columns = new.len() + 1;
     let mut table = vec![0u32; (old.len() + 1) * columns];
@@ -590,8 +541,6 @@ fn lcs_matches(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     matches
 }
 
-/// Splits text into lines that keep their terminator; a final line without `\n` is kept as
-/// written so the no-newline marker can be rendered.
 fn split_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         Vec::new()
@@ -600,7 +549,6 @@ fn split_lines(text: &str) -> Vec<&str> {
     }
 }
 
-/// The git blob object id for `data` (SHA-1 over the `blob <len>\0` header and the bytes).
 fn git_blob_oid(data: &[u8]) -> String {
     let mut hasher = sha1::Sha1::new();
     hasher.update(format!("blob {}\0", data.len()).as_bytes());
@@ -622,7 +570,6 @@ mod tests {
     use std::time::Instant;
     use tempfile::tempdir;
 
-    /// Root-relative filesystem used to produce real committed deltas for the tracker.
     struct TempFs {
         root: PathBuf,
     }
@@ -677,7 +624,6 @@ mod tests {
             .expect("diff has hunks")
     }
 
-    /// A patch that rewrites `f.txt` from `old` to `new` line by line.
     fn rewrite_patch(old: &str, new: &str) -> String {
         let mut patch = String::from("*** Begin Patch\n*** Update File: f.txt\n@@\n");
         for line in old.lines() {
@@ -694,7 +640,6 @@ mod tests {
         patch
     }
 
-    /// Runs the full tracker on a rewrite of `f.txt` from `old` to `new`.
     fn tracker_rewrite_diff(old: &str, new: &str) -> String {
         let dir = tempdir().unwrap();
         seed(dir.path(), "f.txt", old);
@@ -705,7 +650,6 @@ mod tests {
         tracker.unified_diff().expect("diff exists").to_string()
     }
 
-    /// The hunk section of `git diff --no-index` for the same contents.
     fn git_hunks(old: &str, new: &str) -> String {
         let dir = tempdir().unwrap();
         let old_dir = dir.path().join("old");
@@ -727,8 +671,6 @@ mod tests {
             .output()
             .expect("git is required for turn-diff comparison tests");
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        // git appends the closest preceding "function" line to hunk headers; the Codex-style
-        // renderer (and this tracker) never emits that heading, so strip it before comparing.
         let normalized: Vec<String> = text
             .lines()
             .map(|line| {

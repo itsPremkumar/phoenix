@@ -1,30 +1,14 @@
-//! Theory of mind: what one agent believes about another.
-//!
-//! Swarm routing decisions — who gets the database migration, whose answer to
-//! trust on a contested fact — are only as good as the models behind them. This
-//! module keeps one model per (subject, observer) pair: a trust EMA over a
-//! reliability ledger, skill tags accumulated from what the subject actually
-//! handled, and a collaboration count. The model is data, not vibes: every
-//! number on it traces to recorded interactions.
-
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{AgentModel, CognitionResult, OwnerScope};
 
-/// One observed interaction with a collaborator.
 pub struct Interaction<'a> {
-    /// Did the collaboration succeed?
     pub ok: bool,
-    /// What the subject demonstrated skill at, if anything.
     pub skill_tag: Option<&'a str>,
-    /// A free note for the ledger.
     pub note: Option<&'a str>,
 }
 
-/// The trust EMA weight given to the previous value (the new outcome gets `1 - w`).
 const TRUST_PREVIOUS_WEIGHT: f64 = 0.8;
 
-/// The signal an outcome contributes: +1.0 for a success, -1.0 for a failure,
-/// mapped into `[0, 1]` around the 0.5 midpoint.
 fn trust_signal(ok: bool) -> f64 {
     if ok {
         1.0
@@ -33,7 +17,6 @@ fn trust_signal(ok: bool) -> f64 {
     }
 }
 
-/// Record one interaction and update the model.
 pub async fn record(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -51,7 +34,6 @@ pub async fn record(
         let tag = tag.trim().to_lowercase();
         if !tag.is_empty() && !model.skill_tags.iter().any(|existing| existing == &tag) {
             model.skill_tags.push(tag);
-            // Tags are observations, not CV entries; the latest six suffice.
             let excess = model.skill_tags.len().saturating_sub(6);
             model.skill_tags.drain(0..excess);
         }
@@ -66,8 +48,6 @@ pub async fn record(
         "at": chrono::Utc::now().to_rfc3339(),
         "note": interaction.note,
     }));
-    // The ledger is a window, not an archive: the last 32 events carry the
-    // recent reputation, and older events live in the episodes if anyone cares.
     let excess = ledger.len().saturating_sub(32);
     ledger.drain(0..excess);
     model.reliability_events = serde_json::Value::Array(ledger);
@@ -76,7 +56,6 @@ pub async fn record(
     Ok(model)
 }
 
-/// The observer's model of one subject.
 pub async fn model_of(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -87,7 +66,6 @@ pub async fn model_of(
         .await
 }
 
-/// The observer's models, most-trusted first — the routing table.
 pub async fn routing_table(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -98,7 +76,6 @@ pub async fn routing_table(
         .await
 }
 
-/// Render the routing table for a prompt.
 pub fn render(models: &[AgentModel], budget_bytes: usize) -> String {
     let mut out = String::new();
     for model in models {
@@ -125,8 +102,6 @@ mod tests {
 
     #[test]
     fn trust_moves_toward_the_outcome_not_to_it() {
-        // From the 0.5 start, one success lands at 0.6, not 1.0 — the EMA is the
-        // point: a single lucky interaction does not make a reputation.
         let after_one =
             0.5 * TRUST_PREVIOUS_WEIGHT + trust_signal(true) * (1.0 - TRUST_PREVIOUS_WEIGHT);
         assert!((after_one - 0.6).abs() < 1e-9);

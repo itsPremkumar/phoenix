@@ -1,15 +1,3 @@
-//! Fuzzy line-sequence matching for patch context.
-//!
-//! Matches are attempted with decreasing strictness: exact, ignoring trailing whitespace,
-//! ignoring leading and trailing whitespace, then comparing after normalising common
-//! typographic punctuation to ASCII (mirrors `git apply`'s tolerance for fancy quotes and
-//! dashes in source files).
-
-/// Find `pattern` within `lines` at or after `start`, returning its starting index.
-///
-/// When `eof` is true the search begins at the end of the file first (so patterns intended
-/// to match file endings win), falling back to the normal search. An empty pattern matches
-/// `start`; a pattern longer than the haystack can never match.
 pub(crate) fn seek_sequence(
     lines: &[String],
     pattern: &[String],
@@ -64,8 +52,6 @@ pub(crate) fn seek_sequence(
     None
 }
 
-/// Lower-common-denominator form of a line: trimmed with typographic punctuation folded
-/// to ASCII equivalents.
 fn normalise(line: &str) -> String {
     line.trim()
         .chars()

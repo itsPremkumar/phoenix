@@ -1,15 +1,3 @@
-//! Arbitration: the expected-value decision of what deserves the user's
-//! attention right now, and what waits.
-//!
-//! The policy gate answers "may this be a card?" — a per-signal question.
-//! Arbitration answers the harder, whole-inbox question: "of everything that
-//! may be a card, what is worth the attention budget *right now*?" It is
-//! Horvitz's comparison made arithmetic: each candidate's expected utility is
-//! scored against the current interruption cost, the best candidates are
-//! emitted up to the budget, the almost-good-enough are batched into a digest
-//! group, and when nothing clears the floor the output says so explicitly:
-//! `NoActionNeeded`. Silence, chosen deliberately, is a proactive decision too.
-
 use serde::{Deserialize, Serialize};
 
 use crate::attention::{AttentionContext, AttentionLedger};
@@ -18,40 +6,23 @@ use crate::item::ReversibilityTier;
 use crate::judgment::{Judgment, Verdict};
 use crate::signal::{Severity, Signal};
 
-/// The scoring formula's version, recorded on every card so a scoring change
-/// never silently re-ranks old cards.
 pub const SCORE_VERSION: i64 = 2;
 
-/// The weights of the priority formula. Urgency and impact dominate; trust
-/// (the probability the user accepts this kind) and the absence of risk
-/// follow; the attention cost subtracts.
 pub const WEIGHT_URGENCY: f64 = 0.30;
 pub const WEIGHT_IMPACT: f64 = 0.25;
 pub const WEIGHT_TRUST: f64 = 0.25;
 pub const WEIGHT_SAFETY: f64 = 0.20;
 
-/// One candidate for the user's attention: a judgment plus the context needed
-/// to score it.
 #[derive(Debug, Clone)]
 pub struct Candidate {
-    /// The signal behind the candidate.
     pub signal: Signal,
-    /// The judgment that was made about it.
     pub judgment: Judgment,
-    /// The probability the user accepts this kind of card, 0..=1, from the
-    /// sensitivity model (0.5 prior when nothing has been learned).
     pub p_accept: f64,
-    /// The interruption cost of delivering right now, 0..=1, from the
-    /// attention context.
     pub attention_cost: f64,
-    /// How good this moment is for this signature per the predictor, 0..=1,
-    /// or `None` when the predictor has no opinion.
     pub moment_score: Option<f64>,
 }
 
 impl Candidate {
-    /// The impact of the candidate, 0..=1, from severity and verdict. An `Ask`
-    /// blocks work, so it impacts more than a suggestion of the same severity.
     pub fn impact(&self) -> f64 {
         let severity_impact: f64 = match self.signal.severity {
             Severity::Info => 0.2,
@@ -68,8 +39,6 @@ impl Candidate {
         ((severity_impact + verdict_impact) / 2.0).clamp(0.0, 1.0)
     }
 
-    /// The risk of acting on this candidate, 0..=1, from the reversibility
-    /// tier of its highest proposal.
     pub fn risk(&self) -> f64 {
         match self.judgment.proposals.highest_tier() {
             ReversibilityTier::Safe => 0.0,
@@ -79,7 +48,6 @@ impl Candidate {
         }
     }
 
-    /// The urgency, 0..=1, from severity.
     pub fn urgency(&self) -> f64 {
         match self.signal.severity {
             Severity::Info => 0.2,
@@ -89,29 +57,16 @@ impl Candidate {
     }
 }
 
-/// A scored candidate, with the account of its score.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scored {
-    /// The signal's signature.
     pub signature: String,
-    /// The candidate's title at scoring time.
     pub title: String,
-    /// The priority, 0..=100, same scale as the storage contracts' formula.
     pub priority: f64,
-    /// The attention cost the score subtracted, recorded for audit.
     pub attention_cost: f64,
-    /// The scoring formula version.
     pub score_version: i64,
-    /// Why the score is what it is, in one line.
     pub rationale: String,
 }
 
-/// Score one candidate deterministically.
-///
-/// `priority = 100 × (0.30·urgency + 0.25·impact + 0.25·trust + 0.20·(1−risk))
-/// − 100·λ·attention_cost`, with λ = 0.5 so a fully hostile attention context
-/// costs at most half the scale. A bad predictor moment additionally trims the
-/// trust term, because the right card at the wrong time is the wrong card.
 pub fn score(candidate: &Candidate) -> Scored {
     let urgency = candidate.urgency();
     let impact = candidate.impact();
@@ -142,45 +97,28 @@ pub fn score(candidate: &Candidate) -> Scored {
     }
 }
 
-/// The floor a candidate must clear to be emitted immediately. The value is
-/// deliberately above the mid-scale: arbitration prefers the brief over a
-/// mediocre card.
 pub const EMIT_FLOOR: f64 = 45.0;
 
-/// What arbitration decided for a tick's worth of candidates.
 #[derive(Debug, Clone, Default)]
 pub struct ArbitrationOutput {
-    /// Cards that earn immediate delivery, best first.
     pub emitted: Vec<(Candidate, Scored)>,
-    /// Cards batched into the next digest — real, just not worth an
-    /// interruption alone.
     pub batched: Vec<(Candidate, Scored)>,
-    /// Cards kept for the next brief.
     pub deferred: Vec<(Candidate, Scored)>,
 }
 
 impl ArbitrationOutput {
-    /// Whether the tick produced nothing worth saying at all — the
-    /// `NO_ACTION_NEEDED` outcome the blueprint demands be first-class.
     pub fn is_no_action_needed(&self) -> bool {
         self.emitted.is_empty() && self.batched.is_empty()
     }
 }
 
-/// Arbitrate a tick's candidates.
-///
-/// `max_emit` is the attention budget for this tick (the ledger's remaining
-/// allowance); candidates are emitted best-first while the budget and the
-/// emit floor hold. A candidate whose predictor moment is clearly wrong is
-/// batched rather than emitted, regardless of priority — the card will be
-/// better received in a few hours. Notes are never emitted; they batch.
 pub fn arbitrate(
     candidates: Vec<Candidate>,
     attention: &AttentionContext,
     ledger: &AttentionLedger,
     max_emit: usize,
 ) -> ArbitrationOutput {
-    let _ = attention; // the attention cost was already folded into each candidate
+    let _ = attention;
     let budget = max_emit.min(ledger.budget_left() as usize);
     let mut scored: Vec<(Candidate, Scored)> = candidates
         .into_iter()
@@ -367,7 +305,6 @@ mod tests {
         let ledger = AttentionLedger::new(2, chrono::Local::now());
         let output = arbitrate(candidates, &AttentionContext::default(), &ledger, 5);
         assert_eq!(output.emitted.len(), 2);
-        // The highest-trust candidate scores best and emits first.
         assert!(output.emitted[0].1.priority >= output.emitted[1].1.priority);
         assert!(!output.batched.is_empty());
     }
@@ -389,8 +326,6 @@ mod tests {
             3,
         );
         assert!(output.is_no_action_needed());
-        // An ignored verdict does not even reach the brief — it is recorded
-        // and forgotten.
         assert_eq!(output.deferred.len(), 0);
     }
 }

@@ -1,14 +1,3 @@
-//! SurrealDB-backed Kanban storage adapter.
-//!
-//! A card is a task row. The board it is pinned to is a scope, and the column
-//! it is shown in is part of the row. The cards used to live in one JSON blob
-//! in the key/value area, with no owner and no index, and every board on the
-//! machine shared one list of them.
-//!
-//! The blob is not thrown away: the first time a board is read, any cards in
-//! it are moved into the task table, once. Board activity events keep their
-//! own small audit log, because a board event is not a card.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::{Store, TaskRepository, TaskRow};
@@ -18,21 +7,16 @@ use tokio::sync::RwLock;
 use super::repository::KanbanRepository;
 use crate::domain::{default_columns, BoardEvent, KanbanBoard, KanbanCard};
 
-/// The board the operator's own work is on.
 pub const DEFAULT_BOARD: &str = "default";
 
-/// The board a project's work is on.
 pub fn project_board(project_id: &str) -> String {
     format!("project:{project_id}")
 }
 
-/// The board a company's work is on.
 pub fn company_board(company_id: &str) -> String {
     format!("company:{company_id}")
 }
 
-/// The card's rich data (dependencies, history, attachments, work sessions,
-/// time) as one JSON document inside the task row.
 #[derive(serde::Deserialize)]
 struct CardPayload {
     #[serde(default)]
@@ -53,7 +37,6 @@ struct CardPayload {
     work_sessions: Vec<crate::domain::WorkSession>,
 }
 
-/// Storage adapter for Kanban board and cards backed by SurrealDB.
 pub struct SurrealKanbanStore {
     store: Store,
     tasks: Arc<dyn TaskRepository>,
@@ -66,7 +49,6 @@ impl SurrealKanbanStore {
     const MIGRATED_KEY: &'static str = "plugin.kanban.migrated.v2";
     const WIP_KEY_PREFIX: &'static str = "plugin.kanban.wip.v1:";
     const METRICS_KEY_PREFIX: &'static str = "plugin.kanban.metrics.v1:";
-    /// How many metrics snapshots one board keeps.
     const METRICS_HISTORY_CAP: usize = 400;
     const RECURRING_KEY_PREFIX: &'static str = "plugin.kanban.recurring.v1:";
 
@@ -79,10 +61,6 @@ impl SurrealKanbanStore {
         }
     }
 
-    /// Move the cards of the old one-blob board into the card table, once.
-    ///
-    /// The blob is kept and marked migrated, so a downgrade still reads it and
-    /// a second start does not copy the same cards twice.
     async fn migrate_legacy_cards(&self) -> Result<()> {
         if self.store.kv_get(Self::MIGRATED_KEY).await.ok().flatten().is_some() {
             return Ok(());
@@ -101,14 +79,8 @@ impl SurrealKanbanStore {
         Ok(())
     }
 
-    /// Seed the starter cards the board opens with.
-    ///
-    /// Only when the board is empty, so a board that has been worked on is
-    /// never re-seeded.
     async fn ensure_seed_cards(&self, board_id: &str) -> Result<()> {
         self.migrate_legacy_cards().await?;
-        // A project's board and a company's board start empty. Only the
-        // operator's own board opens with the starter cards.
         if board_id != DEFAULT_BOARD {
             return Ok(());
         }
@@ -178,13 +150,11 @@ impl SurrealKanbanStore {
         Ok(())
     }
 
-    /// The cards of a board, as the board shows them.
     async fn board_cards(&self, board_id: &str) -> Result<Vec<KanbanCard>> {
         let rows = self.tasks.list_tasks_by_board(board_id, 500).await?;
         Ok(rows.into_iter().map(Self::card).collect())
     }
 
-    /// A task row, as a card.
     fn card(row: TaskRow) -> KanbanCard {
         let status = crate::domain::CardStatus::of_column(&row.column_id);
         let now = chrono::Utc::now();
@@ -246,7 +216,6 @@ impl SurrealKanbanStore {
         }
     }
 
-    /// A card, as a task row.
     fn row(board_id: &str, card: &KanbanCard) -> TaskRow {
         TaskRow {
             id: card.id.clone(),
@@ -515,10 +484,6 @@ impl KanbanRepository for SurrealKanbanStore {
     }
 }
 
-/// The name a board is shown under.
-///
-/// A board is a scope, so its name follows the scope: the operator's own
-/// board, a project's board, a company's board.
 fn board_name(board_id: &str) -> String {
     if let Some(project) = board_id.strip_prefix("project:") {
         return format!("{project} board");

@@ -1,8 +1,3 @@
-//! Reflection Memory & Post-Mortem Generator.
-//!
-//! Analyzes completed execution episodes, identifies friction points or failure
-//! root causes, extracts actionable lessons, and proposes procedural updates.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +18,6 @@ pub struct PostMortemAnalysis {
 pub struct ReflectionEngine;
 
 impl ReflectionEngine {
-    /// Analyzes an execution episode and generates structured post-mortem reflections.
     pub fn reflect(episode: &ExecutionEpisode) -> PostMortemAnalysis {
         let mut observations = Vec::new();
         let mut guidelines = Vec::new();
@@ -35,7 +29,6 @@ impl ReflectionEngine {
             episode.outcome
         ));
 
-        // Scan for step-level errors
         let error_steps: Vec<_> = episode.steps.iter().filter(|s| s.error.is_some()).collect();
         if !error_steps.is_empty() {
             observations.push(format!("Encountered {} step error(s).", error_steps.len()));

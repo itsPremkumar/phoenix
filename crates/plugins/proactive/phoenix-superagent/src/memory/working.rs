@@ -1,8 +1,3 @@
-//! Working Memory & Ephemeral Scratchpad.
-//!
-//! Tracks active in-flight context, scratch notes, token budgets, and detects
-//! when context spillover to episodic storage is necessary to avoid truncation.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -63,7 +58,6 @@ impl WorkingMemory {
         removed
     }
 
-    /// Fast heuristic token counter (approx. 4 characters per token).
     fn recompute_tokens(&mut self) {
         let mut char_count = self.current_goal.len();
         for (k, v) in &self.scratchpad {
@@ -73,16 +67,13 @@ impl WorkingMemory {
         self.updated_at = Utc::now();
     }
 
-    /// Checks if the active working memory is overflowing its allocated token budget.
     pub fn needs_spill(&self) -> bool {
         self.estimated_tokens >= (self.max_tokens * 85 / 100)
     }
 
-    /// Spills oldest or least critical entries to external memory when overflow looms.
     pub fn spill_entries(&mut self, target_tokens: usize) -> Vec<(String, String)> {
         let mut evicted = Vec::new();
         while self.estimated_tokens > target_tokens && !self.scratchpad.is_empty() {
-            // Find oldest entry
             let oldest_key = self
                 .scratchpad
                 .iter()

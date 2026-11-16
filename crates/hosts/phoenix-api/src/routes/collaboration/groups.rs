@@ -1,9 +1,3 @@
-//! The group routes: the multi-agent organisation tree.
-//!
-//! A group binds bots to each other for conversation and coordination. The routes here are the
-//! surface Alpha exposes under `/api/groups`. Every route is scoped to one group, resolved by
-//! name, and the membership check is enforced on write paths.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -21,15 +15,12 @@ use phoenix_storage_surrealdb::{
 
 use crate::AppState;
 
-/// The group routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Collections and trees.
         .route("/api/groups", get(list_groups).post(create_group))
         .route("/api/groups/tree", get(group_tree))
         .route("/api/groups/by-project/{project_id}", get(list_by_project))
         .route("/api/groups/mentions/preview", post(preview_mentions))
-        // One group.
         .route("/api/groups/{name}", get(get_group).delete(delete_group))
         .route(
             "/api/groups/{name}/lifecycle",
@@ -39,7 +30,6 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/profile",
             get(get_profile).patch(update_profile),
         )
-        // Membership.
         .route("/api/groups/{name}/roster", get(get_roster))
         .route(
             "/api/groups/{name}/members",
@@ -53,10 +43,6 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/members/{bot_name}/exclude",
             post(exclude_member),
         )
-        // Coordination (activity, claims, conflicts) is registered by
-        // `routes::group_coordination`, which owns the Alpha contract for
-        // `/coordination`, `/coordination/claims/*` and `/reconcile`.
-        // Messages.
         .route(
             "/api/groups/{name}/messages",
             get(list_messages).post(post_message),
@@ -92,19 +78,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/groups/{name}/pinned", get(pinned_messages))
         .route("/api/groups/{name}/unread", get(unread_count))
         .route("/api/groups/{name}/threads", get(list_threads))
-        // Typing is intentionally ephemeral; it expires automatically and is never
-        // written to SurrealDB, matching the source API's volatile contract.
         .route(
             "/api/groups/{name}/typing",
             get(get_typing).post(set_typing),
         )
-        // Live delivery: same-origin SSE. History stays in the tables; this
-        // stream is delivery, never the record.
         .route(
             "/api/groups/{name}/stream",
             get(crate::routes::collaboration::live::room_stream),
         )
-        // Room polls: durable votes a room can tally later.
         .route(
             "/api/groups/{name}/polls",
             get(list_polls).post(create_poll),
@@ -117,19 +98,14 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/polls/{poll_id}/close",
             post(close_poll),
         )
-        // Broadcast mode: only the operator and lead members may post.
         .route("/api/groups/{name}/mode", put(set_room_mode))
-        // Escalation: a structured "needs you" message with an operator badge.
         .route("/api/groups/{name}/escalate", post(escalate_room))
-        // Pin a message as a durable room link (pin -> artifact).
         .route(
             "/api/groups/{name}/messages/{message_id}/pin-link",
             post(pin_message_link),
         )
-        // Group templates: one call provisions a fully wired room.
         .route("/api/groups/templates", get(list_room_templates))
         .route("/api/groups/from-template", post(create_from_template))
-        // Presence and activity.
         .route("/api/groups/{name}/presence", get(list_presence))
         .route("/api/groups/{name}/activity", get(list_activity))
         .route(
@@ -140,7 +116,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/groups/{name}/activity/reconcile", post(reconcile))
         .route("/api/groups/{name}/attendance", get(attendance))
         .route("/api/groups/{name}/roll_call", get(roll_call))
-        // Claims.
         .route(
             "/api/groups/{name}/claims",
             get(list_claims).post(claim_resource),
@@ -153,21 +128,18 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/claims/{claim_id}/reclaim",
             post(reclaim_claim_resource),
         )
-        // Rules.
         .route(
             "/api/groups/{name}/rules",
             get(list_rules).post(create_rule),
         )
         .route("/api/groups/{name}/rules/preview", get(preview_rules))
         .route("/api/groups/{name}/rules/{rule_id}", delete(delete_rule))
-        // Links.
         .route(
             "/api/groups/{name}/links",
             get(list_links).post(create_link),
         )
         .route("/api/groups/{name}/links/reorder", patch(reorder_links))
         .route("/api/groups/{name}/links/{link_id}", delete(delete_link))
-        // Goals.
         .route(
             "/api/groups/{name}/goals",
             get(list_goals).post(create_goal),
@@ -176,11 +148,9 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/goals/{goal_id}",
             put(update_goal_state).patch(update_goal_state),
         )
-        // Tree navigation.
         .route("/api/groups/{name}/children", get(children))
         .route("/api/groups/{name}/descendants", get(descendants))
         .route("/api/groups/{name}/ancestors", get(ancestors))
-        // Lifecycle operations.
         .route("/api/groups/{name}/clone", post(clone_group))
         .route("/api/groups/{name}/move", post(move_group))
         .route("/api/groups/{name}/promote", post(promote_group))
@@ -189,7 +159,6 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/policy",
             get(get_policy).put(set_policy).patch(set_policy),
         )
-        // Project binding and journal.
         .route(
             "/api/groups/{name}/project-link",
             get(get_project_link)
@@ -200,7 +169,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/groups/{name}/search", get(search))
 }
 
-/// Body of `POST /api/groups`.
 #[derive(Debug, Deserialize)]
 pub struct CreateGroup {
     pub name: String,
@@ -214,7 +182,6 @@ pub struct CreateGroup {
     pub members: Vec<String>,
 }
 
-/// Body of `POST /api/groups/{name}/members`.
 #[derive(Debug, Deserialize)]
 pub struct AddMember {
     pub bot_name: String,
@@ -222,17 +189,13 @@ pub struct AddMember {
     pub role: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/claims/{claim_id}/reclaim`.
 #[derive(Debug, Deserialize)]
 pub struct ClaimResource {
-    /// The resource to claim (e.g. a tool, a capability, a task).
     pub resource: String,
-    /// The purpose of the claim.
     #[serde(default)]
     pub purpose: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/messages`.
 #[derive(Debug, Deserialize)]
 pub struct PostMessage {
     pub content: String,
@@ -244,20 +207,17 @@ pub struct PostMessage {
     pub reply_to: Option<String>,
     #[serde(default)]
     pub correlation_id: Option<String>,
-    /// The bot that posted the message. Ignored when the caller has a bot identity.
     #[serde(default, alias = "sender", alias = "from")]
     pub from_bot: Option<String>,
     #[serde(default)]
     pub metadata: Option<Value>,
 }
 
-/// Body of `PATCH /api/groups/{name}/messages/{message_id}`.
 #[derive(Debug, Deserialize)]
 pub struct EditMessage {
     pub content: String,
 }
 
-/// Body of `POST /api/groups/{name}/messages/{message_id}/reactions`.
 #[derive(Debug, Deserialize)]
 pub struct Reaction {
     pub reaction: String,
@@ -265,7 +225,6 @@ pub struct Reaction {
     pub bot_name: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/claims`.
 #[derive(Debug, Deserialize)]
 pub struct Claim {
     pub resource: String,
@@ -275,7 +234,6 @@ pub struct Claim {
     pub detail: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/typing`.
 #[derive(Debug, Deserialize)]
 pub struct TypingRequest {
     pub bot_name: String,
@@ -287,7 +245,6 @@ static GROUP_TYPING: OnceLock<Mutex<HashMap<(String, String), chrono::DateTime<c
     OnceLock::new();
 const TYPING_TTL_SECONDS: i64 = 60;
 
-/// Body of `POST /api/groups/{name}/rules`.
 #[derive(Debug, Deserialize)]
 pub struct CreateRule {
     pub kind: String,
@@ -297,7 +254,6 @@ pub struct CreateRule {
     pub enabled: bool,
 }
 
-/// Body of `PATCH /api/groups/{name}/links/reorder`.
 #[derive(Debug, Deserialize)]
 pub struct ReorderLinks {
     pub link_ids: Vec<String>,
@@ -307,7 +263,6 @@ fn default_true() -> bool {
     true
 }
 
-/// Body of `POST /api/groups/{name}/links`.
 #[derive(Debug, Deserialize)]
 pub struct CreateLink {
     pub target: String,
@@ -315,7 +270,6 @@ pub struct CreateLink {
     pub kind: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/goals`.
 #[derive(Debug, Deserialize)]
 pub struct CreateGoal {
     pub title: String,
@@ -325,7 +279,6 @@ pub struct CreateGoal {
     pub owner_bot: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/activity/heartbeat`.
 #[derive(Debug, Deserialize)]
 pub struct Heartbeat {
     #[serde(default)]
@@ -336,7 +289,6 @@ pub struct Heartbeat {
     pub note: Option<String>,
 }
 
-/// Query for `GET /api/groups`.
 #[derive(Debug, Deserialize)]
 pub struct ListGroupsQuery {
     #[serde(default)]
@@ -345,14 +297,12 @@ pub struct ListGroupsQuery {
     pub limit: Option<usize>,
 }
 
-/// Query for `GET /api/groups/{name}/messages`.
 #[derive(Debug, Deserialize)]
 pub struct MessagesQuery {
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// Query for `GET /api/groups/{name}/search`.
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
     pub q: String,
@@ -360,7 +310,6 @@ pub struct SearchQuery {
     pub limit: Option<usize>,
 }
 
-/// Query for `GET /api/groups/{name}/activity`.
 #[derive(Debug, Deserialize)]
 pub struct ActivityQuery {
     #[serde(default)]
@@ -915,7 +864,6 @@ async fn list_messages(
     }
 }
 
-/// Return message roots which have at least one reply, matching the group thread view.
 async fn list_threads(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
@@ -962,8 +910,6 @@ async fn post_message(
         );
     }
     let from_bot = body.from_bot.clone().unwrap_or_else(|| "operator".into());
-    // Broadcast rooms only carry the operator's voice (and lead members'):
-    // everyone else reads and reacts. The mode rides the group's policy JSON.
     if room_is_broadcast(&group.policy) && !room_is_broadcast_allowed(&state, &group.id, &from_bot).await {
         return api_error(
             StatusCode::FORBIDDEN,
@@ -1027,10 +973,6 @@ async fn post_message(
         }
     }
     if next_speakers.is_empty() {
-        // Routing modes ride the group's policy JSON:
-        //   "routing": "lead"     → only the lead/admin member speaks
-        //   "routing": "everyone" → every other member (capped at 6)
-        //   unset/"auto"          → one next speaker, round-robin style
         let policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
         let routing = policy
             .get("routing")
@@ -1038,8 +980,6 @@ async fn post_message(
             .unwrap_or("auto")
             .to_string();
         if let Ok(members) = state.groups().list_group_members(&group.id).await {
-            // The roster is read again below (to find the lead), so it is
-            // borrowed here rather than consumed.
             let candidates: Vec<String> = members
                 .iter()
                 .filter(|m| m.bot_name != message.from_bot)
@@ -1077,16 +1017,10 @@ async fn post_message(
             }
         }
     }
-    // Turn cap: a single message never triggers more than 3 agent replies in
-    // one round — a room that answers everything at once is a room nobody can
-    // read.
     if next_speakers.len() > 3 {
         next_speakers.truncate(3);
     }
 
-    // Silence tokens: a message that carries [SILENT] or NO_REPLY asks the
-    // room's automation to stay quiet — no auto-acknowledgement turn. Agents
-    // use these to log without triggering a round of replies.
     let silence_requested = ["[SILENT]", "NO_REPLY"]
         .iter()
         .any(|token| content.to_uppercase().contains(token));
@@ -1152,7 +1086,6 @@ async fn post_message(
         .into_response()
 }
 
-/// Whether the group's policy JSON puts the room in broadcast mode.
 fn room_is_broadcast(policy: &str) -> bool {
     serde_json::from_str::<Value>(policy)
         .ok()
@@ -1161,8 +1094,6 @@ fn room_is_broadcast(policy: &str) -> bool {
         == Some("broadcast")
 }
 
-/// Whether `who` may speak in a broadcast room: the operator, the owner, or a
-/// member carrying a lead/admin role.
 async fn room_is_broadcast_allowed(state: &AppState, group_id: &str, who: &str) -> bool {
     if matches!(who, "operator" | "user" | "human" | "system") {
         return true;
@@ -1865,9 +1796,6 @@ async fn release_claim(
     let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
         return api_error(StatusCode::NOT_FOUND, "claim not found");
     };
-    // `DELETE /claims/{claim_id}` releases a held claim. The repository's
-    // `claim_resource` is the opposite transition (it reopens a released claim), so
-    // using it here would have answered "released" while leaving the claim held.
     match state
         .groups()
         .release_group_claim(&group.id, &claim.resource)
@@ -2400,7 +2328,6 @@ async fn set_project_link(
         Err(response) => return response,
     };
     let project_id = body.get("project_id").and_then(Value::as_str).unwrap_or("");
-    // The project binding is stored through the group's own column.
     match state
         .groups()
         .set_group_project(&group.id, Some(project_id))
@@ -2541,7 +2468,6 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
     .into_response()
 }
 
-/// Resolve a group by name.
 async fn resolve(state: &AppState, name: &str) -> Result<GroupRow, Response> {
     match state.groups().get_group_by_name(name).await {
         Ok(Some(group)) => Ok(group),
@@ -2711,22 +2637,12 @@ fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Room polls, broadcast mode, and group templates.
-//
-// Polls live in the primary datastore's key/value area
-// (`plugin.messages.polls.v1:{group_id}`) — durable votes, no second table.
-// The live hub carries vote changes to open rooms.
-// ---------------------------------------------------------------------------
-
-/// One room poll.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct RoomPoll {
     id: String,
     room: String,
     question: String,
     options: Vec<String>,
-    /// voter -> chosen option index.
     votes: std::collections::BTreeMap<String, usize>,
     created_by: String,
     created_at: String,
@@ -2825,7 +2741,6 @@ async fn create_poll(
 #[derive(Debug, Deserialize)]
 struct VotePoll {
     voter: Option<String>,
-    /// The chosen option's index.
     choice: usize,
 }
 
@@ -2842,9 +2757,6 @@ async fn vote_poll(
         Ok(polls) => polls,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
-    // The mutable borrow of the poll ends before the polls are saved: the
-    // save needs the whole list, and the borrow of one element and the borrow
-    // of the list cannot be alive at the same time.
     let voter = body.voter.clone().unwrap_or_else(|| "operator".into());
     let voted_poll = {
         let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
@@ -2889,8 +2801,6 @@ async fn close_poll(
         Ok(polls) => polls,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
-    // The mutable borrow of the poll ends before the polls are saved: the
-    // save needs the whole list.
     let closed_poll = {
         let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
             return api_error(StatusCode::NOT_FOUND, "poll not found");
@@ -2911,11 +2821,8 @@ async fn close_poll(
     Json(json!({ "poll": closed_poll })).into_response()
 }
 
-/// Put a room into (or out of) broadcast mode. The mode rides the group's
-/// policy JSON, so the profile PATCH round-trips it unchanged.
 #[derive(Debug, Deserialize)]
 struct RoomModeRequest {
-    /// `broadcast` or `open`.
     mode: String,
 }
 
@@ -2956,17 +2863,11 @@ async fn set_room_mode(
     Json(json!({ "room": group.name, "mode": body.mode })).into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Group templates.
-// ---------------------------------------------------------------------------
-
-/// One template's shape. `roles` maps member name -> role for the seed roster.
 #[derive(Debug, Clone, serde::Serialize)]
 struct RoomTemplate {
     key: &'static str,
     name: &'static str,
     description: &'static str,
-    /// The room's intent defaults, carried in the description prefix.
     suggested_members: &'static [&'static str],
     broadcast: bool,
 }
@@ -3010,7 +2911,6 @@ async fn list_room_templates() -> Response {
 struct FromTemplateRequest {
     template: String,
     name: String,
-    /// Extra members beyond the template's suggested roster.
     members: Option<Vec<String>>,
     project_id: Option<String>,
 }
@@ -3100,11 +3000,6 @@ struct EscalateRequest {
     from: Option<String>,
 }
 
-/// `POST /api/groups/{name}/escalate` — post a structured escalation.
-///
-/// The message carries kind `escalation` and the @operator mention, so the
-/// operator's "needs you" surface and the mention wake both fire from one
-/// write. Live-delivered like every other room write.
 async fn escalate_room(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -3161,9 +3056,6 @@ async fn escalate_room(
     (StatusCode::CREATED, Json(json!({ "message": message_json(&message) }))).into_response()
 }
 
-/// `POST /api/groups/{name}/messages/{id}/pin-link` — turn a pinned message
-/// into a durable room link, so a decision or file reference survives the
-/// transcript scroll.
 async fn pin_message_link(
     State(state): State<AppState>,
     Path((name, message_id)): Path<(String, String)>,
@@ -3177,8 +3069,6 @@ async fn pin_message_link(
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    // Pin links live in the primary datastore's kv area
-    // (`plugin.messages.pinlinks.v1:{group_id}`) — durable, no second table.
     let key = format!("plugin.messages.pinlinks.v1:{}", group.id);
     let mut links: Vec<Value> = state
         .store

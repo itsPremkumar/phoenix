@@ -1,11 +1,3 @@
-//! The candidate registry: the durable record of a run.
-//!
-//! The registry is the boundary between the engine and the database. It converts the
-//! engine's typed candidates into storage rows and back, and it enforces one rule that
-//! belongs to persistence rather than to the engine: **a stored candidate is never edited**.
-//! A candidate's state can move forward (proposed ΓåÆ evaluated ΓåÆ approved ΓåÆ promoted), but its
-//! body, its score and its constraints are written once.
-
 use std::sync::Arc;
 
 use phoenix_storage_surrealdb::EvolutionRepository;
@@ -16,77 +8,51 @@ use crate::constraints::ConstraintResult;
 use crate::error::{EvolutionError, Result};
 use crate::fitness::FitnessScore;
 
-/// A stored experiment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExperimentRecord {
-    /// The experiment's identifier.
     pub id: String,
-    /// The target being optimised.
     pub target: EvolutionTarget,
-    /// The run's status: `running`, `completed`, `failed` or `cancelled`.
     pub status: String,
-    /// The stage the run reached.
     pub stage: String,
-    /// How many iterations were run.
     pub iteration: usize,
-    /// The baseline's score.
     pub baseline_score: Option<f64>,
-    /// The best candidate's score.
     pub best_score: Option<f64>,
-    /// The error that stopped the run, if it failed.
     pub error: Option<String>,
-    /// When the experiment was created.
     pub created_at: String,
 }
 
-/// A stored version of a live artifact.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredVersion {
-    /// The version number.
     pub version: i64,
-    /// The artifact's text.
     pub body: String,
-    /// Whether the version is the live one.
     pub live: bool,
-    /// The candidate this version came from, if any.
     pub source_candidate_id: Option<String>,
-    /// When the version was created.
     pub created_at: String,
 }
 
-/// A recorded decision about a candidate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecisionRecord {
-    /// The candidate the decision is about.
     pub candidate_id: Option<String>,
-    /// The decision: `approved`, `rejected`, `promoted` or `rolled_back`.
     pub decision: String,
-    /// The reason for the decision.
     pub reason: Option<String>,
-    /// Who made the decision.
     pub decided_by: Option<String>,
-    /// When the decision was made.
     pub created_at: String,
 }
 
-/// Stores candidates, experiments and version history.
 #[derive(Clone)]
 pub struct CandidateRegistry {
     store: Arc<dyn EvolutionRepository>,
 }
 
 impl CandidateRegistry {
-    /// Build a registry over a store.
     pub fn new(store: Arc<dyn EvolutionRepository>) -> Self {
         Self { store }
     }
 
-    /// The underlying store.
     pub fn store(&self) -> &Arc<dyn EvolutionRepository> {
         &self.store
     }
 
-    /// Create an experiment.
     pub async fn create_experiment(
         &self,
         id: &str,
@@ -110,7 +76,6 @@ impl CandidateRegistry {
         Ok(experiment_from_row(&row))
     }
 
-    /// Read an experiment.
     pub async fn experiment(&self, id: &str) -> Result<Option<ExperimentRecord>> {
         let row = self
             .store
@@ -120,7 +85,6 @@ impl CandidateRegistry {
         Ok(row.as_ref().map(experiment_from_row))
     }
 
-    /// Record the stage an experiment has reached.
     pub async fn set_stage(&self, id: &str, stage: &str, iteration: usize) -> Result<()> {
         self.store
             .set_evolution_experiment_stage(id, stage, iteration as i64)
@@ -128,7 +92,6 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    /// Close an experiment.
     pub async fn finish_experiment(
         &self,
         id: &str,
@@ -144,7 +107,6 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    /// List an experiment's candidates.
     pub async fn candidates(&self, experiment_id: &str) -> Result<Vec<Candidate>> {
         let rows = self
             .store
@@ -154,10 +116,6 @@ impl CandidateRegistry {
         rows.iter().map(candidate_from_row).collect()
     }
 
-    /// Store a candidate.
-    ///
-    /// The candidate is written once. A later call with the same id updates only the
-    /// lifecycle state, never the body.
     pub async fn store_candidate(&self, candidate: &Candidate) -> Result<()> {
         let score_json = candidate
             .score
@@ -186,7 +144,6 @@ impl CandidateRegistry {
         Ok(())
     }
 
-    /// Move a candidate to a new state.
     pub async fn set_candidate_state(
         &self,
         id: &str,
@@ -200,7 +157,6 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    /// Store an evaluation result.
     pub async fn store_evaluation(
         &self,
         id: &str,
@@ -230,7 +186,6 @@ impl CandidateRegistry {
         Ok(())
     }
 
-    /// Store the examples an experiment was measured against.
     pub async fn store_examples(
         &self,
         experiment_id: &str,
@@ -243,7 +198,6 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    /// Store the traces an experiment produced.
     pub async fn store_traces(
         &self,
         experiment_id: &str,
@@ -256,7 +210,6 @@ impl CandidateRegistry {
             .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    /// Record a decision about a candidate.
     pub async fn store_decision(
         &self,
         id: &str,
@@ -280,7 +233,6 @@ impl CandidateRegistry {
         Ok(())
     }
 
-    /// List an experiment's decisions.
     pub async fn decisions(&self, experiment_id: &str) -> Result<Vec<DecisionRecord>> {
         let rows = self
             .store
@@ -299,9 +251,6 @@ impl CandidateRegistry {
             .collect())
     }
 
-    /// Record a new version of an artifact and make it live.
-    ///
-    /// The previous version is kept, so a promotion can always be undone.
     pub async fn push_version(
         &self,
         id: &str,
@@ -331,7 +280,6 @@ impl CandidateRegistry {
         })
     }
 
-    /// List an artifact's versions, oldest first.
     pub async fn versions(&self, target: &EvolutionTarget) -> Result<Vec<StoredVersion>> {
         let rows = self
             .store
@@ -350,7 +298,6 @@ impl CandidateRegistry {
             .collect())
     }
 
-    /// The live version of an artifact, if there is one.
     pub async fn live_version(&self, target: &EvolutionTarget) -> Result<Option<StoredVersion>> {
         Ok(self
             .versions(target)
@@ -359,10 +306,6 @@ impl CandidateRegistry {
             .find(|version| version.live))
     }
 
-    /// Restore an earlier version.
-    ///
-    /// The version becomes live again and the version it replaced is kept: the history is
-    /// never rewritten.
     pub async fn rollback(&self, target: &EvolutionTarget, version: i64) -> Result<StoredVersion> {
         let row = self
             .store

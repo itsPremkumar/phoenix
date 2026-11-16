@@ -1,17 +1,9 @@
-//! The memory section of a doctor report (#1067).
-
 use super::health_report::{self, KeySource};
 use super::keys::needs_embedding_key;
 use super::settings::{read_memory_config, read_memory_section};
 use super::store::get_store;
 use crate::shim::config::MemoryConfig;
 
-/// The memory section of a doctor report, read from this install (#1067).
-///
-/// Deliberately resolves the key through `read_memory_config`, the same
-/// function the embed path calls. Reporting a key from a different code path
-/// than the one that consumes it is how #1066 stayed invisible: keys.toml held
-/// a perfectly good credential that the runtime never saw.
 pub fn doctor_lines() -> Vec<String> {
     let cfg = read_memory_config();
     let key = key_source(&cfg);
@@ -29,12 +21,6 @@ pub fn doctor_lines() -> Vec<String> {
     )
 }
 
-/// Which file supplied the embedding key, if any.
-///
-/// `cfg` has already been through the keys.toml fallback, so the raw section is
-/// re-read to tell the two sources apart. Worth the second parse: "OK
-/// (keys.toml)" is the line that proves the #1066 fallback is actually working
-/// on this install.
 fn key_source(cfg: &MemoryConfig) -> KeySource {
     let Some(emb) = cfg.embedding.as_ref().filter(|e| e.url.is_some()) else {
         return KeySource::NotApplicable;

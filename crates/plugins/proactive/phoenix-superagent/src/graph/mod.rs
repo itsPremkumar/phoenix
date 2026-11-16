@@ -1,5 +1,3 @@
-//! Graph Engineering Subsystem (Execution DAG + Knowledge Graph).
-
 pub mod dag;
 pub mod knowledge;
 

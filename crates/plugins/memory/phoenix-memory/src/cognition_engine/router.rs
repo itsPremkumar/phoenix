@@ -1,7 +1,3 @@
-//! Axum router for the `phoenix.memory.cognition` plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.memory.cognition/v1/*`.
-
 use axum::{
     response::{IntoResponse, Response},
     routing::get,

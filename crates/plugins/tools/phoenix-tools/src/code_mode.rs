@@ -1,23 +1,3 @@
-//! The Code Mode tool: the model writes a program that calls Phoenix tools.
-//!
-//! Code Mode gives the model one tool instead of the whole catalogue. The model writes a
-//! JavaScript program, the program calls the tools it needs, filters their results and
-//! shapes the answer, and only what the program returns reaches the model's context.
-//!
-//! The tool has three operations:
-//!
-//! * `list_functions` — the names of the tools the program may call.
-//! * `get_function_details` — one tool's description and argument schema.
-//! * `execute_javascript` — run a program.
-//!
-//! Every call the program makes goes back through [`crate::ToolRegistry::invoke`], so the
-//! inner tool's own risk, policy, approval, timeout and output bounds all apply. The
-//! program never gains a capability the model did not already have.
-//!
-//! An approval given to a program authorizes the tools the program *names*. A program
-//! that computes a tool name at run time earns no approval at all: it is held for a
-//! decision instead, and each of its calls is then judged on its own.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -31,31 +11,20 @@ use tokio_util::sync::CancellationToken;
 use crate::lifecycle::{ApprovalState, InvocationContext, Origin, ToolInvocation};
 use crate::ToolRegistry;
 
-/// The name of the Code Mode tool.
 pub const CODE_MODE_TOOL: &str = "code_mode";
 
-/// The operation that lists the callable tools.
 pub const OPERATION_LIST: &str = "list_functions";
 
-/// The operation that describes the named tools.
 pub const OPERATION_DETAILS: &str = "get_function_details";
 
-/// The operation that runs a program.
 pub const OPERATION_EXECUTE: &str = "execute_javascript";
 
-/// The tools that stay directly callable when Code Mode replaces the catalogue.
-///
-/// A program can do everything the catalogue can do, but two things are not *work* and
-/// belong to the turn rather than to the program: publishing the plan the turn is
-/// following, and loading a skill. They stay where the agent can see them.
 pub const DIRECTLY_CALLABLE: &[&str] = &[CODE_MODE_TOOL, "update_plan", "skill"];
 
-/// Whether a tool name is the Code Mode tool.
 pub fn is_code_mode_tool(name: &str) -> bool {
     name == CODE_MODE_TOOL
 }
 
-/// The tool's description.
 pub fn spec(config: &CodeModeConfig) -> ToolSpec {
     ToolSpec::new(
         CODE_MODE_TOOL,
@@ -93,12 +62,6 @@ pub fn spec(config: &CodeModeConfig) -> ToolSpec {
     .with_categories(&["code", "orchestration"])
 }
 
-/// The catalogue a program may reach.
-///
-/// The catalogue is every registered tool the policy does not deny, minus the tools that
-/// only make sense for the agent: the program tool itself, the discovery bridge and the
-/// permission request. A tool the policy would *ask* about is still offered, because the
-/// program is the thing the operator reviews before it runs.
 pub fn catalog(specs: &[ToolSpec]) -> Vec<CallableTool> {
     specs
         .iter()
@@ -118,7 +81,6 @@ pub fn catalog(specs: &[ToolSpec]) -> Vec<CallableTool> {
         .collect()
 }
 
-/// Run the Code Mode tool.
 pub async fn execute(
     registry: &ToolRegistry,
     arguments: &Value,
@@ -176,7 +138,6 @@ pub async fn execute(
     }
 }
 
-/// Run one program.
 #[allow(clippy::too_many_arguments)]
 async fn run_program(
     registry: &ToolRegistry,
@@ -193,13 +154,8 @@ async fn run_program(
     let callable: BTreeSet<String> = catalog.iter().map(|tool| tool.name.clone()).collect();
     let approved = approval == ApprovalState::ApprovedOnce;
     let registry = registry.clone();
-    // One token for the calls the program makes and for the program itself. The runtime
-    // cancels it when the program ends, so a call the program abandoned does not outlive
-    // it, and the outer cancellation cancels it too, so the calls stop with the program.
     let dispatch = cancellation.child_token();
     let call_dispatch = dispatch.clone();
-    // Every call the program makes is its own invocation, with its own call id, so the
-    // audit trail and the spilled output can tell them apart.
     let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let callback: ToolCallback = Arc::new(move |name, arguments| {
         let registry = registry.clone();
@@ -212,8 +168,6 @@ async fn run_program(
             if !callable.contains(&name) {
                 return Err(unknown_tool(&name));
             }
-            // An approval covers the tools the program names in plain sight. A name the
-            // program computed earns nothing, so the call is judged on its own.
             let inner_approval = if approved && named.contains(&name) {
                 ApprovalState::ApprovedOnce
             } else {
@@ -255,11 +209,6 @@ async fn run_program(
     }
 }
 
-/// The JSON value a tool's result becomes inside a program.
-///
-/// A structured result is used as it is. A textual result that happens to be JSON is
-/// parsed, so a tool that answers with a JSON document does not have to be wrapped in a
-/// string first. Anything else is a string.
 fn to_value(output: &ToolOutput) -> Value {
     if let Some(structured) = &output.structured {
         return structured.clone();
@@ -267,12 +216,10 @@ fn to_value(output: &ToolOutput) -> Value {
     serde_json::from_str(&output.content).unwrap_or_else(|_| Value::String(output.content.clone()))
 }
 
-/// Whether the Code Mode tool is offered.
 pub fn is_enabled(config: &CodeModeConfig) -> bool {
     config.mode.is_enabled()
 }
 
-/// Whether the Code Mode tool replaces the catalogue.
 pub fn replaces_catalogue(config: &CodeModeConfig) -> bool {
     matches!(config.mode, CodeModeMode::Full)
 }

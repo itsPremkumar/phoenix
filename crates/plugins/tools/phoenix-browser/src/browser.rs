@@ -1,17 +1,3 @@
-//! A small browser toolset driven by the Chrome DevTools Protocol.
-//!
-//! Phoenix does not embed a browser engine. It launches the operator's installed Chrome or
-//! Edge in headless mode, connects to the DevTools WebSocket, and drives one page. The
-//! process is created once per registry and reused by later calls, so a click can follow a
-//! navigation.
-//!
-//! The protocol client is deliberately small: an HTTP upgrade, masked text frames and a
-//! request/response id. Events are ignored. This is enough for navigate, click, type,
-//! extract, history and screenshot, without a browser-automation dependency.
-//!
-//! The toolset is opt-in: it launches a process and reaches the network. The browser is
-//! never asked to open a `file:` URL, so page script cannot read outside the workspace.
-
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -40,7 +26,6 @@ pub const CONSOLE_TOOL: &str = "browser_console";
 pub const DIALOG_TOOL: &str = "browser_dialog";
 pub const CDP_TOOL: &str = "browser_cdp";
 
-/// Every browser tool name.
 pub const ALL_TOOLS: &[&str] = &[
     NAVIGATE_TOOL,
     CLICK_TOOL,
@@ -59,7 +44,6 @@ pub const ALL_TOOLS: &[&str] = &[
     CDP_TOOL,
 ];
 
-/// What one browser tool asks the page session to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Navigate,
@@ -79,7 +63,6 @@ pub enum Action {
     Cdp,
 }
 
-/// The action a browser tool name asks for, if it is a browser tool at all.
 pub fn action_for(name: &str) -> Option<Action> {
     Some(match name {
         NAVIGATE_TOOL => Action::Navigate,
@@ -101,25 +84,16 @@ pub fn action_for(name: &str) -> Option<Action> {
     })
 }
 
-/// The largest page text a tool result carries. The rest is cut; the page remains readable
-/// because the cut is on a character boundary.
 pub const MAX_PAGE_BYTES: usize = 128 * 1024;
 pub use crate::MAX_SCREENSHOT_BYTES;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/// How the browser is launched.
 #[derive(Debug, Clone)]
 pub struct BrowserConfig {
-    /// An explicit Chrome/Edge executable. When unset, a known location and `PATH` are
-    /// searched.
     pub program: Option<String>,
-    /// Run without a window. The default is true; a headed browser needs a desktop session.
     pub headless: bool,
-    /// How long a launch, a command or a read may take.
     pub timeout: Duration,
-    /// Allow navigation to private and internal addresses. The cloud metadata
-    /// endpoints stay blocked regardless.
     pub allow_private_urls: bool,
 }
 
@@ -134,8 +108,6 @@ impl Default for BrowserConfig {
     }
 }
 
-/// The specs of the browser toolset. The toolset is opt-in, so the registry adds these only
-/// when `[tools] browser = true`.
 pub fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
@@ -276,7 +248,6 @@ pub fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// The visible result of a navigation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageSnapshot {
     pub url: String,
@@ -284,17 +255,14 @@ pub struct PageSnapshot {
     pub text: String,
 }
 
-/// A launched browser and its single page target.
 pub struct Browser {
     child: Child,
     socket: CdpSocket,
     user_data_dir: PathBuf,
-    /// The operator's private-address stance, carried from the launch config.
     allow_private_urls: bool,
 }
 
 impl Browser {
-    /// Launch a browser and attach to a fresh page.
     pub fn launch(config: &BrowserConfig) -> Result<Self, String> {
         let program = find_program(config.program.as_deref())?;
         let unique = uuid::Uuid::new_v4();
@@ -352,7 +320,6 @@ impl Browser {
         }
     }
 
-    /// Navigate and return the page title, URL and visible text.
     pub fn navigate(&mut self, url: &str, wait_ms: u64) -> Result<PageSnapshot, String> {
         let url = url.trim();
         if url.is_empty() || url.len() > 8 * 1024 {
@@ -364,9 +331,6 @@ impl Browser {
         {
             return Err("`url` must be an http(s) or data:text/html URL".into());
         }
-        // The URL policy floors: cloud metadata always, private addresses
-        // unless the operator allows them, and secrets in query parameters. A
-        // `data:text/html` page has no host, so there is nothing to check.
         if let Some(error) =
             phoenix_web::url_policy::evaluate_url_safety(url, self.allow_private_urls)
         {
@@ -403,7 +367,6 @@ impl Browser {
         })
     }
 
-    /// Click the first element matching a CSS selector.
     pub fn click(&mut self, selector: &str) -> Result<bool, String> {
         let selector = checked_selector(selector)?;
         let expression = format!(
@@ -418,8 +381,6 @@ impl Browser {
             .unwrap_or(false))
     }
 
-    /// Type into the first element matching a CSS selector. With `submit`, the surrounding
-    /// form is submitted when there is one.
     pub fn type_text(&mut self, selector: &str, text: &str, submit: bool) -> Result<bool, String> {
         let selector = checked_selector(selector)?;
         if text.len() > 16 * 1024 {
@@ -447,7 +408,6 @@ impl Browser {
             .unwrap_or(false))
     }
 
-    /// Read the visible text of the page or of one element.
     pub fn extract(&mut self, selector: Option<&str>) -> Result<String, String> {
         let expression = match selector.map(str::trim).filter(|value| !value.is_empty()) {
             Some(selector) => format!(
@@ -465,7 +425,6 @@ impl Browser {
         ))
     }
 
-    /// Capture a PNG of the viewport.
     pub fn screenshot(&mut self) -> Result<Vec<u8>, String> {
         self.socket.call("Page.enable", json!({}))?;
         let response = self.socket.call(
@@ -485,7 +444,6 @@ impl Browser {
         Ok(bytes)
     }
 
-    /// Capture one bounded JPEG frame and its live page metadata for the authenticated viewer.
     pub fn live_frame(&mut self) -> Result<(Vec<u8>, String, String), String> {
         self.socket.call("Page.enable", json!({}))?;
         let response = self.socket.call(
@@ -512,7 +470,6 @@ impl Browser {
         Ok((bytes, url, title))
     }
 
-    /// Dispatch a bounded, allowlisted live-view input event through DevTools.
     pub fn dispatch_live_input(&mut self, event: &Value) -> Result<(), String> {
         let kind = event
             .get("type")
@@ -600,7 +557,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Go back or forward in the page history and report whether the page moved.
     pub fn history(&mut self, direction: &str) -> Result<bool, String> {
         let expression = match direction {
             "back" => "history.back(); true",
@@ -610,7 +566,6 @@ impl Browser {
         Ok(self.socket.evaluate(expression)?.as_bool().unwrap_or(false))
     }
 
-    /// The current page's URL.
     pub fn location(&mut self) -> Result<String, String> {
         Ok(self
             .socket
@@ -620,10 +575,6 @@ impl Browser {
             .to_string())
     }
 
-    /// A structured snapshot of the interactive elements on the page.
-    ///
-    /// Each visible element gets a short reference (`e1`, `e2`, …) that the other tools
-    /// accept in place of a CSS selector, so the model does not have to guess selectors.
     pub fn snapshot(&mut self) -> Result<Value, String> {
         let expression = "(() => { \
             const nodes = document.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[onclick]'); \
@@ -648,7 +599,6 @@ impl Browser {
         self.socket.evaluate(expression)
     }
 
-    /// Scroll the page, or one element into view.
     pub fn scroll(&mut self, selector: Option<&str>, delta: i64) -> Result<bool, String> {
         let expression = match selector.map(str::trim).filter(|value| !value.is_empty()) {
             Some(selector) => {
@@ -668,7 +618,6 @@ impl Browser {
             .unwrap_or(false))
     }
 
-    /// The images the page shows.
     pub fn images(&mut self) -> Result<Value, String> {
         let expression = "(() => Array.from(document.images) \
             .map((image) => ({ src: (image.currentSrc || image.src || '').slice(0, 500), \
@@ -679,24 +628,18 @@ impl Browser {
         self.socket.evaluate(expression)
     }
 
-    /// The console output and page errors captured since the page loaded.
-    ///
-    /// The hook is installed before any page script runs, so a message the page logged
-    /// before the first tool call is still on the record.
     pub fn console(&mut self) -> Result<Value, String> {
         self.install_console_hook()?;
         self.socket
             .evaluate("window.__phoenix_console ? window.__phoenix_console.slice(-100) : []")
     }
 
-    /// Install the console hook, if it is not installed yet.
     fn install_console_hook(&mut self) -> Result<(), String> {
         self.socket.call("Page.enable", json!({}))?;
         self.socket.call(
             "Page.addScriptToEvaluateOnNewDocument",
             json!({"source": CONSOLE_HOOK}),
         )?;
-        // The hook must also cover the page that is already open.
         let expression = "(() => { if (window.__phoenix_console) return true; \
             window.__phoenix_console = []; \
             for (const level of ['log','info','warn','error','debug']) { \
@@ -717,10 +660,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Answer a native dialog the page opened, if one is open.
-    ///
-    /// A dialog blocks the page, so it is answered with the browser's own dialog handler
-    /// rather than by injecting script.
     pub fn dialog(&mut self, accept: bool, prompt_text: Option<&str>) -> Result<bool, String> {
         self.socket.call("Page.enable", json!({}))?;
         let open = self
@@ -741,7 +680,6 @@ impl Browser {
         Ok(true)
     }
 
-    /// Send a key to the page.
     pub fn press(&mut self, key: &str) -> Result<bool, String> {
         let key = key.trim();
         let Some((key, code, key_code)) = key_for(key) else {
@@ -770,11 +708,6 @@ impl Browser {
         Ok(true)
     }
 
-    /// Run one read-only DevTools command.
-    ///
-    /// The escape hatch is deliberately narrow: only commands that *read* the page are
-    /// allowed. Nothing here can run script in the page, so it cannot become a second
-    /// `evaluate`.
     pub fn read_only_cdp(&mut self, method: &str, params: Value) -> Result<Value, String> {
         if !READ_ONLY_CDP_METHODS.contains(&method) {
             return Err(format!(
@@ -815,7 +748,6 @@ fn live_button(event: &Value) -> Result<&'static str, String> {
     }
 }
 
-/// The console hook, installed before any page script runs.
 const CONSOLE_HOOK: &str = "(() => { \
     if (window.__phoenix_console) return; \
     window.__phoenix_console = []; \
@@ -834,7 +766,6 @@ const CONSOLE_HOOK: &str = "(() => { \
         text: 'unhandled rejection: ' + String(event.reason).slice(0, 500), at: Date.now() }); }); \
   })();";
 
-/// The DevTools commands the raw escape hatch may run. None of them can execute script.
 const READ_ONLY_CDP_METHODS: &[&str] = &[
     "Page.getNavigationHistory",
     "Page.getLayoutMetrics",
@@ -850,7 +781,6 @@ const READ_ONLY_CDP_METHODS: &[&str] = &[
     "Accessibility.getFullAXTree",
 ];
 
-/// The key a press sends: the key name, its code and its virtual key code.
 fn key_for(key: &str) -> Option<(&'static str, &'static str, u32)> {
     Some(match key {
         "Enter" => ("Enter", "Enter", 13),
@@ -879,14 +809,10 @@ impl Drop for Browser {
     }
 }
 
-/// A DevTools WebSocket. Every command is a JSON text frame with a monotonically increasing
-/// id; a response is the frame whose id matches. Events are kept, so a tool can see what the
-/// page did (a dialog opened, the console logged) without a second connection.
 struct CdpSocket {
     stream: TcpStream,
     next_id: u64,
     timeout: Duration,
-    /// The most recent event the browser sent, if any.
     last_event: Option<(String, Value)>,
 }
 
@@ -928,8 +854,6 @@ impl CdpSocket {
             let value: Value = serde_json::from_slice(&message)
                 .map_err(|error| format!("the browser sent invalid JSON: {error}"))?;
             if value.get("id").and_then(Value::as_u64) != Some(id) {
-                // A frame without a matching id is an event. The last one is kept so a tool
-                // can see what the page did while the call was in flight.
                 if let Some(method) = value.get("method").and_then(Value::as_str) {
                     let params = value.get("params").cloned().unwrap_or(Value::Null);
                     self.last_event = Some((method.to_string(), params));
@@ -982,8 +906,6 @@ fn handshake(stream: &TcpStream, path: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     writer.flush().map_err(|error| error.to_string())?;
 
-    // Read the response one byte at a time: a buffered reader could consume the first
-    // WebSocket frame along with the headers.
     let mut reader = stream.try_clone().map_err(|error| error.to_string())?;
     let mut response = Vec::new();
     let mut byte = [0u8; 1];
@@ -1186,9 +1108,6 @@ fn http_request(port: u16, method: &str, path: &str, timeout: Duration) -> Resul
         .map_err(|error| format!("cannot write the browser request: {error}"))?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 1024];
-    // The headers end at the first blank line. The body is then read by its declared
-    // length: the browser does not close the connection after answering, so waiting for
-    // the end of the stream would always time out.
     let header_end = loop {
         if let Some(index) = find_header_end(&buffer) {
             break index;
@@ -1248,12 +1167,10 @@ fn http_request(port: u16, method: &str, path: &str, timeout: Duration) -> Resul
     Ok(text)
 }
 
-/// The index of the blank line that ends the response headers.
 fn find_header_end(buffer: &[u8]) -> Option<usize> {
     buffer.windows(4).position(|window| window == b"\r\n\r\n")
 }
 
-/// Find a Chrome-family executable.
 fn find_program(configured: Option<&str>) -> Result<PathBuf, String> {
     if let Some(configured) = configured.map(str::trim).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(configured);

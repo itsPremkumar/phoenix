@@ -1,10 +1,3 @@
-//! Workforce HTTP surface: bot profiles, the kill switch, swarms, membership and the
-//! agent-to-agent message plane.
-//!
-//! Every mutation is journaled through the storage layer, which is also where all validation
-//! lives. Handlers only translate HTTP shapes; state machines stay in `phoenix-core` and
-//! `phoenix-storage` so the same rules apply to the API, the worker and the tests.
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -114,11 +107,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
 }
 
-// ------------------------------------------------------------------ json shapes
-
 fn bot_json(row: &BotRow) -> Value {
-    // The projection of a bot belongs to the bot. The host asks for it rather
-    // than keeping a second copy of the same shape.
     phoenix_bot::bot_json(row)
 }
 
@@ -148,14 +137,6 @@ fn swarm_json(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
     })
 }
 
-/// The tasks one swarm view shows.
-///
-/// A swarm that has dispatched anything is scoped to its own assignment
-/// relation, so a task added to the goal afterwards cannot appear in a swarm
-/// that never claimed it — and a swarm whose relation is empty reports an empty
-/// plan rather than borrowing another swarm's work. Only a swarm still in
-/// `planning` reads the goal's graph, because its plan exists there and nothing
-/// has been assigned yet.
 pub(crate) async fn swarm_view_tasks(
     state: &AppState,
     principal: &Principal,
@@ -254,13 +235,6 @@ fn task_duration_seconds(task: &TaskRow) -> Option<f64> {
     Some(round_seconds((end - start) as f64 / 1000.0))
 }
 
-/// What a task declares it must satisfy, in Alpha's list shape, plus the status
-/// Phoenix can actually justify.
-///
-/// Phoenix stores the operator's acceptance text, not a gate verdict. Text that
-/// is not a JSON criteria list is reported as one criterion rather than dropped,
-/// and no verdict is implied: `unverified` is the label Alpha's own
-/// `_acceptance_label` gives declared-but-unevaluated work.
 fn task_acceptance(task: &TaskRow) -> (Value, &'static str) {
     let Some(raw) = task
         .acceptance
@@ -278,11 +252,6 @@ fn task_acceptance(task: &TaskRow) -> (Value, &'static str) {
     }
 }
 
-/// One task in Alpha's `SwarmTaskNode` wire shape.
-///
-/// Keys Phoenix has no measurement for are omitted, not defaulted: the shared UI
-/// renders a missing key as "not reported" and would read a fabricated
-/// `tool_calls: 0` or `evidence: []` as a measured zero.
 pub(crate) fn alpha_swarm_task_json(
     task: &TaskRow,
     assigned_bot: Option<&str>,
@@ -322,10 +291,6 @@ pub(crate) fn alpha_swarm_task_json(
         row["description"] = json!(description);
     }
     if assigned_bot.is_some() {
-        // Phoenix assigns every claimed task to a durable roster bot. An
-        // unassigned task has no worker type to report, and Alpha's `ephemeral`
-        // default would tell the UI that no bot name is expected for work a bot
-        // is supposed to claim.
         row["worker_type"] = json!("permanent_bot");
     }
     row
@@ -360,9 +325,6 @@ fn alpha_swarm_parallelism(tasks: &[SwarmTaskRow]) -> Value {
         edges.push((*start, 1));
         edges.push((*end, -1));
     }
-    // Sorting the pair orders `-1` before `+1` at the same instant, so a task
-    // ending exactly when another starts is not counted as overlap — the same
-    // rule Alpha's sweep applies.
     edges.sort();
     let mut current = 0i32;
     let mut peak = 0i32;
@@ -429,10 +391,6 @@ fn alpha_swarm_completion(tasks: &[SwarmTaskRow]) -> Value {
     })
 }
 
-/// The measured subset of Alpha's `SwarmTelemetry.snapshot`.
-///
-/// `unported_signals` names what Phoenix cannot measure yet, so a reader does not
-/// mistake a shorter signal list for a clean run.
 pub(crate) fn alpha_swarm_telemetry(tasks: &[SwarmTaskRow]) -> Value {
     let parallelism = alpha_swarm_parallelism(tasks);
     let completion = alpha_swarm_completion(tasks);
@@ -505,14 +463,9 @@ fn swarm_budget_value(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// One swarm read, derived from a single repository pass so `progress`, `tasks`
-/// and `metrics` cannot describe different versions of the same run.
 pub(crate) struct AlphaSwarmView {
-    /// The Alpha `SwarmPlan` document the shared UI reads.
     pub plan: Value,
-    /// Phoenix's previous `data` projection, kept for existing clients.
     pub legacy: Value,
-    /// The task aggregate that used to occupy the top-level `tasks` key.
     pub task_summary: Value,
 }
 
@@ -646,15 +599,9 @@ fn alpha_swarm_view_from(
 }
 
 fn event_json(row: &WorkforceEventRow) -> Value {
-    // The audit trail's projection belongs to the bot too.
     phoenix_bot::event_json(row)
 }
 
-/// One durable swarm event in Alpha's audit shape.
-///
-/// `event_type`/`sequence`/`timestamp` are Alpha's names and `kind`/`seq`/
-/// `created_at` are Phoenix's; both are emitted so the shared UI and Phoenix's
-/// own callers read the same row.
 pub(crate) fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
     let payload: Value = serde_json::from_str(&event.payload).unwrap_or(Value::Null);
     let task_id = payload.get("task_id").cloned().unwrap_or(Value::Null);
@@ -683,7 +630,6 @@ pub(crate) fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
     })
 }
 
-/// Alpha's `GET /api/swarms/{id}/metrics` document, over measured Phoenix state.
 pub(crate) async fn alpha_swarm_metrics(
     state: &AppState,
     principal: &Principal,
@@ -693,8 +639,6 @@ pub(crate) async fn alpha_swarm_metrics(
     let events = swarm_repository(state, principal)
         .swarm_events(&row.id, 500)
         .await?;
-    // The message plane is addressed by swarm id, and the caller has already
-    // proved it owns this swarm, so these rows cannot belong to another owner.
     let messages = state
         .agent_messages()
         .list_agent_messages(Some(row.id.as_str()), None, 256)
@@ -827,8 +771,6 @@ pub(crate) fn swarm_repository(
         .scoped_to(&crate::memory_owner_for_principal(principal))
 }
 
-// ------------------------------------------------------------------ bot handlers
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateBotRequest {
@@ -883,7 +825,6 @@ async fn auto_forge_bot(
         .or(spec.role)
         .unwrap_or_else(|| "Specialist".into());
 
-    // Refuse duplicate handle honestly
     if let Ok(Some(_)) = state.bots().get_bot_by_name(&spec.name).await {
         return (
             StatusCode::OK,
@@ -953,9 +894,6 @@ async fn create_bot(
     State(state): State<AppState>,
     Json(input): Json<CreateBotRequest>,
 ) -> Response {
-    // The forge is the bot crate's business, and it reports what it did. The
-    // host used to write its own step list by hand - including "smoke_test",
-    // which nothing ran - and claim the bot had been verified.
     let request = phoenix_bot::ForgeRequest {
         name: input.name.clone(),
         display_name: input.display_name.clone(),
@@ -1032,8 +970,6 @@ struct WorkerListQuery {
     limit: Option<usize>,
 }
 
-/// This endpoint reports recent bot heartbeats. A fresh heartbeat is a liveness
-/// signal, not proof of an open worker socket or dispatch capacity.
 async fn list_workers(state: ScopedAppState, Query(query): Query<WorkerListQuery>) -> Response {
     let limit = query.limit.unwrap_or(250).clamp(1, 500);
     let bots = match state.bots().list_bots(None, None, limit).await {
@@ -1465,8 +1401,6 @@ async fn set_kill_switch(
     }
 }
 
-// ------------------------------------------------------------------ messaging handlers
-
 #[derive(Deserialize)]
 struct DmRequest {
     #[serde(alias = "target", alias = "recipient")]
@@ -1587,8 +1521,6 @@ async fn ack_message(
     }
 }
 
-// ------------------------------------------------------------------ swarm handlers
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SwarmMemberInput {
@@ -1669,9 +1601,6 @@ async fn create_swarm(
         },
         None => None,
     };
-    // The specification lint runs before the swarm is registered. In the default `warn`
-    // mode the findings are reported and the swarm is registered; in `refuse` mode a plan
-    // that could not succeed is refused rather than discovered to be unusable later.
     if state.config.security.plan_lint.trim() == "refuse" {
         if let Some(reason) = lint_refuses(&state, goal_id).await {
             return api_error(StatusCode::CONFLICT, &reason);
@@ -1691,8 +1620,6 @@ async fn create_swarm(
         .await
     {
         Ok(swarm) => {
-            // The lint's findings travel with the answer even when they do not refuse the
-            // registration: an operator should see what is questionable about the plan.
             let findings = lint_findings(&state, goal_id).await;
             (
                 StatusCode::CREATED,
@@ -1707,11 +1634,6 @@ async fn create_swarm(
     }
 }
 
-/// Create an Alpha-shaped swarm from a goal and optional independent work items.
-///
-/// Phoenix stores executable work as an owner-scoped goal/task graph, then binds
-/// the swarm to that graph and a dispatchable bot. Only topologies the current
-/// Phoenix worker can execute are accepted; unsupported Alpha modes fail visibly.
 async fn create_alpha_swarm(
     state: AppState,
     principal: Principal,
@@ -1755,9 +1677,6 @@ async fn create_alpha_swarm(
         "auto" | "map_reduce" | "scatter_gather" | "hierarchical" | "debate" | "ensemble"
         | "coding_worktree" => SwarmStrategy::GoalDag,
         "parallel" => SwarmStrategy::ConcurrentWorkflow,
-        // read_fanout and critical_path_split change how the decomposer sizes
-        // and orders work rather than producing a fixed shape, so they still
-        // have no faithful Phoenix implementation.
         "read_fanout" | "critical_path_split" => {
             return api_error(
                 StatusCode::NOT_IMPLEMENTED,
@@ -1807,10 +1726,6 @@ async fn create_alpha_swarm(
         );
     }
     let owner = crate::memory_owner_for_principal(&principal);
-    // Alpha's admission fingerprint: the canonical request a key binds to. A
-    // replayed key with the same fingerprint returns the original swarm; a
-    // different fingerprint is a conflict, because one key silently creating a
-    // second swarm would defeat the retry it exists for.
     let idempotency_key = input
         .idempotency_key
         .as_deref()
@@ -1891,10 +1806,6 @@ async fn create_alpha_swarm(
         }
     }
     let bots = state.bots().scoped_to(&owner);
-    // Alpha's member binding: a create may name the bots that join the swarm.
-    // Every named bot must exist in the caller's roster — binding a bot that
-    // does not exist would create a swarm row that can never dispatch. When no
-    // members are supplied the single active bot is bound, exactly as before.
     let supplied_members: Vec<(String, Option<String>)> = if input.members.is_empty() {
         Vec::new()
     } else {
@@ -1950,26 +1861,18 @@ async fn create_alpha_swarm(
 
     let mut task_specs = if items.is_empty() {
         match mode.as_str() {
-            // Alpha's `_decompose_debate`: three independent evidence
-            // producers feeding one judge.
             "debate" => vec![
                 ("task-pro".to_owned(), format!("Argue in favor and detail high-value upsides/strengths for: {objective}"), Vec::<String>::new()),
                 ("task-con".to_owned(), format!("Analyze adversarial counterarguments, risks, and failure modes for: {objective}"), Vec::new()),
                 ("task-evidence".to_owned(), format!("Gather empirical evidence, benchmark figures, and citations for: {objective}"), Vec::new()),
                 ("task-judge".to_owned(), format!("Synthesize competing arguments, resolve contradictions, and deliver balanced verdict on: {objective}"), vec!["task-pro".to_owned(), "task-con".to_owned(), "task-evidence".to_owned()]),
             ],
-            // Alpha's `_decompose_ensemble`: three independently-angled
-            // solution drafts feeding one evaluator.
             "ensemble" => vec![
                 ("task-sol-1".to_owned(), format!("Formulate approach 1 (Simplicity & Reliability focus) for: {objective}"), Vec::new()),
                 ("task-sol-2".to_owned(), format!("Formulate approach 2 (Performance & High Scalability focus) for: {objective}"), Vec::new()),
                 ("task-sol-3".to_owned(), format!("Formulate approach 3 (Zero-Dependency & Security focus) for: {objective}"), Vec::new()),
                 ("task-evaluator".to_owned(), format!("Score and combine candidate approaches into an optimal synthesized strategy for: {objective}"), vec!["task-sol-1".to_owned(), "task-sol-2".to_owned(), "task-sol-3".to_owned()]),
             ],
-            // Alpha's `_decompose_coding_worktree`: a spec first, then two
-            // isolated implementation worktrees, tests over both, and one
-            // integration pass. The worktree paths travel in the plan
-            // document; the worker's cwd policy still applies.
             "coding_worktree" => vec![
                 ("task-spec".to_owned(), format!("Define component interface contracts and architectural boundaries for: {objective}"), Vec::new()),
                 ("task-backend".to_owned(), format!("Implement backend logic, routers and schemas in isolated worktree (.worktrees/backend-impl) for: {objective}"), vec!["task-spec".to_owned()]),
@@ -1980,11 +1883,6 @@ async fn create_alpha_swarm(
             _ => vec![("goal".to_owned(), "Execute coordinator swarm goal".to_owned(), Vec::new())],
         }
     } else if hierarchical {
-        // Alpha's hierarchical mode is a leader-sequenced pipeline. Phoenix
-        // expresses that structurally: one leader coordination task first,
-        // every item after it, one integration task last. The existing task
-        // worker executes the DAG in sequence; there is no separate leader
-        // process, and the plan says so.
         let mut specs = vec![(
             "leader".to_owned(),
             "Sequence and coordinate the swarm work".to_owned(),
@@ -2123,10 +2021,6 @@ async fn create_alpha_swarm(
             (task_id, parents)
         })
         .collect::<Vec<_>>();
-    // For auto mode the topology router reads the candidate graph and the
-    // route travels with the plan and the response. A route with
-    // `should_swarm = false` still persists — Alpha's rule that structural
-    // routing never deletes tasks — and the graph keeps the shape measured.
     let topology_route = if mode == "auto" && !task_specs.is_empty() {
         let deps = task_specs
             .iter()
@@ -2155,9 +2049,6 @@ async fn create_alpha_swarm(
         "consensus": Value::Null,
         "idempotency_key": idempotency_key,
         "admission_fingerprint": admission_fingerprint,
-        // Alpha's worktree-carrying decomposition: the declared paths travel
-        // in the plan so an operator can see the isolation layout, while the
-        // worker's own cwd policy remains the enforcement boundary.
         "worktrees": if mode == "coding_worktree" {
             json!({
                 "task-backend": ".worktrees/backend-impl",
@@ -2194,8 +2085,6 @@ async fn create_alpha_swarm(
             ),
         );
     }
-    // The bound members: the caller's named bots when supplied, otherwise the
-    // single dispatchable bot Alpha's single-worker default implies.
     let members = if supplied_members.is_empty() {
         vec![(bot.id.clone(), None)]
     } else {
@@ -2225,10 +2114,6 @@ async fn create_alpha_swarm(
             );
         }
     };
-    // The admission record lands only after the whole goal/plan/swarm
-    // registration succeeded, so a replayed key never binds a partially
-    // created swarm. If the write below fails, the caller may retry without
-    // the key: the fingerprint is deterministic in the request.
     if let Some(key) = &idempotency_key {
         if let Some(ledger) = state.capability_ledger.clone() {
             let ledger = ledger.scoped_to(&owner);
@@ -2309,9 +2194,6 @@ async fn create_alpha_swarm(
     (StatusCode::CREATED, Json(response)).into_response()
 }
 
-/// Alpha's replan-budget fields. They are not part of Phoenix's durable
-/// `SwarmBudget` struct; they travel in the goal's plan JSON, which is where
-/// the step supervisor reads them.
 #[derive(Debug, Clone, Copy, Default)]
 struct AlphaReplanLimits {
     max_replans: Option<u32>,
@@ -2377,7 +2259,6 @@ fn alpha_swarm_budget(mut value: Value) -> Result<(SwarmBudget, AlphaReplanLimit
     }
 }
 
-/// The plan of a goal, in the shape the projection and the lint read it.
 async fn plan_of(
     state: &AppState,
     goal_id: GoalId,
@@ -2408,9 +2289,6 @@ async fn plan_of(
     plan
 }
 
-/// The reason the lint refuses the goal's plan, when it does.
-///
-/// A goal with no plan is not refused: the swarm may be the thing that plans the work.
 async fn lint_refuses(state: &AppState, goal_id: GoalId) -> Option<String> {
     let plan = plan_of(state, goal_id).await;
     if plan.is_empty() {
@@ -2435,7 +2313,6 @@ async fn lint_refuses(state: &AppState, goal_id: GoalId) -> Option<String> {
     }
 }
 
-/// The findings of the specification lint for a goal's plan, whether or not they refuse.
 async fn lint_findings(
     state: &AppState,
     goal_id: GoalId,
@@ -2445,10 +2322,6 @@ async fn lint_findings(
     phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref())
 }
 
-/// The template of a bot, ready to be written to a `.alphabot.json` file.
-///
-/// The export is scanned before it leaves: a template that holds a secret is refused, and
-/// the refusal names the field rather than repeating the value.
 async fn export_bot_template(
     State(state): State<AppState>,
     axum::extract::Path(bot_id): axum::extract::Path<String>,
@@ -2481,10 +2354,6 @@ async fn export_bot_template(
     Json(json!({"exported": true, "template": template})).into_response()
 }
 
-/// Import a bot template.
-///
-/// The import is scanned before the bot is created: a template that holds a secret is
-/// refused, and the refusal names the field rather than repeating the value.
 async fn import_bot_template(
     State(state): State<AppState>,
     Json(template): Json<serde_json::Value>,
@@ -2548,14 +2417,6 @@ async fn import_bot_template(
     }
 }
 
-/// The Bot Forge Doctor.
-///
-/// The doctor reads the roster and reports what looks wrong with it. It is a check, not a
-/// repair: a bot that is paused, a routine that runs too often, a bot that can reach a
-/// shell on the real host, a bot with no journal, and a sandbox the host cannot use.
-///
-/// Every finding names the bot it is about and the rule that produced it, so an operator can
-/// judge it rather than act on it blindly.
 async fn bot_doctor(State(state): State<AppState>) -> Response {
     let bots = match state.bots().list_bots(None, None, 500).await {
         Ok(bots) => bots,
@@ -2570,7 +2431,6 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
     let mut findings: Vec<Value> = Vec::new();
 
     for bot in &bots {
-        // An open blocker: the bot is paused and says why.
         if bot.state == "paused" {
             findings.push(json!({
                 "bot": bot.name,
@@ -2579,7 +2439,6 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
                 "rule": "a paused bot is waiting for something; the reason says what",
             }));
         }
-        // A shell-capable bot on the real host.
         let toolsets = bot.toolsets.to_lowercase();
         if toolsets.contains("shell") && sandbox_mode == "trusted_local" {
             findings.push(json!({
@@ -2589,7 +2448,6 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
                 "rule": "a shell-capable bot needs an enforced sandbox, not a trusted local host",
             }));
         }
-        // A missing journal: the bot has never recorded an event.
         let events = state
             .bots()
             .bot_events(&bot.id, 1)
@@ -2603,7 +2461,6 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
                 "rule": "a bot that has never recorded anything cannot be audited",
             }));
         }
-        // Over-frequent routines: a routine that runs far more often than it should.
         for routine in state
             .store
             .list_bot_routines(&bot.name)
@@ -2621,7 +2478,6 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
         }
     }
 
-    // An unusable sandbox backend.
     if !sandbox_available && sandbox_mode != "trusted_local" {
         findings.push(json!({
             "bot": Value::Null,
@@ -2725,10 +2581,6 @@ async fn get_swarm(
         Ok(view) => view,
         Err(error) => return phoenix_error(error),
     };
-    // Alpha's detail document *is* the plan: the shared UI reads `status`,
-    // `objective`, `progress`, `mode`, `tasks` and `metrics` at the top level.
-    // Phoenix's previous projection is nested under `data` instead, and the
-    // aggregate that used to occupy `tasks` moves to `task_summary` unchanged.
     let mut body = match view.plan {
         Value::Object(map) => map,
         _ => {
@@ -2857,11 +2709,6 @@ async fn remove_swarm_member(
     }
 }
 
-/// `GET /api/swarms/{swarm_id}/events` — Alpha's ordered audit list.
-///
-/// The body is a bare array, which is the shape the shared UI deserialises, and
-/// each row carries Alpha's `sequence`/`event_type`/`timestamp` names alongside
-/// Phoenix's `seq`/`kind`/`created_at`.
 async fn swarm_events(
     State(state): State<AppState>,
     principal: Principal,
@@ -2872,7 +2719,6 @@ async fn swarm_events(
     if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
-    // Alpha's route clamps the window to 1..500 and defaults to 50.
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     match repository.swarm_events(&swarm_id, limit).await {
         Ok(mut rows) => {
@@ -3169,9 +3015,6 @@ async fn swarm_tasks(
     Json(json!({"data": data, "checkpoint_history_truncated": events.len() == 500})).into_response()
 }
 
-/// Project the newest checkpoint per task from the bounded, reverse-sequenced swarm event page.
-/// The response carries an explicit truncation bit so clients do not interpret an omitted older
-/// checkpoint as proof that no checkpoint was ever recorded.
 fn latest_swarm_checkpoints(events: &[WorkforceEventRow]) -> HashMap<String, Value> {
     let mut checkpoints = HashMap::new();
     for event in events
@@ -3197,10 +3040,6 @@ fn latest_swarm_checkpoints(events: &[WorkforceEventRow]) -> HashMap<String, Val
     checkpoints
 }
 
-/// Inspect the workflow graph of the tasks this swarm owns.
-///
-/// The report is scoped to the swarm's explicit task assignments, so it shows the shape of the
-/// work this swarm is responsible for rather than the whole goal plan.
 async fn swarm_graph(
     State(state): State<AppState>,
     principal: Principal,
@@ -3246,7 +3085,6 @@ async fn swarm_graph(
         Ok(edges) => edges,
         Err(error) => return phoenix_error(error),
     };
-    // Only edges whose two endpoints belong to this swarm describe the swarm's own workflow.
     let edges = all_edges
         .into_iter()
         .filter(|(task_id, depends_on)| owned.contains(task_id) && owned.contains(depends_on))
@@ -3391,9 +3229,6 @@ async fn review_swarm_plan(
             );
         }
     };
-    // An approved swarm plan is the executable goal plan. Compile and validate it
-    // before allowing the repository to mark the revision approved. Storage repeats
-    // all reconciliation checks inside the installation transaction.
     let mut executable_plan = None;
     if approve {
         let revisions = match swarm_repository(&state, &principal)
@@ -3672,14 +3507,11 @@ mod tests {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
-        // A trusted local host does not enforce a sandbox, so a shell-capable bot is
-        // exactly what the doctor must report.
         config.security.process_sandbox = phoenix_core::ProcessSandboxMode::TrustedLocal;
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
 
-        // A bot that has recorded nothing is reported by the doctor.
         let response = app
             .clone()
             .oneshot(
@@ -3715,8 +3547,6 @@ mod tests {
             .iter()
             .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
 
-        // A template that holds a secret is refused at the door, and the refusal names
-        // the field rather than repeating the value.
         let response = app
             .clone()
             .oneshot(
@@ -3738,7 +3568,6 @@ mod tests {
         let rendered = serde_json::to_string(&body).unwrap();
         assert!(!rendered.contains("abcdefghijklmnop"));
 
-        // The export of a clean bot carries the template.
         let response = app
             .oneshot(
                 Request::get(format!("/api/bots/{bot_id}/template"))
@@ -3854,8 +3683,6 @@ mod tests {
             0.25
         );
         assert_eq!(telemetry["subtask_completion_ratio"]["state"], "spurious");
-        // No task recorded both timestamps, so overlap stays unmeasured instead
-        // of being reported as a serial run.
         assert_eq!(telemetry["parallelism_realised"]["state"], "unknown");
         assert_eq!(telemetry["risk_signals"][0], "spurious_parallelism");
     }
@@ -3874,8 +3701,6 @@ mod tests {
             "cargo test --workspace"
         );
         assert_eq!(row["token_usage"]["total_tokens"], 0);
-        // No Phoenix measurement exists for per-task tool calls, so the key is
-        // absent rather than a fabricated zero.
         assert!(row.get("tool_calls").is_none());
 
         let claimed = alpha_swarm_task_json(&task.task, Some("bot-1"), &[]);

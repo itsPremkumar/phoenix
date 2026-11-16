@@ -1,66 +1,34 @@
-//! The arena: a single-elimination bracket over strategy cards.
-//!
-//! The arena runs one task through several strategies and keeps the best one. The rules are
-//! the ones that make a tournament meaningful:
-//!
-//! * **One task, several strategies.** Every strategy answers the same task; the arena
-//!   does not let a strategy see another's answer.
-//! * **A blind comparison.** The judge does not know which strategy produced an answer,
-//!   so the order it sees them in cannot decide the winner.
-//! * **A deterministic tie-break.** When the judge cannot separate two answers, the
-//!   arena falls back to a fixed rule and says so, rather than picking by chance.
-//! * **A budget.** The tournament stops when the budget is spent, and the result says
-//!   whether it finished.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// One strategy's answer to the task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Card {
-    /// The strategy that produced the answer.
     pub strategy: String,
-    /// The answer.
     pub answer: String,
-    /// The judge's score, between zero and one.
     pub score: f64,
-    /// Whether the answer was judged at all.
     pub judged: bool,
 }
 
-/// The result of one match.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Match {
-    /// The round the match belongs to, starting at one.
     pub round: usize,
-    /// The strategy that won, when one did.
     pub winner: Option<String>,
-    /// The strategies that took part.
     pub participants: Vec<String>,
-    /// The reason the winner won.
     pub reason: String,
 }
 
-/// The result of a tournament.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tournament {
-    /// The task every strategy answered.
     pub task: String,
-    /// Every card, in the order they were judged.
     pub cards: Vec<Card>,
-    /// The matches that were played.
     pub matches: Vec<Match>,
-    /// The winning strategy, when there is one.
     pub winner: Option<String>,
-    /// Whether the tournament finished within its budget.
     pub complete: bool,
-    /// Why the tournament stopped.
     pub stop_reason: String,
 }
 
 impl Tournament {
-    /// The JSON shape of the result.
     pub fn to_json(&self) -> Value {
         json!({
             "task": self.task,
@@ -97,14 +65,10 @@ impl Tournament {
 
 use serde_json::{json, Value};
 
-/// The rules of a tournament.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArenaRules {
-    /// The maximum number of rounds.
     pub max_rounds: usize,
-    /// The maximum number of strategies.
     pub max_strategies: usize,
-    /// The maximum number of characters of context each judge sees.
     pub max_answer_chars: usize,
 }
 
@@ -118,18 +82,8 @@ impl Default for ArenaRules {
     }
 }
 
-/// The score a judge gave each answer, keyed by the strategy.
-///
-/// The judge sees the answers in a blinded order: the strategy names are not part of what
-/// it reads.
 pub type Judgements = BTreeMap<String, f64>;
 
-/// Run the tournament.
-///
-/// The cards are the strategies' answers and the judgements are the judge's scores. The
-/// bracket is single elimination: each match pairs two cards and the better score goes
-/// through. A tie is broken by the strategy name, so the result never depends on the order
-/// the cards arrived in.
 pub fn run(
     task: &str,
     cards: &[Card],
@@ -157,8 +111,6 @@ pub fn run(
             if card.answer.len() > rules.max_answer_chars {
                 card.answer = card.answer.chars().take(rules.max_answer_chars).collect();
             }
-            // The judge's score fills in the card that the judge did not score, so a card
-            // that was never judged cannot win.
             if let Some(score) = judgements.get(&card.strategy) {
                 card.score = *score;
                 card.judged = true;
@@ -191,14 +143,12 @@ pub fn run(
             };
             let right = entries.get(index + 1).cloned();
             let Some(right) = right else {
-                // An odd card goes through without a match.
                 next.push(left);
                 index += 1;
                 continue;
             };
             let participants = vec![left.strategy.clone(), right.strategy.clone()];
             let (winner, reason) = if left.judged != right.judged {
-                // A card that was not judged cannot win against one that was.
                 let winner = if left.judged {
                     left.clone()
                 } else {
@@ -211,8 +161,6 @@ pub fn run(
             } else if right.score > left.score {
                 (right.clone(), "the higher score won".to_string())
             } else {
-                // A tie is broken by the name, so the result never depends on the order
-                // the cards arrived in.
                 let winner = if left.strategy <= right.strategy {
                     left.clone()
                 } else {

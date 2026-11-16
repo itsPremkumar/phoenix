@@ -4,8 +4,6 @@ use derive_builder::Builder;
 
 use super::{chat_message::ChatMessage, tools::ToolSpec, traits::Tool};
 
-/// A chat completion request represents a series of chat messages and tool interactions that can
-/// be send to any LLM.
 #[derive(Builder, Clone, PartialEq, Debug)]
 #[builder(setter(into, strip_option))]
 pub struct ChatCompletionRequest<'a> {
@@ -19,17 +17,14 @@ impl<'a> ChatCompletionRequest<'a> {
         ChatCompletionRequestBuilder::default()
     }
 
-    /// Returns the chat messages included in the request.
     pub fn messages(&self) -> &[ChatMessage] {
         self.messages.as_ref()
     }
 
-    /// Returns the tool specifications currently attached to the request.
     pub fn tools_spec(&self) -> &BTreeSet<ToolSpec> {
         &self.tools_spec
     }
 
-    /// Returns an owned request with `'static` data.
     pub fn to_owned(&self) -> ChatCompletionRequest<'static> {
         ChatCompletionRequest {
             messages: Cow::Owned(self.messages.iter().map(ChatMessage::to_owned).collect()),
@@ -66,7 +61,6 @@ impl ChatCompletionRequestBuilder<'_> {
         self
     }
 
-    /// Adds multiple tools by deriving their specs from the provided instances.
     pub fn tools<I, T>(&mut self, tools: I) -> &mut Self
     where
         I: IntoIterator<Item = T>,
@@ -79,7 +73,6 @@ impl ChatCompletionRequestBuilder<'_> {
         self.tool_specs(specs)
     }
 
-    /// Adds a single tool instance to the request by deriving its spec.
     pub fn tool<T>(&mut self, tool: T) -> &mut Self
     where
         T: Into<Box<dyn Tool>>,
@@ -88,7 +81,6 @@ impl ChatCompletionRequestBuilder<'_> {
         self.tool_specs(std::iter::once(boxed.tool_spec()))
     }
 
-    /// Extends the request with additional tool specifications.
     pub fn tool_specs<I>(&mut self, specs: I) -> &mut Self
     where
         I: IntoIterator<Item = ToolSpec>,
@@ -98,7 +90,6 @@ impl ChatCompletionRequestBuilder<'_> {
         self
     }
 
-    /// Adds a single chat message to the request
     pub fn message(&mut self, message: impl Into<ChatMessage>) -> &mut Self {
         let mut messages = self
             .messages
@@ -111,7 +102,6 @@ impl ChatCompletionRequestBuilder<'_> {
         self
     }
 
-    /// Extends the request with multiple chat messages.
     pub fn messages_iter<I>(&mut self, messages: I) -> &mut Self
     where
         I: IntoIterator<Item = ChatMessage>,

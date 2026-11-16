@@ -1,5 +1,3 @@
-//! Assistant, thread, and run compatibility record types.
-
 pub const ASSISTANT_PREFIX: &str = "asst";
 
 pub const THREAD_PREFIX: &str = "thread";

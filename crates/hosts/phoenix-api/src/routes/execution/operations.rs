@@ -1,9 +1,3 @@
-//! The operations routes: readiness, metrics, the system monitor, the console, notifications,
-//! benchmarks, credentials and the feature listing.
-//!
-//! These are the read-mostly surfaces an operator uses to see whether Phoenix is healthy and
-//! what it has been doing. Every route reports real persisted state; none of them simulate.
-
 use std::str::FromStr;
 
 use axum::extract::{Path, Query, State};
@@ -134,10 +128,8 @@ async fn usage_totals(
     }
 }
 
-/// The operations routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Operations.
         .route("/api/ops/status", get(ops_status))
         .route("/api/ops/version", get(ops_version))
         .route("/api/ops/runtime", get(ops_runtime))
@@ -155,36 +147,28 @@ pub fn router() -> Router<AppState> {
             "/api/security/audit",
             get(security_audit).post(security_audit),
         )
-        // The failure taxonomy.
         .route("/api/failures/taxonomy", get(failure_taxonomy))
-        // The metacognitive supervision and the execution modes.
         .route("/api/runs/{run_id}/supervision", get(run_supervision))
         .route("/api/ops/execution-modes", get(execution_modes))
-        // The predictive RSI service.
         .route("/api/intelligence/forecast", get(rsi_forecast))
         .route("/api/intelligence/calibration", get(rsi_calibration))
-        // Artifact lineage.
         .route("/api/artifacts", get(artifact_lineage))
         .route("/api/runs/{run_id}/artifacts", get(run_artifacts))
-        // SurrealDB-backed concurrent file-write coordination.
         .route("/api/file-write-intents", get(file_write_intents))
         .route(
             "/api/file-write-intents/{intent_id}/reconcile",
             post(reconcile_file_write_intent),
         )
-        // System monitor.
         .route("/api/system/vitals", get(system_vitals))
         .route("/api/system/capabilities", get(system_capabilities))
         .route("/api/system/history", get(system_history))
         .route("/api/system/alerts", get(system_alerts))
         .route("/api/system/processes", get(system_processes))
         .route("/api/system/network/interfaces", get(system_interfaces))
-        // Console.
         .route("/api/console/stats", get(console_stats))
         .route("/api/console/runs", get(console_runs))
         .route("/api/console/usage", get(console_usage))
         .route("/api/console/insights", get(console_insights))
-        // Notifications.
         .route(
             "/api/notifications",
             get(list_notifications).post(create_notification),
@@ -197,7 +181,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/notifications/read-all", post(read_all))
         .route("/api/notifications/{notification_id}/read", post(read_one))
         .route("/api/notifications/test", get(test_notification))
-        // Benchmarks and credentials.
         .route("/api/benchmarks/suites", get(benchmark_suites))
         .route("/api/benchmarks/results", get(benchmark_results))
         .route("/api/benchmarks/suites/{name}/run", post(run_benchmark))
@@ -210,38 +193,31 @@ pub fn router() -> Router<AppState> {
             "/api/credentials/clear",
             post(clear_credentials).delete(clear_credentials),
         )
-        // Miscellaneous.
         .route("/api/suggestions/config", get(suggestions_config))
         .route("/api/input-polish", post(input_polish))
         .route("/api/features", get(features))
 }
 
-/// Query for the console's run listing.
 #[derive(Debug, Deserialize)]
 pub struct RunQuery {
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// Query for the notification listing.
 #[derive(Debug, Deserialize)]
 pub struct NotificationQuery {
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
-    /// Show only the records that are not read.
     #[serde(default)]
     pub unread_only: bool,
-    /// The kinds to show, comma separated. An empty list shows every kind.
     #[serde(default)]
     pub types: Option<String>,
-    /// The minimum urgency to show. Anything below it is hidden, not deleted.
     #[serde(default)]
     pub min_priority: Option<String>,
 }
 
-/// Body of `POST /api/notifications`.
 #[derive(Debug, Deserialize)]
 pub struct CreateNotification {
     pub title: String,
@@ -253,14 +229,11 @@ pub struct CreateNotification {
     pub subject: Option<Value>,
 }
 
-/// Body of `PATCH /api/notifications/preferences`.
 #[derive(Debug, Deserialize)]
 pub struct SetPreferences {
-    /// The preferences, as a map of kind to `{"enabled": bool, "channel": "..."}`.
     pub preferences: std::collections::BTreeMap<String, Value>,
 }
 
-/// Body of `POST /api/credentials/pending`.
 #[derive(Debug, Deserialize)]
 pub struct RequestCredential {
     pub provider: String,
@@ -270,19 +243,14 @@ pub struct RequestCredential {
     pub reason: Option<String>,
 }
 
-/// Body of `POST /api/credentials/submit`.
 #[derive(Deserialize)]
 pub struct SubmitCredential {
     pub provider: String,
-    /// The credential itself. The handler encrypts it before writing to the owner-scoped vault.
     pub secret: String,
     #[serde(default)]
     pub name: Option<String>,
 }
 
-/// Encrypt and persist one owner-scoped credential using the same vault contract as the
-/// public credential submission endpoint. The plaintext is never written to the ledger or
-/// returned to an API caller.
 pub(crate) async fn store_credential_secret(
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     owner_id: &str,
@@ -341,9 +309,6 @@ pub(crate) async fn store_credential_secret(
     Ok(credential_ref)
 }
 
-/// Resolve an owner-scoped credential reference for an internal runtime consumer.
-/// This helper never returns the value through an HTTP response; callers should only
-/// expose it to the client that needs to construct an authenticated request.
 pub async fn resolve_credential_ref(
     state: &AppState,
     principal: &Principal,
@@ -402,29 +367,18 @@ pub async fn resolve_credential_ref(
     Ok(phoenix_security::Secret::new(plaintext))
 }
 
-/// Body of `POST /api/benchmarks/suites/{name}/run`.
 #[derive(Debug, Deserialize)]
 pub struct RunBenchmark {
     #[serde(default)]
     pub cases: Vec<Value>,
 }
 
-/// Body of `POST /api/input-polish`.
 #[derive(Debug, Deserialize)]
 pub struct PolishInput {
     pub text: String,
 }
 
-/// The last observed database health: `-1` unknown, `0` failed, `1` healthy.
-///
-/// The embedded SurrealDB engine runs every query through one datastore actor,
-/// so an awaited health check queues behind every transcript read in flight. The
-/// operator UI probes this route on a timer and after a visibility change; when
-/// the probe queues behind a busy store it times out and the UI reports the
-/// backend as disconnected even though it is serving. This value is therefore
-/// refreshed in the background and read without waiting.
 static DATABASE_HEALTH: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
-/// Epoch milliseconds of the last refresh start, so refreshes cannot pile up.
 static DATABASE_HEALTH_REFRESH_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
@@ -434,8 +388,6 @@ async fn ops_status(State(state): State<AppState>) -> Response {
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0);
     let last = DATABASE_HEALTH_REFRESH_MS.load(std::sync::atomic::Ordering::Relaxed);
-    // One refresh per two seconds at most; the compare-exchange claims it so a
-    // burst of probes schedules one check rather than one per request.
     if now.saturating_sub(last) >= 2_000
         && DATABASE_HEALTH_REFRESH_MS
             .compare_exchange(
@@ -460,7 +412,6 @@ async fn ops_status(State(state): State<AppState>) -> Response {
         "status": match observed {
             1 => "ok",
             0 => "degraded",
-            // Not measured yet. This is a third state, never a healthy guess.
             _ => "unknown",
         },
         "version": phoenix_core::VERSION,
@@ -580,8 +531,6 @@ async fn ops_integration_health(State(state): State<AppState>) -> Response {
                 "category": status.category.as_ref().map(|category| {
                     format!("{}.{}", category.category, category.subcategory)
                 }),
-                // Preserve the flattened field for existing operations clients while
-                // exposing the typed plugin taxonomy for filtering and typed consumers.
                 "category_detail": status.category.as_ref().map(|category| json!({
                     "category": category.category,
                     "subcategory": category.subcategory,
@@ -662,39 +611,19 @@ async fn ops_context_windows(State(state): State<AppState>) -> Response {
     Json(json!({"data": models})).into_response()
 }
 
-/// The endpoints a connectivity reading probes.
-///
-/// Well-known anycast resolvers addressed by literal IP, so a reading never
-/// depends on DNS working — the thing being measured must not be a prerequisite
-/// for measuring it. The port is 53/TCP, the same mechanism the host monitor
-/// uses, and it is a TCP connect only: no request, no payload, no provider quota.
 const CONNECTIVITY_TARGETS: [(&str, &str, u16); 3] = [
     ("cloudflare-dns", "1.1.1.1", 53),
     ("google-dns", "8.8.8.8", 53),
     ("quad9-dns", "9.9.9.9", 53),
 ];
 
-/// One TCP connect probe's bound. A target that has not answered in this window
-/// is unreachable *now*; waiting longer would make the reading useless.
 const CONNECTIVITY_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// Probe the link and build the connectivity reading the operator UI reads.
-///
-/// The shape is the durable-runtime connectivity contract: a four-state reading
-/// (`online`/`degraded`/`offline`/`unknown`) with per-endpoint round-trips and
-/// whether a network operation may be attempted. The probe runs on a blocking
-/// thread because `connect_timeout` is a blocking call.
-///
-/// `recheck` marks an operator-triggered measurement. The reading is the same
-/// measurement either way; the flag only reports that the probe was asked for
-/// rather than read from a schedule, so the UI never has to guess what it saw.
 async fn connectivity_payload(recheck: bool) -> Value {
     let probed = tokio::task::spawn_blocking(|| {
         let mut targets = Vec::new();
         let mut latencies: Vec<f64> = Vec::new();
         for (name, host, port) in CONNECTIVITY_TARGETS {
-            // Every target is a static literal, so this parse cannot fail; a
-            // failure would be a programming error rather than a link state.
             let Ok(target) = format!("{host}:{port}").parse::<std::net::SocketAddr>() else {
                 targets.push(json!({
                     "name": name,
@@ -746,8 +675,6 @@ async fn connectivity_payload(recheck: bool) -> Value {
     };
     let probed_targets = targets.len();
 
-    // A probe that produced no row at all could not run, and that is `unknown` —
-    // never `offline`, because a broken probe is not a dead link.
     let (state, state_detail) = match (targets.is_empty(), latencies.is_empty()) {
         (true, _) => (
             "unknown",
@@ -778,8 +705,6 @@ async fn connectivity_payload(recheck: bool) -> Value {
         "reason": "",
         "state": state,
         "state_detail": state_detail,
-        // Not knowing is not knowing the link is down: only a confirmed outage
-        // forbids attempting a network operation.
         "allows_network_attempt": state != "offline",
         "latency_ms": latency_ms,
         "monitoring": true,
@@ -792,8 +717,6 @@ async fn connectivity_payload(recheck: bool) -> Value {
             "poll_interval_seconds": Value::Null,
             "backoff_max_seconds": Value::Null,
         },
-        // The runtime parks work in the durable store, so the park plane is
-        // durable; there is no separate session registry to report.
         "parked_durability": "durable",
         "parked_sessions": Value::Null,
         "recheck": Value::Null,
@@ -848,31 +771,22 @@ async fn security_audit(State(state): State<AppState>, principal: Principal) -> 
     .into_response()
 }
 
-/// The `?minutes=` window for `/api/system/history`.
 #[derive(Deserialize)]
 struct HistoryQuery {
     minutes: Option<u64>,
 }
 
-/// The `?limit=`/`?sort=` controls for `/api/system/processes`.
 #[derive(Deserialize)]
 struct ProcessesQuery {
     limit: Option<usize>,
     sort: Option<String>,
 }
 
-/// Byte counts the UI reports in megabytes.
 fn mb(bytes: u64) -> u64 {
     (bytes as f64 / 1_048_576.0) as u64
 }
 
-/// One sampling pass on the blocking pool, off the async runtime.
-///
-/// The sampler enumerates the process table and probes the network, so it must never
-/// run on a worker thread the runtime needs to answer other requests.
 async fn sample_vitals(state: &AppState) -> Result<phoenix_vitals::Vitals, Response> {
-    // The Arc is cloned so the blocking task owns its own handle; locking with
-    // `blocking_lock` inside the closure keeps the `'static` bound spawn requires.
     let sampler = state.vitals_sampler.clone();
     let sampled = tokio::task::spawn_blocking(move || {
         let mut sampler = sampler.blocking_lock();
@@ -904,7 +818,6 @@ async fn system_vitals(State(state): State<AppState>, principal: Principal) -> R
         "ok"
     };
     Json(json!({
-        // The UI reads `timestamp` as epoch seconds, not an RFC 3339 string.
         "timestamp": vitals.epoch_seconds,
         "health": health,
         "memory": {
@@ -922,7 +835,6 @@ async fn system_vitals(State(state): State<AppState>, principal: Principal) -> R
                 "percent": vitals.swap.used_percent,
             },
         },
-        // Every mount, as an array, so the storage block renders each one.
         "disks": vitals.disks.iter().map(|disk| {
             json!({
                 "mount": disk.mount,
@@ -942,8 +854,6 @@ async fn system_vitals(State(state): State<AppState>, principal: Principal) -> R
             "frequency_mhz": vitals.cpu.frequency_mhz,
             "min_frequency_mhz": vitals.cpu.min_frequency_mhz,
             "max_frequency_mhz": vitals.cpu.max_frequency_mhz,
-            // Windows reports an all-zero load average that is not a measurement, so
-            // the numbers are only forwarded where the OS actually reports a load.
             "load": if cfg!(windows) {
                 Value::Null
             } else {
@@ -1043,8 +953,6 @@ async fn system_history(
 ) -> Response {
     use serde_json::json;
     let _ = principal;
-    // Take a pass so the newest point is present, then read the ring buffer the
-    // shared sampler has actually accumulated. No point is ever fabricated.
     if let Err(response) = sample_vitals(&state).await {
         return response;
     }
@@ -1073,8 +981,6 @@ async fn system_history(
 
 async fn system_alerts(State(state): State<AppState>, principal: Principal) -> Response {
     use serde_json::json;
-    // Host alerts come from the live sampler's thresholds; run failures come from
-    // the persisted store. Both are real measurements, neither simulated.
     let host_alerts: Vec<_> = match sample_vitals(&state).await {
         Ok(vitals) => vitals
             .alerts
@@ -1091,7 +997,6 @@ async fn system_alerts(State(state): State<AppState>, principal: Principal) -> R
                 })
             })
             .collect(),
-        // A failed host sample must not erase the run failures below.
         Err(_) => Vec::new(),
     };
     let runs = recent_runs(&state, &principal, 1000).await;
@@ -1115,7 +1020,6 @@ async fn system_alerts(State(state): State<AppState>, principal: Principal) -> R
         .count_unread_notifications()
         .await
         .unwrap_or(0);
-    // The UI reads the list from `alerts`, not `data`.
     Json(json!({"alerts": alerts, "unread_notifications": outstanding})).into_response()
 }
 
@@ -1128,7 +1032,6 @@ async fn system_processes(
     let _ = principal;
     let limit = query.limit.unwrap_or(10).clamp(1, 100);
     let by_memory = query.sort.as_deref() == Some("memory");
-    // A pass refreshes the process table the ranking then reads.
     if let Err(response) = sample_vitals(&state).await {
         return response;
     }
@@ -1147,8 +1050,6 @@ async fn system_processes(
             })
         })
         .collect();
-    // The list travels under the key the UI asked for; a `processes: null` would
-    // mean the host cannot enumerate processes at all, which is not the case here.
     let payload = if by_memory {
         json!({"top_memory": rows})
     } else {
@@ -1164,14 +1065,10 @@ async fn system_processes(
 
 async fn system_interfaces(State(state): State<AppState>) -> Response {
     use serde_json::json;
-    // Take a pass so the interface counters are current, then read them from the
-    // same sampler the vitals view uses.
     let vitals = match sample_vitals(&state).await {
         Ok(vitals) => vitals,
         Err(response) => return response,
     };
-    // sysinfo enumerates interfaces on every supported host, so this read is not
-    // degraded; an empty list would mean the host reported no interfaces at all.
     let ifaces: Vec<_> = vitals
         .network
         .interfaces
@@ -1207,9 +1104,6 @@ async fn console_stats(State(state): State<AppState>, principal: Principal) -> R
         .await
         .unwrap_or_default();
     let totals = usage_totals(&state, &principal, None).await;
-    // The agent roster is the one counter that can arrive unreadable: it comes
-    // from the roster rather than from a query. A failed read is reported
-    // with its reason, never as a workspace with no agents.
     let bot_repository = state
         .bot_repository
         .clone()
@@ -1261,9 +1155,6 @@ async fn console_runs(
     let runs = recent_runs(&state, &principal, limit).await;
     let mut data = Vec::with_capacity(runs.len());
     for run in &runs {
-        // The conversation's title is a join: the run holds the thread's id,
-        // and the thread holds the title. A run whose conversation is gone
-        // reports no title rather than an empty one.
         let thread_title = match phoenix_core::ThreadId::from_str(&run.thread_id) {
             Ok(thread_id) => conversation_repository(&state, &principal)
                 .get_thread(thread_id)
@@ -1317,10 +1208,6 @@ async fn console_insights(State(state): State<AppState>, principal: Principal) -
     .into_response()
 }
 
-/// The patterns the supervisor found in one run.
-///
-/// The supervisor reads the run's own event stream: it names the loops, the thrashing and
-/// the drift, with the rule that produced each finding. It never stops the run.
 async fn run_supervision(
     State(state): State<AppState>,
     principal: Principal,
@@ -1363,7 +1250,6 @@ async fn run_supervision(
     .into_response()
 }
 
-/// The execution modes the backend declares.
 async fn execution_modes() -> Response {
     let modes = phoenix_orchestrator::supervision::ExecutionMode::all()
         .iter()
@@ -1377,12 +1263,7 @@ async fn execution_modes() -> Response {
     Json(json!({"data": modes, "total": modes.len()})).into_response()
 }
 
-/// The advisory forecast for the next run.
-///
-/// The forecast is advisory: it never changes what a run does. It is read from the runs
-/// that finished, and the calibration is measured over the forecasts that were checked.
 async fn rsi_forecast(State(state): State<AppState>, principal: Principal) -> Response {
-    // Keep the forecast inside the authenticated owner's run history.
     let owner_id = memory_owner_for_principal(&principal);
     let outcomes = match state.run_repository.as_ref() {
         Some(repository) => repository.scoped_to(&owner_id).count_run_outcomes().await,
@@ -1410,7 +1291,6 @@ async fn rsi_forecast(State(state): State<AppState>, principal: Principal) -> Re
     }
 }
 
-/// How well the forecasts were.
 async fn rsi_calibration(State(state): State<AppState>) -> Response {
     let recorded = match state
         .operations_repository()
@@ -1437,11 +1317,6 @@ async fn rsi_calibration(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The failure taxonomy: every class and the rule that produced it.
-///
-/// The rule is part of the answer. A reader who cannot see how a class was reached has to
-/// trust the classification, and a taxonomy that is trusted rather than checked is a
-/// taxonomy that decays.
 async fn failure_taxonomy() -> Response {
     let classes = phoenix_core::NodeFailureClass::all()
         .iter()
@@ -1457,12 +1332,9 @@ async fn failure_taxonomy() -> Response {
     Json(json!({"data": classes, "total": classes.len()})).into_response()
 }
 
-/// The query for the artifact lineage.
 #[derive(Debug, Deserialize)]
 struct ArtifactQuery {
-    /// The workspace-relative path whose lineage is read.
     path: String,
-    /// The maximum number of writes to return.
     limit: Option<usize>,
 }
 
@@ -1543,10 +1415,6 @@ async fn reconcile_file_write_intent(
     }
 }
 
-/// The lineage of one path: every write, oldest first.
-///
-/// The chain is what makes an artifact auditable: each record names the digest of the
-/// content that was written and the digest of the content that was there before.
 async fn artifact_lineage(
     State(state): State<AppState>,
     principal: Principal,
@@ -1576,7 +1444,6 @@ async fn artifact_lineage(
     }
 }
 
-/// The artifacts one run produced.
 async fn run_artifacts(
     State(state): State<AppState>,
     principal: Principal,
@@ -1607,7 +1474,6 @@ async fn run_artifacts(
     }
 }
 
-/// The JSON shape of one lineage record.
 fn artifact_json(artifact: &phoenix_storage_surrealdb::artifacts::ArtifactLineage) -> Value {
     json!({
         "id": artifact.id,
@@ -1636,16 +1502,10 @@ async fn list_notifications(
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    // The contract the operator's bell reads, published by the server so the
-    // browser does not have to reshape what it was sent.
     let records = notifications
         .iter()
         .map(notification_contract)
         .collect::<Vec<_>>();
-    // The order and the filter are applied here, where the records are, so
-    // the browser receives the list the operator asked for rather than
-    // reshaping the list it was given. Filtering never deletes: a hidden
-    // record is still in history and still counted.
     let records = phoenix_contracts::sort_newest_first(records);
     let filter = phoenix_contracts::NotificationFilter {
         unread_only: query.unread_only,
@@ -1768,9 +1628,6 @@ async fn unread_count(State(state): State<AppState>, principal: Principal) -> Re
         Ok(count) => count as u64,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    // The count the badge reads. The contract keeps the field optional so a
-    // reader can tell a reported zero from an absent one, and it carries the
-    // label so the browser does not have to invent the "99+" rule.
     Json(phoenix_contracts::notifications::UnreadCount {
         unread_count: Some(count),
         badge: phoenix_contracts::unread_badge(Some(count)),
@@ -1929,8 +1786,6 @@ async fn pending_credentials(State(state): State<AppState>, principal: Principal
         Ok(rows) => rows,
         Err(error) => return crate::routes::parity::map_error(error),
     };
-    // Old global requests have no owner column. Expose them only to the local operator
-    // identity; authenticated human users see only records in their owner-scoped ledger.
     if local_operator {
         match state
             .operations_repository()
@@ -2168,7 +2023,6 @@ async fn input_polish(State(_state): State<AppState>, Json(body): Json<PolishInp
     if text.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the text must not be empty");
     }
-    // Polishing normalises whitespace and trims the result; it never invents content.
     let polished = text
         .lines()
         .map(str::trim_end)
@@ -2181,12 +2035,7 @@ async fn input_polish(State(_state): State<AppState>, Json(body): Json<PolishInp
 
 async fn features(State(state): State<AppState>) -> Response {
     let tools = state.tools.specs();
-    // The capabilities the operator's surfaces ask about, measured here rather
-    // than in the browser. Each one is on, off, or absent — and "off" means
-    // it was measured off, not that nobody looked.
     let mcp = tools.iter().any(|spec| spec.name.starts_with("mcp."));
-    // The batch worker is the subagent worker, and it runs when the
-    // orchestrator's worker is enabled.
     let subagents = state.config.orchestrator.enable_subagents;
     let browser_control_enabled = browser_control_enabled(&tools);
     let web_search_enabled = tool_enabled(&tools, "web_search");
@@ -2270,10 +2119,6 @@ mod feature_tests {
     }
 }
 
-/// One stored notification, as the contract reads it.
-///
-/// The record is the same wherever it is published: in the list, and when one
-/// is created.
 fn notification_contract(notification: &NotificationRow) -> phoenix_contracts::NotificationRecord {
     phoenix_contracts::notifications::record_from_row(
         &notification.id,

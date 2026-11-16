@@ -1,11 +1,3 @@
-//! Records direct-tool invocations, automated reviews, human waits, and batch completion.
-//!
-//! Prefixes and dependency paths can contain any work kind; this recorder adds tool and
-//! review and human-wait intervals, or Unknown for a dependency wait whose history is unavailable.
-//! Review callbacks must retain their invocation guard and bracket blocking automated
-//! reviews with the review guard's lifetime. Runtime lookup retains weak owners;
-//! execution-lock admission timing is separate.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -19,14 +11,12 @@ pub use runtime::ToolGateTiming;
 use phoenix_utils::critical_path::CriticalPath;
 use phoenix_utils::critical_path::WorkKind;
 
-/// Completion time and dependency history for one direct invocation.
 #[derive(Clone, Debug)]
 pub struct CompletedWork {
     pub ended_at: Instant,
     pub path: Option<CriticalPath>,
 }
 
-/// Tracks the last-finishing invocation after every invocation in a batch completes.
 #[derive(Clone, Default)]
 pub struct ToolBatchTiming(Arc<Mutex<BatchState>>);
 
@@ -37,7 +27,6 @@ struct BatchState {
 }
 
 impl ToolBatchTiming {
-    /// Returns the batch result only when no invocation remains active.
     pub fn completed(&self) -> Option<CompletedWork> {
         let state = self
             .0
@@ -69,7 +58,6 @@ impl ToolBatchTiming {
     }
 }
 
-/// Owns direct invocations; duplicate external call IDs invalidate attribution.
 #[derive(Clone, Default)]
 pub struct DirectToolTimings(Arc<Mutex<State>>);
 
@@ -94,7 +82,6 @@ struct DirectToolInvocation {
     batch: ToolBatchTiming,
 }
 
-/// Finishes this invocation on drop; later blocking-guard drops cannot affect another call.
 pub struct ToolTimingGuard {
     identity: Arc<()>,
     timings: DirectToolTimings,
@@ -107,7 +94,6 @@ enum BlockingKind {
     UserWait,
 }
 
-/// Records a blocking interval until dropped; user waits take precedence over reviews.
 pub struct ToolBlockingTimingGuard {
     kind: BlockingKind,
     identity: Arc<()>,
@@ -117,8 +103,6 @@ pub struct ToolBlockingTimingGuard {
 
 impl DirectToolInvocation {
     fn record_until(&mut self, now: Instant) {
-        // A human answer can block an automated review. Attribute that overlap once,
-        // to the human wait; all remaining invocation time is elapsed tool work.
         let kind = if self.active_user_waits > 0 {
             WorkKind::UserWait
         } else if self.active_auto_reviews > 0 {
@@ -150,7 +134,6 @@ impl DirectToolTimings {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Starts an invocation with its causal prefix, or no attribution when unavailable.
     pub fn start_direct_call(
         &self,
         call_id: &str,
@@ -169,8 +152,6 @@ impl DirectToolTimings {
         let path = if calls.is_empty() {
             path
         } else {
-            // External call IDs are not guaranteed unique. Keep each guard's
-            // completion separate, but do not guess which invocation a lookup names.
             for work in calls.iter_mut() {
                 work.path = None;
             }
@@ -192,7 +173,6 @@ impl DirectToolTimings {
         }
     }
 
-    /// Records a dependency wait for a unique call ID; missing history becomes unknown time.
     pub fn join(
         &self,
         call_id: &str,
@@ -239,7 +219,6 @@ impl DirectToolTimings {
         if owner_turn != turn_id {
             return None;
         }
-        // Retain the invocation identity across registry unlock and later ID reuse.
         owner.upgrade()
     }
 
@@ -274,12 +253,10 @@ impl State {
 }
 
 impl ToolTimingGuard {
-    /// Starts a review only for this invocation, including after external call ID reuse.
     pub fn start_review(&self) -> Option<ToolBlockingTimingGuard> {
         self.start_blocking(BlockingKind::AutoReview)
     }
 
-    /// Starts a human wait for this invocation, taking precedence over automated review.
     pub fn start_user_wait(&self) -> Option<ToolBlockingTimingGuard> {
         self.start_blocking(BlockingKind::UserWait)
     }
@@ -304,7 +281,6 @@ impl ToolTimingGuard {
         })
     }
 
-    /// Completes this invocation once; subsequent calls and drop have no effect.
     pub fn finish(&self) -> Option<CompletedWork> {
         self.timings.finish(&self.call_id, &self.identity)
     }

@@ -1,10 +1,3 @@
-//! The capture routes: the read-only view of the recorded provider traffic.
-//!
-//! The capture is a diagnostic surface. It answers "what did Phoenix actually send?" when a
-//! provider behaves unexpectedly. Everything it holds is redacted, and the coverage report
-//! says which transport seams are recorded, so an operator who finds nothing can tell that
-//! the seam is not captured rather than guess.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -14,7 +7,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The capture routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/captures", get(list).delete(clear))
@@ -22,7 +14,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/captures/{id}", get(show))
 }
 
-/// The recorded exchanges, newest first.
 async fn list(State(state): State<AppState>) -> Response {
     let Some(sink) = state.capture.as_ref() else {
         return Json(json!({
@@ -52,7 +43,6 @@ async fn list(State(state): State<AppState>) -> Response {
     Json(json!({"enabled": true, "data": data})).into_response()
 }
 
-/// One recorded exchange.
 async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(sink) = state.capture.as_ref() else {
         return api_error(StatusCode::NOT_FOUND, "the provider capture is off");
@@ -63,7 +53,6 @@ async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response
     }
 }
 
-/// Forget every recorded exchange.
 async fn clear(State(state): State<AppState>) -> Response {
     let Some(sink) = state.capture.as_ref() else {
         return Json(json!({"cleared": 0})).into_response();
@@ -72,7 +61,6 @@ async fn clear(State(state): State<AppState>) -> Response {
     Json(json!({"cleared": cleared})).into_response()
 }
 
-/// How well the capture covers the transport seams.
 async fn coverage(State(state): State<AppState>) -> Response {
     let report = match state.capture.as_ref() {
         Some(sink) => sink.coverage(),

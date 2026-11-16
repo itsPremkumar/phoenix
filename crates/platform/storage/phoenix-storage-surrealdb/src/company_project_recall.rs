@@ -1,10 +1,3 @@
-//! Hybrid `DISKANN` + `FULLTEXT BM25` + `search::rrf()` + GraphRAG provenance
-//! for Bot Mode, Company OS, and Project multi-agent collaboration.
-//!
-//! Keeps large Company/Project corpora on disk via `DISKANN` while linking
-//! `project_decision`, `project_handoff`, and `phoenix_company_document`
-//! directly to canonical `MemorySubstrate` records through native `RELATE` edges.
-
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
@@ -12,7 +5,6 @@ use crate::engine::{record_id, value, SurrealEngine};
 use crate::error::SurrealResult;
 use crate::schema::EMBEDDING_DIMENSION;
 
-/// One fused Company OS or Project hybrid search hit (`search::rrf` over BM25 + DISKANN).
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct CompanyProjectHit {
     pub id: String,
@@ -23,7 +15,6 @@ pub struct CompanyProjectHit {
     pub snippet: Option<String>,
 }
 
-/// GraphRAG context retrieved for a `project_handoff` in one query.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct HandoffMemoryContext {
     pub record_id: String,
@@ -48,7 +39,6 @@ impl CompanyProjectGraphStore {
         Self { engine }
     }
 
-    /// Update a `phoenix_company_document`'s searchable text & 384-dim `DISKANN` embedding.
     pub async fn index_company_document(
         &self,
         owner_id: &str,
@@ -73,7 +63,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Update a `project_decision`'s searchable text & 384-dim `DISKANN` embedding.
     pub async fn index_project_decision(
         &self,
         owner_id: &str,
@@ -97,7 +86,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Hybrid `search::rrf()` over `project_decision` (BM25 full-text + `DISKANN` vector).
     pub async fn search_project_decisions_hybrid(
         &self,
         owner_id: &str,
@@ -150,7 +138,6 @@ impl CompanyProjectGraphStore {
         Ok(rows)
     }
 
-    /// Link a `project_decision` to a canonical `memory_item` via `decision_grounded_in`.
     pub async fn link_decision_to_memory(
         &self,
         owner_id: &str,
@@ -174,7 +161,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Link a `project_handoff` to a canonical `memory_item` via `handoff_grounded_in`.
     pub async fn link_handoff_to_memory(
         &self,
         owner_id: &str,
@@ -198,8 +184,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Single-query GraphRAG traversal: when a bot accepts a `project_handoff`,
-    /// fetch its grounded `memory_item` records plus 1-hop `linked_to` neighbors.
     pub async fn recall_handoff_context(
         &self,
         owner_id: &str,
@@ -222,7 +206,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Hybrid `search::rrf()` over `phoenix_company_document` (BM25 + `DISKANN`).
     pub async fn search_company_docs_hybrid(
         &self,
         owner_id: &str,
@@ -275,8 +258,6 @@ impl CompanyProjectGraphStore {
         Ok(rows)
     }
 
-    /// Archive cold/forgotten `memory_item` rows into `memory_item_archive`
-    /// (`DISKANN TYPE F16`) to keep hot `HNSW` memory bounded on local devices.
     pub async fn archive_cold_memories(
         &self,
         owner_id: &str,
@@ -333,8 +314,6 @@ impl CompanyProjectGraphStore {
         Ok(count)
     }
 
-    /// Record a bot's observation in `MemorySubstrate` and optionally link it
-    /// to a Company OS document via `company_doc_memory`.
     pub async fn record_bot_observation(
         &self,
         substrate: &crate::memory_substrate::MemorySubstrate,
@@ -373,9 +352,6 @@ impl CompanyProjectGraphStore {
         Ok(mem_id)
     }
 
-    /// Multi-bot consensus: Bot B corroborates Bot A's observation via `corroborated_by`
-    /// and promotes the shared Company/Project record to `authoritative` once
-    /// `promotion_threshold` distinct bots agree.
     pub async fn corroborate_bot_observation(
         &self,
         substrate: &crate::memory_substrate::MemorySubstrate,
@@ -401,8 +377,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Incremental `SHOW CHANGES` sync for `phoenix_company_document` so newly
-    /// updated Company OS documents are automatically re-indexed into `DISKANN` + `BM25`.
     pub async fn sync_company_doc_changefeed<F>(
         &self,
         consumer_id: &str,
@@ -449,8 +423,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// Global Search over hierarchical Leiden `graph_community` summaries
-    /// using hybrid `BM25` + `DISKANN` `search::rrf()`.
     pub async fn search_graph_communities_global(
         &self,
         owner_id: &str,
@@ -503,8 +475,6 @@ impl CompanyProjectGraphStore {
         Ok(rows)
     }
 
-    /// Swarm peer-to-peer handoff with cycle detection and hop-budget guardrails.
-    /// Creates `project_handoff` and links `handoff_grounded_in` memory edges.
     pub async fn create_guarded_handoff(
         &self,
         owner_id: &str,
@@ -571,9 +541,6 @@ impl CompanyProjectGraphStore {
         Ok(())
     }
 
-    /// Atomic resource lock acquisition for collaborating bots (`BEGIN TRANSACTION`).
-    /// Returns `Ok(true)` if the lock was acquired, or `Ok(false)` (and creates a
-    /// `project_conflict` record) if another bot already holds the resource.
     pub async fn acquire_project_lock_atomic(
         &self,
         owner_id: &str,
@@ -643,7 +610,6 @@ impl CompanyProjectGraphStore {
         Ok(rows.first().map(|r| r.acquired).unwrap_or(false))
     }
 
-    /// Resolve `graph_entity` candidates by BM25 + canonical/alias match.
     pub async fn resolve_graph_entities(
         &self,
         owner_id: &str,
@@ -667,8 +633,6 @@ impl CompanyProjectGraphStore {
             .await
     }
 
-    /// 3-Stage Continuous Entity Resolution write gate (`>= 0.90` merge,
-    /// `0.75..0.90` `graph_entity_uncertain` edge, `< 0.75` distinct `graph_entity`).
     pub async fn upsert_resolved_graph_entity(
         &self,
         owner_id: &str,
@@ -811,9 +775,6 @@ impl CompanyProjectGraphStore {
         Ok((new_key, "created"))
     }
 
-    /// HippoRAG-style Personalized PageRank (alpha = 0.15, 20 iterations) over
-    /// the 2-hop SurrealDB `linked_to` / `decision_grounded_in` / `handoff_grounded_in`
-    /// subgraph seeded from query-matched `memory_item` records.
     pub async fn ppr_reason(
         &self,
         owner_id: &str,

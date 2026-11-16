@@ -1,8 +1,3 @@
-//! `AgentRouter` (`swarms/structs/agent_router.py` port): similarity-based agent
-//! selection. The Python class embeds the task and each agent's profile and runs
-//! the best agent by cosine similarity; this port scores keyword overlap first
-//! and upgrades to embedding cosine similarity when an embedding backend is wired.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -12,10 +7,8 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Embedding function contract for similarity routing.
 pub type EmbedFn = Arc<dyn Fn(&str) -> Vec<f32> + Send + Sync>;
 
-/// Routes each task to the most similar agent.
 pub struct AgentRouter {
     ctx: SwarmContext,
     name: String,
@@ -52,8 +45,6 @@ impl AgentRouter {
         })
     }
 
-    /// Pick the best agent for the task (embedding cosine when available,
-    /// keyword overlap otherwise).
     pub fn find_best_agent(&self, task: &str) -> Arc<SwarmAgent> {
         let task_terms: Vec<String> = tokenize(task);
         let mut best: Option<(f64, &Arc<SwarmAgent>)> = None;

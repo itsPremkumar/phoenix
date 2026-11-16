@@ -1,10 +1,3 @@
-//! The recipe routes: the recipe library, its validation, its plan and its exports.
-//!
-//! A recipe is a file on the operator's machine, not a row in the database, so these
-//! routes are read-mostly: they list, validate, render and plan. Running a recipe needs
-//! the agent runtime, which the served API already has — the run route starts a thread and
-//! reports the outcome.
-
 use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,7 +10,6 @@ use phoenix_recipes::Recipe;
 
 use crate::AppState;
 
-/// The recipe routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/recipes", get(list).post(save_recipe))
@@ -30,10 +22,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/recipes/{name}/run", post(run))
 }
 
-/// The recipe runs that are not in a terminal state.
-///
-/// A run left `running` by a process that stopped is not finished: it is resumable, and
-/// this is where an operator finds it.
 async fn list_runs(State(state): State<AppState>) -> Response {
     match state.store.list_resumable_recipe_runs(200).await {
         Ok(runs) => Json(json!({
@@ -55,10 +43,6 @@ async fn list_runs(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Resume an interrupted recipe run.
-///
-/// The run's durable record says which steps finished, so the resume starts at the first
-/// step that has not.
 async fn resume(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
     let runner = phoenix_agent::RecipeRunner::new(state.agent.clone());
     match runner.resume(&run_id).await {
@@ -94,15 +78,12 @@ async fn resume(State(state): State<AppState>, Path(run_id): Path<String>) -> Re
     }
 }
 
-/// The query for `GET /api/recipes`.
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
-    /// Include the recipes that do not validate.
     #[serde(default)]
     pub all: bool,
 }
 
-/// List the recipes the search path finds.
 async fn list(State(_state): State<AppState>, Query(query): Query<ListQuery>) -> Response {
     let recipes = phoenix_recipes::list_recipes();
     let data: Vec<Value> = recipes
@@ -124,7 +105,6 @@ async fn list(State(_state): State<AppState>, Query(query): Query<ListQuery>) ->
     Json(json!({ "data": data })).into_response()
 }
 
-/// Show one recipe.
 async fn show(State(_state): State<AppState>, Path(name): Path<String>) -> Response {
     match phoenix_recipes::load_recipe_verbatim(&name) {
         Ok((recipe, file)) => {
@@ -143,7 +123,6 @@ async fn show(State(_state): State<AppState>, Path(name): Path<String>) -> Respo
     }
 }
 
-/// Validate one recipe.
 async fn validate(State(_state): State<AppState>, Path(name): Path<String>) -> Response {
     match phoenix_recipes::load_recipe_verbatim(&name) {
         Ok((recipe, _file)) => {
@@ -160,19 +139,12 @@ async fn validate(State(_state): State<AppState>, Path(name): Path<String>) -> R
     }
 }
 
-/// The query for `GET /api/recipes/{name}/plan` and `…/render`.
-///
-/// The parameters are read from the raw query string rather than through a typed
-/// extractor, because a query extractor cannot tell "one value" from "a list" when the key
-/// appears once — and `?param=focus=storage` is the natural way to write this.
 #[derive(Debug, Default)]
 pub struct ParamsQuery {
-    /// The `key=value` pairs, in order.
     pub values: Vec<String>,
 }
 
 impl ParamsQuery {
-    /// Read the parameters out of a raw query string.
     pub fn parse(raw: Option<&str>) -> Self {
         let Some(raw) = raw else {
             return Self::default();
@@ -186,7 +158,6 @@ impl ParamsQuery {
     }
 }
 
-/// Compile a recipe into its plan.
 async fn plan(
     State(_state): State<AppState>,
     Path(name): Path<String>,
@@ -197,8 +168,6 @@ async fn plan(
         Ok(values) => values,
         Err(message) => return api_error(StatusCode::BAD_REQUEST, &message),
     };
-    // The plan carries the recipe's directory, so a sub-recipe's path resolves against
-    // the recipe's own directory.
     let plan = match phoenix_recipes::loader::load_recipe_plan(&name, &values) {
         Ok(plan) => plan,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -216,7 +185,6 @@ async fn plan(
     }
 }
 
-/// Render a recipe with its parameters resolved.
 async fn render(
     State(_state): State<AppState>,
     Path(name): Path<String>,
@@ -238,22 +206,14 @@ async fn render(
     }
 }
 
-/// The body of `POST /api/recipes/{name}/run`.
 #[derive(Debug, Default, Deserialize)]
 pub struct RunRecipe {
-    /// The parameters, as `key=value` pairs.
     #[serde(default)]
     pub param: Vec<String>,
-    /// The thread to run in. A new thread is created when this is omitted.
     #[serde(default)]
     pub thread_id: Option<String>,
 }
 
-/// Run a recipe: every step runs as a real agent turn.
-///
-/// The run uses the API's own agent runtime, so it goes through the same tool registry,
-/// approvals and sandbox as a turn started from the browser. A step that does not meet its
-/// criteria is reported as a failure, and the response says so.
 async fn run(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -305,7 +265,6 @@ async fn run(
     }
 }
 
-/// Find or create the thread the recipe runs in.
 async fn resolve_thread(
     state: &AppState,
     requested: Option<&str>,
@@ -325,7 +284,6 @@ async fn resolve_thread(
     Ok(thread_id)
 }
 
-/// Parse `key=value` parameter arguments.
 fn parse_params(params: &[String]) -> Result<Vec<(String, String)>, String> {
     let mut values = Vec::new();
     for param in params {
@@ -340,30 +298,25 @@ fn parse_params(params: &[String]) -> Result<Vec<(String, String)>, String> {
     Ok(values)
 }
 
-/// Report an error in the shape the API uses.
 fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-/// The recipe this route serves, for a caller that already has one.
 pub fn recipe_json(recipe: &Recipe) -> Value {
     serde_json::to_value(recipe).unwrap_or(Value::Null)
 }
 
-/// The body of `POST /api/recipes` — a recipe a client wants to store.
 #[derive(Debug, Deserialize)]
 pub struct SaveRecipe {
     pub name: String,
     pub recipe: Value,
 }
 
-/// The result of a save.
 #[derive(Debug, serde::Serialize)]
 pub struct SaveRecipeResult {
     pub name: String,
     pub path: String,
 }
-/// Save a recipe into the workspace's recipe directory.
 async fn save_recipe(State(_state): State<AppState>, Json(body): Json<SaveRecipe>) -> Response {
     let recipe: Recipe = match serde_json::from_value(body.recipe) {
         Ok(recipe) => recipe,

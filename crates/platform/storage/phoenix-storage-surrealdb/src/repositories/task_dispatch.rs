@@ -1,5 +1,3 @@
-//! Shared, transaction-consistent dispatch and persisted budget checks.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_core::{BotState, Budget, BudgetSnapshot, SwarmState};
@@ -95,7 +93,6 @@ fn checked_usage(current: u64, incoming: i64) -> SurrealResult<u64> {
         .ok_or_else(|| SurrealError::Record("persisted execution usage overflowed".into()))
 }
 
-/// Count unique canonical runs, including descendants, so retries and child work survive restart.
 pub(super) async fn budget_snapshot(
     transaction: &mut Transaction<Any>,
     owner: &str,
@@ -181,8 +178,6 @@ pub(super) async fn budget_snapshot(
     };
     let mut first_started = started;
     for run in runs.values() {
-        // Provider settlement already rolls child usage into every ancestor. Charge
-        // each minimal root once, while retaining the whole tree for tool events.
         if run
             .parent_run_id
             .as_ref()

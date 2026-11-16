@@ -1,28 +1,17 @@
-//! Secure secret management
-//!
-//! This module provides secure handling of sensitive data like API keys,
-//! ensuring they are properly zeroized from memory when dropped.
-
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// A secure string that zeroizes its contents on drop
-///
-/// This type should be used for any sensitive data like API keys,
-/// passwords, or tokens to ensure they are properly cleared from memory.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct SecretString {
     inner: String,
 }
 
 impl SecretString {
-    /// Create a new SecretString from a String
     pub fn new(value: String) -> Self {
         Self { inner: value }
     }
 
-    /// Create a new SecretString from a &str
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Self {
         Self {
@@ -30,21 +19,14 @@ impl SecretString {
         }
     }
 
-    /// Get a reference to the inner string
-    ///
-    /// # Security Warning
-    /// Use with caution! This exposes the sensitive data.
-    /// Avoid logging or displaying the returned value.
     pub fn expose_secret(&self) -> &str {
         &self.inner
     }
 
-    /// Check if the secret is empty
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
 
-    /// Get the length of the secret
     pub fn len(&self) -> usize {
         self.inner.len()
     }
@@ -62,18 +44,15 @@ impl fmt::Display for SecretString {
     }
 }
 
-// Custom Serialize implementation to prevent accidental serialization
 impl Serialize for SecretString {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
-        // Never serialize the actual secret
         serializer.serialize_str("[REDACTED]")
     }
 }
 
-// Custom Deserialize implementation
 impl<'de> Deserialize<'de> for SecretString {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where

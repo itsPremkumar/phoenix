@@ -1,32 +1,3 @@
-//! Outbound notification adapters for Alpha's binding-code IM providers.
-//!
-//! Alpha connects Feishu, DingTalk, WeCom, WeChat and Buzz through its
-//! browser-side channel service with per-user binding codes. Phoenix covers the
-//! server half: each adapter here is registered against the shared
-//! [`ChannelManager`](crate::ChannelManager) and delivers notifications through
-//! the provider's documented bot API, using credentials the API layer decrypts
-//! from the owner-scoped SurrealDB ledger.
-//!
-//! Three providers have a real outbound transport here:
-//!
-//! * **Feishu** — a tenant access token from `app_id`/`app_secret`, then the
-//!   IM v1 message API;
-//! * **DingTalk** — the robot webhook, with optional HMAC-SHA256 timestamp
-//!   signing when a secret is configured;
-//! * **WeCom** — the group-robot webhook keyed by `bot_secret`.
-//!
-//! **WeChat and Buzz are lifecycle-only.** Personal WeChat has no official bot
-//! delivery API (Alpha bridges it through a browser service Phoenix does not
-//! run), and Alpha's Buzz relay protocol is not specified in this repository.
-//! Both adapters register, report health from their configuration, and refuse
-//! delivery with the reason — a refusal that names the missing transport, never
-//! a fabricated receipt.
-//!
-//! Every adapter sends text only; the media variants of [`OutboundMessage`] are
-//! refused until a provider upload path exists. Every HTTP call is bounded by
-//! the client timeout, and the body Phoenix ships is bounded like the rest of
-//! the channel fleet.
-
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -37,11 +8,8 @@ use sha2::Sha256;
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
 use crate::{DeliveryReceipt, OutboundMessage};
 
-/// The longest text body one relay send accepts, matching the channel fleet's
-/// message ceiling.
 const RELAY_MAX_MESSAGE_CHARS: usize = 4096;
 
-/// A bounded HTTP client for relay sends.
 fn relay_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -49,7 +17,6 @@ fn relay_client() -> reqwest::Client {
         .expect("a relay HTTP client")
 }
 
-/// The text one send carries, or the refusal for a media variant.
 fn relay_text(message: &OutboundMessage) -> Result<&str, ChannelError> {
     match message {
         OutboundMessage::Text { text } | OutboundMessage::Markdown { text } => {
@@ -69,9 +36,6 @@ fn relay_text(message: &OutboundMessage) -> Result<&str, ChannelError> {
     }
 }
 
-// ---- Feishu ------------------------------------------------------------------
-
-/// The Feishu adapter: a tenant access token, then the IM v1 message API.
 pub struct FeishuAdapter {
     client: reqwest::Client,
     app_id: String,
@@ -79,7 +43,6 @@ pub struct FeishuAdapter {
 }
 
 impl FeishuAdapter {
-    /// Build an adapter from the decrypted `app_id`/`app_secret` pair.
     pub fn new(app_id: impl Into<String>, app_secret: impl Into<String>) -> Self {
         Self {
             client: relay_client(),
@@ -88,9 +51,6 @@ impl FeishuAdapter {
         }
     }
 
-    /// Fetch a tenant access token. Tokens are short-lived and are fetched per
-    /// send; the API is explicit that the credential must not be cached across
-    /// owners, and one send per token keeps the adapter stateless.
     async fn tenant_token(&self) -> Result<String, ChannelError> {
         let response = self
             .client
@@ -190,20 +150,13 @@ impl ChannelAdapter for FeishuAdapter {
     }
 }
 
-// ---- DingTalk ----------------------------------------------------------------
-
-/// The DingTalk robot adapter: an access-token webhook with optional
-/// HMAC-SHA256 timestamp signing.
 pub struct DingTalkAdapter {
     client: reqwest::Client,
     access_token: String,
-    /// When the robot enforces a signature, this is its secret.
     secret: Option<String>,
 }
 
 impl DingTalkAdapter {
-    /// Build an adapter from the decrypted `client_id`-scoped robot token and
-    /// the optional signing secret.
     pub fn new(access_token: impl Into<String>, secret: Option<String>) -> Self {
         Self {
             client: relay_client(),
@@ -212,7 +165,6 @@ impl DingTalkAdapter {
         }
     }
 
-    /// The signed webhook URL, when a secret is configured.
     fn webhook_url(&self) -> String {
         let base = format!(
             "https://oapi.dingtalk.com/robot/send?access_token={}",
@@ -240,7 +192,6 @@ impl DingTalkAdapter {
     }
 }
 
-/// Percent-encode the characters DingTalk's signature parameter cannot carry.
 fn urlencoding_query(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -311,16 +262,12 @@ impl ChannelAdapter for DingTalkAdapter {
     }
 }
 
-// ---- WeCom -------------------------------------------------------------------
-
-/// The WeCom group-robot adapter: a keyed webhook send.
 pub struct WeComAdapter {
     client: reqwest::Client,
     key: String,
 }
 
 impl WeComAdapter {
-    /// Build an adapter from the decrypted `bot_secret` webhook key.
     pub fn new(key: impl Into<String>) -> Self {
         Self {
             client: relay_client(),
@@ -388,17 +335,11 @@ impl ChannelAdapter for WeComAdapter {
     }
 }
 
-// ---- lifecycle-only providers ------------------------------------------------
-
-/// The WeChat adapter. Personal WeChat has no official bot delivery API; Alpha
-/// bridges it through a browser service Phoenix does not run, so this adapter
-/// reports configuration health and refuses delivery with the reason.
 pub struct WeChatAdapter {
     configured: bool,
 }
 
 impl WeChatAdapter {
-    /// Build the adapter from the presence of a decrypted `bot_token`.
     pub fn new(configured: bool) -> Self {
         Self { configured }
     }
@@ -439,15 +380,11 @@ impl ChannelAdapter for WeChatAdapter {
     }
 }
 
-/// The Buzz adapter. Alpha's Buzz relay protocol is not specified in this
-/// repository, so this adapter reports configuration health and refuses
-/// delivery with the reason rather than inventing a wire format.
 pub struct BuzzAdapter {
     configured: bool,
 }
 
 impl BuzzAdapter {
-    /// Build the adapter from the presence of decrypted relay settings.
     pub fn new(configured: bool) -> Self {
         Self { configured }
     }
@@ -488,8 +425,6 @@ impl ChannelAdapter for BuzzAdapter {
     }
 }
 
-// ---- tests -------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,8 +436,6 @@ mod tests {
         assert!(
             url.starts_with("https://oapi.dingtalk.com/robot/send?access_token=token&timestamp=")
         );
-        // The signature parameter is present, and base64's `+`, `/` and `=`
-        // never appear literally: they are percent-encoded for the query.
         let sign = url.split("&sign=").nth(1).unwrap_or_default();
         assert!(!sign.is_empty());
         assert!(!sign.contains('+'), "raw plus in signature: {sign}");
@@ -575,8 +508,6 @@ mod tests {
         ));
     }
 
-    /// The tests only await adapter calls; a tiny current-thread runtime keeps
-    /// them independent of the caller's executor.
     fn tokio_block_on<F: std::future::Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

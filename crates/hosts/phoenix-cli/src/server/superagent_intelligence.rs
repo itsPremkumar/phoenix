@@ -1,5 +1,3 @@
-//! Bounded Superagent consumers of Phoenix's canonical memory/graph/belief services.
-
 use async_trait::async_trait;
 use phoenix_superagent::{
     config::IntelligenceConfig,

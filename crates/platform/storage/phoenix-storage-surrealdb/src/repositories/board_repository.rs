@@ -1,5 +1,3 @@
-//! Coordination-board messages persisted in the shared SurrealDB engine.
-
 use crate::board::{BoardMessage, CONTENT_MAX_BYTES, STATUS_OPEN, STATUS_READ, TOPIC_MAX_BYTES};
 use crate::{BoardRepository, SurrealEngine};
 use async_trait::async_trait;
@@ -51,7 +49,6 @@ impl SurrealBoardRepository {
     }
 }
 
-/// Validate and trim the addressable parts of a message.
 fn validate_addressing(
     thread_id: Option<&str>,
     task_id: Option<&str>,

@@ -1,44 +1,20 @@
-//! Project directive-file discovery.
-//!
-//! Scans a project working directory for the directive / rule files that the
-//! major AI coding agents use (Claude Code, Cursor, Windsurf, Cline, Gemini,
-//! GitHub Copilot, OpenCode, and the cross-tool `AGENTS.md` convention) and
-//! classifies each into one of three tiers so the system prompt can surface
-//! them with the right guidance.
-//!
-//! The module is pure and filesystem-only: no logging, no globals. It takes an
-//! already tilde-expanded `root` path and returns owned data, which keeps it
-//! trivially testable and keeps `prompt_builder` thin.
-
 use std::path::Path;
 
 use crate::skills::split_frontmatter;
 
-/// When a discovered directive file should be applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectiveTier {
-    /// Always relevant: plain root files, or rule files with no conditional
-    /// frontmatter (Cursor `alwaysApply: true`, Claude/Cline rules without
-    /// `paths`). Read whenever working in the project.
     Always,
-    /// Scoped to files matching a glob / path pattern (Cursor `globs`,
-    /// Claude/Cline `paths`). The payload is the normalized pattern list.
     Conditional(String),
-    /// Applied by judgement from a `description` (Cursor `.mdc` with neither
-    /// `alwaysApply` nor `globs`). The payload is the description text.
     OnDemand(String),
 }
 
-/// A directive file discovered under a project root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectiveFile {
-    /// Path relative to the project root (e.g. `.cursor/rules/api.mdc`).
     pub rel_path: String,
     pub tier: DirectiveTier,
 }
 
-/// Root-level single-file directives, always relevant (plain markdown, no
-/// frontmatter contract).
 const ROOT_FILES: &[&str] = &[
     "AGENTS.md",
     "CLAUDE.md",
@@ -48,36 +24,23 @@ const ROOT_FILES: &[&str] = &[
     ".windsurfrules",
 ];
 
-/// Single-file directives at a fixed sub-path, always relevant.
 const NESTED_FILES: &[&str] = &[
     ".claude/CLAUDE.md",
     ".github/copilot-instructions.md",
     ".opencode/AGENTS.md",
 ];
 
-/// Directory-based rule systems: `(dir, rule-file extensions)`. `.clinerules`
-/// may also be a single file, which `discover` handles separately, but its
-/// directory form and mtime are covered here. Kept in sync with the rule-dir
-/// arms of `discover`; `directives_mtime` walks the same set.
 const RULE_DIRS: &[(&str, &[&str])] = &[
     (".clinerules", &["md", "txt"]),
     (".claude/rules", &["md"]),
     (".cursor/rules", &["mdc"]),
 ];
 
-/// How a rule directory's frontmatter maps to tiers.
 enum FrontmatterKind {
-    /// Cursor `.mdc`: `alwaysApply` (bool) / `globs` (list) / `description`.
     Cursor,
-    /// Claude Code & Cline: `paths` (list) present means conditional, absent
-    /// means always.
     Paths,
 }
 
-/// Discover and classify directive files under `root`.
-///
-/// Returns an empty vec when `root` is not a directory or nothing is found.
-/// `root` must already be tilde-expanded to a real absolute path.
 pub fn discover(root: &Path) -> Vec<DirectiveFile> {
     if !root.is_dir() {
         return Vec::new();
@@ -101,7 +64,6 @@ pub fn discover(root: &Path) -> Vec<DirectiveFile> {
         }
     }
 
-    // `.clinerules` may be a single file OR a directory of rule files.
     let clinerules = root.join(".clinerules");
     if clinerules.is_file() {
         found.push(DirectiveFile {
@@ -118,7 +80,6 @@ pub fn discover(root: &Path) -> Vec<DirectiveFile> {
         );
     }
 
-    // `.claude/rules/**` — Claude Code modular rules.
     let claude_rules = root.join(".claude").join("rules");
     if claude_rules.is_dir() {
         collect_rule_dir(
@@ -130,7 +91,6 @@ pub fn discover(root: &Path) -> Vec<DirectiveFile> {
         );
     }
 
-    // `.cursor/rules/**` — Cursor `.mdc` rules.
     let cursor_rules = root.join(".cursor").join("rules");
     if cursor_rules.is_dir() {
         collect_rule_dir(
@@ -147,14 +107,6 @@ pub fn discover(root: &Path) -> Vec<DirectiveFile> {
     found
 }
 
-/// Newest modification time across every directive file under `root`, or
-/// `None` when `root` is not a directory or holds no directive files.
-///
-/// Drives brain-rebuild staleness: when a directive file is added, edited, or
-/// removed, its own mtime (or its parent rule dir's mtime, for add/remove)
-/// advances, so the cached system prompt is rebuilt on the next turn. Cheap:
-/// stats a fixed set of root and nested paths and globs the rule dirs, which
-/// are tiny or absent in the common case.
 pub fn directives_mtime(root: &Path) -> Option<std::time::SystemTime> {
     if !root.is_dir() {
         return None;
@@ -173,8 +125,6 @@ pub fn directives_mtime(root: &Path) -> Option<std::time::SystemTime> {
     }
     for (dir, exts) in RULE_DIRS {
         let d = root.join(dir);
-        // The dir's own mtime catches add/remove (and the single-file
-        // `.clinerules` form); the walked files catch in-place edits.
         consider(&d);
         for ext in *exts {
             let Some(pat) = d
@@ -196,8 +146,6 @@ pub fn directives_mtime(root: &Path) -> Option<std::time::SystemTime> {
     newest
 }
 
-/// Recursively collect rule files with the given extensions from `dir`,
-/// classifying each by its frontmatter.
 fn collect_rule_dir(
     root: &Path,
     dir: &Path,
@@ -230,7 +178,6 @@ fn collect_rule_dir(
     }
 }
 
-/// Read a rule file's frontmatter and decide its tier.
 fn classify(path: &Path, kind: &FrontmatterKind) -> DirectiveTier {
     let raw = std::fs::read_to_string(path).unwrap_or_default();
     let fm = split_frontmatter(&raw).map(|(f, _)| f).unwrap_or("");
@@ -245,7 +192,6 @@ fn classify(path: &Path, kind: &FrontmatterKind) -> DirectiveTier {
             if let Some(desc) = frontmatter_scalar(fm, "description") {
                 return DirectiveTier::OnDemand(desc);
             }
-            // `.mdc` with empty / no frontmatter: best-effort always.
             DirectiveTier::Always
         }
         FrontmatterKind::Paths => match frontmatter_list(fm, "paths") {
@@ -255,9 +201,6 @@ fn classify(path: &Path, kind: &FrontmatterKind) -> DirectiveTier {
     }
 }
 
-/// Locate `key:` in a frontmatter block and return its inline value plus any
-/// following indented `- item` block-list lines. Matches only an exact `key:`
-/// (so `descriptionFoo:` never matches `description`).
 fn field(fm: &str, key: &str) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = fm.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -287,7 +230,6 @@ fn field(fm: &str, key: &str) -> Option<(String, Vec<String>)> {
     None
 }
 
-/// Parse a boolean frontmatter scalar (`key: true`).
 fn frontmatter_bool(fm: &str, key: &str) -> Option<bool> {
     let (inline, _) = field(fm, key)?;
     match inline.trim().to_ascii_lowercase().as_str() {
@@ -297,17 +239,12 @@ fn frontmatter_bool(fm: &str, key: &str) -> Option<bool> {
     }
 }
 
-/// Parse a scalar frontmatter string (`description: ...`), stripping quotes.
-/// Returns `None` when the field is absent or empty.
 fn frontmatter_scalar(fm: &str, key: &str) -> Option<String> {
     let (inline, _) = field(fm, key)?;
     let v = clean_scalar(&inline);
     if v.is_empty() { None } else { Some(v) }
 }
 
-/// Parse a list frontmatter field into a `", "`-joined display string.
-/// Handles inline `[a, b]` and block `- item` forms. Returns `None` when the
-/// field is absent or resolves to no items.
 fn frontmatter_list(fm: &str, key: &str) -> Option<String> {
     let (inline, block) = field(fm, key)?;
     let items: Vec<String> = if inline.is_empty() {
@@ -331,7 +268,6 @@ fn frontmatter_list(fm: &str, key: &str) -> Option<String> {
     }
 }
 
-/// Trim whitespace and surrounding quotes from a scalar token.
 fn clean_scalar(s: &str) -> String {
     s.trim()
         .trim_matches('"')
@@ -340,9 +276,6 @@ fn clean_scalar(s: &str) -> String {
         .to_string()
 }
 
-/// Render the discovered directive files as a tiered, filenames-only prompt
-/// section. Only non-empty tiers are emitted. `root_display` is the
-/// tilde-collapsed project root for the header.
 pub fn render(root_display: &str, files: &[DirectiveFile]) -> String {
     let mut always: Vec<&str> = Vec::new();
     let mut conditional: Vec<(&str, &str)> = Vec::new();

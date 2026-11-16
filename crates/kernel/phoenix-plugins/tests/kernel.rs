@@ -1,10 +1,3 @@
-//! The kernel is only useful if unmount actually reverses what a plugin registered.
-//!
-//! These tests go through `PluginHost`, not the kernel directly: a plugin declares an event
-//! listener, a seam role and a disposable effect in `activate`, and deliberately does *not*
-//! implement `deactivate`. Everything must still be gone after `shutdown`, and a failing plugin
-//! must take the already-activated ones down with it.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,7 +34,6 @@ impl EventHandler<TurnEnded> for Observer {
     }
 }
 
-/// A plugin with registrations and no `deactivate` implementation at all.
 struct Widgets {
     manifest: PluginManifest,
     log: Arc<Mutex<Vec<String>>>,
@@ -73,8 +65,6 @@ impl PhoenixPlugin for Widgets {
             }))
             .map_err(|error| error.to_string())?;
 
-        // Two effects, so the report can prove reverse order. Labels carry the plugin id so a
-        // multi-plugin rollback proves *which* plugin was unwound first, not just how many ran.
         for label in ["first registration", "second registration"] {
             let qualified = format!("{}: {label}", self.manifest.id);
             let recorded = qualified.clone();
@@ -97,7 +87,6 @@ impl PhoenixPlugin for Widgets {
         Ok(())
     }
 
-    // No `deactivate`: cleanup is the host's job, not a plugin promise.
 }
 
 fn plugin(
@@ -137,7 +126,6 @@ async fn unmount_reverses_registrations_a_plugin_never_cleaned_up() {
     .await
     .unwrap();
 
-    // The plugin's listener is live, attributed, and reachable through the host kernel.
     let mut event = TurnEnded { seen: seen.clone() };
     let outcome = host
         .kernel()
@@ -154,7 +142,6 @@ async fn unmount_reverses_registrations_a_plugin_never_cleaned_up() {
 
     host.shutdown().await.unwrap();
 
-    // Effects unwound newest first, even though `deactivate` was never implemented.
     assert_eq!(
         *log.lock().unwrap(),
         vec![
@@ -168,7 +155,6 @@ async fn unmount_reverses_registrations_a_plugin_never_cleaned_up() {
     assert!(host.kernel().seams.resolve("verifier").is_err());
     assert!(host.kernel().seams.inventory()[0].consumers.is_empty());
 
-    // A publish after shutdown reaches nobody: the listener is really gone.
     let mut event = TurnEnded { seen: seen.clone() };
     let outcome = host
         .kernel()
@@ -185,7 +171,6 @@ async fn a_failed_activation_rolls_back_the_kernel_of_earlier_plugins() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::new(Mutex::new(Vec::new()));
 
-    // `earlier` activates, then `later` fails. Rollback must unwind `earlier` too.
     let result = host
         .mount(
             vec![
@@ -197,8 +182,6 @@ async fn a_failed_activation_rolls_back_the_kernel_of_earlier_plugins() {
         .await;
 
     assert!(result.is_err());
-    // Rollback unwinds the failed plugin's partial registrations first, then the plugin that
-    // had already activated — the reverse of activation order, and only its own effects.
     assert_eq!(
         *log.lock().unwrap(),
         vec![

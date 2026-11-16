@@ -1,5 +1,3 @@
-//! Required worker admission/execution guards, exercised against real isolated SurrealDB.
-
 use phoenix_core::{Budget, EventId, GoalId, RunId, TaskId, ThreadId};
 use phoenix_storage_surrealdb::engine::value;
 use phoenix_storage_surrealdb::{
@@ -426,7 +424,6 @@ async fn goal_budget_counts_descendant_work_and_blocks_exhausted_new_claims() {
         .unwrap()
         .iter()
         .any(|reason| reason.contains("token budget exhausted")));
-    // Even after the old lease expires, spent budget must not be reset by the next worker.
     repositories
         .engine
         .execute_with(

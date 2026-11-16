@@ -1,22 +1,13 @@
-//! Headless e2e for the `/nightly` command: the status arm resolves the
-//! effective channel from the running version when none is preferred, the
-//! usage error keeps the TS wording, and the off arm pins the channel
-//! through a stub settings seam (persisted form covered by the pa-cli test).
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -143,7 +134,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -177,8 +167,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// A minimal settings seam for the harness: every getter returns its TS default, writes succeed
-/// without persistence, and the channel pair resolves like the composition root.
 #[derive(Default)]
 struct StubSettings {
     update_channel: std::sync::Mutex<Option<String>>,
@@ -326,8 +314,6 @@ impl phoenix_agent_terminal_ui::client_settings::ClientSettings for StubSettings
         if let Some(channel) = self.update_channel() {
             return channel;
         }
-        // The inference TS resolveUpdateChannel applies: a -beta* prerelease reads nightly,
-        // anything else stable.
         if version.contains("-beta") {
             "nightly".to_string()
         } else {
@@ -397,8 +383,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
     outcome.frames
 }
 
-/// `/nightly status` reports the inferred channel (the harness has no settings seam, so no
-/// preferred channel is set) and the running version; a bad argument gets the TS usage error.
 #[test]
 fn nightly_status_and_usage_error_render_the_ts_wording() {
     let steps = vec![
@@ -420,8 +404,6 @@ fn nightly_status_and_usage_error_render_the_ts_wording() {
     );
 }
 
-/// `/nightly on` (or bare) saves the nightly channel that `/update` and
-/// `prime-agent update` follow.
 #[test]
 fn nightly_on_saves_the_nightly_channel() {
     let steps = vec![

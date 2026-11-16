@@ -16,11 +16,6 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
         })
 }
 
-/// Whether `namespace` is a mountable plugin API namespace.
-///
-/// The rules mirror the API host's surface validation: every plugin surface lives under
-/// `/api/plugins/`, uses only lowercase, digit, `-`, `_` and `.` path parts, and cannot
-/// escape its namespace.
 pub fn is_valid_plugin_namespace(namespace: &str) -> bool {
     namespace.starts_with(crate::routes::PLUGIN_NAMESPACE_PREFIX)
         && namespace.len() <= 256
@@ -59,7 +54,6 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), PluginError> {
             manifest.id
         )));
     }
-    // API v1 historically accepts bounded version labels, not only SemVer.
     if manifest.version.is_empty() || manifest.version.len() > 64 {
         return Err(PluginError::InvalidManifest(format!(
             "invalid version for `{}`",

@@ -449,9 +449,6 @@ fn configured_client(
     Ok(client)
 }
 
-/// Usage chunks carry the model name the inference surface echoes back — the
-/// deployment alias, or a value the endpoint invented — but cost estimation
-/// needs the underlying model the alias resolves to, so re-tag each chunk.
 fn retag_usage_model(stream: MessageStream, model: &str) -> MessageStream {
     let model = model.to_string();
     Box::pin(stream.map(move |item| {

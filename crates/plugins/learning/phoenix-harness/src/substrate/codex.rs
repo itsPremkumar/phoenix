@@ -1,11 +1,3 @@
-//! The Codex substrate: the `codex` CLI as a solver substrate.
-//!
-//! It carries the Codex surface, the one install mode (`codex_root`: `AGENTS.md`, `.agents`,
-//! `scripts` and `.codex` are copied to the workspace root, where `codex exec -C <ws>` finds
-//! them), the `codex exec` flag contract, and the codex thread-item trajectory renderer.
-//!
-//! Per-deployment differences are values on the substrate, never subclasses.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -18,29 +10,19 @@ use crate::spec::{Install, InstallMode, RunOutcome, RunRequest, Substrate};
 use crate::surface::codex_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-/// The entries the Codex CLI looks for at the workspace root.
 pub const CODEX_ROOT_ENTRIES: &[&str] = &["AGENTS.md", ".agents", "scripts", ".codex"];
 
-/// The Codex substrate.
 pub struct CodexSubstrate {
-    /// The `codex` binary.
     pub codex: PathBuf,
-    /// The Codex home directory. The custom provider comes from here, not from a global URL
-    /// override.
     pub codex_home: PathBuf,
-    /// Where the throwaway workspaces live.
     pub workspace_root: PathBuf,
-    /// The model the rollouts use.
     pub model: Option<String>,
-    /// The reasoning effort.
     pub reasoning_effort: String,
-    /// The delivery channel for the always-on text.
     pub install_mode: InstallMode,
     surface: SurfaceSpec,
 }
 
 impl CodexSubstrate {
-    /// Build the substrate.
     pub fn new(
         codex: impl Into<PathBuf>,
         codex_home: impl Into<PathBuf>,
@@ -57,22 +39,16 @@ impl CodexSubstrate {
         }
     }
 
-    /// The model the rollouts use.
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
     }
 
-    /// The reasoning effort.
     pub fn with_reasoning_effort(mut self, effort: impl Into<String>) -> Self {
         self.reasoning_effort = effort.into();
         self
     }
 
-    /// The reference `codex exec` argv.
-    ///
-    /// Hook trust enables the editable hooks; JSON preserves the ephemeral session. The
-    /// caller supplies `stdin = DEVNULL` and the environment from [`Self::exec_env`].
     pub fn exec_argv(&self, prompt: &str, workspace: &Path, model: &str) -> Vec<String> {
         vec![
             self.codex.to_string_lossy().into_owned(),
@@ -94,7 +70,6 @@ impl CodexSubstrate {
         ]
     }
 
-    /// The reference `codex exec` environment.
     pub fn exec_env(&self, base_env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut env = base_env.clone();
         env.remove("OPENAI_BASE_URL");
@@ -137,8 +112,6 @@ impl Substrate for CodexSubstrate {
         std::fs::create_dir_all(&staging)?;
         tree::write_tree(&self.surface, tree, &staging, true)?;
 
-        // Only the codex_root entries are staged: there is no render step, because the CLI
-        // injects `AGENTS.md` itself.
         let staged = staging.join("codex-root");
         std::fs::create_dir_all(&staged)?;
         for entry in CODEX_ROOT_ENTRIES {
@@ -236,8 +209,6 @@ impl Substrate for CodexSubstrate {
             deliverable,
             trajectory,
             files: Vec::new(),
-            // The codex stream reports token counts, not priced cost; the wall clock and the
-            // trajectory are the honest budget here.
             cost_usd: 0.0,
             wall_s: started.elapsed().as_secs_f64(),
         })
@@ -267,13 +238,10 @@ impl Substrate for CodexSubstrate {
     }
 }
 
-/// The truncation marker the renderer appends.
 const TRUNC_FMT: &str = "…(+{n} chars … render truncation)";
 
-/// The title of the always-on text, as the CLI presents it.
 const AGENTS_MD_TITLE: &str = "# AGENTS.md instructions";
 
-/// Clip a body to a length, marking the cut.
 fn clip(text: &str, limit: usize) -> String {
     let text = text.replace('\u{0}', "");
     if limit == 0 || text.chars().count() <= limit {
@@ -287,7 +255,6 @@ fn clip(text: &str, limit: usize) -> String {
     )
 }
 
-/// The best-effort text extraction from a message-ish payload.
 fn text_of(value: &Value) -> String {
     match value {
         Value::String(body) => body.clone(),
@@ -327,7 +294,6 @@ fn text_of(value: &Value) -> String {
     }
 }
 
-/// One event of a codex exec stream.
 #[derive(Debug, Clone)]
 struct StreamEvent {
     kind: String,
@@ -362,10 +328,6 @@ impl StreamEvent {
     }
 }
 
-/// Read the exec `--json` stream, tolerating junk.
-///
-/// The thread-items are de-duplicated by `item.id`: the last state wins and the
-/// first-appearance position is kept, so a retried item does not appear twice.
 pub fn parse_items(path: &Path) -> Vec<StreamEvent> {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return vec![StreamEvent {
@@ -410,14 +372,12 @@ pub fn parse_items(path: &Path) -> Vec<StreamEvent> {
     events
 }
 
-/// Append a line, unless it repeats the previous one.
 fn emit(lines: &mut Vec<String>, line: String) {
     if lines.last().map(String::as_str) != Some(line.as_str()) {
         lines.push(line);
     }
 }
 
-/// Render one thread item.
 fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_trunc: usize) {
     let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -518,7 +478,6 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
     }
 }
 
-/// Render a `~/.codex/sessions` rollout payload.
 fn render_payload(payload: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_trunc: usize) {
     let kind = payload.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
@@ -598,10 +557,6 @@ fn render_payload(payload: &Value, lines: &mut Vec<String>, obs_trunc: usize, ar
     }
 }
 
-/// Render a codex exec or rollout stream into the shared grammar.
-///
-/// `obs_trunc` and `max_chars` come from the cell's `BenchSpec`. The tool input is clipped
-/// at `args_trunc`, a codex-substrate default that `BenchSpec` does not carry.
 pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
     for event in parse_items(path) {
@@ -666,7 +621,6 @@ pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc
     rendered
 }
 
-/// The last non-empty agent message: the deliverable summary before `turn.completed`.
 pub fn final_message(path: &Path) -> String {
     let mut last = String::new();
     for event in parse_items(path) {
@@ -697,12 +651,10 @@ pub fn final_message(path: &Path) -> String {
     last
 }
 
-/// The process environment, as a map.
 fn current_env() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
-/// Make a run id safe to use as a path segment.
 fn sanitize(label: &str) -> String {
     label
         .chars()
@@ -716,7 +668,6 @@ fn sanitize(label: &str) -> String {
         .collect()
 }
 
-/// A short unique suffix.
 fn short_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -728,7 +679,6 @@ fn short_id() -> String {
     format!("{count:x}{nanos:x}")
 }
 
-/// Copy a tree.
 fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in walkdir::WalkDir::new(src).sort_by_file_name() {

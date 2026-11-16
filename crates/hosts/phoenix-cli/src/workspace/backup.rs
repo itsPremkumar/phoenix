@@ -1,30 +1,17 @@
-//! The `phoenix backup` and `phoenix restore` commands.
-//!
-//! These operate on the whole local database, not on the memory subsystem: an operator
-//! who is moving an installation, or recovering from a bad migration, needs the
-//! threads, the runs, the approvals and the workforce too.
-//!
-//! The SurrealDB backup is the engine's own export beside a checksummed manifest.
-//! Restore refuses a snapshot that does not match its manifest. The removed
-//! SQLite engine is not a backup or restore fallback.
-
 use anyhow::{Context, Result};
 use phoenix_config::{Config, ConfigError};
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
 use std::path::{Path, PathBuf};
 
-/// The SurrealDB connection the configuration points at.
 fn surreal_config(config: &Config) -> Result<SurrealConfig> {
     SurrealConfig::from_settings(&config.database.surreal).map_err(anyhow::Error::msg)
 }
 
-/// `phoenix backup <path>`.
 pub async fn run_backup(path: String) -> Result<()> {
     let config = load_config()?;
     backup_with_config(&config, Path::new(&path)).await
 }
 
-/// Back up the engine selected by `config`.
 pub(crate) async fn backup_with_config(config: &Config, target: &Path) -> Result<()> {
     backup_surreal(config, target).await
 }
@@ -61,10 +48,6 @@ fn ensure_surreal_source_exists(config: &SurrealConfig) -> Result<()> {
     Ok(())
 }
 
-/// `phoenix restore <path>`.
-///
-/// The restore replaces the database, so the server must not be running: the
-/// command says so rather than corrupting a live database.
 pub async fn run_restore(path: String) -> Result<()> {
     let config = load_config()?;
     restore_with_config(&config, Path::new(&path)).await
@@ -78,7 +61,6 @@ fn load_config() -> Result<Config> {
     }
 }
 
-/// Restore the engine selected by `config`.
 pub(crate) async fn restore_with_config(config: &Config, backup: &Path) -> Result<()> {
     restore_surreal(config, backup).await
 }
@@ -88,8 +70,6 @@ async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
     let restored = phoenix_storage_surrealdb::backup::restore_backup(backup, &surreal)
         .await
         .map_err(anyhow::Error::from)?;
-    // The native restore already validates schema and health on this handle.
-    // Reopening immediately can race asynchronous Windows datastore-lock release.
     drop(restored);
     println!(
         "restored SurrealDB `{}` from `{}`",
@@ -99,7 +79,6 @@ async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Read the manifest of a backup, for an operator who wants to inspect it first.
 pub fn describe(path: String) -> Result<()> {
     let backup = PathBuf::from(&path);
     let surreal_manifest = backup.join(phoenix_storage_surrealdb::backup::MANIFEST_NAME);
@@ -178,9 +157,6 @@ mod tests {
         assert!(!backup_path.with_extension("json").exists());
 
         drop(source_engine);
-        // On Windows, the file lock isn't released synchronously. The SurrealKV
-        // engine holds the directory open until all handles are dropped and the
-        // async runtime has a chance to close them.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
         restore_with_config(&restore_config, &backup_path)

@@ -1,5 +1,3 @@
-//! Named theme presets and theme resolution.
-
 use ratatui::style::Color;
 
 use super::detect::PaletteMode;
@@ -11,7 +9,6 @@ use super::tokens::*;
 pub struct UiTheme {
     pub name: &'static str,
     pub mode: PaletteMode,
-    // Surface hierarchy
     pub surface_bg: Color,
     pub panel_bg: Color,
     pub elevated_bg: Color,
@@ -19,52 +16,37 @@ pub struct UiTheme {
     pub selection_bg: Color,
     pub header_bg: Color,
     pub footer_bg: Color,
-    /// Text hierarchy
     pub text_dim: Color,
     pub text_hint: Color,
     pub text_muted: Color,
     pub text_body: Color,
     pub text_soft: Color,
     pub border: Color,
-    // Accent roles
     pub accent_primary: Color,
     pub accent_secondary: Color,
     pub accent_action: Color,
-    // Error / destructive
     pub error_fg: Color,
     pub error_hover: Color,
     pub error_surface: Color,
     pub error_border: Color,
     pub error_text: Color,
-    // Status roles (warning / success / info)
     pub warning: Color,
     pub success: Color,
     pub info: Color,
-    // Mode badge colors (act/plan/operate; mode_yolo kept for legacy theme data).
-    // These must be distinct from one another and from the general accent,
-    // human, warning, danger, and success lanes: the terminal backend receives
-    // only the final `Color` and needs that identity to perform semantic ANSI
-    // adaptation.
     pub mode_agent: Color,
     pub mode_yolo: Color,
     pub mode_plan: Color,
     pub mode_operate: Color,
-    // Permission posture colors (Ask / Auto-Review / Full Access). These are
-    // explicit theme slots because the warm permission ramp is independent
-    // from the cool mode ramp.
     pub permission_ask: Color,
     pub permission_auto_review: Color,
     pub permission_full_access: Color,
-    // Footer statusline colors
     pub status_ready: Color,
     pub status_working: Color,
     pub status_warning: Color,
-    // Diff colors
     pub diff_added_fg: Color,
     pub diff_deleted_fg: Color,
     pub diff_added_bg: Color,
     pub diff_deleted_bg: Color,
-    // Tool cell colors
     pub tool_running: Color,
     pub tool_success: Color,
     pub tool_failed: Color,
@@ -141,11 +123,6 @@ pub const UI_THEME: UiTheme = UiTheme {
 }
 .with_terminal_native_shell();
 
-/// The underwater theme: the one theme that owns a painted ground. The ocean
-/// ramp (`crate::palette::tui::ocean::OceanRamp`) paints the water column over these
-/// surfaces; the values below are what shows through before the first paint
-/// and on rows the ramp does not reach. Ink/accent roles match the dark whale
-/// pair so text contrast is identical.
 pub const UNDERWATER_UI_THEME: UiTheme = UiTheme {
     name: "underwater",
     mode: PaletteMode::Dark,
@@ -216,11 +193,6 @@ pub const UNDERWATER_UI_THEME: UiTheme = UiTheme {
     tool_failed: WHALE_ERROR,
 };
 
-/// The underwater-retro theme: the flat phosphor-teal look of the legacy
-/// deepsea era as a selectable theme.
-/// Same ink and accent roles as underwater so text contrast is identical;
-/// the ground is flat near-black blue with no ombre paint, so the ocean ramp
-/// leaves it alone.
 pub const UNDERWATER_RETRO_UI_THEME: UiTheme = UiTheme {
     name: "underwater-retro",
     mode: PaletteMode::Dark,
@@ -311,10 +283,10 @@ pub const LIGHT_UI_THEME: UiTheme = UiTheme {
     accent_secondary: LIGHT_LIVE,
     accent_action: LIGHT_HUMAN,
     error_fg: LIGHT_DANGER,
-    error_hover: Color::Rgb(201, 71, 120), // #C94778
+    error_hover: Color::Rgb(201, 71, 120),
     error_surface: LIGHT_ERROR,
     error_border: LIGHT_DANGER,
-    error_text: Color::Rgb(109, 22, 56), // #6D1638
+    error_text: Color::Rgb(109, 22, 56),
     warning: LIGHT_WARNING,
     success: LIGHT_SUCCESS_FG,
     info: LIGHT_ACTION,
@@ -328,9 +300,9 @@ pub const LIGHT_UI_THEME: UiTheme = UiTheme {
     status_ready: LIGHT_TEXT_MUTED,
     status_working: LIGHT_LIVE,
     status_warning: LIGHT_WARNING,
-    diff_added_fg: Color::Rgb(22, 101, 52), // green
+    diff_added_fg: Color::Rgb(22, 101, 52),
     diff_deleted_fg: LIGHT_DANGER,
-    diff_added_bg: Color::Rgb(223, 247, 231), // light green
+    diff_added_bg: Color::Rgb(223, 247, 231),
     diff_deleted_bg: LIGHT_ERROR,
     tool_running: LIGHT_LIVE,
     tool_success: LIGHT_SUCCESS_FG,
@@ -338,22 +310,6 @@ pub const LIGHT_UI_THEME: UiTheme = UiTheme {
 }
 .with_terminal_native_shell();
 
-/// Shoreline — the warm charcoal alternative and the terminal's half of the
-/// product-client palette. Fresh 0.10.0 terminal installs use Underwater.
-///
-/// The GPUI desktop window and this terminal now cite the same slots, so the
-/// two clients read as one product: a warm charcoal ground, one raised plate
-/// for cards and the composer, one restrained blue for action and selection,
-/// and the whale's ivory ink. It does **not** call
-/// [`UiTheme::with_terminal_native_shell`] — the field is painted, the way the
-/// desktop window paints it — and `adapt::theme_remap_active` remaps every
-/// direct terminal constant onto these slots, so nothing navy-tuned leaks
-/// through.
-///
-/// The terminal's `underwater` default keeps the painted
-/// water column, the ambient life and the ombre.
-///
-/// Every pair `contrast::theme_contrast_violations` audits clears its floor.
 pub const SHORELINE_UI_THEME: UiTheme = UiTheme {
     name: "shoreline",
     mode: PaletteMode::Dark,
@@ -564,7 +520,6 @@ pub const SHORELINE_UI_THEME: UiTheme = UiTheme {
     ),
 };
 
-/// Shoreline Light — Shoreline on warm paper, for light terminals.
 pub const SHORELINE_LIGHT_UI_THEME: UiTheme = UiTheme {
     name: "shoreline-light",
     mode: PaletteMode::Light,
@@ -805,7 +760,7 @@ pub const SOLARIZED_LIGHT_UI_THEME: UiTheme = UiTheme {
     mode_agent: Color::Rgb(0x27, 0x8B, 0xD2),
     mode_yolo: Color::Rgb(0xDD, 0x32, 0x2F),
     mode_plan: Color::Rgb(0xCC, 0x4B, 0x16),
-    mode_operate: Color::Rgb(0x6C, 0x71, 0xC4), // solarized violet
+    mode_operate: Color::Rgb(0x6C, 0x71, 0xC4),
     permission_ask: SOLARIZED_YELLOW,
     permission_auto_review: SOLARIZED_ORANGE,
     permission_full_access: SOLARIZED_RED,
@@ -851,8 +806,6 @@ pub const GRAYSCALE_UI_THEME: UiTheme = UiTheme {
     mode_agent: Color::Rgb(200, 200, 200),
     mode_yolo: Color::Rgb(237, 237, 237),
     mode_plan: Color::Rgb(181, 181, 181),
-    // Near-white stays unmistakably distinct without claiming arbitrary pure
-    // white content as an already-resolved mode slot.
     mode_operate: Color::Rgb(250, 250, 250),
     permission_ask: Color::Rgb(181, 181, 181),
     permission_auto_review: Color::Rgb(210, 210, 210),
@@ -872,152 +825,143 @@ pub const GRAYSCALE_UI_THEME: UiTheme = UiTheme {
 pub const CATPPUCCIN_MOCHA_UI_THEME: UiTheme = UiTheme {
     name: "catppuccin-mocha",
     mode: PaletteMode::Dark,
-    surface_bg: Color::Rgb(0x1e, 0x1e, 0x2e),  // base
-    panel_bg: Color::Rgb(0x18, 0x18, 0x25),    // mantle
-    elevated_bg: Color::Rgb(0x31, 0x32, 0x44), // surface0
+    surface_bg: Color::Rgb(0x1e, 0x1e, 0x2e),
+    panel_bg: Color::Rgb(0x18, 0x18, 0x25),
+    elevated_bg: Color::Rgb(0x31, 0x32, 0x44),
     composer_bg: Color::Rgb(0x18, 0x18, 0x25),
-    selection_bg: Color::Rgb(0x45, 0x47, 0x5a), // surface1
-    header_bg: Color::Rgb(0x11, 0x11, 0x1b),    // crust
+    selection_bg: Color::Rgb(0x45, 0x47, 0x5a),
+    header_bg: Color::Rgb(0x11, 0x11, 0x1b),
     footer_bg: Color::Rgb(0x11, 0x11, 0x1b),
-    text_dim: Color::Rgb(0x6c, 0x70, 0x86),         // overlay0
-    text_hint: Color::Rgb(0x7f, 0x84, 0x9c),        // overlay1
-    text_muted: Color::Rgb(0xa6, 0xad, 0xc8),       // subtext0
-    text_body: Color::Rgb(0xcd, 0xd6, 0xf4),        // text
-    text_soft: Color::Rgb(0xba, 0xc2, 0xde),        // subtext1
-    border: Color::Rgb(0x45, 0x47, 0x5a),           // surface1
-    accent_primary: Color::Rgb(0x89, 0xb4, 0xfa),   // blue
-    accent_secondary: Color::Rgb(0x74, 0xc7, 0xec), // sapphire
-    accent_action: Color::Rgb(0xfa, 0xb3, 0x87),    // peach
-    error_fg: Color::Rgb(0xf3, 0x8b, 0xa8),         // red
+    text_dim: Color::Rgb(0x6c, 0x70, 0x86),
+    text_hint: Color::Rgb(0x7f, 0x84, 0x9c),
+    text_muted: Color::Rgb(0xa6, 0xad, 0xc8),
+    text_body: Color::Rgb(0xcd, 0xd6, 0xf4),
+    text_soft: Color::Rgb(0xba, 0xc2, 0xde),
+    border: Color::Rgb(0x45, 0x47, 0x5a),
+    accent_primary: Color::Rgb(0x89, 0xb4, 0xfa),
+    accent_secondary: Color::Rgb(0x74, 0xc7, 0xec),
+    accent_action: Color::Rgb(0xfa, 0xb3, 0x87),
+    error_fg: Color::Rgb(0xf3, 0x8b, 0xa8),
     error_hover: Color::Rgb(0xf5, 0xa2, 0xbc),
     error_surface: Color::Rgb(0x3a, 0x1f, 0x2a),
     error_border: Color::Rgb(0xf3, 0x8b, 0xa8),
     error_text: Color::Rgb(0xf5, 0xc2, 0xd0),
-    warning: Color::Rgb(0xf9, 0xe2, 0xaf),      // yellow
-    success: Color::Rgb(0xa6, 0xe3, 0xa1),      // green
-    info: Color::Rgb(0x89, 0xd9, 0xeb),         // sky
-    mode_agent: Color::Rgb(0x8a, 0xb4, 0xfa),   // blue
-    mode_yolo: Color::Rgb(0xf3, 0x8c, 0xa8),    // red
-    mode_plan: Color::Rgb(0xfa, 0xb4, 0x87),    // peach
-    mode_operate: Color::Rgb(0xcb, 0xa6, 0xf7), // mauve
+    warning: Color::Rgb(0xf9, 0xe2, 0xaf),
+    success: Color::Rgb(0xa6, 0xe3, 0xa1),
+    info: Color::Rgb(0x89, 0xd9, 0xeb),
+    mode_agent: Color::Rgb(0x8a, 0xb4, 0xfa),
+    mode_yolo: Color::Rgb(0xf3, 0x8c, 0xa8),
+    mode_plan: Color::Rgb(0xfa, 0xb4, 0x87),
+    mode_operate: Color::Rgb(0xcb, 0xa6, 0xf7),
     permission_ask: Color::Rgb(0xf9, 0xe2, 0xaf),
     permission_auto_review: Color::Rgb(0xfa, 0xb3, 0x87),
     permission_full_access: Color::Rgb(0xf3, 0x8b, 0xa8),
-    status_ready: Color::Rgb(0x7f, 0x84, 0x9c), // overlay1
-    status_working: Color::Rgb(0x74, 0xc7, 0xec), // sapphire
-    status_warning: Color::Rgb(0xf9, 0xe2, 0xaf), // yellow
-    diff_added_fg: Color::Rgb(0xa6, 0xe3, 0xa1), // green
-    diff_deleted_fg: Color::Rgb(0xf3, 0x8b, 0xa8), // red
+    status_ready: Color::Rgb(0x7f, 0x84, 0x9c),
+    status_working: Color::Rgb(0x74, 0xc7, 0xec),
+    status_warning: Color::Rgb(0xf9, 0xe2, 0xaf),
+    diff_added_fg: Color::Rgb(0xa6, 0xe3, 0xa1),
+    diff_deleted_fg: Color::Rgb(0xf3, 0x8b, 0xa8),
     diff_added_bg: Color::Rgb(0x1f, 0x33, 0x29),
     diff_deleted_bg: Color::Rgb(0x3a, 0x1f, 0x2a),
-    tool_running: Color::Rgb(0x74, 0xc7, 0xec), // sapphire
-    tool_success: Color::Rgb(0x7f, 0x84, 0x9c), // overlay1
-    tool_failed: Color::Rgb(0xf3, 0x8b, 0xa8),  // red
+    tool_running: Color::Rgb(0x74, 0xc7, 0xec),
+    tool_success: Color::Rgb(0x7f, 0x84, 0x9c),
+    tool_failed: Color::Rgb(0xf3, 0x8b, 0xa8),
 };
 
 pub const TOKYO_NIGHT_UI_THEME: UiTheme = UiTheme {
     name: "tokyo-night",
     mode: PaletteMode::Dark,
-    surface_bg: Color::Rgb(0x1a, 0x1b, 0x26),  // bg
-    panel_bg: Color::Rgb(0x16, 0x16, 0x1e),    // bg_dark
-    elevated_bg: Color::Rgb(0x29, 0x2e, 0x42), // bg_highlight
+    surface_bg: Color::Rgb(0x1a, 0x1b, 0x26),
+    panel_bg: Color::Rgb(0x16, 0x16, 0x1e),
+    elevated_bg: Color::Rgb(0x29, 0x2e, 0x42),
     composer_bg: Color::Rgb(0x16, 0x16, 0x1e),
-    selection_bg: Color::Rgb(0x28, 0x34, 0x57), // visual selection
+    selection_bg: Color::Rgb(0x28, 0x34, 0x57),
     header_bg: Color::Rgb(0x16, 0x16, 0x1e),
     footer_bg: Color::Rgb(0x16, 0x16, 0x1e),
-    text_dim: Color::Rgb(0x5c, 0x65, 0x8d), // comment, lifted to 3:1 on bg
-    text_hint: Color::Rgb(0x73, 0x7a, 0xa2), // dark5
-    text_muted: Color::Rgb(0xa9, 0xb1, 0xd6), // fg_dark
-    text_body: Color::Rgb(0xc0, 0xca, 0xf5), // fg
+    text_dim: Color::Rgb(0x5c, 0x65, 0x8d),
+    text_hint: Color::Rgb(0x73, 0x7a, 0xa2),
+    text_muted: Color::Rgb(0xa9, 0xb1, 0xd6),
+    text_body: Color::Rgb(0xc0, 0xca, 0xf5),
     text_soft: Color::Rgb(0xbb, 0xc2, 0xe0),
-    border: Color::Rgb(0x41, 0x48, 0x68), // terminal_black
-    accent_primary: Color::Rgb(0x7a, 0xa2, 0xf7), // blue
-    accent_secondary: Color::Rgb(0x7d, 0xcf, 0xff), // cyan
-    accent_action: Color::Rgb(0xff, 0x9e, 0x64), // orange
-    error_fg: Color::Rgb(0xf7, 0x76, 0x8e), // red
+    border: Color::Rgb(0x41, 0x48, 0x68),
+    accent_primary: Color::Rgb(0x7a, 0xa2, 0xf7),
+    accent_secondary: Color::Rgb(0x7d, 0xcf, 0xff),
+    accent_action: Color::Rgb(0xff, 0x9e, 0x64),
+    error_fg: Color::Rgb(0xf7, 0x76, 0x8e),
     error_hover: Color::Rgb(0xf9, 0x92, 0xa4),
     error_surface: Color::Rgb(0x33, 0x1c, 0x24),
     error_border: Color::Rgb(0xf7, 0x76, 0x8e),
     error_text: Color::Rgb(0xfa, 0xcc, 0xd4),
-    warning: Color::Rgb(0xe0, 0xaf, 0x68),      // yellow
-    success: Color::Rgb(0x9e, 0xce, 0x6a),      // green
-    info: Color::Rgb(0x7d, 0xcf, 0xff),         // cyan
-    mode_agent: Color::Rgb(0x7b, 0xa2, 0xf7),   // blue
-    mode_yolo: Color::Rgb(0xf7, 0x77, 0x8e),    // red
-    mode_plan: Color::Rgb(0xff, 0x9f, 0x64),    // orange
-    mode_operate: Color::Rgb(0xbb, 0x9a, 0xf7), // purple
+    warning: Color::Rgb(0xe0, 0xaf, 0x68),
+    success: Color::Rgb(0x9e, 0xce, 0x6a),
+    info: Color::Rgb(0x7d, 0xcf, 0xff),
+    mode_agent: Color::Rgb(0x7b, 0xa2, 0xf7),
+    mode_yolo: Color::Rgb(0xf7, 0x77, 0x8e),
+    mode_plan: Color::Rgb(0xff, 0x9f, 0x64),
+    mode_operate: Color::Rgb(0xbb, 0x9a, 0xf7),
     permission_ask: Color::Rgb(0xe0, 0xaf, 0x68),
     permission_auto_review: Color::Rgb(0xff, 0x9e, 0x64),
     permission_full_access: Color::Rgb(0xf7, 0x76, 0x8e),
-    status_ready: Color::Rgb(0x5c, 0x65, 0x8d), // comment, lifted to 3:1 on bg
-    status_working: Color::Rgb(0x7d, 0xcf, 0xff), // cyan
-    status_warning: Color::Rgb(0xe0, 0xaf, 0x68), // yellow
-    diff_added_fg: Color::Rgb(0x9e, 0xce, 0x6a), // green
-    diff_deleted_fg: Color::Rgb(0xf7, 0x76, 0x8e), // red
+    status_ready: Color::Rgb(0x5c, 0x65, 0x8d),
+    status_working: Color::Rgb(0x7d, 0xcf, 0xff),
+    status_warning: Color::Rgb(0xe0, 0xaf, 0x68),
+    diff_added_fg: Color::Rgb(0x9e, 0xce, 0x6a),
+    diff_deleted_fg: Color::Rgb(0xf7, 0x76, 0x8e),
     diff_added_bg: Color::Rgb(0x1b, 0x2b, 0x1f),
     diff_deleted_bg: Color::Rgb(0x33, 0x1c, 0x24),
-    tool_running: Color::Rgb(0x7d, 0xcf, 0xff), // cyan
-    tool_success: Color::Rgb(0x56, 0x5f, 0x89), // comment
-    tool_failed: Color::Rgb(0xf7, 0x76, 0x8e),  // red
+    tool_running: Color::Rgb(0x7d, 0xcf, 0xff),
+    tool_success: Color::Rgb(0x56, 0x5f, 0x89),
+    tool_failed: Color::Rgb(0xf7, 0x76, 0x8e),
 };
 
 pub const DRACULA_UI_THEME: UiTheme = UiTheme {
     name: "dracula",
     mode: PaletteMode::Dark,
-    surface_bg: Color::Rgb(0x28, 0x2a, 0x36), // background
+    surface_bg: Color::Rgb(0x28, 0x2a, 0x36),
     panel_bg: Color::Rgb(0x21, 0x22, 0x2c),
     elevated_bg: Color::Rgb(0x34, 0x37, 0x46),
     composer_bg: Color::Rgb(0x21, 0x22, 0x2c),
-    selection_bg: Color::Rgb(0x44, 0x47, 0x5a), // current line
+    selection_bg: Color::Rgb(0x44, 0x47, 0x5a),
     header_bg: Color::Rgb(0x21, 0x22, 0x2c),
     footer_bg: Color::Rgb(0x21, 0x22, 0x2c),
-    text_dim: Color::Rgb(0x62, 0x72, 0xa4), // comment
+    text_dim: Color::Rgb(0x62, 0x72, 0xa4),
     text_hint: Color::Rgb(0x8a, 0x8e, 0xaa),
     text_muted: Color::Rgb(0xc0, 0xc4, 0xd6),
-    text_body: Color::Rgb(0xf8, 0xf8, 0xf2), // foreground
+    text_body: Color::Rgb(0xf8, 0xf8, 0xf2),
     text_soft: Color::Rgb(0xe2, 0xe2, 0xdc),
     border: Color::Rgb(0x44, 0x47, 0x5a),
-    accent_primary: Color::Rgb(0xbd, 0x93, 0xf9), // purple
-    accent_secondary: Color::Rgb(0x8b, 0xe9, 0xfd), // cyan
-    accent_action: Color::Rgb(0xff, 0xb8, 0x6c),  // orange
-    error_fg: Color::Rgb(0xff, 0x55, 0x55),       // red
+    accent_primary: Color::Rgb(0xbd, 0x93, 0xf9),
+    accent_secondary: Color::Rgb(0x8b, 0xe9, 0xfd),
+    accent_action: Color::Rgb(0xff, 0xb8, 0x6c),
+    error_fg: Color::Rgb(0xff, 0x55, 0x55),
     error_hover: Color::Rgb(0xff, 0x7c, 0x7c),
     error_surface: Color::Rgb(0x3a, 0x1f, 0x22),
     error_border: Color::Rgb(0xff, 0x55, 0x55),
     error_text: Color::Rgb(0xff, 0xbb, 0xbb),
-    warning: Color::Rgb(0xf1, 0xfa, 0x8c),      // yellow
-    success: Color::Rgb(0x50, 0xfa, 0x7b),      // green
-    info: Color::Rgb(0x8b, 0xe9, 0xfd),         // cyan
-    mode_agent: Color::Rgb(0xbe, 0x93, 0xf9),   // purple
-    mode_yolo: Color::Rgb(0xff, 0x56, 0x55),    // red
-    mode_plan: Color::Rgb(0xff, 0xb9, 0x6c),    // orange
-    mode_operate: Color::Rgb(0x8c, 0xe9, 0xfd), // cyan
+    warning: Color::Rgb(0xf1, 0xfa, 0x8c),
+    success: Color::Rgb(0x50, 0xfa, 0x7b),
+    info: Color::Rgb(0x8b, 0xe9, 0xfd),
+    mode_agent: Color::Rgb(0xbe, 0x93, 0xf9),
+    mode_yolo: Color::Rgb(0xff, 0x56, 0x55),
+    mode_plan: Color::Rgb(0xff, 0xb9, 0x6c),
+    mode_operate: Color::Rgb(0x8c, 0xe9, 0xfd),
     permission_ask: Color::Rgb(0xf1, 0xfa, 0x8c),
     permission_auto_review: Color::Rgb(0xff, 0xb8, 0x6c),
     permission_full_access: Color::Rgb(0xff, 0x55, 0x55),
-    status_ready: Color::Rgb(0x62, 0x72, 0xa4), // comment
-    status_working: Color::Rgb(0x8b, 0xe9, 0xfd), // cyan
-    status_warning: Color::Rgb(0xf1, 0xfa, 0x8c), // yellow
-    diff_added_fg: Color::Rgb(0x50, 0xfa, 0x7b), // green
-    diff_deleted_fg: Color::Rgb(0xff, 0x55, 0x55), // red
+    status_ready: Color::Rgb(0x62, 0x72, 0xa4),
+    status_working: Color::Rgb(0x8b, 0xe9, 0xfd),
+    status_warning: Color::Rgb(0xf1, 0xfa, 0x8c),
+    diff_added_fg: Color::Rgb(0x50, 0xfa, 0x7b),
+    diff_deleted_fg: Color::Rgb(0xff, 0x55, 0x55),
     diff_added_bg: Color::Rgb(0x21, 0x3a, 0x2a),
     diff_deleted_bg: Color::Rgb(0x3a, 0x1f, 0x22),
-    tool_running: Color::Rgb(0x8b, 0xe9, 0xfd), // cyan
-    tool_success: Color::Rgb(0x62, 0x72, 0xa4), // comment
-    tool_failed: Color::Rgb(0xff, 0x55, 0x55),  // red
+    tool_running: Color::Rgb(0x8b, 0xe9, 0xfd),
+    tool_success: Color::Rgb(0x62, 0x72, 0xa4),
+    tool_failed: Color::Rgb(0xff, 0x55, 0x55),
 };
 
-/// "Terminal" theme: lets the host terminal's color scheme show through
-/// instead of painting any RGB surface. Backgrounds use `Color::Reset`
-/// (the terminal's own default bg) and most text uses `Color::Reset`
-/// (terminal's own default fg). Accents are ANSI named colors so they
-/// also inherit the user's terminal palette (Solarized, Nord, custom
-/// schemes, etc.) rather than Phoenix brand RGB.
 pub const TERMINAL_UI_THEME: UiTheme = UiTheme {
     name: "terminal",
-    // Mode is reported as Dark to avoid the dark→light cell remap kicking
-    // in; the terminal-theme cell remap already normalizes everything to
-    // `Color::Reset`, and we never want a second pass overwriting that.
     mode: PaletteMode::Dark,
     surface_bg: Color::Reset,
     panel_bg: Color::Reset,
@@ -1045,16 +989,11 @@ pub const TERMINAL_UI_THEME: UiTheme = UiTheme {
     info: Color::Cyan,
     mode_agent: Color::LightBlue,
     mode_yolo: Color::LightRed,
-    // Magenta keeps Plan visually distinct from `status_warning` (yellow)
-    // so the mode indicator and warning chip don't collide on themes that
-    // render both in the status row.
     mode_plan: Color::Magenta,
     mode_operate: Color::LightCyan,
     permission_ask: Color::Yellow,
     permission_auto_review: Color::LightYellow,
     permission_full_access: Color::LightRed,
-    // DarkGray gives "Ready" a low-contrast but still distinguishable hue
-    // versus default body text (which is `Color::Reset` on this theme).
     status_ready: Color::DarkGray,
     status_working: Color::Cyan,
     status_warning: Color::Yellow,
@@ -1070,99 +1009,90 @@ pub const TERMINAL_UI_THEME: UiTheme = UiTheme {
 pub const GRUVBOX_DARK_UI_THEME: UiTheme = UiTheme {
     name: "gruvbox-dark",
     mode: PaletteMode::Dark,
-    surface_bg: Color::Rgb(0x28, 0x28, 0x28),  // bg0
-    panel_bg: Color::Rgb(0x3c, 0x38, 0x36),    // bg1
-    elevated_bg: Color::Rgb(0x50, 0x49, 0x45), // bg2
+    surface_bg: Color::Rgb(0x28, 0x28, 0x28),
+    panel_bg: Color::Rgb(0x3c, 0x38, 0x36),
+    elevated_bg: Color::Rgb(0x50, 0x49, 0x45),
     composer_bg: Color::Rgb(0x3c, 0x38, 0x36),
-    selection_bg: Color::Rgb(0x66, 0x5c, 0x54), // bg3
-    header_bg: Color::Rgb(0x1d, 0x20, 0x21),    // bg0_h
+    selection_bg: Color::Rgb(0x66, 0x5c, 0x54),
+    header_bg: Color::Rgb(0x1d, 0x20, 0x21),
     footer_bg: Color::Rgb(0x1d, 0x20, 0x21),
-    text_dim: Color::Rgb(0x92, 0x83, 0x74),         // gray
-    text_hint: Color::Rgb(0xa8, 0x99, 0x84),        // fg4
-    text_muted: Color::Rgb(0xc5, 0xb8, 0xa0),       // fg3, lifted to 4.5:1 on bg2
-    text_body: Color::Rgb(0xeb, 0xdb, 0xb2),        // fg1
-    text_soft: Color::Rgb(0xd5, 0xc4, 0xa1),        // fg2
-    border: Color::Rgb(0x66, 0x5c, 0x54),           // bg3
-    accent_primary: Color::Rgb(0x83, 0xa5, 0x98),   // blue
-    accent_secondary: Color::Rgb(0x8e, 0xc0, 0x7c), // aqua/green
-    accent_action: Color::Rgb(0xfe, 0x80, 0x19),    // orange
-    error_fg: Color::Rgb(0xfb, 0x49, 0x34),         // red
+    text_dim: Color::Rgb(0x92, 0x83, 0x74),
+    text_hint: Color::Rgb(0xa8, 0x99, 0x84),
+    text_muted: Color::Rgb(0xc5, 0xb8, 0xa0),
+    text_body: Color::Rgb(0xeb, 0xdb, 0xb2),
+    text_soft: Color::Rgb(0xd5, 0xc4, 0xa1),
+    border: Color::Rgb(0x66, 0x5c, 0x54),
+    accent_primary: Color::Rgb(0x83, 0xa5, 0x98),
+    accent_secondary: Color::Rgb(0x8e, 0xc0, 0x7c),
+    accent_action: Color::Rgb(0xfe, 0x80, 0x19),
+    error_fg: Color::Rgb(0xfb, 0x49, 0x34),
     error_hover: Color::Rgb(0xfc, 0x7c, 0x6b),
     error_surface: Color::Rgb(0x35, 0x1c, 0x18),
     error_border: Color::Rgb(0xfb, 0x49, 0x34),
     error_text: Color::Rgb(0xfc, 0xc4, 0xb8),
-    warning: Color::Rgb(0xfa, 0xbd, 0x2f),      // yellow
-    success: Color::Rgb(0x8e, 0xc0, 0x7c),      // green
-    info: Color::Rgb(0x83, 0xa5, 0x98),         // blue
-    mode_agent: Color::Rgb(0x84, 0xa5, 0x98),   // blue
-    mode_yolo: Color::Rgb(0xfb, 0x4a, 0x34),    // red
-    mode_plan: Color::Rgb(0xfe, 0x81, 0x19),    // orange
-    mode_operate: Color::Rgb(0xd3, 0x86, 0x9b), // purple
+    warning: Color::Rgb(0xfa, 0xbd, 0x2f),
+    success: Color::Rgb(0x8e, 0xc0, 0x7c),
+    info: Color::Rgb(0x83, 0xa5, 0x98),
+    mode_agent: Color::Rgb(0x84, 0xa5, 0x98),
+    mode_yolo: Color::Rgb(0xfb, 0x4a, 0x34),
+    mode_plan: Color::Rgb(0xfe, 0x81, 0x19),
+    mode_operate: Color::Rgb(0xd3, 0x86, 0x9b),
     permission_ask: Color::Rgb(0xfa, 0xbd, 0x2f),
     permission_auto_review: Color::Rgb(0xfe, 0x80, 0x19),
     permission_full_access: Color::Rgb(0xfb, 0x49, 0x34),
-    status_ready: Color::Rgb(0x92, 0x83, 0x74),    // gray
-    status_working: Color::Rgb(0x8e, 0xc0, 0x7c),  // aqua
-    status_warning: Color::Rgb(0xfa, 0xbd, 0x2f),  // yellow
-    diff_added_fg: Color::Rgb(0x8e, 0xc0, 0x7c),   // green
-    diff_deleted_fg: Color::Rgb(0xfb, 0x49, 0x34), // red
+    status_ready: Color::Rgb(0x92, 0x83, 0x74),
+    status_working: Color::Rgb(0x8e, 0xc0, 0x7c),
+    status_warning: Color::Rgb(0xfa, 0xbd, 0x2f),
+    diff_added_fg: Color::Rgb(0x8e, 0xc0, 0x7c),
+    diff_deleted_fg: Color::Rgb(0xfb, 0x49, 0x34),
     diff_added_bg: Color::Rgb(0x29, 0x32, 0x16),
     diff_deleted_bg: Color::Rgb(0x35, 0x1c, 0x18),
-    tool_running: Color::Rgb(0x8e, 0xc0, 0x7c), // aqua
-    tool_success: Color::Rgb(0x92, 0x83, 0x74), // gray
-    tool_failed: Color::Rgb(0xfb, 0x49, 0x34),  // red
+    tool_running: Color::Rgb(0x8e, 0xc0, 0x7c),
+    tool_success: Color::Rgb(0x92, 0x83, 0x74),
+    tool_failed: Color::Rgb(0xfb, 0x49, 0x34),
 };
 
 pub const CLAUDE_UI_THEME: UiTheme = UiTheme {
     name: "claude",
     mode: PaletteMode::Dark,
-    // Claude Code product surfaces — dark navy with warm undertones
-    surface_bg: Color::Rgb(0x18, 0x17, 0x15), // surface-dark
-    panel_bg: Color::Rgb(0x25, 0x23, 0x20),   // surface-dark-elevated
-    elevated_bg: Color::Rgb(0x1f, 0x1e, 0x1b), // surface-dark-soft (code blocks)
+    surface_bg: Color::Rgb(0x18, 0x17, 0x15),
+    panel_bg: Color::Rgb(0x25, 0x23, 0x20),
+    elevated_bg: Color::Rgb(0x1f, 0x1e, 0x1b),
     composer_bg: Color::Rgb(0x25, 0x23, 0x20),
     selection_bg: Color::Rgb(0x30, 0x2d, 0x28),
     header_bg: Color::Rgb(0x18, 0x17, 0x15),
     footer_bg: Color::Rgb(0x18, 0x17, 0x15),
-    // Cream-tinted text hierarchy on dark
     text_dim: Color::Rgb(0x72, 0x70, 0x6a),
     text_hint: Color::Rgb(0x7d, 0x7a, 0x73),
-    text_muted: Color::Rgb(0xa0, 0x9d, 0x96), // on-dark-soft
-    text_body: Color::Rgb(0xfa, 0xf9, 0xf5),  // on-dark (cream white)
+    text_muted: Color::Rgb(0xa0, 0x9d, 0x96),
+    text_body: Color::Rgb(0xfa, 0xf9, 0xf5),
     text_soft: Color::Rgb(0xd0, 0xcd, 0xc5),
     border: Color::Rgb(0x30, 0x2d, 0x28),
-    // Coral primary (signature Anthropic accent), teal secondary
-    accent_primary: Color::Rgb(0xcc, 0x78, 0x5c), // coral
-    accent_secondary: Color::Rgb(0x5d, 0xb8, 0xa6), // accent-teal
-    accent_action: Color::Rgb(0xe8, 0xa5, 0x5a),  // amber
-    // Error / destructive — warm red
+    accent_primary: Color::Rgb(0xcc, 0x78, 0x5c),
+    accent_secondary: Color::Rgb(0x5d, 0xb8, 0xa6),
+    accent_action: Color::Rgb(0xe8, 0xa5, 0x5a),
     error_fg: Color::Rgb(0xe0, 0x60, 0x60),
     error_hover: Color::Rgb(0xd9, 0x66, 0x66),
     error_surface: Color::Rgb(0x2a, 0x1c, 0x1c),
     error_border: Color::Rgb(0xe0, 0x60, 0x60),
     error_text: Color::Rgb(0xe8, 0xb8, 0xb8),
-    // Status
-    warning: Color::Rgb(0xd4, 0xa0, 0x17), // amber
-    success: Color::Rgb(0x5d, 0xb8, 0x72), // green
-    info: Color::Rgb(0x5d, 0xb8, 0xa6),    // teal
-    // Mode badges
-    mode_agent: Color::Rgb(0xcd, 0x78, 0x5c),   // coral
-    mode_yolo: Color::Rgb(0xc7, 0x45, 0x45),    // red
-    mode_plan: Color::Rgb(0xe8, 0xa6, 0x5a),    // amber
-    mode_operate: Color::Rgb(0x8a, 0x63, 0xd2), // violet
+    warning: Color::Rgb(0xd4, 0xa0, 0x17),
+    success: Color::Rgb(0x5d, 0xb8, 0x72),
+    info: Color::Rgb(0x5d, 0xb8, 0xa6),
+    mode_agent: Color::Rgb(0xcd, 0x78, 0x5c),
+    mode_yolo: Color::Rgb(0xc7, 0x45, 0x45),
+    mode_plan: Color::Rgb(0xe8, 0xa6, 0x5a),
+    mode_operate: Color::Rgb(0x8a, 0x63, 0xd2),
     permission_ask: Color::Rgb(0xd4, 0xa0, 0x17),
     permission_auto_review: Color::Rgb(0xe8, 0xa5, 0x5a),
     permission_full_access: Color::Rgb(0xe0, 0x60, 0x60),
-    // Footer statusline
     status_ready: Color::Rgb(0xa0, 0x9d, 0x96),
     status_working: Color::Rgb(0x5d, 0xb8, 0xa6),
     status_warning: Color::Rgb(0xd4, 0xa0, 0x17),
-    // Diff
     diff_added_fg: Color::Rgb(0x5d, 0xb8, 0x72),
     diff_deleted_fg: Color::Rgb(0xc6, 0x45, 0x45),
     diff_added_bg: Color::Rgb(0x1a, 0x24, 0x1d),
     diff_deleted_bg: Color::Rgb(0x24, 0x1a, 0x1a),
-    // Tool cells
     tool_running: Color::Rgb(0x5d, 0xb8, 0xa6),
     tool_success: Color::Rgb(0xa0, 0x9d, 0x96),
     tool_failed: Color::Rgb(0xc6, 0x45, 0x45),
@@ -1266,7 +1196,7 @@ pub const MATRIX_UI_THEME: UiTheme = UiTheme {
     ),
     status_warning: Color::Rgb(204, 204, 0),
     diff_added_fg: Color::Rgb(0x88, 0xff, 0x88),
-    diff_deleted_fg: Color::Rgb(0xbc, 0x1d, 0x1d), // lifted to 3:1 on diff_deleted_bg
+    diff_deleted_fg: Color::Rgb(0xbc, 0x1d, 0x1d),
     diff_added_bg: Color::Rgb(0x0d, 0x1a, 0x0d),
     diff_deleted_bg: Color::Rgb(0x1a, 0x0d, 0x0d),
     tool_running: Color::Rgb(0x88, 0xff, 0x88),
@@ -1321,10 +1251,6 @@ pub const UWU_UI_THEME: UiTheme = UiTheme {
 };
 
 impl ThemeId {
-    /// Resolve to a concrete `UiTheme`. For `System` this consults
-    /// `PaletteMode::detect()` exactly once and returns the corresponding
-    /// dark/light theme — callers that want to live-track terminal background
-    /// changes need to re-invoke this.
     #[must_use]
     pub fn ui_theme(self) -> UiTheme {
         match self {
@@ -1350,11 +1276,6 @@ impl ThemeId {
 }
 
 impl UiTheme {
-    /// Let the terminal own the ordinary shell while retaining explicit
-    /// semantic surfaces (selection, elevation, errors, diffs, and status).
-    ///
-    /// Deepsea paints these reset cells later through the shared ocean
-    /// column; Flat leaves them untouched so the host terminal shows through.
     #[must_use]
     pub const fn with_terminal_native_shell(mut self) -> Self {
         self.surface_bg = Color::Reset;
@@ -1456,7 +1377,6 @@ mod tests {
         );
         assert_eq!(normalize_theme_name("default"), Some("system"));
         assert_eq!(normalize_theme_name("whale"), Some("dark"));
-        // The retired treatment spellings are theme names now.
         assert_eq!(normalize_theme_name("underwater"), Some("underwater"));
         assert_eq!(normalize_theme_name("deepsea"), Some("underwater"));
         assert_eq!(normalize_theme_name("ombre"), Some("underwater"));
@@ -1486,10 +1406,6 @@ mod tests {
         assert_eq!(LIGHT_UI_THEME.mode_operate, LIGHT_OPERATE);
     }
 
-    /// Dogfood A7 (#4092): every mode must be tellable apart from the footer
-    /// badge alone — Operate must never wear the full-access red again. Mode
-    /// slots also stay distinct from general semantic lanes so limited-color
-    /// adaptation can identify direct `UiTheme` call sites without guessing.
     #[test]
     fn every_selectable_theme_keeps_mode_badges_distinct() {
         for theme_id in SELECTABLE_THEMES {

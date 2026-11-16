@@ -1,4 +1,3 @@
-//! Generic embedding transformer
 use std::{collections::VecDeque, sync::Arc};
 
 use anyhow::bail;
@@ -8,10 +7,6 @@ use swiftide_core::{
     indexing::{IndexingStream, TextNode},
 };
 
-/// A transformer that can generate embeddings for an `TextNode`
-///
-/// This file defines the `SparseEmbed` struct and its implementation of the `BatchableTransformer`
-/// trait.
 #[derive(Clone)]
 pub struct SparseEmbed {
     embed_model: Arc<dyn SparseEmbeddingModel>,
@@ -28,15 +23,6 @@ impl std::fmt::Debug for SparseEmbed {
 }
 
 impl SparseEmbed {
-    /// Creates a new instance of the `SparseEmbed` transformer.
-    ///
-    /// # Parameters
-    ///
-    /// * `model` - An embedding model that implements the `SparseEmbeddingModel` trait.
-    ///
-    /// # Returns
-    ///
-    /// A new instance of `SparseEmbed`.
     pub fn new(model: impl SparseEmbeddingModel + 'static) -> Self {
         Self {
             embed_model: Arc::new(model),
@@ -51,15 +37,6 @@ impl SparseEmbed {
         self
     }
 
-    /// Sets the batch size for the transformer.
-    /// If the batch size is not set, the transformer will use the default batch size set by the
-    /// pipeline # Parameters
-    ///
-    /// * `batch_size` - The batch size to use for the transformer.
-    ///
-    /// # Returns
-    ///
-    /// A new instance of `Embed`.
     #[must_use]
     pub fn with_batch_size(mut self, batch_size: usize) -> Self {
         self.batch_size = Some(batch_size);
@@ -74,26 +51,10 @@ impl WithIndexingDefaults for SparseEmbed {}
 impl BatchableTransformer for SparseEmbed {
     type Input = String;
     type Output = String;
-    /// Transforms a batch of `TextNode` objects by generating embeddings for them.
-    ///
-    /// # Parameters
-    ///
-    /// * `nodes` - A vector of `TextNode` objects to be transformed.
-    ///
-    /// # Returns
-    ///
-    /// An `IndexingStream` containing the transformed `TextNode` objects with their embeddings.
-    ///
-    /// # Errors
-    ///
-    /// If the embedding process fails, the function returns a stream with the error.
     #[tracing::instrument(skip_all, name = "transformers.embed")]
     async fn batch_transform(&self, mut nodes: Vec<TextNode>) -> IndexingStream<String> {
-        // TODO: We should drop chunks that go over the token limit of the SparseEmbedModel
 
-        // EmbeddedFields grouped by node stored in order of processed nodes.
         let mut embeddings_keys_groups = VecDeque::with_capacity(nodes.len());
-        // SparseEmbeddable data of every node stored in order of processed nodes.
         let embeddables_data = nodes
             .iter_mut()
             .fold(Vec::new(), |mut embeddables_data, node| {
@@ -107,13 +68,11 @@ impl BatchableTransformer for SparseEmbed {
                 embeddables_data
             });
 
-        // SparseEmbeddings vectors of every node stored in order of processed nodes.
         let mut embeddings = match self.embed_model.sparse_embed(embeddables_data).await {
             Ok(embeddngs) => VecDeque::from(embeddngs),
             Err(err) => return IndexingStream::iter(vec![Err(err.into())]),
         };
 
-        // Iterator of nodes with embeddings vectors map.
         let nodes_iter = nodes.into_iter().map(move |mut node| {
             let Some(embedding_keys) = embeddings_keys_groups.pop_front() else {
                 bail!("Missing embedding data");

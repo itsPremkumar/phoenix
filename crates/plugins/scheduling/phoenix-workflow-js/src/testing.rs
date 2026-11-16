@@ -1,11 +1,3 @@
-//! Test support: a scriptable in-memory [`WorkflowDriver`].
-//!
-//! [`FakeDriver`] records every [`TaskRequest`] and [`ProgressEvent`] it
-//! receives, answers spawns from substring-matched reply rules (with optional
-//! delays for ordering tests), and counts `cancel_all` calls. It exists so
-//! this crate — and the tui wiring that implements the real driver — can be
-//! exercised without spawning a single real subagent.
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -18,31 +10,16 @@ use crate::driver::{
 };
 use crate::error::DriverError;
 
-/// How the fake answers a matched spawn.
 #[derive(Debug, Clone)]
 pub enum FakeReply {
-    /// Resolve with this full result text.
     Complete(String),
-    /// Resolve as a failed subagent.
     Fail(String),
-    /// Resolve as cancelled.
     Cancelled,
-    /// Resolve as budget-exhausted mid-flight.
     BudgetExhausted(String),
-    /// Refuse admission: `spawn_task` returns [`DriverError::Rejected`].
     Reject(String),
-    /// The driver seam is gone: `spawn_task` returns
-    /// [`DriverError::Unavailable`].
     Unavailable(String),
-    /// Admit the task, then drop the completion sender without ever sending a
-    /// terminal outcome — the "driver dropped the completion channel" path.
     DropCompletion,
-    /// Admit the task but never complete it (for cancellation tests). The
-    /// completion sender is held so the channel stays open.
     Never,
-    /// Never finish admission: `spawn_task` itself stays pending, like a
-    /// saturated concurrency gate (for cancellation tests). The request is
-    /// still recorded, so `spawn_count` shows the task reached admission.
     HoldAdmission,
 }
 
@@ -64,10 +41,6 @@ struct Inner {
     held: Vec<oneshot::Sender<TaskCompletion>>,
 }
 
-/// In-memory [`WorkflowDriver`] with scripted replies.
-///
-/// Unmatched spawns complete immediately with `done:<description>`. Rules are
-/// matched by substring against the request description, first match wins.
 #[derive(Debug, Default)]
 pub struct FakeDriver {
     inner: Mutex<Inner>,
@@ -75,19 +48,14 @@ pub struct FakeDriver {
 }
 
 impl FakeDriver {
-    /// A fake with no rules, no budget ceiling, and echo replies.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add a reply rule: requests whose description contains `needle` get
-    /// `reply` immediately.
     pub fn on(&self, needle: &str, reply: FakeReply) {
         self.on_with_delay_opt(needle, reply, None);
     }
 
-    /// Like [`FakeDriver::on`], but the completion is delivered after `delay`
-    /// (the spawn itself still returns immediately).
     pub fn on_with_delay(&self, needle: &str, reply: FakeReply, delay: Duration) {
         self.on_with_delay_opt(needle, reply, Some(delay));
     }
@@ -100,20 +68,16 @@ impl FakeDriver {
         });
     }
 
-    /// Configure the budget pool: ceiling plus a fixed spend debited at each
-    /// spawn (simulating the driver-side reservation of design §5.3).
     pub fn set_budget(&self, total: Option<u64>, spend_per_task: u64) {
         let mut inner = self.lock();
         inner.budget = BudgetSnapshot { total, spent: 0 };
         inner.spend_per_task = spend_per_task;
     }
 
-    /// Every request received so far, in spawn order.
     pub fn requests(&self) -> Vec<TaskRequest> {
         self.lock().requests.clone()
     }
 
-    /// Descriptions of every request, in spawn order.
     pub fn request_descriptions(&self) -> Vec<String> {
         self.lock()
             .requests
@@ -122,17 +86,14 @@ impl FakeDriver {
             .collect()
     }
 
-    /// Number of admitted spawn calls.
     pub fn spawn_count(&self) -> usize {
         self.lock().requests.len()
     }
 
-    /// Every progress event received so far, in emit order.
     pub fn events(&self) -> Vec<ProgressEvent> {
         self.lock().events.clone()
     }
 
-    /// How many times `cancel_all` has been invoked.
     pub fn cancel_all_calls(&self) -> usize {
         self.cancel_calls.load(Ordering::SeqCst)
     }

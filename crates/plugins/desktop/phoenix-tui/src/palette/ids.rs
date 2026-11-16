@@ -1,13 +1,3 @@
-//! Theme identifiers, setting normalizers and hex parsing.
-//!
-//! Everything here compiles without the `ratatui` feature: a settings
-//! layer (the headless runtime) validates `theme = "..."` and colour
-//! strings without linking a renderer. Resolving an id to a `UiTheme`
-//! lives in `themes` behind the feature.
-
-/// Stable identifiers for the named themes the user can select. `System`
-/// defers to `PaletteMode::detect()` (terminal-driven dark/light). Each
-/// dark/light id resolves to a single fixed `UiTheme`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeId {
     System,
@@ -30,9 +20,6 @@ pub enum ThemeId {
 }
 
 impl ThemeId {
-    /// Parse a settings string (`"system"`, `"dark"`, `"catppuccin-mocha"`, …).
-    /// Accepts a few aliases (`"whale"` for dark, `"light"` for whale-light)
-    /// so existing config files keep working. Case-insensitive.
     #[must_use]
     pub fn from_name(value: &str) -> Option<Self> {
         match normalize_theme_name(value)? {
@@ -57,8 +44,6 @@ impl ThemeId {
         }
     }
 
-    /// Canonical settings string (lowercase, dash-separated). Round-trips
-    /// through `from_name`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -82,7 +67,6 @@ impl ThemeId {
         }
     }
 
-    /// Human-readable label for picker rows.
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
@@ -106,7 +90,6 @@ impl ThemeId {
         }
     }
 
-    /// Short tagline for picker rows.
     #[must_use]
     pub const fn tagline(self) -> &'static str {
         match self {
@@ -133,7 +116,6 @@ impl ThemeId {
     }
 }
 
-/// Themes shown in the `/theme` picker, in display order.
 pub const SELECTABLE_THEMES: &[ThemeId] = &[
     ThemeId::System,
     ThemeId::Terminal,
@@ -209,7 +191,6 @@ pub fn normalize_theme_setting(value: &str) -> Result<String, String> {
     })
 }
 
-/// Parse `#rrggbb` (or `rrggbb`) into an RGB tuple.
 #[must_use]
 pub fn parse_hex_rgb(value: &str) -> Option<(u8, u8, u8)> {
     let hex = value.trim().strip_prefix('#').unwrap_or(value.trim());
@@ -223,15 +204,12 @@ pub fn parse_hex_rgb(value: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-/// Canonical lowercase `#rrggbb` form of a hex colour string.
 #[must_use]
 pub fn normalize_hex_rgb_color(value: &str) -> Option<String> {
     let (r, g, b) = parse_hex_rgb(value)?;
     Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
-// Theme ids and hex parsing are what the runtime links (without `ratatui`),
-// so their tests must not sit behind the `ratatui` gate that `tests.rs` needs.
 #[cfg(test)]
 mod tests {
     use super::*;

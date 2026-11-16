@@ -1,10 +1,3 @@
-//! HTTP client construction that makes outbound proxy policy explicit.
-//!
-//! Product traffic should normally enter through [`HttpClientFactory`] for a fixed destination or
-//! [`crate::RouteAwareClientPool`] when request and redirect URLs can vary. The direct and
-//! transport-default terminal methods exist only for narrow exceptional or legacy compatibility
-//! paths.
-
 use http::HeaderMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -27,11 +20,6 @@ use crate::client::TransportClient;
 use crate::custom_ca::build_reqwest_client_with_custom_ca;
 use crate::with_chatgpt_cloudflare_cookie_store;
 
-/// Configures an [`HttpClient`] without exposing the underlying HTTP implementation.
-///
-/// Product traffic should prefer [`HttpClientFactory::build_client`] or finish this builder with
-/// [`Self::build_respecting_outbound_proxy_policy`]. The other terminal methods deliberately
-/// bypass the factory and are restricted to documented exceptional or legacy compatibility paths.
 #[derive(Clone)]
 pub struct HttpClientBuilder {
     http2_prior_knowledge: bool,
@@ -56,10 +44,6 @@ enum TlsBackend {
 }
 
 impl HttpClientFactory {
-    /// Builds an HTTP client for one fixed destination using the configured proxy policy.
-    ///
-    /// This is the preferred construction path for product traffic that uses a fixed destination.
-    /// Use [`crate::RouteAwareClientPool`] instead when request or redirect URLs can vary.
     pub fn build_client(
         &self,
         request_url: &str,
@@ -72,9 +56,6 @@ impl HttpClientFactory {
         )
     }
 
-    /// Builds a policy-aware client without request URL or response-header diagnostics.
-    ///
-    /// This has the same routing guidance as [`Self::build_client`].
     pub fn build_client_without_request_logging(
         &self,
         request_url: &str,
@@ -87,8 +68,6 @@ impl HttpClientFactory {
 }
 
 impl HttpClientBuilder {
-    /// Builds a strict pooled client with explicit TLS settings and the factory's proxy policy.
-    /// Route and transport construction failures are returned when sending a request.
     pub fn build_with_tls(
         mut self,
         http_client_factory: &HttpClientFactory,
@@ -101,9 +80,7 @@ impl HttpClientBuilder {
             .into_client()
     }
 
-    /// Uses HTTP/2 for SDKs such as gRPC that require framed bidirectional bodies.
     pub fn http2_prior_knowledge(mut self) -> Self {
-        // Native TLS may lack ALPN support; HTTPS HTTP/2 requires advertising h2.
         self.tls_backend = TlsBackend::Rustls;
         self.http2_prior_knowledge = true;
         self
@@ -112,7 +89,6 @@ impl HttpClientBuilder {
         Self::default()
     }
 
-    /// Applies every configured value unless the request sets that header explicitly.
     pub fn default_headers(mut self, headers: HeaderMap) -> Self {
         self.default_headers = Some(headers);
         self
@@ -123,8 +99,6 @@ impl HttpClientBuilder {
         self
     }
 
-    /// Marks the supplied flag when a redirect is encountered, preserving the default policy.
-    /// Use a fresh flag for each operation whose retry safety depends on its redirect history.
     pub fn with_redirect_tracking(mut self, redirect_observed: Arc<AtomicBool>) -> Self {
         self.redirect_observed = Some(redirect_observed);
         self
@@ -143,7 +117,6 @@ impl HttpClientBuilder {
         self
     }
 
-    /// Limits only connection establishment, not the request as a whole.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = Some(timeout);
         self
@@ -154,24 +127,17 @@ impl HttpClientBuilder {
         self
     }
 
-    /// Uses the factory's configured ChatGPT cookies without changing proxy behavior.
     pub fn with_chatgpt_cookies(mut self, http_client_factory: &HttpClientFactory) -> Self {
         self.chatgpt_cloudflare_cookie_store = true;
         self.chatgpt_cookie_store = http_client_factory.chatgpt_cookie_store();
         self
     }
 
-    /// Suppresses request URL and response-header diagnostics.
     pub fn without_request_logging(mut self) -> Self {
         self.request_logging = RequestLogging::Disabled;
         self
     }
 
-    /// Builds a client that honors the [`HttpClientFactory`] outbound proxy policy.
-    ///
-    /// This is the preferred terminal method for product traffic. The request URL is used to
-    /// resolve a concrete direct or proxy route when the factory is configured with
-    /// [`crate::OutboundProxyPolicy::RespectSystemProxy`].
     pub fn build_respecting_outbound_proxy_policy(
         mut self,
         http_client_factory: &HttpClientFactory,
@@ -208,7 +174,6 @@ impl HttpClientBuilder {
         ))
     }
 
-    /// Builds a client for a route that was already resolved by a route-aware caller.
     pub(crate) fn build_for_resolved_route(
         mut self,
         http_client_factory: &HttpClientFactory,
@@ -245,13 +210,6 @@ impl HttpClientBuilder {
         self
     }
 
-    /// Builds a client using the transport's default proxy behavior.
-    ///
-    /// # Legacy compatibility only
-    ///
-    /// This bypasses [`HttpClientFactory`] and therefore does not honor its configured outbound
-    /// proxy policy. New product traffic must use [`Self::build_respecting_outbound_proxy_policy`]
-    /// or [`HttpClientFactory::build_client`].
     #[deprecated(
         note = "legacy compatibility only; use HttpClientFactory::build_client or build_respecting_outbound_proxy_policy"
     )]
@@ -261,26 +219,10 @@ impl HttpClientBuilder {
         self.build_with_proxy_routing(ProxyRouting::TransportDefault)
     }
 
-    /// Builds a client that connects directly without using a proxy.
-    ///
-    /// # Exceptional use only
-    ///
-    /// This bypasses [`HttpClientFactory`] and is appropriate only when bypassing proxy discovery
-    /// is itself required: for example, a hermetic local test fixture, a localhost callback, or
-    /// sandbox traffic whose egress routing is handled separately. Ordinary outbound product
-    /// traffic must use [`Self::build_respecting_outbound_proxy_policy`] or
-    /// [`HttpClientFactory::build_client`].
     pub fn build_direct(self) -> Result<HttpClient, BuildCustomCaTransportError> {
         self.build_with_proxy_routing(ProxyRouting::Direct)
     }
 
-    /// Builds a transport-default client while preserving the legacy custom-CA fallback.
-    ///
-    /// # Legacy compatibility only
-    ///
-    /// This preserves call sites that historically logged a custom-CA error and continued with
-    /// system roots. New product traffic must propagate construction errors through
-    /// [`Self::build_respecting_outbound_proxy_policy`] or [`HttpClientFactory::build_client`].
     #[deprecated(
         note = "legacy custom-CA fallback only; use HttpClientFactory::build_client or build_respecting_outbound_proxy_policy"
     )]
@@ -292,12 +234,6 @@ impl HttpClientBuilder {
         }
     }
 
-    /// Builds a direct client while preserving the legacy custom-CA fallback.
-    ///
-    /// # Legacy compatibility only
-    ///
-    /// This combines the exceptional proxy bypass described by [`Self::build_direct`] with the
-    /// historical behavior of logging a custom-CA error and continuing with system roots.
     #[deprecated(
         note = "legacy custom-CA fallback only; use build_direct and propagate construction errors"
     )]
@@ -385,11 +321,6 @@ impl HttpClientBuilder {
             builder = builder.windows_named_pipe(path);
         }
         if self.http2_prior_knowledge {
-            // reqwest removed `http2_prior_knowledge` in newer 0.12 releases.
-            // Over TLS, h2 is still negotiated via ALPN (the builder forces the
-            // rustls backend); cleartext h2c prior knowledge is no longer
-            // expressible, so enable adaptive flow control as the closest
-            // remaining HTTP/2 tuning knob.
             builder = builder.http2_adaptive_window(true);
         }
         if self.tls_backend == TlsBackend::Rustls || self.tls.client_identity.is_some() {
@@ -408,7 +339,7 @@ impl HttpClientBuilder {
             builder = builder.redirect(reqwest::redirect::Policy::none());
         } else if let Some(redirect_observed) = self.redirect_observed {
             builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                redirect_observed.store(/*val*/ true, Ordering::Relaxed);
+                redirect_observed.store( true, Ordering::Relaxed);
                 reqwest::redirect::Policy::default().redirect(attempt)
             }));
         }

@@ -1,46 +1,3 @@
-//! Native Phoenix handlers for Alpha's system slash commands.
-//!
-//! Alpha's Gateway binds every non-prompt slash command to a concrete backend
-//! handler (`alpha/commands/backend_handlers.py`, `module_a_handlers.py`).
-//! Phoenix's executor used to answer those commands with `501`; this module is
-//! the real dispatch. Each handler keeps Alpha's response contract —
-//! `status`/`command`/`output`/`data`/`autonomous_directives`, delivered with
-//! HTTP 200 and the body carrying the verdict — while running against Phoenix's
-//! own subsystems: the `phoenix_skills` library, the owner-scoped goal
-//! repository, the SurrealDB capability ledger, the scheduled-job repository,
-//! the usage ledger, the estop/repair stores and the deterministic plan-mode
-//! planner. Nothing here returns success for work it did not do.
-//!
-//! Three recorded differences from Alpha, each deliberate:
-//!
-//! 1. **`/goal create` creates a real durable goal loop.** Alpha's current
-//!    handler emits a directive and explicitly creates no record, because
-//!    Alpha's legacy goal store has no worker behind it. Phoenix's goal loops
-//!    are dispatched work (`GoalRepository` + the agent task worker), so
-//!    recording the objective is the more honest claim here — the response
-//!    says `created_goal_record: true` where Alpha says the opposite.
-//! 2. **`/compact` really compacts when a thread scope is supplied.** Alpha's
-//!    slash handler has no thread accessor and refuses. Phoenix performs the
-//!    same repository operations its `POST /api/threads/{id}/compact` route
-//!    performs: a summary state write plus an append-only history event, never
-//!    a transcript rewrite. Without a thread scope it refuses exactly like
-//!    Alpha.
-//! 3. **Skills live in Phoenix's skill library, not Alpha's.** Creation,
-//!    listing and testing go through `phoenix_skills`, so an installed skill's
-//!    trust rules and the curator's state file keep applying. The secret
-//!    probe behind `/skill:test` and `/security-review` is Phoenix's central
-//!    credential redactor, not Alpha's SkillScan; Alpha probes that have no
-//!    Phoenix counterpart are disclosed as not verified and never count as
-//!    passes.
-//!
-//! Legacy `/loop:start`, `/loop:pause` and `/loop:resume` used to refuse by
-//! name with Alpha's retirement reasoning, because no worker stood behind that
-//! retired record format. They now map onto the loop surface this module's own
-//! doc names as real: the dispatched goal loops. `/loop:start` records a
-//! durable goal loop exactly like `/goal create`; `/loop:pause|resume` flip the
-//! loop's operator state through `GoalRepository::set_goal_state`. The retired
-//! record format stays retired — nothing here resurrects it.
-
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
@@ -57,30 +14,20 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The ledger collection holding subagent spawn contracts.
 const SUBAGENT_CONTRACTS: &str = "subagent_contract";
 
-/// The page of spawn contracts one list reads.
 const CONTRACT_PAGE: usize = 100;
 
-/// Alpha's skill-name ceiling, in bytes.
 const SKILL_NAME_MAX: usize = 64;
 
-/// Alpha's skill-description ceiling, in bytes.
 const SKILL_DESCRIPTION_MAX: usize = 500;
 
-/// The largest skill file a probe reads, matching the loader's own ceiling.
 const SKILL_FILE_MAX_BYTES: u64 = 64 * 1024;
 
-/// Longest accepted scheduled-job payload, in characters.
 const SCHEDULE_PAYLOAD_MAX: usize = 2_000;
 
-/// Alpha's grill-me system instruction, kept verbatim: the questions are the
-/// product, and the model's own text is returned without editing.
 const GRILL_SYSTEM: &str = "You are a rigorous interviewer. Given the user's goal, plan or claim, ask the hardest questions that would expose hidden assumptions, missing requirements, failure modes and unmeasurable claims. Return 4-7 numbered questions, each one sentence, ordered from most to least fundamental. Do not answer the question yourself and do not add encouragement.";
 
-/// Alpha's learn prompt bans these words in skill descriptions; the ban travels
-/// with the prompt.
 const LEARN_MARKETING_WORDS: &[&str] = &[
     "powerful",
     "comprehensive",
@@ -92,15 +39,8 @@ const LEARN_MARKETING_WORDS: &[&str] = &[
     "ultimate",
 ];
 
-/// Alpha's MoA advisor ceiling.
 const MOA_MAX_ADVISORS: usize = 5;
 
-/// The Alpha-parity system commands this module serves.
-///
-/// These are merged into the catalog the `/api/commands/*` routes serve, so the
-/// frontend can discover them with `has_handler: true` instead of discovering
-/// them by hitting a 501. Names use Alpha's colon form; the two-token spelling
-/// (`/skill create`) is normalised by [`canonical_name`] before lookup.
 pub(crate) fn alpha_system_catalog() -> CommandCatalog {
     let system = |name: &str, description: &str, aliases: &[&str]| Command {
         name: name.to_string(),
@@ -302,15 +242,12 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
             ),
         ],
     };
-    // The fleet families are part of the same catalog, so one lookup finds
-    // them: a command is either here or nowhere.
     catalog
         .commands
         .extend(super::command_handlers_fleet::fleet_catalog().commands);
     catalog
 }
 
-/// Whether Phoenix dispatches this catalog entry natively.
 pub(crate) fn has_handler(command: &Command) -> bool {
     if super::command_handlers_fleet::has_fleet_handler(command) {
         return true;
@@ -362,13 +299,6 @@ pub(crate) fn has_handler(command: &Command) -> bool {
     }
 }
 
-/// One family-verb lookup shared by [`canonical_name`] and
-/// [`remapped_arguments`], so the two can never disagree about whether a
-/// two-token spelling was consumed.
-///
-/// Returns the canonical catalog name and the arguments left after the verb
-/// was consumed, or `None` when the family/verb pair is not a two-token
-/// spelling and the input should stand unchanged.
 fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, String)> {
     if let Some(remapped) = super::command_handlers_fleet::fleet_remapping(family, arguments) {
         return Some(remapped);
@@ -395,8 +325,6 @@ fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, Stri
             "status" => Some(("loop:status", rest)),
             "pause" => Some(("loop:pause", rest)),
             "resume" => Some(("loop:resume", rest)),
-            // A bare `/loop` defaults to the read-only status view rather
-            // than an unknown-command error.
             "" => Some(("loop:status", rest)),
             _ => None,
         },
@@ -408,8 +336,6 @@ fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, Stri
             "resume" => Some(("goal:resume", rest)),
             "cancel" | "stop" => Some(("goal:cancel", rest)),
             "list" => Some(("goal:list", rest)),
-            // A bare `/goal` or `/goal <text>` stays the built-in prompt
-            // command: an objective, not a family verb.
             _ => None,
         },
         "subagent" | "subagents" | "agent" => match verb.as_str() {
@@ -423,9 +349,6 @@ fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, Stri
             _ => None,
         },
         "schedule" => {
-            // Only remap when what follows the verb is empty or a single job
-            // id: `/schedule */15 * * * * list` is a cron payload whose
-            // prompt happens to start with "list", not a schedule:list call.
             let known = matches!(
                 verb.as_str(),
                 "list" | "pause" | "resume" | "remove" | "runs"
@@ -448,13 +371,10 @@ fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, Stri
             "remember" => Some(("memory:remember", rest)),
             "forget" => Some(("memory:forget", rest)),
             "search" => Some(("memory:search", rest)),
-            // Bare `/memory` and `/memory <text>` stay the built-in prompt
-            // command that lists memories through a turn.
             _ => None,
         },
         "session" | "sessions" => match verb.as_str() {
             "new" => Some(("session:new", rest)),
-            // Bare `/session` and `/session list` both list.
             "list" | "" => Some(("session:list", rest)),
             _ => None,
         },
@@ -462,12 +382,6 @@ fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, Stri
     }
 }
 
-/// Normalise Alpha's two-token command spellings to the catalog's colon form.
-///
-/// `/skill create x` parses as name `skill` with arguments `create x`; the
-/// catalog lookup would miss. When the first token is a known family and the
-/// second is one of its verbs, the pair is rejoined. Anything else is returned
-/// unchanged so ordinary single-token commands are unaffected.
 pub(crate) fn canonical_name(name: &str, arguments: &str) -> String {
     let family = name.trim().to_ascii_lowercase();
     family_remapping(&family, arguments)
@@ -475,7 +389,6 @@ pub(crate) fn canonical_name(name: &str, arguments: &str) -> String {
         .unwrap_or_else(|| name.trim().to_ascii_lowercase())
 }
 
-/// The arguments left after [`canonical_name`] consumed a two-token verb.
 pub(crate) fn remapped_arguments(name: &str, arguments: &str) -> String {
     let family = name.trim().to_ascii_lowercase();
     family_remapping(&family, arguments)
@@ -483,8 +396,6 @@ pub(crate) fn remapped_arguments(name: &str, arguments: &str) -> String {
         .unwrap_or_else(|| arguments.to_string())
 }
 
-/// Dispatch one system command. The caller has already authenticated the
-/// principal and enforced `Threads:Execute`.
 pub(crate) async fn execute(
     state: &AppState,
     principal: &Principal,
@@ -584,9 +495,6 @@ pub(crate) async fn execute(
     }
 }
 
-// ---- shared result helpers ---------------------------------------------------
-
-/// Alpha's success shape, delivered with HTTP 200 and the verdict in the body.
 pub(crate) fn success(command: &str, output: String, data: Value) -> Result<Value, Response> {
     Ok(json!({
         "status": "success",
@@ -598,8 +506,6 @@ pub(crate) fn success(command: &str, output: String, data: Value) -> Result<Valu
     }))
 }
 
-/// Alpha's error shape: the command ran, the request was wrong, and the body
-/// says so rather than the status code alone.
 pub(crate) fn failure(command: &str, output: String, data: Value) -> Result<Value, Response> {
     Ok(json!({
         "status": "error",
@@ -611,7 +517,6 @@ pub(crate) fn failure(command: &str, output: String, data: Value) -> Result<Valu
     }))
 }
 
-/// Alpha's approval shape for a refusal that a deliberate re-invocation may lift.
 fn approval_required(command: &str, output: String, data: Value) -> Result<Value, Response> {
     Ok(json!({
         "status": "approval_required",
@@ -623,12 +528,10 @@ fn approval_required(command: &str, output: String, data: Value) -> Result<Value
     }))
 }
 
-/// One storage failure, mapped through Phoenix's error contract.
 fn storage_error(error: phoenix_core::PhoenixError) -> Response {
     crate::phoenix_error(error)
 }
 
-/// The owner-scoped ledger, or the 503 every durable capability answers with.
 fn ledger(
     state: &AppState,
     owner: &str,
@@ -657,16 +560,11 @@ fn context_str<'a>(context: Option<&'a Value>, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// One probe result: evidence plus a state that never counts as a pass when it
-/// could not run.
 fn probe_check(name: &str, ok: bool, detail: String, state: Option<&str>) -> Value {
     let state = state.unwrap_or(if ok { "pass" } else { "fail" });
     json!({"name": name, "ok": ok, "state": state, "detail": detail})
 }
 
-/// Derive `ready`/`degraded`/`not_ready` from probe outcomes: ready only when
-/// every check passed, not_ready when any failed, degraded when checks merely
-/// could not run.
 fn derive_overall(checks: &[Value]) -> &'static str {
     if checks.is_empty() {
         return "not_ready";
@@ -687,9 +585,6 @@ fn derive_overall(checks: &[Value]) -> &'static str {
     }
 }
 
-// ---- skills ------------------------------------------------------------------
-
-/// The user skill library, or the failure to find one.
 fn skill_library() -> Result<phoenix_skills::SkillLibrary, String> {
     let root = phoenix_skills::default_skill_dirs(None)
         .into_iter()
@@ -698,7 +593,6 @@ fn skill_library() -> Result<phoenix_skills::SkillLibrary, String> {
     Ok(phoenix_skills::SkillLibrary::new(root, None))
 }
 
-/// Alpha's accepted grammar: `<name>` or `<name> description: <text>`.
 fn parse_skill_create_args(raw: &str) -> (String, String, Option<String>) {
     static STRAY_OPTION: OnceLock<Regex> = OnceLock::new();
     let stray_option = STRAY_OPTION
@@ -717,9 +611,6 @@ fn parse_skill_create_args(raw: &str) -> (String, String, Option<String>) {
     let description = match rest.strip_prefix("description:") {
         Some(description) => description.trim(),
         None => {
-            // Case-insensitive marker, matching Alpha's IGNORECASE match. The
-            // lowercased probe guarantees the first 12 bytes are ASCII, so the
-            // later slice cannot split a glyph.
             if rest.to_ascii_lowercase().starts_with("description:") {
                 rest[12..].trim()
             } else {
@@ -800,7 +691,6 @@ fn skill_content(skill_name: &str, description: &str) -> String {
     )
 }
 
-/// `/skill:create` — write a real skill through Phoenix's skill library.
 async fn skill_create(
     state: &AppState,
     arguments: &str,
@@ -862,9 +752,6 @@ async fn skill_create(
             );
         }
         Some(previous) => {
-            // A deliberate overwrite still goes through the library's
-            // optimistic check: the caller must have read the bytes it is
-            // replacing, which the listed sha256 pins.
             let updated = library
                 .update(&skill_name, &content, &previous.sha256)
                 .map_err(|error| {
@@ -887,8 +774,6 @@ async fn skill_create(
             (created, false)
         }
     };
-    // The durable skill registry learns about the file so the curation surface
-    // sees it; the registry is additive metadata and its absence is not fatal.
     if let Some(repository) = state.skill_repository.clone() {
         let _ = repository
             .register_skill(
@@ -923,7 +808,6 @@ async fn skill_create(
     Ok(body)
 }
 
-/// `/skill:list` — the full catalogue: bundled plus whatever is on disk.
 fn skill_list() -> Result<Value, Response> {
     let dirs = phoenix_skills::default_skill_dirs(None);
     let skills = phoenix_skills::discover_all(&dirs);
@@ -969,7 +853,6 @@ fn skill_list() -> Result<Value, Response> {
     )
 }
 
-/// Read a bounded SKILL.md body for the checks.
 fn read_skill_file(path: &std::path::Path) -> Option<String> {
     let metadata = std::fs::metadata(path).ok()?;
     if metadata.len() > SKILL_FILE_MAX_BYTES {
@@ -978,8 +861,6 @@ fn read_skill_file(path: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// `/skill:test` — real on-disk checks; a check that cannot run is `unknown`
-/// with a reason and never counts as a pass.
 fn skill_test(arguments: &str) -> Result<Value, Response> {
     let skill_name = arguments
         .split_whitespace()
@@ -1031,8 +912,6 @@ fn skill_test(arguments: &str) -> Result<Value, Response> {
     } else {
         match read_skill_file(&skill.path) {
             Some(text) => {
-                // The declared name must be the frontmatter name: a skill whose
-                // manifest disagrees with its registry entry is not addressable.
                 let trimmed = text.trim_start();
                 let block = trimmed
                     .strip_prefix("---")
@@ -1089,8 +968,6 @@ fn skill_test(arguments: &str) -> Result<Value, Response> {
         ));
     } else {
         match read_skill_file(&skill.path) {
-            // Phoenix's central redactor is the probe: a credential-shaped
-            // string in a skill body is exactly what it exists to catch.
             Some(text) => {
                 let (_, labels) = phoenix_core::redact(&text);
                 if labels.is_empty() {
@@ -1156,16 +1033,6 @@ fn skill_test(arguments: &str) -> Result<Value, Response> {
     )
 }
 
-// ---- legacy loop surface -----------------------------------------------------
-
-/// `/goal:pause`, `/goal:resume`, `/goal:cancel`, `/loop:pause` and
-/// `/loop:resume` — flip a goal loop's operator state through the repository.
-///
-/// The loop is resolved by id argument first, then by the request's thread
-/// scope (its active loop). Transition validity is enforced here: only an
-/// active loop pauses, only a paused loop resumes, and only an active or
-/// paused loop cancels — matching the transition table the lifecycle rules
-/// endpoint serves the UI.
 async fn goal_loop_transition(
     state: &AppState,
     owner: &str,
@@ -1274,7 +1141,6 @@ async fn goal_loop_transition(
     )
 }
 
-/// `/goal:list` — the goal loops recorded for the request's thread.
 async fn goal_list(state: &AppState, owner: &str, context: Option<&Value>) -> Result<Value, Response> {
     let Some(thread_raw) = context_str(context, "thread_id") else {
         return failure(
@@ -1328,7 +1194,6 @@ async fn goal_list(state: &AppState, owner: &str, context: Option<&Value>) -> Re
     )
 }
 
-/// `/schedule:list` — the durable scheduled jobs this owner can see.
 async fn schedule_list(state: &AppState, owner: &str) -> Result<Value, Response> {
     let Some(repository) = state.scheduled_job_repository.clone() else {
         return failure(
@@ -1371,8 +1236,6 @@ async fn schedule_list(state: &AppState, owner: &str) -> Result<Value, Response>
     )
 }
 
-/// `/schedule:pause` and `/schedule:resume` — flip a job's durable state so
-/// the scheduler's worker stops or restarts claiming its occurrences.
 async fn schedule_set_state(
     state: &AppState,
     owner: &str,
@@ -1439,7 +1302,6 @@ async fn schedule_set_state(
     )
 }
 
-/// `/schedule:remove` — delete a job and its queue entries.
 async fn schedule_remove(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
     let job_id = arguments.trim();
     if job_id.is_empty() || job_id.contains(char::is_whitespace) {
@@ -1475,7 +1337,6 @@ async fn schedule_remove(state: &AppState, owner: &str, arguments: &str) -> Resu
     )
 }
 
-/// `/schedule:runs` — recent run history for one job.
 async fn schedule_runs(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
     let job_id = arguments.trim();
     if job_id.is_empty() || job_id.contains(char::is_whitespace) {
@@ -1537,7 +1398,6 @@ async fn schedule_runs(state: &AppState, owner: &str, arguments: &str) -> Result
     )
 }
 
-/// `/memory:remember` — write one durable memory record for this owner.
 async fn memory_remember(
     state: &AppState,
     owner: &str,
@@ -1587,7 +1447,6 @@ async fn memory_remember(
     )
 }
 
-/// `/memory:forget` — withdraw one memory record by id.
 async fn memory_forget(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
     let record_id = arguments.trim();
     if record_id.is_empty() || record_id.contains(char::is_whitespace) {
@@ -1622,7 +1481,6 @@ async fn memory_forget(state: &AppState, owner: &str, arguments: &str) -> Result
     )
 }
 
-/// `/memory:search` — keyword search over this owner's durable memories.
 async fn memory_search(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
     let query = arguments.trim();
     if query.is_empty() {
@@ -1671,7 +1529,6 @@ async fn memory_search(state: &AppState, owner: &str, arguments: &str) -> Result
     )
 }
 
-/// `/session:list` — the operator's conversation threads, newest first.
 async fn session_list(state: &AppState, owner: &str) -> Result<Value, Response> {
     let Some(repository) = state.conversation_repository.clone() else {
         return failure(
@@ -1717,7 +1574,6 @@ async fn session_list(state: &AppState, owner: &str) -> Result<Value, Response> 
     )
 }
 
-/// `/session:new` — create a new conversation thread.
 async fn session_new(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
     let Some(repository) = state.conversation_repository.clone() else {
         return failure(
@@ -1757,8 +1613,6 @@ async fn session_new(state: &AppState, owner: &str, arguments: &str) -> Result<V
     )
 }
 
-/// The display truncation shared by the command renderers: a longer string is
-/// cut on a char boundary with an ellipsis, never mid-codepoint.
 fn truncate_line(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
@@ -1767,12 +1621,6 @@ fn truncate_line(text: &str, max_chars: usize) -> String {
     format!("{cut}…")
 }
 
-// ---- goals -------------------------------------------------------------------
-
-/// `/loop:status` and `/goal:status` — read-only projection of Phoenix's real
-/// durable goal loops. A goal id reads one loop with its turns; a thread scope
-/// in the context lists that thread's loops; with neither, the output says so
-/// rather than reporting an owner-wide emptiness Phoenix cannot prove.
 async fn goal_status(
     state: &AppState,
     owner: &str,
@@ -1892,10 +1740,6 @@ async fn goal_status(
     )
 }
 
-/// `/goal create` — a real durable goal loop, dispatched by the agent task
-/// worker. This is the one recorded difference from Alpha's record-free
-/// directive: Phoenix's goal store is work, not a retired ledger, so claiming
-/// the record is honest here.
 async fn goal_create(
     state: &AppState,
     owner: &str,
@@ -1905,10 +1749,6 @@ async fn goal_create(
     goal_loop_create(state, owner, "/goal create", arguments, context).await
 }
 
-/// `/goal:create` and `/loop:start` — record an objective as a durable,
-/// dispatched goal loop bound to the request's thread. The two commands are
-/// the same record on purpose: the dispatched goal-loop domain is the real
-/// loop surface, so `/loop start` creates exactly what `/goal create` does.
 async fn goal_loop_create(
     state: &AppState,
     owner: &str,
@@ -1965,8 +1805,6 @@ async fn goal_loop_create(
     }))
 }
 
-/// `/goal:decompose` — Phoenix's deterministic eight-dimension planner, the
-/// same evaluation the plan-mode route serves.
 fn goal_decompose(arguments: &str) -> Result<Value, Response> {
     let objective = {
         let trimmed = arguments.trim();
@@ -2021,10 +1859,6 @@ fn goal_decompose(arguments: &str) -> Result<Value, Response> {
     }))
 }
 
-// ---- subagents ---------------------------------------------------------------
-
-/// `/subagent:spawn` — enqueue a real, supervised one-item agent batch for the
-/// current thread. The batch worker owns execution and restart recovery.
 async fn subagent_spawn(
     state: &AppState,
     owner: &str,
@@ -2101,8 +1935,6 @@ async fn subagent_spawn(
     }))
 }
 
-/// `/subagent:list` — owner-scoped spawn history, managed records, and batches
-/// for the current thread, each tagged with where it came from.
 async fn subagent_list(
     state: &AppState,
     owner: &str,
@@ -2206,16 +2038,9 @@ async fn subagent_list(
     )
 }
 
-// ---- diagnostics -------------------------------------------------------------
-
-/// `/doctor` — real probes over the running installation, derived to
-/// `ready`/`degraded`/`not_ready` exactly like Alpha: a probe that cannot run
-/// is `unknown`, and `unknown` never counts as a pass.
 async fn doctor(state: &AppState) -> Result<Value, Response> {
     let mut checks = Vec::new();
 
-    // Phoenix's configuration is already a loaded struct; the probe is that
-    // the sections a run needs are populated.
     let model_count = state.config.models.len();
     checks.push(probe_check(
         "Configuration",
@@ -2378,8 +2203,6 @@ async fn doctor(state: &AppState) -> Result<Value, Response> {
     )
 }
 
-/// `/compact` — real compaction through the same repository operations the
-/// thread route performs. Without a thread scope it refuses exactly like Alpha.
 async fn compact(
     state: &AppState,
     owner: &str,
@@ -2451,14 +2274,9 @@ async fn compact(
     )
 }
 
-// ---- security ----------------------------------------------------------------
-
-/// `/security-review` — in-process probes only, fail-closed, with the probes
-/// Phoenix cannot run disclosed as not verified rather than implied.
 fn security_review(state: &AppState) -> Result<Value, Response> {
     let mut checks = Vec::new();
 
-    // Phoenix's central redactor, probed with synthetic non-secret shapes.
     let (secret_redacted, secret_labels) = phoenix_core::redact("AKIAABCDEFGH12345678");
     let (benign_redacted, benign_labels) = phoenix_core::redact("the quick brown fox jumps");
     let redaction_ok = !secret_labels.is_empty()
@@ -2476,7 +2294,6 @@ fn security_review(state: &AppState) -> Result<Value, Response> {
         None,
     ));
 
-    // Shell execution and sandbox posture, from the loaded configuration.
     if state.config.security.allow_shell {
         checks.push(probe_check(
             "Shell execution gate",
@@ -2513,8 +2330,6 @@ fn security_review(state: &AppState) -> Result<Value, Response> {
         ));
     }
 
-    // Authentication posture: an unauthenticated deployment is not a failure
-    // (single-operator local mode is supported), but it is disclosed.
     checks.push(probe_check(
         "Authentication",
         true,
@@ -2585,8 +2400,6 @@ fn security_review(state: &AppState) -> Result<Value, Response> {
     )
 }
 
-/// `/security audit` — the installation's posture report, rendered from the
-/// live configuration and the durable estop state.
 async fn security_audit(state: &AppState) -> Result<Value, Response> {
     let mut lines = vec!["=== Phoenix Security Audit ===".to_string()];
     let mut report = Vec::new();
@@ -2653,11 +2466,6 @@ async fn security_audit(state: &AppState) -> Result<Value, Response> {
     )
 }
 
-// ---- mode --------------------------------------------------------------------
-
-/// `/mode` — the unified execution mode, sharing the plan-mode routes' durable
-/// store: read with the same fallback rules, written with the same read-back
-/// verification and the same administrator gate.
 async fn mode(
     state: &AppState,
     principal: &Principal,
@@ -2782,10 +2590,6 @@ async fn mode(
     }
 }
 
-// ---- self-improvement --------------------------------------------------------
-
-/// `/learn` — the house authoring prompt, ported from Alpha in intent: one
-/// prompt, real section order, no invented facts.
 fn learn(arguments: &str) -> Result<Value, Response> {
     let source = arguments.trim();
     if source.is_empty() {
@@ -2811,8 +2615,6 @@ fn learn(arguments: &str) -> Result<Value, Response> {
     Ok(body)
 }
 
-/// `/moa` — arm the turn: Alpha's command collects no drafts itself, it returns
-/// the aggregator frame the advisors' outputs are poured into.
 fn moa(arguments: &str) -> Result<Value, Response> {
     let raw = arguments.trim();
     if raw.is_empty() {
@@ -2864,8 +2666,6 @@ fn moa(arguments: &str) -> Result<Value, Response> {
     Ok(body)
 }
 
-/// `/usage` — the caller's durable usage ledger, which is where Phoenix's live
-/// token and cost accounting already lives.
 async fn usage(state: &AppState, owner: &str) -> Result<Value, Response> {
     let Some(repository) = state.usage_repository.clone() else {
         return failure(
@@ -2914,8 +2714,6 @@ async fn usage(state: &AppState, owner: &str) -> Result<Value, Response> {
     )
 }
 
-/// `/boost` — the deterministic planner's derivation, reported as hints that
-/// change nothing.
 fn boost(arguments: &str) -> Result<Value, Response> {
     let raw = arguments.trim();
     if raw.is_empty() {
@@ -2947,10 +2745,6 @@ fn boost(arguments: &str) -> Result<Value, Response> {
     )
 }
 
-// ---- schedule ----------------------------------------------------------------
-
-/// One cron field's accepted shape and inclusive range, validated field by
-/// field so an expression that can never fire is rejected instead of armed.
 fn validate_cron_expression(spec: &str) -> Option<String> {
     static FIELD: OnceLock<Regex> = OnceLock::new();
     let field_rule =
@@ -3003,8 +2797,6 @@ fn validate_cron_expression(spec: &str) -> Option<String> {
     Some(spec.to_string())
 }
 
-/// `every 30m` / `every 2h` / `every 1d`, expressed exactly or not at all: the
-/// command never guesses a schedule it cannot represent.
 fn interval_to_cron(spec: &str) -> Option<String> {
     static INTERVAL: OnceLock<Regex> = OnceLock::new();
     let interval = INTERVAL
@@ -3036,9 +2828,6 @@ fn validate_schedule_payload(payload: &str) -> Option<String> {
     None
 }
 
-/// `/schedule` — a real durable scheduled job. The first run is immediate,
-/// matching Alpha's cron manager, because the scheduler claims due occurrences
-/// on its next pass.
 async fn schedule(
     state: &AppState,
     owner: &str,
@@ -3068,8 +2857,6 @@ async fn schedule(
         }
         (tokens[..2].join(" "), tokens[2..].join(" "))
     } else {
-        // A cron expression is five fields; fields are recognised by shape so a
-        // 4-field cron is rejected instead of being silently shifted.
         let mut field_count = 0usize;
         for token in &tokens {
             let looks_like_field = !token.is_empty()
@@ -3137,8 +2924,6 @@ async fn schedule(
         }
     };
 
-    // A stable, human-readable job name: the payload slug plus a digest of the
-    // exact request, so re-arming the same job is visible as a distinct row.
     let digest = {
         let bytes = sha2_digest(&format!("{cron_expression}|{payload}"));
         bytes
@@ -3219,8 +3004,6 @@ async fn schedule(
     )
 }
 
-/// A small SHA-256 for the schedule digest. Only 24 bits are shown: the digest
-/// disambiguates rows, it does not protect anything.
 fn sha2_digest(input: &str) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -3228,10 +3011,6 @@ fn sha2_digest(input: &str) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-// ---- model turns -------------------------------------------------------------
-
-/// `/grill-me` — one real bounded model turn; the model's text is returned
-/// verbatim and an empty answer is reported as produced-nothing.
 async fn grill_me(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
     let raw = arguments.trim();
     if raw.is_empty() {
@@ -3289,11 +3068,6 @@ async fn grill_me(state: &AppState, owner: &str, arguments: &str) -> Result<Valu
     }))
 }
 
-// ---- teamwork ----------------------------------------------------------------
-
-/// `/teamwork-preview` — read-only composition of the real roster, the real
-/// group rooms and the real swarm records. Every source that cannot be read is
-/// disclosed; nothing is assigned or started.
 async fn teamwork_preview(state: &AppState, owner: &str) -> Result<Value, Response> {
     let mut lines = vec![
         "Teamwork preview (read-only — nothing was started or assigned)".to_string(),
@@ -3381,10 +3155,6 @@ async fn teamwork_preview(state: &AppState, owner: &str) -> Result<Value, Respon
     )
 }
 
-// ---- self-heal ---------------------------------------------------------------
-
-/// `/self-heal` — real diagnosis from the estop and repair stores, and the real
-/// control endpoints that apply repairs. It never claims a fix it did not run.
 async fn self_heal(state: &AppState) -> Result<Value, Response> {
     let mut lines = vec![
         "Self-heal diagnosis (no fix is applied by this command)".to_string(),
@@ -3447,8 +3217,6 @@ async fn self_heal(state: &AppState) -> Result<Value, Response> {
         json!({"action": "self_heal_diagnosis", "applied_fix": false}),
     )
 }
-
-// ---- tests -------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -3557,11 +3325,9 @@ mod tests {
         assert_eq!(canonical_name("goal", "cancel"), "goal:cancel");
         assert_eq!(canonical_name("goal", "stop"), "goal:cancel");
         assert_eq!(canonical_name("goal", "list"), "goal:list");
-        // Bare `/goal` and free text stay the built-in prompt command.
         assert_eq!(canonical_name("goal", ""), "goal");
         assert_eq!(canonical_name("goal", "write the report"), "goal");
         assert_eq!(remapped_arguments("goal", "write the report"), "write the report");
-        // `/loop` keeps its verbs and defaults bare `/loop` to read-only status.
         assert_eq!(canonical_name("loop", "start"), "loop:start");
         assert_eq!(canonical_name("loop", ""), "loop:status");
         assert_eq!(canonical_name("loop", "pause"), "loop:pause");
@@ -3575,10 +3341,8 @@ mod tests {
         assert_eq!(remapped_arguments("schedule", "resume job-1"), "job-1");
         assert_eq!(canonical_name("schedule", "runs job-1"), "schedule:runs");
         assert_eq!(canonical_name("schedule", "remove job-1"), "schedule:remove");
-        // A cron payload whose prompt starts with a verb is create, not a remap.
         assert_eq!(canonical_name("schedule", "*/15 * * * * list"), "schedule");
         assert_eq!(remapped_arguments("schedule", "*/15 * * * * list"), "*/15 * * * * list");
-        // Bare `/schedule` stays the create handler with its usage message.
         assert_eq!(canonical_name("schedule", ""), "schedule");
     }
 
@@ -3588,7 +3352,6 @@ mod tests {
         assert_eq!(remapped_arguments("memory", "remember ship the port"), "ship the port");
         assert_eq!(canonical_name("memory", "forget rec-1"), "memory:forget");
         assert_eq!(canonical_name("memory", "search goals"), "memory:search");
-        // Bare `/memory` and free text stay the built-in prompt command.
         assert_eq!(canonical_name("memory", ""), "memory");
         assert_eq!(canonical_name("memory", "what do you know"), "memory");
         assert_eq!(canonical_name("session", "list"), "session:list");
@@ -3609,9 +3372,6 @@ mod tests {
 
     #[test]
     fn every_advertised_system_command_has_a_native_handler() {
-        // The catalog advertises `has_handler` per command; a name in the
-        // system catalog without a dispatch arm answers 501 at execute time.
-        // This pins the catalog and `has_handler` together.
         for command in alpha_system_catalog().commands {
             assert!(
                 has_handler(&command),

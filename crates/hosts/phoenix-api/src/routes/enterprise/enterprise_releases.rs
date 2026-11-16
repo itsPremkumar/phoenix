@@ -1,9 +1,3 @@
-//! Owner-scoped Enterprise release candidates.
-//!
-//! Candidate proposals are durable. Phoenix deliberately refuses to invent
-//! benchmark results, signatures, or deployments when their trusted adapters
-//! are not configured.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -147,8 +141,6 @@ async fn stage_release(
             (StatusCode::CREATED, Json(response)).into_response()
         }
         Err(error) if error.to_string().contains("version_conflict") => {
-            // Identical stage requests are safe to replay: the id binds the exact
-            // content digest, component and version.
             match ledger.get(RELEASES, &release_id).await {
                 Ok(Some(record))
                     if record.body.get("diff_hash").and_then(Value::as_str)

@@ -1,5 +1,3 @@
-//! Pure compilation of bundle/profile/operator/invocation layers.
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -9,7 +7,6 @@ pub use phoenix_plugin_sdk::{
     PluginBundle, PluginComposition, PluginPatch, PluginProfile, COMPOSITION_SCHEMA_VERSION,
 };
 
-/// Runtime values are intentionally not serializable as an unredacted inspection report.
 #[derive(Clone)]
 pub struct CompiledComposition {
     pub profile_id: Option<String>,
@@ -41,7 +38,6 @@ pub struct CompositionEntry {
 }
 
 impl CompiledComposition {
-    /// Describes a plan, not running state, and never includes private settings.
     pub fn inspection(&self) -> CompositionInspection {
         let plugins = self
             .manifests

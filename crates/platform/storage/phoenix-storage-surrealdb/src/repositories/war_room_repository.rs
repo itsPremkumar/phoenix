@@ -1,5 +1,3 @@
-//! SurrealDB persistence for war rooms and their ordered deliberation records.
-
 use crate::war_rooms::{quorum_met, WarContribution, WarRoom, WarRoomRepository};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -310,8 +308,6 @@ impl WarRoomRepository for SurrealWarRoomRepository {
         contributions: &[WarContribution],
     ) -> Result<usize> {
         let mut copied = 0usize;
-        // Refuse dangling transcript rows before writing any contribution records.
-        // A missing room is allowed only when it already exists in the target store.
         for contribution in contributions {
             if !rooms.iter().any(|room| room.id == contribution.room_id)
                 && self.get_record(&contribution.room_id).await?.is_none()

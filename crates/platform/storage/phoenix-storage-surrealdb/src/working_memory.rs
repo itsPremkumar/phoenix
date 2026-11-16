@@ -1,10 +1,3 @@
-//! Ephemeral in-memory MVCC working memory (`kv-mem`) for hot agent loops.
-//!
-//! Keeps high-frequency scratchpads, active tool-loop state, and transient
-//! `project_presence` heartbeats off `SurrealKV` disk storage to eliminate write
-//! amplification on local consumer hardware, while allowing selective promotion
-//! of finalized insights into the durable [`MemorySubstrate`].
-
 #[cfg(not(feature = "embedded-db"))]
 use std::collections::HashMap;
 #[cfg(not(feature = "embedded-db"))]
@@ -37,7 +30,6 @@ pub struct ScratchpadEntry {
     pub updated_at: Datetime,
 }
 
-/// Pure in-memory working-memory store (zero disk I/O).
 #[derive(Clone)]
 pub struct WorkingMemoryStore {
     #[cfg(feature = "embedded-db")]
@@ -48,7 +40,6 @@ pub struct WorkingMemoryStore {
 
 #[cfg(feature = "embedded-db")]
 impl WorkingMemoryStore {
-    /// Open an isolated in-memory SurrealDB working-memory instance.
     pub async fn open() -> SurrealResult<Self> {
         let db = surrealdb::engine::any::connect("mem://")
             .await
@@ -77,7 +68,6 @@ impl WorkingMemoryStore {
         Ok(Self { db })
     }
 
-    /// Write or update a hot working-memory scratchpad entry.
     pub async fn put(
         &self,
         owner_id: &str,
@@ -115,7 +105,6 @@ impl WorkingMemoryStore {
         Ok(())
     }
 
-    /// Read all hot scratchpad entries for an agent in a scope.
     pub async fn list_for_agent(
         &self,
         owner_id: &str,
@@ -144,7 +133,6 @@ impl WorkingMemoryStore {
         Ok(rows)
     }
 
-    /// Clear ephemeral working memory for an agent once a task/turn finishes.
     pub async fn clear_agent(&self, owner_id: &str, scope: &str, agent_id: &str) -> SurrealResult<()> {
         let mut res = self
             .db
@@ -161,7 +149,6 @@ impl WorkingMemoryStore {
         Ok(())
     }
 
-    /// Promote a specific hot working-memory entry into durable [`MemorySubstrate`].
     pub async fn promote_to_durable(
         &self,
         substrate: &MemorySubstrate,
@@ -192,14 +179,12 @@ impl WorkingMemoryStore {
 
 #[cfg(not(feature = "embedded-db"))]
 impl WorkingMemoryStore {
-    /// Open an isolated in-memory working-memory instance.
     pub async fn open() -> SurrealResult<Self> {
         Ok(Self {
             entries: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
-    /// Write or update a hot working-memory scratchpad entry.
     pub async fn put(
         &self,
         owner_id: &str,
@@ -223,7 +208,6 @@ impl WorkingMemoryStore {
         Ok(())
     }
 
-    /// Read all hot scratchpad entries for an agent in a scope.
     pub async fn list_for_agent(
         &self,
         owner_id: &str,
@@ -241,7 +225,6 @@ impl WorkingMemoryStore {
         Ok(rows)
     }
 
-    /// Clear ephemeral working memory for an agent once a task/turn finishes.
     pub async fn clear_agent(&self, owner_id: &str, scope: &str, agent_id: &str) -> SurrealResult<()> {
         self.entries
             .write()
@@ -249,7 +232,6 @@ impl WorkingMemoryStore {
         Ok(())
     }
 
-    /// Promote a specific hot working-memory entry into durable [`MemorySubstrate`].
     pub async fn promote_to_durable(
         &self,
         substrate: &MemorySubstrate,

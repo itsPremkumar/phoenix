@@ -1,5 +1,3 @@
-//! Certificate rejection coverage for Windows platform TLS.
-
 use super::build_windows_platform_tls_config;
 use std::sync::Arc;
 
@@ -23,7 +21,6 @@ fn platform_tls_rejects_a_self_signed_server() {
     .expect("create client");
     let mut server = rustls::ServerConnection::new(Arc::new(server_config)).expect("create server");
 
-    // Drive the real handshake without opening ports or changing system trust.
     for _ in 0..10 {
         let mut outbound = Vec::new();
         client

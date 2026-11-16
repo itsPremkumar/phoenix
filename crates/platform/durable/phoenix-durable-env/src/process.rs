@@ -1,7 +1,3 @@
-//! `ProcessEnv` — the local execution environment (the `NodeExecutionEnv`
-//! analog). Direct child processes with argv only (no shell), bounded output
-//! capture, a path jail, and a gitignore-aware bounded directory listing.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,9 +10,6 @@ const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const DEFAULT_EXEC_TIMEOUT_MS: u64 = 120_000;
 const MAX_LIST_ENTRIES: usize = 10_000;
 
-/// Local process environment rooted at a jail directory. Paths are resolved
-/// against the jail and escapes are rejected — the cwd hint is *not* a
-/// security boundary; jail/egress policy layers are.
 pub struct ProcessEnv {
     env_id: String,
     root: PathBuf,
@@ -50,7 +43,6 @@ impl ProcessEnv {
         ))
     }
 
-    /// Resolve `path` against the jail; reject traversal outside it.
     fn resolve(&self, path: &str) -> Result<PathBuf, HarnessError> {
         let candidate = Path::new(path);
         let joined = if candidate.is_absolute() {
@@ -67,7 +59,6 @@ impl ProcessEnv {
                 .canonicalize()
                 .map_err(|e| HarnessError::NoEnvironment(format!("path unavailable: {e}")))?
         } else {
-            // Not-yet-created paths: verify the deepest existing ancestor.
             let mut existing = joined.clone();
             while !existing.exists() {
                 existing = existing
@@ -137,7 +128,6 @@ impl ExecutionEnv for ProcessEnv {
         let child = command
             .spawn()
             .map_err(|e| HarnessError::NoEnvironment(format!("cannot spawn: {e}")))?;
-        // `kill_on_drop(true)` means aborting the wait future kills the child.
         let waiter = tokio::spawn(child.wait_with_output());
         tokio::pin!(waiter);
         let output = tokio::select! {
@@ -226,11 +216,9 @@ impl ExecutionEnv for ProcessEnv {
     }
 
     async fn cleanup(&self, _ctx: &Ctx) {
-        // Nothing persistent to clean for the process env.
     }
 }
 
-/// Minimal `.gitignore` support: non-negated path prefixes and exact names.
 struct GitIgnore {
     patterns: Vec<String>,
 }

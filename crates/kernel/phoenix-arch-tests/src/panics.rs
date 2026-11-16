@@ -1,28 +1,14 @@
-//! The panic ratchet.
-//!
-//! `unwrap`, `expect` and `panic!` in a library are not style problems. They are places
-//! where the process dies for a reason the caller never learns, and in an agent serving
-//! a request, the death takes the run with it.
-//!
-//! The gate is a **ratchet**. The baseline records how many panics each file already
-//! has. A file that gains one fails. A file that loses one is reported so the baseline
-//! can be lowered. The count is per file rather than per line, so moving code around
-//! does not produce a false failure.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-/// The recorded baseline.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PanicBaseline {
-    /// The number of panics in each file.
     pub files: BTreeMap<String, u64>,
 }
 
-/// One panic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanicSite {
     pub file: String,
@@ -30,7 +16,6 @@ pub struct PanicSite {
     pub text: String,
 }
 
-/// A file whose panic count changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanicFinding {
     pub file: String,
@@ -39,7 +24,6 @@ pub struct PanicFinding {
 }
 
 impl PanicFinding {
-    /// Whether the file gained a panic.
     pub fn is_worse(&self) -> bool {
         self.current > self.baseline
     }
@@ -59,7 +43,6 @@ fn patterns() -> Vec<Regex> {
     .collect()
 }
 
-/// Whether a file is exempt from the scan.
 pub fn is_exempt(relative_path: &str) -> bool {
     relative_path.contains("/tests/")
         || relative_path.starts_with("tests/")
@@ -68,7 +51,6 @@ pub fn is_exempt(relative_path: &str) -> bool {
         || relative_path.contains("arch-tests")
 }
 
-/// The panics in one file.
 pub fn scan_file(absolute_path: &Path, relative_path: &str) -> Vec<PanicSite> {
     let Ok(contents) = std::fs::read_to_string(absolute_path) else {
         return Vec::new();
@@ -104,7 +86,6 @@ pub fn scan_file(absolute_path: &Path, relative_path: &str) -> Vec<PanicSite> {
     found
 }
 
-/// The panic counts across the workspace crates.
 pub fn measure_crates(crates_dir: &Path) -> BTreeMap<String, u64> {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     for entry in walkdir::WalkDir::new(crates_dir)
@@ -137,7 +118,6 @@ pub fn measure_crates(crates_dir: &Path) -> BTreeMap<String, u64> {
     counts
 }
 
-/// The files whose panic count changed.
 pub fn findings(baseline: &PanicBaseline, measured: &BTreeMap<String, u64>) -> Vec<PanicFinding> {
     let mut found: Vec<PanicFinding> = Vec::new();
     for (file, current) in measured {

@@ -1,10 +1,3 @@
-//! Profile List Tool
-//!
-//! Agent-callable enumeration of OpenCrabs profiles and their A2A endpoints
-//! (#1161). Reads each profile's own `config.toml` `[a2a]` section and
-//! projects ONLY the safe fields - `api_key` is never surfaced, enforced by
-//! construction (the render path has no access to it) and by test.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use crate::shim::config::profile::{home_for_profile, list_profiles};
@@ -13,26 +6,19 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Subset of a profile's config.toml we are allowed to read.
 #[derive(Debug, Default, Deserialize)]
 struct ProfileConfigFile {
     #[serde(default)]
     a2a: A2aConfig,
 }
 
-/// One roster row: profile identity plus its parsed `[a2a]` section.
 pub(crate) struct ProfileA2aRow {
     pub name: String,
     pub description: Option<String>,
     pub a2a: A2aConfig,
-    /// Whether the profile's config.toml actually contained an `[a2a]` table.
     pub config_found: bool,
 }
 
-/// Load a named profile's `[a2a]` config from disk.
-///
-/// Missing config.toml or missing `[a2a]` table yields defaults
-/// (`enabled = false`, port 18790) with `config_found = false`.
 pub(crate) fn load_profile_a2a(name: &str) -> Result<(A2aConfig, bool)> {
     let path = home_for_profile(Some(name)).join("config.toml");
     if !path.exists() {
@@ -42,15 +28,10 @@ pub(crate) fn load_profile_a2a(name: &str) -> Result<(A2aConfig, bool)> {
         .map_err(|e| ToolError::Execution(format!("failed to read {}: {e}", path.display())))?;
     let parsed: ProfileConfigFile = toml::from_str(&content)
         .map_err(|e| ToolError::Execution(format!("failed to parse {}: {e}", path.display())))?;
-    // Distinguish "table present" from "whole file defaulted" for the roster.
     let found = content.contains("[a2a]");
     Ok((parsed.a2a, found))
 }
 
-/// The URL other crabs should use to reach this profile's gateway.
-///
-/// Precedence per #1161: `advertise_url` when set (multi-host reachability),
-/// else `http://{bind}:{port}` (same-box default).
 pub(crate) fn effective_a2a_url(cfg: &A2aConfig) -> String {
     match cfg.advertise_url.as_deref() {
         Some(u) if !u.trim().is_empty() => u.trim().trim_end_matches('/').to_string(),
@@ -58,11 +39,6 @@ pub(crate) fn effective_a2a_url(cfg: &A2aConfig) -> String {
     }
 }
 
-/// Render the roster. Pure so tests can pin output shape, the api_key ban,
-/// and collision warnings without touching a real profile directory.
-///
-/// The function only receives projected rows; even if a caller smuggled an
-/// api_key into `row.a2a`, nothing here reads it.
 pub(crate) fn render_roster(rows: &[ProfileA2aRow]) -> String {
     let mut lines = vec![format!("Profiles ({}):", rows.len())];
     let mut enabled_by_port: std::collections::BTreeMap<u16, Vec<String>> =
@@ -114,7 +90,6 @@ pub(crate) fn render_roster(rows: &[ProfileA2aRow]) -> String {
     lines.join("\n")
 }
 
-/// Tool exposing the profile roster to agents.
 #[derive(Default)]
 pub struct ProfileListTool;
 

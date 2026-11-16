@@ -1,13 +1,3 @@
-//! session_notify tool — push a message into another live session's queue.
-//!
-//! Thin agent-facing wrapper over `session_routes::deliver_to_session`, so an
-//! orchestrator (e.g. a compiling agent) can hand work back to the sessions
-//! whose commits broke the build (issue opencrabs/opencrabs#1203).
-//!
-//! Sender identity is injected MECHANICALLY from `ToolExecutionContext`
-//! — the calling model can neither forge nor omit the `[session-notify
-//! from=<uuid>]` header prepended to every delivery.
-
 use crate::agent::service::notify_policy::{
     CONFIRM_CAP, DeliveryMode, confirm_route, resolve_mode,
 };
@@ -18,17 +8,12 @@ use crate::shim::db::{SessionBindingRepository, SessionRepository};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Tool that pushes a queued user message into another session.
 pub struct SessionNotifyTool;
 
-/// Short display form of a session UUID (first 8 hex chars).
 fn short_id(id: uuid::Uuid) -> String {
     id.simple().to_string()[..8].to_string()
 }
 
-/// Redirect-acknowledgement text for a delivery steered to the channel's
-/// current owner (fork #19). Pure so tests can pin the wording: the sender
-/// must hear WHERE the message went without a second discovery round.
 fn redirect_message(target: uuid::Uuid, occupant: uuid::Uuid) -> String {
     format!(
         "Redirected: session {target} no longer owns its channel — the chat/topic it was \
@@ -39,11 +24,6 @@ fn redirect_message(target: uuid::Uuid, occupant: uuid::Uuid) -> String {
     )
 }
 
-/// Machine-readable send verdict (Notifications v2, fork #50): the external
-/// `notify_state` mirrors the internal `Delivery` enum 1:1 — delivered /
-/// queued / redirected / refused (+ `notify_reason`, `notify_occupant`, …) —
-/// so callers never parse prose. The human text stays in `output` for the
-/// calling model; the structured fields ride `metadata`.
 pub(crate) fn verdict(
     success: bool,
     state: &str,
@@ -62,12 +42,6 @@ pub(crate) fn verdict(
     result
 }
 
-/// Depth-3 status check (fork #50): `action: "status"` polls the receipt a
-/// send verdict carried. In-memory by design — receipts die with the
-/// process, so an unknown id after a restart reports honestly instead of
-/// guessing. DELIVERY ≠ QUEUE ACCEPTANCE becomes a query, not a hope: the
-/// tool-loop drain point stamps receipts `injected` when the target's queue
-/// is actually consumed.
 pub(crate) fn status_verdict(input: &Value) -> Result<ToolResult> {
     use crate::agent::service::notify_receipts::{self, ReceiptState};
     let raw = input
@@ -212,12 +186,6 @@ impl Tool for SessionNotifyTool {
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
-        // #1802 kill switch (owner order): cross-session notification is an
-        // explicit operator opt-in, default OFF. An unprompted channel into
-        // another session's context breaks session isolation; the channel
-        // send tools under explicit user request do this job. This gate
-        // outranks the headless guard below. Post-mortem: issue #1203 /
-        // PR #1207.
         if !context.session_notify_enabled {
             return Err(ToolError::Execution(
                 "session_notify is disabled by config ([agent] session_notify_enabled is \
@@ -228,10 +196,6 @@ impl Tool for SessionNotifyTool {
                     .into(),
             ));
         }
-        // #129 belt-and-braces (owner ruling C): a headless session has no
-        // turn-end relay to flush parked notifications — the send would die
-        // with the one-shot process. Fail LOUDLY; the final message is the
-        // sanctioned report channel.
         if context.headless {
             return Err(ToolError::Execution(
                 "session_notify is not available headless — a one-shot process cannot \
@@ -248,9 +212,6 @@ impl Tool for SessionNotifyTool {
             ToolError::InvalidInput(format!("'target_session' is not a valid UUID: {target}"))
         })?;
 
-        // v2 surface (fork #50): `action` dispatches the verb family. v1
-        // shipped "send" only; depth-3 receipts add "status" — a real
-        // consumer for the notification ids the send verdicts carry.
         match input
             .get("action")
             .and_then(Value::as_str)
@@ -275,7 +236,6 @@ impl Tool for SessionNotifyTool {
             ));
         }
 
-        // Mechanical sender signature — from execution context, not model text.
         let from = context.session_id;
         let msg = crate::agent::QueuedUserMessage {
             context_text: format!("[session-notify from={from}]\n\n{message}"),
@@ -284,9 +244,6 @@ impl Tool for SessionNotifyTool {
             bg_meta: None,
         };
 
-        // Failsafe default (fork #13): an unset interrupt must not derail a
-        // session that is mid-turn. v2 (fork #50) re-expresses the knob as
-        // the delivery policy — the alias keeps old prompts working.
         let delivery_obj = input.get("delivery");
         let mode = resolve_mode(
             delivery_obj
@@ -334,12 +291,6 @@ impl Tool for SessionNotifyTool {
             }
         }
 
-        // #498: a target absent from this daemon's session store can never
-        // claim a route. Reject it before any delivery path can park durable
-        // residue that the boot reaper must later discard. Contextless
-        // surfaces deliberately fail open: without a pool they retain the
-        // daemon's existing notifyability posture. Quiet delivery is checked
-        // after this branch so it cannot bank an impossible target either.
         if let Some(service_context) = &context.service_context {
             let pool = service_context.pool().clone();
             let sessions = SessionRepository::new(pool.clone());
@@ -360,26 +311,11 @@ impl Tool for SessionNotifyTool {
                     ));
                 }
                 Ok(Some(_)) => {
-                    // #574: the tool already computed whether the target has
-                    // a durable binding, but used it only to pick message
-                    // text — parking an unclaimable target and reporting
-                    // success. Refuse that case here, BEFORE any delivery
-                    // path, so no durable queue row is ever written for a
-                    // target that cannot consume it. The bound-but-unclaimed
-                    // park is untouched (see the `Delivery::Parked` arm).
                     match SessionBindingRepository::new(pool)
                         .by_session(&target_str)
                         .await
                     {
                         Ok(Some(_)) => {}
-                        // #574: no durable binding means no channel can claim
-                        // this session ACROSS A RESTART. A channel may still
-                        // hold it right now through an in-memory route, and
-                        // such a target is reachable, so delivery proceeds
-                        // normally — refusing on the binding alone would
-                        // reject a live, deliverable session. Only a target
-                        // with NEITHER a binding nor a live route is genuinely
-                        // undeliverable.
                         Ok(None) if session_route(target).is_none() => {
                             return Ok(verdict(
                                 false,
@@ -397,7 +333,6 @@ impl Tool for SessionNotifyTool {
                                 ],
                             ));
                         }
-                        // Reachable right now: fall through to delivery.
                         Ok(None) => {}
                         Err(error) => tracing::warn!(
                             error = %error,
@@ -416,9 +351,6 @@ impl Tool for SessionNotifyTool {
             }
         }
 
-        // Quiet mode (fork #43/#50): bank the notice, return the id. The
-        // deferred verdict is success-by-contract — accepted, not yet
-        // delivered; the id is the cancel/list handle from birth.
         if let DeliveryMode::Quiet {
             quiet_for,
             max_delay,
@@ -426,8 +358,6 @@ impl Tool for SessionNotifyTool {
         {
             let id = quiet_delivery::defer_quiet(target, msg, quiet_for, max_delay);
             maybe_set_goal(target, goal, goal_max_turns, context).await;
-            // The deferred id is a first-class notification id: status-checkable
-            // like any send receipt (stamped injected when the release drains).
             notify_receipts::record_queued(id, target);
             return Ok(verdict(
                 true,
@@ -452,9 +382,6 @@ impl Tool for SessionNotifyTool {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        // Depth-3 receipt (fork #50): every success-path verdict carries an
-        // id the sender can poll with action:"status" — the tool-loop drain
-        // point stamps it injected when the target's queue is consumed.
         let notify_id = uuid::Uuid::new_v4();
         match deliver_to_session(target, msg, interrupt) {
             Delivery::Delivered => {
@@ -462,10 +389,6 @@ impl Tool for SessionNotifyTool {
                 notify_receipts::record_queued(notify_id, target);
                 if confirm {
                     let (state, detail, reason) = confirm_route(target, CONFIRM_CAP).await;
-                    // #490: tell the sender its payload was shortened. The tail
-                    // is exactly where Disclosures / What-now/next live, so a
-                    // bare "Delivered" hid the loss of the blocks written FOR
-                    // the receiving lane. Empty when no leg would cut anything.
                     let detail = format!(
                         "{detail}{}",
                         crate::utils::echo_budget::sender_over_cap_signal(message)
@@ -495,10 +418,6 @@ impl Tool for SessionNotifyTool {
                     ],
                 ))
             }
-            // Queued, not lost: an existing session WITH a binding may still be
-            // waiting for its channel to claim it after a restart. The unbound
-            // case never reaches this arm — #574 refuses it in the resolution
-            // block above, before any delivery path can run.
             Delivery::Parked => {
                 maybe_set_goal(target, goal, goal_max_turns, context).await;
                 notify_receipts::record_queued(notify_id, target);
@@ -557,9 +476,6 @@ impl Tool for SessionNotifyTool {
                     ("notify_reason", "no_route".to_string()),
                 ],
             )),
-            // The target no longer owns its channel (fork #17): the message
-            // was redirected to the session that owns it NOW (fork #19) — a
-            // success, not a refusal, and the reply names where it went.
             Delivery::Redirected { to } => {
                 maybe_set_goal(to, goal, goal_max_turns, context).await;
                 notify_receipts::record_queued(notify_id, to);

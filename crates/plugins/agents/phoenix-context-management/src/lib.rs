@@ -1,16 +1,3 @@
-//! Conversation compaction: summarizing a message history down to a single
-//! message so a conversation can continue past a model's context window.
-//!
-//! Three layers, smallest first:
-//!
-//! * [`summarize`] - given a model and messages, produce one summary message.
-//! * [`compact`] - the trait-based API ([`CompactionInput`] /
-//!   [`CompactionOutput`]) letting a caller read from and write back to its own
-//!   conversation representation. Rust only.
-//!
-//! Cross-language (Python/Kotlin) access is exposed by `goose-sdk`, which
-//! wraps this crate in its uniffi bindings.
-
 pub mod format;
 pub mod model;
 pub mod provider;
@@ -31,7 +18,6 @@ pub use templates::Templates;
 
 pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.8;
 
-/// Everything compaction reads from the caller's conversation.
 pub trait CompactionInput {
     fn messages(&self) -> Vec<Message>;
 
@@ -40,7 +26,6 @@ pub trait CompactionInput {
     }
 }
 
-/// Where compaction writes its result back into the caller's conversation.
 pub trait CompactionOutput {
     fn set_summary(&mut self, summary: Message);
     fn set_usage(&mut self, usage: ProviderUsage);

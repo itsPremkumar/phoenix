@@ -1,28 +1,13 @@
-//! The pre-commit syntax guardrail.
-//!
-//! A file that is written with broken syntax is a defect the agent cannot see: the write
-//! succeeds, the tool reports success, and the problem only appears when something reads
-//! the file later. The guardrail checks the content *before* it reaches the disk.
-//!
-//! The check is honest about its reach. Phoenix can parse JSON and TOML exactly, so it
-//! does. For a format it cannot parse here — YAML and Python — the verdict is
-//! `not_checked`, never `valid`: a check that did not run must not be reported as a pass.
-
 use std::path::Path;
 
-/// The verdict of one check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    /// The content parses as the format the path names.
     Valid,
-    /// The content does not parse, with the reason.
     Invalid(String),
-    /// The format was not checked because Phoenix cannot parse it here.
     NotChecked(&'static str),
 }
 
 impl Verdict {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Verdict::Valid => "valid",
@@ -31,13 +16,11 @@ impl Verdict {
         }
     }
 
-    /// Whether the write may go ahead.
     pub fn allows(&self) -> bool {
         !matches!(self, Verdict::Invalid(_))
     }
 }
 
-/// Check the content of a file against the format its path names.
 pub fn check(path: &Path, content: &str) -> Verdict {
     let extension = path
         .extension()

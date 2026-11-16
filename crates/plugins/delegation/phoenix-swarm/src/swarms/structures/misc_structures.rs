@@ -1,7 +1,3 @@
-//! Remaining swarms structures: `SelfMoaSeq`, `AdvisorSwarm`, `AuctionSwarm`,
-//! `Broadcast`/`OneToOne`/`OneToThree`, `ForestSwarm`, and the
-//! `swarming_architectures` social algorithms.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -13,12 +9,6 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-// ---------------------------------------------------------------------------
-// SelfMoaSeq
-// ---------------------------------------------------------------------------
-
-/// Sequential self-mixture: N temperature samples, then sliding-window
-/// aggregation where each window synthesizes into a running "best" response.
 pub struct SelfMoaSeq {
     ctx: SwarmContext,
     name: String,
@@ -151,13 +141,6 @@ impl SelfMoaSeq {
 
 impl_structure!(SelfMoaSeq, SwarmType::SelfMoaSeq);
 
-// ---------------------------------------------------------------------------
-// AdvisorSwarm
-// ---------------------------------------------------------------------------
-
-/// Anthropic advisor strategy: an advisor reads the shared transcript and gives
-/// strategic guidance before the executor acts each turn; only the executor has
-/// tools.
 pub struct AdvisorSwarm {
     ctx: SwarmContext,
     name: String,
@@ -245,11 +228,6 @@ impl AdvisorSwarm {
 
 impl_structure!(AdvisorSwarm, SwarmType::AdvisorSwarm);
 
-// ---------------------------------------------------------------------------
-// AuctionSwarm
-// ---------------------------------------------------------------------------
-
-/// Confidence-per-cost scoring (`scoring="confidence_per_cost"`).
 pub fn confidence_per_cost(confidence: f64, cost: f64) -> f64 {
     if cost <= 0.0 {
         confidence
@@ -258,8 +236,6 @@ pub fn confidence_per_cost(confidence: f64, cost: f64) -> f64 {
     }
 }
 
-/// Forced-bid auction: every agent bids `{confidence, estimated_cost}`, the
-/// top_k bidders run, and the best non-erroring answer wins.
 pub struct AuctionSwarm {
     ctx: SwarmContext,
     name: String,
@@ -305,7 +281,6 @@ impl AuctionSwarm {
         conversation.add_user(task);
         *self.conversation.write() = conversation.clone();
         let bid_prompt = "You are bidding for this task. Respond ONLY with a JSON object: {\"confidence\": <0.0-1.0 you will produce the best answer>, \"estimated_cost\": <relative 0.1-10.0>}";
-        // Collect bids concurrently.
         let jobs: Vec<_> = self
             .agents
             .iter()
@@ -361,7 +336,6 @@ impl AuctionSwarm {
             .take(self.top_k)
             .map(|(name, _)| name)
             .collect();
-        // Run winners concurrently; first non-erroring answer wins.
         let jobs: Vec<_> = self
             .agents
             .iter()
@@ -394,11 +368,6 @@ impl AuctionSwarm {
 
 impl_structure!(AuctionSwarm, SwarmType::AuctionSwarm);
 
-// ---------------------------------------------------------------------------
-// Broadcast / OneToOne / OneToThree
-// ---------------------------------------------------------------------------
-
-/// Sender answers, then every receiver reads and replies in turn (`broadcast`).
 pub struct Broadcast {
     ctx: SwarmContext,
     name: String,
@@ -470,7 +439,6 @@ impl Broadcast {
 
 impl_structure!(Broadcast, SwarmType::Broadcast);
 
-/// Alternating two-agent exchange (`OneToOne`).
 pub struct OneToOne {
     ctx: SwarmContext,
     name: String,
@@ -541,7 +509,6 @@ impl OneToOne {
 
 impl_structure!(OneToOne, SwarmType::OneToOne);
 
-/// Sender then exactly three receivers (`OneToThree`).
 pub struct OneToThree {
     ctx: SwarmContext,
     name: String,
@@ -600,12 +567,6 @@ impl OneToThree {
 
 impl_structure!(OneToThree, SwarmType::OneToThree);
 
-// ---------------------------------------------------------------------------
-// ForestSwarm (tree_swarm.py)
-// ---------------------------------------------------------------------------
-
-/// A tree of agents with a domain name; relevance is scored by keyword overlap
-/// between the task and the tree's agents' descriptions.
 #[derive(Clone)]
 pub struct Tree {
     pub tree_name: String,
@@ -620,7 +581,6 @@ impl Tree {
         }
     }
 
-    /// The most relevant agent in this tree for the task (`find_relevant_agent`).
     pub fn find_relevant_agent(&self, task: &str) -> Option<Arc<SwarmAgent>> {
         let terms: Vec<String> = task
             .to_lowercase()
@@ -644,9 +604,6 @@ impl Tree {
     }
 }
 
-/// Forest of trees; each task is routed to the most relevant tree, its best
-/// agent runs, and the answer becomes the context for the next hop if the task
-/// is not yet answered (`ForestSwarm`).
 pub struct ForestSwarm {
     ctx: SwarmContext,
     name: String,
@@ -680,7 +637,6 @@ impl ForestSwarm {
         &self.trees
     }
 
-    /// The most relevant tree for the task (`find_relevant_tree`).
     pub fn find_relevant_tree(&self, task: &str) -> Option<&Tree> {
         let terms: Vec<String> = task
             .to_lowercase()
@@ -754,11 +710,6 @@ impl ForestSwarm {
 
 impl_structure!(ForestSwarm, SwarmType::TreeSwarm);
 
-// ---------------------------------------------------------------------------
-// Social algorithms (swarming_architectures.py)
-// ---------------------------------------------------------------------------
-
-/// Every agent processes every task in order (`circular_swarm`).
 pub async fn circular_swarm(
     _ctx: &SwarmContext,
     agents: &[Arc<SwarmAgent>],
@@ -781,7 +732,6 @@ pub async fn circular_swarm(
     Ok(conversation.format(OutputType::List))
 }
 
-/// Agents on a sqrt(N) x sqrt(N) grid; each cell pops one task (`grid_swarm`).
 pub async fn grid_swarm(
     _ctx: &SwarmContext,
     agents: &[Arc<SwarmAgent>],
@@ -792,7 +742,7 @@ pub async fn grid_swarm(
     for (index, agent) in agents.iter().enumerate() {
         let row = index / side;
         let col = index % side;
-        let _ = (row, col); // grid coordinates retained for tracing parity
+        let _ = (row, col);
         if let Some(task) = tasks.pop() {
             conversation.add_user(task.clone());
             let answer = agent
@@ -808,8 +758,6 @@ pub async fn grid_swarm(
     Ok(conversation.format(OutputType::List))
 }
 
-/// agents[0] is the star center: it processes each task first, then the rest
-/// process the same task (`star_swarm`).
 pub async fn star_swarm(
     _ctx: &SwarmContext,
     agents: &[Arc<SwarmAgent>],
@@ -843,7 +791,6 @@ pub async fn star_swarm(
     Ok(conversation.format(OutputType::List))
 }
 
-/// Agents pull tasks FIFO from a shared queue until empty (`mesh_swarm`).
 pub async fn mesh_swarm(
     ctx: &SwarmContext,
     agents: &[Arc<SwarmAgent>],
@@ -882,7 +829,6 @@ pub async fn mesh_swarm(
     Ok(conversation.format(OutputType::List))
 }
 
-/// Pyramid: agent at index i(i+1)/2 + j pops one task per node (`pyramid_swarm`).
 pub async fn pyramid_swarm(
     _ctx: &SwarmContext,
     agents: &[Arc<SwarmAgent>],
@@ -1002,20 +948,17 @@ mod tests {
         let ctx = SwarmContext::new(llm);
         let agents = vec![make("a", "A-OUT"), make("b", "B-OUT")];
         let swarm = AuctionSwarm::new(ctx, "auction", agents, 1, OutputType::Final).unwrap();
-        // Bids come from ctx.llm (ScriptedLlm empty → extract_json fails → error).
-        // Feed bids through a dedicated context instead:
         let llm2 = Arc::new(ScriptedLlm::from_texts(vec![
             "{\"confidence\": 0.9, \"estimated_cost\": 1.0}",
         ]));
         let ctx2 = SwarmContext::new(llm2);
         let agents2 = vec![make("a", "A-OUT"), make("b", "B-OUT")];
         let swarm2 = AuctionSwarm::new(ctx2, "auction", agents2, 1, OutputType::Final).unwrap();
-        let _ = swarm.run("task").await; // bid parse may fail; ignored
+        let _ = swarm.run("task").await;
         let out = swarm2
             .run("task")
             .await
             .unwrap_or(Value::String(String::new()));
-        // Worker agents have their own scripted LLMs, so the answer is deterministic.
         assert!(
             out == Value::String("A-OUT".into())
                 || out == Value::String("B-OUT".into())

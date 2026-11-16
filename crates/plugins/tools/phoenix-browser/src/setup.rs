@@ -1,55 +1,32 @@
-//! Automatic Obscura download and install (feature `download`).
-//!
-//! One function does the whole setup: [`ensure_obscura`] resolves the release
-//! asset for the current platform from the Obscura GitHub releases, downloads it
-//! once into the Phoenix data directory, extracts the single `obscura` binary,
-//! and returns its path. Subsequent calls are a no-op. Every step can be
-//! overridden: `PHOENIX_OBSCURA_BIN` points at an existing binary,
-//! `PHOENIX_OBSCURA_VERSION` pins a different release, and `download` can be
-//! disabled entirely in [`crate::engine::LaunchSpec`].
-//!
-//! # Asset naming
-//!
-//! Releases follow `obscura-{arch}-{os}[-no-render][-stealth].{zip|tar.gz}` —
-//! e.g. `obscura-x86_64-windows.zip` or `obscura-aarch64-macos-stealth.tar.gz`.
-
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 use crate::engine::{ObscuraVariant, SetupError};
 
-/// The Obscura release repository.
 pub const OBSCURA_REPO: &str = "h4ckf0r0day/obscura";
-/// The release this crate was tested against (`"latest"` follows HEAD).
 pub const OBSCURA_DEFAULT_VERSION: &str = "v0.2.5";
 
-/// One release asset as reported by the GitHub API.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReleaseAsset {
     pub name: String,
-    /// Download URL (expires; only valid immediately after fetch).
     pub browser_download_url: String,
     pub size: u64,
 }
 
-/// One GitHub release.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {
     pub tag_name: String,
     pub assets: Vec<ReleaseAsset>,
 }
 
-/// The platform descriptor used for asset selection (`{arch}-{os}`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Platform {
     pub arch: &'static str,
     pub os: &'static str,
-    /// Archive extension the release uses for this OS.
     pub archive_extension: &'static str,
 }
 
 impl Platform {
-    /// The platform of the running binary.
     pub fn current() -> Self {
         let os = match std::env::consts::OS {
             "windows" => ("windows", "zip"),
@@ -64,7 +41,6 @@ impl Platform {
         }
     }
 
-    /// The exact asset name for a variant, e.g. `obscura-x86_64-windows.zip`.
     pub fn asset_name(&self, variant: ObscuraVariant) -> String {
         let suffix = variant.asset_suffix();
         let suffix = if suffix.is_empty() {
@@ -79,7 +55,6 @@ impl Platform {
     }
 }
 
-/// Pick the release asset matching the platform and variant.
 pub fn select_asset<'a>(
     release: &'a Release,
     platform: &Platform,
@@ -101,8 +76,6 @@ pub fn select_asset<'a>(
         })
 }
 
-/// Fetch release metadata from a GitHub repository (`"latest"` resolves the
-/// newest release).
 pub async fn fetch_github_release(repo: &str, version: &str) -> Result<Release, SetupError> {
     let url = match version {
         "latest" => format!("https://api.github.com/repos/{repo}/releases/latest"),
@@ -127,14 +100,10 @@ pub async fn fetch_github_release(repo: &str, version: &str) -> Result<Release, 
         .map_err(|error| SetupError::Network(error.to_string()))
 }
 
-/// Fetch the Obscura release metadata for a tag (`"latest"` resolves the newest release).
 pub async fn fetch_release(version: &str) -> Result<Release, SetupError> {
     fetch_github_release(OBSCURA_REPO, version).await
 }
 
-/// The shared browser data root (`%LOCALAPPDATA%\phoenix\browsers` on Windows,
-/// `~/.local/share/phoenix/browsers` elsewhere, honouring `XDG_DATA_HOME` and
-/// `PHOENIX_BROWSER_INSTALL_DIR`).
 pub fn browser_data_root() -> PathBuf {
     if let Ok(dir) = std::env::var("PHOENIX_BROWSER_INSTALL_DIR") {
         return PathBuf::from(dir);
@@ -156,15 +125,10 @@ pub fn browser_data_root() -> PathBuf {
     data_home.join("phoenix").join("browsers")
 }
 
-/// The directory Obscura is installed into:
-/// `%LOCALAPPDATA%\phoenix\browsers\obscura` on Windows,
-/// `~/.local/share/phoenix/browsers/obscura` elsewhere
-/// (honouring `XDG_DATA_HOME`). An explicit `install_dir` overrides all of it.
 pub fn default_install_dir() -> PathBuf {
     browser_data_root().join("obscura")
 }
 
-/// An installed Obscura binary: `install_dir/<version>/<binary name>`.
 pub fn installed_binary(install_dir: &Path, version: &str) -> PathBuf {
     let binary = if cfg!(windows) {
         "obscura.exe"
@@ -174,16 +138,11 @@ pub fn installed_binary(install_dir: &Path, version: &str) -> PathBuf {
     install_dir.join(version).join(binary)
 }
 
-/// Resolve the Obscura binary, downloading and installing it when missing.
-///
-/// Order: `PHOENIX_OBSCURA_BIN` → an already-installed binary → download the
-/// pinned release → error.
 pub async fn ensure_obscura(
     install_dir: &Path,
     version: &str,
     variant: ObscuraVariant,
 ) -> Result<PathBuf, SetupError> {
-    // An explicit override always wins.
     if let Ok(path) = std::env::var("PHOENIX_OBSCURA_BIN") {
         let path = PathBuf::from(path);
         if path.is_file() {
@@ -213,8 +172,6 @@ pub async fn ensure_obscura(
     Err(SetupError::NotInstalled { expected: binary })
 }
 
-/// Download the release asset and install the binary into
-/// `install_dir/<version>/`.
 #[cfg(feature = "download")]
 pub async fn download_and_install(
     install_dir: &Path,
@@ -243,7 +200,6 @@ pub async fn download_and_install(
     Ok(binary)
 }
 
-/// Extract the `obscura` binary from the archive into `target_dir`.
 #[cfg(feature = "download")]
 pub fn extract_binary(
     asset_name: &str,
@@ -318,17 +274,10 @@ fn extract_tar_gz(bytes: &[u8], target_dir: &Path) -> Result<PathBuf, SetupError
     ))
 }
 
-// ---------------------------------------------------------------------------
-// chrome-headless-shell (Chrome for Testing) — the CDP-complete engine
-// ---------------------------------------------------------------------------
-
-/// Google's official Chrome-for-Testing manifest (last-known-good versions and
-/// download URLs per channel and platform).
 pub const CHROME_FOR_TESTING_MANIFEST: &str =
     "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json";
 const CHROME_FOR_TESTING_STORAGE: &str = "https://storage.googleapis.com/chrome-for-testing-public";
 
-/// The Chrome-for-Testing manifest shape (only the fields we consume).
 #[derive(Debug, Clone, Deserialize)]
 pub struct CfTManifest {
     pub channels: std::collections::BTreeMap<String, CfTChannel>,
@@ -347,8 +296,6 @@ pub struct CfTDownload {
 }
 
 impl Platform {
-    /// The Chrome-for-Testing platform key for this machine
-    /// (`win64`, `mac-arm64`, `mac-x64`, `linux64`, `linux-arm64`).
     pub fn cft_platform(&self) -> &'static str {
         match (self.os, self.arch) {
             ("windows", _) => "win64",
@@ -360,9 +307,6 @@ impl Platform {
     }
 }
 
-/// Resolve the chrome-headless-shell download for a version. `"latest"`
-/// consults the CfT manifest (Stable channel); a pinned version constructs the
-/// deterministic storage URL directly.
 pub async fn fetch_headless_shell_download(
     version: &str,
 ) -> Result<(String, CfTDownload), SetupError> {
@@ -409,15 +353,10 @@ pub async fn fetch_headless_shell_download(
     }
 }
 
-/// The default chrome-headless-shell install directory.
 pub fn headless_shell_install_dir() -> PathBuf {
     browser_data_root().join("chrome-headless-shell")
 }
 
-/// An installed chrome-headless-shell binary. Chrome for Testing ships a
-/// *directory* distribution — the binary needs `icudtl.dat`,
-/// `v8_context_snapshot.bin` and friends next to it — so the install path is
-/// `install_dir/<version>/chrome-headless-shell-<platform>/<binary>`.
 pub fn headless_shell_binary(install_dir: &Path, version: &str) -> PathBuf {
     let binary = if cfg!(windows) {
         "chrome-headless-shell.exe"
@@ -433,8 +372,6 @@ pub fn headless_shell_binary(install_dir: &Path, version: &str) -> PathBuf {
         .join(binary)
 }
 
-/// Resolve the chrome-headless-shell binary, downloading and installing it
-/// when missing. Override: `PHOENIX_CHROME_HEADLESS_SHELL_BIN`.
 pub async fn ensure_chrome_headless_shell(
     install_dir: &Path,
     version: &str,
@@ -459,7 +396,6 @@ pub async fn ensure_chrome_headless_shell(
     Err(SetupError::NotInstalled { expected: binary })
 }
 
-/// Download and install chrome-headless-shell into `install_dir/<version>/`.
 #[cfg(feature = "download")]
 pub async fn download_and_install_headless_shell(
     install_dir: &Path,
@@ -472,8 +408,6 @@ pub async fn download_and_install_headless_shell(
     tokio::fs::create_dir_all(&target_dir)
         .await
         .map_err(|error| SetupError::Io(error.to_string()))?;
-    // chrome-headless-shell is a directory distribution: everything in the
-    // archive (ICU data, V8 snapshot, ...) must land next to the binary.
     extract_all_zip(&bytes, &target_dir)?;
     let binary = headless_shell_binary(install_dir, &resolved_version);
     if !binary.is_file() {
@@ -487,18 +421,10 @@ pub async fn download_and_install_headless_shell(
     Ok(binary)
 }
 
-// ---------------------------------------------------------------------------
-// Lightpanda — the lightweight CDP engine for AI agents
-// ---------------------------------------------------------------------------
-
-/// The Lightpanda repository (releases carry raw binaries, no archives).
 pub const LIGHTPANDA_REPO: &str = "lightpanda-io/browser";
-/// The Lightpanda release this crate was tested against.
 pub const LIGHTPANDA_DEFAULT_VERSION: &str = "1.0.2";
 
 impl Platform {
-    /// The Lightpanda release asset name for this machine; Lightpanda ships no
-    /// Windows builds, so Windows yields `None`.
     pub fn lightpanda_asset_name(&self) -> Option<String> {
         match self.os {
             "windows" => None,
@@ -508,12 +434,10 @@ impl Platform {
     }
 }
 
-/// The default Lightpanda install directory.
 pub fn lightpanda_install_dir() -> PathBuf {
     browser_data_root().join("lightpanda")
 }
 
-/// An installed Lightpanda binary: `install_dir/<version>/<binary>`.
 pub fn lightpanda_binary(install_dir: &Path, version: &str) -> PathBuf {
     let binary = if cfg!(windows) {
         "lightpanda.exe"
@@ -523,9 +447,6 @@ pub fn lightpanda_binary(install_dir: &Path, version: &str) -> PathBuf {
     install_dir.join(version).join(binary)
 }
 
-/// Resolve the Lightpanda binary, downloading and installing it when missing.
-/// Override: `PHOENIX_LIGHTPANDA_BIN`. Note Lightpanda publishes no Windows
-/// builds; on Windows this resolves only via the override or an error.
 pub async fn ensure_lightpanda(install_dir: &Path, version: &str) -> Result<PathBuf, SetupError> {
     if let Ok(path) = std::env::var("PHOENIX_LIGHTPANDA_BIN") {
         let path = PathBuf::from(path);
@@ -547,8 +468,6 @@ pub async fn ensure_lightpanda(install_dir: &Path, version: &str) -> Result<Path
     Err(SetupError::NotInstalled { expected: binary })
 }
 
-/// Download and install Lightpanda into `install_dir/<version>/`. Its release
-/// assets are bare binaries, so this is a plain download, not an extraction.
 #[cfg(feature = "download")]
 pub async fn download_and_install_lightpanda(
     install_dir: &Path,
@@ -595,11 +514,6 @@ pub async fn download_and_install_lightpanda(
     Ok(binary)
 }
 
-// ---------------------------------------------------------------------------
-// Shared install helpers
-// ---------------------------------------------------------------------------
-
-/// Download a URL and sanity-check that it is a real artifact, not an error page.
 #[cfg(feature = "download")]
 async fn download_bytes(url: &str) -> Result<Vec<u8>, SetupError> {
     let response = reqwest::Client::new()
@@ -620,8 +534,6 @@ async fn download_bytes(url: &str) -> Result<Vec<u8>, SetupError> {
         .map_err(|error| SetupError::Network(error.to_string()))?
         .to_vec();
     if bytes.len() < 1024 * 1024 {
-        // A real engine artifact is tens of megabytes; anything smaller is an
-        // error page masquerading as a download.
         return Err(SetupError::Network(format!(
             "the download from {url} is suspiciously small ({} bytes)",
             bytes.len()
@@ -630,7 +542,6 @@ async fn download_bytes(url: &str) -> Result<Vec<u8>, SetupError> {
     Ok(bytes)
 }
 
-/// Make an installed binary executable on Unix (no-op on Windows).
 #[cfg(feature = "download")]
 fn mark_executable(binary: &Path) -> Result<(), SetupError> {
     #[cfg(unix)]
@@ -644,8 +555,6 @@ fn mark_executable(binary: &Path) -> Result<(), SetupError> {
     Ok(())
 }
 
-/// Extract the named binary from a release archive (zip or tar.gz), or write
-/// the bytes directly when the asset is a raw binary.
 #[cfg(feature = "download")]
 pub fn extract_named_binary(
     asset_name: &str,
@@ -658,7 +567,6 @@ pub fn extract_named_binary(
     } else if asset_name.ends_with(".tar.gz") {
         extract_named_tar_gz(bytes, target_dir, stem)
     } else {
-        // Raw binary asset (Lightpanda publishes these).
         let binary = if cfg!(windows) {
             target_dir.join(format!("{stem}.exe"))
         } else {
@@ -694,9 +602,6 @@ fn extract_named_zip(bytes: &[u8], target_dir: &Path, stem: &str) -> Result<Path
     )))
 }
 
-/// Extract every entry of a Chrome-for-Testing-style zip, preserving the
-/// archive's directory layout (`chrome-headless-shell-win64/...`). Paths are
-/// sanitised against zip-slip.
 #[cfg(feature = "download")]
 pub fn extract_all_zip(bytes: &[u8], target_dir: &Path) -> Result<(), SetupError> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
@@ -706,7 +611,6 @@ pub fn extract_all_zip(bytes: &[u8], target_dir: &Path) -> Result<(), SetupError
             .by_index(index)
             .map_err(|error| SetupError::ArchiveLayout(error.to_string()))?;
         let Some(enclosed) = entry.enclosed_name() else {
-            // Absolute or traversing path: skip rather than write outside.
             continue;
         };
         let target = target_dir.join(enclosed);
@@ -858,8 +762,6 @@ mod tests {
 
     #[test]
     fn engine_install_dirs_are_per_engine_under_one_root() {
-        // All engines share the root; obscura keeps its historical subdir so
-        // existing installs keep resolving.
         assert!(default_install_dir().ends_with("obscura"));
         assert!(headless_shell_install_dir().ends_with("chrome-headless-shell"));
         assert!(lightpanda_install_dir().ends_with("lightpanda"));
@@ -930,7 +832,6 @@ mod tests {
         assert_eq!(asset.browser_download_url, "u2");
         let stealth = select_asset(&release, &platform, ObscuraVariant::Stealth).unwrap();
         assert_eq!(stealth.browser_download_url, "u3");
-        // No aarch64-windows asset exists upstream: the error lists what does.
         let missing = Platform {
             arch: "aarch64",
             os: "windows",

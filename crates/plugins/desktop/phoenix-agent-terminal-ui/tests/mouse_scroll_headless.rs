@@ -1,22 +1,13 @@
-//! Headless e2e for the mouse-wheel scroll surface (TS
-//! `handleFullscreenInput`): wheel up/down scroll the transcript three
-//! lines per turn, the wheel is consumed without scrolling while a
-//! picker owns the frame, and tracking-off reports are consumed either way.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -24,8 +15,6 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-/// Mouse tracking is process-global state, so the headless runs serialize (each asserts on the
-/// tracking-active branch it drives).
 static RUN_LOCK: Mutex<()> = Mutex::new(());
 
 fn run_lock() -> MutexGuard<'static, ()> {
@@ -41,7 +30,6 @@ use phoenix_agent_terminal_ui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The SGR wheel-up / wheel-down press reports a real terminal sends.
 const WHEEL_UP: &str = "\x1b[<64;10;10M";
 const WHEEL_DOWN: &str = "\x1b[<65;10;10M";
 
@@ -169,8 +157,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: 40 alternating one-row messages — the transcript is far taller than the
-/// 30-row frame.
 fn attach_data(id: &str) -> Value {
     let messages: Vec<Value> = (0..40)
         .map(|index| {
@@ -254,12 +240,8 @@ fn options(socket: PathBuf, fullscreen_mouse: bool) -> InteractiveOptions {
     }
 }
 
-/// Run the headless plan and return the captured frames. Holds the run lock: mouse tracking is
-/// process-global.
 fn run_plan(steps: Vec<HeadlessStep>, fullscreen_mouse: bool) -> Vec<String> {
     let _guard = run_lock();
-    // The ambient TMUX variable shifts the paused-frame geometry the assertions reason about; scrub
-    // it so the run is the same inside tmux and out.
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -285,20 +267,15 @@ fn run_plan(steps: Vec<HeadlessStep>, fullscreen_mouse: bool) -> Vec<String> {
     outcome.frames
 }
 
-/// Wheel turns scroll the transcript: up pauses tail-following and drops the newest message
-/// from the window; wheel-down scrolls back, and reaching the bottom resumes following.
 #[test]
 fn wheel_turns_scroll_the_transcript() {
     let steps = vec![
         HeadlessStep::Mouse(WHEEL_UP.to_string()),
-        // Eighteen lines up clears the bottom rows of the tail (each user/assistant pair renders
-        // several rows).
         HeadlessStep::Mouse(WHEEL_UP.to_string()),
         HeadlessStep::Mouse(WHEEL_UP.to_string()),
         HeadlessStep::Mouse(WHEEL_UP.to_string()),
         HeadlessStep::Mouse(WHEEL_UP.to_string()),
         HeadlessStep::Mouse(WHEEL_UP.to_string()),
-        // Wheel-down turns scroll back: following resumes (extra turns clamp at the bottom).
         HeadlessStep::Mouse(WHEEL_DOWN.to_string()),
         HeadlessStep::Mouse(WHEEL_DOWN.to_string()),
         HeadlessStep::Mouse(WHEEL_DOWN.to_string()),
@@ -337,8 +314,6 @@ fn wheel_turns_scroll_the_transcript() {
     );
 }
 
-/// The TS overlay-focus gate: the wheel is consumed while the picker owns
-/// the frame.
 #[test]
 fn wheel_is_ignored_while_a_picker_owns_the_frame() {
     let steps = vec![
@@ -357,8 +332,6 @@ fn wheel_is_ignored_while_a_picker_owns_the_frame() {
         all.contains("row 38"),
         "the transcript tail stayed mounted through the picker cycle:\n{all}"
     );
-    // The picker cycled without any paused frame: every frame that shows the transcript sits at the
-    // tail.
     assert!(
         !all.contains("to follow"),
         "the wheel never scrolled behind the picker:\n{all}"

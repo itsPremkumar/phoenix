@@ -1,22 +1,13 @@
-//! Headless e2e for the post-turn stats refresh across a daemon death
-//! (#2827 follow-up): a turn settling in the same batch as the closing
-//! must not stall the loop — the client refuses the send on a dead
-//! supervisor reader (TS `requestWire`), so recovery arms at once.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -32,16 +23,9 @@ use phoenix_agent_terminal_ui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The wait for the recovered banner: the recovery's fixed poll finds the successor well inside
-/// this bound.
 const BANNER_WAIT_MS: u64 = 10_000;
-/// One mock generation's accept window — also the stall pin: a stalled loop spends the whole 10s
-/// request budget inside the inline refresh, while the recovery's first poll lands within a few
-/// 100ms ticks.
 const ACCEPT_WAIT_MS: u64 = 5_000;
 
-/// The first daemon generation: serve the startup create/attach and one turn whose settle rides the
-/// closing batch, then exit.
 struct FirstGeneration {
     listener: UnixListener,
 }
@@ -56,14 +40,11 @@ impl FirstGeneration {
         FirstGeneration { listener }
     }
 
-    /// Serve until the closing batch, then free the socket path for the successor.
     fn serve(self, socket: &Path) {
         let stream = accept(&self.listener, "the first daemon never saw the client");
         let mut writer = stream.try_clone().expect("clone first daemon socket");
         let mut reader = BufReader::new(stream);
         write_json(&mut writer, &daemon_hello(None));
-        // Answer the startup create + attach and the one mounted turn, then announce and die —
-        // the turn settles inside the closing batch.
         let mut line = String::new();
         loop {
             line.clear();
@@ -144,8 +125,6 @@ impl FirstGeneration {
                             },
                         }),
                     );
-                    // The turn settles BEFORE the closing in the same write burst: the loop's
-                    // post-turn refresh faces a dead reader (the registration-after-failure race).
                     write_session_event(
                         &mut writer,
                         &json!({
@@ -169,7 +148,6 @@ impl FirstGeneration {
                 _ => write_json(&mut writer, &success_response(id, &command_type)),
             }
         }
-        // Dropping the socket closes the connection; the listener frees the path for the successor.
         drop(writer);
         drop(reader);
         drop(self.listener);
@@ -177,13 +155,9 @@ impl FirstGeneration {
     }
 }
 
-/// The successor daemon generation: back on the SAME socket path with its own version, serving the
-/// reattach and recording every `attach` it sees.
 struct SuccessorDaemon {
     listener: UnixListener,
-    /// The reattach requests the successor served (the durable-id pin).
     attach_requests: Arc<Mutex<Vec<Value>>>,
-    /// The version the restarted daemon reports in its hello.
     app_version: String,
 }
 
@@ -201,7 +175,6 @@ impl SuccessorDaemon {
         }
     }
 
-    /// Serve the reattached run until it disconnects.
     fn serve(self) {
         let stream = accept(
             &self.listener,
@@ -238,8 +211,6 @@ impl SuccessorDaemon {
     }
 }
 
-/// Accept one connection, bounded: a mock that never sees its client is a broken mock, not a slow
-/// one.
 fn accept(listener: &UnixListener, what: &str) -> UnixStream {
     let deadline = std::time::Instant::now() + Duration::from_millis(ACCEPT_WAIT_MS);
     loop {
@@ -257,8 +228,6 @@ fn accept(listener: &UnixListener, what: &str) -> UnixStream {
     }
 }
 
-/// The supervisor hello; `app_version` is the version the restarted daemon reports (the first
-/// generation reports none — the banner reads only the successor's).
 fn daemon_hello(app_version: Option<&str>) -> Value {
     let mut hello = json!({
         "type": "daemon_hello",
@@ -282,8 +251,6 @@ fn success_response(id: &str, command: &str) -> Value {
     })
 }
 
-/// One streamed session event, routed like the daemon's event pump routes it (the `session_event`
-/// envelope keyed by the active session).
 fn write_session_event(writer: &mut UnixStream, event: &Value) {
     write_json(
         writer,
@@ -302,7 +269,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result with an empty transcript.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -336,7 +302,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// One plain Enter key event.
 fn enter() -> KeyEvent {
     KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
 }
@@ -379,13 +344,8 @@ fn options_with_session(socket: PathBuf, session: SessionSelection) -> Interacti
     }
 }
 
-/// A turn settling as the daemon dies must not stall the recovery (the post-turn refresh on the
-/// dead socket): the announced shutdown arms the bounded recovery and the restarted daemon's
-/// reattach lands on the first fixed poll.
 #[test]
 fn a_turn_settling_with_the_shutdown_does_not_stall_the_recovery() {
-    // The ambient TMUX variable adds a startup notice; scrub it so runs are the same inside tmux
-    // and out.
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -395,8 +355,6 @@ fn a_turn_settling_with_the_shutdown_does_not_stall_the_recovery() {
     let successor_socket = socket.clone();
     let successor_version = env!("CARGO_PKG_VERSION").to_string();
     let handle = std::thread::spawn(move || {
-        // The first daemon's lifetime, then the successor's — the stop-and-restart the operator
-        // performs.
         first.serve(&successor_socket);
         let successor = SuccessorDaemon::bind(&successor_socket, successor_version, recorder);
         successor.serve();
@@ -410,8 +368,6 @@ fn a_turn_settling_with_the_shutdown_does_not_stall_the_recovery() {
         steps: vec![
             HeadlessStep::Type("hello".to_string()),
             HeadlessStep::Key(enter()),
-            // The barrier arms before the closing can even fire, so the recovery banner is always
-            // a post-barrier frame.
             HeadlessStep::WaitRender {
                 needle: "Daemon restarted (v".to_string(),
                 timeout_ms: BANNER_WAIT_MS,
@@ -429,8 +385,6 @@ fn a_turn_settling_with_the_shutdown_does_not_stall_the_recovery() {
     let outcome = outcome.expect("the recovered run returns normally");
     let all = outcome.frames.join("\n");
 
-    // TS #2458's waiting row: the announced closing armed the bounded shutdown recovery (not the
-    // hiccup loop).
     assert!(
         all.contains("the Prime Agent daemon shut down; waiting for it to come back"),
         "the shutdown recovery armed at the notice:\n{all}"
@@ -451,8 +405,6 @@ fn a_turn_settling_with_the_shutdown_does_not_stall_the_recovery() {
         !all.contains("reconnected to the daemon"),
         "the hiccup loop's recovery row must not appear:\n{all}"
     );
-    // The successor saw the reattach: the same session, by DURABLE id (the active id can change
-    // across a restart, TS #2458).
     let requests = attach_requests.lock().unwrap().clone();
     let attached_by_durable_id = requests
         .iter()

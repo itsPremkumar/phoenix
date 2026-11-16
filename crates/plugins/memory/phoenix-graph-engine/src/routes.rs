@@ -1,5 +1,3 @@
-//! Graph HTTP route definitions and handlers for Phoenix Graph Engine.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,7 +15,6 @@ pub struct GraphRouteState {
     pub engine: Option<Arc<GraphEngine>>,
 }
 
-/// The graph-engineering routes.
 pub fn router(state: GraphRouteState) -> Router {
     Router::new()
         .route("/api/graph/health", get(health))
@@ -64,7 +61,6 @@ pub fn error_response(error: phoenix_core::PhoenixError) -> Response {
     }
 }
 
-/// The body of an ingest request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IngestRequest {
@@ -79,7 +75,6 @@ pub struct IngestRequest {
     pub workspace: Option<String>,
 }
 
-/// The body of a query request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueryRequest {
@@ -96,7 +91,6 @@ pub struct QueryRequest {
     pub workspace: Option<String>,
 }
 
-/// The query string of the listing routes.
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
     #[serde(default)]
@@ -122,7 +116,6 @@ pub fn mode_of(raw: Option<&str>) -> Result<SearchMode, Response> {
     }
 }
 
-/// Liveness of the graph engine and its datastore.
 pub async fn health(State(state): State<GraphRouteState>) -> Response {
     let Some(engine) = state.engine.as_ref() else {
         return unavailable();
@@ -136,7 +129,6 @@ pub async fn health(State(state): State<GraphRouteState>) -> Response {
     }
 }
 
-/// Scope-wide statistics.
 pub async fn stats(
     State(state): State<GraphRouteState>,
     Query(query): Query<ListQuery>,
@@ -154,7 +146,6 @@ pub async fn stats(
     }
 }
 
-/// Ingest one document.
 pub async fn ingest(
     State(state): State<GraphRouteState>,
     Json(request): Json<IngestRequest>,
@@ -180,7 +171,6 @@ pub async fn ingest(
     }
 }
 
-/// Query the graph in one of the four retrieval modes.
 pub async fn query(
     State(state): State<GraphRouteState>,
     Json(request): Json<QueryRequest>,
@@ -210,7 +200,6 @@ pub async fn query(
     }
 }
 
-/// Recompute degrees, PageRank, communities and reports.
 pub async fn analyze(
     State(state): State<GraphRouteState>,
     Json(request): Json<AnalyzeRequest>,
@@ -228,14 +217,12 @@ pub async fn analyze(
     }
 }
 
-/// The body of an analyze request.
 #[derive(Debug, Default, Deserialize)]
 pub struct AnalyzeRequest {
     #[serde(default)]
     pub workspace: Option<String>,
 }
 
-/// Search or list entities.
 pub async fn list_entities(
     State(state): State<GraphRouteState>,
     Query(query): Query<ListQuery>,
@@ -255,7 +242,6 @@ pub async fn list_entities(
     }
 }
 
-/// Read one entity with its outgoing and incoming relations.
 pub async fn entity_detail(
     State(state): State<GraphRouteState>,
     Path(entity_id): Path<String>,
@@ -278,7 +264,6 @@ pub async fn entity_detail(
     }
 }
 
-/// List community reports hierarchically.
 pub async fn list_communities(
     State(state): State<GraphRouteState>,
     Query(query): Query<ListQuery>,

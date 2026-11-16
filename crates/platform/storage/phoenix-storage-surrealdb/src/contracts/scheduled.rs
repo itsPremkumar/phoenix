@@ -1,5 +1,3 @@
-//! Scheduled job lifecycle, fenced occurrences, and execution receipt contract.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use serde::{Deserialize, Serialize};
@@ -94,17 +92,11 @@ pub struct ClaimedOccurrence {
 
 #[async_trait]
 pub trait ScheduledJobRepository: Send + Sync {
-    /// Return a view that can only access jobs owned by `owner_id`.
-    ///
-    /// An unscoped repository is reserved for trusted installation workers; API
-    /// handlers must bind the repository to the authenticated owner first.
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScheduledJobRepository>;
     async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()>;
     async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>>;
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;
     async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()>;
-    /// Put an active job at the head of the durable due queue for the worker to claim.
-    /// Returns false when the job is inactive or already has an in-flight occurrence.
     async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool>;
     async fn remove_scheduled_job(&self, id: &str) -> Result<bool>;
     async fn claim_due_occurrence(
@@ -121,9 +113,6 @@ pub trait ScheduledJobRepository: Send + Sync {
         run_id: Option<&str>,
         detail: Option<&str>,
     ) -> Result<()>;
-    /// Mark occurrences that stayed running past the worker's execution lease as interrupted.
-    /// This is an at-most-once recovery path: it records an ambiguous outcome rather than
-    /// silently replaying work that may already have performed external side effects.
     async fn interrupt_stale_scheduled_runs(&self, older_than: &str, detail: &str)
         -> Result<usize>;
     async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>>;

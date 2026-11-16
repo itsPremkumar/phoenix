@@ -1,29 +1,3 @@
-//! The Telegram adapter.
-//!
-//! Telegram's Bot API is the cheapest channel to reach a person on: the bot needs no
-//! business verification for ordinary use, the API is small, and the update stream is a
-//! long poll. It is also the channel OpenCrabs implements most completely, so the
-//! behaviour here follows the same shape.
-//!
-//! # What this adapter does
-//!
-//! * **Long-polls `getUpdates`** and turns each update into an [`InboundMessage`].
-//! * **Delivers** text, markdown, files, images and voice notes through the matching
-//!   `send*` method.
-//! * **Edits a message in place** when the same target is sent to twice, so a streaming
-//!   reply does not produce a wall of separate messages.
-//! * **Renders markdown as HTML**, because Telegram's own markdown dialect is a subset
-//!   that does not include everything a model writes.
-//!
-//! # What it deliberately does not do
-//!
-//! * It does not implement the *rich message* API (tables, headings, task lists). That is
-//!   a recent addition with a narrow audience — Telegram Web and older clients cannot
-//!   render it — and it is better added as an option than as the default.
-//! * It does not implement the MTProto *userbot*. That is an experimental, receive-only
-//!   companion to the bot API and carries real risk; it has no place in a runtime whose
-//!   whole point is that its boundaries are auditable.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -33,24 +7,18 @@ use serde_json::{json, Value};
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
 
-/// The Bot API base URL.
 pub const TELEGRAM_API: &str = "https://api.telegram.org";
 
-/// The largest a message may be, in bytes. Telegram's own limit is 4096 characters.
 pub const MAX_MESSAGE_CHARS: usize = 4096;
 
-/// The Telegram adapter.
 pub struct TelegramAdapter {
     client: reqwest::Client,
     token: String,
-    /// The bot's own username, used to spot a mention.
     username: Option<String>,
-    /// The last message id sent to each chat, so a repeat can be edited in place.
     last_sent: std::sync::Mutex<std::collections::HashMap<String, i64>>,
 }
 
 impl TelegramAdapter {
-    /// Build an adapter.
     pub fn new(token: impl Into<String>) -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -60,17 +28,14 @@ impl TelegramAdapter {
         }
     }
 
-    /// The bot's own username, once it is known.
     pub fn username(&self) -> Option<&str> {
         self.username.as_deref()
     }
 
-    /// The API URL of a method.
     fn api(&self, method: &str) -> String {
         format!("{TELEGRAM_API}/bot{}/{}", self.token, method)
     }
 
-    /// Call a Bot API method.
     async fn call(&self, method: &str, payload: &Value) -> Result<Value, ChannelError> {
         let response = self
             .client
@@ -104,7 +69,6 @@ impl TelegramAdapter {
         Ok(body)
     }
 
-    /// Fetch the bot's own identity, so a mention can be recognised.
     pub async fn refresh_identity(&self) -> Option<String> {
         let body = self.call("getMe", &json!({})).await.ok()?;
         let username = body
@@ -115,7 +79,6 @@ impl TelegramAdapter {
         Some(username)
     }
 
-    /// Poll for the pending updates.
     pub async fn fetch_updates(&self, offset: Option<i64>) -> Result<Vec<Value>, ChannelError> {
         let mut payload = json!({
             "timeout": 25,
@@ -132,7 +95,6 @@ impl TelegramAdapter {
             .unwrap_or_default())
     }
 
-    /// Turn an update into an inbound message.
     pub fn parse_update(&self, update: &Value) -> Option<InboundMessage> {
         let message = update
             .get("message")
@@ -198,7 +160,6 @@ impl TelegramAdapter {
         })
     }
 
-    /// Deliver a message.
     async fn send(
         &self,
         target: &ChannelTarget,
@@ -224,10 +185,7 @@ impl TelegramAdapter {
     }
 }
 
-/// The media a message carries, if any.
 fn media_of(message: &Value) -> (Option<String>, Option<String>) {
-    // A photo arrives as an array of sizes; the last one is the largest, and it is the
-    // one worth keeping.
     if let Some(photos) = message.get("photo").and_then(Value::as_array) {
         let file_id = photos
             .last()
@@ -254,10 +212,6 @@ fn media_of(message: &Value) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-/// Render markdown as the HTML subset Telegram accepts.
-///
-/// The model writes ordinary markdown, and Telegram's own markdown dialect does not
-/// cover it, so the text is converted rather than sent as-is.
 pub fn render_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 32);
     let mut in_code = false;
@@ -288,10 +242,8 @@ pub fn render_html(text: &str) -> String {
     out
 }
 
-/// Render one markdown line.
 fn render_line(line: &str) -> String {
     let mut out = escape_html(line);
-    // Headings.
     for level in 1..=3usize {
         let prefix = "#".repeat(level);
         if out.trim_start().starts_with(&prefix) {
@@ -299,16 +251,12 @@ fn render_line(line: &str) -> String {
             return format!("<b>{trimmed}</b>");
         }
     }
-    // Inline code.
     out = replace_pairs(&out, "`", "<code>", "</code>");
-    // Bold.
     out = replace_pairs(&out, "**", "<b>", "</b>");
-    // Italic.
     out = replace_pairs(&out, "*", "<i>", "</i>");
     out
 }
 
-/// Replace paired markers with an opening and a closing tag.
 fn replace_pairs(text: &str, marker: &str, open: &str, close: &str) -> String {
     let parts: Vec<&str> = text.split(marker).collect();
     if parts.len() < 3 {
@@ -324,7 +272,6 @@ fn replace_pairs(text: &str, marker: &str, open: &str, close: &str) -> String {
     out
 }
 
-/// Escape the characters Telegram's HTML mode treats specially.
 pub fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -413,8 +360,6 @@ impl ChannelAdapter for TelegramAdapter {
                     .map(|body| receipt(&body))
             }
             OutboundMessage::Actions { text, buttons } => {
-                // The inline keyboard is the interactive surface: an approval request
-                // arrives as buttons the operator can press.
                 let layout: Vec<Vec<Value>> = vec![buttons
                     .iter()
                     .map(|button| {
@@ -435,7 +380,6 @@ impl ChannelAdapter for TelegramAdapter {
     }
 }
 
-/// The receipt of a body that was not sent through `send`.
 fn receipt(body: &Value) -> DeliveryReceipt {
     let result = body.get("result").cloned().unwrap_or(Value::Null);
     DeliveryReceipt {
@@ -447,7 +391,6 @@ fn receipt(body: &Value) -> DeliveryReceipt {
     }
 }
 
-/// Truncate a message to Telegram's limit, marking the cut.
 fn truncate(text: &str) -> String {
     if text.chars().count() <= MAX_MESSAGE_CHARS {
         return text.to_string();
@@ -457,12 +400,10 @@ fn truncate(text: &str) -> String {
     out
 }
 
-/// The adapter, ready to register.
 pub fn adapter(token: impl Into<String>) -> Arc<dyn ChannelAdapter> {
     Arc::new(TelegramAdapter::new(token))
 }
 
-/// The instant the adapter was built, for the health report.
 pub fn started_at() -> String {
     Utc::now().to_rfc3339()
 }

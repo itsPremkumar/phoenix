@@ -1,50 +1,21 @@
-//! The subagents configuration block: `[subagents]`.
-//!
-//! Every knob the runtime reads comes from here, with defaults that match the
-//! delegation core's (`max_iterations` 250 → here 150 steps for the research
-//! preset; the 24,000-character summary ceiling → here the same default). The
-//! config validates before the runtime is constructed, so a bad value is a
-//! startup error, not a mid-run surprise.
-
 use serde::{Deserialize, Serialize};
 
 use crate::advanced::SubagentMode;
 use crate::error::{SubagentError, SubagentResult};
 
-/// The `[subagents]` settings block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SubagentsConfig {
-    /// Whether the subagent platform is available at all. `false` keeps the
-    /// plugin out of the composition: the tools disappear, nothing errors.
     pub enabled: bool,
-    /// How many children may execute at once across the whole runtime. The
-    /// concurrency limiter is enforced by the host, not by the model.
     pub max_concurrent_children: usize,
-    /// The step ceiling a child inherits when neither its preset nor its request
-    /// names one.
     pub default_max_steps: u64,
-    /// The wall-clock ceiling in seconds a child inherits when nothing narrower
-    /// is set. Zero disables the timeout.
     pub default_timeout_secs: u64,
-    /// The strategy children run through when their request names none.
     pub default_strategy: String,
-    /// Whether finished results pass through the verifier chain before they
-    /// promote to `completed`.
     pub verify_results: bool,
-    /// How many journal entries the in-memory sink keeps per run.
     pub event_buffer: usize,
-    /// How deep child lineages may grow from a root run.
     pub max_lineage_depth: u32,
-    /// The owner scope children run in when their request names none.
     pub default_owner: String,
-    /// The wall-clock ceiling applied while closing: how long `close(drain)`
-    /// waits for live children before cancelling them.
     pub close_drain_secs: u64,
-    /// The advanced feature modes an operator opts into. Empty (the default)
-    /// keeps only the built-in workflow patterns; `all` enables the whole
-    /// advanced arena. Each mode adds its workflow pattern to the live registry
-    /// only for runtimes built from this config.
     #[serde(default)]
     pub advanced_modes: Vec<SubagentMode>,
 }
@@ -68,8 +39,6 @@ impl Default for SubagentsConfig {
 }
 
 impl SubagentsConfig {
-    /// Validate before anything activates: counts are non-zero where they must
-    /// be, names are clean, and the budget axes are sane.
     pub fn validate(&self) -> SubagentResult<()> {
         if self.max_concurrent_children == 0 {
             return Err(SubagentError::InvalidRequest(

@@ -1,35 +1,3 @@
-//! Speech to text and text to speech.
-//!
-//! A voice note is a message like any other, and the point of this crate is that the
-//! agent does not have to care where it was transcribed.
-//!
-//! # The engines
-//!
-//! | Engine | Kind | Notes |
-//! |--------|------|-------|
-//! | `openai_compatible` | HTTP | any endpoint that speaks `POST /v1/audio/transcriptions` |
-//! | `groq` | HTTP | the same contract, at Groq's base URL |
-//! | `voicebox` | HTTP | a self-hosted stack: `POST /generate`, then poll `/generate/{id}/status` |
-//! | `local_whisper` | local | on-device, via a `whisper` binary on the `PATH` |
-//!
-//! # The fallback chain
-//!
-//! An engine can be down. A local voice stack on a laptop that is asleep, a hosted
-//! endpoint that is rate-limiting, a self-hosted service that is restarting: these are
-//! ordinary events, not exceptions. The chain encodes the operator's order of preference
-//! and walks it, so a transient outage routes to the next engine instead of failing the
-//! turn.
-//!
-//! The chain is **fail-fast on the first success**: the first engine that answers wins,
-//! and the rest are not tried. A chain is not a vote.
-//!
-//! # The output format
-//!
-//! Every synthesis is normalised to **OGG/Opus**, so a channel receives one format
-//! whatever produced it. A voice note that arrives as a WAV and leaves as an Opus file
-//! is one voice note; a format that varies per engine is a support question waiting to
-//! happen.
-
 use std::path::PathBuf;
 
 use async_trait::async_trait;
@@ -41,23 +9,16 @@ pub mod routes;
 pub use plugin::VoicePlugin;
 pub use routes::{VoiceRouteState, VoiceTickets};
 
-/// The largest an audio file may be, in bytes.
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 
-/// The longest a synthesis may be, in characters.
 pub const MAX_SPEECH_CHARS: usize = 4096;
 
-/// The engines that transcribe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SttEngine {
-    /// Any OpenAI-compatible `/v1/audio/transcriptions` endpoint.
     OpenAiCompatible,
-    /// Groq's hosted endpoint.
     Groq,
-    /// A self-hosted Voicebox stack.
     Voicebox,
-    /// A local `whisper` binary.
     LocalWhisper,
 }
 
@@ -68,7 +29,6 @@ impl Default for SttEngine {
 }
 
 impl SttEngine {
-    /// The engine's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             SttEngine::OpenAiCompatible => "openai_compatible",
@@ -78,7 +38,6 @@ impl SttEngine {
         }
     }
 
-    /// The engine, from its name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "openai_compatible" | "openai" => SttEngine::OpenAiCompatible,
@@ -89,7 +48,6 @@ impl SttEngine {
         })
     }
 
-    /// The default base URL of the engine.
     pub fn default_base_url(&self) -> &'static str {
         match self {
             SttEngine::OpenAiCompatible => "https://api.openai.com/v1",
@@ -100,15 +58,11 @@ impl SttEngine {
     }
 }
 
-/// The engines that synthesise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TtsEngine {
-    /// Any OpenAI-compatible `/v1/audio/speech` endpoint.
     OpenAiCompatible,
-    /// A self-hosted Voicebox stack.
     Voicebox,
-    /// A local `piper` binary.
     LocalPiper,
 }
 
@@ -119,7 +73,6 @@ impl Default for TtsEngine {
 }
 
 impl TtsEngine {
-    /// The engine's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "openai_compatible",
@@ -128,7 +81,6 @@ impl TtsEngine {
         }
     }
 
-    /// The engine, from its name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "openai_compatible" | "openai" => TtsEngine::OpenAiCompatible,
@@ -138,7 +90,6 @@ impl TtsEngine {
         })
     }
 
-    /// The default base URL of the engine.
     pub fn default_base_url(&self) -> &'static str {
         match self {
             TtsEngine::OpenAiCompatible => "https://api.openai.com/v1",
@@ -148,7 +99,6 @@ impl TtsEngine {
     }
 }
 
-/// Why a voice operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum VoiceError {
     #[error("no voice engine is configured")]
@@ -165,23 +115,17 @@ pub enum VoiceError {
     TextTooLong,
 }
 
-/// The configuration of one transcribing engine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SttConfig {
     pub engine: SttEngine,
-    /// The base URL of the endpoint.
     pub base_url: String,
-    /// The API key, when the engine needs one.
     pub api_key: Option<String>,
-    /// The model to use.
     pub model: String,
-    /// An optional language hint.
     pub language: Option<String>,
 }
 
 impl SttConfig {
-    /// The configuration of an engine, with its default base URL.
     pub fn new(engine: SttEngine) -> Self {
         Self {
             base_url: engine.default_base_url().to_string(),
@@ -196,7 +140,6 @@ impl SttConfig {
     }
 }
 
-/// The configuration of one synthesising engine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TtsConfig {
@@ -204,12 +147,10 @@ pub struct TtsConfig {
     pub base_url: String,
     pub api_key: Option<String>,
     pub model: String,
-    /// The voice the engine speaks with.
     pub voice: String,
 }
 
 impl TtsConfig {
-    /// The configuration of an engine, with its default base URL.
     pub fn new(engine: TtsEngine) -> Self {
         Self {
             base_url: engine.default_base_url().to_string(),
@@ -227,21 +168,15 @@ impl TtsConfig {
     }
 }
 
-/// A transcribing engine.
 #[async_trait]
 pub trait Transcriber: Send + Sync {
-    /// The engine's name.
     fn name(&self) -> &'static str;
-    /// Transcribe an audio file.
     async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError>;
 }
 
-/// A synthesising engine.
 #[async_trait]
 pub trait Synthesizer: Send + Sync {
-    /// The engine's name.
     fn name(&self) -> &'static str;
-    /// Synthesise the text into an audio file, and return the path.
     async fn synthesize(
         &self,
         text: &str,
@@ -250,16 +185,11 @@ pub trait Synthesizer: Send + Sync {
     ) -> Result<(), VoiceError>;
 }
 
-/// The OpenAI-compatible transcribing engine.
-///
-/// The contract is `POST {base_url}/audio/transcriptions` with a multipart body. The
-/// response is `{"text": "..."}`.
 pub struct OpenAiTranscriber {
     client: reqwest::Client,
 }
 
 impl OpenAiTranscriber {
-    /// A transcriber with a default client.
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -341,16 +271,11 @@ impl Transcriber for OpenAiTranscriber {
     }
 }
 
-/// The Voicebox transcribing engine.
-///
-/// Voicebox is a self-hosted stack: the audio is posted to `/generate`, a job id comes
-/// back, and the job is polled at `/generate/{id}/status` until it is done.
 pub struct VoiceboxTranscriber {
     client: reqwest::Client,
 }
 
 impl VoiceboxTranscriber {
-    /// A transcriber with a default client.
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -399,8 +324,6 @@ impl Transcriber for VoiceboxTranscriber {
             })?
             .to_string();
 
-        // The job is polled. The liveness probe is a 2-second timeout, so a dead service
-        // fails fast rather than hanging the turn.
         for _ in 0..60 {
             let status = self
                 .client
@@ -456,16 +379,11 @@ impl Transcriber for VoiceboxTranscriber {
     }
 }
 
-/// The OpenAI-compatible synthesising engine.
-///
-/// The contract is `POST {base_url}/audio/speech` with a JSON body, and the response is
-/// the audio itself.
 pub struct OpenAiSynthesizer {
     client: reqwest::Client,
 }
 
 impl OpenAiSynthesizer {
-    /// A synthesiser with a default client.
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -532,16 +450,11 @@ impl Synthesizer for OpenAiSynthesizer {
     }
 }
 
-/// The local Whisper transcribing engine.
-///
-/// The `whisper` binary is run on the machine. The model is chosen with the `-m` flag,
-/// and the language with `-l`.
 pub struct LocalWhisperTranscriber {
     program: String,
 }
 
 impl LocalWhisperTranscriber {
-    /// A transcriber that runs the `whisper` binary.
     pub fn new() -> Self {
         Self {
             program: "whisper".to_string(),
@@ -576,7 +489,6 @@ impl Transcriber for LocalWhisperTranscriber {
                 reason: String::from_utf8_lossy(&output.stderr).to_string(),
             });
         }
-        // The transcript lands next to the audio, with a `.txt` extension.
         let transcript = audio.with_extension("txt");
         std::fs::read_to_string(&transcript)
             .map(|text| text.trim().to_string())
@@ -584,37 +496,28 @@ impl Transcriber for LocalWhisperTranscriber {
     }
 }
 
-/// The chain of transcribing engines.
-///
-/// The chain is tried in order and the first success wins. Every attempt is recorded, so
-/// a chain that is always falling through to its last entry is visible.
 #[derive(Default)]
 pub struct SttChain {
     engines: Vec<(Box<dyn Transcriber>, SttConfig)>,
 }
 
 impl SttChain {
-    /// An empty chain.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add an engine to the chain.
     pub fn push(&mut self, transcriber: Box<dyn Transcriber>, config: SttConfig) {
         self.engines.push((transcriber, config));
     }
 
-    /// The number of engines in the chain.
     pub fn len(&self) -> usize {
         self.engines.len()
     }
 
-    /// Whether the chain is empty.
     pub fn is_empty(&self) -> bool {
         self.engines.is_empty()
     }
 
-    /// Transcribe with the first engine that answers.
     pub async fn transcribe(&self, audio: &PathBuf) -> Result<String, VoiceError> {
         if self.engines.is_empty() {
             return Err(VoiceError::NotConfigured);
@@ -636,34 +539,28 @@ impl SttChain {
     }
 }
 
-/// The chain of synthesising engines.
 #[derive(Default)]
 pub struct TtsChain {
     engines: Vec<(Box<dyn Synthesizer>, TtsConfig)>,
 }
 
 impl TtsChain {
-    /// An empty chain.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add an engine to the chain.
     pub fn push(&mut self, synthesizer: Box<dyn Synthesizer>, config: TtsConfig) {
         self.engines.push((synthesizer, config));
     }
 
-    /// The number of engines in the chain.
     pub fn len(&self) -> usize {
         self.engines.len()
     }
 
-    /// Whether the chain is empty.
     pub fn is_empty(&self) -> bool {
         self.engines.is_empty()
     }
 
-    /// Synthesise with the first engine that answers.
     pub async fn synthesize(&self, text: &str, output: &PathBuf) -> Result<(), VoiceError> {
         if self.engines.is_empty() {
             return Err(VoiceError::NotConfigured);
@@ -685,7 +582,6 @@ impl TtsChain {
     }
 }
 
-/// The base64 form of a file, for a payload that carries the audio inline.
 pub fn encode_file(path: &PathBuf) -> Result<String, VoiceError> {
     use base64::Engine;
     let bytes = std::fs::read(path).map_err(|error| VoiceError::Io(error.to_string()))?;

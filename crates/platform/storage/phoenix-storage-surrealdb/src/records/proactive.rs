@@ -1,5 +1,3 @@
-//! Proactive proposals, reversible decisions, watches, and outcome record types.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

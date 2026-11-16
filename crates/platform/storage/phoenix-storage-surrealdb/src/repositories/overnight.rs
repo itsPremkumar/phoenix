@@ -1,5 +1,3 @@
-//! SurrealDB adapter for background and overnight operation.
-
 use crate::overnight::{
     budget_breached, validate_budget, BackgroundRun, OvernightRunRepository, ProgressReport,
     RunBudget, RunControlState,
@@ -292,7 +290,6 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
     }
 }
 
-/// Current wall-clock in epoch milliseconds.
 pub fn now_ms() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()

@@ -1,33 +1,14 @@
-//! Tool output spill.
-//!
-//! A tool result is bounded, but a *bounded* result can still be large enough to crowd out
-//! the conversation. When a result exceeds its budget, the overflow is written to a
-//! run-scoped file and the model gets a head-and-tail window plus a pointer.
-//!
-//! Two properties matter:
-//!
-//! 1. **The model can always recover the whole thing.** The spill file is inside the
-//!    workspace, so `fs_read` can read it back. A truncated result with no way to get the
-//!    rest is a dead end.
-//! 2. **The spill is deterministic.** The same call produces the same file, so a run can be
-//!    replayed and audited.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The directory, inside a workspace, where spilled tool output is written.
 pub const SPILL_DIR: &str = ".phoenix/spill";
 
-/// The name of the marker that points at a spilled result.
 pub const SPILL_MARKER: &str = "[output truncated";
 
-/// How much of the head and the tail are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpillWindow {
-    /// The bytes kept from the start.
     pub head: usize,
-    /// The bytes kept from the end.
     pub tail: usize,
 }
 
@@ -40,33 +21,20 @@ impl Default for SpillWindow {
     }
 }
 
-/// A spilled result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spill {
-    /// The path the overflow was written to, relative to the workspace root.
     pub path: String,
-    /// The total size of the original result.
     pub total_bytes: usize,
-    /// The number of bytes kept in the returned window.
     pub kept_bytes: usize,
-    /// The number of bytes written to the spill file.
     pub spilled_bytes: usize,
 }
 
-/// The result of spilling one tool output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpillResult {
-    /// The window to show the model.
     pub window: String,
-    /// The spill, when the output was too large.
     pub spill: Option<Spill>,
 }
 
-/// Spill `content` if it exceeds `budget`.
-///
-/// The head and the tail are kept, because the beginning of a tool result usually says what
-/// it is and the end usually says what happened. The middle is the part that is cheapest to
-/// lose.
 pub fn spill(
     root: &Path,
     run_id: &str,
@@ -81,7 +49,6 @@ pub fn spill(
             spill: None,
         });
     }
-    // The window is never longer than the budget.
     let head = window.head.min(budget / 2);
     let tail = window.tail.min(budget.saturating_sub(head));
     let head_end = floor_boundary(content, head);
@@ -120,7 +87,6 @@ pub fn spill(
     })
 }
 
-/// The last byte boundary at or before `index`.
 fn floor_boundary(content: &str, index: usize) -> usize {
     let mut index = index.min(content.len());
     while index > 0 && !content.is_char_boundary(index) {
@@ -129,7 +95,6 @@ fn floor_boundary(content: &str, index: usize) -> usize {
     index
 }
 
-/// The first byte boundary at or after `index`.
 fn ceil_boundary(content: &str, index: usize) -> usize {
     let mut index = index.min(content.len());
     while index < content.len() && !content.is_char_boundary(index) {
@@ -228,7 +193,6 @@ mod tests {
             SpillWindow::default(),
         )
         .unwrap();
-        // The marker adds to the window, but the payload stays within the budget.
         assert!(result.window.len() < 1024 + 200);
     }
 
@@ -245,7 +209,6 @@ mod tests {
             SpillWindow::default(),
         )
         .unwrap();
-        // The window is valid UTF-8 because it was cut on a boundary.
         assert!(result.window.is_char_boundary(result.window.len()));
         assert!(result.spill.is_some());
     }

@@ -1,8 +1,3 @@
-//! `PlannerGeneratorEvaluator` (`swarms/structs/planner_generator_evaluator.py`
-//! port): three-agent harness with an iterative feedback loop — a planner
-//! produces thresholded steps, the generator executes each step, the evaluator
-//! scores it against acceptance thresholds, and failures loop with feedback.
-
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::llm::{request_json, LlmRequest};
@@ -12,19 +7,16 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// One planned step with acceptance thresholds.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlanStepSpec {
     pub step_number: usize,
     pub title: String,
     #[serde(default)]
     pub description: String,
-    /// Criterion → minimum acceptable score (0-10).
     #[serde(default)]
     pub thresholds: std::collections::BTreeMap<String, f64>,
 }
 
-/// Evaluator report for one step.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EvaluationReport {
     pub passed: bool,
@@ -36,7 +28,6 @@ pub struct EvaluationReport {
     pub summary: String,
 }
 
-/// Final harness result.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct HarnessResult {
     pub plan: Vec<PlanStepSpec>,
@@ -45,13 +36,11 @@ pub struct HarnessResult {
     pub total_retries: u32,
 }
 
-/// Planner-Generator-Evaluator harness.
 pub struct PlannerGeneratorEvaluator {
     ctx: SwarmContext,
     name: String,
     max_steps: usize,
     max_retries_per_step: u32,
-    /// Merged under per-step thresholds.
     default_thresholds: std::collections::BTreeMap<String, f64>,
     output_type: OutputType,
     conversation: RwLock<Arc<Conversation>>,
@@ -122,7 +111,6 @@ impl PlannerGeneratorEvaluator {
             return Err(SwarmsError::Parse("planner emitted no steps".into()));
         }
         steps.truncate(self.max_steps);
-        // Merge default thresholds under per-step thresholds.
         for step in steps.iter_mut() {
             for (criterion, threshold) in &self.default_thresholds {
                 step.thresholds
@@ -195,8 +183,6 @@ impl PlannerGeneratorEvaluator {
             request_json(self.ctx.llm.as_ref(), &request, "evaluation_report", schema).await?;
         let mut report: EvaluationReport =
             serde_json::from_value(value).map_err(|e| SwarmsError::Parse(e.to_string()))?;
-        // Threshold enforcement is deterministic: a criterion below its threshold fails
-        // the step even if the evaluator LLM said passed.
         for (criterion, threshold) in &step.thresholds {
             let score = report
                 .criterion_scores
@@ -283,7 +269,6 @@ impl PlannerGeneratorEvaluator {
         })
     }
 
-    /// The most recent harness result (`harness.last_result`).
     pub fn last_result(&self) -> Option<HarnessResult> {
         self.last_result.read().clone()
     }

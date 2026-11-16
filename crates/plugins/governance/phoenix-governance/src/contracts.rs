@@ -1,5 +1,3 @@
-//! Contract invariants and safety verification for governance.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

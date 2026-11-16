@@ -1,30 +1,6 @@
-//! The platform adapter interface.
-//!
-//! A *platform* is somewhere the agent can be reached: Telegram, Discord, a webhook, a
-//! terminal. The adapter is the thing that knows how to talk to one.
-//!
-//! The interface is deliberately small. Everything a platform does that is not "send a
-//! message" is an *interaction* — a question, an approval, a choice — and all of them are
-//! expressed in the same three shapes, so the agent handles one thing rather than
-//! twenty-eight.
-//!
-//! ```text
-//! trait PlatformAdapter {
-//!     fn connect(&self) -> Result<()>;
-//!     fn disconnect(&self) -> Result<()>;
-//!     fn send(&self, chat_id: &str, message: &OutboundMessage) -> Result<SendResult>;
-//!     fn send_interaction(&self, chat_id: &str, interaction: &Interaction) -> Result<SendResult>;
-//!     fn chat_info(&self, chat_id: &str) -> Result<ChatInfo>;
-//! }
-//! ```
-//!
-//! A platform that cannot do an interaction says so rather than pretending: the agent then
-//! falls back to plain text, which is worse but not a lie.
-
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// A platform failure.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PlatformError {
     #[error("the platform is not available: {0}")]
@@ -41,21 +17,16 @@ pub enum PlatformError {
     Failed(String),
 }
 
-/// A message the agent sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboundMessage {
-    /// The message's text.
     pub text: String,
-    /// A reply to this message id, when the platform threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
-    /// The message is a status note rather than an answer.
     #[serde(default)]
     pub ephemeral: bool,
 }
 
 impl OutboundMessage {
-    /// A plain message.
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -64,7 +35,6 @@ impl OutboundMessage {
         }
     }
 
-    /// A status note: the platform may show it briefly or not at all.
     pub fn ephemeral(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -74,48 +44,31 @@ impl OutboundMessage {
     }
 }
 
-/// The result of sending a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendResult {
-    /// The platform's id for the sent message.
     pub message_id: String,
-    /// The message was delivered.
     pub delivered: bool,
 }
 
-/// A question the agent asks the user.
-///
-/// Every interaction is one of three shapes, so the agent's handling of them is one code
-/// path rather than one per platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Interaction {
-    /// A question with optional choices.
     Question {
-        /// The question's text.
         text: String,
-        /// The choices, when the answer is one of a few.
         #[serde(default)]
         options: Vec<String>,
     },
-    /// An approval request.
     Approval {
-        /// What is being approved.
         text: String,
-        /// The identifier the answer refers to.
         call_id: String,
     },
-    /// A choice between a few options.
     Choice {
-        /// The question's text.
         text: String,
-        /// The options.
         options: Vec<String>,
     },
 }
 
 impl Interaction {
-    /// The interaction's text.
     pub fn text(&self) -> &str {
         match self {
             Interaction::Question { text, .. }
@@ -124,7 +77,6 @@ impl Interaction {
         }
     }
 
-    /// The options, when the interaction has any.
     pub fn options(&self) -> &[String] {
         match self {
             Interaction::Question { options, .. } | Interaction::Choice { options, .. } => options,
@@ -133,37 +85,23 @@ impl Interaction {
     }
 }
 
-/// Who the agent is talking to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
-    /// The platform's id for the chat.
     pub chat_id: String,
-    /// The chat's name.
     pub name: String,
-    /// The chat's kind: `direct`, `group` or `channel`.
     pub chat_type: String,
-    /// The platform's user id, when the platform has one.
     pub user_id: Option<String>,
 }
 
-/// A platform the agent can be reached on.
 pub trait PlatformAdapter: Send + Sync {
-    /// The platform's name.
     fn name(&self) -> &str;
 
-    /// Connect to the platform.
     fn connect(&self) -> Result<(), PlatformError>;
 
-    /// Disconnect from the platform.
     fn disconnect(&self) -> Result<(), PlatformError>;
 
-    /// Send a message.
     fn send(&self, chat_id: &str, message: &OutboundMessage) -> Result<SendResult, PlatformError>;
 
-    /// Send an interaction.
-    ///
-    /// A platform that cannot render an interaction says so; the agent then falls back to
-    /// plain text, which says the same thing in a worse shape.
     fn send_interaction(
         &self,
         _chat_id: &str,
@@ -172,7 +110,6 @@ pub trait PlatformAdapter: Send + Sync {
         Err(PlatformError::Unsupported("interactions"))
     }
 
-    /// Who the agent is talking to.
     fn chat_info(&self, chat_id: &str) -> Result<ChatInfo, PlatformError>;
 }
 
@@ -181,7 +118,6 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// An adapter that records what it was asked to do.
     struct RecordingAdapter {
         sent: Mutex<Vec<(String, OutboundMessage)>>,
         interactions: Mutex<Vec<(String, Interaction)>>,

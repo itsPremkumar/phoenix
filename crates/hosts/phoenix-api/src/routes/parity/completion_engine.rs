@@ -1,22 +1,3 @@
-//! Alpha-compatible completion primitives.
-//!
-//! The HTTP handlers in [`super::completion`] own persistence and the state
-//! machine; this module owns the deterministic parts that must not be inferred
-//! from caller prose:
-//!
-//! * contract normalization, digesting and validation;
-//! * gate-definition digests and input fingerprints;
-//! * evidence freshness (`current` / `stale` / `unknown`);
-//! * registered check execution (`file.exists`, `artifact.parse`,
-//!   `command.run`, `pytest.run`, `manual.review`, `api.request`);
-//! * request-to-contract reconciliation;
-//! * the finalization decision and its report.
-//!
-//! The vocabulary is Alpha's on purpose: `returned` is not `verified`,
-//! `not_run` is not `passed`, and a stale pass never satisfies a required gate.
-//! Nothing here writes to storage; callers apply the transformations under the
-//! ledger's optimistic version.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -25,12 +6,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::Digest;
 
-/// Bumped whenever check behaviour changes. Evidence binds this value, so an
-/// old implementation cannot answer for a newer one.
 pub(crate) const CHECK_VERSION: &str = "1.0.0";
 
-/// The check implementations this build registers. A `check_ref` outside this
-/// list is a contract-validation error, never a runtime surprise.
 pub(crate) const REGISTERED_CHECKS: &[&str] = &[
     "file.exists",
     "artifact.parse",
@@ -109,8 +86,6 @@ const STOPWORDS: &[&str] = &[
     "also", "just", "only", "very", "much", "many",
 ];
 
-/// Execution settings one check is allowed to see. Never the whole config:
-/// checks get no provider keys and no unrelated capabilities.
 pub(crate) struct CheckSettings {
     pub workspace: PathBuf,
     pub allow_shell: bool,
@@ -131,7 +106,6 @@ impl CheckSettings {
     }
 }
 
-/// What one check execution observed. `outcome` is Alpha's vocabulary.
 pub(crate) struct CheckResult {
     pub outcome: &'static str,
     pub reason: String,
@@ -170,26 +144,14 @@ impl CheckResult {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Canonical JSON and digests
-// ---------------------------------------------------------------------------
-
-/// Stable serialization: sorted keys, no whitespace variance.
-///
-/// Delegates to the workspace-canonical implementation in
-/// [`phoenix_storage_surrealdb::contracts::tool_ledger`] so the digests this
-/// engine computes cannot drift from the ledger's `args_digest`.
 pub(crate) fn canonical_json(value: &Value) -> String {
     phoenix_storage_surrealdb::contracts::tool_ledger::canonical_json(value)
 }
 
-/// SHA-256 over the canonical form of a JSON value.
 pub(crate) fn digest_of(value: &Value) -> String {
     hex::encode(sha2::Sha256::digest(canonical_json(value).as_bytes()))
 }
 
-/// Digest over the obligations only. Validation findings and timestamps are
-/// deliberately excluded: re-validating is a reading, not an amendment.
 pub(crate) fn contract_digest(contract: &Value) -> String {
     let mode = contract
         .get("mode")
@@ -239,13 +201,6 @@ fn int_or(value: &Value, field: &str, fallback: i64) -> i64 {
     value.get(field).and_then(Value::as_i64).unwrap_or(fallback)
 }
 
-// ---------------------------------------------------------------------------
-// Requirements and contracts
-// ---------------------------------------------------------------------------
-
-/// Turn caller requirements into addressable rows. Plain strings remain
-/// supported for the existing Phoenix acceptance list; Alpha-shaped objects
-/// gain the full projection.
 pub(crate) fn normalize_requirements(
     items: &[Value],
     request_revision: i64,
@@ -319,7 +274,6 @@ pub(crate) fn normalize_requirements(
     Ok(output)
 }
 
-/// Build the persisted contract skeleton with its obligation digest.
 pub(crate) fn build_contract(
     contract_id: &str,
     mode: &str,
@@ -380,9 +334,6 @@ fn expectation_is_empty(expectation: &Value) -> bool {
         || has("status_code"))
 }
 
-/// Whether a contract was written in Alpha's observable shape. Legacy Phoenix
-/// acceptance lists (plain strings without observables) remain accepted and are
-/// reported with warnings rather than blocking an existing integration.
 fn strict_contract(contract: &Value, gates: &[Value]) -> bool {
     let observable_requirements = contract
         .get("requirements")
@@ -400,8 +351,6 @@ fn strict_contract(contract: &Value, gates: &[Value]) -> bool {
     observable_requirements || executable_gates
 }
 
-/// Deterministic contract validation. `error` findings block dispatch; the
-/// legacy shape downgrades completeness complaints to warnings.
 pub(crate) fn validate_contract(
     contract: &Value,
     tasks: &[Value],
@@ -659,9 +608,6 @@ pub(crate) fn validate_contract(
     findings
 }
 
-/// Write findings and validity onto a contract. The digest is intentionally
-/// not re-stamped here: a contract edited behind the builder must report a
-/// `digest_mismatch` rather than being blessed by validation.
 pub(crate) fn apply_validation(contract: &mut Value, findings: Vec<Value>, now: &str) {
     let valid = !findings
         .iter()
@@ -683,10 +629,6 @@ pub(crate) fn blocking_findings(contract: &Value) -> Vec<Value> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Gates and evidence freshness
-// ---------------------------------------------------------------------------
-
 pub(crate) fn task_id(task: &Value) -> Option<&str> {
     task.get("task_id")
         .or_else(|| task.get("id"))
@@ -699,9 +641,6 @@ pub(crate) fn gate_id(gate: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// The Alpha gate status behind a stored Phoenix gate. Older records used
-/// `reviewed`/`approved`/`revoked`; they remain readable without rewriting the
-/// record.
 pub(crate) fn gate_status(gate: &Value) -> String {
     let raw = gate
         .get("status")
@@ -738,7 +677,6 @@ fn request_revision(gate: &Value) -> i64 {
     int_or(gate, "created_from_request_revision", 1)
 }
 
-/// Digest over everything that makes *this* gate's result mean *this*.
 pub(crate) fn definition_digest(
     gate: &Value,
     workspace: &Path,
@@ -772,8 +710,6 @@ fn sha256_bytes(data: &[u8]) -> String {
     hex::encode(sha2::Sha256::digest(data))
 }
 
-/// SHA-256 of each declared input file at run time. Empty when the check
-/// declares no path inputs; that keeps the freshness basis honest.
 pub(crate) fn input_fingerprints(gate: &Value, workspace: &Path) -> BTreeMap<String, String> {
     let mut fingerprints = BTreeMap::new();
     let parameters = gate.get("parameters").cloned().unwrap_or_else(|| json!({}));
@@ -817,8 +753,6 @@ pub(crate) fn input_fingerprints(gate: &Value, workspace: &Path) -> BTreeMap<Str
     fingerprints
 }
 
-/// Every evidence row for a gate. New records keep evidence under the gate and
-/// in the scope's evidence map; both are read so old and new records agree.
 pub(crate) fn evidence_rows_for<'a>(body: &'a Value, gate: &'a Value) -> Vec<&'a Value> {
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
@@ -848,7 +782,6 @@ pub(crate) fn latest_evidence<'a>(body: &'a Value, gate: &'a Value) -> Option<&'
     evidence_rows_for(body, gate).into_iter().last()
 }
 
-/// Decide whether recorded evidence may still answer for its gate.
 pub(crate) fn evaluate_freshness(
     evidence: &Value,
     gate: &Value,
@@ -929,8 +862,6 @@ pub(crate) fn evaluate_freshness(
     ("current".into(), String::new())
 }
 
-/// Recompute freshness across the whole scope, demote passed gates that no
-/// longer have current passing evidence, and return the altered evidence ids.
 pub(crate) fn refresh_freshness(body: &mut Value, workspace: &Path) -> Vec<String> {
     let gates = body
         .get("gates")
@@ -986,7 +917,6 @@ pub(crate) fn refresh_freshness(body: &mut Value, workspace: &Path) -> Vec<Strin
         }
     }
 
-    // A gate with no current passing evidence cannot keep a green status.
     let mut demote = Vec::new();
     for (index, gate) in gates.iter().enumerate() {
         let status = gate_status(gate);
@@ -1035,8 +965,6 @@ fn apply_freshness(evidence: &mut Value, updates: &BTreeMap<String, (String, Str
     evidence["invalidation_reason"] = json!(reason);
 }
 
-/// The latest *current* passing evidence, or `None`. This is the only
-/// predicate allowed to answer "is this gate proven right now?".
 pub(crate) fn current_passing(body: &Value, gate: &Value, workspace: &Path) -> Option<Value> {
     evidence_rows_for(body, gate)
         .into_iter()
@@ -1047,10 +975,6 @@ pub(crate) fn current_passing(body: &Value, gate: &Value, workspace: &Path) -> O
         })
         .cloned()
 }
-
-// ---------------------------------------------------------------------------
-// Check execution
-// ---------------------------------------------------------------------------
 
 fn resolve_path(workspace: &Path, relative: &str) -> Result<PathBuf, String> {
     let candidate = Path::new(relative);
@@ -1672,8 +1596,6 @@ async fn execute_api(gate: &Value, settings: &CheckSettings) -> CheckResult {
     }
 }
 
-/// Execute one gate's registered check. Never raises: an unrunnable check is a
-/// recorded outcome, never a silent pass.
 pub(crate) async fn execute_check(gate: &Value, settings: &CheckSettings) -> CheckResult {
     let check_ref = text(gate, "check_ref");
     match check_ref {
@@ -1691,7 +1613,6 @@ pub(crate) async fn execute_check(gate: &Value, settings: &CheckSettings) -> Che
     }
 }
 
-/// Build one evidence row from a check result.
 pub(crate) fn build_evidence(
     evidence_id: &str,
     scope_id: &str,
@@ -1737,8 +1658,6 @@ pub(crate) fn build_evidence(
     })
 }
 
-/// Insert an evidence row into the scope and its gate, preserving the older
-/// nested `evidence` array that existing Phoenix readers use.
 pub(crate) fn insert_evidence(body: &mut Value, gate_id_value: &str, evidence: Value) {
     let evidence_id = evidence
         .get("evidence_id")
@@ -1798,7 +1717,6 @@ pub(crate) fn insert_evidence(body: &mut Value, gate_id_value: &str, evidence: V
     }
 }
 
-/// Apply a recorded outcome to the gate's status. Only `passed` is green.
 pub(crate) fn apply_gate_outcome(gate: &mut Value, outcome: &str, reason: &str) {
     let status = match outcome {
         "passed" => "passed",
@@ -1811,10 +1729,6 @@ pub(crate) fn apply_gate_outcome(gate: &mut Value, outcome: &str, reason: &str) 
     gate["state"] = json!(status);
     gate["last_failure"] = json!(if status == "passed" { "" } else { reason });
 }
-
-// ---------------------------------------------------------------------------
-// Reconciliation
-// ---------------------------------------------------------------------------
 
 fn tokens(value: &str) -> BTreeSet<String> {
     value
@@ -1830,7 +1744,6 @@ pub(crate) fn extract_request_clauses(request: &str) -> Vec<String> {
     let mut clauses = Vec::new();
     for chunk in request.split(['\n', '\u{2022}', ';']) {
         let mut text = chunk.trim();
-        // Strip a leading bullet or numbering marker.
         while let Some(first) = text.chars().next() {
             if matches!(first, '-' | '*' | '+' | '>' | ':' | '.' | ')') || first.is_ascii_digit() {
                 text = &text[first.len_utf8()..];
@@ -1869,8 +1782,6 @@ fn clause_covered(clause: &str, requirement: &Value) -> bool {
     overlap as f64 / clause_tokens.len() as f64 >= 0.75
 }
 
-/// Three-valued verdict per requirement. An unreviewed requirement is
-/// `unverified`, never `met`.
 pub(crate) fn requirement_statuses(body: &Value, workspace: &Path) -> BTreeMap<String, String> {
     let requirements = body
         .get("contract")
@@ -2001,10 +1912,6 @@ pub(crate) fn reconcile(body: &Value, workspace: &Path) -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Finalization
-// ---------------------------------------------------------------------------
-
 fn blocker(code: &str, message: String, subject: &str, kind: &str) -> Value {
     json!({
         "code": code,
@@ -2099,9 +2006,6 @@ fn summarize(
     lines.join("\n")
 }
 
-/// Compute the finalization report without moving the scope. Freshness is
-/// recomputed from the persisted evidence so a report cannot be built on a
-/// check whose inputs changed underneath it.
 pub(crate) fn evaluate_final(
     body: &Value,
     workspace: &Path,
@@ -2400,7 +2304,6 @@ pub(crate) fn evaluate_final(
 
     let mut not_rerun = Vec::new();
     if rerun_required {
-        // A full pass was requested; nothing is downgraded for skipped reruns.
     } else {
         for gate in &gates {
             if !bool_or(gate, "required", true) {
@@ -2488,8 +2391,6 @@ pub(crate) fn evaluate_final(
     })
 }
 
-/// Progress digest over decided state only. Prose rewrites must not consume a
-/// finalization retry.
 pub(crate) fn progress_fingerprint(body: &Value) -> String {
     let mut gates = body
         .get("gates")

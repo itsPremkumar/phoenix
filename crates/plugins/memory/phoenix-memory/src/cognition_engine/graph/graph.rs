@@ -1,15 +1,3 @@
-//! The bi-temporal entity knowledge graph: fact extraction, ingestion and fuzzy
-//! entity matching.
-//!
-//! Fact extraction turns unstructured turn text into typed subject-object edges.
-//! The heuristic pass is deterministic and always available; an optional LLM pass
-//! above it raises recall and falls back to the heuristic on any failure, so a
-//! degraded model can never leave the graph empty when prose was available. Fuzzy
-//! matching uses character-trigram similarity because identity in conversation is
-//! noisy — "the phoenix project", "Phoenix Project" and "phoenix projct" should
-//! resolve to one node rather than fragmenting the graph the way exact-key lookup
-//! would.
-
 use std::collections::{HashMap, HashSet};
 
 use surrealdb::types::{Datetime, SurrealValue};
@@ -19,24 +7,11 @@ use phoenix_storage_surrealdb::engine::value;
 use crate::cognition_engine::repo::{normalize_name, CognitionRepo};
 use crate::cognition_engine::types::*;
 
-/// The LLM port the extractor uses when one is configured.
-///
-/// The port is deliberately minimal — one completion call returning text — so any
-/// model backend can implement it, and the cognition layer stays free of model
-/// client dependencies.
 #[async_trait::async_trait]
 pub trait CognitionLlm: Send + Sync {
-    /// Complete one prompt and return the raw text of the reply.
     async fn complete(&self, system: &str, user: &str) -> Result<String, String>;
 }
 
-/// Character-trigram similarity between two names: the Jaccard overlap of the
-/// lowercased character trigram sets.
-///
-/// Trigrams tolerate the small edit distances real conversation produces (typos,
-/// articles, plural forms) without committing to a heavyweight string metric.
-/// Identical names (after lowercasing) score 1.0; names too short to form any
-/// trigram score 0.0 unless they are equal.
 pub fn trigram_similarity(a: &str, b: &str) -> f32 {
     let a = a.to_lowercase();
     let b = b.to_lowercase();
@@ -61,28 +36,16 @@ pub fn trigram_similarity(a: &str, b: &str) -> f32 {
     }
 }
 
-/// A batch of extracted facts, before they are related into the graph.
-///
-/// Extraction is decoupled from relation so callers can inspect, cap or log what
-/// the extractor believed before anything is written.
 #[derive(Debug, Clone)]
 pub struct Extraction {
-    /// The facts, in extraction order.
     pub facts: Vec<FactInput>,
 }
 
-/// Confidence the heuristic assigns to an explicit pattern match.
 const PATTERN_CONFIDENCE: f64 = 0.55;
-/// Confidence the heuristic assigns to a mere co-occurrence of two candidates.
 const COOCCURRENCE_CONFIDENCE: f64 = 0.35;
-/// The total fact cap per extraction: a long transcript must not flood the graph.
 const MAX_FACTS: usize = 16;
-/// Sentences longer than this are skipped: they are usually code or prose blobs
-/// whose subject-object structure is not recoverable by pattern.
 const MAX_SENTENCE_CHARS: usize = 400;
 
-/// Words that can never carry entity identity on their own. A phrase made only of
-/// these is dropped rather than minted into a node.
 const PHRASE_STOPWORDS: &[&str] = &[
     "about", "after", "again", "all", "also", "always", "and", "any", "are", "because", "been",
     "before", "being", "both", "but", "can", "could", "did", "does", "done", "down", "each",
@@ -95,22 +58,11 @@ const PHRASE_STOPWORDS: &[&str] = &[
     "which", "while", "who", "whom", "why", "will", "with", "would", "you", "your",
 ];
 
-/// Clause connectives that end an object phrase: everything after one belongs to
-/// the next clause, not to the entity name.
 const CLAUSE_CONNECTIVES: &[&str] = &[
     "and", "but", "or", "because", "which", "that", "who", "whom", "whose", "while", "when",
     "however",
 ];
 
-/// Extract facts from prose with deterministic patterns: no model, no network, no
-/// surprise. Sentences split on `.`, `!`, `?`, `;` and newlines; each may yield one
-/// explicit pattern fact (confidence 0.55) plus at most one co-occurrence fact
-/// between the two most salient capitalized phrases (confidence 0.35), capped at 16
-/// facts overall.
-///
-/// Salience for candidates is phrase length: multi-word runs of capitalized tokens
-/// ("Project Phoenix") beat single tokens ("Alice") because a longer name is a
-/// stronger signal of a deliberate entity mention than a sentence-initial word.
 pub fn extract_heuristic(text: &str, source_ref: Option<String>) -> Vec<FactInput> {
     let source_refs: Vec<String> = source_ref
         .filter(|reference| !reference.is_empty())
@@ -126,8 +78,6 @@ pub fn extract_heuristic(text: &str, source_ref: Option<String>) -> Vec<FactInpu
             continue;
         }
         let (raw, lower) = tokenize(sentence);
-        // Explicit pattern first; its subject-object pair also seeds the
-        // co-occurrence dedupe for this sentence.
         let mut pattern_pairs: Vec<(String, String)> = Vec::new();
         if let Some((subject_end, object_start, kind)) = match_pattern(&lower) {
             let subject_end = subject_range(&raw, subject_end);
@@ -151,8 +101,6 @@ pub fn extract_heuristic(text: &str, source_ref: Option<String>) -> Vec<FactInpu
                 }
             }
         }
-        // One co-occurrence fact per sentence, between the two highest-salience
-        // candidates, unless a pattern already relates that same pair.
         if let Some((first, second)) = top_two_candidates(&raw) {
             let (from, to) = if first.0 <= second.0 {
                 (&first.1, &second.1)
@@ -181,8 +129,6 @@ pub fn extract_heuristic(text: &str, source_ref: Option<String>) -> Vec<FactInpu
     facts
 }
 
-/// Split a sentence into its raw tokens and a punctuation-stripped lowercase copy
-/// for pattern matching.
 fn tokenize(sentence: &str) -> (Vec<String>, Vec<String>) {
     let raw: Vec<String> = sentence.split_whitespace().map(str::to_string).collect();
     let lower: Vec<String> = raw
@@ -196,7 +142,6 @@ fn tokenize(sentence: &str) -> (Vec<String>, Vec<String>) {
     (raw, lower)
 }
 
-/// The first index where `pattern` occurs in `lower`.
 fn find_sequence(lower: &[String], pattern: &[&str]) -> Option<usize> {
     if pattern.is_empty() || pattern.len() > lower.len() {
         return None;
@@ -209,12 +154,6 @@ fn find_sequence(lower: &[String], pattern: &[&str]) -> Option<usize> {
     })
 }
 
-/// Match the explicit subject-object patterns against one sentence's tokens.
-///
-/// Returns `(subject_end, object_start, kind)` — the subject is everything before
-/// the marker, the object everything after it. Longer markers are checked first so
-/// "happened before" wins over a bare "before" and "is located in" wins over the
-/// weaker copula patterns.
 fn match_pattern(lower: &[String]) -> Option<(usize, usize, FactKind)> {
     if let Some(index) = find_sequence(lower, &["is", "located", "in"]) {
         return Some((index, index + 3, FactKind::LocatedIn));
@@ -254,14 +193,12 @@ fn match_pattern(lower: &[String]) -> Option<(usize, usize, FactKind)> {
     None
 }
 
-/// Where the subject phrase ends: at the first comma, whichever comes first.
 fn subject_range(raw: &[String], end: usize) -> usize {
     (0..end)
         .find(|&index| raw[index].ends_with(','))
         .unwrap_or(end)
 }
 
-/// Where the object phrase ends: at the first comma or clause connective.
 fn object_range(raw: &[String], lower: &[String], start: usize) -> usize {
     (start..raw.len())
         .find(|&index| {
@@ -270,11 +207,6 @@ fn object_range(raw: &[String], lower: &[String], start: usize) -> usize {
         .unwrap_or(raw.len())
 }
 
-/// Clean a raw token span into an entity name: edge punctuation stripped, leading
-/// articles dropped, stopword-only phrases rejected.
-///
-/// Returns `None` when nothing nameable remains — an empty span, an article like
-/// "The", or a phrase built entirely of stopwords.
 fn clean_name(tokens: &[String]) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
     for token in tokens {
@@ -282,8 +214,6 @@ fn clean_name(tokens: &[String]) -> Option<String> {
         if trimmed.is_empty() {
             continue;
         }
-        // Strip leading articles only: "The Phoenix Project" is "Phoenix Project",
-        // but a "the" inside a name is part of it.
         if words.is_empty() && matches!(trimmed.to_lowercase().as_str(), "the" | "a" | "an") {
             continue;
         }
@@ -301,8 +231,6 @@ fn clean_name(tokens: &[String]) -> Option<String> {
     Some(words.join(" "))
 }
 
-/// The maximal runs of capitalized tokens in a sentence, cleaned, with their start
-/// position. These are the sentence's candidate entities.
 fn capitalized_phrases(raw: &[String]) -> Vec<(usize, String)> {
     let mut phrases: Vec<(usize, String)> = Vec::new();
     let mut run: Vec<String> = Vec::new();
@@ -327,12 +255,8 @@ fn capitalized_phrases(raw: &[String]) -> Vec<(usize, String)> {
     phrases
 }
 
-/// The two highest-salience candidate phrases of a sentence: longer phrases first,
-/// ties broken by order of appearance.
 fn top_two_candidates(raw: &[String]) -> Option<((usize, String), (usize, String))> {
     let mut phrases = capitalized_phrases(raw);
-    // One mention per distinct name: repeated mentions of the same entity must not
-    // crowd out a second entity.
     let mut seen: HashSet<String> = HashSet::new();
     phrases.retain(|(_, name)| seen.insert(normalize_name(name)));
     if phrases.len() < 2 {
@@ -346,7 +270,6 @@ fn top_two_candidates(raw: &[String]) -> Option<((usize, String), (usize, String
     Some((phrases[0].clone(), phrases[1].clone()))
 }
 
-/// One fact as the LLM extraction schema describes it.
 #[derive(Debug, serde::Deserialize)]
 struct LlmFact {
     #[serde(default)]
@@ -361,10 +284,6 @@ struct LlmFact {
     confidence: f64,
 }
 
-/// Ask the LLM for facts and parse them into an [`Extraction`].
-///
-/// Any failure — transport, non-JSON reply, unusable shape — returns `None` and the
-/// caller falls back to the heuristic, because a heuristic graph beats an empty one.
 async fn llm_extraction(
     llm: &dyn CognitionLlm,
     text: &str,
@@ -383,8 +302,6 @@ async fn llm_extraction(
             return None;
         }
     };
-    // Models fence JSON in code blocks often enough that the fences are stripped
-    // before parsing instead of failing the whole pass.
     let trimmed = raw.trim();
     let trimmed = trimmed
         .strip_prefix("```json")
@@ -414,7 +331,6 @@ async fn llm_extraction(
             continue;
         };
         let Some(kind) = FactKind::parse(&fact.kind) else {
-            // An unknown kind cannot cross the schema's ASSERT list; skip the fact.
             continue;
         };
         let from = fact.from.trim();
@@ -444,12 +360,6 @@ async fn llm_extraction(
     Some(Extraction { facts })
 }
 
-/// Ingest prose into the knowledge graph: extract facts, then relate each one.
-///
-/// With an LLM the extraction prompt runs first and the heuristic is the fallback
-/// on any failure; without one the heuristic runs alone. Individual facts that the
-/// store refuses are logged and skipped — one malformed sentence must not lose the
-/// rest of the turn's knowledge.
 pub async fn ingest_text(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -482,11 +392,6 @@ pub async fn ingest_text(
     Ok(records)
 }
 
-/// Resolve an entity by name, falling back to fuzzy trigram matching.
-///
-/// Exact (normalized) identity wins so a precise mention is never shadowed by a
-/// similar one; otherwise the best candidate above `threshold` is returned, so
-/// "phoenix projct" still reaches the right node instead of minting a duplicate.
 pub async fn fuzzy_find_entity(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -510,7 +415,6 @@ pub async fn fuzzy_find_entity(
     Ok(best.map(|(_, entity)| entity))
 }
 
-/// The stored entity row shape, mirroring `repo`'s projection of `memory_entity`.
 #[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
 struct EntityRow {
     pub record_id: String,
@@ -544,12 +448,6 @@ fn entity_from_row(row: EntityRow) -> EntityRecord {
     }
 }
 
-/// The one-hop neighborhood of an entity: its outgoing facts with each target
-/// entity resolved.
-///
-/// One hop is what a recall context can afford and what a reader can follow;
-/// multi-hop structure is `hippo`'s job. All targets are resolved in a single
-/// engine query so a hub node does not turn into a query storm.
 pub async fn entity_neighborhood(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -598,10 +496,6 @@ pub async fn entity_neighborhood(
     Ok(pairs)
 }
 
-/// Render a neighborhood as one line per fact, for recall contexts and logs.
-///
-/// The pair resolves the target entity; when a caller instead pairs a fact with its
-/// source entity, the render still puts each name on the correct side.
 pub fn render_neighborhood(facts: &[(FactRecord, EntityRecord)], limit: usize) -> String {
     facts
         .iter()
@@ -631,7 +525,6 @@ mod tests {
     fn trigram_scores_identical_names_full() {
         assert!((trigram_similarity("surreal", "surreal") - 1.0).abs() < f32::EPSILON);
         assert!((trigram_similarity("Surreal", "surreal") - 1.0).abs() < f32::EPSILON);
-        // Too short for trigrams, but equal: identity is identity.
         assert!((trigram_similarity("ab", "ab") - 1.0).abs() < f32::EPSILON);
     }
 

@@ -1,29 +1,13 @@
-//! The slash command family.
-//!
-//! Alpha exposes 454 slash commands over 15 categories. Phoenix does not copy the count:
-//! it exposes the commands that answer a question about *this* installation, and every
-//! command names the subsystem it reads. A command that cannot answer from the terminal
-//! says so instead of pretending.
-//!
-//! The registry is the single source of truth: the TUI's `/help`, the `/commands`
-//! listing and the completion suggestions all read it.
-
 use std::collections::BTreeMap;
 
-/// One slash command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command {
-    /// The command's name, without the slash.
     pub name: &'static str,
-    /// The category the command belongs to.
     pub category: &'static str,
-    /// What the command answers.
     pub summary: &'static str,
 }
 
-/// Every command Phoenix answers in the terminal.
 pub const COMMANDS: &[Command] = &[
-    // Core.
     Command {
         name: "help",
         category: "core",
@@ -59,7 +43,6 @@ pub const COMMANDS: &[Command] = &[
         category: "core",
         summary: "leave the terminal",
     },
-    // Runtime.
     Command {
         name: "runtime",
         category: "runtime",
@@ -80,7 +63,6 @@ pub const COMMANDS: &[Command] = &[
         category: "runtime",
         summary: "the failure taxonomy",
     },
-    // Work.
     Command {
         name: "goal",
         category: "goal",
@@ -111,7 +93,6 @@ pub const COMMANDS: &[Command] = &[
         category: "goal",
         summary: "what a goal's evidence supports",
     },
-    // Memory.
     Command {
         name: "memory",
         category: "memory",
@@ -132,13 +113,11 @@ pub const COMMANDS: &[Command] = &[
         category: "memory",
         summary: "how useful the memories have been",
     },
-    // Skills.
     Command {
         name: "skills",
         category: "skills",
         summary: "the installed skills",
     },
-    // Workforce.
     Command {
         name: "bots",
         category: "workforce",
@@ -154,7 +133,6 @@ pub const COMMANDS: &[Command] = &[
         category: "workforce",
         summary: "the inter-agent board",
     },
-    // Provenance.
     Command {
         name: "artifacts",
         category: "provenance",
@@ -170,7 +148,6 @@ pub const COMMANDS: &[Command] = &[
         category: "provenance",
         summary: "the git shadow checkpoints",
     },
-    // Extensions.
     Command {
         name: "mcp",
         category: "extensions",
@@ -181,7 +158,6 @@ pub const COMMANDS: &[Command] = &[
         category: "extensions",
         summary: "the tools the model may call",
     },
-    // Session.
     Command {
         name: "threads",
         category: "session",
@@ -204,7 +180,6 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-/// The commands of one category.
 pub fn of_category(category: &str) -> Vec<&'static Command> {
     COMMANDS
         .iter()
@@ -212,7 +187,6 @@ pub fn of_category(category: &str) -> Vec<&'static Command> {
         .collect()
 }
 
-/// The categories, in the order they are listed.
 pub fn categories() -> Vec<&'static str> {
     let mut seen: Vec<&'static str> = Vec::new();
     for command in COMMANDS {
@@ -223,7 +197,6 @@ pub fn categories() -> Vec<&'static str> {
     seen
 }
 
-/// The commands by category, in the order they are listed.
 pub fn by_category() -> BTreeMap<&'static str, Vec<&'static Command>> {
     let mut grouped: BTreeMap<&'static str, Vec<&'static Command>> = BTreeMap::new();
     for command in COMMANDS {
@@ -232,13 +205,11 @@ pub fn by_category() -> BTreeMap<&'static str, Vec<&'static Command>> {
     grouped
 }
 
-/// The command with the given name.
 pub fn find(name: &str) -> Option<&'static Command> {
     let name = name.trim().trim_start_matches('/');
     COMMANDS.iter().find(|command| command.name == name)
 }
 
-/// The listing the `/commands` command prints.
 pub fn listing() -> String {
     let mut out = String::new();
     for (category, commands) in by_category() {
@@ -251,7 +222,6 @@ pub fn listing() -> String {
     out
 }
 
-/// The one-line help.
 pub fn help() -> String {
     let names = COMMANDS
         .iter()

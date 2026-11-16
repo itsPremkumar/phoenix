@@ -1,5 +1,3 @@
-//! Continuous learning, self-evolution, and skills routes.
-
 pub mod adaptive;
 pub mod evolution;
 pub mod evolution_adaptive;
@@ -13,7 +11,6 @@ use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-/// Phoenix Self-Evolution API Plugin (`phoenix.api.evolution`).
 #[derive(Default)]
 pub struct EvolutionApiPlugin;
 

@@ -1,5 +1,3 @@
-//! Emergency-stop state and operator history repository contract.
-
 use crate::estop::Estop;
 use async_trait::async_trait;
 use phoenix_core::Result;

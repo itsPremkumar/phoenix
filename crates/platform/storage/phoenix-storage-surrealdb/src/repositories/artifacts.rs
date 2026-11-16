@@ -1,5 +1,3 @@
-//! Owner-scoped, hash-linked artifact provenance in SurrealDB.
-
 use crate::{
     artifacts::{content_digest, ArtifactLineage},
     ArtifactRepository,

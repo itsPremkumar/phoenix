@@ -1,48 +1,25 @@
-//! Subagent presets: a specialist ready to be used.
-//!
-//! A preset is a role, a system prompt, a rule set and a step budget. It is the
-//! starting point a bot profile is made from — never a bot itself, so editing a
-//! bot can never silently change what a preset means. Phoenix ships
-//! `deep-research`; this crate ships the built-in panel and the port third
-//! parties implement to contribute more.
-//!
-//! The spec here is the *owned* form (strings, not `&'static`), so presets can
-//! come from anywhere: linked code, a catalog manifest, an operator config file,
-//! or a plugin. [`SubagentPresetProvider`] is the contribution port;
-//! [`BuiltInPresets`] is the linked default.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::budget::Budget;
 use crate::registry::Named;
 
-/// One preset, fully owned and serializable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentPresetSpec {
-    /// The stable identifier delegation names, e.g. `deep-research`.
     pub id: String,
-    /// The name a bot made from this preset carries.
     pub name: String,
-    /// What the preset is for; shown in pickers, never sent to the model.
     pub description: String,
-    /// The specialist role the preset runs as.
     pub role: String,
-    /// The specialist's system prompt.
     pub soul: String,
-    /// The rules the specialist must follow.
     #[serde(default)]
     pub guidelines: Vec<String>,
-    /// The step budget the specialist gets.
     pub max_steps: u64,
-    /// Optional extra budget axes; every axis narrows the runtime default.
     #[serde(default)]
     pub budget: Budget,
 }
 
 impl SubagentPresetSpec {
-    /// A preset from its parts.
     pub fn new(
         id: impl Into<String>,
         name: impl Into<String>,
@@ -64,7 +41,6 @@ impl SubagentPresetSpec {
         }
     }
 
-    /// The preset's budget, with its step ceiling folded in.
     pub fn resolved_budget(&self) -> Budget {
         Budget {
             max_steps: Some(self.max_steps),
@@ -79,21 +55,15 @@ impl Named for SubagentPresetSpec {
     }
 }
 
-/// The contribution port for presets. Implementations must be deterministic for
-/// a given configuration: the `delegate_task` schema is built from this list,
-/// and a mid-conversation change would break the prompt cache.
 #[async_trait]
 pub trait SubagentPresetProvider: Send + Sync {
-    /// Every preset this provider contributes, in display order.
     fn presets(&self) -> Vec<SubagentPresetSpec>;
 
-    /// The provider's stable short name, for inventory and diagnostics.
     fn provider_name(&self) -> &str {
         "presets"
     }
 }
 
-/// The citation rules the research presets work under.
 pub const CITATION_GUIDELINES: &[&str] = &[
     "Every claim is followed by the source that supports it, in the form [S1], [S2].",
     "A claim with no source is marked as unverified, not left out.",
@@ -101,18 +71,13 @@ pub const CITATION_GUIDELINES: &[&str] = &[
     "When two sources disagree, say so and give both.",
 ];
 
-/// The owned form of a static guideline list.
 fn guidelines(lines: &[&str]) -> Vec<String> {
     lines.iter().map(|line| line.to_string()).collect()
 }
 
-/// The built-in panel. `deep-research` keeps the exact id, soul, guidelines and
-/// 150-turn budget Phoenix has always shipped; the rest fill out the panel so
-/// every specialist role has a ready-made preset.
 pub struct BuiltInPresets;
 
 impl BuiltInPresets {
-    /// The research preset Phoenix ships, unchanged in meaning.
     pub fn deep_research() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "deep-research",
@@ -125,7 +90,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// A faster research pass for quick lookups.
     pub fn quick_research() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "quick-research",
@@ -138,7 +102,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// The planning preset: turns a goal into a checked, dependency-ordered plan.
     pub fn planner() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "planner",
@@ -151,7 +114,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// The architecture preset: designs and reviews structure, not lines.
     pub fn architect() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "architect",
@@ -164,7 +126,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// The coding preset: implements a named, bounded change.
     pub fn coder() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "coder",
@@ -177,7 +138,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// The review preset: independent, evidence-based review.
     pub fn reviewer() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "reviewer",
@@ -190,7 +150,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// The testing preset: exercises the change and reports what it proved.
     pub fn tester() -> SubagentPresetSpec {
         SubagentPresetSpec::new(
             "tester",
@@ -203,7 +162,6 @@ impl BuiltInPresets {
         )
     }
 
-    /// The whole built-in panel, in display order.
     pub fn all() -> Vec<SubagentPresetSpec> {
         vec![
             Self::deep_research(),

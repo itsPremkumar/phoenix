@@ -1,7 +1,3 @@
-//! Length-prefixed private frames: the worker-socket wire codec shared by pa-daemon workers and
-//! direct-attach clients (pa-tui/pa-cli) (TS `private-framing.ts`): 8-byte big-endian prefix (u32
-//! header length, u32 payload length), JSON header, binary payload.
-
 use anyhow::{anyhow, Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -37,12 +33,6 @@ fn assert_frame_length(name: &str, value: usize, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-/// Encode one length-prefixed private frame.
-///
-/// # Errors
-///
-/// Returns an error if serializing `header` fails, the encoded header is empty, or a length exceeds
-/// `limits`.
 pub fn encode_private_frame(
     header: &serde_json::Value,
     payload: &[u8],
@@ -55,7 +45,6 @@ pub fn encode_private_frame(
     assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
     assert_frame_length("payload length", payload.len(), limits.max_payload_bytes)?;
     let mut frame = Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len() + payload.len());
-    // Wire widths: the prefix packs lengths as u32 BE; limits asserted above.
     #[allow(clippy::cast_possible_truncation)]
     let header_len = header_bytes.len() as u32;
     #[allow(clippy::cast_possible_truncation)]
@@ -67,7 +56,6 @@ pub fn encode_private_frame(
     Ok(frame)
 }
 
-/// Incremental decoder: feed it socket chunks, pull complete frames out.
 #[derive(Debug, Default)]
 pub struct PrivateFrameDecoder {
     buffer: Vec<u8>,
@@ -88,13 +76,6 @@ impl PrivateFrameDecoder {
         self.buffer.len()
     }
 
-    /// Feed one socket chunk in; returns every frame the chunk completed. Incomplete trailing bytes
-    /// stay buffered for the next call.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a frame's length prefix exceeds `limits`, its header length is zero, or
-    /// its header bytes are not a JSON object.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<PrivateFrame>> {
         self.buffer.extend_from_slice(chunk);
         let mut frames = Vec::new();
@@ -134,9 +115,6 @@ impl PrivateFrameDecoder {
         Ok(frames)
     }
 
-    /// # Errors
-    ///
-    /// Returns an error when buffered bytes remain, i.e. the channel ended mid-frame.
     pub fn finish(&self) -> Result<()> {
         if !self.buffer.is_empty() {
             return Err(anyhow!(
@@ -148,11 +126,6 @@ impl PrivateFrameDecoder {
     }
 }
 
-/// Write one frame to a byte sink.
-///
-/// # Errors
-///
-/// Returns an error if encoding the frame fails or writing/flushing it on `writer` fails.
 pub async fn write_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     header: &serde_json::Value,
@@ -165,15 +138,6 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-/// Write a private frame without re-buffering the payload: same wire bytes as [`write_frame`], but
-/// the payload writes straight from the caller's slice, avoiding a second payload-sized allocation
-/// and copy per frame. The caller holds its write lock across both writes, so no other frame can
-/// interleave.
-///
-/// # Errors
-///
-/// Returns an error if serializing `header` fails, the encoded header is empty, a length exceeds
-/// `limits`, or writing on `writer` fails.
 pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     writer: &mut W,
     header: &serde_json::Value,
@@ -187,8 +151,6 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     assert_frame_length("header length", header_bytes.len(), limits.max_header_bytes)?;
     assert_frame_length("payload length", payload.len(), limits.max_payload_bytes)?;
     let mut prefix = Vec::with_capacity(FRAME_PREFIX_BYTES + header_bytes.len());
-    // Wire widths: the prefix packs lengths as u32 BE, which the decoder
-    // reads back; limits were asserted just above.
     #[allow(clippy::cast_possible_truncation)]
     let header_len = header_bytes.len() as u32;
     #[allow(clippy::cast_possible_truncation)]
@@ -202,8 +164,6 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-/// Stateful frame reader over a byte stream; frames arriving in one chunk are handed out one
-/// `read_frame` at a time; `Ok(None)` means clean EOF at a frame boundary.
 pub struct PrivateFrameReader<R> {
     reader: R,
     decoder: PrivateFrameDecoder,
@@ -219,17 +179,10 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
         }
     }
 
-    /// Buffered bytes of a partially received frame, if any.
     pub fn buffered_bytes(&self) -> usize {
         self.decoder.buffered_bytes()
     }
 
-    /// Read the next frame; `Ok(None)` means clean EOF at a frame boundary.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the stream fails, ends mid-frame, or a frame is malformed (length prefix
-    /// over `limits`, zero header length, or a non-object header).
     pub async fn read_frame(&mut self) -> Result<Option<PrivateFrame>> {
         let mut chunk = [0u8; 8192];
         loop {
@@ -246,7 +199,6 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
                 }
                 return Err(anyhow!("Private frame channel ended mid-frame"));
             }
-            // Partial frames stay buffered inside the decoder for the next read.
             let frames = self.decoder.push(&chunk[..read])?;
             self.queue.extend(frames);
         }
@@ -278,7 +230,6 @@ mod tests {
 
     #[tokio::test]
     async fn segments_write_the_same_stream_as_the_buffered_frame() {
-        // `i % 251` is 0..=250: non-negative, fits u8 exactly.
         #[allow(clippy::cast_sign_loss)]
         let payload: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
         let mut buffered = Vec::new();
@@ -342,8 +293,6 @@ mod tests {
     #[tokio::test]
     async fn read_frame_round_trips_over_duplex() {
         let (mut client, server) = tokio::io::duplex(64);
-        // Interleave write/read: the 64-byte duplex buffer cannot hold two
-        // frames at once, so a write blocks until the peer reads it.
         write_frame(
             &mut client,
             &header("command"),
@@ -378,7 +327,6 @@ mod tests {
 
     #[tokio::test]
     async fn frame_reader_yields_every_frame_in_one_chunk() {
-        // Two frames coalesced into one chunk must both come out.
         let first = encode_private_frame(
             &header("command"),
             b"{\"a\":1}",

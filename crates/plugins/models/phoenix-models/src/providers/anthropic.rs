@@ -36,10 +36,6 @@ pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-4-5";
 const ANTHROPIC_DOC_URL: &str = "https://docs.anthropic.com/en/docs/about-claude/models";
 pub const ANTHROPIC_API_VERSION: &str = "2023-06-01";
 
-// Total-request timeout applied when a declarative provider does not set
-// `timeout_seconds`. Matches the OpenAI engine's default (`openai.rs`) and the
-// shared `ApiClient` default so behavior is unchanged for providers that leave
-// the field unset.
 const DEFAULT_ANTHROPIC_TIMEOUT_SECONDS: u64 = 600;
 
 #[derive(serde::Serialize)]
@@ -55,12 +51,6 @@ pub struct AnthropicProvider {
     format_options: AnthropicFormatOptions,
 }
 
-/// Builder for [`AnthropicProvider`].
-///
-/// Exposes every field of the provider so that constructors living outside
-/// `anthropic.rs` (e.g. in `anthropic_def.rs`, which lives in the `goose`
-/// crate) can assemble a provider without needing direct access to the
-/// struct's private fields.
 pub struct AnthropicProviderBuilder {
     api_client: ApiClient,
     supports_streaming: bool,
@@ -243,7 +233,6 @@ impl AnthropicProvider {
         .inspect_err(|e| {
             let _ = log.error(e);
         })?;
-        // Must be read before `bytes_stream()` consumes the response.
         let request_id = extract_request_id(response.headers());
         let stream = response.bytes_stream().map_err(io::Error::other);
         Ok(Box::pin(try_stream! {

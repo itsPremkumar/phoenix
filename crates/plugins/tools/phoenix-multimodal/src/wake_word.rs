@@ -1,45 +1,14 @@
-//! The server-side wake-word session: a durable port of Alpha's
-//! `multimodal/wakeword.py`.
-//!
-//! Alpha scores streamed PCM16 frames with openWakeWord (`hey_jarvis`) in
-//! process. Phoenix cannot embed that Python model, so the scorer lives behind
-//! an operator-configured HTTP endpoint (`tools.realtime_voice.wake_word_endpoint`)
-//! that accepts `{"audio": <base64 PCM16>, "sample_rate": N}` and returns
-//! `{"score": <0.0..=1.0>}` — the same injected-scorer seam Alpha's tests use,
-//! with a real engine behind it instead of a fake. Without an endpoint the
-//! session reports `not_configured` and never claims to listen.
-//!
-//! Honesty rules carried over from Alpha (each one testable here):
-//!
-//! * `arm_status` reports an *observed* engine state; the session is `armed`
-//!   only once the engine is ready AND frames have actually flowed —
-//!   wake-armed is never claimed for a silent session.
-//! * Every scored frame discloses its score and threshold; a wake fires at
-//!   `score >= threshold` and latches until the score drops below the
-//!   threshold again, so the STT handoff runs exactly once per wake.
-//! * A corrupt (odd-length / empty / non-PCM16) frame is rejected with
-//!   `InvalidFrame` and the session survives it.
-//! * A push without a ready engine is an error, never a silent score.
-
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// Alpha's `DEFAULT_THRESHOLD`.
 pub const DEFAULT_THRESHOLD: f64 = 0.5;
-/// Alpha's `DEFAULT_WINDOW_FRAMES`.
 pub const DEFAULT_WINDOW_FRAMES: usize = 50;
-/// Alpha's `DEFAULT_SAMPLE_RATE`.
 pub const DEFAULT_SAMPLE_RATE: u32 = 16_000;
-/// The engine label a remote scorer session reports. Phoenix's scorer is
-/// whatever the operator runs behind the endpoint; the honest label names the
-/// seam, not a bundled model.
 pub const ENGINE_NAME: &str = "remote_scorer";
 
-/// The scorer settings, from `tools.realtime_voice`.
 #[derive(Debug, Clone)]
 pub struct WakeWordConfig {
-    /// The HTTP scorer URL, when one is configured.
     pub endpoint: Option<String>,
     pub threshold: f64,
     pub window_frames: usize,
@@ -57,8 +26,6 @@ impl Default for WakeWordConfig {
     }
 }
 
-/// Why a pushed frame was rejected. Alpha raises `InvalidFrameError` and the
-/// session survives; Phoenix returns this and the session survives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidFrame {
     pub reason: String,
@@ -72,18 +39,13 @@ impl InvalidFrame {
     }
 }
 
-/// One frame's outcome: a running score, or the latched wake.
 #[derive(Debug, Clone)]
 pub enum FrameEvent {
-    /// A scored frame below the threshold.
     Score { score: f64 },
-    /// The wake fired: the score crossed the threshold on an unlatched
-    /// session, and the retained window is ready for one STT handoff.
     Wake { score: f64, window_pcm: Vec<u8> },
 }
 
 impl FrameEvent {
-    /// The retained window of a wake event; empty for a plain score.
     pub fn window_pcm(&self) -> Vec<u8> {
         match self {
             FrameEvent::Score { .. } => Vec::new(),
@@ -91,7 +53,6 @@ impl FrameEvent {
         }
     }
 
-    /// The wire event, matching Alpha's score/wake dicts.
     pub fn to_event(
         &self,
         engine: &str,
@@ -128,9 +89,6 @@ impl FrameEvent {
     }
 }
 
-/// The buffered, scored frame session. `engine_ready` is an *observed* state:
-/// it starts `true` only when a scorer endpoint is actually configured, and
-/// `arm_status` carries the honest wording either way.
 #[derive(Debug)]
 pub struct WakeWordSession {
     pub threshold: f64,
@@ -145,10 +103,6 @@ pub struct WakeWordSession {
 }
 
 impl WakeWordSession {
-    /// Build a session from configuration. The engine is ready exactly when a
-    /// scorer endpoint is configured — Phoenix has no bundled model, so
-    /// claiming readiness without one would be the fake the honesty rules
-    /// forbid.
     pub fn from_config(config: &WakeWordConfig) -> Self {
         let engine_ready = config
             .endpoint
@@ -181,10 +135,6 @@ impl WakeWordSession {
         session
     }
 
-    /// Observe the engine and report the honest arm status. Alpha's
-    /// `not_installed` (missing Python extra) maps to Phoenix's
-    /// `not_configured` (missing scorer endpoint): both are refusals to
-    /// pretend, with the real reason.
     pub fn arm(&mut self) -> Value {
         if !self.engine_ready {
             return self.arm_status.clone();
@@ -200,17 +150,14 @@ impl WakeWordSession {
         self.arm_status.clone()
     }
 
-    /// True only when the engine is ready AND frames have actually flowed.
     pub fn armed(&self) -> bool {
         self.engine_ready && self.frames_pushed > 0
     }
 
-    /// The frames currently retained for the STT handoff.
     pub fn buffered_frames(&self) -> usize {
         self.buffer.len()
     }
 
-    /// Validate one PCM16 frame's shape before any scoring happens.
     pub fn validate_frame(pcm: &[u8]) -> Result<(), InvalidFrame> {
         if pcm.is_empty() {
             return Err(InvalidFrame::new("empty frame is not valid PCM16 audio"));
@@ -224,10 +171,6 @@ impl WakeWordSession {
         Ok(())
     }
 
-    /// Record one scored frame. The caller scores (asynchronously over the
-    /// configured endpoint); the session owns the latch, the window and the
-    /// counters. A push without a ready engine is an error, matching Alpha's
-    /// "call arm() (or inject score_fn) first".
     pub fn push_scored(&mut self, pcm: &[u8], score: f64) -> Result<FrameEvent, InvalidFrame> {
         Self::validate_frame(pcm)?;
         if !self.engine_ready {
@@ -259,23 +202,15 @@ impl WakeWordSession {
         Ok(FrameEvent::Score { score })
     }
 
-    /// Drop the retained window after a handoff, so the next wake starts from
-    /// fresh audio.
     pub fn clear_window(&mut self) {
         self.buffer.clear();
     }
 
-    /// The last arm status the session reported.
     pub fn arm_status(&self) -> &Value {
         &self.arm_status
     }
 }
 
-/// Score one frame through the configured HTTP scorer.
-///
-/// The request carries base64 PCM16 and the sample rate; the response must be
-/// `{"score": <number>}`. Bounded like every Phoenix audio call: a 10-second
-/// timeout and a small response ceiling.
 pub async fn score_frame(config: &WakeWordConfig, pcm: &[u8]) -> Result<f64, String> {
     let Some(endpoint) = config
         .endpoint
@@ -346,7 +281,6 @@ mod tests {
         assert_eq!(status["status"], "not_configured");
         assert_eq!(status["armed"], json!(false));
         assert!(!session.armed());
-        // A push without a ready engine is an error, and the session survives.
         let error = session.push_scored(&[0, 0], 0.9).expect_err("no engine");
         assert!(error.reason.contains("no ready engine"));
         assert_eq!(session.frames_pushed, 0);
@@ -372,11 +306,9 @@ mod tests {
         let first = session.push_scored(&[0, 0], 0.9).expect("wake");
         assert!(matches!(first, FrameEvent::Wake { .. }));
         assert_eq!(session.wakes, 1);
-        // Still above threshold, but latched: no second wake.
         let still_hot = session.push_scored(&[0, 0], 0.95).expect("latched score");
         assert!(matches!(still_hot, FrameEvent::Score { .. }));
         assert_eq!(session.wakes, 1);
-        // Below threshold unlatches.
         let quiet = session.push_scored(&[0, 0], 0.2).expect("unlatch");
         assert!(matches!(quiet, FrameEvent::Score { .. }));
         let again = session.push_scored(&[0, 0], 0.8).expect("second wake");
@@ -421,8 +353,6 @@ mod tests {
         let FrameEvent::Score { score } = clamped else {
             panic!("42.0 must clamp to 1.0 which crosses the threshold only as a wake");
         };
-        // A clamped 1.0 crosses 0.5, so this is a wake — the assertion is that
-        // the value is bounded, whichever event it produced.
         assert!(score >= 0.0 && score <= 1.0);
     }
 }

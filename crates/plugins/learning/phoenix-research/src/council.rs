@@ -1,18 +1,3 @@
-//! The councils: several perspectives, one report.
-//!
-//! A council asks the same question of several models and reports what each of them said.
-//! It is the mixture's sibling with a different job: the mixture gathers answers, the
-//! council gathers judgements.
-//!
-//! Three rules shape the report:
-//!
-//! * **The verdicts stay separate.** A council that averaged the answers into one number
-//!   would hide the disagreement that matters most.
-//! * **The agreement is measured, not claimed.** The report says how many perspectives
-//!   agreed and how many disagreed, and a disagreement is never presented as a consensus.
-//! * **A failed perspective is a perspective.** A model that could not answer is reported
-//!   with its reason, never dropped.
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -22,35 +7,24 @@ use phoenix_core::redact;
 
 use crate::{Completer, CompletionRequest};
 
-/// One model's judgement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {
-    /// The model that judged.
     pub model: String,
-    /// The judgement: `supports`, `opposes` or `unsure`.
     pub stance: Stance,
-    /// The reason the model gave.
     pub reason: String,
-    /// Whether the model answered at all.
     pub ok: bool,
-    /// Why the model could not answer, when it could not.
     pub error: Option<String>,
 }
 
-/// A judgement's stance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stance {
-    /// The perspective supports the claim.
     Supports,
-    /// The perspective opposes the claim.
     Opposes,
-    /// The perspective could not decide.
     Unsure,
 }
 
 impl Stance {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             Stance::Supports => "supports",
@@ -59,7 +33,6 @@ impl Stance {
         }
     }
 
-    /// Parse a stance name.
     pub fn parse(raw: &str) -> Option<Stance> {
         match raw.trim() {
             "supports" | "support" | "yes" => Some(Stance::Supports),
@@ -70,29 +43,19 @@ impl Stance {
     }
 }
 
-/// The report of one council.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Council {
-    /// The question the council answered.
     pub question: String,
-    /// What each model said.
     pub verdicts: Vec<Verdict>,
-    /// The number of perspectives that supported the claim.
     pub supporting: usize,
-    /// The number that opposed it.
     pub opposing: usize,
-    /// The number that could not decide.
     pub unsure: usize,
-    /// The number that could not answer.
     pub failed: usize,
-    /// Whether the perspectives agreed.
     pub consensus: bool,
-    /// The redactions that were applied before the answers were aggregated.
     pub redactions: Vec<String>,
 }
 
 impl Council {
-    /// The JSON shape of the report.
     pub fn to_json(&self) -> Value {
         json!({
             "question": self.question,
@@ -118,7 +81,6 @@ impl Council {
         })
     }
 
-    /// The report as text.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for verdict in &self.verdicts {
@@ -145,7 +107,6 @@ impl Council {
     }
 }
 
-/// The instruction the council answers.
 pub const COUNCIL_SYSTEM: &str = "\
 You are one perspective of a council. Judge the question that is asked of you against \
 the evidence you are given. Answer with exactly one JSON object and nothing else: \
@@ -153,24 +114,20 @@ the evidence you are given. Answer with exactly one JSON object and nothing else
 Answer `unsure` when the evidence does not decide the question. Do not repeat the \
 question, and do not answer with anything but the JSON object.";
 
-/// The council: several models, one question, one report.
 pub struct CouncilEngine {
     models: Vec<String>,
     completer: Arc<dyn Completer>,
 }
 
 impl CouncilEngine {
-    /// Build the council over a list of models.
     pub fn new(models: Vec<String>, completer: Arc<dyn Completer>) -> Self {
         Self { models, completer }
     }
 
-    /// The models the council asks.
     pub fn models(&self) -> &[String] {
         &self.models
     }
 
-    /// Ask the question and collect the judgements.
     pub async fn run(&self, question: &str, evidence: &str) -> Council {
         let mut verdicts = Vec::new();
         let mut redactions = Vec::new();
@@ -198,7 +155,6 @@ impl CouncilEngine {
                     });
                 }
                 Err(error) => {
-                    // A model that could not answer is a perspective too.
                     verdicts.push(Verdict {
                         model: model.clone(),
                         stance: Stance::Unsure,
@@ -222,8 +178,6 @@ impl CouncilEngine {
             .filter(|verdict| verdict.ok && verdict.stance == Stance::Unsure)
             .count();
         let failed = verdicts.iter().filter(|verdict| !verdict.ok).count();
-        // The consensus is a measurement: every perspective that answered said the same
-        // thing, and at least one of them answered.
         let answered = supporting + opposing + unsure;
         let consensus = answered > 0 && (supporting == answered || opposing == answered);
         Council {
@@ -239,7 +193,6 @@ impl CouncilEngine {
     }
 }
 
-/// Parse a perspective's answer.
 fn parse_verdict(content: &str) -> (Stance, String) {
     let Some(json) = extract_json(content) else {
         return (
@@ -269,41 +222,28 @@ fn parse_verdict(content: &str) -> (Stance, String) {
     (stance, reason)
 }
 
-/// Extract the first JSON object from an answer.
 fn extract_json(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let end = text.rfind('}')?;
     (start < end).then_some(&text[start..=end])
 }
 
-/// The epistemic check: does the evidence support the claim?
-///
-/// The check is against a ground truth the operator provides, not against a model's
-/// opinion: a claim that the ground truth does not cover is `unknown`, not `false`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Belief {
-    /// The claim.
     pub claim: String,
-    /// What the ground truth says: `supported`, `contradicted` or `unknown`.
     pub status: BeliefStatus,
-    /// The ground-truth entry that decided it.
     pub evidence: Option<String>,
 }
 
-/// The state of a claim against the ground truth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BeliefStatus {
-    /// The ground truth supports the claim.
     Supported,
-    /// The ground truth contradicts the claim.
     Contradicted,
-    /// The ground truth does not cover the claim.
     Unknown,
 }
 
 impl BeliefStatus {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             BeliefStatus::Supported => "supported",
@@ -313,11 +253,6 @@ impl BeliefStatus {
     }
 }
 
-/// Check claims against a ground truth.
-///
-/// The ground truth is a list of `fact` entries, each of which may name the claims it
-/// settles with `supports:` and `contradicts:`. A claim the ground truth does not mention
-/// is `unknown`: the check never turns silence into a verdict.
 pub fn check_beliefs(claims: &[String], ground_truth: &[String]) -> Vec<Belief> {
     claims
         .iter()

@@ -1,26 +1,8 @@
-//! The structural search and rewrite.
-//!
-//! A regular-expression search over file contents finds text, and text is not
-//! structure: `foo(` inside a string is not a call, and `foo(a, g(b))` is one call and
-//! not two. The matcher here works on the *structure* of the source: it masks out the
-//! strings and the comments, and it balances the brackets, so a match is a syntactic
-//! shape and not a spelling.
-//!
-//! The patterns are the familiar ones: `call $FUNC($$$ARGS)`, `$OBJ.$METHOD($$$ARGS)`,
-//! `def $NAME($$$ARGS)`, `import $NAME`, `if $COND` and `$NAME = $VALUE`. The language
-//! decides which spellings of a pattern are recognised; the same pattern means the same
-//! shape in every language.
-//!
-//! The rewrite replaces the matched text. It is bounded by the same limits as the
-//! search, and it reports how many places it changed, so a rewrite that changed nothing
-//! is visible.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// The languages the matcher covers.
 pub const LANGUAGES: &[crate::codeintel::code_index::Language] = &[
     crate::codeintel::code_index::Language::Rust,
     crate::codeintel::code_index::Language::TypeScript,
@@ -29,44 +11,30 @@ pub const LANGUAGES: &[crate::codeintel::code_index::Language] = &[
     crate::codeintel::code_index::Language::Go,
 ];
 
-/// The shape a pattern matches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Pattern {
-    /// A call: `call $FUNC($$$ARGS)`.
     Call {
-        /// The name of the function, when the pattern names one.
         function: Option<String>,
     },
-    /// A method call: `$OBJ.$METHOD($$$ARGS)`.
     MethodCall {
-        /// The name of the method, when the pattern names one.
         method: Option<String>,
     },
-    /// A function definition: `def $NAME($$$ARGS)`.
     FunctionDef {
-        /// The name of the function, when the pattern names one.
         name: Option<String>,
     },
-    /// An import: `import $NAME`.
     Import {
-        /// The module, when the pattern names one.
         module: Option<String>,
     },
-    /// A conditional: `if $COND`.
     If {
-        /// The condition, when the pattern names one.
         condition: Option<String>,
     },
-    /// An assignment: `$NAME = $VALUE`.
     Assignment {
-        /// The name, when the pattern names one.
         name: Option<String>,
     },
 }
 
 impl Pattern {
-    /// The pattern's text, for the report.
     pub fn describe(&self) -> String {
         match self {
             Pattern::Call {
@@ -88,10 +56,6 @@ impl Pattern {
     }
 }
 
-/// Read a pattern.
-///
-/// The spellings are the familiar ones. A pattern that names nothing in particular uses
-/// `$NAME`; a pattern that names a particular thing uses the name.
 pub fn parse_pattern(text: &str) -> Result<Pattern, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -137,7 +101,6 @@ pub fn parse_pattern(text: &str) -> Result<Pattern, String> {
             .to_string();
         return Ok(Pattern::Assignment { name: Some(name) });
     }
-    // A bare `name(...)` is a call to that name.
     if text.ends_with(')') && text.contains('(') {
         return Ok(Pattern::Call {
             function: Some(text.trim().to_string()),
@@ -148,31 +111,20 @@ pub fn parse_pattern(text: &str) -> Result<Pattern, String> {
     ))
 }
 
-/// One match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructuralMatch {
-    /// The byte offset the match starts at.
     pub start: usize,
-    /// The byte offset the match ends at.
     pub end: usize,
-    /// The first line of the match, counted from one.
     pub start_line: usize,
-    /// The last line of the match, counted from one.
     pub end_line: usize,
-    /// The matched text.
     pub text: String,
-    /// What the pattern captured.
     pub captures: BTreeMap<String, String>,
 }
 
-/// The bounds of a search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchLimits {
-    /// The most files that are read.
     pub max_files: usize,
-    /// The most matches that are returned.
     pub max_matches: usize,
-    /// The largest file that is read, in bytes.
     pub max_file_bytes: u64,
 }
 
@@ -186,10 +138,6 @@ impl Default for SearchLimits {
     }
 }
 
-/// Mark the characters of the source that are code.
-///
-/// A string literal, a comment and a character that is inside either are not code, so a
-/// matcher never sees them.
 pub fn code_mask(source: &str) -> Vec<bool> {
     let bytes = source.as_bytes();
     let mut mask = vec![true; bytes.len()];
@@ -198,14 +146,12 @@ pub fn code_mask(source: &str) -> Vec<bool> {
         let byte = bytes[index];
         match byte {
             b'/' if index + 1 < bytes.len() && bytes[index + 1] == b'/' => {
-                // A line comment runs to the end of the line.
                 while index < bytes.len() && bytes[index] != b'\n' {
                     mask[index] = false;
                     index += 1;
                 }
             }
             b'/' if index + 1 < bytes.len() && bytes[index + 1] == b'*' => {
-                // A block comment runs to its end.
                 mask[index] = false;
                 mask[index + 1] = false;
                 index += 2;
@@ -246,12 +192,6 @@ pub fn code_mask(source: &str) -> Vec<bool> {
     mask
 }
 
-/// Find the matches of a pattern in a source.
-///
-/// A shape that lies inside another match belongs to that match: the caller
-/// rewrites the outer shape and the inner one goes with it, so only the
-/// outermost shapes are reported and each reported shape is one place to
-/// change.
 pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
     let mask = code_mask(source);
     let mut matches = Vec::new();
@@ -259,9 +199,6 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
         Pattern::Call { function } => {
             let wanted = function.as_deref().map(|name| name.trim().to_string());
             for (name, start) in identifiers(source, &mask) {
-                // Every call is a call, however it is written into the line: a
-                // method call with a receiver is one too. What the bare
-                // pattern leaves out is a shape an outer call already carries.
                 if let Some(wanted) = &wanted {
                     if !name_matches(pattern_head(wanted), &name) {
                         continue;
@@ -283,7 +220,6 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
         Pattern::MethodCall { method } => {
             let wanted = method.as_deref().map(|name| name.trim().to_string());
             for (name, start) in identifiers(source, &mask) {
-                // The name is preceded by a dot: it is a method, not a function.
                 if start == 0 || source.as_bytes()[start - 1] != b'.' {
                     continue;
                 }
@@ -399,9 +335,6 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
         }
     }
     matches.sort_by_key(|found| (found.start, found.end));
-    // The containment rule of the contract: an inner shape rides with the
-    // outer shape that covers it, so each reported shape is one call the
-    // caller acts on, and no two reported shapes overlap.
     let mut reported: Vec<StructuralMatch> = Vec::new();
     for found in matches {
         let carried = reported
@@ -415,7 +348,6 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
     reported
 }
 
-/// Replace the matched text and report how many places changed.
 pub fn rewrite(
     source: &str,
     pattern: &Pattern,
@@ -441,7 +373,6 @@ pub fn rewrite(
     Ok((out, changed))
 }
 
-/// Search a tree and rewrite what it finds.
 pub fn rewrite_tree(
     root: &Path,
     pattern: &Pattern,
@@ -494,7 +425,6 @@ pub fn rewrite_tree(
     Ok(changed)
 }
 
-/// The identifiers of the source, with their offsets.
 fn identifiers(source: &str, mask: &[bool]) -> Vec<(String, usize)> {
     let bytes = source.as_bytes();
     let mut found = Vec::new();
@@ -509,13 +439,11 @@ fn identifiers(source: &str, mask: &[bool]) -> Vec<(String, usize)> {
         while index < bytes.len() && mask[index] && is_identifier_byte(bytes[index]) {
             index += 1;
         }
-        // A name that is followed by `(` is a call; the matcher checks that itself.
         found.push((source[start..index].to_string(), start));
     }
     found
 }
 
-/// The keywords of the source, with the name that follows them.
 fn keywords(source: &str, mask: &[bool], wanted: &[&str]) -> Vec<(String, (String, usize))> {
     let mut found = Vec::new();
     for keyword in wanted {
@@ -530,7 +458,6 @@ fn keywords(source: &str, mask: &[bool], wanted: &[&str]) -> Vec<(String, (Strin
                 index += 1;
                 continue;
             }
-            // The keyword has to start a word.
             if index > 0 && is_identifier_byte(source.as_bytes()[index - 1]) {
                 index += 1;
                 continue;
@@ -550,7 +477,6 @@ fn keywords(source: &str, mask: &[bool], wanted: &[&str]) -> Vec<(String, (Strin
     found
 }
 
-/// The assignments of the source: the name and where it starts.
 fn assignments(source: &str, mask: &[bool]) -> Vec<(usize, String)> {
     let bytes = source.as_bytes();
     let mut found = Vec::new();
@@ -560,7 +486,6 @@ fn assignments(source: &str, mask: &[bool]) -> Vec<(usize, String)> {
             index += 1;
             continue;
         }
-        // `==` is a comparison, not an assignment.
         let before = index > 0 && bytes[index - 1] == b'=';
         let after = index + 1 < bytes.len() && bytes[index + 1] == b'=';
         if before || after {
@@ -582,7 +507,6 @@ fn assignments(source: &str, mask: &[bool]) -> Vec<(usize, String)> {
     found
 }
 
-/// The end of the call that opens at the given offset, if it opens one.
 fn balanced_call(source: &str, mask: &[bool], open: usize) -> Option<usize> {
     let bytes = source.as_bytes();
     if open >= bytes.len() || bytes[open] != b'(' || !mask[open] {
@@ -610,7 +534,6 @@ fn balanced_call(source: &str, mask: &[bool], open: usize) -> Option<usize> {
     None
 }
 
-/// The arguments of the call that starts at the given offset.
 fn arguments(source: &str, start: usize, end: usize) -> String {
     let open = source[start..end].find('(').map(|offset| start + offset);
     let Some(open) = open else {
@@ -623,9 +546,6 @@ fn arguments(source: &str, start: usize, end: usize) -> String {
     source[open + 1..close].trim().to_string()
 }
 
-/// Whether a wanted name matches a found name.
-///
-/// A wanted name that starts with `$` is a wildcard and matches anything.
 fn name_matches(wanted: &str, found: &str) -> bool {
     let wanted = wanted.trim();
     if wanted.starts_with('$') {
@@ -634,20 +554,11 @@ fn name_matches(wanted: &str, found: &str) -> bool {
     wanted == found
 }
 
-/// The part of a wanted pattern that names the thing.
-///
-/// A call pattern names up to its first bracket — `$FUNC($$$ARGS)` names the
-/// capture `$FUNC` and `nested($$$ARGS)` names `nested` — and the rest of the
-/// pattern is the arguments, not part of the name.
 fn pattern_head(wanted: &str) -> &str {
     let head = wanted.split('(').next().unwrap_or(wanted);
     head.trim()
 }
 
-/// The name of the capture a wanted name stands for.
-///
-/// `$FUNC($$$ARGS)` stands for the capture `FUNC`, not for the whole spelling
-/// of the pattern: the capture key is the leading word after the `$`.
 fn capture_name(wanted: &str) -> String {
     let stripped = wanted.trim().trim_start_matches('$');
     let end = stripped
@@ -656,7 +567,6 @@ fn capture_name(wanted: &str) -> String {
     stripped[..end].to_string()
 }
 
-/// Build a match.
 fn make_match(
     source: &str,
     start: usize,
@@ -675,12 +585,10 @@ fn make_match(
     }
 }
 
-/// Whether a byte starts an identifier.
 fn is_identifier_start(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$'
 }
 
-/// Whether a byte is inside an identifier.
 fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
 }
@@ -755,7 +663,6 @@ fn main() {
         let (out, count) = rewrite(SOURCE, &pattern, "gone()").unwrap();
         assert_eq!(count, 3);
         assert!(!out.contains("compute(1, nested(2))"));
-        // The call inside the string is left alone.
         assert!(out.contains("compute( is not a call here"));
     }
 

@@ -1,8 +1,3 @@
-//! Plugin adapters for the native agent middleware extension point.
-//!
-//! Plugins contribute factories, not singleton middleware objects. Each AgentRunner gets fresh
-//! state for loop detection, token accounting and in-flight subagent limits.
-
 use std::sync::Arc;
 
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginError, PluginManifest};
@@ -17,7 +12,6 @@ use crate::middleware_builtins::{
 
 type FactoryBuilder = Arc<dyn Fn(&Value) -> Result<AgentMiddlewareFactory, String> + Send + Sync>;
 
-/// Lifecycle owner for the service used by middleware contribution plugins.
 pub struct AgentMiddlewareRegistryPlugin {
     manifest: PluginManifest,
     registry: Arc<AgentMiddlewareRegistry>,
@@ -53,7 +47,6 @@ impl PhoenixPlugin for AgentMiddlewareRegistryPlugin {
     }
 }
 
-/// Lifecycle-managed middleware contribution.
 pub struct AgentMiddlewarePlugin {
     manifest: PluginManifest,
     priority: i32,

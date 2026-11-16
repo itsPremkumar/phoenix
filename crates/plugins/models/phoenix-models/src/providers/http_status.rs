@@ -1,9 +1,3 @@
-//! Format-agnostic HTTP status → `ProviderError` mapping.
-//!
-//! Used by providers regardless of their wire format (OpenAI, Anthropic,
-//! Google, etc.). Parses both `{"error":{"message":"..."}}` and
-//! `{"message":"..."}` error shapes.
-
 use std::time::{Duration, SystemTime};
 
 use crate::providers::errors::ProviderError;
@@ -16,11 +10,6 @@ use serde_json::Value;
 
 pub const MAX_PROVIDER_JSON_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Strip credentials and sensitive query parameters from a URL for safe
-/// inclusion in error messages and logs. Drops userinfo (`user:pass@`) and
-/// all query parameters (which may contain API keys like `?key=...`).
-/// Returns the original string unchanged if it doesn't parse as a URL
-/// (e.g. a bare path like "v1/models").
 pub fn sanitize_url(raw: &str) -> String {
     let Ok(mut url) = url::Url::parse(raw) else {
         return raw.to_string();
@@ -33,17 +22,8 @@ pub fn sanitize_url(raw: &str) -> String {
     url.to_string()
 }
 
-/// Hard cap on retry delays we'll honor from remote responses. A malformed
-/// 429 with `retry_after_seconds: 1e30` (or a far-future HTTP-date) should
-/// degrade to "no retry hint" rather than freeze the agent or panic when
-/// converting to `Duration`. One hour is well past any legitimate
-/// rate-limit window.
 const MAX_RETRY_AFTER_SECS: f64 = 3600.0;
 
-/// Extract a retry delay from a 429 response. Prefers the body's
-/// `error.metadata.retry_after_seconds` (OpenRouter shape, more precise than
-/// the integer header) and falls back to the RFC 7231 `Retry-After` header
-/// in either its delay-seconds form or its HTTP-date form.
 fn extract_retry_after(headers: &HeaderMap, payload: Option<&Value>) -> Option<Duration> {
     if let Some(secs) = payload
         .and_then(|p| p.get("error"))
@@ -62,9 +42,6 @@ fn extract_retry_after(headers: &HeaderMap, payload: Option<&Value>) -> Option<D
         .and_then(|s| parse_retry_after_header(s.trim()))
 }
 
-/// Convert a finite, non-negative, in-range seconds value to a `Duration`.
-/// Returns `None` for NaN, negative, infinite, or absurdly large inputs —
-/// `Duration::from_secs_f64` panics on the latter.
 fn duration_from_finite_secs(secs: f64) -> Option<Duration> {
     if !secs.is_finite() || secs < 0.0 {
         return None;
@@ -73,13 +50,6 @@ fn duration_from_finite_secs(secs: f64) -> Option<Duration> {
     Some(Duration::from_secs_f64(clamped))
 }
 
-/// Parse `Retry-After` per RFC 7231 §7.1.3: either a non-negative integer
-/// number of seconds, or an HTTP-date (interpreted as the absolute time at
-/// which the request may be retried). A past date is honored as "retry
-/// now" (`Duration::ZERO`) rather than dropped — clock skew or near-now
-/// timestamps plus network latency commonly produce an HTTP-date that is
-/// already in the past, and falling back to exponential backoff would
-/// add unnecessary delay against an explicit server hint.
 fn parse_retry_after_header(value: &str) -> Option<Duration> {
     if let Ok(secs) = value.parse::<u64>() {
         return duration_from_finite_secs(secs as f64);
@@ -91,10 +61,6 @@ fn parse_retry_after_header(value: &str) -> Option<Duration> {
     duration_from_finite_secs(delay.as_secs_f64())
 }
 
-/// Parse the three HTTP-date forms RFC 7231 §7.1.1.1 requires recipients to
-/// accept: IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), the obsolete RFC 850
-/// form (`Sunday, 06-Nov-94 08:49:37 GMT`), and asctime (`Sun Nov  6 08:49:37
-/// 1994`). All three are interpreted as GMT.
 fn parse_http_date(value: &str) -> Option<SystemTime> {
     let value = value.trim();
     if let Ok(dt) = DateTime::parse_from_rfc2822(value) {
@@ -249,7 +215,6 @@ pub fn map_http_error_to_provider_error(
     map_http_error(status, payload, url, None)
 }
 
-/// Folds the request id into the message text so every variant carries it without a new field.
 pub fn map_http_error(
     status: StatusCode,
     payload: Option<Value>,
@@ -383,7 +348,6 @@ async fn read_response_body_with_limit(
     }
 }
 
-/// Provider ids are ~40 chars; the cap stops a huge header value inflating every telemetry row.
 const MAX_REQUEST_ID_LENGTH: usize = 128;
 
 const PROVIDER_ID_LABEL: &str = "provider request id: ";
@@ -400,7 +364,6 @@ pub fn extract_request_id(headers: &HeaderMap) -> Option<String> {
     header_value(headers, "request-id").or_else(|| header_value(headers, "x-request-id"))
 }
 
-/// Inverse of [`parse_request_id_suffix`] — change these together.
 pub fn request_id_message_suffix(request_id: Option<&str>) -> String {
     match request_id {
         Some(id) => format!(" ({PROVIDER_ID_LABEL}{id})"),
@@ -408,8 +371,6 @@ pub fn request_id_message_suffix(request_id: Option<&str>) -> String {
     }
 }
 
-/// Recovers the id [`request_id_message_suffix`] folded into an error message, which is the only
-/// channel `ProviderError` has for it since every variant carries a plain `String`.
 pub fn parse_request_id_suffix(message: &str) -> Option<String> {
     let (_, after_open) = message.rsplit_once(" (")?;
     let inner = after_open.strip_suffix(')')?;
@@ -820,11 +781,6 @@ mod tests {
 
     #[test]
     fn retry_after_past_http_date_means_retry_now() {
-        // RFC 7231 allows an HTTP-date in `Retry-After`; a past date means
-        // "you may retry now" — surface that as `Duration::ZERO` rather
-        // than `None`, so we honor the server hint instead of dropping
-        // back to exponential backoff (clock skew or near-now timestamps
-        // plus latency commonly land us here).
         let headers = headers_with_retry_after("Fri, 31 Dec 1999 23:59:59 GMT");
         let delay = extract_retry_after(&headers, None);
         assert_eq!(delay, Some(Duration::ZERO));
@@ -832,12 +788,10 @@ mod tests {
 
     #[test]
     fn retry_after_future_http_date_parsed() {
-        // A future HTTP-date should produce a positive duration up to the cap.
         let target = chrono::Utc::now() + chrono::Duration::seconds(45);
         let header_value = target.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
         let headers = headers_with_retry_after(&header_value);
         let delay = extract_retry_after(&headers, None).expect("should parse future HTTP-date");
-        // Allow some slack for the clock advancing between header creation and parse.
         assert!(
             delay >= Duration::from_secs(30) && delay <= Duration::from_secs(60),
             "expected ~45s, got {delay:?}"
@@ -846,8 +800,6 @@ mod tests {
 
     #[test]
     fn retry_after_parses_rfc850_http_date() {
-        // RFC 7231 recipients must accept the obsolete RFC 850 date syntax.
-        // Build a future date in that form and assert it round-trips.
         let target = chrono::Utc::now() + chrono::Duration::seconds(90);
         let header_value = target.format("%A, %d-%b-%y %H:%M:%S GMT").to_string();
         let headers = headers_with_retry_after(&header_value);
@@ -860,8 +812,6 @@ mod tests {
 
     #[test]
     fn retry_after_parses_asctime_http_date() {
-        // The third HTTP-date form RFC 7231 requires recipients to accept.
-        // asctime has no timezone marker; we interpret it as GMT.
         let target = chrono::Utc::now() + chrono::Duration::seconds(120);
         let header_value = target.format("%a %b %e %H:%M:%S %Y").to_string();
         let headers = headers_with_retry_after(&header_value);
@@ -874,7 +824,6 @@ mod tests {
 
     #[test]
     fn retry_after_clamps_absurd_body_seconds() {
-        // `Duration::from_secs_f64(1e30)` panics; the clamp keeps the agent alive.
         let payload = json!({ "error": { "metadata": { "retry_after_seconds": 1e30 } } });
         let delay = extract_retry_after(&empty_headers(), Some(&payload));
         assert_eq!(delay, Some(Duration::from_secs_f64(MAX_RETRY_AFTER_SECS)));

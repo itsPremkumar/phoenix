@@ -1,8 +1,3 @@
-//! Channel Search Tool
-//!
-//! Searches passively captured channel messages (Telegram groups, etc.).
-//! Provides list_chats, recent, and search operations.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::db::ChannelMessageRepository;
@@ -10,10 +5,6 @@ use async_trait::async_trait;
 use chrono::DateTime;
 use serde_json::Value;
 
-/// Is this thread id the General-topic SESSION-SCOPING sentinel (#1220)?
-/// Telegram-only: `channel_search` is built on every feature set, but the
-/// constant lives behind the `telegram` feature, and no other channel
-/// produces a forum thread at all.
 #[cfg(feature = "telegram")]
 fn is_general_topic(thread: i32) -> bool {
     thread == crate::channels::telegram::session_resolve::GENERAL_TOPIC_ID
@@ -24,29 +15,14 @@ fn is_general_topic(_thread: i32) -> bool {
     false
 }
 
-/// Which slice of a chat's message history an operation reads (#718/#719).
-/// ONE parameter carries all three states a topic-bound reader needs. Before
-/// this, `thread_id` was free-form and omitting it meant "no filter at all",
-/// so a session bound to a forum topic silently read every OTHER topic too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TopicScope {
-    /// This chat's General topic. Rows persist with `thread_id IS NULL`
-    /// (General messages carry no `message_thread_id`), so this resolves to
-    /// the `*_general` repository readers — never to a literal `'1'`
-    /// comparison, which would match only the legacy sentinel rows instead.
     General,
-    /// One real forum topic, keyed exactly as persisted.
     Thread(String),
-    /// No thread filter: every topic of the chat, interleaved. The pre-#718
-    /// behaviour, now an explicit opt-in.
     All,
 }
 
 impl TopicScope {
-    /// Human label for the output header (D4). A wide read must be visible in
-    /// the transcript, so the header states the scope actually used —
-    /// including when it was inherited from the session binding rather than
-    /// passed.
     fn label(&self, inherited: bool) -> String {
         let base = match self {
             Self::General => "General".to_string(),
@@ -61,7 +37,6 @@ impl TopicScope {
     }
 }
 
-/// Tool for listing and searching channel message history.
 pub struct ChannelSearchTool {
     repo: ChannelMessageRepository,
 }
@@ -72,10 +47,6 @@ impl ChannelSearchTool {
     }
 }
 
-/// Compare two chat ids. Both sides are platform ids rendered as strings, so
-/// a textual compare is normally right; the numeric fallback means a
-/// formatting difference cannot silently drop the session's topic and fall
-/// through to an unfiltered read — which is the whole defect class (#718).
 fn same_chat(a: &str, b: &str) -> bool {
     if a == b {
         return true;
@@ -86,10 +57,6 @@ fn same_chat(a: &str, b: &str) -> bool {
     }
 }
 
-/// Parse an explicit `topic_scope` value. `None` means the caller asked for
-/// the SESSION's own topic, which is resolved against the ambient binding
-/// below. An unknown value is a hard error naming the vocabulary: silently
-/// falling back to `all` is exactly the leak #718 is about.
 fn parse_topic_scope(raw: &str) -> Result<Option<TopicScope>> {
     match raw {
         "session" => Ok(None),
@@ -104,56 +71,34 @@ fn parse_topic_scope(raw: &str) -> Result<Option<TopicScope>> {
     }
 }
 
-/// Resolve the effective topic scope for one operation (#718/#719). Returns
-/// the scope plus whether it was INHERITED from the session binding rather
-/// than passed explicitly — the header says which, so a wide read can never
-/// hide.
 async fn resolve_topic_scope(
     input: &Value,
     ctx: &ToolExecutionContext,
     requested_chat: Option<&str>,
 ) -> Result<(TopicScope, bool)> {
-    // An explicit request always wins over inheritance.
     if let Some(raw) = input.get("topic_scope").and_then(|v| v.as_str()) {
         if let Some(scope) = parse_topic_scope(raw.trim())? {
             return Ok((scope, false));
         }
-        // "session" — fall through and inherit from the ambient binding.
     } else if let Some(tid) = input.get("thread_id").and_then(|v| v.as_str()) {
-        // Deprecated alias (D2): `thread_id:"5"` keeps its old meaning.
         if !tid.is_empty() {
             return Ok((TopicScope::Thread(tid.to_string()), false));
         }
     }
 
     let Some(o) = ctx.origin_target.as_deref() else {
-        // No ambient binding (DM, cron, CLI, sub-agent, TUI): there is no
-        // topic to inherit, so read the whole chat — the pre-#718 behaviour.
         return Ok((TopicScope::All, true));
     };
     let Some(requested) = requested_chat else {
-        // No chat given (a cross-chat `search`): topic ids are per-chat, so
-        // there is nothing to inherit.
         return Ok((TopicScope::All, true));
     };
     if !same_chat(requested, &o.chat_id) {
-        // #718 explicitly defers this choice to the fix. Falling back to
-        // explicit-All rather than refusing, because the session has no topic
-        // context for a foreign chat, the tool legitimately supports
-        // cross-chat reads, and the header makes the wide read visible.
         return Ok((TopicScope::All, true));
     }
 
     match o.thread {
         Some(t) if !is_general_topic(t) => Ok((TopicScope::Thread(t.to_string()), true)),
-        // A known forum's General topic normalizes to this sentinel (#1220).
         Some(_) => Ok((TopicScope::General, true)),
-        // The binding carries no thread. On a known forum that is still the
-        // General topic — a legacy NULL-encoded binding, or a row written
-        // before the sentinel existed. The forum evidence is the same
-        // `telegram_chat_topics` lookup the target resolver uses. When the
-        // world is not wired (cron, CLI, tests) or the chat is not a forum,
-        // this is a genuine DM / non-forum group and reads unfiltered.
         None => {
             let is_forum = match (ctx.world.as_ref(), o.channel) {
                 (Some(world), "telegram") => match o.chat_id.parse::<i64>() {
@@ -271,12 +216,6 @@ impl Tool for ChannelSearchTool {
                         let ts = DateTime::from_timestamp(c.last_message_at, 0)
                             .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
                             .unwrap_or_default();
-                        // One id, in one place (#985). This used to print the
-                        // chat id twice, the first time quoted directly after
-                        // the name, where it read as a handle rather than the
-                        // same number again. The oc:// form (#148) is the
-                        // target-URL half of the dual-form listing: raw id
-                        // for humans, URL for targeting tools.
                         format!(
                             "- [{}] {} (id={}, target `oc://{}/{}`), {} msgs, last: {}",
                             c.channel,
@@ -333,7 +272,7 @@ impl Tool for ChannelSearchTool {
 
                 let lines: Vec<String> = messages
                     .iter()
-                    .rev() // oldest first for readability
+                    .rev()
                     .map(|m| {
                         let ts = m.created_at.format("%m-%d %H:%M");
                         let pmid = m
@@ -462,7 +401,6 @@ impl Tool for ChannelSearchTool {
                     TopicScope::All => self.repo.recent(channel, chat_id, n, None, None).await,
                 }
                 .map_err(|e| super::error::ToolError::Execution(e.to_string()))?;
-                // Filter to only attachment types
                 let attachments: Vec<_> = messages
                     .iter()
                     .filter(|m| {

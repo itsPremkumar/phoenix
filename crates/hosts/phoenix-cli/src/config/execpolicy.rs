@@ -1,9 +1,3 @@
-//! `phoenix execpolicy` — hidden rule-checking tooling (Codex parity).
-//!
-//! `check` loads the named `.rules` files, evaluates one command against them, and prints the
-//! same JSON shape as `codex execpolicy check`: the matched rules plus the strictest decision,
-//! with `decision` omitted when nothing matched.
-
 use anyhow::Result;
 
 use crate::cli::{ExecPolicyCheckArgs, ExecpolicyArgs, ExecpolicySubcommand};
@@ -18,13 +12,12 @@ pub fn run(args: &ExecpolicyArgs) -> Result<()> {
     }
 }
 
-/// Evaluate one command against the named policy files and render the check JSON.
 fn check_json(args: &ExecPolicyCheckArgs) -> Result<String> {
     let policy = phoenix_security::execpolicy::load_policy_files(&args.rules)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     let matched_rules = policy.matches_for_command_with_options(
         &args.command,
-        /*heuristics_fallback*/ None,
+         None,
         &phoenix_security::execpolicy::MatchOptions {
             resolve_host_executables: args.resolve_host_executables,
         },

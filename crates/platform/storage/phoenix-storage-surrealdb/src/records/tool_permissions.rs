@@ -1,5 +1,3 @@
-//! Owner capability permission decision record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolPermissionRow {
     pub id: String,

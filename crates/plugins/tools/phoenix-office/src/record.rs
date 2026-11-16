@@ -1,27 +1,12 @@
-//! The office records.
-//!
-//! Every record is a Markdown file with a typed frontmatter header. The header is the
-//! machine-readable half and the body is the human-readable half, and they are written
-//! together so they cannot drift.
-//!
-//! The record types are deliberately *closed*: a status is one of a fixed set, an urgency
-//! is one of a fixed set, and a resolution path is one of a fixed set. An open vocabulary
-//! would let a typo become a record that no routine can find, and a routine that cannot
-//! find a record is a routine that silently does nothing.
-
 use chrono::{DateTime, Utc};
 
 use crate::frontmatter::Document;
 
-/// Where a commitment stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommitmentStatus {
     Open,
-    /// Waiting on somebody else.
     Waiting,
-    /// Handed to somebody else, with a follow-up expected.
     Delegated,
-    /// Blocked on something outside the operator's control.
     Blocked,
     Resolved,
 }
@@ -48,7 +33,6 @@ impl CommitmentStatus {
     }
 }
 
-/// How soon a commitment matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Urgency {
     Critical,
@@ -76,16 +60,11 @@ impl Urgency {
         }
     }
 
-    /// Infer the urgency from a deadline.
-    ///
-    /// The thresholds are fixed because a routine that computes urgency differently from
-    /// the one that wrote the record would disagree with itself.
     pub fn from_due(due: Option<&str>, now: DateTime<Utc>) -> Self {
         let Some(due) = due else {
             return Urgency::Low;
         };
         let Ok(deadline) = DateTime::parse_from_rfc3339(due) else {
-            // A date without a time is treated as the end of that day.
             let Some(date) = due.get(..10) else {
                 return Urgency::Low;
             };
@@ -105,7 +84,6 @@ impl Urgency {
             return Urgency::Low;
         };
         if remaining <= chrono::Duration::zero() {
-            // Overdue is critical: it has already cost something.
             return Urgency::Critical;
         }
         let days = remaining.num_days();
@@ -123,16 +101,11 @@ impl Urgency {
     }
 }
 
-/// What it will take to close a commitment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResolutionPath {
-    /// The agent can do the work itself.
     AgentCanHandle,
-    /// Somebody has to answer.
     NeedsReply,
-    /// Somebody has to choose.
     NeedsDecision,
-    /// Nothing more will happen; it is a note.
     NoteOnly,
 }
 
@@ -156,23 +129,17 @@ impl ResolutionPath {
     }
 }
 
-/// A tracked obligation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commitment {
     pub title: String,
     pub status: CommitmentStatus,
     pub urgency: Urgency,
-    /// The deadline, as an RFC 3339 timestamp or a `YYYY-MM-DD` date.
     pub due: Option<String>,
-    /// The date after which the commitment stops being relevant.
     pub stale_after: Option<String>,
     pub owner: Option<String>,
-    /// Who the work was handed to.
     pub delegated_to: Option<String>,
     pub resolution_path: Option<ResolutionPath>,
-    /// The signal this commitment was created from.
     pub source_signal: Option<String>,
-    /// Who closed it.
     pub resolved_by: Option<String>,
     pub tags: Vec<String>,
     pub body: String,
@@ -196,12 +163,10 @@ impl Commitment {
         }
     }
 
-    /// Whether the commitment is still outstanding.
     pub fn is_open(&self) -> bool {
         self.status != CommitmentStatus::Resolved
     }
 
-    /// Whether the commitment has passed its staleness date.
     pub fn is_stale(&self, now: DateTime<Utc>) -> bool {
         let Some(stale_after) = &self.stale_after else {
             return false;
@@ -276,7 +241,6 @@ impl Commitment {
     }
 }
 
-/// How severe a piece of technical debt is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DebtSeverity {
     High,
@@ -302,7 +266,6 @@ impl DebtSeverity {
     }
 }
 
-/// What kind of debt it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DebtCategory {
     Refactor,
@@ -337,7 +300,6 @@ impl DebtCategory {
     }
 }
 
-/// A tracked piece of technical debt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DebtRecord {
     pub title: String,
@@ -407,7 +369,6 @@ impl DebtRecord {
     }
 }
 
-/// How interesting a parked idea is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Relevance {
     High,
@@ -433,7 +394,6 @@ impl Relevance {
     }
 }
 
-/// An idea set aside for later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkedIdea {
     pub title: String,
@@ -490,16 +450,13 @@ impl ParkedIdea {
     }
 }
 
-/// A decision that was made, with the reasoning kept alongside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
     pub title: String,
     pub decided_at: String,
     pub context: Option<String>,
     pub participants: Vec<String>,
-    /// How sure the decision-maker was, in `[0, 1]`.
     pub confidence: Option<f64>,
-    /// Whether the decision can be taken back.
     pub reversible: bool,
     pub outcome: Option<String>,
     pub outcome_positive: Option<bool>,

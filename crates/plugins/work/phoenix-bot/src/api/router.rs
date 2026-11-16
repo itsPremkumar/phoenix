@@ -1,8 +1,3 @@
-//! Router builder for `phoenix.bot.core`.
-//!
-//! Every capability the plugin's manifest advertises has a route here. The
-//! gate that checks that is worth more than a comment.
-
 use axum::{
     routing::{get, post},
     Router,
@@ -12,7 +7,6 @@ use std::sync::Arc;
 use super::handlers::*;
 use crate::services::BotService;
 
-/// Creates the bot router mounted with the provided service state.
 pub fn create_bot_router(service: Arc<BotService>) -> Router {
     let state = ApiState { service };
 

@@ -1,5 +1,3 @@
-//! Owner-scoped routing decision evidence repository contract.
-
 use crate::{RoutingDecision, RoutingDecisionRow};
 use async_trait::async_trait;
 use phoenix_core::Result;

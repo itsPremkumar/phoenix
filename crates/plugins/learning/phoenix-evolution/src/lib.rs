@@ -1,47 +1,4 @@
-//! Self-evolution for Phoenix.
 #![allow(unused_mut, dead_code)]
-//!
-//! This crate re-implements the approach of the Hermes Agent Self-Evolution project (MIT
-//! licensed, © 2026 Nous Research) in Rust, adapted to Phoenix's architecture. The reference
-//! drives DSPy and GEPA; Phoenix has its own agent runtime, provider layer and storage, so the
-//! *algorithm* is ported and the *plumbing* is Phoenix's.
-//!
-//! The pipeline is:
-//!
-//! ```text
-//! select target ──► load current version ──► build evaluation dataset
-//!                                                     │
-//!                                                     ▼
-//!                                            baseline evaluation
-//!                                                     │
-//!                        execution traces ◄──────────┤
-//!                                │                    │
-//!                                ▼                    │
-//!                     reflection ──► candidates ──────┘
-//!                                          │
-//!                                          ▼
-//!                              candidate evaluation
-//!                                          │
-//!                                          ▼
-//!                              promotion gate ──► approval ──► promote
-//!                                          │
-//!                                          └──► reject / rollback
-//! ```
-//!
-//! Two rules hold throughout:
-//!
-//! 1. **A candidate is not an improvement because a model said so.** Every candidate is scored
-//!    against the same dataset as the baseline, and a candidate that does not beat the baseline
-//!    is rejected.
-//! 2. **Nothing is promoted without approval, by default.** The active implementation is
-//!    replaced only after an explicit decision, and the previous version is always kept so it
-//!    can be restored.
-//!
-//! The former `phoenix-skill-evolution` crate (the Hermes-style skill optimizer) now lives
-//! here as [`skill_evolution`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #5); the old
-//! crate name remains as a compatibility shim. `phoenix-learning` stays a separate crate:
-//! `phoenix-agent` depends on it, and this crate must depend on `phoenix-agent`
-//! (skill_evolution's executor), so absorbing learning here would create a package cycle.
 
 pub mod avo;
 pub mod bundles;
@@ -106,8 +63,6 @@ impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
         &self,
         context: phoenix_plugins::PluginContext,
     ) -> std::result::Result<(), String> {
-        // The evidence-driven evolution HTTP surface is plugin-owned and required; a host that
-        // cannot mount it fails this activation instead of hiding the surface.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),

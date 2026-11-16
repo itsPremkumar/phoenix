@@ -1,9 +1,3 @@
-//! Forwards loopback OTLP trace batches to a separate WebSocket listener.
-//!
-//! Forwarding is best effort: disconnected or lagging clients lose batches.
-//! Callers must flush their trace provider before dropping the bridge.
-//! Dropping the bridge aborts its listeners without draining queued batches.
-
 use std::net::SocketAddr;
 
 use anyhow::Context;
@@ -36,7 +30,6 @@ use tracing::warn;
 const TRACE_CHANNEL_CAPACITY: usize = 1_024;
 const MAX_TRACE_WEBSOCKET_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
-/// Owns the loopback OTLP receiver and trace WebSocket listener tasks.
 pub struct TraceWebSocket {
     exporter_endpoint: String,
     listen_addr: SocketAddr,
@@ -44,7 +37,6 @@ pub struct TraceWebSocket {
 }
 
 impl TraceWebSocket {
-    /// Binds both listeners before returning, so startup reports address conflicts.
     pub async fn start(listen_url: &str) -> Result<Self> {
         let bind_address = listen_url
             .strip_prefix("ws://")
@@ -94,17 +86,14 @@ impl TraceWebSocket {
         })
     }
 
-    /// Returns the local OTLP/HTTP endpoint to configure with JSON trace export.
     pub fn exporter_endpoint(&self) -> &str {
         &self.exporter_endpoint
     }
 
-    /// Returns the bound WebSocket address, including an assigned ephemeral port.
     pub fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
     }
 
-    /// Waits for either listener to stop, for use alongside the main server future.
     pub async fn wait_for_failure(&mut self) -> Result<()> {
         self.tasks
             .join_next()

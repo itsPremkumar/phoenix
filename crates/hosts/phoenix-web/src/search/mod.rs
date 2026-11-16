@@ -1,26 +1,3 @@
-//! Live web search over many keyless backends.
-//!
-//! There is no single free search engine. The engines that publish a machine format
-//! publish a *different* machine format each — a JSON API here, an RSS document there —
-//! and the ones that publish nothing at all answer a search with a page of HTML that is
-//! rewritten often enough to break every scraper written against it.
-//!
-//! So a search in Phoenix is a **chain**, not a call. The chain is ordered by how much
-//! the source can be trusted to answer at all:
-//!
-//! 1. **JSON indexes** — a community index, an open API. They answer, they are fast, and
-//!    they do not change shape without notice.
-//! 2. **Vertical indexes** — the encyclopaedia, the code host, the paper archive, the
-//!    question-and-answer site. A question about a paper belongs to the paper archive.
-//! 3. **Machine feed formats** — the search engine's own RSS output. An engine that
-//!    publishes a feed is telling you that the feed is the supported interface.
-//! 4. **Search engine pages** — the HTML result page. This tier is the least reliable and
-//!    the most rate-limited, so it runs last and is skipped entirely unless the caller
-//!    asks for it.
-//!
-//! The chain stops as soon as enough results have been found, so a simple question costs
-//! one round trip, not twenty.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,23 +9,16 @@ use crate::http::WebClient;
 
 pub mod providers;
 
-/// One result of a search.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHit {
-    /// The title of the result.
     pub title: String,
-    /// The URL of the result.
     pub url: String,
-    /// A short excerpt.
     pub snippet: String,
-    /// The backend that found the result.
     pub provider: ProviderId,
-    /// The rank the backend gave the result, where zero is the best.
     pub rank: usize,
 }
 
 impl SearchHit {
-    /// A hit with no backend attached.
     pub fn new(
         title: impl Into<String>,
         url: impl Into<String>,
@@ -64,64 +34,37 @@ impl SearchHit {
     }
 }
 
-/// The backends the search engine knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderId {
-    /// A community-run index with a JSON API.
     Mwmbl,
-    /// An independent index for technical and personal pages.
     Marginalia,
-    /// A small index of the independent web.
     Wiby,
-    /// DuckDuckGo's instant answer API.
     DuckDuckGoInstant,
-    /// The encyclopaedia.
     Wikipedia,
-    /// The link aggregator and its comment archive.
     HackerNews,
-    /// The question-and-answer network.
     StackExchange,
-    /// The code host.
     GitHub,
-    /// The other code host.
     GitLab,
-    /// The open scholarly index.
     OpenAlex,
-    /// The DOI registration agency.
     Crossref,
-    /// The preprint archive.
     Arxiv,
-    /// The biomedical literature index.
     EuropePmc,
-    /// The academic graph.
     SemanticScholar,
-    /// A search engine's own RSS output.
     BingRss,
-    /// The news aggregator's RSS output.
     GoogleNews,
-    /// A news engine's RSS output.
     BingNews,
-    /// The link aggregator's RSS output.
     HackerNewsRss,
-    /// A social forum's RSS output.
     RedditRss,
-    /// A search engine's HTML result page.
     DuckDuckGoHtml,
-    /// A search engine's lightweight HTML result page.
     DuckDuckGoLite,
-    /// An independent search engine's HTML result page.
     Mojeek,
-    /// A search engine's HTML result page.
     BraveHtml,
-    /// A self-hosted metasearch instance.
     Searxng,
-    /// A backend the operator configured.
     Custom,
 }
 
 impl ProviderId {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ProviderId::Mwmbl => "mwmbl",
@@ -152,7 +95,6 @@ impl ProviderId {
         }
     }
 
-    /// Parse a backend name.
     pub fn parse(raw: &str) -> Option<Self> {
         let lower = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         Some(match lower.as_str() {
@@ -185,7 +127,6 @@ impl ProviderId {
         })
     }
 
-    /// Every backend the engine knows.
     pub fn all() -> &'static [ProviderId] {
         &[
             ProviderId::Mwmbl,
@@ -216,26 +157,18 @@ impl ProviderId {
     }
 }
 
-/// The kind of thing a backend searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
-    /// The open web.
     General,
-    /// News.
     News,
-    /// Reference works: encyclopaedias and knowledge bases.
     Reference,
-    /// Code and software.
     Code,
-    /// Academic literature.
     Academic,
-    /// Communities: questions, links and discussion.
     Community,
 }
 
 impl ProviderKind {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ProviderKind::General => "general",
@@ -247,7 +180,6 @@ impl ProviderKind {
         }
     }
 
-    /// Parse a kind name.
     pub fn parse(raw: &str) -> Option<Self> {
         Some(match raw.trim().to_ascii_lowercase().as_str() {
             "general" | "web" | "all" => ProviderKind::General,
@@ -261,20 +193,15 @@ impl ProviderKind {
     }
 }
 
-/// How hard the engine tries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchMode {
-    /// One backend, the fastest one that answers.
     Fast,
-    /// The chain, stopping as soon as there are enough results.
     Standard,
-    /// Every backend that suits the question, whatever the result count.
     Exhaustive,
 }
 
 impl SearchMode {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             SearchMode::Fast => "fast",
@@ -283,7 +210,6 @@ impl SearchMode {
         }
     }
 
-    /// Parse a mode name.
     pub fn parse(raw: &str) -> Option<Self> {
         Some(match raw.trim().to_ascii_lowercase().as_str() {
             "fast" | "quick" => SearchMode::Fast,
@@ -294,22 +220,14 @@ impl SearchMode {
     }
 }
 
-/// How a search is set up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchOptions {
-    /// The maximum number of results.
     pub limit: usize,
-    /// The backends to use. `None` means the chain decides.
     pub providers: Option<Vec<ProviderId>>,
-    /// The kind of thing to look for. `None` means anything.
     pub kind: Option<ProviderKind>,
-    /// How hard the engine tries.
     pub mode: SearchMode,
-    /// The region the search is aimed at, as a two-letter country code.
     pub region: Option<String>,
-    /// The freshness window, in days.
     pub freshness_days: Option<u32>,
-    /// The base URL of a self-hosted metasearch instance.
     pub searxng_url: Option<String>,
 }
 
@@ -327,39 +245,27 @@ impl Default for SearchOptions {
     }
 }
 
-/// What the engine needs to run a search.
 pub struct SearchContext<'a> {
-    /// The HTTP client.
     pub client: &'a WebClient,
-    /// The options in force.
     pub options: &'a SearchOptions,
-    /// The extra time a single backend may take.
     pub provider_timeout: Duration,
 }
 
 impl SearchContext<'_> {
-    /// The number of results a backend should return.
     pub fn limit(&self) -> usize {
         self.options.limit.clamp(1, 25)
     }
 }
 
-/// A backend that can answer a search.
 #[async_trait]
 pub trait SearchProvider: Send + Sync {
-    /// The backend's identifier.
     fn id(&self) -> ProviderId;
-    /// The backend's human label.
     fn label(&self) -> &'static str;
-    /// The kind of thing the backend searches.
     fn kind(&self) -> ProviderKind;
-    /// The tier the backend belongs to. Lower tiers are tried first.
     fn tier(&self) -> u8 {
         0
     }
-    /// What the backend is good for.
     fn description(&self) -> &'static str;
-    /// Run the search.
     async fn search(
         &self,
         context: &SearchContext<'_>,
@@ -368,19 +274,14 @@ pub trait SearchProvider: Send + Sync {
     ) -> Result<Vec<SearchHit>, String>;
 }
 
-/// The outcome of a search.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchReport {
-    /// The results, ranked.
     pub hits: Vec<SearchHit>,
-    /// The backends that answered.
     pub providers: Vec<ProviderId>,
-    /// The backends that failed, with the reason.
     pub failures: Vec<(ProviderId, String)>,
 }
 
 impl SearchReport {
-    /// The results as a JSON value.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "results": self.hits.iter().map(|hit| serde_json::json!({
@@ -398,14 +299,12 @@ impl SearchReport {
     }
 }
 
-/// The search engine.
 pub struct SearchEngine {
     client: Arc<WebClient>,
     providers: Vec<Arc<dyn SearchProvider>>,
 }
 
 impl SearchEngine {
-    /// Build an engine over a client, with every built-in backend.
     pub fn new(client: WebClient) -> Self {
         Self {
             client: Arc::new(client),
@@ -413,7 +312,6 @@ impl SearchEngine {
         }
     }
 
-    /// Build an engine over a client, with a chosen set of backends.
     pub fn with_providers(client: WebClient, providers: Vec<Arc<dyn SearchProvider>>) -> Self {
         Self {
             client: Arc::new(client),
@@ -421,12 +319,10 @@ impl SearchEngine {
         }
     }
 
-    /// The backends the engine holds.
     pub fn providers(&self) -> &[Arc<dyn SearchProvider>] {
         &self.providers
     }
 
-    /// Run a search.
     pub async fn search(&self, query: &str, options: &SearchOptions) -> SearchReport {
         let query = query.trim();
         if query.is_empty() {
@@ -451,7 +347,6 @@ impl SearchEngine {
             provider_timeout: Duration::from_secs(15),
         };
 
-        // Group the backends by tier, so the chain can stop as soon as it has enough.
         let tiers: Vec<u8> = selected
             .iter()
             .map(|provider| provider.tier())
@@ -463,7 +358,6 @@ impl SearchEngine {
             SearchMode::Standard | SearchMode::Exhaustive => tiers,
         };
 
-        // A merged result: the best hit, and the backends that agreed on it.
         struct Merged {
             hit: SearchHit,
             providers: std::collections::BTreeSet<ProviderId>,
@@ -495,8 +389,6 @@ impl SearchEngine {
                             }
                             match index.get(&key) {
                                 Some(position) => {
-                                    // A URL two backends found is a better result than a
-                                    // URL one backend found.
                                     let position = *position;
                                     if let Some(existing) = merged.get_mut(position) {
                                         existing.providers.insert(hit.provider);
@@ -531,7 +423,6 @@ impl SearchEngine {
             }
         }
 
-        // Rank: a URL several backends found comes first; then the best single rank.
         merged.sort_by(|left, right| {
             right
                 .providers
@@ -552,7 +443,6 @@ impl SearchEngine {
         }
     }
 
-    /// The backends that suit the options.
     fn select(&self, options: &SearchOptions) -> Vec<Arc<dyn SearchProvider>> {
         let mut out = Vec::new();
         for provider in &self.providers {
@@ -571,7 +461,6 @@ impl SearchEngine {
     }
 }
 
-/// Run the backends of one tier at the same time.
 async fn run_tier(
     providers: &[Arc<dyn SearchProvider>],
     context: &SearchContext<'_>,
@@ -601,7 +490,6 @@ async fn run_tier(
     futures_util::future::join_all(futures).await
 }
 
-/// Normalize a URL so two spellings of the same page are one result.
 pub fn normalize_url(url: &str) -> String {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -612,7 +500,6 @@ pub fn normalize_url(url: &str) -> String {
     };
     let mut parsed = parsed;
     parsed.set_fragment(None);
-    // A trailing slash is the same page.
     if parsed.path().len() > 1 && parsed.path().ends_with('/') {
         let path = parsed.path().trim_end_matches('/').to_string();
         parsed.set_path(&path);

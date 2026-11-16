@@ -1,19 +1,3 @@
-//! The evidence tree an improving session reads. The only way evidence reaches a model.
-//!
-//! ```text
-//! context/task.md                  the task as the agent received it
-//! context/rollouts/<label>.md      full trajectory -- no prompt-budget truncation
-//! context/deliverables/<label>.md  the artefact, via the benchmark's own extractor
-//! context/harness/<rel>            the component tree being edited
-//! context/library/INDEX.md         earlier tasks in this domain, and their full harnesses
-//! context/pool/<label>/            a candidate's harness and its rollout
-//! context/decisions/<label>.md     the decisions earlier stages reached
-//! context/source/                  the material the work was done from
-//! ```
-//!
-//! Evidence is served as files and the mission is a short pointer, so nothing is truncated to
-//! fit a prompt.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -23,35 +7,22 @@ use crate::error::{HarnessError, Result};
 use crate::spec::{BenchmarkAdapter, RunView};
 use crate::tree::HarnessTree;
 
-/// A built evidence tree, plus what actually landed in it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ContextTree {
-    /// Where the tree lives.
     pub root: PathBuf,
-    /// The task it is about.
     pub task_id: String,
-    /// The rollout labels whose trajectory was written.
     pub rollouts: Vec<String>,
-    /// The rollout labels whose deliverable was written.
     pub deliverables: Vec<String>,
-    /// How many harness files were copied in.
     pub harness_files: usize,
-    /// Whether a domain library was copied in.
     pub library: bool,
-    /// The pool labels that were written.
     pub pool: Vec<String>,
-    /// The rollouts whose trajectory could not be rendered.
     pub failed: Vec<String>,
-    /// `contents` or `names`.
     pub deliverables_mode: String,
-    /// How many source files were copied in.
     pub source_files: usize,
-    /// How many decision notes were written.
     pub decisions: usize,
 }
 
 impl ContextTree {
-    /// The evidence-layout listing that goes in the mission. It mentions only what exists.
     pub fn layout(&self) -> String {
         let mut lines =
             vec!["context/task.md                  the task as the agent received it".to_string()];
@@ -120,9 +91,6 @@ impl ContextTree {
     }
 }
 
-/// Write the evidence tree; return what landed, so the mission describes only that.
-///
-/// `obs_trunc` applies per observation, but a trajectory as a whole is written in full.
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     dest: impl AsRef<Path>,
@@ -236,7 +204,6 @@ pub fn build(
     })
 }
 
-/// Copy the task's source material under `root`, minus the answer-key paths.
 pub fn copy_source(adapter: &dyn BenchmarkAdapter, task_id: &str, root: &Path) -> Result<usize> {
     let Some(src) = adapter.task_files(task_id) else {
         return Ok(0);
@@ -322,8 +289,6 @@ fn write_rollout(
     std::fs::create_dir_all(dest.join("deliverables"))?;
 
     if files.len() > 1 {
-        // A multi-artefact deliverable gets one entry per file, plus an index, so the
-        // proposer reads the artefacts rather than a concatenation of them.
         let dir = dest.join("deliverables").join(&rollout.label);
         std::fs::create_dir_all(&dir)?;
         let mut index = vec![
@@ -452,7 +417,6 @@ fn write_pool(
     Ok(written)
 }
 
-/// A unified diff between the reference tree and a candidate tree.
 fn unified_diff(reference: &HarnessTree, candidate: &HarnessTree, label: &str) -> String {
     let mut names: Vec<&String> = reference.keys().chain(candidate.keys()).collect();
     names.sort();
@@ -475,7 +439,6 @@ fn unified_diff(reference: &HarnessTree, candidate: &HarnessTree, label: &str) -
     out
 }
 
-/// Copy a tree, dropping byte-compiled files. Returns the file count.
 fn copy_tree(src: &Path, dst: &Path) -> Result<usize> {
     let mut count = 0usize;
     for entry in walkdir::WalkDir::new(src).sort_by_file_name() {
@@ -508,7 +471,6 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<usize> {
     Ok(count)
 }
 
-/// Reject benchmark-declared answer-key paths before a context reaches a model.
 pub fn assert_no_leak_paths(root: impl AsRef<Path>, patterns: &[String]) -> Result<()> {
     let root = root.as_ref();
     if patterns.is_empty() || !root.is_dir() {
@@ -538,7 +500,6 @@ pub fn assert_no_leak_paths(root: impl AsRef<Path>, patterns: &[String]) -> Resu
     Ok(())
 }
 
-/// The strings that mark a grader's own output.
 pub const GRADER_VERDICT_MARKERS: &[&str] = &[
     "deterministic_eval_summary",
     "deterministic_eval_result",
@@ -554,10 +515,6 @@ const MARKER_SCAN_SUFFIXES: &[&str] = &[
     "xml", "ini", "toml", "patch", "diff", "",
 ];
 
-/// Refuse a context tree containing the grader's own output, by file name and by content.
-///
-/// A tripwire on the adapters' read boundary, not the defence itself: if it fires, find the
-/// read path that produced the match rather than widening the marker list.
 pub fn assert_no_grader_verdicts(root: impl AsRef<Path>) -> Result<()> {
     let root = root.as_ref();
     if !root.is_dir() {
@@ -609,7 +566,6 @@ pub fn assert_no_grader_verdicts(root: impl AsRef<Path>) -> Result<()> {
     Ok(())
 }
 
-/// The same tripwire on an agent-authored harness tree, before it can be rolled or stored.
 pub fn assert_tree_has_no_grader_verdicts(tree: &HarnessTree) -> Result<()> {
     for rel in tree.keys() {
         for marker in GRADER_VERDICT_MARKERS {
@@ -644,8 +600,6 @@ pub fn assert_tree_has_no_grader_verdicts(tree: &HarnessTree) -> Result<()> {
     Ok(())
 }
 
-/// The short pointer to the evidence on disk: the job, where the evidence is, and the
-/// instruction to open it.
 pub fn mission(tree: &ContextTree, job: &str) -> String {
     let mut parts: Vec<String> = vec![
         job.trim().to_string(),
@@ -674,10 +628,6 @@ pub fn mission(tree: &ContextTree, job: &str) -> String {
     parts.join("\n")
 }
 
-/// Match a path against a glob pattern.
-///
-/// Supports `*`, `?` and `[...]` character classes, and matches the pattern against the whole
-/// path as well as against the last segment, so `answers/*.md` and `*.md` both work.
 pub fn glob_matches(path: &str, pattern: &str) -> bool {
     let pattern = pattern.trim_start_matches("./").replace('\\', "/");
     if glob_match(path, &pattern) {
@@ -697,7 +647,6 @@ fn glob_match_at(text: &[char], mut ti: usize, pattern: &[char], mut pi: usize) 
     while pi < pattern.len() {
         match pattern[pi] {
             '*' => {
-                // Collapse a run of stars, then try every split point.
                 while pi < pattern.len() && pattern[pi] == '*' {
                     pi += 1;
                 }

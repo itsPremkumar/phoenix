@@ -19,11 +19,6 @@ use super::log_identity;
 const MAX_BATCH_ROWS: usize = 128;
 const MAX_BATCH_BYTES: usize = 64 * 1024;
 
-/// Position of the newest record to include in a bounded history lookup.
-///
-/// The initial cursor identifies only an absolute row offset. Continuation cursors also retain a
-/// byte position so older batches can scan backward from the previous batch instead of rescanning
-/// the history prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryBatchCursor {
     end_offset: usize,
@@ -31,7 +26,6 @@ pub struct HistoryBatchCursor {
 }
 
 impl HistoryBatchCursor {
-    /// Creates an initial cursor ending at the given absolute history offset.
     pub fn new(end_offset: usize) -> Self {
         Self {
             end_offset,
@@ -39,54 +33,32 @@ impl HistoryBatchCursor {
         }
     }
 
-    /// Returns the absolute history offset covered first by this cursor.
     pub fn end_offset(self) -> usize {
         self.end_offset
     }
 }
 
-/// Validated row boundary used to continue scanning one unchanged file revision.
-///
-/// Byte positions and file lengths use `u64` to match filesystem and seek APIs, while history row
-/// offsets use `usize` to match collection indices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HistoryByteAnchor {
     position: u64,
     revision: HistoryFileRevision,
 }
 
-/// File metadata that must remain unchanged before a byte position can be reused.
-///
-/// Byte positions are only reused for uncapped histories, which Codex writes append-only. Capped
-/// histories can be rewritten in place when they are trimmed, so their cursors always fall back to
-/// an offset scan. Filesystems without a modification time also fall back to an offset scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HistoryFileRevision {
     len: u64,
     modified: Option<SystemTime>,
 }
 
-/// One absolute history offset covered by a bounded lookup.
-///
-/// Malformed records retain their offset with `entry` set to `None`, allowing callers to continue
-/// searching older valid records without changing offset semantics.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryBatchEntry {
-    /// Zero-based position in the history file, counted from the oldest record.
     pub offset: usize,
-    /// Parsed record, or `None` when the row at `offset` is malformed.
     pub entry: Option<HistoryEntry>,
 }
 
-/// A bounded newest-first suffix ending at a requested absolute history offset.
-///
-/// `next_older_cursor` identifies the next position a caller should request after exhausting
-/// `entries`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HistoryBatch {
-    /// Covered records in newest-to-oldest order.
     pub entries: Vec<HistoryBatchEntry>,
-    /// Next position to request after exhausting `entries`.
     pub next_older_cursor: Option<HistoryBatchCursor>,
 }
 
@@ -94,20 +66,9 @@ struct RawHistoryBatchEntry {
     offset: usize,
     byte_position: u64,
     byte_len: usize,
-    /// Oversized rows remain unbuffered until the scan determines they belong in the result.
     bytes: Option<Vec<u8>>,
 }
 
-/// Look up a bounded batch of history records ending at `cursor`.
-///
-/// The file is opened, identity-checked, and shared-locked once. Records are counted from the
-/// oldest offset on the initial lookup. Continuation lookups scan backward from the byte position
-/// returned with the previous batch. The result retains at most 128 rows and 64 KiB of raw JSONL,
-/// except that one oversized newest row is returned alone so callers always make progress.
-///
-/// # Errors
-///
-/// Returns an I/O error when the history file cannot be opened, inspected, locked, or read.
 pub fn lookup_batch(
     log_id: u64,
     cursor: HistoryBatchCursor,
@@ -134,12 +95,6 @@ pub fn lookup_batch(
     ))
 }
 
-/// Selects the anchored backward scan only for an unchanged, uncapped history file.
-///
-/// Capped histories always use the forward scan because trimming rewrites them in place and a
-/// same-size rewrite may not be distinguishable from metadata on filesystems with coarse
-/// modification times. Falling back preserves absolute row semantics at the cost of rescanning
-/// that request from the beginning.
 fn scan_batch(
     file: &mut File,
     cursor: HistoryBatchCursor,
@@ -167,11 +122,6 @@ fn scan_batch(
     Ok(batch)
 }
 
-/// Streams from byte zero through `end_offset`, retaining only the bounded newest suffix.
-///
-/// This path establishes byte positions for later continuation cursors and is also the safe
-/// fallback when an existing cursor belongs to an older file revision. Oversized rows are tracked
-/// by position and length, then materialized only if they remain in the returned suffix.
 fn scan_batch_forward(
     file: &mut File,
     end_offset: usize,
@@ -228,10 +178,6 @@ fn scan_batch_forward(
     finish_materialized_batch(file, suffix.into_iter().rev().collect(), revision)
 }
 
-/// Reads complete rows backward from a validated exclusive byte boundary.
-///
-/// `end_byte_position` must be the start of the row immediately newer than `end_offset`. Scanning
-/// in reverse lets each continuation touch only its own rows while preserving absolute offsets.
 fn scan_batch_backward(
     file: &mut File,
     end_offset: usize,
@@ -321,10 +267,6 @@ fn finish_materialized_batch(
     finish_batch(entries, revision)
 }
 
-/// Retains the newest suffix seen by a forward scan under both row and byte caps.
-///
-/// A single oversized row replaces the suffix so the newest requested record is always returned
-/// and callers can continue to an older cursor.
 fn retain_row(
     suffix: &mut VecDeque<RawHistoryBatchEntry>,
     suffix_bytes: &mut usize,
@@ -347,10 +289,6 @@ fn retain_row(
     }
 }
 
-/// Appends one newest-to-oldest row and reports whether the backward scan should continue.
-///
-/// Returning `false` means the batch is complete. An oversized first row is retained alone;
-/// otherwise the row that would exceed a cap is left for the next batch.
 fn retain_newest_row(
     entries: &mut Vec<RawHistoryBatchEntry>,
     entries_bytes: &mut usize,
@@ -370,7 +308,6 @@ fn retain_newest_row(
     true
 }
 
-/// Parses newest-first rows and anchors the continuation at the oldest retained row's start.
 fn finish_batch(
     entries: Vec<RawHistoryBatchEntry>,
     revision: HistoryFileRevision,

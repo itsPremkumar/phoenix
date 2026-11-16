@@ -1,27 +1,3 @@
-//! Restart recovery for swarms: a durable port of Alpha's
-//! `swarm/recovery.py`.
-//!
-//! A Gateway restart parks every non-terminal in-flight plan as `paused` with
-//! `terminal_reason = process_restart_requires_resume` and requeues its
-//! running tasks with their leases cleared. This module is the vocabulary
-//! after that parking, carried over verbatim:
-//!
-//! * **scan** — which swarms are restart-stalled: `running` swarms whose every
-//!   running task's lease has expired and whose row has not moved within the
-//!   stall horizon. Evidence-based from durable records — no process-start
-//!   clock is consulted, because a lease that has expired *is* the fact that
-//!   the process that held it is gone.
-//! * **resume** — flip one stalled swarm back to running. Running tasks are
-//!   requeued lease-free first, so nothing a dead process held can fence the
-//!   next attempt, and the recovery is journalled.
-//! * **abandon** — cancel one stalled swarm with a named reason.
-//!
-//! One Phoenix-specific crash window Alpha does not have is reconciled here
-//! too: run-async records a launch receipt and *then* calls the repository's
-//! start. A receipt left `launching` past the stale horizon whose swarm never
-//! started is fenced as an unknown outcome — journalled, never auto-retried —
-//! matching the APEX dispatch fence.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -36,19 +12,12 @@ use std::str::FromStr;
 use crate::routes::parity::{not_found, ok};
 use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
 
-/// A `running` swarm whose row has not moved for this long, and whose live
-/// task leases have all expired, is restart-stalled.
 const RESTART_STALL_SECONDS: i64 = 120;
 
-/// A launch receipt left `launching` past this horizon is fenced as an
-/// unknown outcome — the same rule the APEX dispatch fence uses.
 const LAUNCH_RECEIPT_STALE_SECONDS: i64 = 60;
 
-/// The scan bound, matching Alpha's `DEFAULT_SCAN_LIMIT` with truncation
-/// disclosed rather than hidden.
 const SCAN_LIMIT: usize = 200;
 
-/// The restart-recovery routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/swarms/restart-recovery", get(restart_recovery_scan))
@@ -62,8 +31,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// One stalled swarm's evidence: which tasks were running with expired
-/// leases, and how long the row has been still.
 fn stall_evidence(
     rows: &[phoenix_storage_surrealdb::TaskRow],
     swarm_updated_at: Option<i64>,
@@ -104,8 +71,6 @@ fn stall_evidence(
     })
 }
 
-/// `GET /api/swarms/restart-recovery` — the bounded scan of restart-stalled
-/// swarms and fenced launch receipts, newest evidence first.
 async fn restart_recovery_scan(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
@@ -135,9 +100,6 @@ async fn restart_recovery_scan(State(state): State<AppState>, principal: Princip
         let Ok(rows) = tasks.list_tasks_by_goal(goal_id).await else {
             continue;
         };
-        // A swarm the current process is actively advancing has live claims or
-        // a fresh row. A stall needs both: no live-looking claim AND a still
-        // row past the horizon.
         let evidence = stall_evidence(
             &rows,
             swarm.updated_at.as_deref().and_then(|raw| {
@@ -158,8 +120,6 @@ async fn restart_recovery_scan(State(state): State<AppState>, principal: Princip
         if live > 0 || stalled_seconds < RESTART_STALL_SECONDS {
             continue;
         }
-        // Requeue the expired claims now: the recovery scan is Alpha's
-        // `_load_persisted_swarms` parking, applied per stalled swarm.
         let _ = tasks.recover_expired_task_leases().await;
         stalled.push(json!({
             "swarm_id": swarm.id,
@@ -173,8 +133,6 @@ async fn restart_recovery_scan(State(state): State<AppState>, principal: Princip
             break;
         }
     }
-    // The run-async crash window: launch receipts left `launching` past the
-    // stale horizon. They are fenced (journalled, never retried) and listed.
     let fenced = fence_stale_launch_receipts(&state, &owner, now).await;
     ok(json!({
         "stalled": stalled,
@@ -186,8 +144,6 @@ async fn restart_recovery_scan(State(state): State<AppState>, principal: Princip
     }))
 }
 
-/// Fence `launching` receipts past the stale horizon whose swarm never
-/// started. Returns how many were fenced.
 async fn fence_stale_launch_receipts(state: &AppState, owner: &str, now: i64) -> usize {
     let Some(ledger) = state.capability_ledger.clone() else {
         return 0;
@@ -217,8 +173,6 @@ async fn fence_stale_launch_receipts(state: &AppState, owner: &str, now: i64) ->
         let Some(swarm_id) = row.body.get("swarm_id").and_then(Value::as_str) else {
             continue;
         };
-        // A swarm that is running now does not need its receipt fenced: the
-        // start landed and only the receipt write was interrupted.
         if let Ok(Some(swarm)) = swarms.get_swarm(swarm_id).await {
             if swarm.state == SwarmState::Running.as_str() {
                 continue;
@@ -251,16 +205,12 @@ async fn fence_stale_launch_receipts(state: &AppState, owner: &str, now: i64) ->
     fenced
 }
 
-/// The body of the resume/abandon routes.
 #[derive(Debug, Deserialize)]
 struct RestartRecoveryBody {
     #[serde(default)]
     reason: Option<String>,
 }
 
-/// `POST /api/swarms/{swarm_id}/restart-recovery/resume` — requeue running
-/// tasks lease-free and flip the stalled swarm back to running. Refuses
-/// anything that is not actually stalled, by name.
 async fn restart_recovery_resume(
     State(state): State<AppState>,
     principal: Principal,
@@ -286,9 +236,6 @@ async fn restart_recovery_resume(
         );
     }
     let tasks = swarm_task_repo_owned(&state, &owner);
-    // Fresh leases by construction: every expired claim is requeued
-    // lease-free before the resume, so nothing the dead process held can fence
-    // the next attempt (Alpha's `resume` invariant).
     let requeued = tasks.recover_expired_task_leases().await.unwrap_or(0);
     let resumed = match swarms
         .transition_swarm_state(
@@ -320,8 +267,6 @@ async fn restart_recovery_resume(
     }))
 }
 
-/// `POST /api/swarms/{swarm_id}/restart-recovery/abandon` — cancel one stalled
-/// swarm with a named reason.
 async fn restart_recovery_abandon(
     State(state): State<AppState>,
     principal: Principal,
@@ -411,7 +356,6 @@ fn require_recovery_admin(state: &AppState, principal: &Principal) -> Result<(),
     }
 }
 
-/// The owner-scoped task repository.
 fn swarm_task_repo_owned(
     state: &AppState,
     owner: &str,

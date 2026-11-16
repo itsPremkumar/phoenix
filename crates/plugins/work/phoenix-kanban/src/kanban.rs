@@ -1,23 +1,9 @@
-//! The kanban board, as agent-callable tools.
-//!
-//! Hermes exposes the board to the agent itself: a worker marks its card done, asks for a
-//! review, blocks for input, comments on the thread, attaches what it produced, and an
-//! orchestrator lists and fans out the cards. Phoenix's board is the task table, so these
-//! tools are a thin coordination layer over goals and tasks.
-//!
-//! Two rules are preserved:
-//!
-//! 1. A card is never *declared* complete by the board. Completion is the verified worker
-//!    path (`complete_task_claim`), and the board only records what happened.
-//! 2. Every state change is written with a reason, so the card's history explains itself.
-
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::PhoenixTool;
 use phoenix_storage_surrealdb::{Store, TaskAttachmentRow, TaskCommentRow, TaskRow};
 use serde_json::{json, Value};
 
-/// Which board operation one tool instance performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KanbanAction {
     List,
@@ -36,7 +22,6 @@ pub enum KanbanAction {
 }
 
 impl KanbanAction {
-    /// The tool name the model calls.
     pub fn name(self) -> &'static str {
         match self {
             KanbanAction::List => "kanban_list",
@@ -87,7 +72,6 @@ impl KanbanAction {
         }
     }
 
-    /// The risk of the operation. Reading is safe; changing a card is a mutation.
     fn risk(self) -> RiskLevel {
         match self {
             KanbanAction::List | KanbanAction::Show | KanbanAction::Attachments => {
@@ -98,7 +82,6 @@ impl KanbanAction {
     }
 }
 
-/// The board, exposed to the agent as a set of tools.
 pub struct KanbanTool {
     store: Store,
     action: KanbanAction,
@@ -107,12 +90,10 @@ pub struct KanbanTool {
 impl KanbanTool {
     pub const ID: &'static str = "phoenix.kanban";
 
-    /// One tool instance for one board operation.
     pub fn new(store: Store, action: KanbanAction) -> Self {
         Self { store, action }
     }
 
-    /// Every board tool, in the order the model should see them.
     pub fn all(store: Store) -> Vec<Self> {
         [
             KanbanAction::List,
@@ -598,9 +579,6 @@ impl KanbanTool {
             Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
         };
         let author = optional_str(arguments, "author").unwrap_or("agent");
-        // The card's result is recorded as a comment, and the card moves to `verifying`
-        // only through the worker path that owns the lease. The board never declares a
-        // card complete on its own.
         let comment = self.add_comment_value(id, author, "review", result).await;
         let task = match self.store.get_task(id).await {
             Ok(Some(task)) => task,
@@ -657,7 +635,6 @@ impl KanbanTool {
         let comment = self
             .add_comment_value(id, author, "change_request", body)
             .await;
-        // A reviewed card goes back to the worker; the verifier never completes it.
         match self
             .store
             .update_task_state(id, phoenix_core::TaskState::Running)
@@ -995,7 +972,6 @@ mod tests {
     async fn the_board_never_declares_a_card_complete() {
         let (store, goal) = board().await;
         let id = card(&store, goal, "Unverified work").await;
-        // A card that is not running cannot be handed to review.
         let review = tool(&store, KanbanAction::RequestReview)
             .execute(&json!({"task_id": id.to_string(), "result": "done"}))
             .await;

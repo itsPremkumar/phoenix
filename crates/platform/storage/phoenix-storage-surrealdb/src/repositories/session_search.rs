@@ -1,5 +1,3 @@
-//! Owner-scoped transcript search backed by SurrealDB FULLTEXT/BM25.
-
 use crate::search::{
     DEMOTED_SOURCES, DISCOVER_MAX_RESULTS, DISCOVER_SCAN_LIMIT, HIDDEN_SOURCES, READ_MAX_CONTENT,
 };

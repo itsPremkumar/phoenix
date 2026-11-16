@@ -1,14 +1,3 @@
-//! Hybrid retrieval: a lexical half, a semantic half, and a fused ranking.
-//!
-//! A keyword index alone fails on paraphrase ("how do I undo a commit" against "revert
-//! the last change"). A vector index alone fails on rare identifiers, error codes and
-//! file paths. Phoenix therefore retrieves from both and fuses the two rankings with
-//! Reciprocal Rank Fusion, the same approach the production Rust memory systems use.
-//!
-//! The fusion is deliberate: RRF combines *rankings*, not scores, so a lexical score
-//! and a cosine similarity — which are not comparable quantities — can be combined
-//! without one silently dominating the other.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,42 +7,26 @@ use phoenix_core::{PhoenixError, Result};
 use crate::service::{cosine, Embedder, MemoryItem, MemoryService};
 use crate::types::MemoryType;
 
-/// The rank-fusion constant. Sixty is the value the original RRF paper settled on and
-/// is what every production implementation uses.
 const RRF_K: f64 = 60.0;
 
-/// A candidate returned by hybrid retrieval.
 #[derive(Debug, Clone)]
 pub struct HybridHit {
     pub item: MemoryItem,
-    /// The fused score. Larger is better.
     pub score: f64,
-    /// The position of the record in the lexical ranking, if it appeared in it.
     pub lexical_rank: Option<usize>,
-    /// The position of the record in the semantic ranking, if it appeared in it.
     pub vector_rank: Option<usize>,
-    /// The reciprocal-rank-fusion score before it was normalized.
     pub fusion: f64,
 }
 
-/// How a recall should be performed.
 #[derive(Debug, Clone)]
 pub struct RetrievalOptions {
-    /// The maximum number of hits to return.
     pub limit: usize,
-    /// The memory types to search. Empty means "every type".
     pub types: Vec<MemoryType>,
-    /// How many candidates each half of the retrieval may contribute.
     pub candidate_limit: usize,
-    /// The weight of the lexical ranking in the fusion.
     pub lexical_weight: f64,
-    /// The weight of the semantic ranking in the fusion.
     pub vector_weight: f64,
-    /// The weight of the record's own signals (recency, importance, confidence).
     pub signal_weight: f64,
-    /// Hits below this score are dropped.
     pub min_score: f64,
-    /// Whether to walk the knowledge graph from the best hits.
     pub traverse_relations: bool,
 }
 
@@ -73,7 +46,6 @@ impl Default for RetrievalOptions {
 }
 
 impl RetrievalOptions {
-    /// The options for one type.
     pub fn for_types(types: Vec<MemoryType>) -> Self {
         RetrievalOptions {
             types,
@@ -81,24 +53,17 @@ impl RetrievalOptions {
         }
     }
 
-    /// The options with a bounded number of results.
     pub fn with_limit(mut self, limit: usize) -> Self {
         self.limit = limit.clamp(1, 100);
         self
     }
 }
 
-/// A pluggable reranker.
-///
-/// A reranker sees the fused ranking and may reorder it. It is the hook a model-based
-/// reranker plugs into; the default keeps the fusion order.
 #[async_trait]
 pub trait Reranker: Send + Sync {
-    /// Reorder the candidates for one query.
     async fn rerank(&self, query: &str, hits: Vec<HybridHit>) -> Result<Vec<HybridHit>>;
 }
 
-/// The reranker that keeps the fused order.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoReranker;
 
@@ -109,11 +74,6 @@ impl Reranker for NoReranker {
     }
 }
 
-/// A reranker that promotes the records the model is most likely to trust.
-///
-/// It is deliberately simple and deterministic: a record's own confidence and
-/// uncertainty move it up or down, but they can never move it past a record that the
-/// retrieval never found.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TrustReranker;
 
@@ -135,20 +95,12 @@ impl Reranker for TrustReranker {
     }
 }
 
-/// A deterministic, local embedder.
-///
-/// Phoenix must be able to do semantic retrieval without an API key, a network round
-/// trip or a GPU. This embedder hashes word and character features into a fixed-width
-/// vector and normalizes it. It is not a language model: it captures lexical overlap
-/// well and paraphrase poorly. It is the *default*, and a real embedder replaces it
-/// when one is configured.
 #[derive(Debug, Clone)]
 pub struct HashingEmbedder {
     embedding: phoenix_storage_surrealdb::support::HashingEmbedding,
 }
 
 impl HashingEmbedder {
-    /// The default number of dimensions.
     pub const DEFAULT_DIMENSIONS: usize =
         phoenix_storage_surrealdb::support::HashingEmbedding::DEFAULT_DIMENSIONS;
 
@@ -158,12 +110,10 @@ impl HashingEmbedder {
         }
     }
 
-    /// The name recorded alongside a stored vector.
     pub fn model_name(&self) -> &str {
         self.embedding.model_name()
     }
 
-    /// The number of dimensions.
     pub fn dimensions(&self) -> usize {
         self.embedding.dimensions()
     }
@@ -186,17 +136,11 @@ impl Embedder for HashingEmbedder {
 }
 
 impl HashingEmbedder {
-    /// The embedding, without the async wrapper.
     pub fn embed_sync(&self, text: &str) -> Vec<f32> {
         self.embedding.embed_sync(text)
     }
 }
 
-/// The embedder the configuration names.
-///
-/// A configured provider wins. The local embedder is the fallback, so hybrid
-/// retrieval works with no configuration at all; and when the operator has turned
-/// the local embedder off too, the service still runs with the lexical half alone.
 pub fn embedder_for(config: &phoenix_config::Config) -> std::sync::Arc<dyn Embedder> {
     match phoenix_models::embeddings::embedder_from_config(config) {
         Ok(Some(embedder)) => std::sync::Arc::from(embedder),
@@ -220,7 +164,6 @@ pub fn embedder_for(config: &phoenix_config::Config) -> std::sync::Arc<dyn Embed
     }
 }
 
-/// An embedder that produces nothing, for a run with no vector index.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NullEmbedder;
 
@@ -238,10 +181,6 @@ impl Embedder for NullEmbedder {
     }
 }
 
-/// Builds the FTS5 match expression for a free-text query.
-///
-/// Every term is quoted, so a query can never be read as FTS5 syntax. A query with no
-/// usable term yields `None` and the lexical half is simply skipped.
 pub fn match_expression(query: &str) -> Option<String> {
     let terms: Vec<String> = query
         .split(|character: char| !character.is_alphanumeric())
@@ -261,7 +200,6 @@ pub fn match_expression(query: &str) -> Option<String> {
     )
 }
 
-/// Retrieves memories from the lexical index, the vector store, or both.
 #[derive(Clone)]
 pub struct HybridRetriever {
     service: MemoryService,
@@ -271,7 +209,6 @@ pub struct HybridRetriever {
 }
 
 impl HybridRetriever {
-    /// Build a retriever over a memory service.
     pub fn new(service: MemoryService) -> Self {
         let embedder = service.embedder();
         HybridRetriever {
@@ -282,15 +219,12 @@ impl HybridRetriever {
         }
     }
 
-    /// Attach a reranker.
     pub fn with_reranker(mut self, reranker: Arc<dyn Reranker>) -> Self {
         self.reranker = Some(reranker);
         self.reranker_id = None;
         self
     }
 
-    /// Attach a named plugin-provided reranker so diagnostics can identify the active
-    /// strategy without exposing the concrete implementation type.
     pub fn with_named_reranker(
         mut self,
         id: impl Into<String>,
@@ -301,18 +235,14 @@ impl HybridRetriever {
         self
     }
 
-    /// Stable identity of the selected reranker contribution, if one is configured.
     pub fn reranker_id(&self) -> Option<&str> {
         self.reranker_id.as_deref()
     }
 
-    /// The memory service behind the retriever.
     pub fn service(&self) -> &MemoryService {
         &self.service
     }
 
-    /// Rebind this retriever to a scoped memory service while retaining its selected
-    /// reranker and deriving embeddings from the newly scoped service.
     pub fn bind_memory(&self, service: MemoryService) -> Self {
         Self {
             embedder: service.embedder(),
@@ -322,7 +252,6 @@ impl HybridRetriever {
         }
     }
 
-    /// Retrieve the memories that best answer a query.
     pub async fn retrieve(
         &self,
         query: &str,
@@ -342,8 +271,6 @@ impl HybridRetriever {
             .map(|memory_type| memory_type.as_str().to_string())
             .collect();
 
-        // A configured embedding provider is part of the requested retrieval path. If it
-        // fails, report that failure instead of quietly degrading to lexical-only recall.
         let query_vector = match &self.embedder {
             Some(embedder) => Some(embedder.embed(query).await?),
             None => None,
@@ -412,7 +339,6 @@ impl HybridRetriever {
             }
         }
 
-        // ---- the lexical half ------------------------------------------------
         let mut lexical: Vec<(String, f64)> = Vec::new();
         if let Some(expression) = match_expression(query) {
             let hits = self
@@ -426,7 +352,6 @@ impl HybridRetriever {
                 .collect();
         }
 
-        // ---- the semantic half -----------------------------------------------
         let mut vector: Vec<(String, f64)> = Vec::new();
         if let Some(query_vector) = &query_vector {
             let candidates = self
@@ -450,7 +375,6 @@ impl HybridRetriever {
             vector = scored;
         }
 
-        // ---- fuse ------------------------------------------------------------
         let mut fusion: HashMap<String, f64> = HashMap::new();
         let mut lexical_rank: HashMap<String, usize> = HashMap::new();
         let mut vector_rank: HashMap<String, usize> = HashMap::new();
@@ -474,7 +398,6 @@ impl HybridRetriever {
             return Ok(Vec::new());
         }
 
-        // ---- load the records ------------------------------------------------
         let mut items: HashMap<String, MemoryItem> = HashMap::new();
         for id in fusion.keys() {
             if let Some(item) = self.service.get(id).await? {
@@ -546,8 +469,6 @@ impl HybridRetriever {
         }
         hits.truncate(options.limit.clamp(1, 100));
 
-        // The recall is journalled so an operator can answer "what did the agent look
-        // at, and what did it find".
         let tier_names: Vec<String> = hits
             .iter()
             .map(|hit| hit.item.memory_type.as_str().to_string())
@@ -563,8 +484,6 @@ impl HybridRetriever {
             tracing::warn!(%error, "memory recall succeeded but its trace could not be persisted");
         }
 
-        // Retrieval is reinforcement: a record the agent keeps reaching for stays
-        // sharp, and one it never touches is allowed to fade.
         for hit in &hits {
             if let Err(error) = self
                 .service
@@ -589,12 +508,6 @@ impl crate::MemoryServiceBinding for HybridRetriever {
     }
 }
 
-/// The record's own relevance signals: how important it is, how confident the system
-/// is, and how recently it was touched.
-///
-/// The signals are the *decayed* ones. A record nobody has touched for a month has
-/// faded, and the retrieval must see it that way — otherwise a memory that was
-/// written once and never used would outrank a memory the agent keeps reaching for.
 fn signal_score(item: &MemoryItem, decay_enabled: bool) -> f64 {
     let importance = if decay_enabled {
         crate::decay::decayed_importance(item)
@@ -613,7 +526,6 @@ fn signal_score(item: &MemoryItem, decay_enabled: bool) -> f64 {
     (base * (1.0 - uncertainty * 0.5)).clamp(0.0, 1.0)
 }
 
-/// A recency score in `[0, 1]` that decays over roughly a week.
 fn recency_score(updated_at: &str) -> f64 {
     let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(updated_at) else {
         return 0.0;

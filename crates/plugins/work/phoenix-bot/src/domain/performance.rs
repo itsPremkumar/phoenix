@@ -1,5 +1,3 @@
-//! Reputation metrics, evaluation tiers, and run attribution.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

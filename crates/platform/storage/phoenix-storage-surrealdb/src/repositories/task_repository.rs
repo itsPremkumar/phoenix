@@ -1,5 +1,3 @@
-//! Phoenix task worker contract backed by SurrealDB's transactional task graph.
-
 use crate::{
     GoalRow, SwarmBudget, SwarmBudgetState, TaskCancellationStatus, TaskClaim,
     TaskDependencyResult, TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision,
@@ -360,7 +358,6 @@ impl TaskRepository for SurrealTaskRepository {
             .map_err(Self::error)
             .map(|tasks| tasks.into_iter().map(Self::row).collect())
     }
-
 
     async fn list_task_events(&self, task_id: TaskId, limit: usize) -> Result<Vec<TaskEventRow>> {
         self.core
@@ -1128,7 +1125,6 @@ impl TaskRepository for SurrealTaskRepository {
     }
 }
 
-/// An event record, as the row the trait carries.
 fn task_event_row(event: TaskEventRecord) -> TaskEventRow {
     TaskEventRow {
         id: event.record_id,

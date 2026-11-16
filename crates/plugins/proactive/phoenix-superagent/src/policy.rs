@@ -1,70 +1,23 @@
-//! Policy snapshot, per-rule accept modes, and mandate revalidation
-//! (plan §5.A A4 — mandates + policy versioning — and A5 — the shadow
-//! rollout).
-//!
-//! The gate (`crate::gate`) decides whether work may *start*; this module
-//! holds the policy that decision and the assessment consult:
-//!
-//! * [`RuleSet`] — the policy rules, each with its own [`AcceptMode`]
-//!   (`off | observe | auto`). Per-rule modes are finer than dsh's global
-//!   mode: every behavior ships dark first and is promoted rule by rule (A5).
-//! * [`SourcePolicyPartDigest`] — one source's policy part (allowed list,
-//!   bot list, 3-cell admission table) folded into the policy version.
-//! * [`PolicySnapshot`] and [`PolicyVersion`] — the immutable policy state a
-//!   decision is made under, plus its deterministic hash. **Model, router,
-//!   and concurrency changes never feed the version**: [`PolicyVersion::compute`]
-//!   takes only the rules and the source parts, so upgrading the model or
-//!   the router cannot invalidate in-flight mandates (plan A4).
-//! * [`revalidate`] — the basis-dependent rules an existing
-//!   [`Mandate`](crate::mandate::Mandate) must pass before a human message
-//!   resumes its work on the thread.
-//!
-//! Mandates stay immutable (`crate::mandate`): accept creates one, a
-//! person's stop withdraws one, a failed revalidation revokes one — nothing
-//! else changes them.
-//!
-//! Pure module: no I/O, no clock, no database. Callers supply the snapshot
-//! and the still-listens / still-listed flags from their own durable state.
-
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::gate::{AdmissionCells, AdmissionRow, Cell};
 use crate::mandate::{Mandate, Strength};
 
-/// Why a trigger was admitted. One canonical definition lives in the gate
-/// and is re-exported here so mandates, decisions, and the policy share the
-/// type (the same pattern as `crate::mandate`).
 pub use crate::gate::Basis;
 
-/// Version tag of the version-hash input encoding. Bumped only when the
-/// canonical material fed to [`PolicyVersion::compute`] changes shape, so
-/// hashes from different encodings can never collide ambiguously.
 const VERSION_ALGEBRA: &str = "v1";
 
-/// The accept mode of one policy rule (plan §5.A A5).
-///
-/// Every autonomous behavior ships dark first: `off → observe → auto`, per
-/// rule. The mode decides what the assessment layer does with a positive
-/// verdict for the rule — the gate's admission verdicts deliberately do not
-/// depend on it (`crate::gate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AcceptMode {
-    /// The rule is switched off: no assessment, no audit, no acceptance.
     Off,
-    /// The full assessment runs and the decision is recorded as a
-    /// would-accept audit (`ignore { audit: would_accept, reason: observed }`)
-    /// — nothing is accepted. This is the dark rollout: the team reviews
-    /// what the agent *would* have done before enabling `auto`.
     #[default]
     Observe,
-    /// A positive assessment accepts, for this rule's matches only.
     Auto,
 }
 
 impl AcceptMode {
-    /// Stable snake_case label for records, logs, and the panel.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -80,43 +33,21 @@ impl fmt::Display for AcceptMode {
     }
 }
 
-/// One policy rule with its per-rule accept mode (plan §5.A A3+A5).
-///
-/// The rule's [`Rule::instruction`] rides with every ticket the rule matches,
-/// which is why a text change is policy content and moves the
-/// [`PolicyVersion`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct Rule {
-    /// Stable rule id, referenced by mandates, decisions, and audits.
     #[serde(default)]
     pub id: String,
-    /// Human-readable name shown in the panel.
     #[serde(default)]
     pub name: String,
-    /// The instruction that rides with matched tickets.
     #[serde(default)]
     pub instruction: String,
-    /// Whether the rule participates at all; disabled rules receive no
-    /// verdict (A3 requires exactly one verdict per *enabled* rule).
     #[serde(default)]
     pub enabled: bool,
-    /// This rule's accept mode — finer than dsh's global mode (A5).
     #[serde(default)]
     pub mode: AcceptMode,
 }
 
 impl Rule {
-    /// Whether the rule is in force in the given accept-mode context.
-    ///
-    /// `mode_active` mirrors `crate::gate::GateInput::accept_mode_active`:
-    /// whether auto acceptance is currently active in the surrounding pass.
-    ///
-    /// * `off` — the rule is out of force everywhere.
-    /// * `observe` — the rule is in force while enabled, **regardless of
-    ///   `mode_active`**: the dark rollout must keep running (full
-    ///   assessment, would-accept audits) while nothing auto-accepts (A5).
-    /// * `auto` — the rule is in force and accepts its matches while auto
-    ///   acceptance is active.
     pub fn is_active(&self, mode_active: bool) -> bool {
         match self.mode {
             AcceptMode::Off => false,
@@ -126,74 +57,38 @@ impl Rule {
     }
 }
 
-/// The policy's rule set (plan §5.A A3).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct RuleSet {
-    /// The rules, in authoring order; order is not policy content (the
-    /// [`PolicyVersion`] hashes them in canonical id order).
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
 
 impl RuleSet {
-    /// Iterate over the enabled rules — the ones that receive exactly one
-    /// verdict each in an assessment (A3).
     pub fn enabled(&self) -> impl Iterator<Item = &Rule> {
         self.rules.iter().filter(|rule| rule.enabled)
     }
 
-    /// Find a rule by its stable id.
     pub fn find(&self, id: &str) -> Option<&Rule> {
         self.rules.iter().find(|rule| rule.id == id)
     }
 }
 
-/// One source's policy part, digested into the [`PolicyVersion`] (plan A4:
-/// the version hashes rules, accept modes, and source parts).
-///
-/// A digest mirrors the source's authorization state at snapshot time; the
-/// source's full configuration lives with the source module
-/// (`crate::sources`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct SourcePolicyPartDigest {
-    /// The source instance this part belongs to.
     #[serde(default)]
     pub source_id: String,
-    /// The source's allowed senders (rule 2 of the gate).
     #[serde(default)]
     pub allowed: Vec<String>,
-    /// The source's listed bots (rule 1 of the gate).
     #[serde(default)]
     pub bots: Vec<String>,
-    /// The source's 3-cell admission table (rule 3 of the gate).
     #[serde(default)]
     pub cells: AdmissionCells,
 }
 
-/// The policy version: a deterministic hash over the rules, their accept
-/// modes, and the source parts (plan §5.A A4).
-///
-/// The hash reuses the crate's deterministic id algebra (`crate::ids::key`):
-/// sha256 over the canonical material, truncated to 32 lowercase hex
-/// characters.
-///
-/// **Model, router, and concurrency changes never feed the version.**
-/// `compute` takes only rules and source parts — there is no model, router,
-/// or concurrency input at all — so upgrading the model or retuning the
-/// router cannot invalidate in-flight mandates (plan A4: only policy content
-/// lives in the version, and a mandate carries it at accept time).
-///
-/// The material is canonicalized before hashing: rules are hashed in rule-id
-/// order, source parts in source-id order, and the allowed/bot lists sorted —
-/// authoring order is not policy content.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct PolicyVersion(pub String);
 
 impl PolicyVersion {
-    /// Compute the policy version for a rule set and its source parts.
-    ///
-    /// Deterministic and pure: the same inputs always produce the same
-    /// version, and nothing outside the inputs can influence it.
     pub fn compute(rules: &RuleSet, parts: &[SourcePolicyPartDigest]) -> PolicyVersion {
         let mut material: Vec<String> = vec!["policy-version".into(), VERSION_ALGEBRA.into()];
 
@@ -239,7 +134,6 @@ impl PolicyVersion {
         PolicyVersion(crate::ids::key(&refs))
     }
 
-    /// The version as its 32-hex-character string.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -257,8 +151,6 @@ impl From<PolicyVersion> for String {
     }
 }
 
-/// The snake_case tag of an admission cell, matching the cell's serde
-/// encoding (`crate::gate::Cell` has no `as_str` of its own).
 fn cell_tag(cell: Cell) -> &'static str {
     match cell {
         Cell::Explicit => "explicit",
@@ -267,35 +159,19 @@ fn cell_tag(cell: Cell) -> &'static str {
     }
 }
 
-/// The immutable policy state a decision is made under (plan §5.A A4).
-///
-/// Built by the coordinator from the durable rule and source state and
-/// sealed with [`PolicySnapshot::seal`]; the gate, the assessment, and
-/// [`revalidate`] all read it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct PolicySnapshot {
-    /// The policy version at snapshot time (hash of rules, accept modes, and
-    /// source parts). Mandates carry it at accept time.
     #[serde(default)]
     pub version: PolicyVersion,
-    /// The policy rules with their per-rule accept modes.
     #[serde(default)]
     pub rules: RuleSet,
-    /// One digest per source's authorization state.
     #[serde(default)]
     pub source_parts: Vec<SourcePolicyPartDigest>,
-    /// Whether the policy is paused. Operational state, not policy content:
-    /// flipping it does not change the [`PolicyVersion`] (it is not an input
-    /// to [`PolicyVersion::compute`]) and never revokes in-flight mandates
-    /// ([`revalidate`] ignores it). Pausing gates *new* admissions only.
     #[serde(default)]
     pub paused: bool,
 }
 
 impl PolicySnapshot {
-    /// Seal a snapshot: compute the [`PolicyVersion`] from the given rules
-    /// and source parts. Use this instead of setting `version` by hand so
-    /// the version always matches the content it hashes.
     pub fn seal(rules: RuleSet, source_parts: Vec<SourcePolicyPartDigest>, paused: bool) -> Self {
         let version = PolicyVersion::compute(&rules, &source_parts);
         Self {
@@ -307,33 +183,14 @@ impl PolicySnapshot {
     }
 }
 
-/// The policy-side view of a mandate's admission provenance: the canonical
-/// gate [`Basis`] plus the observation flag of A5.
-///
-/// `Basis` (re-exported above) is the single canonical enum shared by the
-/// gate, the mandates, and the decisions — this adapter deliberately does
-/// not restate its variants (no `row: String` duplicate either: the gate's
-/// typed `AdmissionRow` is kept). What it adds is `observation`: whether the
-/// mandate was created from an *observation candidate* (an inferred
-/// admission, an inferred follow-up, or a bot event —
-/// [`Strength::Inferred`]) rather than from an explicit grant. Observation
-/// mandates are the A5 dark-rollout grants: revalidation holds them only
-/// while every matched rule is still enabled **and** in `auto` mode,
-/// because their authority came from a rule's mode, not from a sender.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct MandateBasis {
-    /// The canonical admission basis, shared with the gate and the mandate.
     pub basis: Basis,
-    /// Whether the mandate originated from an observation candidate
-    /// ([`Strength::Inferred`]) rather than an explicit grant.
     #[serde(default)]
     pub observation: bool,
 }
 
 impl MandateBasis {
-    /// Build the extended provenance from the two mandate fields that carry
-    /// it: the canonical basis and the admission strength. An inferred
-    /// mandate is an observation mandate.
     pub fn new(basis: Basis, strength: Strength) -> Self {
         Self {
             basis,
@@ -363,32 +220,19 @@ impl From<MandateBasis> for Basis {
     }
 }
 
-/// Why a mandate was revoked by revalidation. Stable snake_case labels for
-/// records, logs, and the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RevocationReason {
-    /// The source no longer listens; nothing on it is authorized.
     #[default]
     SourceOff,
-    /// An observation mandate's matched rules are no longer all in `auto`
-    /// mode (A4: inferred needs `auto`).
     ModeNotAuto,
-    /// A matched rule of an observation mandate was disabled or removed.
     RuleDisabled,
-    /// The admission cell no longer grants the original strength (an
-    /// upgrade is fine, a downgrade revokes).
     CellWeakened,
-    /// The bot behind a bot-basis mandate is no longer listed (A4: bots
-    /// must remain listed).
     BotUnlisted,
-    /// The sender behind a listing-dependent mandate was de-listed (A4:
-    /// de-listing a sender revokes).
     SenderUnlisted,
 }
 
 impl RevocationReason {
-    /// Stable snake_case label for records, logs, and the panel.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::SourceOff => "source_off",
@@ -407,29 +251,22 @@ impl fmt::Display for RevocationReason {
     }
 }
 
-/// The outcome of revalidating a mandate against the current policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Revalidation {
-    /// The mandate still holds; the work resumes under the same grant.
     #[default]
     Holds,
-    /// The mandate is revoked for the given reason; a human message on the
-    /// thread notifies instead of resuming the work.
     Revoked {
-        /// Why the mandate no longer holds.
         #[serde(default)]
         reason: RevocationReason,
     },
 }
 
 impl Revalidation {
-    /// Whether the mandate still holds.
     pub fn holds(&self) -> bool {
         matches!(self, Self::Holds)
     }
 
-    /// The revocation reason, when the mandate was revoked.
     pub fn reason(&self) -> Option<RevocationReason> {
         match self {
             Self::Holds => None,
@@ -438,45 +275,6 @@ impl Revalidation {
     }
 }
 
-/// Revalidate an existing mandate against the current policy
-/// (plan §5.A A4).
-///
-/// A human message on a thread resumes the work under the same mandate only
-/// after revalidation. The rules, in check order:
-///
-/// 1. **The source must still listen** — otherwise
-///    [`RevocationReason::SourceOff`].
-/// 2. **De-listing a sender revokes** any mandate whose grant required the
-///    sender's listing — [`Basis::Addressed`], an explicit follow-up, or an
-///    admission through the listed-unaddressed row — with
-///    [`RevocationReason::SenderUnlisted`]. Mandates granted without
-///    listing (unlisted cells, inferred follow-ups, bots) are unaffected:
-///    the flag simply stays `false` for them.
-/// 3. **Bots must remain listed** ([`Basis::Bot`]) — otherwise
-///    [`RevocationReason::BotUnlisted`].
-/// 4. **An admission basis needs its cell to still grant ≥ the original
-///    strength** — an upgrade is fine, a downgrade revokes with
-///    [`RevocationReason::CellWeakened`]. The current cells are located by
-///    the mandate's actor among the snapshot's source parts (first match
-///    wins; identities are source-local, so an actor appears in exactly
-///    one part). When the actor appears in no digest — unlisted actors
-///    admitted through an unlisted cell — the cell check cannot run and is
-///    **skipped rather than guessed**: a false revocation is worse than a
-///    missed one. The coordinator knows the source; use
-///    [`revalidate_in_source`] for the authoritative check.
-/// 5. **Observation mandates** ([`MandateBasis::observation`] — inferred
-///    provenance) need **auto mode for their rules**: every matched rule
-///    must still exist, still be enabled, and still be in `auto`, else the
-///    mandate is revoked with [`RevocationReason::RuleDisabled`] (missing
-///    or disabled) or [`RevocationReason::ModeNotAuto`] (present but not
-///    auto). A mandate with no matched rules passes vacuously (accept
-///    requires ≥ 1 matched rule, so this shape does not occur in practice;
-///    revalidation must not invent a failure). Explicit mandates skip this
-///    check: their authority came from the sender, not from a rule's mode.
-///
-/// `paused` is deliberately not consulted: a policy change must never cancel
-/// a live ticket, only notify (plan A4 acceptance); pausing gates new
-/// admissions, and withdrawal is a person's stop.
 pub fn revalidate(
     mandate: &Mandate,
     current: &PolicySnapshot,
@@ -495,14 +293,6 @@ pub fn revalidate(
     )
 }
 
-/// Revalidate a mandate against the current rules and the authoritative
-/// per-source admission cells.
-///
-/// [`revalidate`] has a snapshot-only signature; it locates the mandate's
-/// source by its actor, which cannot work for unlisted actors. The
-/// coordinator knows which source a mandate belongs to and passes its
-/// current [`AdmissionCells`] here, making the cell check exact for every
-/// basis. Same rules and check order as [`revalidate`].
 pub fn revalidate_in_source(
     mandate: &Mandate,
     rules: &RuleSet,
@@ -521,8 +311,6 @@ pub fn revalidate_in_source(
     )
 }
 
-/// The shared revalidation body. `cells` is the current admission table of
-/// the mandate's source, when it could be resolved.
 fn revalidate_against(
     mandate: &Mandate,
     rules: &RuleSet,
@@ -531,7 +319,6 @@ fn revalidate_against(
     sender_still_listed: bool,
     bot_still_listed: bool,
 ) -> Revalidation {
-    // 1. The source must still listen (plan A4).
     if !source_still_listens {
         return Revalidation::Revoked {
             reason: RevocationReason::SourceOff,
@@ -540,22 +327,18 @@ fn revalidate_against(
 
     let provenance = MandateBasis::from(mandate);
 
-    // 2. De-listing a sender revokes listing-dependent mandates.
     if !sender_still_listed && sender_listing_required(provenance.basis, mandate.strength) {
         return Revalidation::Revoked {
             reason: RevocationReason::SenderUnlisted,
         };
     }
 
-    // 3. Bots must remain listed (plan A4).
     if provenance.basis == Basis::Bot && !bot_still_listed {
         return Revalidation::Revoked {
             reason: RevocationReason::BotUnlisted,
         };
     }
 
-    // 4. An admission basis needs its cell to still grant >= the original
-    //    strength (upgrade ok, downgrade revokes).
     if let Basis::Admission { row } = provenance.basis {
         if let Some(cells) = cells {
             if cell_rank_for(cells, row) < required_cell_rank(mandate.strength) {
@@ -566,8 +349,6 @@ fn revalidate_against(
         }
     }
 
-    // 5. Observation mandates need auto mode for their rules (A4: inferred
-    //    needs `auto` + rules still enabled).
     if provenance.observation {
         for rule_id in &mandate.rules {
             match rules.find(rule_id) {
@@ -594,24 +375,15 @@ fn revalidate_against(
     Revalidation::Holds
 }
 
-/// Whether the mandate's grant required the sender to be on the allowed
-/// list. Only such mandates are revoked by de-listing; mandates granted
-/// without listing (unlisted cells, inferred follow-ups, bots) keep holding
-/// when the (still-unlisted) sender reports as not listed.
 fn sender_listing_required(basis: Basis, strength: Strength) -> bool {
     match basis {
-        // Rule 2: an *allowed* sender addressed the agent.
         Basis::Addressed => true,
-        // Follow-up strength is explicit exactly when the sender was listed.
         Basis::FollowUp => strength == Strength::Explicit,
-        // Only the listed-unaddressed row presumes membership.
         Basis::Admission { row } => row == AdmissionRow::ListedUnaddressed,
-        // Bots are authorized by the bot list, not the allowed list.
         Basis::Bot => false,
     }
 }
 
-/// How strongly a cell grants admission: `Explicit` > `Inferred` > `Ignore`.
 fn cell_rank(cell: Cell) -> u8 {
     match cell {
         Cell::Explicit => 2,
@@ -620,7 +392,6 @@ fn cell_rank(cell: Cell) -> u8 {
     }
 }
 
-/// The rank the mandate's row currently grants.
 fn cell_rank_for(cells: &AdmissionCells, row: AdmissionRow) -> u8 {
     match row {
         AdmissionRow::ListedUnaddressed => cell_rank(cells.listed_unaddressed),
@@ -629,7 +400,6 @@ fn cell_rank_for(cells: &AdmissionCells, row: AdmissionRow) -> u8 {
     }
 }
 
-/// The rank the mandate originally held: its admission strength.
 fn required_cell_rank(strength: Strength) -> u8 {
     match strength {
         Strength::Explicit => 2,
@@ -637,11 +407,6 @@ fn required_cell_rank(strength: Strength) -> u8 {
     }
 }
 
-/// Locate the mandate's source part by its actor and return the part's
-/// current admission cells. Identities are source-local (never mapped across
-/// sources), so an actor appears in exactly one part; an actor in no part
-/// (unlisted) resolves to `None` and the cell check is skipped rather than
-/// guessed (see [`revalidate`]).
 fn current_cells_for_actor(snapshot: &PolicySnapshot, actor: &str) -> Option<AdmissionCells> {
     snapshot
         .source_parts
@@ -681,7 +446,6 @@ mod tests {
         }
     }
 
-    /// The plan's default table: inferred / ignore / ignore.
     fn default_cells() -> AdmissionCells {
         AdmissionCells::default()
     }
@@ -696,21 +460,12 @@ mod tests {
 
     fn upgraded_cells() -> AdmissionCells {
         AdmissionCells {
-            // "Still granting": every cell a consumer of this fixture
-            // revalidates against must grant at least the mandate's original
-            // strength. The revalidation matrix cases consult the
-            // `ListedUnaddressed` row (explicit mandates), and the
-            // `revalidate_in_source` case consults the `UnlistedAddressed`
-            // row (the cell that admitted the stranger) — so both rows grant
-            // explicit here.
             listed_unaddressed: Cell::Explicit,
             unlisted_addressed: Cell::Explicit,
             unlisted_unaddressed: Cell::Ignore,
         }
     }
 
-    /// The standard policy: r1 auto, r2 observe, r3 off; one source with
-    /// `octocat` allowed, `ci-bot` listed, and the plan's default cells.
     fn base_snapshot() -> PolicySnapshot {
         PolicySnapshot::seal(
             RuleSet {
@@ -745,8 +500,6 @@ mod tests {
         mandate_for("ci-bot", Basis::Bot, Strength::Inferred, rules)
     }
 
-    // --- policy version ---------------------------------------------------
-
     #[test]
     fn version_is_deterministic_for_the_same_inputs() {
         let rules = RuleSet {
@@ -771,7 +524,6 @@ mod tests {
         let parts = vec![part("source-1", &["octocat"], &["ci-bot"], default_cells())];
         let base = PolicyVersion::compute(&rules, &parts);
 
-        // Rule text change (A4: the instructions ride with the ticket).
         let mut text = rules.clone();
         text.rules[0].instruction = "do different work".into();
         assert_ne!(
@@ -779,7 +531,6 @@ mod tests {
             base,
             "rule text feeds the version"
         );
-        // Accept-mode change.
         let mut mode = rules.clone();
         mode.rules[0].mode = AcceptMode::Observe;
         assert_ne!(
@@ -787,27 +538,21 @@ mod tests {
             base,
             "accept modes feed the version"
         );
-        // Enabled flip.
         let mut enabled = rules.clone();
         enabled.rules[0].enabled = false;
         assert_ne!(PolicyVersion::compute(&enabled, &parts), base);
-        // Rule added.
         let mut added = rules.clone();
         added.rules.push(rule("r2", AcceptMode::Auto, true));
         assert_ne!(PolicyVersion::compute(&added, &parts), base);
-        // Allowed-list change.
         let mut allowed = parts.clone();
         allowed[0].allowed.push("new-sender".into());
         assert_ne!(PolicyVersion::compute(&rules, &allowed), base);
-        // Bot-list change.
         let mut bots = parts.clone();
         bots[0].bots.clear();
         assert_ne!(PolicyVersion::compute(&rules, &bots), base);
-        // Cell change.
         let mut cells = parts.clone();
         cells[0].cells.unlisted_addressed = Cell::Explicit;
         assert_ne!(PolicyVersion::compute(&rules, &cells), base);
-        // New source part.
         let mut more_parts = parts.clone();
         more_parts.push(part("source-2", &[], &[], default_cells()));
         assert_ne!(PolicyVersion::compute(&rules, &more_parts), base);
@@ -844,10 +589,6 @@ mod tests {
 
     #[test]
     fn version_never_sees_model_or_router_state() {
-        // A4: model/router/concurrency changes must not invalidate in-flight
-        // work. `compute` takes no such input at all; a model-like field that
-        // rides along on a stored rule (serde ignores unknown fields) cannot
-        // enter the hash either.
         let plain: Rule = serde_json::from_value(serde_json::json!({
             "id": "r1", "name": "n", "instruction": "i", "enabled": true, "mode": "auto"
         }))
@@ -870,8 +611,6 @@ mod tests {
         );
     }
 
-    // --- revalidation matrix -----------------------------------------------
-
     #[test]
     fn revalidation_matrix_is_pinned() {
         let base = base_snapshot();
@@ -879,8 +618,6 @@ mod tests {
         let revoked = |reason| Revalidation::Revoked { reason };
         let admission = |row| Basis::Admission { row };
 
-        // (name, snapshot, mandate, source_still_listens, sender_still_listed,
-        //  bot_still_listed, expected)
         let cases: Vec<(
             &str,
             PolicySnapshot,
@@ -890,7 +627,6 @@ mod tests {
             bool,
             Revalidation,
         )> = vec![
-            // --- 1. the source must still listen ------------------------
             (
                 "source_off_revokes_everything",
                 base.clone(),
@@ -900,7 +636,6 @@ mod tests {
                 false,
                 revoked(RevocationReason::SourceOff),
             ),
-            // --- 2. explicit addressed ----------------------------------
             (
                 "explicit_addressed_listed_holds",
                 base.clone(),
@@ -919,7 +654,6 @@ mod tests {
                 false,
                 revoked(RevocationReason::SenderUnlisted),
             ),
-            // --- 3. follow-up -------------------------------------------
             (
                 "explicit_follow_up_listed_holds",
                 base.clone(),
@@ -947,7 +681,6 @@ mod tests {
                 false,
                 holds,
             ),
-            // --- 4. observation mandates need auto + enabled rules ------
             (
                 "inferred_with_auto_rules_holds",
                 base.clone(),
@@ -1014,7 +747,6 @@ mod tests {
                 false,
                 holds,
             ),
-            // --- 5. admission cells: >= original strength ---------------
             (
                 "observation_admission_cell_weakened_revokes",
                 PolicySnapshot::seal(
@@ -1091,7 +823,6 @@ mod tests {
                 false,
                 holds,
             ),
-            // --- 6. bots must remain listed + observation rules ---------
             (
                 "bot_delisted_revokes",
                 base.clone(),
@@ -1134,7 +865,6 @@ mod tests {
                 true,
                 revoked(RevocationReason::RuleDisabled),
             ),
-            // --- 7. snapshot lookups ------------------------------------
             (
                 "cells_come_from_the_actors_own_part",
                 PolicySnapshot::seal(
@@ -1142,8 +872,6 @@ mod tests {
                         rules: vec![rule("r1", AcceptMode::Auto, true)],
                     },
                     vec![
-                        // First part grants, but does not hold the actor:
-                        // a naive first-part lookup would wrongly hold here.
                         part("source-1", &["someone-else"], &[], default_cells()),
                         part("source-2", &["octocat"], &[], all_ignore_cells()),
                     ],
@@ -1173,7 +901,6 @@ mod tests {
                 false,
                 holds,
             ),
-            // --- 8. pause and operational state --------------------------
             (
                 "paused_policy_does_not_revoke_in_flight_work",
                 PolicySnapshot {
@@ -1201,8 +928,6 @@ mod tests {
         }
     }
 
-    /// The authoritative per-source path checks cells the snapshot cannot
-    /// resolve for an unlisted actor.
     #[test]
     fn revalidate_in_source_checks_cells_for_unlisted_actors() {
         let snapshot = base_snapshot();
@@ -1214,13 +939,10 @@ mod tests {
             Strength::Explicit,
             &[],
         );
-        // Snapshot path: the actor is in no digest, so the cell check is
-        // skipped rather than guessed.
         assert_eq!(
             revalidate(&stranger, &snapshot, true, false, false),
             Revalidation::Holds
         );
-        // Authoritative path: the weakened cell revokes.
         assert_eq!(
             revalidate_in_source(
                 &stranger,
@@ -1234,7 +956,6 @@ mod tests {
                 reason: RevocationReason::CellWeakened
             }
         );
-        // And the still-granting cell holds.
         assert_eq!(
             revalidate_in_source(
                 &stranger,
@@ -1286,8 +1007,6 @@ mod tests {
         assert!(set.find("missing").is_none());
     }
 
-    // --- serde roundtrips ---------------------------------------------------
-
     #[test]
     fn accept_mode_roundtrips_as_snake_case() {
         for (mode, label) in [
@@ -1307,9 +1026,6 @@ mod tests {
 
     #[test]
     fn accept_mode_defaults_to_observe() {
-        // The default is observable through `Rule`'s serde field default: a
-        // rule deserialized from a partial object carries `Observe` (an enum
-        // itself has no "missing field" representation).
         let back: Rule = serde_json::from_value(serde_json::json!({"id": "r1"})).unwrap();
         assert_eq!(
             back.mode,
@@ -1381,7 +1097,6 @@ mod tests {
             Strength::Inferred,
         );
         assert!(observed.observation);
-        // Round-trips, and collapses back onto the canonical basis.
         let back: MandateBasis =
             serde_json::from_value(serde_json::to_value(&observed).unwrap()).unwrap();
         assert_eq!(back, observed);
@@ -1391,7 +1106,6 @@ mod tests {
                 row: AdmissionRow::ListedUnaddressed
             }
         );
-        // From a real mandate: inferred strength marks the observation.
         let provenance = MandateBasis::from(&mandate(Basis::Bot, Strength::Inferred, &["r1"]));
         assert_eq!(provenance.basis, Basis::Bot);
         assert!(provenance.observation);
@@ -1415,7 +1129,6 @@ mod tests {
         let back: Revalidation = serde_json::from_value(revoked).unwrap();
         assert_eq!(back.reason(), Some(RevocationReason::CellWeakened));
 
-        // A stored record missing the reason still deserializes.
         let sparse: Revalidation =
             serde_json::from_value(serde_json::json!({ "revoked": {} })).unwrap();
         assert_eq!(sparse.reason(), Some(RevocationReason::SourceOff));

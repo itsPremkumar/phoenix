@@ -1,13 +1,6 @@
-//! Generic model fetching from OpenAI-compatible endpoints.
-//!
-//! Provides a reusable function to fetch model lists from any
-//! OpenAI-compatible `/v1/models` endpoint or Ollama `/api/tags`.
-//! Used by custom providers, Ollama, onboarding, and the /models dialog.
-
 use reqwest::Client;
 use std::time::Duration;
 
-/// Response shape for OpenAI-compatible `/v1/models` endpoint.
 #[derive(serde::Deserialize)]
 pub(crate) struct OpenAIModelsResponse {
     pub data: Vec<OpenAIModelEntry>,
@@ -20,7 +13,6 @@ pub(crate) struct OpenAIModelEntry {
     pub created: i64,
 }
 
-/// Response shape for Ollama `/api/tags` endpoint.
 #[derive(serde::Deserialize)]
 pub(crate) struct OllamaModelsResponse {
     pub models: Vec<OllamaModelEntry>,
@@ -31,9 +23,6 @@ pub(crate) struct OllamaModelEntry {
     pub name: String,
 }
 
-/// Natural version sort: extracts numeric segments and compares numerically.
-/// So "3.7" > "3.6" > "3.5", "32B" > "14B" > "8B", "max" > "plus" by position.
-/// Returns newest-first ordering (descending).
 fn version_sort_key(name: &str) -> Vec<(isize, String)> {
     let lower = name.to_lowercase();
     let mut segments = Vec::new();
@@ -66,14 +55,12 @@ fn version_sort_key(name: &str) -> Vec<(isize, String)> {
         }
     }
 
-    // Negate numeric segments for descending order (newest first)
     segments
         .into_iter()
         .map(|(n, s)| if n >= 0 { (-n, s) } else { (n, s) })
         .collect()
 }
 
-/// Normalize a base URL by stripping trailing slashes and common API path suffixes.
 pub(crate) fn normalize_base_url(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     base.strip_suffix("/v1/chat/completions")
@@ -83,14 +70,6 @@ pub(crate) fn normalize_base_url(base_url: &str) -> String {
         .to_string()
 }
 
-/// Fetch model names from an OpenAI-compatible endpoint.
-///
-/// Strategy:
-/// 1. Try `{base_url}/v1/models` (OpenAI standard)
-/// 2. Fall back to `{base_url}/api/tags` (Ollama native)
-///
-/// Returns sorted model names (newest first by `created` timestamp for OpenAI,
-/// alphabetical for Ollama). Returns empty vec on failure.
 pub async fn fetch_models_from_endpoint(base_url: &str, api_key: Option<&str>) -> Vec<String> {
     let base = normalize_base_url(base_url);
 
@@ -105,7 +84,6 @@ pub async fn fetch_models_from_endpoint(base_url: &str, api_key: Option<&str>) -
         return Vec::new();
     };
 
-    // Attempt 1: OpenAI-compatible /v1/models
     let models_url = format!("{}/v1/models", base);
     tracing::debug!("[model_fetch] trying OpenAI-compatible: {}", models_url);
 
@@ -120,7 +98,6 @@ pub async fn fetch_models_from_endpoint(base_url: &str, api_key: Option<&str>) -
         Ok(resp) if resp.status().is_success() => match resp.json::<OpenAIModelsResponse>().await {
             Ok(body) if !body.data.is_empty() => {
                 let mut entries = body.data;
-                // Use created timestamps if meaningful (not all zero/identical), else version sort
                 let timestamps_useful = entries.iter().any(|e| e.created > 0)
                     && entries.windows(2).any(|w| w[0].created != w[1].created);
                 if timestamps_useful {
@@ -158,7 +135,6 @@ pub async fn fetch_models_from_endpoint(base_url: &str, api_key: Option<&str>) -
         }
     }
 
-    // Attempt 2: Ollama /api/tags
     let ollama_url = format!("{}/api/tags", base);
     tracing::debug!("[model_fetch] trying Ollama: {}", ollama_url);
 

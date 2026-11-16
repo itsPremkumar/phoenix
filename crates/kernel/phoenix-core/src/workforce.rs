@@ -1,22 +1,8 @@
-//! Workforce domain: durable bot profiles, swarms and agent-to-agent messages.
-//!
-//! A *bot* is an operator-owned agent profile. A *swarm* binds a bounded set of bots to one
-//! goal's task graph. Task assignment (`tasks.assigned_bot`) selects the execution-time model
-//! and budget for a claim; it never grants tools or permissions beyond the host tool policy.
-//!
-//! State transitions are validated in code, exactly like the run/task/goal machines, so an
-//! invalid transition is a precise programming error rather than a silent row write.
-
 use serde::{Deserialize, Serialize};
 
 use crate::budget::Budget;
 use crate::error::{PhoenixError, Result};
 
-/// Lifecycle state of a bot profile.
-///
-/// `active` and `sleeping` are dispatchable; a sleeping bot is woken by claiming its work.
-/// `suspended` and `archived` refuse new dispatch. Independence from the kill switch: the kill
-/// switch pauses dispatch without changing lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BotState {
@@ -47,7 +33,6 @@ impl BotState {
         })
     }
 
-    /// Whether this bot may receive new task claims.
     pub fn is_dispatchable(&self) -> bool {
         matches!(self, BotState::Active | BotState::Sleeping)
     }
@@ -83,7 +68,6 @@ impl BotState {
     }
 }
 
-/// Lifecycle state of a swarm bound to a goal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SwarmState {
@@ -187,41 +171,22 @@ impl SwarmState {
     }
 }
 
-/// A change to a bot profile.
-///
-/// The patch belongs with the bot's other words, because three crates speak it:
-/// the plugin that owns the bot, the storage layer that writes it, and the API
-/// that receives it. One definition, so a patch that the storage layer accepts
-/// is exactly the patch the plugin sent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct BotPatch {
-    /// The bot's display name.
     pub display_name: Option<String>,
-    /// The bot's role.
     pub role: Option<String>,
-    /// The bot's soul.
     pub soul: Option<String>,
-    /// The bot's model.
     pub model: Option<String>,
-    /// The bot's department.
     pub department: Option<String>,
-    /// The capabilities the bot asks for.
     pub capabilities: Option<Vec<String>>,
-    /// The toolsets the bot may use.
     pub toolsets: Option<Vec<String>>,
-    /// The skills the bot may use.
     pub skills: Option<Vec<String>>,
-    /// The bot's resource budget.
     pub budget: Option<Budget>,
-    /// How many tasks the bot may hold at once.
     pub max_concurrency: Option<u32>,
-    /// The bot's metadata.
     pub metadata: Option<serde_json::Value>,
 }
 
-/// Kind of an agent-to-agent message. Direct messages default to `note`; blackboard posts
-/// default to `observation`, matching Alpha's swarm message plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMessageKind {
@@ -260,14 +225,11 @@ impl AgentMessageKind {
         })
     }
 
-    /// The default kind for a blackboard post on a swarm topic.
     pub fn blackboard_default() -> Self {
         AgentMessageKind::Observation
     }
 }
 
-/// Delivery state of a direct message. Broadcast blackboard posts are posted (unread) and can
-/// still be read/acked by member bots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMessageStatus {
@@ -295,10 +257,8 @@ impl AgentMessageStatus {
     }
 }
 
-/// Maximum message body, matching Alpha's DM body bound.
 pub const MAX_MESSAGE_CHARS: usize = 16_000;
 
-/// Bot names are lowercase `[a-z0-9_-]{1,64}` and unique across the registry.
 pub fn normalize_bot_name(raw: &str) -> Result<String> {
     let name = raw.trim().to_ascii_lowercase();
     if name.is_empty() || name.len() > 64 {

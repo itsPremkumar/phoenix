@@ -1,8 +1,3 @@
-//! Shared HTTP transport for fixed clients and route-aware pools, with optional response limits.
-//!
-//! Each request's limit applies to observed body bytes, including unsuccessful responses;
-//! declared content lengths are only an additional early-rejection check.
-
 use crate::HttpResponse;
 use crate::RouteAwareClientPool;
 use crate::RouteAwareRequestError;
@@ -66,7 +61,6 @@ impl ReqwestTransport {
         }
     }
 
-    /// Uses the pool to resolve the route for every request and redirect URL.
     pub fn from_route_aware_client_pool(client: RouteAwareClientPool) -> Self {
         Self {
             client: TransportClient::RouteAware(Box::new(client)),
@@ -191,10 +185,7 @@ impl HttpTransport for ReqwestTransport {
                 Err(
                     error @ (TransportError::ResponseTooLarge { .. } | TransportError::Policy(_)),
                 ) => return Err(error),
-                // Keep bounded diagnostic-body failures from hiding HTTP auth/retry status.
                 Err(_) if response_body_limit_bytes.is_some() => None,
-                // TODO(anp): Preserve retry advice on body failures without changing their
-                // network/timeout classification to HTTP status handling.
                 Err(error) => return Err(error),
             };
             return Err(TransportError::Http {
@@ -225,8 +216,6 @@ impl HttpTransport for ReqwestTransport {
             let body = match response_body_limit_bytes {
                 Some(max_bytes) => match bounded_response_bytes(resp, max_bytes).await {
                     Ok(bytes) => {
-                        // Reuse the unbounded path's charset, BOM and replacement decoding,
-                        // but only after the body has passed the byte limit.
                         let mut buffered = http::Response::new(bytes);
                         *buffered.headers_mut() = headers.clone();
                         reqwest::Response::from(buffered).text().await.ok()
@@ -235,7 +224,6 @@ impl HttpTransport for ReqwestTransport {
                         error @ (TransportError::ResponseTooLarge { .. }
                         | TransportError::Policy(_)),
                     ) => return Err(error),
-                    // A failed diagnostic body must not hide HTTP auth or retry semantics.
                     Err(_) => None,
                 },
                 None => match resp.text().await {

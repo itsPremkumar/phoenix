@@ -1,32 +1,15 @@
-//! Proves that the Windows scheduled-task action Phoenix registers really runs.
-//!
-//! The action is built from paths that routinely contain spaces — a Windows account
-//! name, a program directory, an application-data directory — and Task Scheduler
-//! parses the action string itself. A rendering that looks right and a task that
-//! never starts are indistinguishable from the outside, so the action is registered
-//! here, run, and the result is read back.
-//!
-//! Registering a task is a machine-level side effect, so the test only runs when
-//! `PHOENIX_SCHEDULED_TASK_TESTS=1` is set. Everything it creates is removed again,
-//! including the task itself.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use phoenix_config::RestartPolicy;
 use phoenix_supervisor::service::{windows_task_command, windows_task_launcher, ServiceSpec};
 
-/// Whether the operator asked for this test to run.
 fn enabled() -> bool {
     std::env::var("PHOENIX_SCHEDULED_TASK_TESTS")
         .map(|value| value.trim() == "1")
         .unwrap_or(false)
 }
 
-/// A directory the test can write into.
-///
-/// The system temporary root is not writable on every machine, so the build
-/// directory is used as the fallback.
 fn temporary_directory() -> tempfile::TempDir {
     let mut candidates = vec![std::env::temp_dir()];
     if let Ok(executable) = std::env::current_exe() {
@@ -54,7 +37,6 @@ fn temporary_directory() -> tempfile::TempDir {
     );
 }
 
-/// The script the launcher runs. It records what the action actually gave it.
 fn write_probe(script: &Path, marker: &Path) {
     let body = format!(
         "@echo off\r\necho CONFIG=%PHOENIX_CONFIG%> \"{}\"\r\necho CWD=%CD%>> \"{}\"\r\n",
@@ -64,7 +46,6 @@ fn write_probe(script: &Path, marker: &Path) {
     std::fs::write(script, body).expect("write the probe script");
 }
 
-/// Run a tool and report whether it succeeded.
 fn tool(program: &str, arguments: &[&str]) -> bool {
     std::process::Command::new(program)
         .args(arguments)
@@ -76,7 +57,6 @@ fn tool(program: &str, arguments: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// Register a task, reporting what Task Scheduler said.
 fn register(task: &str, action: &str) -> std::process::Output {
     std::process::Command::new("schtasks")
         .args([
@@ -88,7 +68,6 @@ fn register(task: &str, action: &str) -> std::process::Output {
         .expect("schtasks")
 }
 
-/// Wait for the probe to write its marker.
 fn wait_for_marker(marker: &Path) -> Option<String> {
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
@@ -148,10 +127,6 @@ fn the_registered_action_runs_the_program_in_the_pinned_workspace() {
         );
         let _ = tool("schtasks", &["/Delete", "/TN", &task, "/F"]);
         if message.contains("Access is denied") {
-            // Task Scheduler refuses to register a task for a process that runs below
-            // the medium integrity level, which is where a build tool's children land
-            // on a locked-down machine. The rendering is still checked by the unit
-            // tests; the registration itself needs an ordinary session.
             eprintln!("skipped: this process may not register a scheduled task: {message}");
             return;
         }
@@ -174,7 +149,6 @@ fn the_registered_action_runs_the_program_in_the_pinned_workspace() {
     );
 }
 
-/// The action must not depend on the environment the installer happened to have.
 #[test]
 fn the_launcher_carries_the_workspace_and_the_configuration() {
     let spec = ServiceSpec {

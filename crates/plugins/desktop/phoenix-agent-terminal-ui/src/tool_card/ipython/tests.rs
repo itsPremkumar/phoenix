@@ -167,8 +167,6 @@ fn sent_agent_messages_render_below_the_code() {
 
 #[test]
 fn sent_agent_message_receipts_share_the_viewer_relative_arrow() {
-    // Both receipt kinds render the shared `Agent message` label with
-    // the outgoing `↑` arrow (the operator's 2026-09-25 directive).
     for delivery in ["delivered", "queued"] {
         let details = json!({
             "status": "ok",

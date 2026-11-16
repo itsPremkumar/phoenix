@@ -1,43 +1,18 @@
-//! The bounded token-estimate memo.
-//!
-//! Ported from Hermes Agent's `agent/model_metadata_token_memo.py` and the
-//! `_MSG_TOKENS_CACHE` it evicts for (MIT, © 2026 Nous Research). Token
-//! estimates are recomputed constantly — per message, per compaction pass —
-//! and the estimate for a given text never changes, so it is memoized.
-//!
-//! The upstream contract, kept here:
-//!
-//! * The cache is bounded, FIFO-evicting the oldest entry past the cap
-//!   (4 096 rows). An eviction never changes an estimate: the next lookup
-//!   recomputes the same value.
-//! * Text tokens and image counts are cached separately, so a recalibrated
-//!   per-image cost re-prices a message without invalidating its text row.
-//! * Rows for a closed conversation are forgotten, returning memory rather
-//!   than warming it forever. Hermes pins rows by object identity; Rust's
-//!   ownership retires them by key, which is the same guarantee with none of
-//!   the machinery.
-
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
-/// The row cap past which the oldest entry is evicted.
 pub const TOKENS_CACHE_MAX: usize = 4096;
 
-/// One memoized estimate: the text-token count and the image count, kept
-/// separate so a recalibrated per-image cost re-prices without invalidation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenEstimate {
     pub text_tokens: u64,
     pub images: u64,
 }
 
-/// A bounded FIFO memo from a content fingerprint to its estimate.
 #[derive(Debug, Default)]
 pub struct TokenMemo {
     entries: std::collections::HashMap<u64, TokenEstimate>,
     order: VecDeque<u64>,
-    /// A text fingerprint to every row it produced, so forgetting a retired
-    /// conversation's texts drops all of their image-count variants at once.
     by_text: std::collections::HashMap<u64, Vec<u64>>,
 }
 
@@ -59,8 +34,6 @@ impl TokenMemo {
         Self::default()
     }
 
-    /// The estimate for `(text, images)`, computing and memoizing it when
-    /// absent. The estimate itself is the curated chars-per-token heuristic.
     pub fn get_or_estimate(&mut self, text: &str, images: u64) -> TokenEstimate {
         let key = fingerprint(text, images);
         if let Some(hit) = self.entries.get(&key) {
@@ -93,9 +66,6 @@ impl TokenMemo {
         }
     }
 
-    /// Forget every row whose text was pinned by a conversation that closed.
-    /// Every image-count variant of each text goes with it. Returns how many
-    /// rows were dropped.
     pub fn forget(&mut self, texts: impl IntoIterator<Item = impl AsRef<str>>) -> usize {
         let mut dropped = 0;
         for text in texts {
@@ -112,17 +82,14 @@ impl TokenMemo {
         dropped
     }
 
-    /// How many rows the memo holds.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Whether the memo holds nothing.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Drop every row.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
@@ -145,19 +112,14 @@ mod tests {
         );
         assert_eq!(first.images, 2);
         assert_eq!(memo.len(), 1);
-        // A second lookup is the same value (a hit).
         assert_eq!(memo.get_or_estimate(&text, 2), first);
         assert_eq!(memo.len(), 1);
-        // The image count is part of the key.
         let other = memo.get_or_estimate(&text, 3);
         assert_eq!(other.images, 3);
         assert_eq!(memo.len(), 2);
-        // Forgetting the text drops both rows.
         let dropped = memo.forget([&text]);
         assert_eq!(dropped, 2);
         assert!(memo.is_empty());
-        // The same estimate recomputes after the forget — eviction never
-        // changes a value.
         assert_eq!(memo.get_or_estimate(&text, 2), first);
     }
 
@@ -170,7 +132,6 @@ mod tests {
             memo.get_or_estimate(&format!("message body {index}"), 0);
         }
         assert_eq!(memo.len(), TOKENS_CACHE_MAX);
-        // `first` was the oldest: it is gone.
         let before = memo.len();
         memo.get_or_estimate(&first, 0);
         assert_eq!(memo.len(), before, "a re-insert replaces an evicted row");

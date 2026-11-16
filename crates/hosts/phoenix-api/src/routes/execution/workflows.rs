@@ -1,8 +1,3 @@
-//! The workflow routes: durable plan graphs, runs, triggers and quarantine.
-//!
-//! A run advances through a persisted state machine, so it survives a restart and can be
-//! replayed, forked, compensated or recovered. Every state change is journalled.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -18,10 +13,8 @@ use phoenix_storage_surrealdb::{
 
 use crate::AppState;
 
-/// The workflow routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Collections.
         .route("/api/workflows", get(list_workflows).post(create_workflow))
         .route("/api/workflows/runs", get(list_runs).post(start_run))
         .route(
@@ -38,7 +31,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/workflows/hydrate", post(hydrate))
         .route("/api/workflows/simulate", post(simulate))
         .route("/api/workflows/turns", post(turns))
-        // One workflow.
         .route(
             "/api/workflows/{workflow_id}",
             get(get_workflow).delete(delete_workflow),
@@ -51,7 +43,6 @@ pub fn router() -> Router<AppState> {
             "/api/workflows/{workflow_id}/plans/{version}/diff",
             get(plan_diff),
         )
-        // One run.
         .route("/api/workflows/runs/{run_id}", get(get_run))
         .route("/api/workflows/runs/{run_id}/step", post(step_run))
         .route("/api/workflows/runs/{run_id}/resume", post(resume_run))
@@ -91,7 +82,6 @@ pub fn router() -> Router<AppState> {
             "/api/workflows/runs/{run_id}/worktrees/{node_id}/release",
             post(release_worktree),
         )
-        // Triggers.
         .route(
             "/api/workflows/triggers/{trigger_id}",
             get(get_trigger).delete(delete_trigger),
@@ -108,7 +98,6 @@ pub fn router() -> Router<AppState> {
             "/api/workflows/triggers/{trigger_id}/fire",
             post(fire_trigger),
         )
-        // Quarantine.
         .route("/api/workflows/quarantine/{record_id}", get(get_quarantine))
         .route(
             "/api/workflows/quarantine/{record_id}/discard",
@@ -120,20 +109,17 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Body of `POST /api/workflows`.
 #[derive(Debug, Deserialize)]
 pub struct CreateWorkflow {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// The plan graph: `{"nodes": {...}, "edges": [...]}`.
     #[serde(default)]
     pub graph: Option<Value>,
     #[serde(default)]
     pub executor: Option<String>,
 }
 
-/// Body of `POST /api/workflows/{id}/plans`.
 #[derive(Debug, Deserialize)]
 pub struct CreatePlan {
     #[serde(default)]
@@ -144,7 +130,6 @@ pub struct CreatePlan {
     pub author: Option<String>,
 }
 
-/// Body of `POST /api/workflows/{id}/plans` — a run request.
 #[derive(Debug, Deserialize)]
 pub struct StartRun {
     #[serde(default)]
@@ -153,7 +138,6 @@ pub struct StartRun {
     pub plan_version: Option<i64>,
 }
 
-/// Query for `GET /api/workflows/runs`.
 #[derive(Debug, Deserialize)]
 pub struct RunsQuery {
     #[serde(default)]
@@ -162,7 +146,6 @@ pub struct RunsQuery {
     pub limit: Option<usize>,
 }
 
-/// Query for `GET /api/workflows/{id}/plans/{version}/diff`.
 #[derive(Debug, Deserialize)]
 pub struct DiffQuery {
     #[serde(default)]
@@ -269,7 +252,6 @@ async fn create_plan(
     else {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     };
-    // The next plan version is one past the highest.
     let existing = state
         .workflows()
         .list_workflow_plans(&workflow.id)
@@ -779,8 +761,6 @@ async fn run_events_durable(State(state): State<AppState>, Path(run_id): Path<St
         .list_workflow_run_events(&run.id, 5000)
         .await
         .unwrap_or_default();
-    // The durable stream carries the persisted event journal plus the run's own record, so a
-    // consumer can rebuild the run's history from one source.
     Json(json!({
         "id": run.id,
         "durable": true,
@@ -842,9 +822,6 @@ async fn bind_project(
     if project_id.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the project id is required");
     }
-    // The project registry is backend-neutral and optional: when one is
-    // configured the link is validated against it, and without one the run
-    // still records the project id the caller asked for.
     if let Some(projects) = state.project_repository.as_ref() {
         if projects
             .get_project(project_id)
@@ -1033,7 +1010,6 @@ async fn fire_trigger(State(state): State<AppState>, Path(trigger_id): Path<Stri
         .workflows()
         .mark_workflow_trigger_fired(&trigger_id, None)
         .await;
-    // Firing a trigger starts a run of its workflow.
     let run = WorkflowRunRow {
         id: format!("wfr_{}", uuid::Uuid::now_v7().simple()),
         workflow_id: trigger.workflow_id.clone(),
@@ -1189,7 +1165,6 @@ async fn dynamic_execute(State(state): State<AppState>, Json(body): Json<Value>)
 }
 
 async fn dynamic_perceive(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    // Perception reads the current world and proposes a graph; it never executes anything.
     let workflows = state
         .workflows()
         .list_workflows(200)

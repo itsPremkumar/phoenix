@@ -1,10 +1,3 @@
-//! The real-workspace run of the architecture gates G2–G6.
-//!
-//! The unit tests in `gates.rs` prove the parsing and ratchet logic. These tests prove
-//! the committed baselines still describe reality: a new engine dependency, a new
-//! Surreal-touching file, a newly dead dependency, a new SurrealDB version skew or a
-//! grown compat-shim count fails here, with the same output as every other test.
-
 use std::collections::BTreeMap;
 
 use phoenix_arch_tests::gates::{
@@ -130,9 +123,6 @@ fn g8_no_new_unreachable_crates() {
 
 #[test]
 fn g8_every_unwired_crate_is_declared_with_a_reason() {
-    // A crate without a consumer is a feature that was written and never wired
-    // in. Deleting one loses that work, so every one of them is declared, with a
-    // reason, in a manifest a reviewer can read.
     let manifest = repo_root()
         .join("crates")
         .join("kernel")
@@ -161,9 +151,6 @@ fn g8_every_unwired_crate_is_declared_with_a_reason() {
 
 #[test]
 fn g9_every_compat_shim_resolves() {
-    // A shim is a name that keeps old code compiling. If the module behind it is
-    // gone, the name resolves to nothing — so this check is absolute, not a
-    // ratchet: a shim that does not resolve is wrong the moment it appears.
     let findings = gates::unresolved_shim_findings(&repo_root(), &members());
     assert!(
         findings.is_empty(),
@@ -173,9 +160,6 @@ fn g9_every_compat_shim_resolves() {
 
 #[test]
 fn g10_every_crate_says_what_it_is() {
-    // A crate that is not in the manifest does not exist as far as the gates are
-    // concerned. The manifest is the difference between a tree that is known and
-    // one that is merely present.
     let manifest = repo_root().join("crates").join("OWNERS.toml");
     let declared = gates::declared_crates(&manifest).expect("the owners manifest parses");
     let findings = gates::crate_declaration_findings(&repo_root(), &declared);
@@ -187,8 +171,6 @@ fn g10_every_crate_says_what_it_is() {
 
 #[test]
 fn g11_a_shadowing_crate_names_its_owner() {
-    // A reader who opens a crate has to be able to tell, from its description,
-    // that the implementation lives somewhere else.
     let manifest = repo_root().join("crates").join("OWNERS.toml");
     let declared = gates::declared_crates(&manifest).expect("the owners manifest parses");
     let findings = gates::shadow_description_findings(&repo_root(), &declared);
@@ -200,10 +182,6 @@ fn g11_a_shadowing_crate_names_its_owner() {
 
 #[test]
 fn g13_the_bot_vocabulary_has_one_owner() {
-    // Every word a bot is made of - its profile, its capabilities, its health,
-    // its inbox, its routines, its focus modes - is declared by exactly one
-    // crate. A re-export is not a declaration: a crate that uses the bot's word
-    // is doing the right thing.
     let findings = gates::bot_vocabulary_findings(&repo_root());
     assert!(
         findings.is_empty(),
@@ -213,13 +191,6 @@ fn g13_the_bot_vocabulary_has_one_owner() {
 
 #[test]
 fn g12_every_shared_name_has_a_decision() {
-    // A name that two crates declare is either one concept that is shared, or
-    // two concepts that happen to share a name. Nobody gets to leave it undecided,
-    // and a name decided `same` may only be declared by its owner.
-    //
-    // The gate is a ratchet: the names that still break their decision are in
-    // the baseline, and each collapse takes one out of it. A *new* breakage is
-    // a failure.
     let manifest = repo_root().join(gates::VOCABULARY_MANIFEST);
     let decisions = gates::vocabulary_decisions(&manifest).expect("the vocabulary manifest parses");
     let findings = gates::vocabulary_findings(&repo_root(), &decisions);
@@ -248,7 +219,6 @@ fn g12_every_shared_name_has_a_decision() {
     let _ = baseline;
 }
 
-/// The recorded G12 baseline.
 fn load_vocabulary_baseline() -> gates::VocabularyBaseline {
     let path = repo_root()
         .join("crates")

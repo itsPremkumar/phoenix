@@ -20,7 +20,6 @@ use std::{
 
 const WORKING_DIR_HEADER: &str = "agent-working-dir";
 
-/// Pluggable backend for MCP memory server persistence (SurrealDB in host runtimes).
 pub trait McpMemoryStore: Send + Sync {
     fn get(&self, key: &str) -> Option<String>;
     fn set(&self, key: &str, value: &str) -> io::Result<()>;
@@ -109,50 +108,34 @@ fn memory_error(error: io::Error) -> ErrorData {
     ErrorData::new(code, error.to_string(), None)
 }
 
-/// Parameters for the remember_memory tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RememberMemoryParams {
-    /// The category to store the memory in
     pub category: String,
-    /// The data to remember
     pub data: String,
-    /// Optional tags for the memory
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Whether to store globally or locally
     pub is_global: bool,
 }
 
-/// Parameters for the retrieve_memories tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RetrieveMemoriesParams {
-    /// The category to retrieve memories from (use "*" for all)
     pub category: String,
-    /// Whether to retrieve from global or local storage
     pub is_global: bool,
 }
 
-/// Parameters for the remove_memory_category tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RemoveMemoryCategoryParams {
-    /// The category to remove (use "*" for all)
     pub category: String,
-    /// Whether to remove from global or local storage
     pub is_global: bool,
 }
 
-/// Parameters for the remove_specific_memory tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RemoveSpecificMemoryParams {
-    /// The category containing the memory
     pub category: String,
-    /// The content of the memory to remove
     pub memory_content: String,
-    /// Whether to remove from global or local storage
     pub is_global: bool,
 }
 
-/// Memory MCP Server using official RMCP SDK
 #[derive(Clone)]
 pub struct MemoryServer {
     tool_router: ToolRouter<Self>,
@@ -225,7 +208,6 @@ impl MemoryServer {
         memory_router
     }
 
-    // Add a setter method for instructions
     pub fn set_instructions(&mut self, new_instructions: String) {
         self.instructions = new_instructions;
     }
@@ -437,7 +419,6 @@ impl MemoryServer {
         Ok(())
     }
 
-    /// Stores a memory with optional tags in a specified category
     #[tool(
         name = "remember_memory",
         description = "Stores a memory with optional tags in a specified category"
@@ -475,7 +456,6 @@ impl MemoryServer {
         ))]))
     }
 
-    /// Retrieves all memories from a specified category
     #[tool(
         name = "retrieve_memories",
         description = "Retrieves all memories from a specified category"
@@ -501,7 +481,6 @@ impl MemoryServer {
         ))]))
     }
 
-    /// Removes all memories within a specified category
     #[tool(
         name = "remove_memory_category",
         description = "Removes all memories within a specified category"
@@ -530,7 +509,6 @@ impl MemoryServer {
         Ok(CallToolResult::success(vec![ContentBlock::text(message)]))
     }
 
-    /// Removes a specific memory within a specified category
     #[tool(
         name = "remove_specific_memory",
         description = "Removes a specific memory within a specified category"
@@ -569,8 +547,6 @@ impl ServerHandler for MemoryServer {
             .with_instructions(self.instructions.clone())
     }
 }
-
-// Remove the old MemoryArgs struct since we're using the new parameter structs
 
 #[cfg(test)]
 mod tests {

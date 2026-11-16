@@ -1,5 +1,3 @@
-//! Reliable Outbox Delivery Loop with Exponential Backoff.
-
 use async_trait::async_trait;
 use std::sync::Arc;
 use tracing::{error, info, warn};
@@ -17,7 +15,6 @@ pub trait ChannelSender: Send + Sync {
     ) -> Result<serde_json::Value, String>;
 }
 
-/// Default mock channel sender for logging/local runs.
 pub struct LoggingChannelSender;
 
 #[async_trait]
@@ -48,7 +45,6 @@ impl OutboxDeliveryWorker {
         Self { repo, sender }
     }
 
-    /// Processes pending due outbox entries.
     pub async fn process_due_entries(&self, batch_size: usize) -> usize {
         let entries = match self.repo.fetch_due_outbox(batch_size).await {
             Ok(e) => e,
@@ -80,7 +76,6 @@ impl OutboxDeliveryWorker {
             }
             Err(err) => {
                 let attempts = item.attempts + 1;
-                // Exponential backoff: 2^min(attempts, 6) seconds
                 let backoff_secs = 1u64 << attempts.min(6);
                 warn!(
                     outbox_id = %item.id,

@@ -1,5 +1,3 @@
-//! Selects direct or routed HTTP execution and owns transport diagnostics.
-
 use http::HeaderMap;
 use http::HeaderName;
 use http::HeaderValue;
@@ -16,10 +14,6 @@ use crate::RouteAwareClientPool;
 
 pub type HttpError = crate::RouteAwareRequestError;
 
-/// Reusable HTTP client with shared tracing and request diagnostics.
-///
-/// Product callers should obtain this through [`crate::HttpClientFactory`] for a fixed
-/// destination or use [`crate::RouteAwareClientPool`] when request and redirect URLs can vary.
 #[derive(Clone, Debug)]
 pub struct HttpClient {
     pub(crate) backend: HttpClientBackend,
@@ -31,7 +25,6 @@ pub(crate) enum HttpClientBackend {
     Routed(Arc<RouteAwareClientPool>),
 }
 
-/// A resolved transport used by direct clients and the route cache.
 #[derive(Clone)]
 pub(crate) struct TransportClient {
     pub(crate) inner: reqwest::Client,
@@ -53,12 +46,10 @@ impl HttpClient {
         Self::from_parts(inner, RequestLogging::Enabled, HeaderMap::new())
     }
 
-    /// Suppresses diagnostics for endpoints whose URLs or headers may contain credentials.
     pub fn new_without_request_logging(inner: reqwest::Client) -> Self {
         Self::from_parts(inner, RequestLogging::Disabled, HeaderMap::new())
     }
 
-    /// Suppresses URL and response-header diagnostics while preserving this client's routing.
     pub fn without_request_logging(mut self) -> Self {
         match &mut self.backend {
             HttpClientBackend::Direct(client) => client.request_logging = RequestLogging::Disabled,

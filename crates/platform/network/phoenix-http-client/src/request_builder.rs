@@ -1,6 +1,3 @@
-//! Builds direct and routed requests without constructing a second transport client.
-//! Routed requests select their transport only when sent; debug output redacts their URLs.
-
 use bytes::Bytes;
 use futures::TryStream;
 use http::HeaderMap;
@@ -112,8 +109,6 @@ impl RequestBuilder {
         })
     }
 
-    /// Bounds route selection, connection establishment, and the response headers.
-    /// Use [`crate::HttpClientBuilder::connect_timeout`] to bound only connection establishment.
     pub fn timeout(self, timeout: Duration) -> Self {
         self.map(|request| {
             *request.request.timeout_mut() = Some(timeout);
@@ -168,7 +163,6 @@ impl RequestBuilder {
         })
     }
 
-    /// Sets a streaming body without exposing the underlying HTTP implementation.
     pub fn body_stream<S>(self, stream: S) -> Self
     where
         S: TryStream + Send + 'static,

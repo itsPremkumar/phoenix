@@ -1,24 +1,3 @@
-//! Reading a page.
-//!
-//! A URL is not a document. Fetching one may return a wall of JavaScript, a paywall, a
-//! CAPTCHA, a redirect to a country-specific page, or a document that is mostly
-//! navigation. Reading it well therefore means *trying* more than one way and keeping
-//! the one that produced prose.
-//!
-//! The cascade here is:
-//!
-//! 1. **Fetch directly.** Cheapest, always available, and the only way to read a page
-//!    that needs no rendering.
-//! 2. **Reduce locally.** The readability pass finds the main content of what arrived.
-//!    If it found prose, the page is read and the cascade stops.
-//! 3. **Ask a reader service.** When the page is a shell — a single paragraph, a script
-//!    that fills the page, a paywall notice — a reader service that renders the page
-//!    elsewhere can return the article. These are free, but they are shared and they
-//!    are slow, so they are the fallback and not the first try.
-//! 4. **Render locally.** A headless browser on this machine reads the page as a
-//!    browser would, with no third party involved. It is the last resort because it
-//!    costs a process and a few seconds.
-
 use std::time::Duration;
 
 use crate::extract::{self, Readable};
@@ -26,22 +5,12 @@ use crate::html;
 use crate::http::{WebClient, WebError};
 use crate::search::providers::get_with_browser_agent;
 
-/// How a page should be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchOptions {
-    /// The largest body that is read.
     pub max_bytes: usize,
-    /// How long the whole read may take.
     pub timeout: Duration,
-    /// Whether a reader service may be used.
     pub allow_reader_services: bool,
-    /// Whether a local browser may render the page.
     pub allow_browser: bool,
-    /// Whether `robots.txt` is honoured.
-    ///
-    /// It is off by default for a single page, because the caller named the URL and
-    /// the rules of a site govern a walk over that site rather than a request for one
-    /// page. A crawler turns it on.
     pub respect_robots: bool,
 }
 
@@ -57,19 +26,14 @@ impl Default for FetchOptions {
     }
 }
 
-/// How a page was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadMethod {
-    /// The page was fetched and reduced locally.
     Direct,
-    /// A reader service rendered the page.
     ReaderService,
-    /// A local browser rendered the page.
     Browser,
 }
 
 impl ReadMethod {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ReadMethod::Direct => "direct",
@@ -79,56 +43,35 @@ impl ReadMethod {
     }
 }
 
-/// A page that has been read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchedPage {
-    /// The URL that was asked for.
     pub requested_url: String,
-    /// The URL the content actually came from.
     pub final_url: String,
-    /// The HTTP status of the answer.
     pub status: u16,
-    /// The content type of the answer.
     pub content_type: String,
-    /// The title of the page.
     pub title: String,
-    /// The main content of the page.
     pub text: String,
-    /// The main content of the page as Markdown.
     pub markdown: String,
-    /// A short excerpt.
     pub excerpt: String,
-    /// The metadata the page carried.
     pub meta: extract::PageMeta,
-    /// How the page was read.
     pub method: ReadMethod,
-    /// The tables the page published.
     pub tables: Vec<extract::Table>,
-    /// The structured data the page declared.
     pub structured_data: Vec<serde_json::Value>,
-    /// The links the page held, as `(text, url)` pairs.
     pub links: Vec<(String, String)>,
 }
 
 impl FetchedPage {
-    /// The number of words in the page.
     pub fn word_count(&self) -> usize {
         extract::count_words(&self.text)
     }
 }
 
-/// The reader services that are tried, in order.
 const READER_SERVICES: &[(&str, &str)] = &[
     ("jina", "https://r.jina.ai/"),
     ("markdown_new", "https://markdown.new/"),
     ("defuddle", "https://defuddle.md/"),
 ];
 
-/// Read a page.
-///
-/// The result is the best prose the cascade could find. A page that cannot be read is
-/// an error, not an empty page: an empty page and a broken page are different facts and
-/// a caller has to be able to tell them apart.
 pub async fn fetch(
     client: &WebClient,
     url: &str,
@@ -152,8 +95,6 @@ pub async fn fetch(
     let final_url = response.url.clone();
     let body = response.text();
 
-    // A page that is not HTML is returned as it is: a PDF or a JSON document is data,
-    // and reducing it as markup would throw it away.
     if !content_type.is_empty()
         && !content_type.contains("html")
         && !content_type.contains("xml")
@@ -189,14 +130,12 @@ pub async fn fetch(
         ));
     }
 
-    // The page is a shell. Try a reader service.
     if options.allow_reader_services {
         if let Some(page) = read_with_reader_service(client, url, options).await {
             return Ok(page);
         }
     }
 
-    // Then try rendering it here.
     #[cfg(feature = "browser")]
     if options.allow_browser {
         if let Ok(Some(page)) = crate::browser::render(client, url, options).await {
@@ -204,8 +143,6 @@ pub async fn fetch(
         }
     }
 
-    // Nothing better was found: the shell is the best we have, and it is returned
-    // rather than discarded, because a title and a link are still useful.
     Ok(page_from(
         url,
         &final_url,
@@ -217,11 +154,6 @@ pub async fn fetch(
     ))
 }
 
-/// Whether a site's own rules allow a page to be fetched.
-///
-/// A site that publishes no rules allows everything, and a rules file that cannot be
-/// read is treated as absent: refusing to read a page because a server returned an
-/// error would make the tool useless exactly when it is needed.
 async fn robots_allow(client: &WebClient, url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
@@ -231,7 +163,6 @@ async fn robots_allow(client: &WebClient, url: &str) -> bool {
     rules.is_allowed(&path, crate::http::DEFAULT_USER_AGENT)
 }
 
-/// Build the fetched page from a readable result.
 fn page_from(
     requested_url: &str,
     final_url: &str,
@@ -258,17 +189,13 @@ fn page_from(
     }
 }
 
-/// Whether a readable result carries enough prose to be worth returning.
 fn is_substantial(readable: &Readable) -> bool {
     if readable.word_count >= 60 {
         return true;
     }
-    // A short page is still worth returning when it has a title and a few words, as
-    // long as it is not obviously a wall.
     readable.word_count >= 25 && !readable.text.contains("Enable JavaScript")
 }
 
-/// Ask a reader service to render the page.
 async fn read_with_reader_service(
     client: &WebClient,
     url: &str,
@@ -322,10 +249,6 @@ async fn read_with_reader_service(
     None
 }
 
-/// Split a reader service's output into its title and its content.
-///
-/// The services answer with a small header — `Title:` and `URL Source:` — and then the
-/// content, and the header is not part of the article.
 pub fn split_reader_output(body: &str) -> (String, String) {
     let mut title = String::new();
     let mut content = String::new();
@@ -364,7 +287,6 @@ pub fn split_reader_output(body: &str) -> (String, String) {
     (title, content.trim().to_string())
 }
 
-/// Read a page with a browser-like agent, for the hosts that block unknown agents.
 pub async fn fetch_with_browser_agent(
     client: &WebClient,
     url: &str,
@@ -384,7 +306,6 @@ pub async fn fetch_with_browser_agent(
     ))
 }
 
-/// Collect the links of a page, resolved against the page's URL.
 pub fn links_of(page_html: &str, base_url: &str) -> Vec<String> {
     let root = html::parse(page_html);
     let mut out = Vec::new();

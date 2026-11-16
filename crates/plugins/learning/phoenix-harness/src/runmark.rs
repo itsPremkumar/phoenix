@@ -1,21 +1,11 @@
-//! Trial identity: was this rollout finished, and by this configuration?
-//!
-//! Completion is recorded explicitly by the code that observed the run return; the presence of
-//! an output directory is not enough. The marker also fingerprints the harness that produced
-//! the rollout, so a rollout from a different configuration is never reused as if it were one
-//! of ours.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The marker key suffix beside a finished rollout's artefacts.
 pub const MARK: &str = ".adapt_complete";
 
-/// The marker schema version. A marker with a different version is not reusable.
 pub const VERSION: u32 = 1;
 
-/// Pluggable backend for rollout completion marks (SurrealDB in host runtimes).
 pub trait RunmarkBackend: Send + Sync {
     fn save_mark(&self, key: &str, mark: &Mark) -> std::io::Result<()>;
     fn load_mark(&self, key: &str) -> Option<Mark>;
@@ -35,24 +25,16 @@ fn memory_marks() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf
     MEMORY_MARKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// The recorded completion of one rollout.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mark {
-    /// The marker schema version.
     pub version: u32,
-    /// The run id the marker was written for.
     pub run_id: String,
-    /// When the run finished, as a unix timestamp.
     pub at: f64,
-    /// The fingerprint of the harness that produced the rollout.
     pub harness: String,
-    /// Anything the adapter recorded alongside the completion.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub extra: serde_json::Value,
 }
 
-/// The fingerprint of the harness that produced a rollout; `None` means a base rollout on the
-/// inherited harness, which digests to the shared value `base`.
 pub fn harness_identity(harness_dir: Option<&Path>) -> String {
     match harness_dir {
         None => "base".to_string(),
@@ -61,7 +43,6 @@ pub fn harness_identity(harness_dir: Option<&Path>) -> String {
     }
 }
 
-/// Record that `run_id` finished at `where`. Call only after the runner returned normally.
 pub fn mark_complete(
     where_: &Path,
     run_id: &str,
@@ -90,7 +71,6 @@ pub fn mark_complete(
     Ok(final_)
 }
 
-/// The recorded completion of the rollout at `where`, when there is one.
 pub fn read_mark(where_: &Path) -> Option<Mark> {
     let final_ = where_.join(MARK);
     if let Some(backend) = RUNMARK_BACKEND.get() {
@@ -102,10 +82,6 @@ pub fn read_mark(where_: &Path) -> Option<Mark> {
         .and_then(|guard| guard.get(&final_).cloned())
 }
 
-/// Whether the artefacts at `where` may be reused: a current marker naming the same harness.
-///
-/// `harness_dir = None` checks against the shared base identity, because that is what the
-/// caller believes produced the run.
 pub fn is_complete(where_: &Path, harness_dir: Option<&Path>) -> bool {
     let Some(mark) = read_mark(where_) else {
         return false;
@@ -116,7 +92,6 @@ pub fn is_complete(where_: &Path, harness_dir: Option<&Path>) -> bool {
     mark.harness == harness_identity(harness_dir)
 }
 
-/// A sentence for a log line explaining why `where` is or is not reusable.
 pub fn why_not(where_: &Path, harness_dir: Option<&Path>) -> String {
     let Some(mark) = read_mark(where_) else {
         return format!("no {MARK} -- never finished, or finished before completion was recorded");
@@ -134,7 +109,6 @@ pub fn why_not(where_: &Path, harness_dir: Option<&Path>) -> String {
     "reusable".to_string()
 }
 
-/// Whether a path is a harness byproduct that must not change its identity.
 pub fn is_byproduct(path: &Path) -> bool {
     path.components()
         .any(|part| part.as_os_str() == "__pycache__")
@@ -161,7 +135,6 @@ mod tests {
         assert!(is_complete(&run_dir, None));
         assert_eq!(why_not(&run_dir, None), "reusable");
 
-        // A different configuration's fingerprint is not this marker's fingerprint.
         let other = dir.path().join("other-harness");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("systemprompt.md"), "different").unwrap();
@@ -172,7 +145,6 @@ mod tests {
     #[test]
     fn a_partial_marker_is_never_written() {
         let dir = tempfile::tempdir().unwrap();
-        // The temporary file is renamed into place; nothing partial is left readable.
         let entries: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(|entry| entry.ok())

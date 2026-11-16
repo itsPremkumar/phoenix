@@ -1,13 +1,3 @@
-//! Host-side runtime composition for the `phoenix tui` command.
-//!
-//! [`TuiRuntimeAdapter`] owns process composition — the store, the model
-//! router, the plugin-hosted tooling, and the guardian approval reviewer — and
-//! implements [`phoenix_tui_session::TuiSession`] over them. The terminal
-//! driver consumes the session contract, never the runtime types, so the
-//! presentation layer has one versioned seam and approval decisions keep
-//! flowing through the same policy and audit path as every other execution
-//! surface.
-
 use anyhow::Result;
 use async_trait::async_trait;
 use phoenix_agent::AgentRunner;
@@ -20,20 +10,17 @@ use phoenix_tui_session::{
 };
 use std::sync::{Arc, Mutex};
 
-/// Composed runtime services consumed by the CLI terminal interface.
 pub(crate) struct TuiRuntimeAdapter {
     agent: AgentRunner,
     store: Store,
     known_models: Vec<String>,
     default_model: Option<String>,
-    /// The cancellation token of the turn started by the last `submit`.
     active_turn: Arc<Mutex<Option<Arc<tokio_util::sync::CancellationToken>>>>,
     _plugin_host: phoenix_plugins::PluginHost,
     _statuses: Vec<phoenix_plugins::PluginStatus>,
 }
 
 impl TuiRuntimeAdapter {
-    /// Construct the model, tool, approval, and storage services used by the current CLI TUI.
     pub(crate) async fn build(config: &Config) -> Result<Self> {
         let (store, _ephemeral) = crate::exec::open_store(config, false).await?;
         let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
@@ -51,9 +38,6 @@ impl TuiRuntimeAdapter {
         ))
     }
 
-    /// Wire one composed set of services into a session. Split from
-    /// [`Self::build`] so tests can compose the same session over a scripted
-    /// provider and an ephemeral store.
     fn compose(
         store: Store,
         config: Config,
@@ -91,8 +75,6 @@ impl TuiRuntimeAdapter {
     }
 }
 
-/// Map one runtime stream event onto the session contract. `None` for events
-/// with no presentation meaning (`ContextFragments`).
 fn stream_event_from_runtime(event: phoenix_agent::AgentStreamEvent) -> Option<TuiStreamEvent> {
     match event {
         phoenix_agent::AgentStreamEvent::Started { run_id } => {
@@ -209,8 +191,6 @@ impl TuiSession for TuiRuntimeAdapter {
                     break;
                 }
             }
-            // The turn ended; a later `cancel` must not pretend to stop a
-            // newer turn, so only this turn's token is retired.
             let mut active = active_turn
                 .lock()
                 .expect("the active-turn lock is not poisoned");
@@ -308,10 +288,6 @@ impl TuiSession for TuiRuntimeAdapter {
 
 #[cfg(test)]
 mod tests {
-    // The tests below execute real agent turns, and the turn pipeline requires
-    // a multi-thread runtime (a current-thread `#[tokio::test]` deadlocks it —
-    // the production driver and `phoenix exec` already run multi-threaded), so
-    // every turn-running test declares the multi-thread flavor explicitly.
     use super::*;
     use async_trait::async_trait;
     use phoenix_models::{ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry};
@@ -320,8 +296,6 @@ mod tests {
     use std::sync::Mutex as StdMutex;
     use tempfile::tempdir;
 
-    /// A scripted provider: one streamed answer per call, so a turn completes
-    /// without any configured external model.
     struct ScriptedProvider {
         responses: StdMutex<VecDeque<String>>,
     }
@@ -384,8 +358,6 @@ mod tests {
         }
     }
 
-    /// Compose a real session over an ephemeral store and a scripted provider:
-    /// the same wiring `build` performs, minus the process-level config.
     fn compose_session<P: ChatProvider + 'static>(
         store: Store,
         provider: Arc<P>,
@@ -450,8 +422,6 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelling_the_active_turn_ends_it_cancelled() {
-        // The provider's stream never yields, so the cancel is what ends the
-        // turn; the agent's request loop selects on the cancellation token.
         struct StallingProvider;
 
         #[async_trait]
@@ -492,7 +462,6 @@ mod tests {
         let mut stream = session
             .submit(thread_id, "slow turn".into())
             .expect("the turn starts");
-        // Give the turn a moment to park, then cancel it.
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         session.cancel();
         let mut saw_cancelled_error = false;
@@ -516,9 +485,6 @@ mod tests {
         assert_eq!(snapshot.state, TuiRunState::Cancelled);
     }
 
-    /// The approval path is the store's policy path: create a pending
-    /// approval, list it through the session, decide it as the TUI does, and
-    /// verify the persisted decision.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn approval_decisions_flow_through_the_store_policy_path() {
         let session = session_with_responses(&["unused"]);
@@ -531,8 +497,6 @@ mod tests {
             .create_run(run_id, thread_id, "parked call")
             .await
             .unwrap();
-        // The store only parks an approval on an active, uncancelled run; the
-        // legal path there is created → ready → running.
         session
             .store
             .update_run_state(run_id, phoenix_core::RunState::Ready)
@@ -564,7 +528,6 @@ mod tests {
             .unwrap();
         assert_eq!(row.state, "pending");
 
-        // The session lists it for the operator.
         let pending = session
             .pending_approvals(10)
             .await
@@ -580,13 +543,11 @@ mod tests {
             Some(thread_id.to_string().as_str())
         );
 
-        // The TUI's decision records the actor through the store's policy path.
         let decision = session
             .decide_approval(&pending[0].id, false, "tui")
             .await
             .expect("the decision records");
         assert_eq!(decision.state, "denied");
-        // The decision is persisted: the approval is no longer pending.
         let pending = session
             .pending_approvals(10)
             .await
@@ -621,7 +582,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_usage_report_renders_host_insights() {
         let session = session_with_responses(&["answer"]);
-        // With no usage records the report is the host's empty-report text.
         let lines = session
             .usage_report(None, 200)
             .await

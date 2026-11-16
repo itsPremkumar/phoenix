@@ -1,82 +1,46 @@
-//! Workflow gate nodes and role-to-role handoffs (#4179).
-//!
-//! Gates live in the Workflow definition; Fleet only supplies roles.
-//! Handoff artifacts are **lane-scoped** (keyed by lane id), never fleet-scoped.
-//!
-//! Gate semantics:
-//! - **block** — downstream role cannot start until the gate passes or a human
-//!   override approves
-//! - **approve** — promote an artifact into the next role's context substrate
-//! - **escalate** — after N retries, surface to parent / lane status
-//!
-//! This module is pure IR + evaluation. Runtime admission and Lane status UI
-//! consume the same board; gates do not grant tool or publication authority.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// When a gate fires relative to role lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateOn {
-    /// After a fleet role task completes successfully.
     RoleComplete,
-    /// Before a fleet role is allowed to start.
-    /// Hosts without start-time gate evaluation must refuse this trigger.
     RoleStart,
 }
 
-/// Kind of verification / review gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateKind {
-    /// Compile/test/lint suite (verifier role; #4013).
     Verify,
-    /// Diff review (reviewer role).
     Review,
-    /// Accept a role's result and promote its handoff artifact. This kind does
-    /// not imply human approval; an explicit override is `GateOutcome::HumanApprove`.
     Approve,
 }
 
-/// Policy when a gate fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateOnFail {
-    /// Re-run the upstream role (up to `max_retries`).
     Retry,
-    /// Block downstream until resolved.
     Block,
-    /// Surface to parent / lane status after retries exhausted.
     Escalate,
 }
 
-/// One gate node in a Workflow definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateSpec {
     pub id: String,
-    /// Role whose completion (or start) triggers this gate.
     pub role: String,
     #[serde(rename = "on")]
     pub on: GateOn,
     pub gate: GateKind,
     pub on_fail: GateOnFail,
-    /// Downstream role blocked until this gate passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocks_role: Option<String>,
-    /// Max retries before escalate (default 1).
     #[serde(default = "default_max_retries")]
     pub max_retries: u32,
-    /// Optional artifact type this gate produces/consumes (e.g. `findings`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_kind: Option<String>,
-    /// Require a standalone first-line PASS/APPROVE/BLOCK/FAIL verdict from a
-    /// successfully completed role. When enabled, missing or malformed
-    /// verdicts fail closed instead of inheriting legacy pass-on-success
-    /// behavior.
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_explicit_verdict: bool,
 }
@@ -89,11 +53,9 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Live state of one gate within a lane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateState {
-    /// A required outcome has not arrived; dependent roles must wait.
     Pending,
     Passed,
     Blocked {
@@ -134,7 +96,6 @@ impl GateState {
     }
 }
 
-/// Outcome reported by a verifier/reviewer/human for a gate evaluation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateOutcome {
@@ -142,39 +103,29 @@ pub enum GateOutcome {
     Fail {
         reason: String,
     },
-    /// Explicit human override that clears a block.
     HumanApprove {
         note: String,
     },
 }
 
-/// Lane-scoped handoff artifact produced by a role for the next role.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffArtifact {
     pub id: String,
     pub lane_id: String,
-    /// Producing fleet role (e.g. `scout`).
     pub from_role: String,
-    /// Consuming fleet role (e.g. `implementer`).
     pub to_role: String,
-    /// Artifact kind (`findings`, `diff`, `verify_report`, …).
     pub kind: String,
-    /// Opaque payload (JSON text or path reference).
     pub payload: String,
     pub created_at: String,
 }
 
-/// In-memory (and serializable) gate + handoff store for one lane.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaneGateBoard {
     pub lane_id: String,
-    /// Gate id → current state.
     #[serde(default)]
     pub gates: BTreeMap<String, GateState>,
-    /// Retry counters per gate id.
     #[serde(default)]
     pub retries: BTreeMap<String, u32>,
-    /// Handoff artifacts for this lane.
     #[serde(default)]
     pub artifacts: Vec<HandoffArtifact>,
 }
@@ -189,7 +140,6 @@ impl LaneGateBoard {
         }
     }
 
-    /// Register gate specs in pending state.
     pub fn install_gates(&mut self, specs: &[GateSpec]) {
         for spec in specs {
             self.gates
@@ -198,7 +148,6 @@ impl LaneGateBoard {
         }
     }
 
-    /// Evaluate a gate against an outcome; updates board state.
     pub fn evaluate(
         &mut self,
         spec: &GateSpec,
@@ -231,8 +180,6 @@ impl LaneGateBoard {
         }
     }
 
-    /// Whether `role` has an unmet prerequisite. Missing board entries are
-    /// pending too: an incomplete persisted board cannot imply a passed gate.
     pub fn role_is_blocked(&self, specs: &[GateSpec], role: &str) -> Option<&GateState> {
         static PENDING: GateState = GateState::Pending;
         let role = role.trim();
@@ -257,7 +204,6 @@ impl LaneGateBoard {
         None
     }
 
-    /// Record a scout→implementer (etc.) handoff artifact.
     pub fn record_handoff(&mut self, artifact: HandoffArtifact) -> Result<(), GateError> {
         if artifact.lane_id != self.lane_id {
             return Err(GateError::LaneMismatch {
@@ -269,7 +215,6 @@ impl LaneGateBoard {
         Ok(())
     }
 
-    /// Latest handoff of `kind` from `from_role` to `to_role`, if any.
     pub fn latest_handoff(
         &self,
         from_role: &str,
@@ -283,16 +228,7 @@ impl LaneGateBoard {
         })
     }
 
-    /// Remove and return the latest handoffs addressed to `to_role` (newest
-    /// first), up to `limit`.
-    ///
-    /// Handoffs are single-use: the consumer that receives one is also issued
-    /// a `HandoffConsumed` receipt, so leaving the artifact on the board would
-    /// re-deliver it to every later same-role task — stale evidence, repeated
-    /// token cost, and a receipt that lies about being spent.
     pub fn consume_handoffs_for(&mut self, to_role: &str, limit: usize) -> Vec<HandoffArtifact> {
-        // Collect matching indices newest-first; removing in descending index
-        // order keeps every not-yet-removed index valid.
         let mut picked: Vec<usize> = Vec::new();
         for (index, artifact) in self.artifacts.iter().enumerate().rev() {
             if picked.len() >= limit {
@@ -309,7 +245,6 @@ impl LaneGateBoard {
         consumed
     }
 
-    /// Persist board into the SurrealDB-backed/in-memory gate store (no disk writes).
     pub fn save_to_dir(&self, dir: &Path) -> Result<PathBuf, GateError> {
         let path = dir.join("gates.json");
         let json =
@@ -340,7 +275,6 @@ impl LaneGateBoard {
         Err(GateError::Io(format!("gate board not found for {}", path.display())))
     }
 
-    /// Compact status for `lane status` / panel surfaces.
     pub fn status_summary(&self) -> Vec<GateStatusLine> {
         self.gates
             .iter()
@@ -373,7 +307,6 @@ pub enum GateError {
     Serde(String),
 }
 
-/// Canonical stopship-style gate pipeline (scout → implementer → reviewer → verifier → release_lead).
 pub fn stopship_gate_pipeline() -> Vec<GateSpec> {
     vec![
         GateSpec {
@@ -446,7 +379,6 @@ mod tests {
             "an artifact alone does not satisfy its approval gate"
         );
 
-        // Approve scout gate so implementer unblocks.
         let state = board.evaluate(&gates[0], GateOutcome::Pass).unwrap();
         assert_eq!(state, GateState::Passed);
         assert!(board.role_is_blocked(&gates, "implementer").is_none());

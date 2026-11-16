@@ -1,8 +1,3 @@
-//! Deterministic Workflow Checkpoints.
-//!
-//! Stores execution state at strict node boundaries so tasks can resume
-//! seamlessly after crashes without duplicate execution of completed steps.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,13 +35,11 @@ impl CheckpointStore {
         }
     }
 
-    /// Saves a deterministic checkpoint for an ongoing run.
     pub async fn save_checkpoint(&self, checkpoint: WorkflowCheckpoint) {
         let mut map = self.checkpoints.write().await;
         map.insert(checkpoint.run_id.clone(), checkpoint);
     }
 
-    /// Fetches the latest checkpoint for resuming an interrupted run.
     pub async fn get_latest_checkpoint(&self, run_id: &str) -> Option<WorkflowCheckpoint> {
         let map = self.checkpoints.read().await;
         map.get(run_id).cloned()

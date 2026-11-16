@@ -15,7 +15,6 @@ use crate::{
 #[cfg(feature = "test-utils")]
 use mockall::{mock, predicate::str};
 
-/// Can transform queries before retrieval
 #[async_trait]
 pub trait TransformQuery: Send + Sync + DynClone {
     async fn transform_query(
@@ -91,10 +90,8 @@ impl TransformQuery for Arc<dyn TransformQuery> {
     }
 }
 
-/// A search strategy for the query pipeline
 pub trait SearchStrategy: Clone + Send + Sync + Default {}
 
-/// Can retrieve documents given a `SearchStrategy`
 #[async_trait]
 pub trait Retrieve<S: SearchStrategy>: Send + Sync + DynClone {
     async fn retrieve(
@@ -156,7 +153,6 @@ where
     }
 }
 
-/// Can transform a response after retrieval
 #[async_trait]
 pub trait TransformResponse: Send + Sync + DynClone {
     async fn transform_response(&self, query: Query<Retrieved>)
@@ -218,7 +214,6 @@ impl TransformResponse for Arc<dyn TransformResponse> {
     }
 }
 
-/// Can answer the original query
 #[async_trait]
 pub trait Answer: Send + Sync + DynClone {
     async fn answer(&self, query: Query<states::Retrieved>) -> Result<Query<states::Answered>>;
@@ -278,9 +273,6 @@ impl Answer for Arc<dyn Answer> {
     }
 }
 
-/// Evaluates a query
-///
-/// An evaluator needs to be able to respond to each step in the query pipeline
 #[async_trait]
 pub trait EvaluateQuery: Send + Sync + DynClone {
     async fn evaluate(&self, evaluation: QueryEvaluation) -> Result<()>;

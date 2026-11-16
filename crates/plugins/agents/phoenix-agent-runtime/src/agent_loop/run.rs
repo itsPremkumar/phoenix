@@ -1,7 +1,3 @@
-//! The agent turn loop: assistant turns, tool-call batches,
-//! steering/follow-up/continuation message polling, and stop-hook
-//! evaluation.
-
 use crate::abort::AbortSignal;
 use crate::stream::StreamFn;
 use crate::types::{
@@ -16,7 +12,6 @@ use super::response::stream_assistant_response;
 use super::tools::execute_tool_calls;
 use super::{AgentEventSink, AgentLoopConfig};
 
-// Direct port of the TS turn loop.
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn run_loop(
     current_context: &mut AgentContext,
@@ -175,8 +170,6 @@ pub(crate) async fn run_loop(
                 }
                 PostTurnResult::Completed(messages) => {
                     pending_messages = messages;
-                    // Steering drained by this poll owns the turn boundary;
-                    // stop only when it was empty.
                     if pending_messages.is_empty() && should_stop_before_turn!() {
                         emit(AgentEvent::AgentEnd {
                             messages: new_messages.clone(),

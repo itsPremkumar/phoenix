@@ -1,5 +1,3 @@
-//! User-authored theme overlays loaded from the Phoenix-owned themes directory.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -13,7 +11,6 @@ use super::{ThemeId, UiTheme, parse_hex_rgb_color};
 pub const USER_THEME_SCHEMA: &str = include_str!("../assets/user-theme.schema.json");
 const MAX_USER_THEME_BYTES: u64 = 64 * 1024;
 
-/// A validated user-authored overlay available to the theme picker.
 #[derive(Debug, Clone)]
 pub struct UserThemeOption {
     pub selector: String,
@@ -147,11 +144,6 @@ pub fn resolve_user_theme(value: &str) -> Result<Option<(ThemeId, UiTheme)>, Str
     Ok(Some((base, theme)))
 }
 
-/// List valid user-authored theme overlays in stable selector order.
-///
-/// Invalid, unreadable, oversized, and symlinked entries are omitted so an
-/// optional malformed overlay cannot prevent the built-in picker from opening.
-/// Detailed validation remains centralized in [`resolve_user_theme`].
 #[must_use]
 pub fn list_user_theme_options() -> Vec<UserThemeOption> {
     let Ok(themes_dir) = user_themes_dir() else {
@@ -301,8 +293,6 @@ mod tests {
     use std::ffi::{OsStr, OsString};
     use std::sync::{Mutex, MutexGuard, OnceLock};
 
-    /// Serialise env-mutating tests: these poke `CODEWHALE_HOME`, which is
-    /// process-global. Same shape as `crates/secrets` and `crates/config`.
     fn lock_test_env() -> MutexGuard<'static, ()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(()))
@@ -310,8 +300,6 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Restore one environment variable when dropped. Callers hold
-    /// [`lock_test_env`] until after the guard drops.
     struct EnvVarGuard {
         key: &'static str,
         previous: Option<OsString>,
@@ -320,7 +308,6 @@ mod tests {
     impl EnvVarGuard {
         fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
             let previous = std::env::var_os(key);
-            // SAFETY: callers hold the process-wide test env mutex.
             unsafe { std::env::set_var(key, value) };
             Self { key, previous }
         }
@@ -328,8 +315,6 @@ mod tests {
 
     impl Drop for EnvVarGuard {
         fn drop(&mut self) {
-            // SAFETY: callers hold the process-wide test env mutex until after
-            // this guard is dropped.
             unsafe {
                 match self.previous.take() {
                     Some(value) => std::env::set_var(self.key, value),

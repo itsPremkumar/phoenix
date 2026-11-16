@@ -1,23 +1,9 @@
-//! PageRank and Personalized PageRank, after HippoRAG.
-//!
-//! Global PageRank measures the structural importance of every entity and is
-//! recomputed by an analysis pass. Personalized PageRank is the retrieval
-//! half of association: seeded from the entities a query matches, the random
-//! walk spreads activation across the graph, and whatever it concentrates on
-//! is related to the question even when no keyword or vector matched it
-//! directly — multi-hop retrieval without enumerating paths.
-
 use std::collections::HashMap;
 
-/// The damping factor: the share of rank that keeps flowing.
 pub const DAMPING: f64 = 0.85;
-/// The convergence threshold.
 pub const EPSILON: f64 = 1e-6;
-/// The iteration cap.
 pub const MAX_ITERATIONS: usize = 100;
 
-/// One directed edge with weight. Callers build the list; for association
-/// retrieval the caller passes both directions.
 #[derive(Debug, Clone)]
 pub struct RankEdge {
     pub src: usize,
@@ -25,13 +11,11 @@ pub struct RankEdge {
     pub weight: f64,
 }
 
-/// PageRank over `nodes` nodes. Returns a probability distribution.
 pub fn pagerank(nodes: usize, edges: &[RankEdge]) -> Vec<f64> {
     let teleport = vec![1.0 / nodes.max(1) as f64; nodes];
     iterate(nodes, edges, &teleport)
 }
 
-/// Personalized PageRank: the teleport distribution is the seed weights.
 pub fn personalized(nodes: usize, edges: &[RankEdge], seeds: &HashMap<usize, f64>) -> Vec<f64> {
     let mut total: f64 = seeds.values().sum();
     if total <= 0.0 {
@@ -53,7 +37,6 @@ fn iterate(nodes: usize, edges: &[RankEdge], teleport: &[f64]) -> Vec<f64> {
     if nodes == 0 {
         return Vec::new();
     }
-    // out[node] = weighted out-degree; incoming[node] = sources into node.
     let mut out_weight = vec![0f64; nodes];
     let mut incoming: Vec<Vec<(usize, f64)>> = vec![Vec::new(); nodes];
     for edge in edges {
@@ -78,7 +61,6 @@ fn iterate(nodes: usize, edges: &[RankEdge], teleport: &[f64]) -> Vec<f64> {
                 next[*target] += share * weight / out_weight[node];
             }
         }
-        // Dangling mass returns to the teleport distribution.
         for node in 0..nodes {
             next[node] += (1.0 - damping) * teleport[node] + damping * dangling * teleport[node];
         }
@@ -91,7 +73,6 @@ fn iterate(nodes: usize, edges: &[RankEdge], teleport: &[f64]) -> Vec<f64> {
     rank
 }
 
-/// The top `k` nodes by rank, with their scores.
 pub fn top_k(rank: &[f64], k: usize) -> Vec<(usize, f64)> {
     let mut indexed: Vec<(usize, f64)> = rank
         .iter()
@@ -121,7 +102,6 @@ mod tests {
 
     #[test]
     fn hub_dominates_global_rank() {
-        // 0 is pointed at by everyone; 1 is pointed at only by 0.
         let edges: Vec<RankEdge> = vec![edge(1, 0), edge(2, 0), edge(3, 0), edge(0, 1)];
         let rank = pagerank(4, &edges);
         let top = top_k(&rank, 4);
@@ -132,7 +112,6 @@ mod tests {
 
     #[test]
     fn personalized_stays_near_its_seeds() {
-        // Two pairs, weakly linked: 0-1 and 2-3.
         let edges: Vec<RankEdge> = vec![
             edge(0, 1),
             edge(1, 0),
@@ -153,7 +132,6 @@ mod tests {
 
     #[test]
     fn multi_hop_activation_spreads() {
-        // Chain 0 -> 1 -> 2 -> 3 (both directions).
         let edges: Vec<RankEdge> = vec![
             edge(0, 1),
             edge(1, 0),

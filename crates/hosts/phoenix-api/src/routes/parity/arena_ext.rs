@@ -1,22 +1,3 @@
-//! Arena: run creation, pairings, scoring cards, winner and lifecycle control.
-//!
-//! `parity::office` serves the arena configuration, profiles and the run list. This
-//! module owns the run itself: creating it, generating its pairings, recording result
-//! cards, computing the winner, pausing/stopping and deleting it.
-//!
-//! The arithmetic is real, not decorative:
-//!
-//! * `estimate` computes the number of pairings a round-robin of `n` profiles produces
-//!   over `r` rounds: `r * n * (n - 1) / 2`.
-//! * `pairings` enumerates exactly those pairs (deterministically, in profile order) and
-//!   annotates each with any recorded outcome.
-//! * `winner` ranks the **recorded** scores and returns `null` with a reason when no card
-//!   has been recorded. It never invents a result.
-//!
-//! Run state machine: `created -> running -> stopped`, with `paused` between running and
-//! stopped, and `resumed` returning to running. A run with recorded cards cannot be
-//! deleted; that would destroy evidence.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
@@ -38,7 +19,6 @@ const RUN: &str = "arena_run";
 const CONFIG: &str = "arena_config";
 const CONFIG_ID: &str = "config";
 
-/// The arena routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/arena/estimate", post(estimate))

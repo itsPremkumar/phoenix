@@ -1,7 +1,3 @@
-//! `MajorityVoting` (`swarms/structs/majority_voting.py` port): all voter agents
-//! run concurrently on the task each loop, then a consensus agent synthesizes a
-//! ranked recommendation over the responses.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -12,13 +8,10 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Consensus rubric (CONSENSUS_AGENT_PROMPT, condensed but faithful to the
-/// five-part structure: per-agent evaluation → comparison → ranking → consensus).
 pub const CONSENSUS_AGENT_PROMPT: &str = "You are the consensus agent. You will receive responses from multiple agents \
 to the same task. Produce: (1) a brief evaluation of each agent's response, (2) a comparative analysis, \
 (3) a ranked list, and (4) the final consensus/recommendation. Be fair and rigorous.";
 
-/// Concurrent voting with consensus synthesis.
 pub struct MajorityVoting {
     ctx: SwarmContext,
     name: String,
@@ -84,7 +77,6 @@ impl MajorityVoting {
                     conversation.last_agent_content().unwrap_or_default()
                 ));
             }
-            // Voters run concurrently over the shared transcript.
             let jobs: Vec<_> =
                 self.agents
                     .iter()
@@ -108,7 +100,6 @@ impl MajorityVoting {
                 let (name, answer) = result?;
                 conversation.add(&name, answer, None, None);
             }
-            // Consensus agent runs after the voters.
             let synthesis = self
                 .consensus_agent
                 .run_shared(&conversation, None, None)

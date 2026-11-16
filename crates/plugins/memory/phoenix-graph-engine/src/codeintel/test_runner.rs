@@ -1,10 +1,3 @@
-//! Opt-in, workspace-scoped test command detection.
-//!
-//! Test suites execute project-controlled code. This module never accepts a command from the
-//! caller: it recognizes a small set of project manifests and selects a fixed argv only when
-//! its executable is already on the operator's shell allowlist. Execution remains in the tool
-//! registry so the normal approval, workspace jail, process sandbox and audit path apply.
-
 use std::path::Path;
 
 use phoenix_core::{RiskLevel, ToolSpec};
@@ -17,9 +10,6 @@ pub struct DetectedTestCommand {
     pub ecosystem: &'static str,
 }
 
-/// Return a fixed argv for a recognized project only when the operator already allows its
-/// executable. No scripts, custom arguments, shell strings or package-manager fallback are
-/// inferred from arbitrary source text.
 pub fn detect(root: &Path, allowlist: &[String]) -> Option<DetectedTestCommand> {
     let allowed = |program: &str| {
         allowlist
@@ -27,7 +17,6 @@ pub fn detect(root: &Path, allowlist: &[String]) -> Option<DetectedTestCommand> 
             .any(|entry| entry.eq_ignore_ascii_case(program))
     };
 
-    // Prefer the common Python test entry point when Python project markers are present.
     if root.join("pytest.ini").is_file()
         || root.join("pyproject.toml").is_file()
         || root.join("tests").is_dir()
@@ -55,8 +44,6 @@ pub fn detect(root: &Path, allowlist: &[String]) -> Option<DetectedTestCommand> 
                 .and_then(Value::as_object)
                 .is_some_and(|scripts| scripts.get("test").is_some())
             {
-                // npm and pnpm can execute project-authored lifecycle scripts. They are
-                // therefore available only under the same explicit operator shell opt-in.
                 if root.join("pnpm-lock.yaml").is_file() && allowed("pnpm") {
                     return Some(DetectedTestCommand {
                         program: "pnpm",

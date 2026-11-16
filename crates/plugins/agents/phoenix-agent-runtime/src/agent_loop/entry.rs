@@ -1,5 +1,3 @@
-//! Public entry points of the agent loop.
-
 use crate::abort::AbortSignal;
 use crate::stream::StreamFn;
 use crate::types::{AgentContext, AgentEvent, AgentMessage};
@@ -7,11 +5,6 @@ use crate::types::{AgentContext, AgentEvent, AgentMessage};
 use super::run::run_loop;
 use super::{AgentEventSink, AgentLoopConfig};
 
-/// Start an agent loop with new prompt messages. Returns every message produced by the run.
-///
-/// # Errors
-///
-/// Returns an error if an emitted event fails to send, or the run fails.
 pub async fn run_agent_loop(
     prompts: Vec<AgentMessage>,
     context: AgentContext,
@@ -53,17 +46,6 @@ pub async fn run_agent_loop(
     Ok(new_messages)
 }
 
-/// Continue an agent loop from the current context without adding a new
-/// message. Used for retries. The last message in context must convert to
-/// a `user` or `toolResult` message via `convert_to_llm`.
-///
-/// # Errors
-///
-/// Errors if the context has no messages, the last message has role `assistant`, or the run fails.
-///
-/// # Panics
-///
-/// The `unwrap` on the last context message is unreachable: an empty context errors earlier.
 pub async fn run_agent_loop_continue(
     context: AgentContext,
     config: &AgentLoopConfig,

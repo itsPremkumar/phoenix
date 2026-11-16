@@ -1,8 +1,3 @@
-//! HTTP routes for identity: setup, registration, login, sessions and personal access tokens.
-//!
-//! The routes are the only place that turns an HTTP request into an account operation. The
-//! [`AuthService`] owns the rules; these handlers only translate between JSON and the service.
-
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -15,7 +10,6 @@ use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 
 use crate::AppState;
 
-/// The identity routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/auth/setup-status", get(setup_status))
@@ -40,7 +34,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/user-profile", get(get_profile).put(update_profile))
 }
 
-/// Body of `POST /api/v1/auth/initialize`.
 #[derive(Debug, Deserialize)]
 pub struct InitializeRequest {
     pub email: String,
@@ -49,7 +42,6 @@ pub struct InitializeRequest {
     pub display_name: Option<String>,
 }
 
-/// Body of `POST /api/v1/auth/register`.
 #[derive(Debug, Deserialize)]
 pub struct RegisterRequest {
     pub email: String,
@@ -58,21 +50,18 @@ pub struct RegisterRequest {
     pub display_name: Option<String>,
 }
 
-/// Body of `POST /api/v1/auth/login/local`.
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
 }
 
-/// Body of `POST /api/v1/auth/change-password`.
 #[derive(Debug, Deserialize)]
 pub struct ChangePasswordRequest {
     pub current_password: String,
     pub new_password: String,
 }
 
-/// Body of `POST /api/v1/auth/pats`.
 #[derive(Debug, Deserialize)]
 pub struct CreateTokenRequest {
     pub name: String,
@@ -82,7 +71,6 @@ pub struct CreateTokenRequest {
     pub expires_in_days: Option<i64>,
 }
 
-/// `GET /api/v1/auth/setup-status` — whether the installation still needs its first account.
 pub async fn setup_status(State(state): State<AppState>) -> Response {
     let needs_setup = match state.auth.needs_setup().await {
         Ok(needs_setup) => needs_setup,
@@ -97,7 +85,6 @@ pub async fn setup_status(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// `GET /api/v1/auth/providers` — the authentication providers this build supports.
 pub async fn list_providers(State(state): State<AppState>) -> Response {
     let mut all = providers();
     if state.auth.allows_registration() {
@@ -111,7 +98,6 @@ pub async fn list_providers(State(state): State<AppState>) -> Response {
     Json(json!({"data": all})).into_response()
 }
 
-/// `POST /api/v1/auth/initialize` — create the first owner account.
 pub async fn initialize(
     State(state): State<AppState>,
     Json(body): Json<InitializeRequest>,
@@ -131,7 +117,6 @@ pub async fn initialize(
     }
 }
 
-/// `POST /api/v1/auth/register` — create an account when registration is enabled.
 pub async fn register(
     State(state): State<AppState>,
     Json(body): Json<RegisterRequest>,
@@ -151,7 +136,6 @@ pub async fn register(
     }
 }
 
-/// `POST /api/v1/auth/login/local` — exchange credentials for a session cookie.
 pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) -> Response {
     match state.auth.login(&body.email, &body.password).await {
         Ok((token, user_id)) => {
@@ -169,7 +153,6 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>
     }
 }
 
-/// `POST /api/v1/auth/logout` — revoke the current session.
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let token = state.session_token(&headers);
     let revoked = match token {
@@ -177,7 +160,6 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
         None => false,
     };
     let mut response = Json(json!({"revoked": revoked})).into_response();
-    // Always clear the cookie, even when the token was already invalid.
     let expired = format!(
         "{}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax",
         state.auth.cookie_name()
@@ -188,7 +170,6 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
     response
 }
 
-/// `GET /api/v1/auth/me` — the resolved principal.
 pub async fn me(principal: Principal) -> Response {
     Json(json!({
         "id": principal.id.to_string(),
@@ -206,7 +187,6 @@ pub async fn me(principal: Principal) -> Response {
     .into_response()
 }
 
-/// `POST /api/v1/auth/change-password` — change the current user's password.
 pub async fn change_password(
     State(state): State<AppState>,
     principal: Principal,
@@ -222,7 +202,6 @@ pub async fn change_password(
     }
 }
 
-/// `GET /api/v1/auth/pats` — list the current user's personal access tokens.
 pub async fn list_tokens(State(state): State<AppState>, principal: Principal) -> Response {
     match state
         .auth
@@ -251,7 +230,6 @@ pub async fn list_tokens(State(state): State<AppState>, principal: Principal) ->
     }
 }
 
-/// `POST /api/v1/auth/pats` — issue a personal access token.
 pub async fn create_token(
     State(state): State<AppState>,
     principal: Principal,
@@ -266,7 +244,6 @@ pub async fn create_token(
             "id": id.to_string(),
             "name": body.name,
             "scopes": body.scopes,
-            // The plaintext token is shown exactly once.
             "token": token,
         }))
         .into_response(),
@@ -274,7 +251,6 @@ pub async fn create_token(
     }
 }
 
-/// `DELETE /api/v1/auth/pats/{pat_id}` — revoke a personal access token.
 pub async fn revoke_token(
     State(state): State<AppState>,
     principal: Principal,
@@ -294,7 +270,6 @@ pub async fn revoke_token(
     }
 }
 
-/// `GET /api/user-profile` — the current user's profile.
 pub async fn get_profile(State(state): State<AppState>, principal: Principal) -> Response {
     let display_name = match state.auth.identity().get_user(principal.id).await {
         Ok(Some(user)) => user.display_name,
@@ -310,14 +285,12 @@ pub async fn get_profile(State(state): State<AppState>, principal: Principal) ->
     .into_response()
 }
 
-/// Body of `PUT /api/user-profile`.
 #[derive(Debug, Deserialize)]
 pub struct UpdateProfileRequest {
     #[serde(default)]
     pub display_name: Option<String>,
 }
 
-/// `PUT /api/user-profile` — update the current user's display name.
 pub async fn update_profile(
     State(state): State<AppState>,
     principal: Principal,
@@ -334,7 +307,6 @@ pub async fn update_profile(
         return api_error(StatusCode::NOT_FOUND, "user not found");
     };
     let display_name = body.display_name.clone().or(user.display_name.clone());
-    // The profile is the only mutable account field, so it is written directly.
     match state
         .store
         .set_user_display_name(user.id, display_name.as_deref())
@@ -350,7 +322,6 @@ pub async fn update_profile(
     }
 }
 
-/// `GET /api/v1/auth/roles` — the roles and permissions this deployment recognizes.
 pub async fn list_roles(State(state): State<AppState>) -> Response {
     let policy = state.auth.policy();
     let data = Role::ALL
@@ -370,24 +341,14 @@ pub async fn list_roles(State(state): State<AppState>) -> Response {
     Json(json!({"data": data})).into_response()
 }
 
-/// Body of `PUT /api/v1/auth/users/{user_id}/roles`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetRolesRequest {
-    /// The complete set of roles the account should hold.
     pub roles: Vec<String>,
 }
 
-/// The permission that guards user administration.
-///
-/// The compiled policy grants `users:admin` to the owner role only, so this check is
-/// what keeps an admin from escalating itself into an owner.
 const USER_ADMIN: Permission = Permission::new(Resource::Users, Action::Admin);
 
-/// `GET /api/v1/auth/users` — the accounts of this installation.
-///
-/// Only an account that may administer users can read this list. The default policy
-/// grants that to the owner role alone.
 pub async fn list_users(State(state): State<AppState>, principal: Principal) -> Response {
     if !state.auth.policy().allows(&principal, USER_ADMIN) {
         return auth_error(phoenix_core::PhoenixError::PermissionDenied(
@@ -415,17 +376,6 @@ pub async fn list_users(State(state): State<AppState>, principal: Principal) -> 
     }
 }
 
-/// `PUT /api/v1/auth/users/{user_id}/roles` — replace an account's roles.
-///
-/// The rules are deliberately strict, because a role grant is the one operation that
-/// can hand an account the keys to everything else:
-///
-/// - only an owner may call it (the compiled policy gives `users:admin` to nobody else);
-/// - the account may not change its own roles, so nobody can escalate themselves;
-/// - every role name must be a known role, so a typo is an error and not a silent
-///   no-op;
-/// - the last owner may not lose the owner role, so the installation can never be
-///   locked out of its own administration.
 pub async fn set_roles(
     State(state): State<AppState>,
     principal: Principal,
@@ -450,7 +400,6 @@ pub async fn set_roles(
             "an account may not change its own roles".into(),
         ));
     }
-    // An unknown role is a configuration error, not a role that is quietly ignored.
     let mut roles = Vec::with_capacity(body.roles.len());
     for name in &body.roles {
         match name.parse::<Role>() {
@@ -473,8 +422,6 @@ pub async fn set_roles(
     let had_owner = target.roles.iter().any(|role| role == Role::Owner.as_str());
     let keeps_owner = roles.contains(&Role::Owner);
     if had_owner && !keeps_owner {
-        // Removing the last owner would leave the installation with nobody who can
-        // administer it, so the change is refused.
         let owners = match state.auth.identity().list_users().await {
             Ok(users) => users
                 .iter()
@@ -537,12 +484,10 @@ fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
 }
 
-/// The permission a caller needs for a given resource and action.
 pub fn permission(resource: Resource, action: Action) -> Permission {
     Permission::new(resource, action)
 }
 
-/// A response describing the signed-in user, used by the browser workspace.
 #[derive(Debug, Serialize)]
 pub struct ProfileResponse {
     pub id: String,
@@ -702,7 +647,6 @@ mod tests {
                 StatusCode::FORBIDDEN
             );
         }
-        // Denied mutations did not silently revoke the valid session.
         assert_eq!(
             request(&app, "GET", "/api/v1/auth/me", None, Some(&cookie), None)
                 .await
@@ -730,7 +674,6 @@ mod tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        // A revoked/expired browser cookie must not block the public login route.
         let reauthenticated = request(
             &app,
             "POST",

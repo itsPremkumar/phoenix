@@ -1,51 +1,21 @@
-//! The live-source plane.
-//!
-//! A curated catalogue of free sources, in eight categories, that a research task can
-//! be fanned out to. The catalogue is curated rather than exhaustive: every entry is a
-//! public API that needs no key and no account.
-//!
-//! Three rules govern the fan-out:
-//!
-//! * **The operator's allowlist decides.** A source that is not on the list is not
-//!   called. The list may name categories as well as sources, so an operator can allow
-//!   "academic" and have every academic source called.
-//! * **The fan-out is bounded.** A query may reach at most so many sources. A search
-//!   that fans out without a bound is a way to spend the whole provider budget on one
-//!   question.
-//! * **The fetch is SSRF-safe.** A source that resolves to a private address, to the
-//!   loopback, or to the cloud metadata address is refused before anything is fetched.
-//!
-//! And when a source fails, the failure is reported as that source's failure. The plane
-//! does not silently drop a source and let the reader believe the answer was complete.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-/// The categories of the catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceCategory {
-    /// Papers and citations.
     Academic,
-    /// Source code and developer material.
     Developer,
-    /// Package registries.
     Package,
-    /// Official statistics and registers.
     Government,
-    /// Datasets and scientific repositories.
     Scientific,
-    /// Reference and library material.
     Knowledge,
-    /// Images, audio and video.
     Media,
-    /// Public social platforms.
     Social,
 }
 
 impl SourceCategory {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             SourceCategory::Academic => "academic",
@@ -59,7 +29,6 @@ impl SourceCategory {
         }
     }
 
-    /// The category with a name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_lowercase().as_str() {
             "academic" => SourceCategory::Academic,
@@ -74,7 +43,6 @@ impl SourceCategory {
         })
     }
 
-    /// Every category.
     pub fn all() -> [SourceCategory; 8] {
         [
             SourceCategory::Academic,
@@ -89,16 +57,11 @@ impl SourceCategory {
     }
 }
 
-/// One source of the catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SourceFunction {
-    /// The source's identifier.
     pub id: &'static str,
-    /// The category the source is in.
     pub category: SourceCategory,
-    /// What the source is.
     pub name: &'static str,
-    /// The endpoint the query goes to. The query is appended.
     pub endpoint: &'static str,
 }
 
@@ -113,9 +76,7 @@ macro_rules! source {
     };
 }
 
-/// The curated catalogue.
 pub const CATALOG: &[SourceFunction] = &[
-    // Academic.
     source!(
         "arxiv",
         Academic,
@@ -176,7 +137,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "BASE",
         "https://api.base-search.net/cgi-bin/BaseHttpSearchInterface.fcgi?func=PerformSearch&query="
     ),
-    // Developer.
     source!(
         "github_code",
         Developer,
@@ -237,7 +197,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "OpenAPI index",
         "https://api.apis.guru/v2/apis?search="
     ),
-    // Package.
     source!(
         "npm",
         Package,
@@ -276,7 +235,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "https://azuresearch-usnc.nuget.org/query?q="
     ),
     source!("hex", Package, "Hex", "https://hex.pm/api/packages?search="),
-    // Government.
     source!(
         "data_gov",
         Government,
@@ -325,7 +283,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "ECDC",
         "https://www.ecdc.europa.eu/en/search?s="
     ),
-    // Scientific.
     source!(
         "nasa",
         Scientific,
@@ -374,7 +331,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "Chemical Translator",
         "https://opsin.ncl.ac.uk/opsin/search?q="
     ),
-    // Knowledge.
     source!(
         "wikipedia",
         Knowledge,
@@ -411,7 +367,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "Wikisource",
         "https://en.wikisource.org/w/api.php?action=query&list=search&srsearch="
     ),
-    // Media.
     source!(
         "commons",
         Media,
@@ -443,7 +398,6 @@ pub const CATALOG: &[SourceFunction] = &[
         "https://unsplash.com/napi/search/photos?query="
     ),
     source!("ted", Media, "TED", "https://ted.com/search?q="),
-    // Social.
     source!(
         "reddit",
         Social,
@@ -470,12 +424,9 @@ pub const CATALOG: &[SourceFunction] = &[
     ),
 ];
 
-/// The configuration of the plane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentEyeConfig {
-    /// The sources the operator allows. An entry may be a source id or a category.
     pub allowlist: Vec<String>,
-    /// The most sources one query may reach.
     pub max_fan_out: usize,
 }
 
@@ -488,22 +439,13 @@ impl Default for AgentEyeConfig {
     }
 }
 
-/// The plan of one query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LivePlan {
-    /// The sources the query will reach.
     pub sources: Vec<SourceFunction>,
-    /// The sources the allowlist excluded.
     pub excluded: Vec<String>,
-    /// The query.
     pub query: String,
 }
 
-/// Plan a query against the catalogue.
-///
-/// The allowlist decides which sources are reachable. An empty allowlist means nothing
-/// is reachable: the operator has not said what may be called, and a plane that calls
-/// everything by default is a plane that calls whatever it finds.
 pub fn plan(query: &str, config: &AgentEyeConfig) -> LivePlan {
     let allowed: BTreeSet<String> = config
         .allowlist
@@ -526,8 +468,6 @@ pub fn plan(query: &str, config: &AgentEyeConfig) -> LivePlan {
             excluded.push(source.id.to_string());
         }
     }
-    // The fan-out is bounded. The order of the catalogue is the order of the plan, so the
-    // same allowlist always reaches the same sources.
     sources.truncate(config.max_fan_out.max(1));
     LivePlan {
         sources,
@@ -536,22 +476,16 @@ pub fn plan(query: &str, config: &AgentEyeConfig) -> LivePlan {
     }
 }
 
-/// The source with an identifier.
 pub fn source(id: &str) -> Option<&'static SourceFunction> {
     let id = id.trim().to_lowercase();
     CATALOG.iter().find(|source| source.id == id)
 }
 
-/// Why a URL may not be fetched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchRefusal {
-    /// The scheme is not one that may be fetched.
     Scheme(String),
-    /// The host is missing.
     NoHost,
-    /// The host is one that must never be reached.
     Host(String),
-    /// The address is private, loopback or link-local.
     Address(String),
 }
 
@@ -571,7 +505,6 @@ impl std::fmt::Display for FetchRefusal {
     }
 }
 
-/// The hosts that are never reached.
 const REFUSED_HOSTS: &[&str] = &[
     "localhost",
     "localhost.localdomain",
@@ -579,13 +512,6 @@ const REFUSED_HOSTS: &[&str] = &[
     "instance-data",
 ];
 
-/// Whether a URL may be fetched.
-///
-/// The check is syntactic and it is honest about being syntactic: it refuses the hosts
-/// that are known to be internal, the addresses that are known to be private, and the
-/// schemes that are not the web. A host that *resolves* to a private address is caught
-/// by the resolver, not here — which is why a caller that resolves the host itself must
-/// check the resolved address too.
 pub fn fetch_refusal(url: &str) -> Option<FetchRefusal> {
     let url = url.trim();
     let (scheme, rest) = url.split_once("://")?;
@@ -614,9 +540,7 @@ pub fn fetch_refusal(url: &str) -> Option<FetchRefusal> {
     None
 }
 
-/// The private address a host names, if it names one.
 fn private_address(host: &str) -> Option<String> {
-    // The IPv4 loopback and link-local ranges, and the cloud metadata address.
     if host == "169.254.169.254" {
         return Some(host.to_string());
     }
@@ -634,7 +558,6 @@ fn private_address(host: &str) -> Option<String> {
             }
         }
     }
-    // The IPv6 loopback and the link-local range.
     if host == "::1"
         || host.starts_with("fe80:")
         || host.starts_with("fc")

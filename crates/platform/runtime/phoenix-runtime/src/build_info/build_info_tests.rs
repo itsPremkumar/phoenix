@@ -9,7 +9,6 @@ use crate::build_info::BuildInfo;
 
 const BUILD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// A packaged runtime takes its release identity from its package manifest.
 #[test]
 fn packaged_runtime_uses_manifest_version() {
     let package = tempdir().expect("create runtime package");
@@ -26,7 +25,7 @@ fn packaged_runtime_uses_manifest_version() {
     let context = InstallContext::from_exe(
         cfg!(target_os = "macos"),
         Some(&executable),
-        /*method_override*/ None,
+         None,
     );
 
     assert_eq!(
@@ -39,13 +38,12 @@ fn packaged_runtime_uses_manifest_version() {
     );
 }
 
-/// Unpackaged builds expose their stamped commit and structured source version.
 #[test]
 fn unpackaged_runtime_uses_build_commit() {
     let context = InstallContext::from_exe(
         cfg!(target_os = "macos"),
-        /*current_exe*/ None,
-        /*method_override*/ None,
+         None,
+         None,
     );
 
     assert_eq!(
@@ -58,7 +56,6 @@ fn unpackaged_runtime_uses_build_commit() {
     );
 }
 
-/// Older package layouts without release metadata retain their build identity.
 #[test]
 fn legacy_package_without_version_uses_build_commit() {
     let package = tempdir().expect("create runtime package");
@@ -72,7 +69,7 @@ fn legacy_package_without_version_uses_build_commit() {
     let context = InstallContext::from_exe(
         cfg!(target_os = "macos"),
         Some(&executable),
-        /*method_override*/ None,
+         None,
     );
 
     assert_eq!(
@@ -85,7 +82,6 @@ fn legacy_package_without_version_uses_build_commit() {
     );
 }
 
-/// Invalid package versions cannot override the executable's stamped commit.
 #[test]
 fn invalid_package_version_uses_build_commit() {
     let package = tempdir().expect("create runtime package");
@@ -102,7 +98,7 @@ fn invalid_package_version_uses_build_commit() {
     let context = InstallContext::from_exe(
         cfg!(target_os = "macos"),
         Some(&executable),
-        /*method_override*/ None,
+         None,
     );
 
     assert_eq!(
@@ -115,7 +111,6 @@ fn invalid_package_version_uses_build_commit() {
     );
 }
 
-/// Serializing build information preserves release version, commit, and target.
 #[test]
 fn build_info_serialization_preserves_build_provenance() {
     let build_info = BuildInfo {
@@ -153,7 +148,6 @@ fn historical_build_info_does_not_infer_the_current_target() {
 
 #[test]
 fn build_id_is_stable_and_uses_the_supplied_commit_and_target() {
-    // These vectors also cover targets different from the machine running CI.
     for (target, digest) in [
         (
             "aarch64-apple-darwin",

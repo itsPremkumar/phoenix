@@ -1,32 +1,14 @@
-//! Model metadata.
-//!
-//! Two numbers matter for a correct turn: how large the model's context window is, and what
-//! a token costs. Without them the agent compacts on a guess, and a run's cost is unknown.
-//!
-//! Phoenix never *infers* a capability from a model's name — that is the rule the capability
-//! table already follows. But a context window and a price are facts about a published
-//! model, and a curated table of them is exactly the same kind of verified knowledge. What
-//! Phoenix will not do is guess: a model that is not in the table has an unknown window, not
-//! an assumed one.
-
 use serde::{Deserialize, Serialize};
 
-/// What is known about one model.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ModelMetadata {
-    /// The model's context window, in tokens.
     pub context_window: u32,
-    /// The largest answer the model produces, in tokens.
     pub max_output_tokens: u32,
-    /// The price of a million input tokens.
     pub input_per_million: f64,
-    /// The price of a million output tokens.
     pub output_per_million: f64,
-    /// The price of a million cached input tokens, when the provider discounts them.
     pub cached_input_per_million: Option<f64>,
 }
 
-/// A row of the curated table.
 struct Row {
     provider: &'static str,
     upstream: &'static str,
@@ -37,10 +19,6 @@ struct Row {
     cached_input_per_million: Option<f64>,
 }
 
-/// The curated table.
-///
-/// Only models whose context window and pricing are published are listed. A model that is
-/// not here has an *unknown* window, and the agent falls back to its configured value.
 fn table() -> Vec<Row> {
     vec![
         Row {
@@ -172,17 +150,13 @@ fn table() -> Vec<Row> {
     ]
 }
 
-/// The metadata of one model.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Lookup {
-    /// The model is in the table.
     Known(ModelMetadata),
-    /// The model is not in the table.
     Unknown,
 }
 
 impl Lookup {
-    /// The metadata, when it is known.
     pub fn metadata(&self) -> Option<ModelMetadata> {
         match self {
             Lookup::Known(metadata) => Some(*metadata),
@@ -191,11 +165,6 @@ impl Lookup {
     }
 }
 
-/// Look up a model's metadata by its provider and upstream name.
-///
-/// The provider is matched first. A model that is listed under several providers is
-/// resolved by the provider, so the same upstream name on two providers can have two
-/// different windows.
 pub fn lookup(provider: &str, upstream: &str) -> Lookup {
     let provider = provider.trim().to_lowercase();
     let upstream = upstream.trim().to_lowercase();
@@ -213,10 +182,6 @@ pub fn lookup(provider: &str, upstream: &str) -> Lookup {
     Lookup::Unknown
 }
 
-/// Look up a model by its upstream name alone.
-///
-/// A name can belong to more than one provider, so the first match is returned and the
-/// caller is told which provider it came from.
 pub fn lookup_by_name(upstream: &str) -> Option<(String, ModelMetadata)> {
     let upstream = upstream.trim().to_lowercase();
     for row in table() {
@@ -236,16 +201,10 @@ pub fn lookup_by_name(upstream: &str) -> Option<(String, ModelMetadata)> {
     None
 }
 
-/// Estimate a token count from a character count.
-///
-/// The ratio is the one the reference uses. It is an estimate, and it is used only to decide
-/// when to compact — never to bill. Delegates to the workspace-canonical
-/// [`phoenix_agent_types::usage::estimate_tokens_from_chars`].
 pub fn estimate_tokens(chars: usize) -> usize {
     phoenix_agent_types::usage::estimate_tokens_from_chars(chars)
 }
 
-/// Estimate a character count from a token count.
 pub fn estimate_chars(tokens: usize) -> usize {
     tokens.saturating_mul(4)
 }
@@ -269,7 +228,6 @@ mod tests {
 
     #[test]
     fn the_provider_disambiguates_the_same_upstream_name() {
-        // A model listed under two providers resolves by the provider.
         assert!(lookup("openai", "gpt-4o").metadata().is_some());
         assert!(lookup("someone-else", "gpt-4o").metadata().is_none());
     }

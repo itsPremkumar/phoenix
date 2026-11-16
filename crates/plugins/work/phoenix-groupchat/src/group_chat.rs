@@ -1,9 +1,3 @@
-//! Owner-scoped multi-agent room collaboration, voting, and work claims.
-//!
-//! Rooms and transcripts use Phoenix's canonical group graph repository. Votes
-//! and mode scheduling are stored as append-only group events and group policy
-//! metadata so this tool does not create a parallel persistence system.
-
 use async_trait::async_trait;
 use chrono::Utc;
 use phoenix_core::{PhoenixError, RiskLevel, ToolOutput, ToolSpec};
@@ -66,8 +60,6 @@ impl GroupChatTool {
 #[async_trait]
 impl PhoenixTool for GroupChatTool {
     fn plugin_id(&self) -> &str {
-        // The tool is owned by the plugin that declares it. A tool registered
-        // under another id is a second owner of the same surface.
         crate::GroupChatPlugin::ID
     }
 

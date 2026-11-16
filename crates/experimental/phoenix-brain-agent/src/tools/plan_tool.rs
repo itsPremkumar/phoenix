@@ -1,7 +1,3 @@
-//! Plan Management Tool
-//!
-//! Allows the LLM to create, update, and manage structured plans for complex tasks.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::tools::subagent::agent_type::ALWAYS_EXCLUDED;
@@ -15,42 +11,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Plan management tool
 pub struct PlanTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 enum PlanOperation {
-    /// Create a new plan (design or checklist track) OR import one from a
-    /// JSON file. Allowed from NoPlan or pre-init Editing only; a live
-    /// post-init or Active plan must be discarded first.
     Init {
-        /// Plan title (create mode). One of `title` / `file_path` is required.
         #[serde(default)]
         title: Option<String>,
-        /// Import mode: absolute path to a plan JSON file on disk. Takes
-        /// precedence over `title` and `mode` when present.
         #[serde(default)]
         file_path: Option<String>,
-        /// Track selector: "design" (session .md + user Approve) or
-        /// "checklist" (inline tasks, Active immediately). When omitted:
-        /// tasks present imply checklist, no tasks imply design.
         #[serde(default)]
         mode: Option<String>,
-        /// Inline task definitions (checklist mode): plan + tasks in one call.
         #[serde(default)]
         tasks: Vec<InlineTask>,
-        /// Optional absolute path to the repo the plan's work executes in
-        /// (#1452). When set, receipt binding (#1011) verifies claimed
-        /// commit shas against THIS repo instead of the session cwd, so a
-        /// plan executed in a non-cwd repo can carry mechanical receipts.
-        /// Validated at init: must be absolute and an existing directory.
         #[serde(default)]
         working_directory: Option<String>,
     },
-    /// Append one or more tasks in a single call (primary append op).
-    /// Active only: checklist operations are blocked while Editing.
-    /// Can optionally specify `insert_before` or `insert_after` to insert at a specific position.
     AddTasks {
         tasks: Vec<InlineTask>,
         #[serde(default)]
@@ -58,9 +35,6 @@ enum PlanOperation {
         #[serde(default)]
         insert_after: Option<serde_json::Value>,
     },
-    /// Append a single task. Backward-compatible alias that behaves like
-    /// `add_tasks` with one task.
-    /// Can optionally specify `insert_before` or `insert_after` to insert at a specific position.
     AddTask {
         title: String,
         #[serde(default)]
@@ -68,7 +42,7 @@ enum PlanOperation {
         #[serde(default = "default_task_type")]
         task_type: String,
         #[serde(default)]
-        dependencies: Vec<usize>, // Task order numbers
+        dependencies: Vec<usize>,
         #[serde(default = "default_complexity")]
         complexity: u8,
         #[serde(default)]
@@ -78,71 +52,31 @@ enum PlanOperation {
         #[serde(default)]
         insert_after: Option<serde_json::Value>,
     },
-    /// Find and start the next task, or a specific one via `task_order`.
-    /// Active only. Returns full task details. Idempotent on an in-progress
-    /// task (re-surfaces its details after a compaction); resets a failed
-    /// task for retry.
     Start {
         #[serde(default)]
         task_order: Option<usize>,
-        /// Confirm a MODEL-WRITTEN spec check so it may reject a completion
-        /// (#2063). A criteria-derived check needs no confirmation; a
-        /// generated one is advisory until this is passed. Ignored when
-        /// there is nothing generated to confirm.
         #[serde(default)]
         confirm_spec_check: bool,
-        /// Executor choice for this start (#908 option A). `Some(true)`
-        /// spawns a dedicated subagent session that completes the task
-        /// (overriding the InProgress-retry-inline rule, since `start`
-        /// blocks and no live subagent can exist mid-call); `Some(false)`
-        /// means no subagent - you do the work inline; `None` uses the
-        /// config default (`agent.plan_isolated_execution`). Ralph loops
-        /// pass their `fresh_context` value here.
         #[serde(default)]
         isolated: Option<bool>,
     },
-    /// Finish a task (pure state transition). Auto-start of the next task is/// opt-in via `[agent] plan_auto_start` (#1195); default reports a hint only.
     Complete {
         task_order: usize,
-        /// "success" (default), "fail", or "skip".
         #[serde(default = "default_action")]
         action: String,
         #[serde(default)]
         output: String,
     },
-    /// Self-approve the plan (Editing -> Active) WITHOUT the user's Approve
-    /// button / `/execute`. Allowed ONLY when the user has granted autonomy for
-    /// this session (`grant_autonomy`); otherwise refused so the default stays
-    /// user-gated (#581).
     Approve,
-    /// Grant this session autonomy so the agent may `approve` its own plans.
-    /// Call this ONLY when the user explicitly says to proceed without waiting
-    /// for approval ("go for it", "no hand-holding", "don't wait for me").
-    /// Durable until revoked (#581).
     GrantAutonomy,
-    /// Revoke this session's self-approval autonomy — future plans require the
-    /// user's Approve again. Call when the user asks to go back to approving
-    /// plans themselves (#581).
     RevokeAutonomy,
-    /// Discard the live plan (remove its files → NoPlan). This is a USER
-    /// action: the agent's call is refused unless the session has granted
-    /// plan autonomy, because a model that can shred its own plan can
-    /// wiggle out of the review harness mid-gate — or be told to by a
-    /// malicious message. The user discards via /discard or the plan
-    /// card's Discard button; both bypass this tool.
     Discard,
-    /// Return the current plan state (title, status, checklist progress) with no
-    /// side effects. Use to answer "what's the plan / where are we"; unlike
-    /// `start` it never mutates the plan (#585).
-    /// Pass `full: true` to bypass windowing/accordion folding when the plan is long.
     ShowPlan {
         #[serde(default)]
         full: Option<bool>,
     },
 }
 
-/// Inline task definition accepted by `init` so a plan and its tasks can be
-/// created in a single call.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct InlineTask {
     pub title: String,
@@ -162,10 +96,6 @@ pub(crate) fn default_complexity() -> u8 {
     3
 }
 
-/// #20: whether plan approval REQUIRES an explicit human signal. Shared
-/// with the resume demotion in `plan_files::load_plan_from_path` — the
-/// single definition lives there so both the init arms and the loader
-/// read the same default policy.
 fn plan_require_approval_enabled() -> bool {
     crate::utils::plan_files::plan_require_approval_enabled()
 }
@@ -178,9 +108,6 @@ fn default_action() -> String {
     "success".to_string()
 }
 
-/// Parse a task-type string into a `TaskType`, mapping anything unrecognized
-/// to `Other` (lossless: the original string is preserved). The fallback is
-/// logged so out-of-enum values stay observable.
 fn parse_task_type(s: &str) -> TaskType {
     match s.to_lowercase().as_str() {
         "research" => TaskType::Research,
@@ -200,10 +127,6 @@ fn parse_task_type(s: &str) -> TaskType {
     }
 }
 
-/// Whether a task type requires checkable (runnable) acceptance criteria (#1133).
-/// Returns `true` for types that can name a runnable command (test, build,
-/// refactor, edit, delete, create, configuration); `false` for exempt types
-/// (documentation, research, other) that cannot reasonably name `cargo test`.
 fn requires_checkable_criteria(task_type: &TaskType) -> bool {
     matches!(
         task_type,
@@ -227,9 +150,6 @@ Please fix the Mermaid diagram syntax in the task description and try again."
     )
 }
 
-/// Validate a task's acceptance criteria at creation time (#1133).
-/// Returns `Ok(())` if the task may proceed, or an error message if refused.
-/// Under `downgrade` policy, logs a belief and returns Ok. Under `off`, does nothing.
 fn validate_task_criteria_at_creation(
     task_order: usize,
     task_title: &str,
@@ -241,7 +161,6 @@ fn validate_task_criteria_at_creation(
         return Ok(());
     }
 
-    // Check if criteria are empty
     if acceptance_criteria.is_empty() {
         if policy == CriteriaPolicy::Strict {
             return Err(ToolError::InvalidInput(format!(
@@ -251,7 +170,6 @@ fn validate_task_criteria_at_creation(
                  Rewrite the criteria or change task_type to an exempt type (documentation, research, other)."
             )));
         }
-        // downgrade: log and proceed
         tracing::info!(
             "Task #{task_order} '{task_title}' (type={task_type}) has no acceptance criteria — \
              logged as belief under downgrade policy"
@@ -259,7 +177,6 @@ fn validate_task_criteria_at_creation(
         return Ok(());
     }
 
-    // Check if any criterion is verifiable (runnable)
     let has_verifiable = acceptance_criteria
         .iter()
         .any(|c| crate::tui::plan::is_verifiable(c));
@@ -280,7 +197,6 @@ fn validate_task_criteria_at_creation(
                 prose_examples
             )));
         }
-        // downgrade: log and proceed
         tracing::info!(
             "Task #{task_order} '{task_title}' (type={task_type}) has prose-only criteria — \
              logged as belief under downgrade policy"
@@ -290,8 +206,6 @@ fn validate_task_criteria_at_creation(
     Ok(())
 }
 
-/// Resolve insertion target index (0-based) in `plan.tasks` from `insert_before` or `insert_after`.
-/// Rejects when both are specified, or when the insertion point would precede or displace completed tasks.
 fn resolve_insertion_index(
     plan: &PlanDocument,
     insert_before: Option<&serde_json::Value>,
@@ -308,7 +222,6 @@ fn resolve_insertion_index(
         return Ok(0);
     }
 
-    // Find highest completed or skipped task order (1-based)
     let max_completed_order = plan
         .tasks
         .iter()
@@ -355,7 +268,6 @@ fn resolve_insertion_index(
         } else if let Some(s) = val.as_str() {
             match s.to_lowercase().trim() {
                 "current" => {
-                    // Find InProgress task, or first Pending task
                     plan.tasks
                         .iter()
                         .find(|t| matches!(t.status, TaskStatus::InProgress))
@@ -399,8 +311,6 @@ fn resolve_insertion_index(
     Ok(target_idx)
 }
 
-/// Insert a task into `plan` at 0-based vector `target_idx`, resolving dependencies and
-/// renumbering downstream tasks. Returns the newly inserted task's order (1-based).
 #[allow(clippy::too_many_arguments)]
 fn insert_task_to_plan(
     plan: &mut PlanDocument,
@@ -439,9 +349,6 @@ fn insert_task_to_plan(
     Ok(order)
 }
 
-/// Append a task to `plan`, resolving 1-based dependency order numbers to the
-/// referenced tasks' UUIDs. Returns the new task's order. Shared by `add_task`
-/// and `init`'s inline tasks.
 fn add_task_to_plan(
     plan: &mut PlanDocument,
     title: String,
@@ -463,10 +370,6 @@ fn add_task_to_plan(
     )
 }
 
-/// Deterministic refusal for checklist operations (`add_tasks`, `add_task`,
-/// `start`, `complete`) attempted while the plan is not Active. `None`
-/// means the operation may proceed (NoPlan falls through to the usual
-/// "No active plan" error).
 fn checklist_blocked_reason(state: crate::utils::plan_files::PlanModeState) -> Option<String> {
     use crate::shim::utils::plan_files::PlanModeState;
     match state {
@@ -486,33 +389,18 @@ fn checklist_blocked_reason(state: crate::utils::plan_files::PlanModeState) -> O
     }
 }
 
-/// Map a plan task outcome verb to an epistemic confidence level.
-/// Pure — unit-testable without store access.
 pub(crate) fn task_outcome_confidence(verb: &str) -> super::epistemic::Confidence {
     match verb {
         "completed" => super::epistemic::Confidence::Verified,
         "failed" => super::epistemic::Confidence::Contradicted,
-        _ => super::epistemic::Confidence::Uncertain, // skipped
+        _ => super::epistemic::Confidence::Uncertain,
     }
 }
 
-/// Belief key prefix owning every task outcome of ONE plan (#1083).
-///
-/// The plan id is part of the key because the belief store is profile-global
-/// and long-lived: without it, task #1 of every plan ever run shares one key,
-/// so an unrelated plan's failure surfaces in a fresh plan's Orient gate and
-/// two same-titled tasks in different plans mark each other Contradicted.
-/// `PlanDocument.id` (not the session id) is the scope: two plans created and
-/// completed sequentially in ONE session have distinct ids, while a retry in a
-/// later session reloads the same plan file and keeps the same id — which is
-/// exactly the cross-session warning #886 was built for.
 pub(crate) fn plan_belief_prefix(plan_id: uuid::Uuid) -> String {
     format!("plan:{plan_id}:task:")
 }
 
-/// Stable belief key for a plan task (plan id + order + title hash) so a retry
-/// that later succeeds supersedes the earlier failure on the same key rather
-/// than duplicating it. Pure — unit-testable without store access.
 pub(crate) fn task_outcome_key(plan_id: uuid::Uuid, task_order: usize, title: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -525,8 +413,6 @@ pub(crate) fn task_outcome_key(plan_id: uuid::Uuid, task_order: usize, title: &s
     )
 }
 
-/// Epistemic engine integration (#862): log a plan task's outcome as a
-/// belief, letting the engine record fail→success transitions across retries.
 fn log_task_outcome_belief(
     plan_id: uuid::Uuid,
     task_order: usize,
@@ -536,8 +422,6 @@ fn log_task_outcome_belief(
     confidence_override: Option<super::epistemic::Confidence>,
 ) {
     let key = task_outcome_key(plan_id, task_order, title);
-    // A criteria-aware downgrade (#870) logs a success as Uncertain instead of
-    // Verified when nothing mechanically checked the declared criteria.
     let confidence = confidence_override.unwrap_or_else(|| task_outcome_confidence(verb));
 
     let mut value = verb.to_string();
@@ -560,7 +444,6 @@ fn log_task_outcome_belief(
     }
 }
 
-/// Clear the session goal a plan task set (on complete or skip).
 async fn clear_task_goal(context: &ToolExecutionContext, session_id: uuid::Uuid) {
     let Some(svc) = context.service_context.as_ref() else {
         return;
@@ -573,7 +456,6 @@ async fn clear_task_goal(context: &ToolExecutionContext, session_id: uuid::Uuid)
     }
 }
 
-/// One-line-per-task list (order, title, type) for the `init` confirmation.
 fn render_task_list(plan: &PlanDocument) -> String {
     plan.tasks
         .iter()
@@ -595,9 +477,6 @@ fn render_task_list(plan: &PlanDocument) -> String {
         .join("\n")
 }
 
-/// Full task details (type, complexity, description, acceptance criteria,
-/// dependency state, status) for `start` and `complete`'s next-task preview.
-/// This is the recovery payload that survives a context compaction.
 fn render_task_details(plan: &PlanDocument, task: &PlanTask) -> String {
     let criteria = if task.acceptance_criteria.is_empty() {
         String::new()
@@ -649,13 +528,6 @@ fn render_task_details(plan: &PlanDocument, task: &PlanTask) -> String {
     )
 }
 
-/// Validate plan file path for security
-/// Prevents symlink attacks and path traversal
-/// Validate the optional `working_directory` init param (#1452): the repo a
-/// plan's work executes in, for receipt binding. Must be absolute and an
-/// existing directory; a bad binding must fail init loudly, never silently
-/// weaken the receipt gate (a nonexistent dir would make the `git`
-/// probe fail and skip verification entirely).
 pub(crate) fn validate_plan_working_directory(dir: &str) -> Result<()> {
     let path = std::path::Path::new(dir);
     if !path.is_absolute() {
@@ -671,10 +543,6 @@ pub(crate) fn validate_plan_working_directory(dir: &str) -> Result<()> {
     Ok(())
 }
 
-/// Resolve the repo receipt binding (#1011) verifies claimed shas against:
-/// the plan's bound `working_directory` when set (#1452), else the session
-/// working directory (previous behavior, unchanged for plans without a
-/// binding). Pure so the resolution itself is unit-testable.
 pub(crate) fn receipt_binding_dir(
     plan_working_directory: Option<&str>,
     session_working_dir: &Path,
@@ -687,14 +555,12 @@ pub(crate) fn receipt_binding_dir(
 }
 
 pub(crate) fn validate_plan_file_path(path: &Path, base_dir: &Path) -> Result<()> {
-    // Check if path is absolute and within the base directory
     if !path.starts_with(base_dir) {
         return Err(ToolError::InvalidInput(
             "Plan file must be within the session directory".to_string(),
         ));
     }
 
-    // Check for symlinks (security risk)
     if path.exists() {
         let metadata = std::fs::symlink_metadata(path).map_err(ToolError::Io)?;
         if metadata.is_symlink() {
@@ -704,7 +570,6 @@ pub(crate) fn validate_plan_file_path(path: &Path, base_dir: &Path) -> Result<()
         }
     }
 
-    // Verify filename matches pattern .opencrabs_plan_{uuid}.json (no traversal)
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -716,8 +581,7 @@ pub(crate) fn validate_plan_file_path(path: &Path, base_dir: &Path) -> Result<()
         ));
     }
 
-    // Extract and validate UUID portion
-    let uuid_part = &file_name[16..file_name.len() - 5]; // Remove ".opencrabs_plan_" (16 chars) and ".json" (5 chars)
+    let uuid_part = &file_name[16..file_name.len() - 5];
     uuid::Uuid::parse_str(uuid_part).map_err(|_| {
         ToolError::InvalidInput("Plan filename must contain a valid UUID".to_string())
     })?;
@@ -725,20 +589,10 @@ pub(crate) fn validate_plan_file_path(path: &Path, base_dir: &Path) -> Result<()
     Ok(())
 }
 
-/// Maximum plan file size (10MB)
 pub(crate) const MAX_PLAN_FILE_SIZE: u64 = 10 * 1024 * 1024;
 
-/// Input validation limits
 pub(crate) const MAX_TITLE_LENGTH: usize = 200;
 pub(crate) const MAX_DESCRIPTION_LENGTH: usize = 5000;
-
-// ── Ralph Loop: Mechanical verification gate ────────────────────────
-// Config resolved per-project (#947): a `ralph_loop.toml` at the
-// session working dir wins, `~/.opencrabs/safety/ralph_loop.toml` is
-// the fallback. The TOML defines verification commands per task type.
-// Before accepting "success" on a task, the gate runs those commands
-// and rejects the completion if any exit non-zero. This prevents the
-// model from hallucinating "clippy passed" when it didn't.
 
 use std::sync::OnceLock;
 
@@ -746,16 +600,8 @@ use std::sync::OnceLock;
 pub(crate) struct RalphLoopConfig {
     #[serde(default)]
     pub(crate) forward: RalphForward,
-    /// Verification gate config. `pub(crate)` so the per-project resolution
-    /// tests can pin the keys this section accepts, the same way they read
-    /// `forward`. A key that parses but is never asserted on is how the
-    /// `[epistemic]` section silently dropped its fields (#1640).
     #[serde(default)]
     pub(crate) verification: RalphVerification,
-    /// Epistemic layer config (#1640). The `[epistemic]` section in
-    /// ralph_loop.toml was silently dropped before this field existed —
-    /// users edited `decay_enabled` or `decay_interval_hours` and got
-    /// no error and no effect.
     #[serde(default)]
     pub(crate) epistemic: EpistemicConfig,
 }
@@ -764,20 +610,8 @@ pub(crate) struct RalphLoopConfig {
 pub(crate) struct RalphForward {
     #[serde(default = "default_max_iterations")]
     pub(crate) max_iterations: u32,
-    /// Run each plan task in a freshly spawned worker session (#908
-    /// option A). When true (default), Ralph's fresh-by-construction
-    /// policy applies and started tasks may run isolated; when false,
-    /// Ralph asks for continuity and tasks run inline. Only bites when
-    /// `agent.plan_isolated_execution` is on — the config flag is the
-    /// master switch, this key is Ralph's policy within it. An explicit
-    /// `isolated` on plan start overrides both.
     #[serde(default = "default_true")]
     fresh_context: bool,
-    /// Plan state lives on disk and is threaded to workers (#908). When
-    /// true (default), isolation is mechanically possible: the child
-    /// gets the parent's plan file via `plan_session_override`. When
-    /// false, a worker would run blind, so isolation is refused with an
-    /// honest note and tasks run inline.
     #[serde(default = "default_true")]
     state_on_disk: bool,
 }
@@ -800,46 +634,20 @@ pub(crate) struct RalphVerification {
     pub(crate) require_all_pass: bool,
     #[serde(default)]
     pub(crate) task_type_commands: Vec<TaskTypeCommands>,
-    /// What to do when a task declares acceptance criteria but its type has no
-    /// verification commands (#870). `downgrade` (default) logs the completion
-    /// as Uncertain instead of Verified; `strict` rejects it outright; `off`
-    /// keeps the pre-#870 behaviour.
     #[serde(default)]
     pub(crate) criteria_policy: CriteriaPolicy,
-    /// What to do with the per-task spec check a task locks when it starts
-    /// (#1904). `advisory` (default) records a failure as Uncertain and still
-    /// lets the completion through; `block` rejects the completion; `off` runs
-    /// nothing, which is the pre-#1904 behaviour.
-    ///
-    /// Advisory is the default on purpose. The check is extracted from the
-    /// task's own criteria by a conservative reader that refuses anything it
-    /// cannot take as one simple command, so a failure means "look here", not
-    /// "the human is wrong". `block` is opt-in for plans which are known to
-    /// carry runnable criteria.
     #[serde(default)]
     pub(crate) spec_checks: SpecCheckPolicy,
-    /// Whether a task whose criteria name no runnable command may have one
-    /// written by a model at `start` (#2063). On by default.
-    ///
-    /// Costs at most one small model call per task, and only on a miss: a
-    /// task whose criteria already yield a command never calls the model.
-    /// The generated command is locked like any other but stays advisory
-    /// until a human confirms it, because a model asked for a command will
-    /// invent one for "update the docs".
     #[serde(default = "default_true")]
     pub(crate) spec_check_generation: bool,
 }
 
-/// Policy for completion claims made against unverified acceptance criteria (#870).
 #[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum CriteriaPolicy {
-    /// Accept the completion but log the belief as Uncertain, not Verified.
     #[default]
     Downgrade,
-    /// Reject the completion: criteria were declared but nothing verifies them.
     Strict,
-    /// Pre-#870 behaviour: criteria stay advisory, no enforcement.
     Off,
 }
 
@@ -853,22 +661,12 @@ impl std::fmt::Display for CriteriaPolicy {
     }
 }
 
-/// Policy for the per-task spec check a task locks at `start` (#1904).
-///
-/// A spec check is one command read out of the task's own acceptance criteria
-/// and hashed at `start`, then run at `complete`. The hash is what makes it
-/// worth anything: the check is frozen at the moment the task begins, so a task
-/// cannot complete against a criterion that was edited after the fact to match
-/// whatever the code ended up doing.
 #[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum SpecCheckPolicy {
-    /// Run the locked check; a failure logs the completion as Uncertain.
     #[default]
     Advisory,
-    /// Reject the completion when the locked check fails.
     Block,
-    /// Pre-#1904 behaviour: no per-task checks are run.
     Off,
 }
 
@@ -882,22 +680,10 @@ impl std::fmt::Display for SpecCheckPolicy {
     }
 }
 
-/// Track the last observed criteria_policy per working directory for audit trail (#1135).
-///
-/// Static storage so policy flips are detected across multiple `complete` calls
-/// in the same session. Keyed by working directory path since different projects
-/// can have different policies.
 static LAST_OBSERVED_POLICY: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CriteriaPolicy>>,
 > = std::sync::OnceLock::new();
 
-/// Log a criteria_policy flip as a belief (#1135).
-///
-/// Compares the current policy to the last observed value for this working
-/// directory. If different, logs a belief recording the transition (old → new)
-/// with timestamp. Updates the last observed value regardless.
-///
-/// Returns the current policy for convenience.
 pub(crate) fn audit_criteria_policy_flip(
     working_dir: &std::path::Path,
     current: CriteriaPolicy,
@@ -945,34 +731,19 @@ fn default_true() -> bool {
     true
 }
 
-/// Epistemic layer configuration (#1640).
-///
-/// Maps the `[epistemic]` section of `ralph_loop.toml`. Before this struct
-/// existed, serde silently dropped every key in that section, so users could
-/// edit `decay_enabled` or `decay_interval_hours` and get no error and no
-/// effect.
-// Allow dead_code: fields are deserialized here but consumed by the epistemic
-// engine wired in #1641. Removing the lint now would require deleting the
-// struct, which defeats the purpose of fixing the silent config drop.
 #[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(crate) struct EpistemicConfig {
-    /// Master switch for the epistemic layer.
     #[serde(default = "default_true")]
     pub(crate) enabled: bool,
-    /// Human-readable confidence level names (documentation, not consumed at runtime).
     #[serde(default)]
     pub(crate) confidence_levels: Vec<String>,
-    /// Whether unverified beliefs decay over time.
     #[serde(default = "default_true")]
     pub(crate) decay_enabled: bool,
-    /// Hours before an unverified belief decays one confidence level.
     #[serde(default = "default_decay_interval_hours")]
     pub(crate) decay_interval_hours: u64,
-    /// Whether to detect contradictions when a new belief conflicts an existing one.
     #[serde(default = "default_true")]
     pub(crate) contradiction_detection: bool,
-    /// Whether all beliefs require source attribution.
     #[serde(default = "default_true")]
     pub(crate) source_required: bool,
 }
@@ -996,14 +767,9 @@ impl Default for EpistemicConfig {
 }
 
 fn default_decay_interval_hours() -> u64 {
-    720 // 30 days
+    720
 }
 
-/// Which `ralph_loop.toml` governs a session (#947): the project's own file
-/// at the session working dir wins outright when present; the machine-wide
-/// safety copy is the fallback.
-///
-/// Pure so tests can exercise it with tempdirs.
 pub(crate) fn ralph_config_path(working_dir: &Path) -> Option<PathBuf> {
     let project = working_dir.join("ralph_loop.toml");
     if project.is_file() {
@@ -1012,16 +778,6 @@ pub(crate) fn ralph_config_path(working_dir: &Path) -> Option<PathBuf> {
     super::toml_hot_reload::safety_path("ralph_loop.toml")
 }
 
-/// The Ralph loop config governing a session's project, reloaded when the
-/// file changes on disk.
-///
-/// Per-project since #947: `<working_dir>/ralph_loop.toml` is authoritative
-/// when present — including when it fails to parse, which yields `None`
-/// rather than silently falling back to the machine-wide file (a silent
-/// fallback is exactly how cargo verification commands leaked into non-Rust
-/// projects). Otherwise `~/.opencrabs/safety/ralph_loop.toml`. One
-/// mtime-keyed HotToml per resolved path, so hot reload (#852) works per
-/// project independently.
 pub(crate) fn ralph_loop_config(working_dir: &Path) -> Option<std::sync::Arc<RalphLoopConfig>> {
     static CONFIG: OnceLock<
         std::sync::Mutex<
@@ -1039,12 +795,7 @@ pub(crate) fn ralph_loop_config(working_dir: &Path) -> Option<std::sync::Arc<Ral
         .get()
 }
 
-/// Run a shell command and return (exit_code, stdout+stderr).
 pub(crate) fn run_verification_command(cmd: &str, working_dir: &std::path::Path) -> (i32, String) {
-    // Without an explicit directory the child inherits the OpenCrabs process
-    // cwd, i.e. wherever the binary was launched, so a plan in one repo was
-    // gated on build results from another (#921). Every other tool resolves
-    // this per session; this path shelled out around ToolExecutionContext.
     let output = {
         use crate::shim::utils::shell::PushShellCommand;
         let (shell, shell_arg) = crate::utils::shell::shell_pair();
@@ -1065,12 +816,6 @@ pub(crate) fn run_verification_command(cmd: &str, working_dir: &std::path::Path)
     }
 }
 
-/// Truncate on a character boundary.
-///
-/// Slicing `&output[..500]` panics when byte 500 lands inside a multi-byte
-/// character, which compiler output makes likely: rustc emits `^`, `─` and
-/// smart quotes freely. A verification gate that panics on the failure it was
-/// meant to report is worse than no gate.
 pub(crate) fn truncate_output(output: &str, max_bytes: usize) -> String {
     if output.len() <= max_bytes {
         return output.to_string();
@@ -1082,25 +827,7 @@ pub(crate) fn truncate_output(output: &str, max_bytes: usize) -> String {
     format!("{}...[truncated]", &output[..end])
 }
 
-/// Parse the number of tests that actually ran, from any runner we recognise.
-///
-/// The guard this feeds catches two failure modes that both exit 0:
-/// 1. A filter typo that matches 0 tests, so nothing runs
-/// 2. A disabled suite that builds but skips everything
-///
-/// This used to read cargo's format alone, which made the guard silently
-/// inert everywhere else: a pytest, go, vitest or flutter run that matched
-/// nothing exited 0, parsed as `None`, and was stamped verified. In a
-/// repository that is not Rust, the protection simply did not exist.
-///
-/// `None` still means "no test summary recognised", which is not the same as
-/// zero and must never be treated as a failure: a lint, a build or a grep is a
-/// legitimate verification command with no test count to report.
-///
-/// Pure, so tests exercise it without invoking a real runner.
 pub(crate) fn parse_test_pass_count(output: &str) -> Option<usize> {
-    // Ordered by specificity: a runner that names its own total is preferred
-    // over a generic "N passed" that another tool might coincidentally print.
     parse_cargo_test_pass_count(output)
         .or_else(|| parse_jest_style_pass_count(output))
         .or_else(|| parse_pytest_pass_count(output))
@@ -1108,8 +835,6 @@ pub(crate) fn parse_test_pass_count(output: &str) -> Option<usize> {
         .or_else(|| parse_go_pass_count(output))
 }
 
-/// jest / vitest: "Tests:       5 passed, 5 total" or "Tests  5 passed (5)".
-/// Also catches the zero case, which both print as "0 passed".
 fn parse_jest_style_pass_count(output: &str) -> Option<usize> {
     let lower = output.to_lowercase();
     let line = lower
@@ -1119,8 +844,6 @@ fn parse_jest_style_pass_count(output: &str) -> Option<usize> {
     digits_before(&line[..idx])
 }
 
-/// pytest: "===== 5 passed, 2 warnings in 0.31s =====", and the zero case it
-/// spells differently: "no tests ran in 0.01s".
 fn parse_pytest_pass_count(output: &str) -> Option<usize> {
     let lower = output.to_lowercase();
     if lower.contains("no tests ran") {
@@ -1133,8 +856,6 @@ fn parse_pytest_pass_count(output: &str) -> Option<usize> {
     digits_before(&line[..idx])
 }
 
-/// dart / flutter: "+5: All tests passed!", and "+0" when a filter matched
-/// nothing. The counter is the number that actually ran.
 fn parse_dart_pass_count(output: &str) -> Option<usize> {
     let lower = output.to_lowercase();
     if !lower.contains("all tests passed") {
@@ -1149,20 +870,14 @@ fn parse_dart_pass_count(output: &str) -> Option<usize> {
     after.parse().ok()
 }
 
-/// go: "ok  example/pkg  0.02s" counts as a run; "no test files" is the
-/// zero case, which exits 0 and reports nothing else.
 fn parse_go_pass_count(output: &str) -> Option<usize> {
     let lower = output.to_lowercase();
     if lower.contains("[no test files]") || lower.contains("no test files") {
         return Some(0);
     }
-    // `go test` prints no count on success, so a passing run reports 1 to mean
-    // "something ran". The guard only distinguishes zero from non-zero.
     lower.lines().any(|l| l.starts_with("ok  ")).then_some(1)
 }
 
-/// Read the trailing run of digits immediately before `haystack` ends,
-/// skipping whitespace. Shared by the runners whose count precedes a word.
 fn digits_before(haystack: &str) -> Option<usize> {
     let num: String = haystack
         .chars()
@@ -1176,21 +891,13 @@ fn digits_before(haystack: &str) -> Option<usize> {
     num.parse().ok()
 }
 
-/// Parse "N passed" from cargo test output.
-///
-/// Cargo test emits "test result: ok. N passed; M failed; ..." on success.
-/// Returns `Some(N)` if found, `None` if the pattern doesn't match.
 pub(crate) fn parse_cargo_test_pass_count(output: &str) -> Option<usize> {
-    // Cargo test output: "test result: ok. 42 passed; 0 failed; 3 ignored; ..."
-    // The pattern is stable across cargo versions.
     let lower = output.to_lowercase();
     let marker = "test result:";
     let pos = lower.find(marker)?;
     let after = &lower[pos + marker.len()..];
-    // Find "N passed" after "test result:"
     let passed_pos = after.find("passed")?;
     let before_passed = &after[..passed_pos];
-    // Extract the number: scan backwards from "passed" for digits only
     let num_str: String = before_passed
         .chars()
         .rev()
@@ -1200,14 +907,9 @@ pub(crate) fn parse_cargo_test_pass_count(output: &str) -> Option<usize> {
         .chars()
         .rev()
         .collect::<String>();
-    // Handle "42 passed" or "1,234 passed" (though cargo doesn't use commas)
     num_str.parse::<usize>().ok()
 }
 
-/// Which commands verify a task of this type, if verification is on.
-///
-/// Pure over the config section so the mapping can be tested without a file on
-/// disk. A type with no entry, or an entry with no commands, verifies nothing.
 pub(crate) fn commands_for_type(
     verification: &RalphVerification,
     task_type: &str,
@@ -1224,16 +926,6 @@ pub(crate) fn commands_for_type(
         .map(|tc| tc.commands.clone())
 }
 
-/// The gate itself, over an injected runner.
-///
-/// `run` is a seam: production passes `run_verification_command`, tests pass a
-/// fake so the verdict logic can be exercised without shelling out. Without it
-/// nothing here was testable, because every path ran `sh -c`.
-///
-/// With `require_all` false the first failure returns immediately, so the
-/// runner is NOT called for the remaining commands. That short-circuit is part
-/// of the contract, not an optimisation: a cheap check placed first is meant to
-/// spare an expensive one after it.
 pub(crate) fn verify_with(
     task_type: &str,
     task_order: usize,
@@ -1246,11 +938,6 @@ pub(crate) fn verify_with(
     for cmd in commands {
         let (exit_code, output) = run(cmd);
         if exit_code == 0 {
-            // Vacuous-pass guard: a test run that exits 0 having run nothing
-            // is not a pass. A filter typo or disabled suite exits 0, so the
-            // gate would accept it as verified without this check. Every
-            // runner we recognise is consulted, not just cargo: the guard was
-            // inert in any repository that is not Rust.
             if let Some(passed) = parse_test_pass_count(&output)
                 && passed == 0
             {
@@ -1297,26 +984,13 @@ pub(crate) fn verify_with(
     ))
 }
 
-/// What the verification gate decided about a completion claim (#870).
-///
-/// `verify_task_completion` used to return `Ok(())` for BOTH "commands ran and
-/// passed" and "nothing was configured," so the caller couldn't tell a proven
-/// completion from an unchecked one. The criteria policy needs that
-/// distinction, so the gate now reports which happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VerificationOutcome {
-    /// Verification commands ran and all passed — the claim is proven.
     Verified,
-    /// No commands configured for this task type — passed through unchecked.
     NotConfigured,
-    /// Verification globally disabled (no config / `enabled = false`).
     Disabled,
 }
 
-/// Mechanical verification gate: run the verification commands for the task
-/// type. `Ok(outcome)` reports how the claim was settled, `Err(message)` when a
-/// configured command fails. This is the anti-hallucination gate — the model
-/// cannot claim success when the shell says otherwise.
 fn verify_task_completion(
     task_type: &str,
     task_order: usize,
@@ -1328,14 +1002,6 @@ fn verify_task_completion(
     if !config.verification.enabled {
         return Ok(VerificationOutcome::Disabled);
     }
-    // A type the config never named used to verify nothing and the task was
-    // skipped. That is how a multi-language box lost the gate everywhere but
-    // Rust: the machine-wide file names cargo, so every other project either
-    // matched no entry at all or was handed a toolchain it does not have.
-    // Detect the project from its manifest and verify with the runner it
-    // actually uses. An explicit entry still wins, because a project that has
-    // said how it wants to be verified has said something no marker file can
-    // contradict.
     let commands = match commands_for_type(&config.verification, task_type) {
         Some(cmds) => cmds,
         None => match super::project_runner::fallback_commands(working_dir, task_type) {
@@ -1366,23 +1032,14 @@ fn verify_task_completion(
     .map(|()| VerificationOutcome::Verified)
 }
 
-/// What running a task's locked spec check did to a completion claim (#1904).
 #[derive(Debug, Default)]
 pub(crate) struct SpecCheckResult {
-    /// The locked check ran here and exited 0. Real proof, which is what lets
-    /// a type with no configured commands stop reading as silence.
     pub(crate) passed: bool,
-    /// Why the completion is not verified: the check failed, or its criteria
-    /// moved after it was locked. `None` when the check passed or none ran.
     pub(crate) note: Option<String>,
-    /// The policy refuses the completion outright (`spec_checks = "block"`).
     pub(crate) rejected: bool,
-    /// The commands the lock held when this ran, so the caller can report what
-    /// passed. Empty when nothing was locked.
     pub(crate) commands: Vec<String>,
 }
 
-/// Render a command list for a message: `cargo test` then `cargo clippy`.
 fn describe_commands(commands: &[String]) -> String {
     if commands.is_empty() {
         return "(none)".to_string();
@@ -1394,14 +1051,6 @@ fn describe_commands(commands: &[String]) -> String {
         .join(" then ")
 }
 
-/// The prompt for a generated spec check (#2063).
-///
-/// Deliberately narrow: the title, the description and the criteria, and
-/// nothing else. No diff, no repository contents, no plan history. It asks
-/// for a COMMAND, not a judgement about whether the work was done, and it
-/// says plainly that "none" is a real answer: a model asked for a command
-/// will invent one for "update the docs" unless it is given a way out, and
-/// an invented criterion that blocks a completion is worse than no check.
 pub(crate) fn build_spec_check_prompt(task: &PlanTask) -> String {
     let criteria = if task.acceptance_criteria.is_empty() {
         "(none stated)".to_string()
@@ -1434,35 +1083,17 @@ pub(crate) fn build_spec_check_prompt(task: &PlanTask) -> String {
     )
 }
 
-/// Parse a model reply into commands the gate is allowed to run (#2063).
-///
-/// Every candidate goes through the same validator the criteria path uses, so
-/// a generated pipe or compound line is refused by the same rule that refuses
-/// a criteria-derived one. The answer is text and the model will format it,
-/// so a leading bullet, a number and a wrapping code fence are stripped before
-/// the check rather than rejected for their punctuation.
-///
-/// The validator is also what keeps the runner vocabulary in one place: a
-/// model cannot introduce a runner the criteria path would never accept.
 pub(crate) fn parse_generated_commands(reply: &str) -> Vec<String> {
     let mut commands: Vec<String> = Vec::new();
     for raw in reply.lines() {
-        // Order matters: the bullet, number or fence has to come off before
-        // the backticks are trimmed, or a backticked command keeps its opening
-        // backtick and the compound-operator rule refuses it for punctuation
-        // the model only added for formatting.
         let line = raw.trim();
         let line = line.trim_start_matches(['-', '*', '>']).trim();
-        // "1. cargo test" is a numbered answer, not a command with a dot in
-        // it, but only when the part before the dot is a bare number.
         let line = match line.split_once(". ") {
             Some((head, tail)) if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) => {
                 tail.trim()
             }
             _ => line,
         };
-        // Only the OUTER backticks come off. A backtick inside the command is
-        // command substitution, and that stays refused.
         let line = line.trim().trim_matches('`').trim();
         if line.is_empty() || line.eq_ignore_ascii_case("none") {
             continue;
@@ -1477,14 +1108,6 @@ pub(crate) fn parse_generated_commands(reply: &str) -> Vec<String> {
     commands
 }
 
-/// Ask the model to write a spec check for a task (#2063).
-///
-/// One-shot, temperature 0, small budget: this is a command proposal, not a
-/// conversation. The task's own text is the entire input.
-///
-/// Every failure path returns an empty vector: no provider, a provider error,
-/// or a reply that honours none of the rules. A failed model call must never
-/// fail a `start`, and it must never leave a half-written check behind.
 pub(crate) async fn generate_spec_check_commands(
     context: &ToolExecutionContext,
     task: &PlanTask,
@@ -1560,17 +1183,6 @@ pub(crate) async fn generate_spec_check_commands(
     commands
 }
 
-/// Lock a task's per-task spec check (#1904), once, at `start`.
-///
-/// The criteria as they read right now become the check the task must pass,
-/// and their commands are frozen with a hash. Two calls must not re-derive it:
-/// the post-compaction recovery call is a bare `plan start`, so a regenerated
-/// check would move its own hash and void the lock it exists to keep, and a
-/// task retried after a failure keeps the check it failed against rather than
-/// one re-read from a criterion rewritten to match the code.
-///
-/// Returns the note for the start result, or `None` when the policy is `off`,
-/// the task already holds a lock, or its criteria yield no runnable command.
 pub(crate) fn lock_spec_check_if_absent(
     plan: &mut PlanDocument,
     order: usize,
@@ -1600,22 +1212,6 @@ pub(crate) fn lock_spec_check_if_absent(
     Some(note)
 }
 
-/// Lock a spec check a model wrote (#2063), once, at `start`.
-///
-/// Sits BESIDE `lock_spec_check_if_absent`, not inside it, because the two
-/// answer different questions: that one asks "do the criteria already name a
-/// command", this one runs only when they do not. Both are called from the
-/// same guarded spot, and both keep the same rule, which is what matters: the
-/// `is_some()` check happens before either is reached, so the post-compaction
-/// recovery `plan start` and a retry after a failure cannot regenerate a check
-/// and void the hash the lock exists to hold.
-///
-/// The generated check is advisory until confirmed: `SpecCheck::may_block`
-/// reads the provenance, so this can never reject a completion on its own,
-/// even under `spec_checks = "block"`.
-///
-/// Returns the note for the start result, or `None` when generation is off,
-/// a lock already exists, or the model proposed nothing runnable.
 pub(crate) async fn lock_generated_spec_check_if_absent(
     plan: &mut PlanDocument,
     order: usize,
@@ -1628,7 +1224,6 @@ pub(crate) async fn lock_generated_spec_check_if_absent(
     {
         return None;
     }
-    // The same guard the criteria path uses, for the same reason.
     if plan.get_task_by_order(order)?.spec_check.is_some() {
         return None;
     }
@@ -1647,16 +1242,6 @@ pub(crate) async fn lock_generated_spec_check_if_absent(
     Some(note)
 }
 
-/// Confirm a generated spec check so it may reject a completion (#2063).
-///
-/// Confirmation is a separate, explicit act because the check was not in front
-/// of the plan approver when they read the plan. It is recorded on the lock and
-/// deliberately NOT part of the hash: `SpecCheck::matches` covers `commands`
-/// only, so confirming cannot move the lock it is approving.
-///
-/// Returns the note for the start result, or `None` when there is nothing to
-/// confirm (no lock, a criteria-derived lock which needs no confirmation, or
-/// one already confirmed).
 pub(crate) fn confirm_generated_spec_check(
     plan: &mut PlanDocument,
     order: usize,
@@ -1674,19 +1259,6 @@ pub(crate) fn confirm_generated_spec_check(
     ))
 }
 
-/// Run the check a task locked at `start` (#1904).
-///
-/// The lock is compared before anything is executed. The commands are
-/// re-derived from the criteria as they read NOW; if they no longer hash to the
-/// lock, the criterion moved after the work began, which is the case the lock
-/// exists to catch, and the check is not run at all. Running it would staple an
-/// old command's exit code to a new criterion.
-///
-/// Policy decides the consequence of a failure: `block` refuses the
-/// completion, `advisory` (default) accepts it and logs the belief as
-/// Uncertain. Executing goes through `verify_with`, the same gate the per-type
-/// commands use, so the vacuous-pass guard applies here too: a check whose
-/// filter matches no test must not read as a pass.
 pub(crate) fn run_locked_spec_check(
     plan: &PlanDocument,
     task_order: usize,
@@ -1708,14 +1280,6 @@ pub(crate) fn run_locked_spec_check(
         return SpecCheckResult::default();
     }
 
-    // Staleness is a question only a criteria-derived lock can answer. That
-    // lock was DERIVED from the criteria, so re-deriving them and comparing is
-    // exactly the check that catches a criterion rewritten after the work
-    // began. A generated lock was never derived from anything: the criteria
-    // are prose by definition, re-deriving yields nothing, and comparing
-    // would fail every time and read as "the criterion moved" when it never
-    // did. There is no derived command here to rewrite, so the approved
-    // commands simply run as locked.
     let current = extract_check_commands(&task.acceptance_criteria);
     let stale = lock.source == SpecCheckSource::Criteria && !lock.matches(&current);
     let note = if !stale {
@@ -1750,9 +1314,6 @@ pub(crate) fn run_locked_spec_check(
         )
     };
 
-    // Provenance decides whether this check may reject, not the policy alone
-    // (#2063): a model-written check that no human confirmed advises under
-    // every policy, including `block`.
     let policy_wants_reject = policy == SpecCheckPolicy::Block;
     let rejected = policy_wants_reject && lock.may_block();
     let note = if policy_wants_reject && !lock.may_block() {
@@ -1781,38 +1342,19 @@ pub(crate) fn run_locked_spec_check(
     }
 }
 
-/// The verdict for a completion claim made against acceptance criteria (#870).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CriteriaVerdict {
-    /// Accept normally; log the belief at the verb's usual confidence.
     Accept,
-    /// Accept, but nothing mechanically verified the claim — log as Uncertain.
     Downgrade,
-    /// Refuse the completion: nothing verifies the claim.
     Reject,
 }
 
-/// Decide how to treat a success claim given the criteria policy (#870).
-///
-/// Pure so the whole policy matrix is unit-testable without a plan, a context,
-/// or a config file on disk. The verdict judges proof, not paperwork: what
-/// matters is whether verification commands ran for the task's type
-/// (`Verified`), not whether criteria were declared. A claim nothing
-/// verified (`NotConfigured`) is downgraded to an Uncertain belief under the
-/// default policy and refused under `strict`, whether or not the task
-/// declared criteria: silence is not proof (maintainer ruling, 2026-08-17).
-/// A globally disabled gate (`Disabled`, an explicit user choice) always
-/// accepts.
 pub(crate) fn criteria_verdict(
     policy: CriteriaPolicy,
     outcome: VerificationOutcome,
 ) -> CriteriaVerdict {
     match outcome {
-        // Proof, or an explicit gate-off, accepts under every policy.
         VerificationOutcome::Verified | VerificationOutcome::Disabled => CriteriaVerdict::Accept,
-        // Nothing verified the claim: silence is not proof. Strict refuses,
-        // the default downgrades the belief to Uncertain, Off keeps the
-        // pre-#870 advisory behaviour (maintainer ruling, 2026-08-17).
         VerificationOutcome::NotConfigured => match policy {
             CriteriaPolicy::Strict => CriteriaVerdict::Reject,
             CriteriaPolicy::Downgrade => CriteriaVerdict::Downgrade,
@@ -1821,37 +1363,12 @@ pub(crate) fn criteria_verdict(
     }
 }
 
-// ── Receipt binding: commit claims need a receipt (#1011) ───────────
-//
-// The verification gate above runs commands keyed by task TYPE, so a type
-// with no configured commands downgrades to Uncertain without anyone
-// checking the factual claims inside the completion output. On 2026-08-11
-// 04:14 a completion claimed "Committed 7c1856c9" on a type-'Edit' task;
-// the sha never existed in the repo and the gate let it through as an
-// Uncertain belief. A commit claim has a trivial mechanical receipt — the
-// object exists or it does not — so this check runs whatever the type.
-
-/// Words that turn a nearby hex token into a commit claim.
 const SHA_CLAIM_KEYWORDS: [&str; 5] = ["committed", "commit", "pushed", "push", "sha"];
 
-/// How far back (in bytes) a keyword may sit from a hex token and still
-/// count as its claim context.
 const SHA_CLAIM_WINDOW: usize = 32;
 
-/// Hex-looking tokens that are names of other algorithms, not commits
-/// (#1501). Selection criterion: a receipted false positive only — each
-/// entry is a pure-hex identifier that follows a commit-ish keyword in
-/// ordinary completion text ("signed ... with ED25519 key ..."). Do not
-/// speculatively add tokens; every entry needs its own occurrence.
 const NON_COMMIT_HEX_TOKENS: [&str; 1] = ["ed25519"];
 
-/// Extract git-sha claims from free text (#1011).
-///
-/// A claim is a maximal alphanumeric run consisting only of hex digits,
-/// 7..=40 chars long (git's abbrev floor through a full sha; the cap also
-/// excludes sha256/sha512 digests), preceded within `SHA_CLAIM_WINDOW`
-/// bytes by a commit-ish keyword. Pure so the extraction matrix is
-/// unit-testable without a repo on disk.
 pub(crate) fn extract_sha_claims(text: &str) -> Vec<String> {
     let lower = text.to_lowercase();
     let bytes = text.as_bytes();
@@ -1862,8 +1379,6 @@ pub(crate) fn extract_sha_claims(text: &str) -> Vec<String> {
             i += 1;
             continue;
         }
-        // Maximal alphanumeric run: a sha candidate must not be a slice of
-        // a longer identifier (call ids, tokens, base64-ish blobs).
         let start = i;
         while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
             i += 1;
@@ -1872,16 +1387,11 @@ pub(crate) fn extract_sha_claims(text: &str) -> Vec<String> {
         let is_hex = run.bytes().all(|b| b.is_ascii_hexdigit());
         let is_non_commit = NON_COMMIT_HEX_TOKENS.contains(&run.to_ascii_lowercase().as_str());
         if is_hex && !is_non_commit && (7..=40).contains(&run.len()) {
-            // Back up at most SHA_CLAIM_WINDOW bytes for the keyword
-            // context, then realign to a char boundary: start-32 can land
-            // inside a multi-byte character, and slicing there panics. A
-            // gate that panics on the output it checks is worse than none.
             let mut window_start = start.saturating_sub(SHA_CLAIM_WINDOW);
             while window_start > 0 && !lower.is_char_boundary(window_start) {
                 window_start += 1;
             }
             let before = &lower[window_start..start];
-            // File-hash context ("sha256 <digest>") is not a commit claim.
             let file_hash_ctx = before.contains("sha256") || before.contains("sha512");
             let claimed = SHA_CLAIM_KEYWORDS.iter().any(|k| before.contains(k));
             if claimed && !file_hash_ctx && !claims.iter().any(|c| c.eq_ignore_ascii_case(run)) {
@@ -1892,14 +1402,6 @@ pub(crate) fn extract_sha_claims(text: &str) -> Vec<String> {
     claims
 }
 
-/// Verify commit claims in a completion output against the repo at
-/// `working_dir` (#1011).
-///
-/// `Ok(())` when there are no claims or every claimed sha exists in the
-/// object store; `Err(evidence)` names each claimed sha that does not
-/// exist. A directory that is not a git repo (or a missing git binary)
-/// skips the check: there is no receipt to demand, and completions in
-/// non-git projects must keep working exactly as before.
 pub(crate) fn verify_sha_receipts(
     output: &str,
     working_dir: &Path,
@@ -1908,7 +1410,6 @@ pub(crate) fn verify_sha_receipts(
     if claims.is_empty() {
         return Ok(());
     }
-    // Not a git repo -> nothing to verify against.
     let probe = std::process::Command::new("git")
         .args(["rev-parse", "--git-dir"])
         .current_dir(working_dir)
@@ -1941,7 +1442,6 @@ pub(crate) fn verify_sha_receipts(
     ))
 }
 
-/// Validate string input
 pub(crate) fn validate_string(s: &str, max_len: usize, field_name: &str) -> Result<()> {
     if s.is_empty() || s.trim().is_empty() {
         return Err(ToolError::InvalidInput(format!(
@@ -2138,10 +1638,6 @@ impl Tool for PlanTool {
     }
 
     fn requires_approval_for_input(&self, input: &Value) -> bool {
-        // `init` is the one user-visible gate: it establishes (creates or imports)
-        // the plan the agent is about to execute, the same role the old
-        // create/import/finalize approval served. `start`/`complete` then flow
-        // without per-task prompts.
         input
             .get("operation")
             .and_then(|v| v.as_str())
@@ -2158,16 +1654,8 @@ impl Tool for PlanTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let operation: PlanOperation = serde_json::from_value(input)?;
 
-        // Plan-state session. Normally this session's own id, but a spawned
-        // child carrying a parent plan override (#908 option A) resolves ALL
-        // plan state against the parent's session id: the JSON, design .md,
-        // pre-init and autonomy markers, task goal and archives are keyed by
-        // session, so they move together or the two halves of one plan
-        // disagree. Path validation below is unchanged — the override only
-        // selects WHICH session's .opencrabs_plan_{uuid}.json resolves.
         let plan_sid = context.plan_session_override.unwrap_or(context.session_id);
 
-        // Load or create plan state from context (session-scoped)
         let session_dir = crate::config::opencrabs_home()
             .join("agents")
             .join("session");
@@ -2175,22 +1663,11 @@ impl Tool for PlanTool {
         let plan_filename = format!(".opencrabs_plan_{}.json", plan_sid);
         let plan_file = session_dir.join(&plan_filename);
 
-        // Security: Validate plan file path
         validate_plan_file_path(&plan_file, &session_dir)?;
 
-        // Load through the shared plan store: legacy statuses map onto
-        // Editing/Active, terminal legacy files resolve (Completed archives,
-        // Cancelled deletes), old draft checklists normalize to Active, and
-        // the size guard applies. The engine's lifecycle state (NoPlan /
-        // pre-init / post-init Editing / Active) is derived from the same
-        // files.
         let mut plan: Option<PlanDocument> = crate::utils::plan_files::load_plan(plan_sid).await;
         let state = crate::utils::plan_files::plan_mode_state(plan_sid).await;
 
-        // #1195: delegated plan workers have NO plan tool access — not for
-        // mutations, not for reads. They do the assigned work and report the
-        // outcome in their final message; the PARENT session owns every
-        // checklist transition (single-writer invariant).
         if context.plan_session_override.is_some() {
             return Ok(ToolResult::error(
                 "⛔ Plan tool is unavailable to delegated worker sessions. Do the assigned \
@@ -2209,10 +1686,6 @@ impl Tool for PlanTool {
                 working_directory,
             } => {
                 use crate::shim::utils::plan_files::PlanModeState;
-                // A live plan blocks re-init. Pre-init is NOT live for this
-                // rule: the first successful init upgrades or replaces the
-                // minimal sidecar, so users who typed /plan and changed
-                // their mind are never trapped.
                 match state {
                     PlanModeState::PostInitEditing => {
                         return Ok(ToolResult::error(
@@ -2233,16 +1706,8 @@ impl Tool for PlanTool {
                     PlanModeState::NoPlan | PlanModeState::PreInitEditing => {}
                 }
 
-                // #20: tool auto-approve never satisfies plan approval unless
-                // the operator opted out via `[agent] plan_require_approval =
-                // false`. Read once for both arms below.
                 let require_approval = plan_require_approval_enabled();
 
-                // #1452: optional repo binding for receipt validation. The
-                // explicit param is validated upfront; an imported JSON's
-                // own binding is validated in the import arm (same rule: a
-                // bad binding must fail init loudly, never silently weaken
-                // the receipt gate).
                 let validated_working_directory = match working_directory.as_deref() {
                     Some(dir) => {
                         validate_plan_working_directory(dir)?;
@@ -2252,15 +1717,12 @@ impl Tool for PlanTool {
                 };
 
                 if let Some(path) = file_path {
-                    // ===== import mode (mode param ignored) =====
                     let import_path = std::path::Path::new(&path);
                     if !import_path.is_absolute() {
                         return Err(ToolError::InvalidInput(
                             "Import path must be absolute".to_string(),
                         ));
                     }
-                    // Reject a symlink AT the target (don't walk ancestors — on
-                    // macOS /var is a symlink and would reject every temp path).
                     if import_path.exists() {
                         let meta = std::fs::symlink_metadata(import_path).map_err(ToolError::Io)?;
                         if meta.is_symlink() {
@@ -2285,10 +1747,6 @@ impl Tool for PlanTool {
                     let mut imported: PlanDocument = serde_json::from_str(&content)
                         .map_err(|e| ToolError::InvalidInput(format!("Invalid plan JSON: {e}")))?;
 
-                    // The spec requires 3 root fields (title, description,
-                    // tasks). PlanDocument defaults title/description so the
-                    // minimal pre-init sidecar still parses, so the required
-                    // contract is enforced here at the import boundary.
                     let mut missing_root = Vec::new();
                     if imported.title.trim().is_empty() {
                         missing_root.push("'title'");
@@ -2304,9 +1762,6 @@ impl Tool for PlanTool {
                         )));
                     }
 
-                    // Same contract per task: title and description are both
-                    // required (ADR 0003). Serde requires the fields to be
-                    // present, so only blank values need catching here.
                     for (idx, task) in imported.tasks.iter().enumerate() {
                         if task.title.trim().is_empty() || task.description.trim().is_empty() {
                             return Ok(ToolResult::error(format!(
@@ -2325,7 +1780,6 @@ impl Tool for PlanTool {
                         );
                     }
 
-                    // Reassign fresh UUIDs and remap dependency references.
                     let old_to_new: std::collections::HashMap<uuid::Uuid, uuid::Uuid> = imported
                         .tasks
                         .iter()
@@ -2334,23 +1788,12 @@ impl Tool for PlanTool {
 
                     imported.id = uuid::Uuid::new_v4();
                     imported.session_id = plan_sid;
-                    // Import is checklist-track: tasks are already structured.
-                    // Default is Editing first so the user can review before
-                    // execution starts (start/complete are blocked until
-                    // approval); the tool auto-approve policy does NOT satisfy
-                    // the approval gate (#20) — only the explicit
-                    // `[agent] plan_require_approval = false` escape hatch
-                    // auto-activates (mirrors the create arm).
                     imported.status = PlanStatus::Editing;
                     imported.created_at = Utc::now();
                     imported.updated_at = Utc::now();
                     imported.approved_at = None;
                     imported.approval_source = None;
 
-                    // #1452: the explicit init param overrides a JSON-carried
-                    // binding; with no param, a JSON-carried binding is kept
-                    // but validated (an imported bad path must not silently
-                    // skip receipt verification at complete time).
                     imported.working_directory = match validated_working_directory {
                         Some(dir) => Some(dir),
                         None => match imported.working_directory.take() {
@@ -2377,19 +1820,10 @@ impl Tool for PlanTool {
                         }
                     }
 
-                    // Imported tasks start fresh.
                     for (idx, task) in imported.tasks.iter_mut().enumerate() {
                         let new_id = old_to_new[&task.id];
                         task.id = new_id;
-                        // order is auto-assigned from array position (1-based):
-                        // the schema marks it Do-NOT-Provide, and dependency
-                        // resolution already ran above, so overwrite it here so
-                        // an omitted order never lands a task at 0 (which would
-                        // collide every task on get_task_by_order).
                         task.order = idx + 1;
-                        // complexity defaults to 3 when omitted (deserializes to
-                        // 0) and clamps to the 1-5 scale otherwise, matching the
-                        // add_task path.
                         task.complexity = if task.complexity == 0 {
                             default_complexity()
                         } else {
@@ -2424,18 +1858,10 @@ impl Tool for PlanTool {
                         ));
                     }
 
-                    // #20: tool auto-approve (yolo / cron / run / a2a) does NOT
-                    // satisfy plan approval by default — the imported checklist
-                    // waits in Editing for a human Approve like any plan. Only
-                    // the explicit `[agent] plan_require_approval = false`
-                    // escape hatch keeps the legacy #581 auto-activation.
                     let auto_active = context.auto_approve && !require_approval;
                     if auto_active {
                         imported.approve(ApprovalSource::Auto);
                     } else {
-                        // Durable approval-queue marker (#1145) — without it an
-                        // imported checklist (Editing, no `.md`) derives NoPlan
-                        // and the Approve surface never appears.
                         imported.pending_approval = true;
                     }
 
@@ -2457,7 +1883,6 @@ impl Tool for PlanTool {
                         )
                     }
                 } else {
-                    // ===== create mode =====
                     let title = title.ok_or_else(|| {
                         ToolError::InvalidInput(
                             "init requires either 'title' (create) or 'file_path' (import)"
@@ -2466,8 +1891,6 @@ impl Tool for PlanTool {
                     })?;
                     validate_string(&title, MAX_TITLE_LENGTH, "Plan title")?;
 
-                    // Track disambiguation: explicit mode wins; otherwise
-                    // tasks present imply checklist and no tasks imply design.
                     let design = match mode.as_deref() {
                         Some("design") => {
                             if !tasks.is_empty() {
@@ -2501,11 +1924,6 @@ impl Tool for PlanTool {
                         None => tasks.is_empty(),
                     };
 
-                    // Yolo design gate: only an explicit `/plan` slash arms
-                    // the review pause (PreInitEditing with Slash origin).
-                    // Anything else under auto-approve — agent-initiated
-                    // design, or a keyword soft-nudge — keeps the rush
-                    // behavior and is refused toward the checklist track.
                     let slash_armed = matches!(state, PlanModeState::PreInitEditing)
                         && matches!(
                             crate::utils::plan_files::pre_init_origin(plan_sid).await,
@@ -2532,10 +1950,8 @@ impl Tool for PlanTool {
 
                     let mut new_plan = PlanDocument::new(plan_sid, title.clone());
                     new_plan.status = PlanStatus::Editing;
-                    // #1452: repo binding for receipt validation, when given.
                     new_plan.working_directory = validated_working_directory;
 
-                    // Get criteria_policy for validation (#1133)
                     let policy = ralph_loop_config(&context.working_dir())
                         .map(|c| c.verification.criteria_policy)
                         .unwrap_or_default();
@@ -2585,29 +2001,16 @@ impl Tool for PlanTool {
                         )?;
                     }
 
-                    // #20: tool auto-approve (yolo / cron / run / a2a) does NOT
-                    // satisfy plan approval by default — the checklist waits in
-                    // Editing for a human Approve. Only the explicit
-                    // `[agent] plan_require_approval = false` escape hatch keeps
-                    // the legacy #581 auto-activation.
                     let auto_active = !design && context.auto_approve && !require_approval;
                     if auto_active {
                         new_plan.approve(ApprovalSource::Auto);
                     } else {
-                        // Durable approval-queue marker (#1145): state
-                        // derivation keys on this flag, not on the design
-                        // `.md` existing — checklist plans have no `.md`.
                         new_plan.pending_approval = true;
                     }
 
                     let count = new_plan.tasks.len();
                     plan = Some(new_plan);
 
-                    // The design `.md` is a design-track artifact (#1145): the
-                    // checklist's deliverable is the checklist itself, and the
-                    // placeholder scaffold (#573) used to be written for
-                    // checklist plans too — the card then rendered its hollow
-                    // `## Implementation steps` section as a phantom prose block.
                     let md_path = if design {
                         Some(
                             crate::utils::plan_files::create_design_md(plan_sid, &title)
@@ -2676,7 +2079,6 @@ impl Tool for PlanTool {
                     Err(reason) => return Ok(ToolResult::error(reason)),
                 };
 
-                // Get criteria_policy for validation (#1133)
                 let policy = ralph_loop_config(&context.working_dir())
                     .map(|c| c.verification.criteria_policy)
                     .unwrap_or_default();
@@ -2709,7 +2111,6 @@ impl Tool for PlanTool {
                     let insertion_idx = target_idx + offset;
                     let order = insertion_idx + 1;
 
-                    // Validate criteria at creation (#1133)
                     validate_task_criteria_at_creation(
                         order,
                         &task_title,
@@ -2768,7 +2169,6 @@ impl Tool for PlanTool {
                     Err(reason) => return Ok(ToolResult::error(reason)),
                 };
 
-                // Get criteria_policy for validation (#1133)
                 let policy = ralph_loop_config(&context.working_dir())
                     .map(|c| c.verification.criteria_policy)
                     .unwrap_or_default();
@@ -2793,7 +2193,6 @@ impl Tool for PlanTool {
                 let parsed_type = parse_task_type(&task_type);
                 let order = target_idx + 1;
 
-                // Validate criteria at creation (#1133)
                 validate_task_criteria_at_creation(
                     order,
                     &title,
@@ -2845,7 +2244,6 @@ impl Tool for PlanTool {
                     ));
                 }
 
-                // Resolve which task to start.
                 let target_order: Option<usize> = match task_order {
                     Some(o) => {
                         if current_plan.get_task_by_order(o).is_none() {
@@ -2853,8 +2251,6 @@ impl Tool for PlanTool {
                         }
                         Some(o)
                     }
-                    // No arg: resume an in-progress task first (compaction
-                    // recovery), otherwise pick the next pending task.
                     None => current_plan
                         .tasks
                         .iter()
@@ -2893,7 +2289,6 @@ impl Tool for PlanTool {
                             .unwrap()
                             .status
                             .clone();
-                        // Starting a pending task requires its dependencies done.
                         if matches!(status, TaskStatus::Pending) {
                             let task = current_plan.get_task_by_order(order).unwrap();
                             if !current_plan.dependencies_satisfied(task) {
@@ -2919,18 +2314,9 @@ impl Tool for PlanTool {
 
                         let already_done =
                             matches!(status, TaskStatus::Completed | TaskStatus::Skipped);
-                        // #1904: set when this `start` locks the task's spec
-                        // check. Reported with the task details so the agent
-                        // sees the check it will be held to.
-                        // #2063: set when this `start` confirms a generated
-                        // check, so the result says what the check may now do.
                         let mut confirm_note: Option<String> = None;
                         let mut lock_note: Option<String> = None;
                         if !already_done {
-                            // Ralph loop: iteration cap. If the task has been
-                            // retried too many times, block the start
-                            // mechanically. The model cannot hallucinate its
-                            // way past this gate.
                             if matches!(status, TaskStatus::Failed) {
                                 let task = current_plan.get_task_by_order(order).unwrap();
                                 let current_retries = task.retry_count;
@@ -2950,27 +2336,15 @@ impl Tool for PlanTool {
                                     current_retries + 1
                                 );
                             }
-                            // start() sets the task InProgress (also resets a
-                            // Failed task for retry). Increments retry_count
-                            // when coming from Failed state.
                             current_plan.get_task_by_order_mut(order).unwrap().start();
                             current_plan.status = PlanStatus::Active;
 
-                            // #1904: lock the task's spec check here, once,
-                            // from the criteria as they read at this moment.
                             lock_note = lock_spec_check_if_absent(
                                 current_plan,
                                 order,
                                 &context.working_dir(),
                             );
 
-                            // #2063: the criteria named no runnable command,
-                            // so ask the model for one. This sits AFTER the
-                            // criteria lock and BEFORE the is_some() guard
-                            // below, and the guard is why a recovery `start`
-                            // cannot regenerate: `lock_spec_check_if_absent`
-                            // returned early above only when a lock exists,
-                            // so check for that lock here before generating.
                             if lock_note.is_none()
                                 && current_plan
                                     .get_task_by_order(order)
@@ -2985,31 +2359,15 @@ impl Tool for PlanTool {
                             }
                         }
 
-                        // #2063: confirming a generated check is an explicit
-                        // act, separate from locking it. Runs even on the
-                        // recovery path, because that is exactly when a user
-                        // has just read the proposed command and decided.
                         if confirm_spec_check {
                             confirm_note = confirm_generated_spec_check(current_plan, order);
                         }
 
-                        // #908 option A — isolated execution branch. Routes
-                        // the started task to a freshly spawned worker
-                        // session when isolation resolves (decision table:
-                        // resolve_task_execution); otherwise falls through
-                        // to the long-standing inline path below.
                         let mut isolation_note: Option<String> = None;
                         if !already_done {
                             let config_enabled = crate::config::Config::load()
                                 .map(|c| c.agent.plan_isolated_execution)
                                 .unwrap_or(true);
-                            // Ralph keys gate isolation from the loop side:
-                            // fresh_context (default true) is part of the
-                            // request-resolution default; state_on_disk
-                            // (default true) is a mechanical prerequisite.
-                            // Hot-reload preserved: ralph_loop_config re-reads
-                            // the parsed toml each call (#852); per-project
-                            // resolution since #947.
                             let (fresh_context, state_on_disk) =
                                 ralph_loop_config(&context.working_dir())
                                     .map(|c| (c.forward.fresh_context, c.forward.state_on_disk))
@@ -3037,9 +2395,6 @@ impl Tool for PlanTool {
                                         &context.working_dir(),
                                         &epistemic_task_flags(current_plan.id, order),
                                     );
-                                    // Persist InProgress BEFORE the spawn so
-                                    // the worker, the TUI and any observer
-                                    // agree on the plan state on disk.
                                     if let Err(e) =
                                         crate::utils::plan_files::save_plan(current_plan).await
                                     {
@@ -3052,10 +2407,6 @@ impl Tool for PlanTool {
                                     );
                                     match spawn_plan_worker(context, plan_sid, order, brief).await {
                                         Ok(worker_output) => {
-                                            // Collect, don't trust: workers
-                                            // hold no plan pen (#1195), so
-                                            // the parent reviews the summary
-                                            // and records the verdict itself.
                                             let reloaded =
                                                 crate::utils::plan_files::load_plan(plan_sid).await;
                                             let (ok, report) = report_after_worker(
@@ -3074,10 +2425,6 @@ impl Tool for PlanTool {
                                             });
                                         }
                                         Err(e) => {
-                                            // Spawn itself failed: honest
-                                            // inline fallback. The plan keeps
-                                            // its InProgress mark; the inline
-                                            // path below picks the task up.
                                             tracing::warn!(
                                                 "plan start #{order}: isolated spawn failed ({e}); falling back inline"
                                             );
@@ -3109,9 +2456,6 @@ impl Tool for PlanTool {
                         let task = current_plan.get_task_by_order(order).unwrap();
                         let details = render_task_details(current_plan, task);
 
-                        // Epistemic Orient gate (#886): surface relevant
-                        // low-confidence beliefs so the agent sees prior
-                        // failures / uncertain outcomes before starting work.
                         let epistemic_note = epistemic_task_flags(current_plan.id, order);
 
                         let result = if already_done {
@@ -3167,23 +2511,8 @@ impl Tool for PlanTool {
                     Some(output.clone())
                 };
 
-                // ── Ralph Loop: mechanical verification gate ────────
-                // Before accepting "success," run verification commands
-                // from ralph_loop.toml. Non-zero exit = rejection.
-                // The model cannot hallucinate "tests passed" when the
-                // shell says otherwise.
-                //
-                // Criteria-aware (#870): a success claim that nothing
-                // mechanically verified is downgraded to an Uncertain belief
-                // (default) or rejected outright under
-                // `criteria_policy = "strict"`, whether or not the task
-                // declared acceptance criteria: silence is not proof
-                // (maintainer ruling, 2026-08-17).
                 let mut criteria_downgraded = false;
-                // Why the belief was downgraded, when something more specific
-                // than "nothing ran for this type" applies (#1904).
                 let mut downgrade_reason: Option<String> = None;
-                // The locked check that ran and passed, for the report (#1904).
                 let mut spec_passed: Option<String> = None;
                 if action.to_lowercase() == "success" {
                     let (task_type_str, has_criteria) = current_plan
@@ -3198,10 +2527,6 @@ impl Tool for PlanTool {
                             )));
                         }
                         Ok(outcome) => {
-                            // Per-task spec check (#1904): the check locked
-                            // at `start`, re-derived from the criteria as they
-                            // read now, run before the verdict below so that a
-                            // pass counts as proof.
                             let spec = run_locked_spec_check(
                                 current_plan,
                                 task_order,
@@ -3213,10 +2538,6 @@ impl Tool for PlanTool {
                                     spec.note.as_deref().unwrap_or("the locked check failed")
                                 )));
                             }
-                            // A locked check that ran and exited 0 is real
-                            // proof, and proof is what a type with no
-                            // configured commands was missing: it turns
-                            // silence into Verified.
                             let outcome = if spec.passed {
                                 VerificationOutcome::Verified
                             } else {
@@ -3265,14 +2586,6 @@ impl Tool for PlanTool {
                         }
                     }
 
-                    // Receipt binding (#1011): a commit claimed in the output
-                    // must exist in the repo, whatever the task type. The
-                    // type-keyed commands above cannot see claims inside the
-                    // output. Part of the verification gate, so it only runs
-                    // when the gate is active. The verification repo resolves
-                    // from the plan's bound working_directory when set
-                    // (#1452): shas are checked where the work actually
-                    // lives, not where the session happens to run.
                     let gate_active = ralph_loop_config(&context.working_dir())
                         .is_some_and(|c| c.verification.enabled);
                     let receipt_dir = receipt_binding_dir(
@@ -3311,8 +2624,6 @@ impl Tool for PlanTool {
                     }
                 };
 
-                // A resolved task's criteria-goal ends with it (fail keeps
-                // the goal: the retry via `start` re-surfaces it).
                 let resolved = current_plan.get_task_by_order(task_order).unwrap();
                 if verb != "failed" && !resolved.acceptance_criteria.is_empty() {
                     clear_task_goal(context, plan_sid).await;
@@ -3323,8 +2634,6 @@ impl Tool for PlanTool {
                     .unwrap()
                     .title
                     .clone();
-                // Epistemic engine (#862): log task outcome as a belief.
-                // A criteria-aware downgrade (#870) records Uncertain, not Verified.
                 let confidence_override =
                     criteria_downgraded.then_some(super::epistemic::Confidence::Uncertain);
                 log_task_outcome_belief(
@@ -3354,11 +2663,6 @@ impl Tool for PlanTool {
                     msg.push_str(&format!("\nOutput: {o}"));
                 }
 
-                // Auto-start is OPT-IN (#1195): complete is a pure state
-                // transition by default - mark done, report the next eligible
-                // row as a passive hint, spawn nothing. Separating starting
-                // from completing means parents ticking off work they did
-                // inline can never trigger worker spawns by accident.
                 let auto_start = crate::config::Config::load()
                     .map(|c| c.agent.plan_auto_start)
                     .unwrap_or(false);
@@ -3397,10 +2701,6 @@ impl Tool for PlanTool {
                 msg
             }
 
-            // These operations return early (they don't fall through to the
-            // shared save below): Approve mutates + saves the plan via
-            // try_approve, so re-saving the stale local copy would clobber it;
-            // the autonomy ops touch a session marker, not the plan.
             PlanOperation::Approve => {
                 if !crate::utils::plan_files::is_plan_autonomy(plan_sid).await {
                     return Ok(ToolResult::error(
@@ -3413,8 +2713,6 @@ impl Tool for PlanTool {
                 }
                 return match crate::utils::plan_mode::try_approve(
                     plan_sid,
-                    // #20: the approve operation is gated on a user-granted
-                    // in-session autonomy, so it counts as user approval.
                     ApprovalSource::User,
                 )
                 .await
@@ -3457,14 +2755,6 @@ impl Tool for PlanTool {
                 if matches!(state, crate::utils::plan_files::PlanModeState::NoPlan) {
                     return Ok(ToolResult::error("No live plan to discard.".to_string()));
                 }
-                // Discarding a live plan is the user's call, not the agent's:
-                // a model that can shred its own plan can wiggle out of the
-                // review harness mid-gate, or be told to by a malicious
-                // message. The user discards via /discard or the plan card's
-                // Discard button — both call plan_mode::discard directly and
-                // never touch this tool. Sessions with granted plan autonomy
-                // keep the old behavior: the user explicitly handed the agent
-                // the keys (cron / a2a / hands-off flows).
                 if !crate::utils::plan_files::is_plan_autonomy(plan_sid).await {
                     return Ok(ToolResult::error(
                         "Discarding a plan is a user action: ask the user to run /discard \
@@ -3475,10 +2765,8 @@ impl Tool for PlanTool {
                     ));
                 }
                 let reply = if let Some(ref svc) = context.service_context {
-                    // Full discard (also clears the plan's goal).
                     crate::utils::plan_mode::discard(plan_sid, svc).await
                 } else {
-                    // No service context: just remove the plan files.
                     crate::utils::plan_files::discard_plan(plan_sid).await;
                     "🗑️ Plan discarded — back to no plan.".to_string()
                 };
@@ -3492,8 +2780,6 @@ impl Tool for PlanTool {
             }
         };
 
-        // Save through the shared store (atomic write, canonical
-        // "Editing" / "Active" status strings).
         if let Some(ref current_plan) = plan {
             crate::utils::plan_files::save_plan(current_plan)
                 .await
@@ -3504,33 +2790,19 @@ impl Tool for PlanTool {
                 current_plan.status
             );
 
-            // Archive does NOT run here on last complete (ADR 0005 Decision 9):
-            // the completing turn keeps its live plan and full all-☑ checklist
-            // through delivery. Archive + NoPlan run at turn settle in the
-            // shared tool loop (run_tool_loop_inner), which every surface hits,
-            // so TUI and Telegram both archive without a surface-specific hook.
         }
 
         Ok(ToolResult::success(result))
     }
 }
 
-/// Cap on the flags surfaced in one task brief (#1083). Even scoped to a
-/// single plan, a long checklist with retries accumulates outcomes; an
-/// uncapped list crowds out the task itself in every brief.
 pub(crate) const MAX_EPISTEMIC_FLAGS: usize = 5;
 
-/// Epistemic Orient gate (#886): collect contradicted / uncertain task
-/// beliefs *of this plan* so the agent sees prior failures before starting
-/// work. Used by both inline starts and the isolated-worker brief.
 fn epistemic_task_flags(plan_id: uuid::Uuid, task_order: usize) -> String {
     let beliefs = super::epistemic::list_by_prefix(&plan_belief_prefix(plan_id));
     render_epistemic_flags(&beliefs, plan_id, task_order)
 }
 
-/// Pure renderer for the Orient-gate block: confidence filter, this-task-first
-/// ordering, and the cap. Split out so the selection logic is testable without
-/// touching the process-global belief store.
 pub(crate) fn render_epistemic_flags(
     beliefs: &[super::epistemic::Belief],
     plan_id: uuid::Uuid,
@@ -3550,9 +2822,6 @@ pub(crate) fn render_epistemic_flags(
     if actionable.is_empty() {
         return String::new();
     }
-    // This task's own history first — it is the only flag guaranteed relevant
-    // to the work about to start. Stable within each group so the rest keeps
-    // the store's order.
     actionable.sort_by_key(|b| !b.key.starts_with(&this_task));
 
     let total = actionable.len();
@@ -3572,9 +2841,6 @@ pub(crate) fn render_epistemic_flags(
     block
 }
 
-/// Parent-facing ontology (#1195): every start names its executor in
-/// subagent terms — never "isolated", which hides that a separate
-/// session does the work.
 pub(crate) fn subagent_outcome_notice(completed: bool) -> String {
     if completed {
         "🤖 A subagent completed this task: a dedicated subagent \
@@ -3594,42 +2860,12 @@ pub(crate) fn inline_executor_suffix() -> String {
         .to_string()
 }
 
-// ── #908 option A: isolated plan-task execution ───────────────────────────
-//
-// A started plan task runs either INLINE (the current session executes it,
-// the long-standing behavior) or ISOLATED: a freshly spawned child session
-// receives ONLY the task brief plus the parent's plan file (threaded via
-// `plan_session_override`) — never the parent's conversation. Spawn is
-// fresh by construction and must stay fresh; the disk is the interface
-// between iterations.
-
-/// Where a started plan task executes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TaskExecutionPath {
     Isolated,
     Inline { reason: &'static str },
 }
 
-/// Decision table for task isolation (#908 option A). Pure function: every
-/// row is a deterministic test, and the start handler only supplies facts
-/// it already holds. Rows, in order:
-///
-/// 1. Recursion guard — a session already running as a plan worker (it
-///    carries a plan override) executes inline; spawning again would nest
-///    workers without bound.
-/// 2. Request resolution — an explicit per-call flag wins; otherwise the
-///    config default (`agent.plan_isolated_execution`) AND the Ralph
-///    `fresh_context` key (default true). Ralph loops pass
-///    `Some(fresh_context)`.
-/// 3. Machinery — spawning needs session services.
-/// 4. Machinery — spawning needs a sub-agent manager AND a parent registry.
-/// 5. Ralph `state_on_disk` — isolation is mechanically impossible without
-///    plan state threaded on disk, even when explicitly forced.
-/// 6. Idempotent retry — an InProgress task resumes inline, UNLESS
-///    isolation is explicitly forced. `start` blocks until the worker
-///    returns, so when start is callable there is never a live worker: an
-///    InProgress task under explicit isolation is a crashed leftover or an
-///    explicitly started afterwards, both safe to hand to a fresh worker.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_task_execution(
     explicit_request: Option<bool>,
@@ -3675,19 +2911,9 @@ pub(crate) fn resolve_task_execution(
     Isolated
 }
 
-/// Validate a `TaskScope`. Fails closed: a malformed scope surfaces an
-/// error string instead of silently producing a weak contract. Rejects:
-/// - `do_write` and `do_not_write` overlap on any path
-/// - any path is absolute or contains `..` (escapes `working_dir`)
-/// - `do_call` names a tool in `ALWAYS_EXCLUDED` (parent intent conflicts
-///   with the harness's never-allow list)
-///
-/// `working_dir` is currently unused in v1 validation but is reserved for
-/// future per-host checks (e.g. paths under `/etc` even if relative-looking
-/// via symlinks). Pass it through so the signature does not need to change.
 pub(crate) fn validate_task_scope(scope: &TaskScope, working_dir: &Path) -> Result<()> {
     use std::collections::HashSet;
-    let _ = working_dir; // reserved for future per-host checks
+    let _ = working_dir;
 
     let do_write: HashSet<&str> = scope.do_write.iter().map(String::as_str).collect();
     let do_not_write: HashSet<&str> = scope.do_not_write.iter().map(String::as_str).collect();
@@ -3729,9 +2955,6 @@ pub(crate) fn validate_task_scope(scope: &TaskScope, working_dir: &Path) -> Resu
     Ok(())
 }
 
-/// Task brief handed to an isolated plan worker. The child session is
-/// FRESH: this brief plus the parent's plan file is everything it gets —
-/// no parent conversation, never. Keep it self-contained.
 pub(crate) fn build_worker_brief(
     order: usize,
     task: &PlanTask,
@@ -3756,9 +2979,6 @@ pub(crate) fn build_worker_brief(
     }
     brief.push_str(&format!("\nWorking directory: {}\n", working_dir.display()));
 
-    // Optional structured scope contract — when present, render an
-    // explicit MAY/MUST NOT table. The brief becomes a hard contract the
-    // worker must honour; the harness does not enforce post-hoc in v1.
     if let Some(scope) = &task.scope {
         match validate_task_scope(scope, working_dir) {
             Ok(()) => {
@@ -3809,9 +3029,6 @@ pub(crate) fn build_worker_brief(
     if !epistemic_note.trim().is_empty() {
         brief.push_str(&format!("\n{epistemic_note}\n"));
     }
-    // Drift guard (#1195/#1229): pure workers verify + report; they never
-    // mutate - duplicated fixes across siblings are exactly what killed the
-    // Aug-25 checklist. Write-capable workers keep the original work mode.
     let work_rule = if crate::config::Config::load()
         .map(|c| !c.agent.plan_worker_allow_write)
         .unwrap_or(true)
@@ -3831,11 +3048,6 @@ pub(crate) fn build_worker_brief(
     brief
 }
 
-/// Post-spawn collection. Workers have NO plan access (#1195): they cannot
-/// mark, skip, or fail rows, so the row is expected to still be InProgress
-/// when the subagent returns. False is reserved for real anomalies (plan
-/// vanished / task missing) — a pending verdict is NOT an error; the parent
-/// records it after reviewing the worker's summary.
 pub(crate) fn report_after_worker(
     order: usize,
     reloaded: Option<&PlanDocument>,
@@ -3889,12 +3101,6 @@ pub(crate) fn report_after_worker(
     }
 }
 
-/// Spawn a fresh worker session for one plan task (#908 option A). The
-/// child gets ONLY the brief plus the parent's plan file (`plan_session`
-/// input → `plan_session_override` on the child context) — no parent
-/// conversation. Blocks until the worker finishes. Returns the worker's
-/// final output; Err means the spawn itself failed (caller falls back to
-/// inline execution).
 async fn spawn_plan_worker(
     context: &ToolExecutionContext,
     plan_sid: uuid::Uuid,
@@ -3910,11 +3116,6 @@ async fn spawn_plan_worker(
         .clone()
         .ok_or_else(|| ToolError::Execution("no parent tool registry wired".to_string()))?;
     let spawn_tool = crate::tools::subagent::SpawnAgentTool::new(manager, registry);
-    // Worker purity (#1195): plan workers cannot nest further sub-agents or
-    // background tasks, and run READ-ONLY by default (drift guard: workers
-    // must not re-execute changes their siblings may have made). They verify
-    // and report; file mutations stay with the parent session. Opt-outs:
-    // [agent] plan_worker_allow_nested / plan_worker_allow_write.
     let cfg = crate::config::Config::load().ok();
     let worker_nesting = cfg
         .as_ref()

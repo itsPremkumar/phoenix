@@ -1,12 +1,6 @@
-//! Multi-Pool Worker Subsystem.
-//!
-//! Separates CPU-intensive graph/crypto operations, high-concurrency async I/O,
-//! and provider-quota-bounded LLM model invocations into isolated pools.
-
 use std::sync::Arc;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-/// Worker Pool Subsystem configuration.
 #[derive(Debug, Clone)]
 pub struct WorkerPoolConfig {
     pub max_cpu_workers: usize,
@@ -35,7 +29,6 @@ fn num_cpus() -> usize {
         .unwrap_or(4)
 }
 
-/// Central worker pool coordinator.
 #[derive(Clone)]
 pub struct WorkerPoolManager {
     config: WorkerPoolConfig,
@@ -58,17 +51,14 @@ impl WorkerPoolManager {
         }
     }
 
-    /// Acquires a permit to execute a heavy CPU task.
     pub async fn acquire_cpu_permit(&self) -> SemaphorePermit<'_> {
         self.cpu_semaphore.acquire().await.expect("Semaphore valid")
     }
 
-    /// Acquires a permit for async I/O.
     pub async fn acquire_io_permit(&self) -> SemaphorePermit<'_> {
         self.io_semaphore.acquire().await.expect("Semaphore valid")
     }
 
-    /// Acquires a permit for the specified model provider.
     pub async fn acquire_model_permit(&self, provider: &str) -> SemaphorePermit<'_> {
         match provider {
             "anthropic" => self.anthropic_semaphore.acquire().await.expect("Valid"),
@@ -77,7 +67,6 @@ impl WorkerPoolManager {
         }
     }
 
-    /// Executes a CPU-heavy closure inside the bounded CPU worker pool.
     pub async fn run_cpu<F, T>(&self, task: F) -> T
     where
         F: FnOnce() -> T + Send + 'static,

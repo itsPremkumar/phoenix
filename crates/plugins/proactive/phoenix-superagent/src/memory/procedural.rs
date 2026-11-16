@@ -1,8 +1,3 @@
-//! Procedural Memory & Operating Recipes.
-//!
-//! Encapsulates reusable Standard Operating Procedures (SOPs), multi-step tool
-//! recipes, parameter validation rules, and proven execution patterns.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

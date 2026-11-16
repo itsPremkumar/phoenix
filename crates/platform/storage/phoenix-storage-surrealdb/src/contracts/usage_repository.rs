@@ -1,5 +1,3 @@
-//! Owner-scoped provider usage attribution and measured dashboard repository contract.
-
 use crate::usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
 use crate::{UsageRecord, UsageTotals};
 use async_trait::async_trait;

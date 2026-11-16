@@ -1,5 +1,3 @@
-//! Utility modules for common functionality
-
 pub mod approval;
 pub mod command_label;
 pub(crate) mod config_reload_reason;

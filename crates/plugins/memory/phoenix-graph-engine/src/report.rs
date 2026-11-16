@@ -1,16 +1,7 @@
-//! Community reports, after GraphRAG.
-//!
-//! Every community gets a structural report — deterministic, offline, and
-//! already useful for retrieval: its leading entities by degree, its dominant
-//! predicates, and its highest-weight facts. When a language model is
-//! configured, [`narrate`] replaces the structural summary with a written one;
-//! the structural report always survives inside the JSON.
-
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::{GraphEntityRow, GraphRelationRow};
 use serde_json::json;
 
-/// The report of one community.
 #[derive(Debug, Clone)]
 pub struct CommunityReport {
     pub title: String,
@@ -18,9 +9,6 @@ pub struct CommunityReport {
     pub report: String,
 }
 
-/// Build the structural report of one community.
-///
-/// `edges` are the relations whose endpoints both sit in the community.
 pub fn structural_report(
     members: &[&GraphEntityRow],
     edges: &[&GraphRelationRow],
@@ -107,14 +95,11 @@ pub fn structural_report(
     }
 }
 
-/// The system prompt for narrated community reports.
 pub const NARRATE_SYSTEM: &str = "You write knowledge-graph community reports. \
 You receive one community's entities, predicates and top facts as JSON. \
 Answer with a title line (max 8 words) and one summary paragraph (max 80 words) \
 that states what this cluster is about and how its members relate. No other text.";
 
-/// Replace a structural summary with an LLM narration. The structural JSON
-/// stays as the report body; only the prose is rewritten.
 pub async fn narrate(llm: &dyn crate::extract::GraphLlm, report: &str) -> Result<String> {
     let answer = llm.complete(NARRATE_SYSTEM, report).await?;
     let text = answer.trim();

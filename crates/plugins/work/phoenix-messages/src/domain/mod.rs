@@ -1,5 +1,3 @@
-//! Domain models for the Messages plugin.
-
 pub mod activity;
 pub mod message;
 pub mod presence;

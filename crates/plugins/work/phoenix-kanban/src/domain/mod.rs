@@ -1,5 +1,3 @@
-//! Domain models for the Kanban board plugin.
-
 pub mod board;
 pub mod card;
 pub mod column;

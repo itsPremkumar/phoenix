@@ -1,15 +1,5 @@
-//! Turn retrieval audit repository over `brain_turn_retrieval`, plus the
-//! classifier that decides which tool outputs are retrievals worth
-//! auditing (#1705).
-//!
-//! A retrieval is a READ — the agent pulling corpus content in. Writes and
-//! state changes are not retrievals and must not inflate the read-audit
-//! trail, which is why [`retrieval_kind`] only recognizes the read-class
-//! tools.
-
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// The read-class tools and the retrieval kind each one represents.
 const READ_TOOLS: &[(&str, &str)] = &[
     ("read_file", "file"),
     ("read", "file"),
@@ -24,7 +14,6 @@ const READ_TOOLS: &[(&str, &str)] = &[
     ("fetch_external_memory", "external"),
 ];
 
-/// The retrieval kind a tool call represents, if it is a read at all.
 pub fn retrieval_kind(tool_name: &str) -> Option<String> {
     let lowered = tool_name.to_lowercase();
     READ_TOOLS
@@ -33,10 +22,6 @@ pub fn retrieval_kind(tool_name: &str) -> Option<String> {
         .map(|(_, kind)| kind.to_string())
 }
 
-/// The settled turn's mechanical verdict, classified from the tool outputs
-/// only (#1705): receipts like `test result:` / `FAILED` / rustc `error[E…]`
-/// decide it. Returns `(outcome, evidence_lines)` — the viewer renders the
-/// evidence under the verdict.
 pub fn turn_outcome_from_outputs(outputs: &[String]) -> (String, Vec<String>) {
     let mut evidence = Vec::new();
     let mut failed = false;
@@ -70,8 +55,6 @@ pub fn turn_outcome_from_outputs(outputs: &[String]) -> (String, Vec<String>) {
     }
 }
 
-/// The audit target a tool call pulled in: a path, a URL, or a search
-/// query, extracted from the tool input's common keys.
 pub fn audit_target(tool_name: &str, tool_input: &serde_json::Value) -> String {
     let lowered = tool_name.to_lowercase();
     let keys: &[&str] = if lowered.contains("web") {
@@ -89,7 +72,6 @@ pub fn audit_target(tool_name: &str, tool_input: &serde_json::Value) -> String {
     "unknown".to_string()
 }
 
-/// Read-audit rows over `brain_turn_retrieval`.
 pub struct TurnRetrievalRepository {
     pool: BrainStore,
 }
@@ -99,7 +81,6 @@ impl TurnRetrievalRepository {
         Self { pool }
     }
 
-    /// Append one read-audit row.
     #[allow(clippy::too_many_arguments)]
     pub async fn record_retrieval(
         &self,

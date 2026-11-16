@@ -1,53 +1,23 @@
-//! The catalogue of live sources.
-//!
-//! This is the plane the rest of Phoenix draws from: every source that can be reached
-//! without an account, an API key or a paid plan, with the exact shape of its
-//! interface and the limit it publishes.
-//!
-//! The catalogue is a first-class object rather than a comment, because a tool that
-//! reaches the network should be able to answer three questions honestly: *what did you
-//! use*, *what could you have used instead*, and *what would it cost*. All three are
-//! answerable from this list, and the third answer is always "nothing".
-//!
-//! The rules the catalogue keeps:
-//!
-//! * Every entry is reachable with no credential.
-//! * Every entry publishes its rate limit, or says that it publishes none.
-//! * Every entry names the interface it answers on, so a caller can reach it directly
-//!   without going through the search chain.
-
 use serde::{Deserialize, Serialize};
 
 use crate::search::ProviderId;
 
-/// The kind of source a catalogue entry names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
-    /// A general web index.
     Search,
-    /// A reference work.
     Reference,
-    /// A code host.
     Code,
-    /// A scholarly index.
     Academic,
-    /// A community.
     Community,
-    /// A news feed.
     News,
-    /// A feed.
     Feed,
-    /// A page reader that renders a page elsewhere.
     Reader,
-    /// A web archive.
     Archive,
-    /// The page of a single site.
     Crawl,
 }
 
 impl SourceKind {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             SourceKind::Search => "search",
@@ -64,33 +34,20 @@ impl SourceKind {
     }
 }
 
-/// One live source.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveSource {
-    /// The stable identifier.
     pub id: String,
-    /// The human name.
     pub name: String,
-    /// The kind of source.
     pub kind: SourceKind,
-    /// The endpoint, or the path that is appended to a host.
     pub endpoint: String,
-    /// Whether the source needs a credential. It is always `false` here; the field
-    /// exists so a caller can print the answer without special-casing.
     pub needs_key: bool,
-    /// The rate limit the source publishes, in requests per second. `None` means it
-    /// publishes none.
     pub rate_limit_per_second: Option<f64>,
-    /// The note on the limit.
     pub rate_limit_note: String,
-    /// What the source is good for.
     pub description: String,
-    /// The search backend the source is reached through, when it is one.
     pub provider: Option<ProviderId>,
 }
 
 impl LiveSource {
-    /// The source as a JSON value.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
@@ -106,7 +63,6 @@ impl LiveSource {
     }
 }
 
-/// Every live source the stack can reach.
 pub fn source_catalogue() -> Vec<LiveSource> {
     let sources = vec![
         LiveSource {
@@ -381,7 +337,6 @@ pub fn source_catalogue() -> Vec<LiveSource> {
     sources
 }
 
-/// The catalogue as a JSON value.
 pub fn catalogue_json() -> serde_json::Value {
     let catalogue = source_catalogue();
     let sources: Vec<serde_json::Value> = catalogue.iter().map(|source| source.to_json()).collect();

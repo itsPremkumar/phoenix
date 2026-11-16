@@ -1,5 +1,3 @@
-//! Phoenix Superagent Domain Core.
-
 pub mod cards;
 pub mod limits;
 pub mod model;

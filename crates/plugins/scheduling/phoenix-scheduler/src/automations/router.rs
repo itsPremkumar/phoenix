@@ -1,8 +1,3 @@
-//! Automation Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Automation scheduler:
-//! `/api/plugins/phoenix.automation.core/v1/*`
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;

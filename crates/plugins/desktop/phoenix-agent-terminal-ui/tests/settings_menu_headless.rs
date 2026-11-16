@@ -1,28 +1,13 @@
-//! Headless e2e for the `/settings` menu's UX pass (the operator's
-//! 2026-09-28 directive set): the spacing between the header/tabs and
-//! the settings list (and between the tabs themselves), the arrow
-//! value-cycling with its persisted writes, the Tab/number tab keys
-//! (the arrows' old tab job is rebinded away), the detail block's
-//! separator rule, the description-matched hint padding, the two
-//! open-into-a-setting regression pins (the top bar and the padding-x
-//! stay), the search field's edit keys after a no-match query, and the
-//! fullscreen setting's retirement (the always-fullscreen surface has no
-//! toggle left to advertise).
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -38,8 +23,6 @@ use phoenix_agent_terminal_ui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The rule row's glyph: the settings page's bars (the search field's borders, the detail block's
-/// separator).
 const RULE: &str = "\u{2500}";
 
 struct MockSupervisor {
@@ -53,8 +36,6 @@ impl MockSupervisor {
         }
     }
 
-    /// Serve one connection: the connection state carries the session's thinking levels for the
-    /// Models tab's submenu rows.
     fn serve(self) {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
@@ -184,7 +165,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -218,8 +198,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// The recording settings seam: every setter appends `name=value` to the log the arrow-cycling test
-/// reads.
 struct RecordingSettings {
     writes: Mutex<Vec<String>>,
 }
@@ -430,7 +408,6 @@ fn options(socket: PathBuf, settings: Arc<RecordingSettings>) -> InteractiveOpti
     }
 }
 
-/// Run a plan against the mock daemon, with the recording settings seam.
 fn run_plan(steps: Vec<HeadlessStep>) -> (Vec<String>, Arc<RecordingSettings>) {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -462,8 +439,6 @@ fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
-/// The frame rows as text, one String per row, with the frame's full-width padding trimmed (the
-/// asserts read the content).
 fn frame_rows(frame: &str) -> Vec<String> {
     frame
         .split('\n')
@@ -471,8 +446,6 @@ fn frame_rows(frame: &str) -> Vec<String> {
         .collect()
 }
 
-/// The last frame that contains `needle` (the plan's waits guarantee it exists by the time the run
-/// ends).
 fn frame_with(frames: &[String], needle: &str) -> Vec<String> {
     frames
         .iter()
@@ -495,8 +468,6 @@ fn open_settings() -> Vec<HeadlessStep> {
     ]
 }
 
-/// The spacing pass: a blank row above and below the tab strip, four spaces between the tabs,
-/// the separator rule below the description, the hint carrying the description's padding.
 #[test]
 fn the_settings_page_renders_the_spacing_and_the_new_keys() {
     let (frames, _) = run_plan(open_settings());
@@ -509,8 +480,6 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
         rows[strip_index], "  1 General    2 Models    3 Display    4 Editor    5 Agents",
         "the tabs sit four spaces apart (the spacing pass)"
     );
-    // A blank row rides between the search field's bottom rule and the strip, and between the strip
-    // and the settings list.
     assert_eq!(rows[strip_index - 1], "", "the blank above the strip");
     assert_eq!(
         rows[strip_index - 2],
@@ -522,8 +491,6 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
         rows[strip_index + 2].starts_with("\u{203a} Auto-compact"),
         "the settings list begins below the blank"
     );
-    // The detail block: the description's two-space padding, the separator rule below it, and the
-    // hint row's own two-space padding.
     let hint_index = rows
         .iter()
         .position(|row| row.starts_with("  Type to search"))
@@ -550,12 +517,9 @@ fn the_settings_page_renders_the_spacing_and_the_new_keys() {
     );
 }
 
-/// Right flips the Quiet startup toggle, left flips it back, Enter keeps its cycle; the
-/// multi-option Idle eviction row walks its list the same way.
 #[test]
 fn the_arrows_cycle_values_and_the_writes_persist() {
     let mut steps = open_settings();
-    // Down x3 lands the selection on Quiet startup (General's fourth row).
     for _ in 0..3 {
         steps.push(HeadlessStep::Key(key(KeyCode::Down)));
     }
@@ -566,8 +530,6 @@ fn the_arrows_cycle_values_and_the_writes_persist() {
     steps.push(HeadlessStep::WaitMs(100));
     steps.push(HeadlessStep::Key(key(KeyCode::Enter)));
     steps.push(HeadlessStep::WaitMs(100));
-    // 5 jumps to the Agents tab; down x2 lands on Idle worker eviction (a multi-option row:
-    // off/30/60/90/180/360).
     steps.push(HeadlessStep::Key(key(KeyCode::Char('5'))));
     steps.push(HeadlessStep::WaitMs(100));
     steps.push(HeadlessStep::Key(key(KeyCode::Down)));
@@ -577,8 +539,6 @@ fn the_arrows_cycle_values_and_the_writes_persist() {
     steps.push(HeadlessStep::Key(key(KeyCode::Left)));
     steps.push(HeadlessStep::WaitMs(150));
     let (frames, settings) = run_plan(steps);
-    // The row shows true (Enter's cycle landed last), and the seam recorded the exact write
-    // sequence the arrows drove.
     let rows = frame_with(&frames, "Quiet startup");
     let row = rows
         .iter()
@@ -601,7 +561,6 @@ fn the_arrows_cycle_values_and_the_writes_persist() {
 #[test]
 fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
     let mut steps = open_settings();
-    // Right cycles Auto-compact's value; the General rows still own the frame (no tab switch).
     steps.push(HeadlessStep::Key(key(KeyCode::Right)));
     steps.push(HeadlessStep::WaitMs(100));
     steps.push(HeadlessStep::Key(key(KeyCode::Tab)));
@@ -611,7 +570,6 @@ fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
     steps.push(HeadlessStep::Key(key(KeyCode::Char('3'))));
     steps.push(HeadlessStep::WaitMs(150));
     let (frames, _) = run_plan(steps);
-    // Right after the menu opened: the value cycled, not the tab.
     let after_right = frame_with(&frames, "Auto-compact");
     assert!(after_right.iter().any(|row| row.contains("Steering mode")));
     assert!(!after_right.iter().any(|row| row.contains("Transport")));
@@ -620,7 +578,6 @@ fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
     assert!(frame_with(&frames, "Warnings")
         .iter()
         .any(|row| row.contains("Quiet startup")));
-    // The retired fullscreen row is not there.
     let display = frame_with(&frames, "Mermaid diagrams");
     assert!(display.iter().any(|row| row.contains("Theme")));
     assert!(
@@ -631,8 +588,6 @@ fn tab_and_the_number_keys_move_the_tabs_not_the_arrows() {
     );
 }
 
-/// The two regression pins: the full-width rule stays over the submenu, and the setting's rows
-/// keep the list rows' two-space padding — the hint too.
 #[test]
 fn opening_into_a_setting_keeps_the_bar_and_the_padding() {
     let mut steps = open_settings();
@@ -660,7 +615,6 @@ fn opening_into_a_setting_keeps_the_bar_and_the_padding() {
         .find(|row| row.starts_with("  Select reasoning depth"))
         .expect("the padded description renders");
     assert!(description.contains("Select reasoning depth for thinking-capable models"));
-    // The session's levels (from the connection state) render through the shared menu-row grammar.
     assert!(rows.iter().any(|row| row.contains("\u{203a} low")));
     assert!(rows.iter().any(|row| row.contains("high")));
     assert!(rows
@@ -668,7 +622,6 @@ fn opening_into_a_setting_keeps_the_bar_and_the_padding() {
         .any(|row| row.starts_with("  Enter select · Esc back")));
 }
 
-/// A toggle for an unsupported mode is worse than none.
 #[test]
 fn the_fullscreen_setting_and_command_are_retired() {
     let mut steps = open_settings();
@@ -705,9 +658,6 @@ fn the_fullscreen_setting_and_command_are_retired() {
     );
 }
 
-/// The search field keeps its edit keys after a no-match query: the
-/// garbage backspaces away, the rows return, and Space still cycles
-/// the selected row (TS `SettingsList.handleInput`).
 #[test]
 fn a_no_match_query_backspaces_away_and_space_still_cycles() {
     let mut steps = open_settings();

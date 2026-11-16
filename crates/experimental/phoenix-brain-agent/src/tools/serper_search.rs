@@ -1,17 +1,9 @@
-//! Serper Search Tool (#1731)
-//!
-//! Google SERP results via the Serper.dev API. Optional engine: registered
-//! only when `[providers.web_search.serper]` is enabled with a key
-//! (key itself lives in keys.toml). Supports `gl` (country) and `hl`
-//! (language) locale targeting, the capability #1661 asked for.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Serper (Google SERP) search tool, requires an API key from serper.dev
 pub struct SerperSearchTool {
     api_key: String,
 }
@@ -24,18 +16,14 @@ impl SerperSearchTool {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SerperSearchInput {
-    /// Search query
     pub(crate) query: String,
 
-    /// Maximum number of results to return
     #[serde(default = "default_max_results")]
     pub(crate) max_results: usize,
 
-    /// Country code for locale targeting (e.g. "us", "pt", "gb")
     #[serde(default)]
     pub(crate) gl: Option<String>,
 
-    /// Language code for locale targeting (e.g. "en", "pt")
     #[serde(default)]
     pub(crate) hl: Option<String>,
 }
@@ -44,7 +32,6 @@ fn default_max_results() -> usize {
     5
 }
 
-/// Request body. `gl`/`hl` are omitted when unset so the API defaults apply.
 #[derive(Debug, Serialize)]
 pub(crate) struct SerperRequest<'a> {
     pub(crate) q: &'a str,
@@ -61,8 +48,6 @@ pub(crate) struct SerperResponse {
     pub(crate) organic: Vec<SerperOrganic>,
 }
 
-/// Only the fields we consume are declared; serde ignores the rest
-/// (`position`, `date`, `sitelinks`, `attributes`, `knowledgeGraph`, ...).
 #[derive(Debug, Deserialize)]
 pub(crate) struct SerperOrganic {
     pub(crate) title: String,

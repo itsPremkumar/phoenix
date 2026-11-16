@@ -1,55 +1,27 @@
-//! The memory tools: agentic retrieval as a dispatch surface.
-//!
-//! Framework-assembled recall has a ceiling: the model only sees what the
-//! pipeline guessed it needed. The industry's direction — and this crate's last
-//! big gap — is to let the model call memory operations itself, the way it
-//! calls a shell or a browser. `MemoryTool` is that vocabulary, `MemoryToolCall`
-//! is one invocation, and [`dispatch`] executes it against a
-//! [`CognitionService`]. Every verb returns a string, because every caller is a
-//! model; every failure returns an error string, never a panic — a failed
-//! memory tool must read like a failed tool, not a crashed turn.
-
 use crate::cognition_engine::types::{
     BlackboardKind, CognitionResult, OwnerScope, ProfileKind, SkillStatus,
 };
 
-/// The memory tool vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryTool {
-    /// Hybrid search over the durable memory records.
     MemorySearch,
-    /// Write a durable memory record.
     MemoryWrite,
-    /// Mark a durable record dormant (the forget verb).
     MemoryForget,
-    /// Grow the reflection tree now.
     MemoryReflect,
-    /// Re-run A-MEM linking over a note.
     MemoryLink,
-    /// Walk the causal chains of an entity.
     CausalChain,
-    /// Look up the skill library.
     SkillLookup,
-    /// Record a skill outcome.
     SkillRecord,
-    /// Read a swarm board.
     BoardRead,
-    /// Write to a swarm board.
     BoardWrite,
-    /// Read a profile.
     ProfileGet,
-    /// Remember a known unknown.
     UnknownRemember,
-    /// Resolve a known unknown.
     UnknownResolve,
-    /// Export the memory bundle.
     Export,
-    /// Import a memory bundle.
     Import,
 }
 
 impl MemoryTool {
-    /// The tool's wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             MemoryTool::MemorySearch => "memory_search",
@@ -70,7 +42,6 @@ impl MemoryTool {
         }
     }
 
-    /// Parse the wire name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "memory_search" => MemoryTool::MemorySearch,
@@ -92,7 +63,6 @@ impl MemoryTool {
         })
     }
 
-    /// Every verb, in registry order.
     pub const ALL: &'static [MemoryTool] = &[
         MemoryTool::MemorySearch,
         MemoryTool::MemoryWrite,
@@ -112,16 +82,12 @@ impl MemoryTool {
     ];
 }
 
-/// One invocation: a verb plus its loose arguments.
 #[derive(Debug, Clone)]
 pub struct MemoryToolCall {
-    /// Which verb to run.
     pub tool: MemoryTool,
-    /// The arguments, JSON — the model's output is loose by nature.
     pub args: serde_json::Value,
 }
 
-/// One argument, read tolerantly from the call.
 fn arg_str<'a>(args: &'a serde_json::Value, name: &str) -> Option<&'a str> {
     args.get(name)
         .and_then(serde_json::Value::as_str)
@@ -135,11 +101,6 @@ fn arg_u64(args: &serde_json::Value, name: &str) -> Option<usize> {
         .map(|value| value as usize)
 }
 
-/// Execute one memory tool call against the service's owner scope.
-///
-/// The `owner` is supplied by the runtime boundary, never taken from the call:
-/// a model that names another owner in its arguments is refused, the same way
-/// a forged header is.
 pub async fn dispatch(
     service: &crate::cognition_engine::service::CognitionService,
     owner: &OwnerScope,
@@ -404,15 +365,11 @@ fn require_retrieval(
     }
 }
 
-/// The tool names a model sees, in registry order.
 pub fn tool_names() -> Vec<&'static str> {
     MemoryTool::ALL.iter().map(|tool| tool.as_str()).collect()
 }
 
-/// Skill status parse is on the type; blackboard kinds and profile kinds get
-/// wire-parse helpers here so `dispatch` reads cleanly.
 impl crate::cognition_engine::types::BlackboardKind {
-    /// Parse the wire name, for tool arguments.
     pub fn parse_wire(value: &str) -> Option<Self> {
         Some(match value {
             "note" => crate::cognition_engine::types::BlackboardKind::Note,
@@ -427,18 +384,12 @@ impl crate::cognition_engine::types::BlackboardKind {
 }
 
 impl crate::cognition_engine::types::ProfileKind {
-    /// Parse the wire name, for tool arguments.
     pub fn parse_wire(value: &str) -> Option<Self> {
         crate::cognition_engine::types::ProfileKind::parse(value)
     }
 }
 
-/// The trait-side seam: `dispatch` needs a search over durable records and a
-/// write/forget path that phase 1 kept on the framework side. These two
-/// helpers on `CognitionRepo` keep the tool surface honest about what it can
-/// touch (see `write_note` / `dormant_record` in repo.rs).
 impl SkillStatus {
-    /// Display form for tool output.
     pub fn display(&self) -> &'static str {
         self.as_str()
     }

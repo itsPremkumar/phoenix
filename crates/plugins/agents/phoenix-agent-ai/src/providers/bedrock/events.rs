@@ -1,5 +1,3 @@
-//! Converse Stream event handling: content-block slots, deltas, metadata, and exception mapping.
-
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -13,9 +11,7 @@ use crate::types::{
 use crate::utils_inner::json_parse::{parse_streaming_json, StreamingJsonAccumulator};
 use crate::utils_inner::stream_failure::ProviderError;
 
-/// Scratch state for the Converse Stream event loop.
 pub(crate) struct BedrockStreamState {
-    /// contentBlockIndex -> slot in `output.content`.
     slots: HashMap<u64, BlockSlot>,
 }
 
@@ -39,8 +35,6 @@ impl BedrockStreamState {
         }
     }
 
-    /// Port of the TS catch settle: finalize tool-call blocks whose parsed preview may lag the
-    /// accumulated text under the growth throttle.
     pub(crate) fn settle_partial_tool_calls(&mut self, output: &mut AssistantMessage) {
         for slot in self.slots.values_mut() {
             let BlockSlot::ToolUse {
@@ -60,9 +54,6 @@ impl BedrockStreamState {
     }
 }
 
-/// On the wire the payload is the bare event body and `:event-type` names it; the handlers read the
-/// SDK's wrapped form `{"<eventType>": {...}}`, so wrap it as the SDK does (exceptions carry their
-/// own header and stay bare).
 fn wrap_event_payload(event_type: Option<&str>, is_exception: bool, parsed: Value) -> Value {
     match event_type {
         Some(event_type) if !is_exception => {
@@ -90,9 +81,6 @@ pub(crate) fn handle_event(
         parsed,
     );
 
-    // Exception events carry :exception-type and a JSON payload with message. TS rethrows the
-    // modeled SDK exception, so `formatBedrockError` composes `{prefix}: {message}` and the
-    // diagnostic records the exception name.
     if let Some(exception_type) = &message.exception_type {
         let detail = parsed
             .get("message")
@@ -101,8 +89,6 @@ pub(crate) fn handle_event(
         return Err(ProviderError::Http(
             crate::utils_inner::stream_failure::ProviderHttpError {
                 message: bedrock_exception_message(exception_type, detail),
-                // AWS SDK stream exceptions carry no HTTP status for the classifier; the exception
-                // name is the classification key.
                 status: None,
                 body: None,
                 headers: HashMap::default(),
@@ -205,7 +191,6 @@ fn handle_content_block_start(
     }
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 fn handle_content_block_delta(
     event: &Value,
@@ -230,7 +215,6 @@ fn handle_content_block_delta(
     let reasoning = delta.and_then(|delta| delta.get("reasoningContent"));
 
     if let Some(text) = text {
-        // If no text block exists yet, create one: contentBlockStart is not sent for text blocks.
         let slot = if let Some(slot) = state.slots.get(&content_block_index) {
             slot
         } else {
@@ -423,9 +407,6 @@ fn handle_metadata(
             .get("cacheWriteInputTokens")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        // TS `totalTokens || input + output`: an explicitly reported zero is falsy, so only a
-        // positive reported total is kept. The sum saturates — TS doubles never wrap, and a Rust
-        // u64 must not panic (debug) or wrap to a wrong total (release).
         output.usage.total_tokens = usage
             .get("totalTokens")
             .and_then(Value::as_u64)
@@ -441,8 +422,6 @@ mod tests {
     use crate::types::{zero_model_cost, ModelInput, Usage};
     use serde_json::json;
 
-    /// TS `handleMetadata` assigns `usage.totalTokens = event.usage.totalTokens || input + output`:
-    /// an explicitly reported zero total is falsy and falls back to the input/output sum.
     #[test]
     fn metadata_usage_total_tokens_explicit_zero_falls_back_to_sum() {
         let model = Model {
@@ -522,8 +501,6 @@ mod tests {
         }
     }
 
-    /// Feed decoded frames the way Bedrock sends them: the event name in `:event-type` and the bare
-    /// event body as the payload.
     fn run_wire_events(frames: &[(&str, Value)]) -> AssistantMessage {
         let model = wire_model();
         let (writer, _stream) = crate::event_stream::create_assistant_message_event_stream();

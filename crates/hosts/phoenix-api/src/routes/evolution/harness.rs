@@ -1,18 +1,3 @@
-//! The harness routes: the record of the recursive agent harnessing loop.
-//!
-//! The routes are deliberately read-mostly. A harnessing run spends real money on real model
-//! calls, so it is started from the command line, where the operator can see the cost bound
-//! before it starts. What the HTTP surface offers is the *record*: which runs happened, what
-//! they chose, what they cost, and what they learned.
-//!
-//! Two rules hold at the HTTP boundary:
-//!
-//! 1. **A lesson is never served without its evidence.** The `evidence` field travels with
-//!    every lesson, because a lesson that cannot be audited is a guess, and a guess in the
-//!    library poisons every later task that reads it.
-//! 2. **The harness tree is not served as JSON.** A harness is a tree of files; the routes
-//!    name the run directory so a reader can open it.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -23,7 +8,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The harness routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/harness/config", get(get_config))
@@ -36,32 +20,24 @@ pub fn router() -> Router<AppState> {
         .route("/api/harness/lessons", get(list_lessons))
 }
 
-/// The query of `GET /api/harness/runs`.
 #[derive(Debug, Default, Deserialize)]
 pub struct RunQuery {
-    /// Only the runs of this task.
     #[serde(default)]
     pub task_id: Option<String>,
-    /// Only the runs of this recursion mode.
     #[serde(default)]
     pub mode: Option<String>,
-    /// The largest number of runs to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The query of `GET /api/harness/lessons`.
 #[derive(Debug, Default, Deserialize)]
 pub struct LessonQuery {
-    /// The domain.
     #[serde(default)]
     pub domain: Option<String>,
-    /// The recursion mode.
     #[serde(default)]
     pub mode: Option<String>,
 }
 
-/// The configured harnessing settings.
 async fn get_config(State(state): State<AppState>) -> Response {
     Json(json!({
         "harness": state.config.harness,
@@ -74,7 +50,6 @@ async fn get_config(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// The recorded harnessing runs.
 async fn list_runs(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).min(500);
     match state
@@ -107,7 +82,6 @@ async fn list_runs(State(state): State<AppState>, Query(query): Query<RunQuery>)
     }
 }
 
-/// One harnessing run.
 async fn get_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
     match state.store.get_harness_run(&run_id).await {
         Ok(Some(row)) => Json(json!({
@@ -136,7 +110,6 @@ async fn get_run(State(state): State<AppState>, Path(run_id): Path<String>) -> R
     }
 }
 
-/// The selections of one run.
 async fn list_selections(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
     match state.store.list_harness_selections(&run_id).await {
         Ok(rows) => Json(json!({
@@ -164,7 +137,6 @@ async fn list_selections(State(state): State<AppState>, Path(run_id): Path<Strin
     }
 }
 
-/// The lessons of one domain and mode.
 async fn list_lessons(State(state): State<AppState>, Query(query): Query<LessonQuery>) -> Response {
     let domain = query
         .domain

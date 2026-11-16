@@ -1,8 +1,3 @@
-//! Write-Ahead Execution Journal.
-//!
-//! Records all workflow state transitions, tool invocations, and external mutations
-//! to an append-only journal before they are committed, ensuring deterministic auditing.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +10,7 @@ pub struct JournalEntry {
     pub run_id: String,
     pub task_id: String,
     pub sequence_number: u64,
-    pub transition_type: String, // 'state_changed' | 'tool_called' | 'checkpoint_saved' | 'side_effect_committed'
+    pub transition_type: String,
     pub details: Value,
     pub timestamp: DateTime<Utc>,
 }
@@ -38,7 +33,6 @@ impl ExecutionJournal {
         }
     }
 
-    /// Appends a new event to the write-ahead journal.
     pub async fn append(
         &self,
         run_id: &str,
@@ -61,7 +55,6 @@ impl ExecutionJournal {
         entry
     }
 
-    /// Reads back all journal entries for a run in strict chronological order.
     pub async fn read_run(&self, run_id: &str) -> Vec<JournalEntry> {
         let list = self.entries.lock().await;
         list.iter()

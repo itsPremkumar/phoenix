@@ -1,16 +1,3 @@
-//! Reversible registration effects.
-//!
-//! A plugin does not merely *register* things. Every registration is an effect: a service, a
-//! tool, an event listener, a seam provider. When the plugin unloads, each of those must be
-//! undone, in the reverse order it was created, whether or not the plugin's own `deactivate`
-//! is correct.
-//!
-//! This module owns that bookkeeping. It is deliberately independent of any registry: an effect
-//! carries its own disposer, so the journal can unwind a registration whose owning subsystem has
-//! already been changed or replaced. Unwinding is bounded, panic-isolated and reported per
-//! effect, because a plugin that fails to release a resource is a fact the operator must see,
-//! not a reason to keep running with a half-torn-down composition.
-
 use std::{fmt, future::Future, pin::Pin, sync::Mutex, time::Duration};
 
 use futures_util::FutureExt;
@@ -18,21 +5,15 @@ use serde::Serialize;
 
 use crate::PluginError;
 
-/// A host-owned disposer for one registration. Creating it does no work; awaiting it does.
 pub type EffectDisposer = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'static>>;
 
 type DisposerFn = Box<dyn FnOnce() -> Option<EffectDisposer> + Send + 'static>;
 
-/// Ceiling on the effects one plugin may hold at once.
 pub const MAX_EFFECTS_PER_PLUGIN: usize = 1024;
-/// Ceiling on the effects the whole host may hold at once.
 pub const MAX_EFFECTS_TOTAL: usize = 16_384;
-/// Default wall-clock budget for unwinding one plugin's effects.
 pub const DEFAULT_UNWIND_BUDGET: Duration = Duration::from_secs(5);
-/// Longest effect label retained in inventory and reports.
 const MAX_LABEL_CHARS: usize = 200;
 
-/// Identity of one recorded effect. Stable for the lifetime of the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct EffectId(u64);
@@ -49,7 +30,6 @@ impl fmt::Display for EffectId {
     }
 }
 
-/// What a plugin registered. Inventory only: the kind never grants authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectKind {
@@ -82,7 +62,6 @@ impl EffectKind {
     }
 }
 
-/// One effect as an operator sees it: attributed, typed, and labelled by its author.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EffectDescriptor {
     pub id: EffectId,
@@ -91,26 +70,20 @@ pub struct EffectDescriptor {
     pub label: String,
 }
 
-/// One effect that could not be undone, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EffectFailure {
     pub effect: EffectDescriptor,
     pub message: String,
 }
 
-/// The result of unwinding one plugin, or every plugin.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct UnwindReport {
-    /// The plugin that was unwound; `None` for a whole-host unwind.
     pub plugin: Option<String>,
-    /// Effects released, in the order they were released (reverse registration order).
     pub disposed: Vec<EffectDescriptor>,
-    /// Effects whose disposer failed, panicked, or exceeded the budget.
     pub failures: Vec<EffectFailure>,
 }
 
 impl UnwindReport {
-    /// True when every effect the journal held for this scope was released cleanly.
     pub fn is_clean(&self) -> bool {
         self.failures.is_empty()
     }
@@ -119,7 +92,6 @@ impl UnwindReport {
         self.disposed.len()
     }
 
-    /// A single operator-facing line, suitable for a shutdown diagnostic.
     pub fn summary(&self) -> String {
         let scope = self.plugin.as_deref().unwrap_or("all plugins");
         if self.failures.is_empty() {
@@ -134,7 +106,6 @@ impl UnwindReport {
     }
 }
 
-/// Host ceilings for the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectLimits {
     pub per_plugin: usize,
@@ -173,11 +144,6 @@ struct State {
     entries: Vec<Entry>,
 }
 
-/// A host-owned journal of every reversible registration made through it.
-///
-/// The journal never runs plugin code while holding its lock. Entries are removed before their
-/// disposers run, so a disposer that records a new effect cannot corrupt the unwind it is part
-/// of.
 pub struct EffectJournal {
     state: Mutex<State>,
     limits: EffectLimits,
@@ -215,11 +181,6 @@ impl EffectJournal {
         self.limits
     }
 
-    /// Record one registration and the disposer that reverses it.
-    ///
-    /// `disposer` is optional: a registration whose reversal is the host's own concern (for
-    /// example a service the host removes by owner) is still inventoried, so status reports do
-    /// not undercount what the plugin contributed.
     pub fn record(
         &self,
         plugin: &str,
@@ -278,7 +239,6 @@ impl EffectJournal {
         Ok(id)
     }
 
-    /// Every recorded effect, in registration order.
     pub fn descriptors(&self) -> Vec<EffectDescriptor> {
         self.state
             .lock()
@@ -289,7 +249,6 @@ impl EffectJournal {
             .collect()
     }
 
-    /// The effects one plugin currently holds, in registration order.
     pub fn descriptors_of(&self, plugin: &str) -> Vec<EffectDescriptor> {
         self.state
             .lock()
@@ -301,7 +260,6 @@ impl EffectJournal {
             .collect()
     }
 
-    /// The number of effects currently held for every plugin together.
     pub fn len(&self) -> usize {
         self.state
             .lock()
@@ -314,11 +272,6 @@ impl EffectJournal {
         self.len() == 0
     }
 
-    /// Release one plugin's effects in reverse registration order.
-    ///
-    /// The budget bounds the whole unwind, not each disposer: a plugin cannot extend shutdown
-    /// by installing many slow disposers. Effects left unrun when the budget expires are
-    /// reported as failures, never silently dropped.
     pub async fn unwind_plugin(&self, plugin: &str, budget: Duration) -> UnwindReport {
         let drained = self.drain(|entry| entry.descriptor.plugin == plugin);
         let mut report = UnwindReport {
@@ -329,7 +282,6 @@ impl EffectJournal {
         report
     }
 
-    /// Release every recorded effect, newest first.
     pub async fn unwind_all(&self, budget: Duration) -> UnwindReport {
         let drained = self.drain(|_| true);
         let mut report = UnwindReport::default();
@@ -337,11 +289,6 @@ impl EffectJournal {
         report
     }
 
-    /// Drop a plugin's entries without running their disposers.
-    ///
-    /// Only for a host that is already gone: process exit, or a discarded context whose
-    /// resources the operating system reclaims. Relying on this during a normal unload would
-    /// leak whatever the disposers were meant to release.
     pub fn forget_plugin(&self, plugin: &str) -> usize {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let before = state.entries.len();
@@ -363,7 +310,6 @@ impl EffectJournal {
             }
         }
         state.entries = kept;
-        // Reverse registration order: later effects may depend on earlier ones.
         drained.reverse();
         drained
     }
@@ -542,7 +488,6 @@ mod tests {
                 ..
             }
         ));
-        // A different plugin still has room.
         journal
             .record("other", EffectKind::Service, "one", None)
             .unwrap();

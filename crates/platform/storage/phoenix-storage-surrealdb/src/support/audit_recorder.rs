@@ -1,5 +1,3 @@
-//! Audit event construction and recording through the shared audit repository.
-
 use crate::AuditReadRepository;
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
@@ -14,7 +12,6 @@ pub struct AuditRecorder {
 }
 
 impl AuditRecorder {
-    /// Use the already-open primary audit repository; no database is opened here.
     pub fn new(store: crate::Store) -> Self {
         Self::with_repository(store.repositories().audit.clone(), store.owner_id())
     }
@@ -164,7 +161,6 @@ impl AuditRecorder {
     }
 }
 
-/// Plugin boundary that exposes the primary-store audit recorder to host services.
 pub struct AuditRecorderPlugin {
     manifest: PluginManifest,
     service: Arc<AuditRecorder>,

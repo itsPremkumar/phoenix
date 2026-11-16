@@ -1,5 +1,3 @@
-//! Configuration, credentials, models, and feature management.
-
 pub mod auth;
 pub mod execpolicy;
 pub mod features;

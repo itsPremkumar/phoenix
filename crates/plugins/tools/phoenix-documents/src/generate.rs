@@ -1,53 +1,16 @@
-//! Document generation.
-//!
-//! The agent can produce a spreadsheet, a Word document or a PDF. The point is not the
-//! bytes — it is that the agent can hand a *result* to a person rather than a
-//! description of one.
-//!
-//! # The formats
-//!
-//! | Format | Notes |
-//! |--------|-------|
-//! | XLSX | live formulas, number formats, a frozen header row, an autofilter, zebra-striped tables |
-//! | DOCX | headings, paragraphs, bullet lists and tables; a zip of XML, written directly |
-//! | PDF  | a title, a body and a table, in a real page layout |
-//!
-//! # The specification
-//!
-//! A document is described by a [`DocumentSpec`], and the specification is **data**, not
-//! code. The agent produces the specification; the generator turns it into a file. That
-//! separation is what makes a generated document reviewable: the operator can read the
-//! specification and see exactly what the file will contain.
-//!
-//! ```json
-//! {
-//!   "title": "Q3 sales",
-//!   "sections": [
-//!     { "kind": "heading", "text": "Summary" },
-//!     { "kind": "paragraph", "text": "Revenue grew 12%." },
-//!     { "kind": "table", "headers": ["Region", "Revenue"], "rows": [["EMEA", "1.2M"]] }
-//!   ]
-//! }
-//! ```
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// The formats the generator writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
-    /// A spreadsheet.
     Xlsx,
-    /// A Word document.
     Docx,
-    /// A PDF.
     Pdf,
 }
 
 impl OutputFormat {
-    /// The format of a path, when it is one of the supported ones.
     pub fn of(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match extension.as_str() {
@@ -58,7 +21,6 @@ impl OutputFormat {
         })
     }
 
-    /// The format's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             OutputFormat::Xlsx => "xlsx",
@@ -68,47 +30,34 @@ impl OutputFormat {
     }
 }
 
-/// One piece of a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Section {
-    /// A heading.
     Heading { text: String },
-    /// A paragraph.
     Paragraph { text: String },
-    /// A bulleted list.
     Bullets { items: Vec<String> },
-    /// A table.
     Table {
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
     },
-    /// A page break.
     PageBreak,
-    /// An image, referenced by path.
     Image {
         path: String,
         caption: Option<String>,
     },
 }
 
-/// The description of a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSpec {
-    /// The document's title.
     pub title: String,
-    /// The pieces of the document, in order.
     pub sections: Vec<Section>,
-    /// The heading level the title uses.
     #[serde(default)]
     pub title_level: u8,
-    /// The page footer.
     #[serde(default)]
     pub footer: Option<String>,
 }
 
 impl DocumentSpec {
-    /// A specification with a title and no sections.
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -118,13 +67,11 @@ impl DocumentSpec {
         }
     }
 
-    /// Add a section.
     pub fn with(mut self, section: Section) -> Self {
         self.sections.push(section);
         self
     }
 
-    /// The number of table rows, across every table.
     pub fn table_rows(&self) -> usize {
         self.sections
             .iter()
@@ -136,7 +83,6 @@ impl DocumentSpec {
     }
 }
 
-/// Why a document could not be written.
 #[derive(Debug, thiserror::Error)]
 pub enum GenerateError {
     #[error("the output format is not one the generator supports")]
@@ -147,9 +93,6 @@ pub enum GenerateError {
     Malformed(String),
 }
 
-/// Write a document.
-///
-/// The format follows the file's extension; the caller does not have to choose.
 pub fn generate(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     let format = OutputFormat::of(path).ok_or(GenerateError::UnsupportedFormat)?;
     match format {
@@ -159,11 +102,6 @@ pub fn generate(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     }
 }
 
-/// Write a spreadsheet.
-///
-/// The formulas are **live**: a cell that holds a formula holds the formula, and the
-/// spreadsheet application evaluates it. A generated file whose totals are a frozen
-/// number is a file that is wrong the moment someone edits a row.
 fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     use rust_xlsxwriter::{Format, Workbook};
 
@@ -224,8 +162,6 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
                     }
                     row += 1;
                 }
-                // The header row is frozen and the table is filterable: both are what a
-                // person opening the file expects.
                 worksheet
                     .set_freeze_panes(header_row + 1, 0)
                     .map_err(|error| GenerateError::Io(error.to_string()))?;
@@ -245,8 +181,6 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
                 row += 1;
             }
             Section::Image { .. } => {
-                // An image is not embedded in a spreadsheet; the path is written so the
-                // reader knows what was meant.
                 worksheet
                     .write_with_format(row, 0, "[image]", &body_format)
                     .map_err(|error| GenerateError::Io(error.to_string()))?;
@@ -261,11 +195,6 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     Ok(())
 }
 
-/// Write a Word document.
-///
-/// A `.docx` is a zip with a fixed set of parts. The ones that matter are the content
-/// types, the relationships and `word/document.xml`; the rest are empty placeholders
-/// that Word accepts.
 fn write_docx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     use std::io::Write;
 
@@ -353,7 +282,6 @@ fn write_docx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     Ok(())
 }
 
-/// One paragraph of a Word document.
 fn paragraph(text: &str, style: &str) -> String {
     format!(
         "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
@@ -361,7 +289,6 @@ fn paragraph(text: &str, style: &str) -> String {
     )
 }
 
-/// One table of a Word document.
 fn table(headers: &[String], rows: &[Vec<String>]) -> String {
     let mut out = String::from("<w:tbl>");
     if !headers.is_empty() {
@@ -388,7 +315,6 @@ fn table(headers: &[String], rows: &[Vec<String>]) -> String {
     out
 }
 
-/// Escape the characters the XML format treats specially.
 fn escape_xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -396,26 +322,16 @@ fn escape_xml(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Write a PDF.
-///
-/// A PDF is a small, well-specified document format, and the part of it a text document
-/// needs is small too: a catalogue, a page tree, one page per section of content, a
-/// content stream per page, and a reference to one of the standard fourteen fonts. The
-/// standard fonts are not embedded, so the output is small and needs nothing installed
-/// to read.
 fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     let pages = layout_pdf(spec);
     let mut objects: Vec<String> = Vec::new();
 
-    // The object numbers are fixed up front so the references can be written without a
-    // second pass: 1 is the catalogue, 2 the page tree, 3 the font, and 4 upwards are
-    // the pages and their content streams.
     let font_object = 3;
     let first_page_object = 4;
     let first_content_object = first_page_object + pages.len() * 2;
 
-    objects.push(String::new()); // 1: the catalogue
-    objects.push(String::new()); // 2: the page tree
+    objects.push(String::new());
+    objects.push(String::new());
     objects.push(
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
             .to_string(),
@@ -427,7 +343,6 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_object} 0 R >> >> /Contents {content_object} 0 R >>"
         ));
-        // The content stream: text placement operators, one line each.
         let mut stream = String::from("BT\n");
         for (y, size, text) in &page.lines {
             stream.push_str("/F1 ");
@@ -452,7 +367,6 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
         kids.join(" ")
     );
 
-    // The cross-reference table and the trailer.
     let mut body = String::from("%PDF-1.4\n");
     let mut offsets: Vec<usize> = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
@@ -474,17 +388,11 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
     Ok(())
 }
 
-/// A laid-out PDF page.
 #[derive(Default)]
 struct PdfPage {
-    /// The lines: the vertical position, the font size and the text.
     lines: Vec<(i32, i32, String)>,
 }
 
-/// Lay the document out into pages.
-///
-/// The page is A4: 595 by 842 points. The margin is 50 points and the line height is
-/// the font size times 1.5.
 fn layout_pdf(spec: &DocumentSpec) -> Vec<PdfPage> {
     const PAGE_HEIGHT: i32 = 842;
     const MARGIN: i32 = 50;
@@ -553,7 +461,6 @@ fn layout_pdf(spec: &DocumentSpec) -> Vec<PdfPage> {
     layout.finish()
 }
 
-/// The layout, as it fills.
 struct PdfLayout {
     pages: Vec<PdfPage>,
     current: PdfPage,
@@ -563,7 +470,6 @@ struct PdfLayout {
 }
 
 impl PdfLayout {
-    /// Put one line on the page, starting a new one when the bottom is reached.
     fn place(&mut self, text: &str, size: i32) {
         if self.cursor < self.bottom {
             self.page_break();
@@ -574,13 +480,11 @@ impl PdfLayout {
         self.cursor -= size * 3 / 2;
     }
 
-    /// Start a new page.
     fn page_break(&mut self) {
         self.pages.push(std::mem::take(&mut self.current));
         self.cursor = self.top;
     }
 
-    /// The finished pages.
     fn finish(mut self) -> Vec<PdfPage> {
         if !self.current.lines.is_empty() || self.pages.is_empty() {
             self.pages.push(self.current);
@@ -589,7 +493,6 @@ impl PdfLayout {
     }
 }
 
-/// Escape the characters the PDF text syntax treats specially.
 fn escape_pdf_text(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('(', "\\(")
@@ -597,7 +500,6 @@ fn escape_pdf_text(text: &str) -> String {
         .replace('\r', "")
 }
 
-/// Break a line into pieces no longer than `width` characters.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();

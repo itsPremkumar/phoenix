@@ -1,9 +1,3 @@
-//! Durable provider-usage accounting.
-//!
-//! The model router reports one observation per provider request. This sink persists each
-//! observation and folds it into the owning run's aggregates in a single transaction, so the
-//! usage journal and the run row can never disagree.
-
 use async_trait::async_trait;
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
 use phoenix_storage_surrealdb::{
@@ -52,9 +46,6 @@ impl UsageSink for StoreUsageSink {
             ok: rec.ok,
             error_kind: rec.error_kind,
         };
-        // Requests may belong to different authenticated owners even though the router
-        // is installation-scoped. Rebind to the authoritative run owner; the adapter's
-        // transaction still fences the write against that owner.
         let usage = if let Some(run_id) = record.run_id.as_deref() {
             match self
                 .ownership
@@ -77,8 +68,6 @@ impl UsageSink for StoreUsageSink {
         } else {
             self.usage.clone()
         };
-        // One observation equals one model call attributed to the run; failed calls count as a
-        // step but contribute no tokens or cost.
         if let Err(error) = usage.apply_provider_usage(&record, 1).await {
             tracing::warn!(%error, "failed to persist provider usage");
         }
@@ -126,7 +115,6 @@ mod tests {
             },
         })
         .await;
-        // A failed call still records a step with no tokens or cost.
         sink.record(ProviderUsage {
             provider: "openai".into(),
             model: "gpt-4o".into(),

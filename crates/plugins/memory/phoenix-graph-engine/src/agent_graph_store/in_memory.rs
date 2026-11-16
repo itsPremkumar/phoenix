@@ -1,12 +1,3 @@
-//! In-memory agent graph store.
-//!
-//! The original crate had no in-memory variant, so this is an addition rather
-//! than a port: it exists so the backend-agnostic trait has a second, trivial
-//! implementation for tests and for sessions that intentionally skip durable
-//! persistence. Its ordering matches the durable backends' contract — children
-//! ascending by thread id, descendants breadth-first by depth and then by
-//! thread id — so tests written against one hold for the other.
-
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -17,20 +8,14 @@ use crate::agent_graph_store::AgentGraphStoreResult;
 use crate::agent_graph_store::ThreadId;
 use crate::agent_graph_store::ThreadSpawnEdgeStatus;
 
-/// One persisted edge: the parent, and the edge's lifecycle status.
 type Edge = (ThreadId, ThreadSpawnEdgeStatus);
 
-/// Memory-backed implementation of [`AgentGraphStore`].
-///
-/// Edges are keyed by child thread id, so a child has at most one parent and
-/// re-inserting a child replaces its parent and status.
 #[derive(Debug, Default)]
 pub struct InMemoryAgentGraphStore {
     edges: Mutex<BTreeMap<ThreadId, Edge>>,
 }
 
 impl InMemoryAgentGraphStore {
-    /// Create an empty store.
     pub fn new() -> Self {
         Self::default()
     }
@@ -77,8 +62,6 @@ impl AgentGraphStore for InMemoryAgentGraphStore {
     ) -> AgentGraphStoreFuture<'_, Vec<ThreadId>> {
         Box::pin(async move {
             let edges = self.edges.lock().expect("agent graph edges lock");
-            // BTreeMap iteration is ascending by child id, matching the
-            // durable backends' stable ordering.
             Ok(edges
                 .iter()
                 .filter(|(_, (parent, status))| {
@@ -105,8 +88,6 @@ impl AgentGraphStore for InMemoryAgentGraphStore {
             }
             drop(edges);
 
-            // Breadth-first: every descendant at depth N precedes every
-            // descendant at depth N + 1, and each level is ascending by id.
             let mut visited: BTreeSet<ThreadId> = BTreeSet::new();
             let mut frontier = vec![root_thread_id];
             let mut descendants = Vec::new();

@@ -1,15 +1,7 @@
-//! Pure retrieval helpers: fusion, keyword extraction and prompt rendering.
-//!
-//! The database already fuses BM25 and vector candidates with `search::rrf`;
-//! these helpers cover the fusions that happen *outside* the database —
-//! combining ranked lists the graph walk produced, enriching a query with its
-//! salient terms, and rendering a context bundle into prompt sections.
-
 use std::collections::HashMap;
 
 use crate::types::GraphContextBundle;
 
-/// Reciprocal rank fusion over ranked id lists. `k` is the smoothing constant.
 pub fn rrf_fuse(lists: &[Vec<String>], k: f64) -> Vec<(String, f64)> {
     let mut scores: HashMap<String, f64> = HashMap::new();
     for list in lists {
@@ -26,8 +18,6 @@ pub fn rrf_fuse(lists: &[Vec<String>], k: f64) -> Vec<(String, f64)> {
     fused
 }
 
-/// The words of a query worth matching, with stopwords removed. Used to
-/// enrich the BM25 text when the raw query is too conversational.
 pub fn extract_keywords(query: &str, limit: usize) -> Vec<String> {
     const STOPWORDS: &[&str] = &[
         "the",
@@ -123,7 +113,6 @@ pub fn extract_keywords(query: &str, limit: usize) -> Vec<String> {
     words.into_iter().map(|(word, _)| word).collect()
 }
 
-/// Render a bundle into the prompt sections an answering pass consumes.
 pub fn render_context(bundle: &GraphContextBundle) -> String {
     let mut sections = Vec::new();
     if !bundle.communities.is_empty() {

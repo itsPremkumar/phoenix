@@ -1,5 +1,3 @@
-//! Autopilot goal enrollment, execution stages, and attempt counters.
-
 use serde::{Deserialize, Serialize};
 
 pub const MAX_BRIEF_BYTES: usize = 32 * 1024;
@@ -37,7 +35,6 @@ pub struct AutopilotGoalRow {
     pub updated_at: String,
 }
 
-/// Owner-scoped bookkeeping for the bounded goal-autopilot pipeline.
 #[async_trait::async_trait]
 pub trait AutopilotRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn AutopilotRepository>;

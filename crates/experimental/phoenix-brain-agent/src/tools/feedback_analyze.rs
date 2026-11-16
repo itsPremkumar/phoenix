@@ -1,8 +1,3 @@
-//! Feedback Analyze Tool
-//!
-//! Queries the feedback ledger and returns aggregated stats, trends, and
-//! patterns for the agent to reason about self-improvement opportunities.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -55,7 +50,7 @@ impl Tool for FeedbackAnalyzeTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        vec![] // Read-only DB access
+        vec![]
     }
 
     fn requires_approval(&self) -> bool {
@@ -68,9 +63,6 @@ impl Tool for FeedbackAnalyzeTool {
             .and_then(|v| v.as_str())
             .unwrap_or("summary");
         let limit = input.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as u32;
-        // Optional single-tool filter. Callers kept asking for one tool's stats
-        // and the tool could only ever answer with every tool in one table, so
-        // the request was retried as an invented query value instead (#2200).
         let tool_filter = input
             .get("tool")
             .and_then(|v| v.as_str())
@@ -185,14 +177,7 @@ impl Tool for FeedbackAnalyzeTool {
             }
 
             "failures" => {
-                // A filtered read cannot use `limit` as the SQL bound: the
-                // newest `limit` failures may all belong to other tools, so
-                // filtering afterwards would report "no failures" for a tool
-                // that has plenty. Read a wider window, filter, then truncate.
                 let fetch = match tool_filter {
-                    // `limit.max(5_000)` as the ceiling, never a bare 5_000:
-                    // clamp panics when the floor exceeds the ceiling, so a
-                    // caller asking for more than 5,000 rows would abort.
                     Some(_) => limit.saturating_mul(20).clamp(limit, limit.max(5_000)),
                     None => limit,
                 };
@@ -225,10 +210,6 @@ impl Tool for FeedbackAnalyzeTool {
                 Ok(ToolResult::success(out))
             }
 
-            // The ledger records corrections and provider errors alongside tool
-            // outcomes, but only the tool ones had a route out of this tool. A
-            // caller asking for them was refused, which is a capability gap and
-            // not misuse: the data was already in the table (#2200).
             "user_corrections" | "provider_errors" => {
                 let (event_type, heading) = if query == "user_corrections" {
                     ("user_correction", "User Corrections")

@@ -1,7 +1,3 @@
-//! `RoundRobinSwarm` (`swarms/structs/round_robin.py` port): deterministic
-//! turn-taking — `agents[t % N]` for `t in 0..max_loops * N`; every agent reads
-//! the full shared transcript before its turn.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -12,7 +8,6 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Deterministic round-robin turn-taking.
 pub struct RoundRobinSwarm {
     ctx: SwarmContext,
     name: String,
@@ -91,7 +86,6 @@ impl RoundRobinSwarm {
         Ok(conversation.format(self.output_type))
     }
 
-    /// Total turns taken across all runs.
     pub fn turns_taken(&self) -> u64 {
         self.index.load(Ordering::Relaxed)
     }
@@ -123,7 +117,6 @@ mod tests {
         )
         .unwrap();
         let out = swarm.run("discuss").await.unwrap();
-        // 2 loops * 2 agents = 4 turns: a, b, a, b
         let conv = swarm.conversation();
         let roles: Vec<String> = conv.messages().iter().map(|m| m.role.clone()).collect();
         assert_eq!(roles, vec!["User", "a", "b", "a", "b"]);

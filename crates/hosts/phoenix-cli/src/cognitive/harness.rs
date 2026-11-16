@@ -1,13 +1,3 @@
-//! `phoenix harness` -- run the recursive agent harnessing loop.
-//!
-//! The commands work directly against the local database and the configured models, so a
-//! harnessing run shares the server's configuration, its provider credentials and its
-//! database without needing a running server.
-//!
-//! A run needs three things: a **task file** (the work), a **base harness** (the tree the
-//! run starts from) and a **model**. The loop itself is the method: propose, probe, compose,
-//! select, reflect.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,12 +11,6 @@ use phoenix_harness::{
     BenchmarkAdapter, HarnessRunSettings, HarnessService, Substrate, SurfaceSpec,
 };
 
-/// The configuration the CLI uses.
-///
-/// A **missing** configuration file is fine -- the defaults are used. A **broken** one is
-/// reported, not silently defaulted: a harnessing run spends real money, and a typo in
-/// `phoenix.toml` that quietly fell back to the defaults would run against the wrong base
-/// harness, in the wrong directory, with the wrong model.
 fn load_config() -> Result<Config> {
     match Config::load() {
         Ok(config) => Ok(config),
@@ -38,7 +22,6 @@ fn load_config() -> Result<Config> {
     }
 }
 
-/// The harness settings, with the command-line overrides applied.
 fn resolve_settings(config: &Config, overrides: &Overrides) -> HarnessRunSettings {
     let harness = &config.harness;
     HarnessRunSettings {
@@ -71,53 +54,30 @@ fn resolve_settings(config: &Config, overrides: &Overrides) -> HarnessRunSetting
     }
 }
 
-/// The command-line overrides.
 #[derive(Debug, Clone, Default)]
 pub struct Overrides {
-    /// The width or the depth of the recursion.
     pub k: Option<usize>,
-    /// The recursion modes.
     pub modes: Option<Vec<String>>,
-    /// How many replicates each candidate and final is rolled.
     pub probes: Option<usize>,
-    /// The spend ceiling of one task, in dollars.
     pub max_usd: Option<f64>,
-    /// The seed.
     pub seed: Option<i64>,
-    /// The tag.
     pub tag: Option<String>,
-    /// The only tasks.
     pub only_tasks: Option<Vec<String>>,
-    /// The largest number of tasks per domain.
     pub max_tasks: Option<usize>,
-    /// Where the runs are written.
     pub runs: Option<String>,
-    /// Where the libraries are written.
     pub library: Option<String>,
-    /// The task file.
     pub tasks: Option<String>,
-    /// The base harness directory.
     pub base: Option<String>,
-    /// The rubric file.
     pub rubric: Option<String>,
-    /// The model that proposes the edits.
     pub model: Option<String>,
-    /// The model that picks the final output and reflects, when it differs from the
-    /// proposer's.
     pub selector_model: Option<String>,
-    /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
     pub substrate: Option<String>,
-    /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
     pub channel: Option<String>,
-    /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
     pub benchmark: Option<String>,
-    /// The WorkBuddy subset: `office`, `web` or `code`.
     pub subset: Option<String>,
-    /// Where the dataset repositories live.
     pub dataset_root: Option<String>,
 }
 
-/// The paths the run needs.
 struct Paths {
     tasks: PathBuf,
     base: PathBuf,
@@ -135,7 +95,6 @@ fn paths(config: &Config, overrides: &Overrides) -> Result<Paths> {
     Ok(Paths { tasks, base })
 }
 
-/// The service the commands drive.
 async fn service(
     config: &Config,
     overrides: &Overrides,
@@ -207,8 +166,6 @@ async fn service(
     let workspace = settings.runs_root.join("workspace");
     std::fs::create_dir_all(&workspace)?;
 
-    // The solver substrate. Phoenix is the default; OpenCode and Codex are the frameworks
-    // the published method was defined against.
     let substrate_name = overrides
         .substrate
         .clone()
@@ -267,8 +224,6 @@ async fn service(
     )
     .map_err(|error| anyhow::anyhow!("{error}"))?
     .with_rollout_timeout(config.harness.rollout_timeout_secs.max(1));
-    // A model-backed judge grades the criteria a task file carries when the benchmark ships
-    // no judge of its own. Without a judge model, only the deterministic rubric runs.
     let adapter: Arc<dyn BenchmarkAdapter> = if config.harness.judge_model.is_empty() {
         Arc::new(adapter)
     } else {
@@ -280,8 +235,6 @@ async fn service(
         Arc::new(adapter.with_judge(Arc::new(judge)))
     };
 
-    // The improving-session channel. Phoenix drives the same model router the agent
-    // runtime uses; the other two are the upstream's channels.
     let audit_dir = settings.runs_root.join("audit");
     let selector_audit_dir = audit_dir.join("selector");
     std::fs::create_dir_all(&audit_dir)?;
@@ -332,8 +285,6 @@ async fn service(
         other => bail!("unknown channel {other:?}; expected phoenix | claude_cli | opencode"),
     };
 
-    // The selector is a second channel when the deployment names a separate model for the
-    // blind chooser; otherwise the proposer serves both roles, which is the cheaper default.
     let selector: Option<Arc<dyn Proposer>> = {
         let selector_model = overrides
             .selector_model
@@ -386,7 +337,6 @@ async fn service(
     Ok((service, paths.base))
 }
 
-/// The system prompt an improving session runs under.
 fn surface_system_prompt(surface: &SurfaceSpec) -> String {
     format!(
         "You edit an autonomous agent's harness.\n\nThe editable surface is:\n\n{}\n\nOpen the \
@@ -397,11 +347,6 @@ fn surface_system_prompt(surface: &SurfaceSpec) -> String {
     )
 }
 
-/// Check the run before any money is spent.
-///
-/// The check is exactly the set of things that would otherwise fail *after* a model call:
-/// the task file, the base harness, the model access and the substrate's own readiness.
-/// It never exercises the model.
 pub async fn check(overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -485,7 +430,6 @@ pub async fn check(overrides: Overrides) -> Result<()> {
         }
     }
 
-    // The model access is checked without calling it.
     match phoenix_models::build_router(&config, None, None) {
         Ok(router) => {
             if router.default_model().is_none() {
@@ -505,7 +449,6 @@ pub async fn check(overrides: Overrides) -> Result<()> {
         Err(error) => errors.push(format!("could not build the provider router: {error}")),
     }
 
-    // The substrate runtime is checked without running it.
     let substrate_name = overrides
         .substrate
         .clone()
@@ -556,7 +499,6 @@ pub async fn check(overrides: Overrides) -> Result<()> {
         ));
     }
 
-    // The improving channel is reported, and its runtime is checked when it is not Phoenix.
     let channel = overrides
         .channel
         .clone()
@@ -622,7 +564,6 @@ pub async fn check(overrides: Overrides) -> Result<()> {
     }
 }
 
-/// Run one task.
 pub async fn run(task: Option<String>, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -657,7 +598,6 @@ pub async fn run(task: Option<String>, overrides: Overrides) -> Result<()> {
     Ok(())
 }
 
-/// Run the whole task stream.
 pub async fn sweep(overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -670,10 +610,6 @@ pub async fn sweep(overrides: Overrides) -> Result<()> {
     Ok(())
 }
 
-/// Judge the selections and print the summary.
-///
-/// `bases` also judges the reference executions every summary records, so the adapted
-/// finals can be compared against the harness they started from.
 pub async fn report(bases: bool, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -702,7 +638,6 @@ pub async fn report(bases: bool, overrides: Overrides) -> Result<()> {
     Ok(())
 }
 
-/// Show the library of one domain and mode.
 pub async fn library(domain: String, mode: String, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -721,7 +656,6 @@ pub async fn library(domain: String, mode: String, overrides: Overrides) -> Resu
     Ok(())
 }
 
-/// Validate a harness tree against the surface.
 pub fn validate(overrides: &Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -766,11 +700,6 @@ pub fn validate(overrides: &Overrides) -> Result<()> {
     }
 }
 
-/// List the tasks of a benchmark, with their domains.
-///
-/// The three upstream benchmarks keep their task lists in separate dataset repositories, so
-/// the datasets have to be present. The discovery -- how a task id and its domain are
-/// derived -- is Phoenix's, and is the part that is worth having.
 pub fn tasks(
     benchmark: String,
     subset: Option<String>,
@@ -832,7 +761,6 @@ pub fn tasks(
     Ok(())
 }
 
-/// Show the configured settings.
 pub fn settings(overrides: &Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -847,12 +775,6 @@ pub fn settings(overrides: &Overrides) -> Result<()> {
     Ok(())
 }
 
-/// Run the whole loop with no model and no network.
-///
-/// The demo exercises the real wiring -- the task file, the base harness, the evidence tree,
-/// the recursion, the blind selection, the reflection and the library -- against a simulated
-/// rollout. It costs nothing, and it is the way to check that a task file and a base harness
-/// are wired correctly before a real run spends anything.
 pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let _ = &config;
@@ -905,7 +827,6 @@ pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
         );
     }
 
-    // The demo candidate: the base harness plus one triggered skill.
     let mut improved = base_tree.clone();
     let system = base_tree
         .get("systemprompt.md")

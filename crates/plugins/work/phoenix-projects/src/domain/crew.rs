@@ -1,5 +1,3 @@
-//! Project crew and specialist workforce composition.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,8 +1,3 @@
-//! Voice Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Voice services:
-//! `/api/plugins/phoenix.voice.core/v1/*`
-
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};

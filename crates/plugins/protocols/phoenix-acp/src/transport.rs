@@ -1,12 +1,3 @@
-//! The newline-delimited JSON-RPC transport.
-//!
-//! ACP over stdio is one JSON-RPC message per line. The transport therefore reads lines,
-//! hands them to the server, and writes whatever the server produces back out — responses,
-//! notifications and server-initiated requests all share the same stream.
-//!
-//! The reader and the writer are separate tasks so a long-running prompt can keep
-//! streaming updates while the client is still sending messages.
-
 use std::sync::Arc;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -15,10 +6,8 @@ use tokio::sync::mpsc;
 use crate::rpc::Outbound;
 use crate::server::AcpServer;
 
-/// The maximum size of one incoming message, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Read messages from `input` and write results to `output` until the input ends.
 pub async fn serve<B, R, W>(server: Arc<AcpServer<B>>, input: R, output: W)
 where
     B: crate::server::AcpBackend,
@@ -26,19 +15,13 @@ where
     W: tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let (tx, mut rx) = mpsc::unbounded_channel::<Outbound>();
-    // The server writes into a fresh channel; the writer task owns the other end. The
-    // state — the backend, the pending permission round-trips — is shared.
     let inner = server.with_outbound(tx.clone());
-    // The channel is never closed by dropping a sender, because the caller still holds
-    // one, so the writer is stopped with an explicit signal.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let writer = tokio::spawn(async move {
         let mut output = output;
         let mut shutdown_rx = shutdown_rx;
         loop {
             tokio::select! {
-                // `biased` makes the message branch win when both are ready, so a response
-                // written just before the shutdown is never dropped.
                 biased;
                 message = rx.recv() => {
                     let Some(message) = message else {
@@ -58,7 +41,6 @@ where
                     let _ = output.flush().await;
                 }
                 _ = &mut shutdown_rx => {
-                    // Drain whatever is still queued before the writer stops.
                     while let Ok(message) = rx.try_recv() {
                         let mut line = match serde_json::to_string(&message) {
                             Ok(line) => line,
@@ -94,7 +76,6 @@ where
         }
         crate::server::handle_line(&inner, line).await;
     }
-    // Stopping the writer releases the output half.
     drop(inner);
     let _ = shutdown_tx.send(());
     let _ = writer.await;
@@ -184,7 +165,6 @@ mod tests {
         }
     }
 
-    /// A writer that collects everything into a shared buffer, for the tests.
     #[derive(Clone, Default)]
     struct SharedBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -237,7 +217,6 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(line).expect("json");
         assert_eq!(value["id"], 1);
         assert_eq!(value["result"]["protocolVersion"], 1);
-        // The channel is closed once the input ends.
         assert!(rx.try_recv().is_err());
     }
 

@@ -1,10 +1,3 @@
-//! Deterministic, explainable swarm feasibility estimates.
-//!
-//! This is the text-and-batch estimator used by Alpha's `/api/swarms/evaluate`
-//! contract. It is advisory: it never creates work, claims capacity, or starts
-//! a run. Once a dependency graph exists, structural topology analysis can
-//! supersede these pre-decomposition estimates.
-
 use serde::Serialize;
 
 const CODE_KEYWORDS: &[&str] = &[
@@ -50,7 +43,6 @@ pub struct SwarmBenefitDecision {
     pub estimated_overhead_seconds: f64,
 }
 
-/// Mirror Alpha's deterministic pre-plan estimator and response fields.
 pub fn estimate_swarm_benefit(goal: &str, items: Option<&[String]>) -> SwarmBenefitDecision {
     let goal_lower = goal.to_lowercase();
     let item_count = items.map_or(0, |items| items.len());

@@ -1,13 +1,3 @@
-//! Session projections.
-//!
-//! A projection is a pure fold over committed session records: it owns one JSON
-//! value, starts from an initial value, and applies each record in order. Every
-//! unit advances to the same sequence number, so a snapshot is a consistent cut
-//! rather than a per-view guess.
-//!
-//! Out-of-order input is refused. A consumer that fell behind must re-read, not
-//! silently receive a shorter answer.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,63 +9,42 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::sync::broadcast;
 
-/// The service name.
 pub const PROJECTION_SERVICE: &str = "session.projections";
 
-/// One record presented to a projection.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectedEvent {
-    /// Committed sequence number.
     pub seq: u64,
-    /// The durable record.
     pub record: SessionRecord,
 }
 
-/// A pure fold unit.
 pub trait Projection: Send + Sync {
-    /// Stable projection name. Names are unique per registry.
     fn name(&self) -> &'static str;
-    /// The value before any record is applied.
     fn initial(&self) -> Value;
-    /// Fold one record into the state.
     fn apply(&self, state: &mut Value, event: &ProjectedEvent);
 }
 
-/// One projection at one consistent sequence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectionSnapshot {
-    /// Projection name.
     pub name: String,
-    /// Sequence the value reflects.
     pub seq: u64,
-    /// Folded value.
     pub value: Value,
 }
 
-/// What changed after one applied record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectionChange {
-    /// The sequence that was applied.
     pub seq: u64,
-    /// Projections that advanced.
     pub projections: Vec<String>,
 }
 
-/// Why a projection operation failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ProjectionError {
-    /// Two units claimed one name.
     #[error("projection {0} is already registered")]
     Duplicate(String),
-    /// A record arrived out of order.
     #[error("projection expected sequence {expected}, received {actual}")]
     OutOfOrder {
-        /// Next sequence the registry can accept.
         expected: u64,
-        /// Sequence supplied.
         actual: u64,
     },
-    /// No unit owns that name.
     #[error("projection {0} is not registered")]
     Unknown(String),
 }
@@ -86,7 +55,6 @@ struct Unit {
     seq: u64,
 }
 
-/// The registry and fold engine.
 pub struct ProjectionRegistry {
     units: Mutex<BTreeMap<String, Unit>>,
     last_seq: AtomicU64,
@@ -103,7 +71,6 @@ impl std::fmt::Debug for ProjectionRegistry {
 }
 
 impl ProjectionRegistry {
-    /// Build a registry with a change-feed capacity.
     pub fn new(capacity: usize) -> Self {
         let (changes, _receiver) = broadcast::channel(capacity.max(1));
         Self {
@@ -113,7 +80,6 @@ impl ProjectionRegistry {
         }
     }
 
-    /// Register one unit. Duplicate names are refused.
     pub fn register(&self, projection: Arc<dyn Projection>) -> Result<(), ProjectionError> {
         let name = projection.name().to_string();
         let mut units = self.units.lock().unwrap_or_else(|error| error.into_inner());
@@ -132,18 +98,15 @@ impl ProjectionRegistry {
         Ok(())
     }
 
-    /// The last sequence the registry accepted.
     pub fn last_seq(&self) -> u64 {
         self.last_seq.load(Ordering::Relaxed)
     }
 
-    /// Apply the next record, assigning the next sequence.
     pub fn apply(&self, record: &SessionRecord) -> Result<ProjectionChange, ProjectionError> {
         let next = self.last_seq.load(Ordering::Relaxed) + 1;
         self.apply_at(next, record)
     }
 
-    /// Apply a record at an explicit sequence. Must be exactly the next one.
     pub fn apply_at(
         &self,
         seq: u64,
@@ -174,12 +137,10 @@ impl ProjectionRegistry {
             seq,
             projections: advanced,
         };
-        // A missing receiver means no UI is attached; that is not an error.
         let _ = self.changes.send(change.clone());
         Ok(change)
     }
 
-    /// One projection at its current cut.
     pub fn snapshot(&self, name: &str) -> Result<ProjectionSnapshot, ProjectionError> {
         let units = self.units.lock().unwrap_or_else(|error| error.into_inner());
         let unit = units
@@ -192,7 +153,6 @@ impl ProjectionRegistry {
         })
     }
 
-    /// Every projection at the same cut.
     pub fn snapshots(&self) -> Vec<ProjectionSnapshot> {
         let units = self.units.lock().unwrap_or_else(|error| error.into_inner());
         units
@@ -205,13 +165,11 @@ impl ProjectionRegistry {
             .collect()
     }
 
-    /// Subscribe to the change feed.
     pub fn subscribe(&self) -> broadcast::Receiver<ProjectionChange> {
         self.changes.subscribe()
     }
 }
 
-/// Folds the latest todo snapshot and its counts.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TodoProjection;
 
@@ -250,7 +208,6 @@ impl Projection for TodoProjection {
     }
 }
 
-/// Folds turn boundaries into an outline.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TurnOutlineProjection;
 
@@ -287,7 +244,6 @@ impl Projection for TurnOutlineProjection {
     }
 }
 
-/// Folds tool calls and results into one ledger.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToolLedgerProjection;
 
@@ -328,17 +284,14 @@ fn last_entry(state: &mut Value) -> Option<&mut Value> {
         .and_then(|turns| turns.last_mut())
 }
 
-/// The plugin (phoenix.session.projection).
 pub struct ProjectionPlugin {
     manifest: PluginManifest,
     registry: Arc<ProjectionRegistry>,
 }
 
 impl ProjectionPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.session.projection";
 
-    /// Build the plugin with its built-in units registered.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("memory", "session_projection"));
@@ -356,7 +309,6 @@ impl ProjectionPlugin {
         Self { manifest, registry }
     }
 
-    /// The shared registry.
     pub fn registry(&self) -> Arc<ProjectionRegistry> {
         self.registry.clone()
     }

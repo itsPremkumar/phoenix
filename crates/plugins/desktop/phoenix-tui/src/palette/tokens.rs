@@ -1,10 +1,7 @@
-//! Semantic `Color` roles built from the RGB tokens in `rgb`.
-
 use ratatui::style::Color;
 
 use super::rgb::*;
 
-// Solarized Light palette colors
 pub const SOLARIZED_TEXT_DIM: Color = Color::Rgb(
     SOLARIZED_BASE00_RGB.0,
     SOLARIZED_BASE00_RGB.1,
@@ -87,7 +84,6 @@ pub const SOLARIZED_SELECT_BG: Color = Color::Rgb(
 );
 pub const SOLARIZED_DIFF_ADDED_BG: Color = Color::Rgb(0xEA, 0xF2, 0xE0);
 pub const SOLARIZED_ERROR_SURFACE: Color = Color::Rgb(0xFD, 0xEE, 0xEB);
-/// Same tone as the error surface; kept as a distinct alias for diff context.
 pub const SOLARIZED_DIFF_DELETED_BG: Color = SOLARIZED_ERROR_SURFACE;
 pub const SOLARIZED_ERROR_TEXT: Color = Color::Rgb(0x8B, 0x00, 0x00);
 pub const SOLARIZED_ERROR_HOVER: Color = Color::Rgb(0xE0, 0x55, 0x52);
@@ -286,7 +282,7 @@ pub const SELECTION_TEXT: Color = Color::Rgb(
     WHALE_TEXT_BODY_RGB.0,
     WHALE_TEXT_BODY_RGB.1,
     WHALE_TEXT_BODY_RGB.2,
-); // Ivory — softer than pure white
+);
 pub const TEXT_SOFT: Color = Color::Rgb(
     WHALE_TEXT_SOFT_RGB.0,
     WHALE_TEXT_SOFT_RGB.1,
@@ -298,14 +294,12 @@ pub const TEXT_REASONING: Color = Color::Rgb(
     WHALE_REASONING_TEXT_RGB.2,
 );
 
-// Compatibility aliases for existing call sites.
 pub const TEXT_PRIMARY: Color = TEXT_BODY;
 pub const TEXT_MUTED: Color = TEXT_SECONDARY;
 pub const TEXT_DIM: Color = TEXT_HINT;
-pub const USER_BODY: Color = Color::Rgb(74, 222, 128); // #4ADE80 green
+pub const USER_BODY: Color = Color::Rgb(74, 222, 128);
 pub const LIGHT_USER_BODY: Color = LIGHT_SUCCESS_FG;
 
-// Compatibility semantic colors for UI theming
 pub const BORDER_COLOR: Color =
     Color::Rgb(BORDER_COLOR_RGB.0, BORDER_COLOR_RGB.1, BORDER_COLOR_RGB.2);
 pub const BACKGROUND_DARK: Color = Color::Rgb(WHALE_BG_RGB.0, WHALE_BG_RGB.1, WHALE_BG_RGB.2);
@@ -337,7 +331,7 @@ pub const SURFACE_TOOL_ACTIVE: Color = Color::Rgb(
     WHALE_TOOL_ACTIVE_RGB.1,
     WHALE_TOOL_ACTIVE_RGB.2,
 );
-pub const SURFACE_SUCCESS: Color = Color::Rgb(18, 42, 37); // dark teal tint
+pub const SURFACE_SUCCESS: Color = Color::Rgb(18, 42, 37);
 pub const SURFACE_ERROR: Color = Color::Rgb(
     WHALE_ERROR_SURFACE_RGB.0,
     WHALE_ERROR_SURFACE_RGB.1,
@@ -379,7 +373,6 @@ pub const TEXT_TOOL_OUTPUT: Color = Color::Rgb(
     WHALE_TOOL_OUTPUT_RGB.2,
 );
 
-// Legacy status colors - keep for backward compatibility
 pub const STATUS_SUCCESS: Color = Color::Rgb(
     WHALE_SUCCESS_RGB.0,
     WHALE_SUCCESS_RGB.1,
@@ -392,7 +385,6 @@ pub const STATUS_WARNING: Color = Color::Rgb(
 );
 pub const STATUS_ERROR: Color = Color::Rgb(WHALE_ERROR_RGB.0, WHALE_ERROR_RGB.1, WHALE_ERROR_RGB.2);
 
-// Mode-specific accent colors for mode badges
 pub const MODE_AGENT: Color = Color::Rgb(
     WHALE_MODE_AGENT_RGB.0,
     WHALE_MODE_AGENT_RGB.1,

@@ -1,5 +1,3 @@
-//! Channel HTTP route definitions and handlers for Phoenix Channels.
-
 use std::sync::Arc;
 use tokio::sync::RwLock;
 

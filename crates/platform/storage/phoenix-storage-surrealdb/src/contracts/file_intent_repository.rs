@@ -1,5 +1,3 @@
-//! Owner-scoped file-write reservations, conflicts, and reconciliation contract.
-
 use async_trait::async_trait;
 use phoenix_core::{Result, RunId, ThreadId};
 use std::sync::Arc;

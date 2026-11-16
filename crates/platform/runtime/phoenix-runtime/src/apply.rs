@@ -1,36 +1,20 @@
-//! `git apply --3way` support for `phoenix apply`.
-//!
-//! The stored turn diff of a task is written to a temporary file and applied with the system
-//! `git` binary, mirroring Codex's task-diff flow. `--3way` lets git fall back to a three-way
-//! merge from the `index` blob ids the turn-diff renderer emits, so a diff still applies when
-//! the working tree moved on. The command's output is parsed into a bounded subset of the
-//! path reports git prints (applied, skipped, conflicted); anything unrecognized is left to
-//! the caller's stdout/stderr diagnostics.
-
 use std::path::Path;
 use std::process::Command;
 
 use thiserror::Error;
 
-/// Git configuration that rejects implicitly discovered bare repositories while preserving
-/// repositories selected explicitly through `GIT_DIR` or `--git-dir`.
 pub const SAFE_BARE_REPOSITORY_CONFIG: &str = "safe.bareRepository=explicit";
 
-/// Failures that prevent `git apply` from running at all.
 #[derive(Debug, Error)]
 pub enum ApplyError {
-    /// The `git` binary could not be started.
     #[error("git is required to apply a stored diff but could not be started: {0}")]
     GitUnavailable(#[source] std::io::Error),
-    /// The working directory is not inside a git repository.
     #[error("`{root}` is not a git repository (git said: {message})")]
     NotARepository { root: String, message: String },
-    /// The temporary patch file could not be prepared.
     #[error("cannot prepare the patch file: {0}")]
     TempFile(#[source] std::io::Error),
 }
 
-/// Outcome of one `git apply --3way` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyGitResult {
     pub exit_code: i32,
@@ -41,7 +25,6 @@ pub struct ApplyGitResult {
     pub stderr: String,
 }
 
-/// Applies `diff` inside the repository containing `cwd` with `git apply --3way`.
 pub fn apply_git_patch(cwd: &Path, diff: &str) -> Result<ApplyGitResult, ApplyError> {
     let root = resolve_git_root(cwd)?;
     let directory = tempfile::tempdir().map_err(ApplyError::TempFile)?;
@@ -71,7 +54,6 @@ pub fn apply_git_patch(cwd: &Path, diff: &str) -> Result<ApplyGitResult, ApplyEr
     })
 }
 
-/// Finds the repository root for `cwd`, reporting git's own message when there is none.
 fn resolve_git_root(cwd: &Path) -> Result<std::path::PathBuf, ApplyError> {
     let output = Command::new("git")
         .arg("-c")
@@ -91,11 +73,6 @@ fn resolve_git_root(cwd: &Path) -> Result<std::path::PathBuf, ApplyError> {
     Ok(std::path::PathBuf::from(root))
 }
 
-/// Extracts applied, skipped and conflicted paths from `git apply` output.
-///
-/// This is a bounded subset of what git prints: the common one-line-per-path forms (including
-/// quoted paths) are recognized, and when a message cannot be tied to a path it still marks
-/// resolution as failed through the exit code. Paths are deduplicated per bucket.
 pub fn parse_git_apply_output(
     stdout: &str,
     stderr: &str,
@@ -165,7 +142,6 @@ pub fn parse_git_apply_output(
     (applied, skipped, conflicted)
 }
 
-/// Drops a trailing `:<line>` from a `patch failed` path report.
 fn strip_line_suffix(path: &str) -> &str {
     if let Some((head, tail)) = path.rsplit_once(':') {
         if !tail.is_empty() && tail.chars().all(|character| character.is_ascii_digit()) {
@@ -175,8 +151,6 @@ fn strip_line_suffix(path: &str) -> &str {
     path
 }
 
-/// Unquotes a git-reported path (single quotes, or C-style double quotes for special
-/// characters) and normalizes separators.
 fn unquote_path(path: &str) -> String {
     let path = path.trim();
     let unquoted = if path.starts_with('"') && path.ends_with('"') && path.len() >= 2 {
@@ -326,7 +300,6 @@ mod tests {
 
     #[test]
     fn reports_conflicts_with_gits_output() {
-        // Author the patch in one repository: base -> theirs.
         let source = tempdir().unwrap();
         init_repository(source.path());
         write(source.path(), "file.txt", "one\ntwo-base\nthree\n");
@@ -338,10 +311,6 @@ mod tests {
         assert!(generated.status.success());
         let diff = String::from_utf8_lossy(&generated.stdout).into_owned();
 
-        // Apply it to a second repository that shares the base/ours history but has never had
-        // its worktree rewritten: `--3way` implies `--index` and compares against the index's
-        // stat cache, so rewriting the file with the same bytes can look dirty depending on
-        // timestamp granularity on Windows.
         let dir = tempdir().unwrap();
         init_repository(dir.path());
         write(dir.path(), "file.txt", "one\ntwo-base\nthree\n");

@@ -1,22 +1,3 @@
-//! The elaborator (Wave-4 job 2): every new record grows its associations.
-//!
-//! Background entity linking, per the memory plan: when a record lands, the
-//! elaborator finds association candidates through the hybrid recall (shared
-//! subject key and/or high text overlap) and writes bounded `linked_to` edges
-//! classifying the relationship:
-//!
-//! * [`link_kinds::CONTRADICTS`] — the candidate talks about the same subject
-//!   but with opposing polarity (a conservative lexical negation-cue test; a
-//!   conflict is surfaced as an edge, never blended away);
-//! * [`link_kinds::SUPPORTS`] — strong overlap, same polarity;
-//! * [`link_kinds::ELABORATES`] — same subject or moderate overlap, additive.
-//!
-//! Work is bounded: at most [`MAX_EDGES_PER_RECORD`] edges per record, chosen by
-//! association confidence, skipping the record itself and anything already
-//! linked. The decision is pure ([`plan_edges`] and helpers); the runner
-//! ([`run_elaboration`]) recalls candidates, hydrates them, and writes the
-//! chosen edges.
-
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -27,47 +8,32 @@ use super::{
     Substrate, MAX_EDGES_PER_RECORD,
 };
 
-/// How many recall candidates the pass hydrates at most.
 pub const RECALL_CANDIDATE_LIMIT: usize = 24;
 
-/// The Jaccard token-overlap floor below which two texts are not associated.
 pub const ELABORATE_OVERLAP_FLOOR: f64 = 0.30;
 
-/// The overlap above which same-polarity texts count as mutual support.
 pub const SUPPORT_OVERLAP_FLOOR: f64 = 0.60;
 
-/// Negation cues: a text carrying one of these words is "negative polarity"
-/// about its subject. Deliberately conservative — explicit negation words only
-/// (a failure report is not a negation), because missing a contradiction is
-/// recoverable while inventing one poisons the graph. Contraction forms
-/// ("isn't", "can't") never survive alphanumeric tokenization, so the list
-/// spells out what it can actually match.
 pub const NEGATION_CUES: &[&str] = &[
     "not", "no", "never", "none", "nothing", "cannot", "without", "nor", "neither",
 ];
 
-/// Stopwords excluded from the overlap token set (small, fixed, house list).
 pub const STOPWORDS: &[&str] = &[
     "the", "a", "an", "and", "or", "but", "if", "then", "of", "to", "in", "on", "at", "for",
     "with", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "as", "by",
     "from", "we", "our", "you", "your",
 ];
 
-/// One planned edge: the target, its kind, and its confidence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedEdge {
-    /// The candidate record the edge points at.
     #[serde(default)]
     pub to: String,
-    /// The edge kind (`elaborates` | `supports` | `contradicts`).
     #[serde(default)]
     pub kind: String,
-    /// The association confidence in `[0, 1]`, derived from the overlap.
     #[serde(default)]
     pub confidence: f64,
 }
 
-/// The record's word tokens: lowercased alphanumeric runs minus stopwords.
 pub fn tokens(text: &str) -> HashSet<String> {
     let mut set = HashSet::new();
     let mut current = String::new();
@@ -87,8 +53,6 @@ pub fn tokens(text: &str) -> HashSet<String> {
     set
 }
 
-/// Jaccard overlap of the two texts' token sets in `[0, 1]`; two empty sets do
-/// not overlap.
 pub fn token_overlap(a: &str, b: &str) -> f64 {
     let (set_a, set_b) = (tokens(a), tokens(b));
     if set_a.is_empty() || set_b.is_empty() {
@@ -102,19 +66,12 @@ pub fn token_overlap(a: &str, b: &str) -> f64 {
     intersection as f64 / union as f64
 }
 
-/// Whether the text carries a negation cue (negative polarity).
 pub fn has_negation(text: &str) -> bool {
     tokens(text)
         .iter()
         .any(|token| NEGATION_CUES.contains(&token.as_str()))
 }
 
-/// The pure classifier: which edge (if any) connects the record to the
-/// candidate.
-///
-/// Contradiction wins first (opposing polarity about a shared subject is the
-/// most valuable edge to surface), then support (strong overlap, same
-/// polarity), then elaboration (same subject or moderate overlap).
 pub fn classify_link(
     same_about: bool,
     overlap: f64,
@@ -132,15 +89,6 @@ pub fn classify_link(
     None
 }
 
-/// The pure decision: the bounded edge plan for one record.
-///
-/// Candidates already linked from the record, and the record itself, are
-/// skipped. Each surviving candidate is classified by
-/// [`classify_link`]; the plan is the top `max_edges` candidates by
-/// confidence (ties broken by candidate order, i.e. recall rank). Embedding
-/// closeness (when both sides carry one) acts as a floor-booster: two vectors
-/// at cosine >= 0.8 count as the same association neighborhood and lift the
-/// overlap by a bounded amount, mirroring the hybrid recall's blend.
 pub fn plan_edges(
     record: &MemoryRecord,
     candidates: &[MemoryRecord],
@@ -184,12 +132,6 @@ pub fn plan_edges(
     planned
 }
 
-/// Run one elaboration pass for a single record.
-///
-/// Recalls association candidates on the record's own text (its embedding, when
-/// present, drives the vector half), hydrates the hit records so subject keys
-/// and stable content are available, then writes the planned edges. Returns the
-/// edges as written.
 pub async fn run_elaboration(
     substrate: &Substrate,
     record: &MemoryRecord,
@@ -208,8 +150,6 @@ pub async fn run_elaboration(
         .await
         .map_err(|error| storage_error(format!("elaborator: recall: {error}")))?;
 
-    // Hydrate the candidate records: the plan needs `about`, stable content,
-    // and embeddings — none of which the bare hit carries.
     let mut candidates: Vec<MemoryRecord> = Vec::new();
     for hit in hits.iter().take(RECALL_CANDIDATE_LIMIT) {
         if hit.record_id == record.id {
@@ -271,7 +211,6 @@ mod tests {
     fn seeded_mock() -> Arc<MockSubstrate> {
         let mock = Arc::new(MockSubstrate::new());
         let mut state = mock.lock();
-        // The record under elaboration.
         state.insert(
             "rec_self",
             "atlas deploy pipeline failed at the integration stage",
@@ -280,7 +219,6 @@ mod tests {
             "episodic",
             "2026-01-01T09:00:00+00:00",
         );
-        // Shared subject, additive: elaborates.
         state.insert(
             "cand_1",
             "atlas deploy pipeline stages were retried manually",
@@ -289,7 +227,6 @@ mod tests {
             "episodic",
             "2026-01-02T09:00:00+00:00",
         );
-        // Same subject, opposing polarity: contradicts.
         state.insert(
             "cand_2",
             "atlas deploy pipeline did not fail at the integration stage",
@@ -298,7 +235,6 @@ mod tests {
             "episodic",
             "2026-01-03T09:00:00+00:00",
         );
-        // Unrelated text: no edge.
         state.insert(
             "cand_3",
             "quarterly budget review moved to thursday",
@@ -336,7 +272,6 @@ mod tests {
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].to, "cand_1");
         assert_eq!(edges[0].kind, link_kinds::ELABORATES);
-        // The unrelated candidate was neither linked nor logged as an edge.
         let state = mock.lock();
         assert!(state.links.iter().all(|edge| edge.to != "cand_3"));
     }
@@ -368,7 +303,6 @@ mod tests {
 
         {
             let mut state = mock.lock();
-            // The self hit and twelve near-identical candidates.
             state.recall_hits.push(hit(
                 "rec_self",
                 "atlas deploy pipeline failed at the integration stage",
@@ -385,7 +319,6 @@ mod tests {
                 );
                 state.recall_hits.push(hit(&id, "atlas deploy pipeline"));
             }
-            // One edge already exists to cand_1: it must not be re-linked.
             state.links.push(LinkEdge {
                 from: "rec_self".to_string(),
                 to: "cand_1".to_string(),
@@ -419,21 +352,16 @@ mod tests {
 
     #[test]
     fn classification_prefers_contradiction_then_support_then_elaboration() {
-        // Opposing polarity over the floor: contradicts, even at high overlap.
         assert_eq!(
             classify_link(true, 0.9, true),
             Some(link_kinds::CONTRADICTS)
         );
-        // Strong overlap, same polarity: supports.
         assert_eq!(classify_link(true, 0.9, false), Some(link_kinds::SUPPORTS));
-        // Same subject, moderate overlap: elaborates.
         assert_eq!(
             classify_link(true, 0.4, false),
             Some(link_kinds::ELABORATES)
         );
-        // Below the floor, no shared subject: nothing.
         assert_eq!(classify_link(false, 0.2, false), None);
-        // Opposing polarity but no textual association: nothing (conservative).
         assert_eq!(classify_link(false, 0.1, true), None);
     }
 
@@ -448,11 +376,9 @@ mod tests {
                 < 1e-9
         );
         assert_eq!(token_overlap("", "something"), 0.0);
-        // Stopwords never count as overlap.
         assert_eq!(token_overlap("the of to", "the of to"), 0.0);
         assert!(has_negation("the pipeline did not fail"));
         assert!(!has_negation("the pipeline failed loudly"));
-        // A failure report is not a negation.
         assert!(!has_negation("the pipeline failed"));
         assert!(has_negation("the pipeline has never been green"));
     }

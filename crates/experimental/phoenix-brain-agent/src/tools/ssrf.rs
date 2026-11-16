@@ -1,30 +1,8 @@
-//! Shared SSRF guard for every server-side fetch tool (OC-04).
-//!
-//! `web_scrape`, `http_request`, dynamic HTTP tools, and `browser_navigate` all
-//! fetch a caller-influenced URL from the host's network, which is a classic
-//! SSRF primitive: point one at `http://169.254.169.254/` (cloud metadata),
-//! or an RFC1918 admin panel and it reaches
-//! inside. This is the single guard they share so they cannot disagree.
-//!
-//! Two layers. `validate_url` is a synchronous structural + literal-IP check,
-//! usable in a redirect-policy closure. `validate_url_resolved` adds a DNS
-//! resolution pass so a public-looking hostname that resolves to an internal
-//! address (`metadata.google.internal`, `169.254.169.254.nip.io`) is refused
-//! before the request goes out.
-//!
-//! Host classification goes through [`url::Host`] rather than `host_str()`,
-//! which keeps the brackets on IPv6 literals and would let `[::1]` slip past.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use url::{Host, Url};
 
-/// Hostnames that name a cloud metadata endpoint by name rather than IP.
 const METADATA_HOSTS: &[&str] = &["metadata.google.internal", "metadata", "metadata.goog"];
 
-/// The reason `ip` must not be fetched, or None when it is a public address.
-///
-/// IPv4-mapped IPv6 (`::ffff:a.b.c.d`) is unmapped and re-checked as IPv4, so a
-/// mapped metadata or loopback address cannot dodge the v4 rules.
 pub(crate) fn forbidden_ip(ip: IpAddr) -> Option<&'static str> {
     match ip {
         IpAddr::V4(v4) => forbidden_v4(v4),
@@ -38,16 +16,10 @@ pub(crate) fn forbidden_ip(ip: IpAddr) -> Option<&'static str> {
 }
 
 fn forbidden_v4(v4: Ipv4Addr) -> Option<&'static str> {
-    // Loopback (127.0.0.0/8) is deliberately allowed (maintainer decision):
-    // a local-first agent legitimately reaches the operator's own machine, and
-    // the guest-driver path that made localhost debug ports an exfil target is
-    // closed by the approval owner-gating (OC-01) and deny-by-default ingest
-    // (OC-02). The SSRF teeth here are reaching OTHER hosts' internals.
     if v4.is_private() {
         return Some("private (RFC1918)");
     }
     if v4.is_link_local() {
-        // 169.254.0.0/16, which includes the 169.254.169.254 metadata endpoint.
         return Some("link-local (incl. cloud metadata)");
     }
     if v4.is_broadcast() {
@@ -59,7 +31,6 @@ fn forbidden_v4(v4: Ipv4Addr) -> Option<&'static str> {
     if v4.is_unspecified() {
         return Some("unspecified (0.0.0.0)");
     }
-    // CGNAT 100.64.0.0/10 — routable internally on many networks.
     let o = v4.octets();
     if o[0] == 100 && (o[1] & 0xc0) == 0x40 {
         return Some("carrier-grade NAT (100.64.0.0/10)");
@@ -68,7 +39,6 @@ fn forbidden_v4(v4: Ipv4Addr) -> Option<&'static str> {
 }
 
 fn forbidden_v6(v6: Ipv6Addr) -> Option<&'static str> {
-    // ::1 loopback allowed, as for IPv4 above.
     if v6.is_multicast() {
         return Some("multicast");
     }
@@ -85,9 +55,6 @@ fn forbidden_v6(v6: Ipv6Addr) -> Option<&'static str> {
     None
 }
 
-/// Structural + literal-IP validation. Returns the parsed URL, or a reason.
-/// Does NOT resolve DNS — a bare hostname passes here and is caught by
-/// [`validate_url_resolved`]. Safe to call from a synchronous redirect closure.
 pub(crate) fn validate_url(url: &str) -> Result<Url, String> {
     let parsed = Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
 
@@ -101,8 +68,6 @@ pub(crate) fn validate_url(url: &str) -> Result<Url, String> {
         None => return Err("URL has no host".to_string()),
         Some(Host::Domain(host)) => {
             let lower = host.to_ascii_lowercase();
-            // localhost is allowed (resolves to loopback), same rationale as the
-            // loopback IP ranges. Metadata hosts stay blocked.
             if METADATA_HOSTS.contains(&lower.as_str()) {
                 return Err("requests to the cloud metadata host are not allowed".to_string());
             }
@@ -122,9 +87,6 @@ pub(crate) fn validate_url(url: &str) -> Result<Url, String> {
     Ok(parsed)
 }
 
-/// [`validate_url`] plus a DNS resolution pass: a hostname that resolves to any
-/// forbidden address is refused. Use this on the initial fetch; the sync
-/// [`validate_url`] guards redirect hops.
 pub(crate) async fn validate_url_resolved(url: &str) -> Result<Url, String> {
     let parsed = validate_url(url)?;
 
@@ -146,8 +108,6 @@ pub(crate) async fn validate_url_resolved(url: &str) -> Result<Url, String> {
     Ok(parsed)
 }
 
-/// A reqwest redirect policy that re-validates every hop with [`validate_url`],
-/// capped at `max` hops. A public URL that 302s to an internal one is stopped.
 pub(crate) fn redirect_policy(max: usize) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() >= max {

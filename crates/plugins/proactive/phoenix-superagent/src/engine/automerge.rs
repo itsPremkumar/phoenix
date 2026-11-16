@@ -1,8 +1,5 @@
-//! Auto-Merge Eligibility and Branch Validation Engine.
-
 use serde::{Deserialize, Serialize};
 
-/// PR metadata required to evaluate auto-merge rules.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PullRequestMetadata {
     pub number: u64,
@@ -36,7 +33,6 @@ impl AutoMergeValidator {
         }
     }
 
-    /// Evaluates whether a PR is authorized for automated merging.
     pub fn evaluate(&self, pr: &PullRequestMetadata, ticket_short_slug: &str) -> AutoMergeVerdict {
         if pr.is_draft {
             return AutoMergeVerdict::Ineligible("PR is marked as draft".into());
@@ -49,7 +45,6 @@ impl AutoMergeValidator {
             ));
         }
 
-        // Branch must match ticket slug: e.g. superagent/<ticket-slug>
         if !pr.head_ref.ends_with(ticket_short_slug) {
             return AutoMergeVerdict::Ineligible(format!(
                 "PR branch '{}' does not match ticket short slug '{}'",
@@ -57,7 +52,6 @@ impl AutoMergeValidator {
             ));
         }
 
-        // Line threshold check (additions + deletions <= 200 lines)
         let total_changes = pr.additions + pr.deletions;
         if total_changes > self.max_line_changes {
             return AutoMergeVerdict::Ineligible(format!(
@@ -66,14 +60,12 @@ impl AutoMergeValidator {
             ));
         }
 
-        // CI checks must all be passing
         if !pr.ci_all_passing {
             return AutoMergeVerdict::Ineligible(
                 "One or more CI checks are failing or pending".into(),
             );
         }
 
-        // Must have human approval
         if !pr.approved_by_human {
             return AutoMergeVerdict::Ineligible(
                 "Missing required human review approval on head commit".into(),
@@ -110,7 +102,6 @@ mod tests {
             AutoMergeVerdict::Eligible
         );
 
-        // Exceed line changes (> 200)
         let mut pr_too_large = pr.clone();
         pr_too_large.additions = 250;
         assert!(matches!(
@@ -118,7 +109,6 @@ mod tests {
             AutoMergeVerdict::Ineligible(_)
         ));
 
-        // Failing CI
         let mut pr_failing_ci = pr.clone();
         pr_failing_ci.ci_all_passing = false;
         assert!(matches!(

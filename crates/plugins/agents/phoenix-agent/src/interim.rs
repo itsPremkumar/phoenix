@@ -1,21 +1,5 @@
-//! Interim acknowledgement detection.
-//!
-//! A model sometimes answers a long request with a status update instead of a result:
-//! "on it", "pulling everything together", "give me a moment". That reply is not wrong, but
-//! as the *final* answer of a turn it leaves the operator with nothing to act on.
-//!
-//! OpenClaw 2.0 handles this by re-prompting once for the actual result. This module is the
-//! detection half: it decides whether a reply is only an acknowledgement, so the agent can
-//! ask again exactly once.
-//!
-//! The detection is deliberately conservative. A reply only counts when it is *short* and
-//! consists *only* of an acknowledgement. A reply that contains any result — however small —
-//! is a result, and a reply that contains a tool call is never an acknowledgement.
-
-/// The longest a reply may be and still be only an acknowledgement.
 pub const MAX_ACK_LENGTH: usize = 200;
 
-/// The phrases that count as an acknowledgement.
 const ACKNOWLEDGEMENTS: &[&str] = &[
     "on it",
     "got it",
@@ -52,17 +36,11 @@ const ACKNOWLEDGEMENTS: &[&str] = &[
     "in progress",
 ];
 
-/// Is this reply only an interim acknowledgement?
-///
-/// The reply must be short, must not contain a result, and must match one of the known
-/// acknowledgement phrases exactly once its punctuation and filler words are removed.
 pub fn is_interim_acknowledgement(text: &str) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.chars().count() > MAX_ACK_LENGTH {
         return false;
     }
-    // A reply that carries a result carries more than an acknowledgement, however it is
-    // phrased. A line that ends in a colon introduces something.
     if trimmed.contains(':') || trimmed.contains('\n') {
         return false;
     }
@@ -70,14 +48,11 @@ pub fn is_interim_acknowledgement(text: &str) -> bool {
     if normalized.is_empty() {
         return false;
     }
-    // The match is exact: "on it — the answer is 42" carries a result and is not an
-    // acknowledgement, even though it starts with one.
     normalized_acknowledgements()
         .iter()
         .any(|acknowledgement| normalized == *acknowledgement)
 }
 
-/// The acknowledgement phrases, normalized the same way a reply is.
 fn normalized_acknowledgements() -> &'static [String] {
     static NORMALIZED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     NORMALIZED.get_or_init(|| {
@@ -88,7 +63,6 @@ fn normalized_acknowledgements() -> &'static [String] {
     })
 }
 
-/// Remove the punctuation, the filler and the emoji a reply uses around an acknowledgement.
 fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
@@ -110,13 +84,11 @@ fn normalize(text: &str) -> String {
         collapsed.push(character);
     }
     let collapsed = collapsed.trim();
-    // The leading filler words an acknowledgement often carries.
     for prefix in ["sure ", "okay ", "ok ", "alright ", "right ", "well "] {
         if let Some(rest) = collapsed.strip_prefix(prefix) {
             return rest.trim().to_string();
         }
     }
-    // The trailing filler words an acknowledgement often carries.
     for suffix in [" please", " thanks", " thank you"] {
         if let Some(rest) = collapsed.strip_suffix(suffix) {
             return rest.trim().to_string();

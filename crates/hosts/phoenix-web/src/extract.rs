@@ -1,47 +1,18 @@
-//! Turning a page into text a model can read, and into data a program can use.
-//!
-//! A raw HTML document is mostly not the page: it is navigation, scripts, cookie notices
-//! and markup. A model that reads the markup spends its context on tags, so the text is
-//! reduced before it leaves this module.
-//!
-//! Three levels of reduction are offered, and the caller picks:
-//!
-//! * [`html_to_text`] reduces the whole document. It is cheap and it never loses the
-//!   page, so it is the right fallback when the structure cannot be trusted.
-//! * [`readable`] finds the main content with a text-density score, the way a reader
-//!   extension does. It is what a research tool wants, because the answer is in the
-//!   article and not in the sidebar.
-//! * [`html_to_markdown`] keeps the structure — headings, lists, links, code — so a
-//!   report can quote a document without flattening it.
-//!
-//! And three levels of *data* are offered for the pages that are not prose at all:
-//! the tables they publish, the structured data they declare, and the links they hold.
-
 use crate::html::{self, Node};
 
-/// The metadata a page carries about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PageMeta {
-    /// The page's title.
     pub title: String,
-    /// The page's description, from the meta description or the Open Graph description.
     pub description: String,
-    /// The canonical URL of the page.
     pub canonical: String,
-    /// The name of the site, from the Open Graph site name.
     pub site_name: String,
-    /// The language of the page.
     pub language: String,
-    /// When the page says it was published.
     pub published: String,
-    /// The page's author.
     pub author: String,
-    /// The page's main image.
     pub image: String,
 }
 
 impl PageMeta {
-    /// Whether the page carried any metadata at all.
     pub fn is_empty(&self) -> bool {
         self.title.is_empty()
             && self.description.is_empty()
@@ -52,35 +23,23 @@ impl PageMeta {
     }
 }
 
-/// The main content of a page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Readable {
-    /// The title of the content.
     pub title: String,
-    /// The content as plain text.
     pub text: String,
-    /// The content as Markdown.
     pub markdown: String,
-    /// The first paragraph of the content.
     pub excerpt: String,
-    /// The number of words in the content.
     pub word_count: usize,
-    /// The metadata of the page.
     pub meta: PageMeta,
 }
 
-/// One table in a page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Table {
-    /// The table's caption, when it has one.
     pub caption: String,
-    /// The header row, when the table has one.
     pub header: Vec<String>,
-    /// The body rows.
     pub rows: Vec<Vec<String>>,
 }
 
-/// The class and id fragments that mark a block as furniture rather than content.
 const FURNITURE_MARKERS: &[&str] = &[
     "nav",
     "menu",
@@ -123,16 +82,11 @@ const FURNITURE_MARKERS: &[&str] = &[
     "mw-jump",
 ];
 
-/// The elements that never hold the main content.
 const FURNITURE_TAGS: &[&str] = &[
     "nav", "footer", "header", "aside", "form", "button", "select", "textarea", "input", "svg",
     "iframe", "figure",
 ];
 
-/// The elements that hold a block of prose.
-///
-/// A block of prose is the unit the extraction scores, and the parent of a block is
-/// the article it belongs to.
 const TEXT_BLOCK_TAGS: &[&str] = &[
     "p",
     "li",
@@ -154,10 +108,8 @@ const TEXT_BLOCK_TAGS: &[&str] = &[
     "caption",
 ];
 
-/// The largest content the extractor returns.
 pub const MAX_CONTENT_CHARS: usize = 120_000;
 
-/// Read the metadata of a page.
 pub fn extract_meta(html: &str) -> PageMeta {
     let root = html::parse(html);
     let mut meta = PageMeta::default();
@@ -233,16 +185,6 @@ pub fn extract_meta(html: &str) -> PageMeta {
     meta
 }
 
-/// Find the main content of a page.
-///
-/// The score is the text density: the amount of text that is not inside a link. A block
-/// of prose scores high; a navigation menu scores low because all of its text is a link.
-///
-/// The winning block is rarely the whole document — the document also carries the
-/// navigation, the footer and the cookie notice, and the navigation is long enough to
-/// make the body score well even though it is not content. So the body and the document
-/// element are not candidates at all, and when the winning block is a single paragraph
-/// the article it belongs to is taken instead.
 pub fn readable(html: &str) -> Readable {
     let root = html::parse(html);
     let meta = extract_meta(html);
@@ -281,15 +223,11 @@ pub fn readable(html: &str) -> Readable {
     }
 }
 
-/// The content of a page, as the nodes that hold it.
 enum Content<'a> {
-    /// One container holds the whole content.
     One(&'a Node),
-    /// Several blocks hold the content.
     Many(Vec<&'a Node>),
 }
 
-/// Choose the content of a page.
 fn find_content(root: &Node) -> Option<Content<'_>> {
     let mut best: Option<(&Node, Option<&Node>, f64)> = None;
     find_best(root, None, &mut best);
@@ -300,9 +238,6 @@ fn find_content(root: &Node) -> Option<Content<'_>> {
     if !TEXT_BLOCK_TAGS.contains(&best.tag.as_str()) {
         return Some(Content::One(best));
     }
-    // The best block is a paragraph. The article it belongs to is its parent, unless
-    // the parent is the document itself — and then the article is the run of blocks
-    // that sit beside it.
     let Some(parent) = parent else {
         return Some(Content::One(best));
     };
@@ -321,14 +256,11 @@ fn find_content(root: &Node) -> Option<Content<'_>> {
     Some(Content::One(parent))
 }
 
-/// Find the highest-scoring element and its parent.
 fn find_best<'a>(
     node: &'a Node,
     parent: Option<&'a Node>,
     best: &mut Option<(&'a Node, Option<&'a Node>, f64)>,
 ) {
-    // The document element and the body are not content: they also carry the
-    // navigation, and the navigation is long enough to win on volume alone.
     if !node.is_text() && !is_document(node) {
         let value = score(node);
         if value > best.map(|(_, _, current)| current).unwrap_or(0.0) {
@@ -340,12 +272,10 @@ fn find_best<'a>(
     }
 }
 
-/// Whether a node is the document rather than a part of it.
 fn is_document(node: &Node) -> bool {
     matches!(node.tag.as_str(), "html" | "body" | crate::html::ROOT_TAG)
 }
 
-/// The score of a block: its text, less the text that is inside a link.
 fn score(node: &Node) -> f64 {
     if node.is_text() {
         return 0.0;
@@ -363,9 +293,7 @@ fn score(node: &Node) -> f64 {
     }
     let link_len = link_text_length(node) as f64;
     let link_density = (link_len / text_len).clamp(0.0, 1.0);
-    // The text that is not a link, weighted by how little of the block is a link.
     let value = (text_len - link_len) * (1.0 - link_density);
-    // A paragraph is worth more per character than a run of headings.
     if TEXT_BLOCK_TAGS.contains(&node.tag.as_str()) {
         value * 1.15
     } else {
@@ -373,7 +301,6 @@ fn score(node: &Node) -> f64 {
     }
 }
 
-/// Whether the node's class or id marks it as furniture.
 fn is_furniture(node: &Node) -> bool {
     let mut haystack = String::new();
     if let Some(class) = node.attr("class") {
@@ -392,7 +319,6 @@ fn is_furniture(node: &Node) -> bool {
         .any(|marker| lower.contains(marker))
 }
 
-/// The length of the text inside the node's links.
 fn link_text_length(node: &Node) -> usize {
     let mut total = 0usize;
     for anchor in node.find_all("a") {
@@ -401,10 +327,6 @@ fn link_text_length(node: &Node) -> usize {
     total
 }
 
-/// Reduce a document to plain text.
-///
-/// Scripts, styles and the rest of the non-prose elements are dropped entirely, block
-/// elements become line breaks, and every other tag is dropped but its text is kept.
 pub fn html_to_text(html: &str) -> String {
     let root = html::parse(html);
     let mut out = String::new();
@@ -412,7 +334,6 @@ pub fn html_to_text(html: &str) -> String {
     collapse_blank_lines(&out)
 }
 
-/// Write the visible text of a node.
 fn write_text(node: &Node, out: &mut String) {
     if node.is_text() {
         out.push_str(&html::decode_entities(&node.text));
@@ -436,7 +357,6 @@ fn write_text(node: &Node, out: &mut String) {
     }
 }
 
-/// Whether a tag is a block-level tag.
 fn is_block(tag: &str) -> bool {
     matches!(
         tag,
@@ -469,29 +389,23 @@ fn is_block(tag: &str) -> bool {
     )
 }
 
-/// Reduce a document to Markdown.
 pub fn html_to_markdown(html: &str) -> String {
     let root = html::parse(html);
     to_markdown(&root)
 }
 
-/// Reduce a node to Markdown.
 fn to_markdown(node: &Node) -> String {
     let mut out = String::new();
     write_markdown(node, &mut out, &mut MarkdownState::default());
     collapse_blank_lines(&out)
 }
 
-/// The state a Markdown walk carries.
 #[derive(Debug, Default)]
 struct MarkdownState {
-    /// The list the walk is inside, if any.
     list: Option<(String, usize)>,
-    /// The quote depth.
     quote_depth: usize,
 }
 
-/// Write a node as Markdown.
 fn write_markdown(node: &Node, out: &mut String, state: &mut MarkdownState) {
     if node.is_text() {
         let text = html::decode_entities(&node.text);
@@ -664,7 +578,6 @@ fn write_markdown(node: &Node, out: &mut String, state: &mut MarkdownState) {
     }
 }
 
-/// Reduce Markdown to plain text.
 pub fn markdown_to_text(markdown: &str) -> String {
     let mut out = String::new();
     for line in markdown.lines() {
@@ -687,10 +600,6 @@ pub fn markdown_to_text(markdown: &str) -> String {
     collapse_blank_lines(&out)
 }
 
-/// The tables of a page, in document order.
-///
-/// A table is the shape a page publishes its numbers in, and reading a table as a table
-/// is the difference between a number and a sentence about a number.
 pub fn extract_tables(html: &str) -> Vec<Table> {
     let root = html::parse(html);
     let mut out = Vec::new();
@@ -727,11 +636,6 @@ pub fn extract_tables(html: &str) -> Vec<Table> {
     out
 }
 
-/// The structured data a page declares.
-///
-/// The `application/ld+json` blocks are the ones worth reading: they are the page's own
-/// statement about what it is, and a page that has them can be read as data rather
-/// than as prose.
 pub fn extract_json_ld(html: &str) -> Vec<serde_json::Value> {
     let root = html::parse(html);
     let mut out = Vec::new();
@@ -748,11 +652,9 @@ pub fn extract_json_ld(html: &str) -> Vec<serde_json::Value> {
         if trimmed.is_empty() {
             continue;
         }
-        // A block may hold one object or an array of them.
         match serde_json::from_str::<serde_json::Value>(trimmed) {
             Ok(serde_json::Value::Array(items)) => out.extend(items),
             Ok(other) => {
-                // Some pages wrap the objects in a `@graph`.
                 if let Some(graph) = other.get("@graph").and_then(|graph| graph.as_array()) {
                     out.extend(graph.clone());
                 } else {
@@ -765,7 +667,6 @@ pub fn extract_json_ld(html: &str) -> Vec<serde_json::Value> {
     out
 }
 
-/// The links of a page, as `(text, href)` pairs, with the href resolved.
 pub fn extract_links(html: &str, base_url: &str) -> Vec<(String, String)> {
     let root = html::parse(html);
     let mut out = Vec::new();
@@ -788,7 +689,6 @@ pub fn extract_links(html: &str, base_url: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Collapse runs of blank lines and trim each line.
 fn collapse_blank_lines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut blank = 0usize;
@@ -809,7 +709,6 @@ fn collapse_blank_lines(text: &str) -> String {
     out.trim().to_string()
 }
 
-/// The first paragraph of a text.
 fn first_paragraph(text: &str) -> String {
     for paragraph in text.split("\n\n") {
         let trimmed = paragraph.trim();
@@ -820,12 +719,10 @@ fn first_paragraph(text: &str) -> String {
     text.trim().chars().take(400).collect()
 }
 
-/// The number of words in a text.
 pub fn count_words(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
-/// Trim a text to a number of characters.
 pub fn trim_to(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();

@@ -1,23 +1,15 @@
-/// Read-only banked reset metadata from the ChatGPT usage response, pinned to
-/// the login whose usage was fetched. `None` label denotes the default scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenAiResetCredits {
     pub available_count: u64,
-    /// One expiry per available reset, in RFC3339. Missing entries are unknown.
     pub available_expirations: Vec<Option<String>>,
     pub account_label: Option<String>,
     pub ordinary_usage_allowed: Option<bool>,
 }
 
-/// Read-only Claude session-limit reset offer (the `/limit-reset` program),
-/// pinned to the login whose usage was fetched. `None` label is the default
-/// scope. Only fetched at the five-hour wall, where the offer applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnthropicLimitResetOffer {
     pub account_label: Option<String>,
-    /// The server says a reset can be claimed right now.
     pub available: bool,
-    /// RFC3339 time the next reset becomes available when one was spent.
     pub next_available_at: Option<String>,
     pub resets_per_week: u64,
 }
@@ -31,8 +23,6 @@ pub struct ProviderUsage {
     pub openai_reset_credits: Option<OpenAiResetCredits>,
     pub anthropic_limit_reset: Option<AnthropicLimitResetOffer>,
     pub error: Option<String>,
-    /// When jcode last successfully used this login/credential (unix seconds).
-    /// Drives most-recently-used-first ordering in `/usage`. `None` sorts last.
     pub last_used_unix_secs: Option<u64>,
 }
 
@@ -195,7 +185,6 @@ pub enum SessionEndReason {
     Signal,
     Disconnect,
     Reload,
-    /// A new session replaced this one in-process without an explicit close.
     Superseded,
     Unknown,
 }
@@ -373,33 +362,16 @@ pub struct OnboardingStepEvent {
     pub ran_from_cargo: bool,
 }
 
-/// One traversal of one edge of the onboarding graph.
-///
-/// Every string field is a `&'static str` drawn from the closed vocabulary
-/// defined by `onboarding_graph` (`NodeId::label`, `EdgeId::label`) or by the
-/// auth failure taxonomy. There is deliberately no free-text field, so this
-/// payload is structurally incapable of carrying prompts, paths, hostnames, or
-/// credentials. That is a guarantee of the type, not of a scrubbing pass.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OnboardingTraceStep {
-    /// Node the user was on, e.g. "login_openai".
     pub node: &'static str,
-    /// Edge taken out of it, e.g. "login_fail". `None` on the final step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edge: Option<&'static str>,
-    /// Classified reason, only for failure edges, e.g. "callback_timeout".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
-    /// Time spent on this node, bucketed to 100ms and capped, so timings
-    /// cannot act as a behavioral fingerprint.
     pub dt_ms: u64,
 }
 
-/// A complete onboarding traversal: the shape of one user's first run.
-///
-/// Because it is a path through a known graph, aggregating these answers the
-/// questions we could never answer before (which edge fails, where users
-/// abandon, which screens nobody reaches) while carrying no user data at all.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OnboardingTraceEvent {
     pub event_id: String,
@@ -410,14 +382,10 @@ pub struct OnboardingTraceEvent {
     pub version: String,
     pub os: &'static str,
     pub arch: &'static str,
-    /// Probed environment capabilities, all three-valued enums.
     pub env: BTreeMap<String, &'static str>,
     pub steps: Vec<OnboardingTraceStep>,
-    /// "ready" | "abandoned" | "degraded" | "stuck".
     pub outcome: &'static str,
-    /// Total in-TUI keystrokes across the traversal.
     pub keystrokes: u32,
-    /// True when the trace hit the step cap and was cut short.
     pub truncated: bool,
     pub schema_version: u32,
     pub build_channel: String,
@@ -448,9 +416,6 @@ pub struct FeedbackEvent {
     pub ran_from_cargo: bool,
 }
 
-/// One completed sponsored-discovery attempt. Free-text query and reason
-/// content are deliberately excluded. Only coarse presence flags and bounded
-/// service-controlled labels are emitted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveryEvent {
     pub event_id: String,
@@ -489,13 +454,6 @@ pub struct DiscoveryEvent {
     pub ran_from_cargo: bool,
 }
 
-/// Privacy-safe todo progress for one runtime session.
-///
-/// `id` is deliberately the same fresh, session-scoped UUID as
-/// `correlation_id`, not the install's persistent telemetry ID. This lets the
-/// receiving telemetry worker join the aggregate to discovery API requests
-/// without linking either side to an install or account. Todo, goal, plan, and
-/// feedback-loop text are intentionally not representable in this type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TodoSessionEvent {
     pub event_id: String,
@@ -706,23 +664,17 @@ pub struct ErrorCounts {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageReportEvent {
-    /// Version 2 uses uncached input, disjoint cache buckets and stable event IDs.
     #[serde(default)]
     pub usage_contract_version: u32,
-    /// UTC provider usage observation time, preserved across durable retries.
     #[serde(default)]
     pub occurred_at: String,
     pub event_id: String,
     pub id: String,
-    /// Logical session that made the call (the agent's own session id when
-    /// known). Not the process-global telemetry session, so concurrent agents
-    /// in one server process are attributed separately.
     pub session_id: String,
     pub event: &'static str,
     pub version: String,
     pub os: &'static str,
     pub arch: &'static str,
-    /// What made the call: `agent`, `compaction`, `sidecar`.
     pub source: &'static str,
     pub provider: String,
     pub model: String,
@@ -731,7 +683,6 @@ pub struct UsageReportEvent {
     pub cache_read_input_tokens: u64,
     pub cache_creation_input_tokens: u64,
     pub total_tokens: u64,
-    /// Number of provider responses folded into this report.
     pub responses: u32,
     pub schema_version: u32,
     pub build_channel: String,
@@ -1011,12 +962,6 @@ mod telemetry_helper_tests {
         );
     }
 }
-/// Local usage of one model route, aggregated across reasoning efforts.
-///
-/// `count` is the number of agent turns with at least one persisted assistant
-/// response on this route. Tool continuations in the same turn count once.
-/// Tracking is prospective, not an estimate of all-time usage. Picker selections
-/// are a separate legacy signal and never contribute to the tracked-turn count.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ModelUsage {
@@ -1028,8 +973,6 @@ pub struct ModelUsage {
 }
 
 impl ModelUsage {
-    /// Merge a possibly delayed observation from another session. Counts cannot
-    /// regress within one tracking epoch. A newer epoch represents a new ledger.
     pub fn merge_observation(&mut self, observed: &Self) {
         if observed.tracking_started_unix_secs > self.tracking_started_unix_secs {
             self.count = observed.count;
@@ -1046,9 +989,6 @@ impl ModelUsage {
     }
 }
 
-/// Compare usage best-first for `sort_by`. Callers should apply search relevance
-/// first and a stable model/route identity tie-breaker afterwards. Missing usage
-/// means unknown, not never used. Historical selections seed unused routes.
 pub fn compare_model_usage(a: Option<&ModelUsage>, b: Option<&ModelUsage>) -> std::cmp::Ordering {
     let key = |usage: Option<&ModelUsage>| {
         usage.map(|u| {

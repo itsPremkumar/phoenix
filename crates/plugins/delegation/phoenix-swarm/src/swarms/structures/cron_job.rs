@@ -1,7 +1,3 @@
-//! `CronJob` (`swarms/structs/cron_job.py` port): schedule an agent on an
-//! interval ("30s", "5m", "1h", "2d"), with consecutive-error budget, callback
-//! hook, and a cancellable background handle.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::error::{Result, SwarmsError};
 use serde_json::Value;
@@ -9,7 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// Parse an interval string ("45s", "10second", "5m", "3minutes", "1h", "2days").
 pub fn parse_interval(spec: &str) -> Result<std::time::Duration> {
     let spec = spec.trim().to_lowercase();
     let (number, unit): (String, String) = {
@@ -38,10 +33,8 @@ pub fn parse_interval(spec: &str) -> Result<std::time::Duration> {
     Ok(std::time::Duration::from_secs(seconds))
 }
 
-/// Callback invoked after each run: (agent_output, task, metadata).
 pub type CronCallback = Arc<dyn Fn(&str, &str, &Value) + Send + Sync>;
 
-/// A scheduled agent job.
 pub struct CronJob {
     agent: Arc<SwarmAgent>,
     interval: std::time::Duration,
@@ -74,7 +67,6 @@ impl CronJob {
         }
     }
 
-    /// Convenience: parse the interval from a string ("30s", "5m", ...).
     pub fn every(agent: Arc<SwarmAgent>, interval: &str) -> Result<Self> {
         Ok(Self::new(agent, parse_interval(interval)?, None, None))
     }
@@ -94,12 +86,10 @@ impl CronJob {
         )
     }
 
-    /// Run the task once immediately.
     pub async fn run_once(&self, task: &str) -> Result<String> {
         self.agent.run(task).await
     }
 
-    /// Start the scheduled loop in the background (`start()`).
     pub fn start(self: &Arc<Self>, task: impl Into<String>) {
         let job = self.clone();
         let task = task.into();
@@ -143,7 +133,6 @@ impl CronJob {
         });
     }
 
-    /// Stop the scheduled loop (`stop()`).
     pub fn stop(&self) {
         self.stop.cancel();
     }

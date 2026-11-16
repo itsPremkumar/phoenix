@@ -291,7 +291,6 @@ impl UsageOverlay {
         let selected_id = self.selected_item().map(|item| item.id.clone());
         next.filter = self.filter.clone();
         next.apply_filter();
-        // De-sugared let-chain so the crate compiles under edition 2021.
         if let Some(selected_id) = selected_id {
             if let Some(selected) = next
                 .filtered
@@ -777,8 +776,6 @@ pub fn format_usage_bar(percent: f32, width: usize) -> String {
     let filled = filled.min(width);
     let empty = width.saturating_sub(filled);
     let bar: String = "█".repeat(filled) + &"░".repeat(empty);
-    // Right-align the number so the `%` (and any "· resets" suffix) lines up
-    // across rows with different percentages.
     format!("{} {:>3.0}%", bar, percent)
 }
 

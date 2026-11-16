@@ -1,5 +1,3 @@
-//! Owner-scoped artifact lineage and content-digest repository contract.
-
 use crate::artifacts::ArtifactLineage;
 use async_trait::async_trait;
 use phoenix_core::{Result, RunId, ThreadId};

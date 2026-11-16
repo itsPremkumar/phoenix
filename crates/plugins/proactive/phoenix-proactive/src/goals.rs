@@ -1,36 +1,17 @@
-//! Goals: desired states the engine watches for divergence.
-//!
-//! A goal is the one proactive trigger the user wrote down in advance: "keep
-//! the build green", "respond to review threads within a day", "keep the
-//! report fresh". The tracker compares each goal's desired state with the
-//! observed state the host reports and raises a goal-discrepancy signal when
-//! they part — and, just as deliberately, raises nothing when they agree.
-//! A goal that never stops firing is a misconfigured goal, and the tracker
-//! says so through its observation counters instead of flooding the gate.
-
 use serde::{Deserialize, Serialize};
 
 use crate::signal::{Severity, Signal, SignalKind};
 
-/// How a goal's desired state is expressed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesiredState {
-    /// A named state the tracked thing must stay in ("green", "passing").
     Equals(String),
-    /// A metric that must stay at or above a floor.
     AtLeast(f64),
-    /// A metric that must stay at or below a ceiling.
     AtMost(f64),
-    /// The tracked thing must have been refreshed within `max_age_minutes`.
     FreshWithin(u32),
 }
 
 impl DesiredState {
-    /// Whether `observed` satisfies the desire. A missing observation
-    /// (`None`) never satisfies anything except an absent desire. Numeric
-    /// state names parse; a named-state desire that is not numeric is only
-    /// ever satisfied through [`GoalTracker::check`]'s `observed_state`.
     pub fn satisfied_by(&self, observed: Option<f64>, now_age_minutes: Option<f64>) -> bool {
         match self {
             DesiredState::Equals(value) => observed
@@ -54,38 +35,24 @@ impl DesiredState {
     }
 }
 
-/// One goal the operator or a card created.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProactiveGoal {
-    /// Stable id, `goal_<uuid>`.
     pub id: String,
-    /// The owner the goal belongs to.
     pub owner_id: Option<String>,
-    /// What the goal is called.
     pub title: String,
-    /// The tracked thing, by stable reference (`build:main`, `report:weekly`).
     pub subject: String,
-    /// The desired state.
     pub desired: DesiredState,
-    /// How long divergence must persist before a signal fires, in minutes —
-    /// the hysteresis that keeps a flapping subject from flapping the user.
     pub grace_minutes: u32,
-    /// Whether the goal is active.
     pub enabled: bool,
-    /// When the goal was created.
     pub created_at: String,
-    /// When divergence was first observed for the current excursion.
     #[serde(default)]
     pub diverged_since: Option<String>,
 }
 
-/// The host's readings for one goal: `(numeric reading, named state, data age
-/// in minutes)`. Which fields matter depends on the goal's desired state.
 pub type GoalReadings<'a> =
     &'a dyn Fn(&ProactiveGoal) -> (Option<f64>, Option<String>, Option<f64>);
 
 impl ProactiveGoal {
-    /// A new goal with the given grace period.
     pub fn new(
         title: impl Into<String>,
         subject: impl Into<String>,
@@ -107,30 +74,23 @@ impl ProactiveGoal {
     }
 }
 
-/// What checking one goal produced.
 #[derive(Debug, Clone)]
 pub enum GoalCheck {
-    /// The goal holds. Nothing is said to anyone.
     Satisfied,
-    /// Divergence persists but is inside the grace window; the clock runs.
     InGrace,
-    /// Divergence has outlived the grace window: a signal is due.
     Discrepancy(Signal),
 }
 
-/// The tracker: the goals and their excursion clocks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GoalTracker {
     goals: Vec<ProactiveGoal>,
 }
 
 impl GoalTracker {
-    /// An empty tracker.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add a goal; duplicate ids are refused.
     pub fn add(&mut self, goal: ProactiveGoal) -> Result<(), String> {
         if self.goals.iter().any(|existing| existing.id == goal.id) {
             return Err(format!("goal id `{}` already tracked", goal.id));
@@ -139,14 +99,12 @@ impl GoalTracker {
         Ok(())
     }
 
-    /// Remove a goal by id; returns whether anything was removed.
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.goals.len();
         self.goals.retain(|goal| goal.id != id);
         before != self.goals.len()
     }
 
-    /// Enable or disable a goal by id.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> bool {
         match self.goals.iter_mut().find(|goal| goal.id == id) {
             Some(goal) => {
@@ -157,17 +115,10 @@ impl GoalTracker {
         }
     }
 
-    /// The goals.
     pub fn goals(&self) -> &[ProactiveGoal] {
         &self.goals
     }
 
-    /// Check one goal against its observation.
-    ///
-    /// `observed` is the numeric reading of the subject when the desire is
-    /// numeric (state names pass through as `None` — an `Equals` goal uses a
-    /// separate `observed_state`), `observed_state` is the named state reading,
-    /// and `age_minutes` is the subject's data age for freshness desires.
     pub fn check(
         &mut self,
         goal_id: &str,
@@ -224,8 +175,6 @@ impl GoalTracker {
         Some(GoalCheck::Discrepancy(signal))
     }
 
-    /// Check every enabled goal in one pass, returning the signals that are
-    /// due. Satisfied and in-grace checks stay quiet.
     pub fn check_all(
         &mut self,
         readings: GoalReadings<'_>,
@@ -288,7 +237,6 @@ mod tests {
         goal.desired = DesiredState::Equals("green".into());
         tracker.add(goal).unwrap();
 
-        // In grace: red for ten minutes says nothing.
         let goal_id = tracker.goals()[0].id.clone();
         let check = tracker
             .check(
@@ -300,7 +248,6 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(check, GoalCheck::InGrace));
-        // Past grace: a signal fires.
         let late = now() + chrono::Duration::minutes(45);
         let goal_id = tracker.goals()[0].id.clone();
         let check = tracker
@@ -310,8 +257,6 @@ mod tests {
             panic!("expected discrepancy");
         };
         assert_eq!(signal.kind, SignalKind::GoalDiscrepancy);
-        // The excursion is latched: checking again at the same observation
-        // re-fires the reminder signal (the gate dedupes on the signature).
         let check = tracker
             .check(
                 &goal_id,
@@ -322,7 +267,6 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(check, GoalCheck::Discrepancy(_)));
-        // Recovery resets the latch.
         let check = tracker
             .check(
                 &goal_id,
@@ -333,7 +277,6 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(check, GoalCheck::Satisfied));
-        // And a fresh excursion starts its own grace window.
         let check = tracker
             .check(
                 &goal_id,

@@ -1,12 +1,3 @@
-//! Owner-scoped worker supervision over the shared SurrealDB capability ledger.
-//!
-//! Heartbeats are out-of-band worker reports. Phoenix does not claim that it can restart
-//! arbitrary worker processes: recovery actions are recorded and their actual side effects
-//! are reported explicitly. Worker snapshots, recent heartbeat deltas, anomaly reports and
-//! recovery history share one bounded ledger document per worker. Normal heartbeats update
-//! that snapshot without creating an unbounded append-only event per beat; registration,
-//! anomaly changes and recovery requests are journalled.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -33,7 +24,6 @@ const MAX_ANOMALIES: usize = 200;
 const MAX_RECOVERIES: usize = 100;
 const NO_WORKERS_REASON: &str = "no_worker_has_posted_a_heartbeat_to_this_process";
 
-/// The supervision routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/supervision/heartbeat", post(ingest_heartbeat))
@@ -211,9 +201,6 @@ fn frozen_progress(history: &[Value]) -> Option<Value> {
     let first = &recent[0];
     let last = &recent[recent.len() - 1];
     let task_id = last.get("task_id").and_then(Value::as_str)?;
-    // Do not compare progress across task switches or idle heartbeats. A worker
-    // is frozen only when the same active task remains unchanged throughout the
-    // entire observation window.
     if recent
         .iter()
         .any(|heartbeat| heartbeat.get("task_id").and_then(Value::as_str) != Some(task_id))
@@ -299,8 +286,6 @@ async fn ingest_heartbeat(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    // A fresh authenticated heartbeat proves the worker is alive again. Close
-    // stale lease-expiry incidents while preserving the historical records.
     for anomaly in &mut anomalies {
         if anomaly["state"] == "open" && anomaly["anomaly_type"] == "lease_expired" {
             anomaly["state"] = json!("resolved");
@@ -332,8 +317,6 @@ async fn ingest_heartbeat(
         "heartbeats": history,
         "anomalies": anomalies,
         "recoveries": current_body.get("recoveries").cloned().unwrap_or_else(|| json!([])),
-        // Heartbeat is authoritative liveness evidence; clear recovery-state
-        // projections that can otherwise survive after the worker returns.
         "status_override": Value::Null,
     });
     let expected = current.as_ref().map(|record| record.version).unwrap_or(0);
@@ -589,8 +572,6 @@ async fn trigger_recovery(
             _ => "escalate",
         }
     };
-    // A recovery request is not evidence that a worker recovered. Keep open
-    // anomalies open until a new heartbeat or an explicit verified resolution.
     let now = timestamp_seconds();
     let incident_id = new_id("recovery");
     let mut recoveries = next["recoveries"].as_array().cloned().unwrap_or_default();
@@ -657,8 +638,6 @@ async fn adopt_orphans(
     if !valid_worker_id(&body.supervisor_id) {
         return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "supervisor_id is invalid");
     }
-    // Phoenix does not currently track worker parent/child relationships, so it cannot
-    // truthfully claim to adopt anything. The response remains Alpha-shaped and explicit.
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,

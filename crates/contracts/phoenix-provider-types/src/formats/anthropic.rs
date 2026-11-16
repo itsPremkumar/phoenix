@@ -71,7 +71,6 @@ pub struct AnthropicFormatOptions {
 }
 
 impl AnthropicFormatOptions {
-    /// Anthropic-compatible providers keep `Default`, which does not request block binding.
     pub fn native() -> Self {
         Self {
             prefix_mismatch_behavior: Some(PrefixMismatchBehavior::DropBlock),
@@ -123,9 +122,6 @@ impl AnthropicFormatOptions {
         }
     }
 
-    /// `{"type":"ephemeral"}` selects Anthropic's default 5m TTL; the `ttl`
-    /// field is only sent for an explicit 1h opt-in, since a 1h write is
-    /// billed at 2x input instead of 1.25x.
     fn cache_control(&self) -> Value {
         match self.cache_ttl {
             Some(CacheTtl::OneHour) => {
@@ -164,8 +160,6 @@ fn canonical_thinking_mode(provider_name: &str, model_name: &str) -> Option<Thin
         .or_else(|| provider_thinking_mode(provider_name, model_name))
 }
 
-/// Models that always reason when the canonical entry has no thinking mode.
-/// Muse Spark rejects `thinking: disabled` and ignores `budget_tokens`.
 fn provider_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
     if provider_name == "muse_code" && model_name.starts_with("muse-spark") {
         return Some(ThinkingMode::AlwaysOnAdaptive);
@@ -173,8 +167,6 @@ fn provider_thinking_mode(provider_name: &str, model_name: &str) -> Option<Think
     None
 }
 
-/// Adaptive models run adaptive thinking when `thinking` is omitted, so turning
-/// it off takes an explicit disable. Always-on models reject that disable.
 pub fn requires_explicit_thinking_disable(provider_name: &str, model_name: &str) -> bool {
     canonical_thinking_mode(provider_name, model_name) == Some(ThinkingMode::Adaptive)
 }
@@ -224,7 +216,6 @@ pub fn thinking_type_for_provider(provider_name: &str, model_config: &ModelConfi
     }
 }
 
-// Constants for frequently used strings in Anthropic API format
 const TYPE_FIELD: &str = "type";
 const CONTENT_FIELD: &str = "content";
 const TEXT_TYPE: &str = "text";
@@ -248,9 +239,6 @@ const DOCUMENT_TYPE: &str = "document";
 const SOURCE_FIELD: &str = "source";
 const BASE64_TYPE: &str = "base64";
 const MEDIA_TYPE_FIELD: &str = "media_type";
-// Claude vision only accepts these image media types; other image/* blobs fall
-// through to the text/binary-marker path so an unsupported type (e.g.
-// image/svg+xml) doesn't turn the next request into a provider rejection.
 const ANTHROPIC_IMAGE_MEDIA_TYPES: [&str; 4] =
     ["image/jpeg", "image/png", "image/gif", "image/webp"];
 const EVENT_MESSAGE_START: &str = "message_start";
@@ -262,22 +250,10 @@ const EVENT_CONTENT_BLOCK_STOP: &str = "content_block_stop";
 const STOP_REASON_REFUSAL: &str = "refusal";
 const REFUSAL_FALLBACK_DETAILS: &str = "No additional details were provided.";
 
-/// Coerce a tool call's optional arguments into the JSON value Anthropic
-/// expects for the `input` field of a `tool_use` content block.
-///
-/// Anthropic's Messages API requires `input` to be an object. When the
-/// internal `CallToolRequestParams::arguments` is `None` (which happens for
-/// parameterless tools, tool calls round-tripped from disk, or calls created
-/// via `CallToolRequestParams::new` without `.with_arguments(...)`) the
-/// `json!` macro would otherwise serialize it as JSON `null` and the API
-/// rejects the next replay of the tool_use block with a 400 error:
-/// `messages.<N>.content.<M>.tool_use.input: Input should be an object.`
-/// See issue #9287.
 fn args_to_input_value(arguments: Option<JsonObject>) -> Value {
     Value::Object(arguments.unwrap_or_default())
 }
 
-/// Convert internal Message format to Anthropic's API message specification
 pub fn format_messages(messages: &[Message]) -> Vec<Value> {
     format_messages_with_options(messages, &AnthropicFormatOptions::default())
 }
@@ -320,10 +296,6 @@ fn format_messages_with_options(
                             }));
                         }
                         Err(_tool_error) => {
-                            // The paired tool response carries the parse error and
-                            // serializes to a tool_result below; Anthropic rejects a
-                            // tool_result without a preceding tool_use, so emit a
-                            // placeholder tool_use with the same id to keep history valid.
                             content.push(json!({
                                 TYPE_FIELD: TOOL_USE_TYPE,
                                 ID_FIELD: tool_request.id,
@@ -352,9 +324,6 @@ fn format_messages_with_options(
                                     continue;
                                 }
                                 if let Some(r) = c.as_resource() {
-                                    // Claude only accepts a fixed set of media types, so
-                                    // unsupported blobs fall back to text below rather than
-                                    // being rejected by the provider.
                                     if let ResourceContents::BlobResourceContents {
                                         blob,
                                         mime_type,
@@ -440,16 +409,12 @@ fn format_messages_with_options(
                     }
                 }
                 MessageContentBlock::ToolConfirmationRequest(_tool_confirmation_request) => {
-                    // Skip tool confirmation requests
                 }
                 MessageContentBlock::ActionRequired(_action_required) => {
-                    // Skip action required messages - they're for UI only
                 }
                 MessageContentBlock::SystemNotification(_) | MessageContentBlock::Error(_) => {
-                    // Skip
                 }
                 MessageContentBlock::Thinking(thinking) => {
-                    // Anthropic rejects thinking blocks sent without a matching thinking config.
                     if replay_thinking {
                         if !thinking.signature.is_empty() {
                             content.push(json!({
@@ -499,7 +464,6 @@ fn format_messages_with_options(
             }
         }
 
-        // Skip messages with empty content
         if !content.is_empty() {
             anthropic_messages.push(json!({
                 ROLE_FIELD: role,
@@ -522,7 +486,6 @@ fn format_messages_with_options(
         return anthropic_messages;
     }
 
-    // The last two user messages extend the cached prefix each turn.
     let mut user_count = 0;
     for message in anthropic_messages.iter_mut().rev() {
         if message.get(ROLE_FIELD) != Some(&json!(USER_ROLE)) {
@@ -554,7 +517,6 @@ fn anthropic_flavored_input_schema(input_schema: Arc<JsonObject>) -> Arc<JsonObj
     input_schema
 }
 
-/// Convert internal Tool format to Anthropic's API tool specification
 pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Value> {
     let mut unique_tools = HashSet::new();
     let mut tool_specs = Vec::new();
@@ -573,8 +535,6 @@ pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Val
         return tool_specs;
     }
 
-    // Add "cache_control" to the last tool spec, if any. This means that all tool definitions,
-    // will be cached as a single prefix.
     if let Some(last_tool) = tool_specs.last_mut() {
         last_tool
             .as_object_mut()
@@ -585,7 +545,6 @@ pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Val
     tool_specs
 }
 
-/// Convert system message to Anthropic's API system specification
 pub fn format_system(system: &str, options: &AnthropicFormatOptions) -> Value {
     if options.prompt_cache_disabled {
         return json!([{
@@ -600,7 +559,6 @@ pub fn format_system(system: &str, options: &AnthropicFormatOptions) -> Value {
     }])
 }
 
-/// Convert Anthropic's API response to internal Message format
 pub fn response_to_message(response: &Value) -> Result<Message> {
     let content_blocks = response
         .get(CONTENT_FIELD)
@@ -677,9 +635,6 @@ fn usage_from_anthropic_fields(usage: &Value) -> Usage {
     )
 }
 
-/// Merge a `message_delta` usage into the usage captured at `message_start`.
-/// Delta usage is cumulative (input grows during server tool use), so fields
-/// present in the raw delta payload win over the start values.
 fn merge_delta_usage(existing: &Usage, delta: &Usage, delta_data: &Value) -> Usage {
     let reports = |key: &str| delta_data.get(key).is_some();
 
@@ -714,7 +669,6 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
     if let Some(usage) = data.get("usage") {
         Ok(usage_from_anthropic_fields(usage))
     } else if data.as_object().is_some() {
-        // Check if the data itself is the usage object (for message_delta events that might have usage at top level)
         let usage = usage_from_anthropic_fields(data);
         if usage.total_tokens.unwrap_or(0) > 0 {
             Ok(usage)
@@ -727,12 +681,10 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
             "Failed to get usage data: {}",
             ProviderError::UsageError("No usage data found in response".to_string())
         );
-        // If no usage data, return None for all values
         Ok(Usage::new(None, None, None))
     }
 }
 
-/// Anthropic response fields that have no canonical `ProviderUsage` equivalent.
 const ADDITIONAL_USAGE_FIELDS: [&str; 1] = ["service_tier"];
 
 pub fn input_transformations(message_data: &Value) -> Option<Value> {
@@ -783,7 +735,6 @@ pub fn thinking_effort(model_config: &ModelConfig) -> ThinkingEffort {
 
 fn adaptive_effort_wire(provider_name: &str, model_config: &ModelConfig) -> String {
     let effort = adaptive_output_effort(model_config);
-    // Meta Messages accepts low, medium, high, and xhigh. goose's max maps to xhigh.
     if provider_name == "muse_code" && effort == ThinkingEffort::Max {
         return "xhigh".to_string();
     }
@@ -819,10 +770,6 @@ pub fn thinking_budget_tokens(model_config: &ModelConfig) -> i32 {
     }
 }
 
-// Anthropic counts thinking tokens against max_tokens, so the budget must leave
-// room for a response. Clamp it to preserve at least this many answer tokens, and
-// drop thinking only when even a minimal budget wouldn't fit under the cap.
-// Shared with the Bedrock formatter, which applies the same clamp.
 pub const MIN_ANSWER_TOKENS: i32 = 1024;
 
 fn apply_thinking_config(
@@ -870,7 +817,6 @@ fn apply_thinking_config(
             }
         }
 
-        // Z.AI requires this to preserve reasoning; Anthropic rejects it.
         if options.emit_clear_thinking {
             if let Some(thinking) = obj.get_mut("thinking").and_then(|t| t.as_object_mut()) {
                 thinking.insert("clear_thinking".to_string(), json!(false));
@@ -884,9 +830,6 @@ fn apply_thinking_config(
         obj.insert("thinking".to_string(), json!({"type": "disabled"}));
     }
 
-    // Newer Claude models default to `display: "omitted"` and return empty thinking
-    // blocks. Request summaries explicitly; other models sharing this format don't
-    // accept the field.
     if model_config.model_name.to_lowercase().contains("claude") {
         if let Some(thinking) = obj.get_mut("thinking").and_then(|t| t.as_object_mut()) {
             if thinking.get("type").and_then(|t| t.as_str()) != Some("disabled") {
@@ -895,7 +838,6 @@ fn apply_thinking_config(
         }
     }
 
-    // `block_binding` is only accepted alongside adaptive or enabled thinking.
     if let Some(behavior) = options.prefix_mismatch_behavior {
         if let Some(thinking) = obj.get_mut("thinking").and_then(|t| t.as_object_mut()) {
             if thinking.get("type").and_then(|t| t.as_str()) != Some("disabled") {
@@ -1001,7 +943,6 @@ pub fn create_request_for_model(
     Ok(payload)
 }
 
-/// Process streaming response from Anthropic's API
 pub fn response_to_streaming_message<S>(
     mut stream: S,
 ) -> impl futures::Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
@@ -1059,20 +1000,16 @@ where
         while let Some(line_result) = stream.next().await {
             let line = line_result?;
 
-            // Skip empty lines and non-data lines
-            // Note: SSE spec allows both "data: value" and "data:value" (space is optional)
             if line.trim().is_empty() || !line.starts_with("data:") {
                 continue;
             }
 
             let data_part = line.strip_prefix("data: ").or_else(|| line.strip_prefix("data:")).unwrap_or(&line);
 
-            // Handle end of stream
             if data_part.trim() == "[DONE]" {
                 break;
             }
 
-            // Parse the JSON event
             let event: StreamingEvent = match serde_json::from_str(data_part) {
                 Ok(event) => event,
                 Err(e) => {
@@ -1184,7 +1121,6 @@ where
                 }
                 EVENT_CONTENT_BLOCK_STOP => {
                     if let Some(state) = thinking.take() {
-                        // Omitted thinking arrives as an empty string with a signature and must still be replayed.
                         if !state.text.is_empty() || !state.signature.is_empty() {
                             let mut message = Message::assistant()
                                 .with_thinking(state.text, state.signature);
@@ -1271,8 +1207,6 @@ where
                                 .or_else(|| stop_details.map(|d| d.to_string()))
                                 .unwrap_or_else(|| REFUSAL_FALLBACK_DETAILS.to_string());
                             let category = str_field("category");
-                            // The refusal delta carries the request's usage;
-                            // flush it so refused turns are still accounted.
                             if let Some(mut usage) = final_usage.take() {
                                 usage.finish_reasons = Some(vec![STOP_REASON_REFUSAL.to_string()]);
                                 usage.response_id = message_id.clone();
@@ -1281,8 +1215,6 @@ where
                             }
                             Err(ProviderError::Refusal { details, category })?;
                         } else if let Some(details) = stop_details {
-                            // No specific handling for these stop details yet —
-                            // forward them rather than silently dropping the turn.
                             let mut message = Message::assistant().with_text(format!(
                                 "The provider ended the response with: {details}"
                             ));
@@ -1305,15 +1237,12 @@ where
                     break;
                 }
                 _ => {
-                    // Unknown event type, log and continue
                     tracing::debug!("Unknown streaming event type: {}", event.event_type);
                     continue;
                 }
             }
         }
 
-        // A tool_use block left open at stream end never received its
-        // content_block_stop, so its args are truncated rather than complete.
         if !accumulated_tool_calls.is_empty() {
             let truncated_by_limit = stop_reason.as_deref() == Some("max_tokens");
             let mut indices: Vec<i32> = accumulated_tool_calls.keys().copied().collect();
@@ -1439,7 +1368,6 @@ mod tests {
     use rmcp::object;
     use serde_json::json;
 
-    /// Create a complete request payload for Anthropic's API
     fn create_request_with_default_options(
         model_config: &ModelConfig,
         system: &str,
@@ -1502,9 +1430,9 @@ mod tests {
             panic!("Expected Text content");
         }
 
-        assert_eq!(usage.input_tokens, Some(24)); // 12 + 12 = 24 actual tokens
+        assert_eq!(usage.input_tokens, Some(24));
         assert_eq!(usage.output_tokens, Some(15));
-        assert_eq!(usage.total_tokens, Some(39)); // 24 + 15
+        assert_eq!(usage.total_tokens, Some(39));
         assert_eq!(usage.cache_read_input_tokens, Some(0));
         assert_eq!(usage.cache_write_input_tokens, Some(12));
 
@@ -1547,9 +1475,9 @@ mod tests {
             panic!("Expected ToolRequest content");
         }
 
-        assert_eq!(usage.input_tokens, Some(30)); // 15 + 15 = 30 actual tokens
+        assert_eq!(usage.input_tokens, Some(30));
         assert_eq!(usage.output_tokens, Some(20));
-        assert_eq!(usage.total_tokens, Some(50)); // 30 + 20
+        assert_eq!(usage.total_tokens, Some(50));
         assert_eq!(usage.cache_read_input_tokens, Some(0));
         assert_eq!(usage.cache_write_input_tokens, Some(15));
 
@@ -1757,7 +1685,6 @@ mod tests {
         assert_eq!(spec[1]["name"], "weather");
         assert_eq!(spec[1]["description"], "Get weather information");
 
-        // Verify cache control is added to last tool
         assert!(spec[1].get("cache_control").is_some());
     }
 
@@ -1776,7 +1703,6 @@ mod tests {
 
     #[test]
     fn test_cache_pricing_calculation() -> Result<()> {
-        // Test realistic cache scenario: small fresh input, large cached content
         let response = json!({
             "id": "msg_cache_test",
             "type": "message",
@@ -1789,20 +1715,18 @@ mod tests {
             "stop_reason": "end_turn",
             "stop_sequence": null,
             "usage": {
-                "input_tokens": 7,        // Small fresh input
-                "output_tokens": 50,      // Output tokens
-                "cache_creation_input_tokens": 10000, // Large cache creation
-                "cache_read_input_tokens": 5000       // Large cache read
+                "input_tokens": 7,
+                "output_tokens": 50,
+                "cache_creation_input_tokens": 10000,
+                "cache_read_input_tokens": 5000
             }
         });
 
         let usage = get_usage(&response)?;
 
-        // ACTUAL input tokens should be:
-        // 7 + 10000 + 5000 = 15007 total actual tokens
         assert_eq!(usage.input_tokens, Some(15007));
         assert_eq!(usage.output_tokens, Some(50));
-        assert_eq!(usage.total_tokens, Some(15057)); // 15007 + 50
+        assert_eq!(usage.total_tokens, Some(15057));
         assert_eq!(usage.cache_read_input_tokens, Some(5000));
         assert_eq!(usage.cache_write_input_tokens, Some(10000));
 
@@ -1831,8 +1755,6 @@ mod tests {
 
     #[test]
     fn test_create_request_adaptive_thinking_for_opus_5() -> Result<()> {
-        // Claude 5 models reject the legacy thinking.type=enabled shape and
-        // require thinking.type=adaptive + output_config.effort.
         let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
 
         let mut params = std::collections::HashMap::new();
@@ -1886,7 +1808,6 @@ mod tests {
         let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
         let messages = vec![Message::user().with_text("Hello")];
 
-        // Budget larger than max_tokens is clamped to leave room for a response.
         config.max_tokens = Some(4096);
         let payload = create_request_with_default_options(&config, "system", &messages, &[])?;
         let budget = payload["thinking"]["budget_tokens"].as_i64().unwrap();
@@ -1894,7 +1815,6 @@ mod tests {
         assert!(budget <= 4096 - 1024);
         assert_eq!(payload["max_tokens"], 4096);
 
-        // Too small to fit any thinking alongside a response — drop it.
         config.max_tokens = Some(1500);
         let payload = create_request_with_default_options(&config, "system", &messages, &[])?;
         assert!(payload.get("thinking").is_none());
@@ -1917,7 +1837,6 @@ mod tests {
         assert!(payload.get("thinking").is_none());
         assert!(payload.get("output_config").is_none());
 
-        // Adaptive models treat an omitted field as adaptive, so off must be explicit.
         let config = cfg_with_effort("claude-opus-5", "off");
         let payload = create_request_with_default_options(&config, "system", &messages, &[])?;
 
@@ -1986,7 +1905,6 @@ mod tests {
             .get("signature")
             .is_none());
 
-        // Preserved context still wins on models that need an explicit thinking disable.
         let mut config = cfg("claude-opus-5");
         config.max_tokens = Some(64000);
         let payload = create_request_with_options_provider(
@@ -2255,8 +2173,6 @@ mod tests {
     fn test_tool_response_unsupported_image_mime_falls_back_to_text() {
         use rmcp::model::CallToolResult;
 
-        // image/svg+xml is not a Claude-supported image type, so it must fall
-        // through to text rather than an image block.
         let svg = ContentBlock::resource(ResourceContents::BlobResourceContents {
             uri: "file:///diagram.svg".to_string(),
             mime_type: Some("image/svg+xml".to_string()),
@@ -2272,8 +2188,6 @@ mod tests {
 
         let spec = format_messages(&messages);
 
-        // Serializer contract: an unsupported image type is not emitted as an
-        // image block — the content collapses to a text string.
         assert!(spec[1]["content"][0]["content"].is_string());
     }
 
@@ -2302,9 +2216,6 @@ mod tests {
     fn test_tool_response_unsupported_raw_image_mime_falls_back_to_text() {
         use rmcp::model::CallToolResult;
 
-        // image/svg+xml is not a Claude-supported image type, so a raw image with
-        // that mime must fall back to a text marker rather than an image block
-        // (which the provider would reject).
         let image = ContentBlock::image("aGVsbG8=", "image/svg+xml");
 
         let messages = vec![
@@ -2371,10 +2282,6 @@ mod tests {
 
     #[test]
     fn test_parameterless_tool_request_serializes_input_as_empty_object() {
-        // Regression test for #9287: when arguments is None (parameterless
-        // MCP tool, session reload, or provider switching) the `input` field
-        // must serialize as `{}` so the Anthropic API does not reject the
-        // replayed tool_use block with a 400 error.
         let messages = vec![
             Message::assistant()
                 .with_tool_request("tool_1", Ok(CallToolRequestParams::new("list_things"))),
@@ -2403,7 +2310,6 @@ mod tests {
     #[test]
     fn test_thinking_type_from_effort() {
         let _guard = env_lock::lock_env([("GOOSE_THINKING_EFFORT", None::<&str>)]);
-        // Adaptive model with effort → adaptive
         assert_eq!(
             thinking_type(&cfg_with_effort("claude-opus-4-6", "high")),
             ThinkingType::Adaptive
@@ -2416,17 +2322,14 @@ mod tests {
             thinking_type(&cfg_with_effort("claude-opus-4-8", "high")),
             ThinkingType::Adaptive
         );
-        // Adaptive model with off → disabled
         assert_eq!(
             thinking_type(&cfg_with_effort("claude-opus-4-6", "off")),
             ThinkingType::Disabled
         );
-        // Non-adaptive Claude with effort → enabled
         assert_eq!(
             thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "high")),
             ThinkingType::Enabled
         );
-        // Non-adaptive Claude with off → disabled
         assert_eq!(
             thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
             ThinkingType::Disabled
@@ -2891,8 +2794,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_delta_usage_is_cumulative_and_wins() {
-        // Server tool use grows input during the turn: the final
-        // message_delta usage is authoritative, not message_start.
         let events = concat!(
             r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"model":"claude-opus-4-6","usage":{"input_tokens":2679,"cache_creation_input_tokens":100,"cache_read_input_tokens":200,"output_tokens":3}}}"#,
             "\n",
@@ -2914,7 +2815,7 @@ mod tests {
             .next_back()
             .expect("stream should yield usage");
 
-        assert_eq!(usage.usage.input_tokens, Some(10982)); // 10682 + 100 + 200
+        assert_eq!(usage.usage.input_tokens, Some(10982));
         assert_eq!(usage.usage.output_tokens, Some(510));
         assert_eq!(usage.usage.cache_read_input_tokens, Some(200));
         assert_eq!(usage.usage.cache_write_input_tokens, Some(100));
@@ -2928,7 +2829,7 @@ mod tests {
         let delta = get_usage(&delta_data).unwrap();
 
         let merged = merge_delta_usage(&start, &delta, &delta_data);
-        assert_eq!(merged.input_tokens, Some(15008)); // 8 + 5000 + 10000
+        assert_eq!(merged.input_tokens, Some(15008));
         assert_eq!(merged.output_tokens, Some(510));
         assert_eq!(merged.cache_read_input_tokens, Some(5000));
         assert_eq!(merged.cache_write_input_tokens, Some(10000));
@@ -3012,8 +2913,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_truncated_tool_args_in_content_block_stop() {
-        // Block is closed by content_block_stop, but the concatenated deltas form
-        // truncated JSON (each fragment is valid; together they're unterminated).
         let events = concat!(
             r##"data: {"type":"message_start","message":{"id":"msg_t","role":"assistant","content":[],"model":"glm-4.7","usage":{"input_tokens":10,"output_tokens":0}}}"##,
             "\n",
@@ -3052,8 +2951,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_truncated_tool_args_no_content_block_stop() {
-        // The stream ends with the tool_use block still open (no content_block_stop),
-        // which is what happens when the model is cut off mid-tool-call.
         let events = concat!(
             r##"data: {"type":"message_start","message":{"id":"msg_t2","role":"assistant","content":[],"model":"glm-4.7","usage":{"input_tokens":10,"output_tokens":0}}}"##,
             "\n",
@@ -3124,8 +3021,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_complete_tool_call_unaffected() {
-        // Regression guard: a normal, complete tool call must still parse and
-        // produce no error even though stop_reason handling is added.
         let events = concat!(
             r#"data: {"type":"message_start","message":{"id":"msg_ok","role":"assistant","content":[],"model":"glm-4.7","usage":{"input_tokens":10,"output_tokens":0}}}"#,
             "\n",
@@ -3145,8 +3040,6 @@ mod tests {
         assert!(parts.tool_errors.is_empty());
     }
 
-    /// Placement shape only; cross-request prefix stability is covered by
-    /// `tests/prefix_invariance.rs`.
     mod cache_breakpoint_placement {
         use super::*;
         use rmcp::model::CallToolResult;

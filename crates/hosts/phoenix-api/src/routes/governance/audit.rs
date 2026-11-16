@@ -1,9 +1,3 @@
-//! The audit routes: the cursor-addressable view of what Phoenix did.
-//!
-//! The stream is metadata only. It records that something happened and how it ended, never
-//! what was said. The cursor lets an operator read "everything since I last looked" across
-//! every run.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,31 +9,24 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The audit routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/audit", get(list))
         .route("/api/audit/{id}", get(show))
 }
 
-/// Query for the audit listing.
 #[derive(Debug, Deserialize)]
 pub struct AuditQuery {
-    /// Only return the events after this cursor.
     #[serde(default)]
     pub after: Option<i64>,
-    /// The largest number of events to return.
     #[serde(default)]
     pub limit: Option<usize>,
-    /// Only return the events of this kind.
     #[serde(default)]
     pub kind: Option<String>,
-    /// Return the newest events first instead of reading forward from the cursor.
     #[serde(default)]
     pub recent: Option<bool>,
 }
 
-/// The audit events.
 async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let kind = query.kind.as_deref().and_then(AuditKind::parse);
@@ -69,7 +56,6 @@ async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) ->
     .into_response()
 }
 
-/// One audit event.
 async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.audit_events().get(&id).await {
         Ok(Some(row)) => Json(audit_json(&row)).into_response(),

@@ -1,11 +1,3 @@
-//! Storage-neutral attachment persistence interfaces.
-//!
-//! This is a faithful port of `codex-rs/attachment-store`: the
-//! [`AttachmentStore`] trait, its request/result types and the
-//! [`InlineAttachmentStore`] are unchanged. The SurrealDB implementation lives
-//! in [`surreal_store`] and is additive; the trait itself stays free of any
-//! storage dependency so other backends can exist.
-
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
@@ -20,42 +12,26 @@ pub mod surreal_store;
 
 pub use surreal_store::SurrealAttachmentStore;
 
-/// Result returned by [`AttachmentStore`] operations.
 pub type AttachmentStoreResult<T> = Result<T, AttachmentStoreError>;
 
-/// Future returned by [`AttachmentStore::upload`].
 pub type UploadFuture<'a> =
     Pin<Box<dyn Future<Output = AttachmentStoreResult<UploadResult>> + Send + 'a>>;
 
-/// Future returned by [`AttachmentStore::resolve`].
 pub type ResolveFuture<'a> =
     Pin<Box<dyn Future<Output = AttachmentStoreResult<AttachmentMetadata>> + Send + 'a>>;
 
-/// Uploads attachments and resolves metadata for stored files.
-///
-/// Implementations choose whether uploaded attachments remain inline or become file references.
-/// File references returned by [`AttachmentStore::upload`] must be resolvable by
-/// [`AttachmentStore::resolve`].
 pub trait AttachmentStore: Send + Sync {
-    /// Uploads an attachment and returns the representation callers should retain.
     fn upload(&self, request: UploadRequest) -> UploadFuture<'_>;
 
-    /// Resolves metadata and, when requested, a fresh URL for a stored attachment.
     fn resolve<'a>(&'a self, request: ResolveRequest<'a>) -> ResolveFuture<'a>;
 }
 
-/// Attachment data supplied to [`AttachmentStore::upload`].
 #[derive(Clone, Eq, PartialEq)]
 pub struct UploadRequest {
-    /// Thread receiving this attachment; storage backends may use it for placement.
     pub thread_id: String,
-    /// Whether the originating thread intentionally skips durable persistence.
     pub ephemeral: bool,
-    /// Optional name associated with the attachment.
     pub file_name: Option<String>,
-    /// Caller-supplied tags used by storage backends for policy decisions.
     pub tags: HashMap<String, String>,
-    /// Attachment bytes to persist.
     pub data: Vec<u8>,
 }
 
@@ -72,42 +48,25 @@ impl fmt::Debug for UploadRequest {
     }
 }
 
-/// Parameters supplied to [`AttachmentStore::resolve`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolveRequest<'a> {
-    /// Identifier assigned by the attachment store.
     pub file_id: &'a str,
-    /// Caller-supplied tags used by storage backends for policy decisions.
     pub tags: HashMap<String, String>,
-    /// Minimum remaining lifetime required for the returned file URL.
-    ///
-    /// When absent, implementations must omit the file URL and may return cached metadata. When
-    /// present, implementations must return a URL that remains valid for at least this duration
-    /// after the resolve operation completes.
     pub download_url_ttl: Option<Duration>,
 }
 
-/// Metadata used to validate and interpret an attachment.
 #[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AttachmentMetadata {
-    /// Name associated with the attachment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
-    /// MD5 digest of the attachment bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
-    /// Length of the attachment byte payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
-    /// IANA media type used to interpret the attachment bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
-    /// Metadata specific to the attachment's format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_specific: Option<FormatSpecificMetadata>,
-    /// URL for reading the attachment bytes when requested during resolution.
-    ///
-    /// Implementations must omit this field when [`ResolveRequest::download_url_ttl`] is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_url: Option<String>,
 }
@@ -127,36 +86,26 @@ impl fmt::Debug for AttachmentMetadata {
     }
 }
 
-/// Metadata specific to an attachment format.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum FormatSpecificMetadata {
-    /// Metadata for an image attachment.
     Image(ImageMetadata),
 }
 
-/// Metadata specific to an image attachment.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ImageMetadata {
-    /// Image width in pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
-    /// Image height in pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
 }
 
-/// Representation callers should retain after uploading an attachment.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub enum UploadResult {
-    /// Attachment data remains inline.
     Inline {
-        /// Original attachment bytes passed to [`AttachmentStore::upload`].
         bytes: Vec<u8>,
     },
-    /// Attachment data is available through an external file reference.
     File {
-        /// Identifier assigned by the attachment store.
         file_id: String,
     },
 }
@@ -176,7 +125,6 @@ impl fmt::Debug for UploadResult {
     }
 }
 
-/// Leaves attachments inline instead of storing them.
 pub struct InlineAttachmentStore;
 
 impl AttachmentStore for InlineAttachmentStore {
@@ -201,18 +149,13 @@ impl AttachmentStore for InlineAttachmentStore {
     }
 }
 
-/// Category of failure returned by an [`AttachmentStore`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AttachmentStoreErrorKind {
-    /// The requested attachment could not be resolved.
     NotFound,
-    /// The attachment data or metadata is invalid.
     InvalidAttachment,
-    /// The backing store could not complete the operation.
     Backend,
 }
 
-/// Error returned by an [`AttachmentStore`] implementation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttachmentStoreError {
     kind: AttachmentStoreErrorKind,
@@ -220,7 +163,6 @@ pub struct AttachmentStoreError {
 }
 
 impl AttachmentStoreError {
-    /// Creates an error without exposing backend-specific error types.
     pub fn new(kind: AttachmentStoreErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -228,7 +170,6 @@ impl AttachmentStoreError {
         }
     }
 
-    /// Returns the category callers can use to handle this error.
     #[must_use]
     pub const fn kind(&self) -> AttachmentStoreErrorKind {
         self.kind

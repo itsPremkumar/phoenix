@@ -1,12 +1,3 @@
-//! Graph of Thoughts (GoT) Non-Linear Deliberation Engine.
-//!
-//! Extends beyond Chain-of-Thought and Tree-of-Thoughts by modeling reasoning as
-//! an arbitrary directed graph supporting:
-//! - Hypothesis branching (Generate multiple lines of thought in parallel)
-//! - Thought merging / aggregation (Synthesizing insights from separate branches)
-//! - Self-correction feedback loops (Iterative refinement on test failures)
-//! - Thought scoring and dynamic pruning (Backtracking from unpromising paths)
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -24,11 +15,11 @@ pub enum ThoughtState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThoughtOperationKind {
-    Generate,  // Initial creation of an idea or step
-    Aggregate, // Merge two or more parent thoughts
-    Critique,  // Self-correction / feedback loop
-    Refine,    // Iterative improvement
-    Backtrack, // Discarding a branch
+    Generate,
+    Aggregate,
+    Critique,
+    Refine,
+    Backtrack,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,7 +29,7 @@ pub struct ThoughtNode {
     pub content: String,
     pub operation: ThoughtOperationKind,
     pub state: ThoughtState,
-    pub score: f64, // 0.0 to 1.0 confidence / validation metric
+    pub score: f64,
     pub parent_ids: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub metadata: HashMap<String, String>,
@@ -48,7 +39,7 @@ pub struct ThoughtNode {
 pub struct ThoughtEdge {
     pub from: String,
     pub to: String,
-    pub relationship: String, // e.g. "supports", "refines", "aggregates", "critiques"
+    pub relationship: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -71,7 +62,6 @@ impl ThoughtGraph {
         }
     }
 
-    /// Creates the root thought representing the core task formulation.
     pub fn create_root(&mut self, content: impl Into<String>) -> String {
         let id = format!("thought_root_{}", uuid::Uuid::new_v4().simple());
         let node = ThoughtNode {
@@ -91,7 +81,6 @@ impl ThoughtGraph {
         id
     }
 
-    /// Branches out a new hypothesis from a parent thought.
     pub fn branch_thought(
         &mut self,
         parent_id: &str,
@@ -126,7 +115,6 @@ impl ThoughtGraph {
         Ok(id)
     }
 
-    /// Merges (aggregates) two or more thought branches into a synthesized conclusion.
     pub fn merge_thoughts(
         &mut self,
         parent_ids: Vec<String>,
@@ -169,7 +157,6 @@ impl ThoughtGraph {
         Ok(id)
     }
 
-    /// Creates a self-correction feedback loop from a critique.
     pub fn feedback_loop(
         &mut self,
         target_thought_id: &str,
@@ -202,7 +189,6 @@ impl ThoughtGraph {
             relationship: "critiqued_by".to_string(),
         });
 
-        // Add refined thought completing the loop
         let refined_id = format!("thought_refined_{}", uuid::Uuid::new_v4().simple());
         let refined_node = ThoughtNode {
             id: refined_id.clone(),
@@ -227,7 +213,6 @@ impl ThoughtGraph {
         Ok(refined_id)
     }
 
-    /// Prunes an unpromising branch and marks its descendants as pruned.
     pub fn prune_branch(&mut self, thought_id: &str) {
         let mut queue = VecDeque::new();
         queue.push_back(thought_id.to_string());
@@ -251,7 +236,6 @@ impl ThoughtGraph {
         }
     }
 
-    /// Retrieves all active thoughts sorted by highest validation score.
     pub fn top_active_thoughts(&self) -> Vec<&ThoughtNode> {
         let mut active: Vec<&ThoughtNode> = self
             .nodes

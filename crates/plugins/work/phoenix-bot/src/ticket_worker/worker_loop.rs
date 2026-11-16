@@ -1,7 +1,3 @@
-//! Autonomous Ticket Worker Loop: claims Ready Kanban tickets, executes them
-//! via [`TicketExecutor`], moves cards to Review/Done/Blocked, and feeds
-//! decisions back into [`phoenix_proactive::ProactiveEngine`].
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,7 +6,6 @@ use phoenix_proactive::{FeedbackDecision, ProactiveEngine, SignalKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Configuration for a bot's autonomous ticket polling worker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TicketWorkerConfig {
     pub board_id: String,
@@ -33,7 +28,6 @@ impl Default for TicketWorkerConfig {
     }
 }
 
-/// Terminal or intermediate outcome reported by a [`TicketExecutor`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerOutcome {
@@ -43,7 +37,6 @@ pub enum WorkerOutcome {
     Dropped,
 }
 
-/// Result of executing one [`WorkerTicket`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerReport {
     pub outcome: WorkerOutcome,
@@ -52,7 +45,6 @@ pub struct WorkerReport {
     pub progress: Option<f64>,
 }
 
-/// Normalized view of a claimed [`KanbanCard`] handed to a [`TicketExecutor`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerTicket {
     pub card_id: String,
@@ -62,14 +54,11 @@ pub struct WorkerTicket {
     pub evidence: Option<String>,
 }
 
-/// Execution backend that turns a claimed [`WorkerTicket`] into a [`WorkerReport`].
 #[async_trait]
 pub trait TicketExecutor: Send + Sync {
     async fn execute(&self, ticket: &WorkerTicket) -> WorkerReport;
 }
 
-/// Autonomous worker that claims `Ready` Kanban cards, runs [`TicketExecutor`],
-/// updates the Kanban board, and closes the feedback loop with [`ProactiveEngine`].
 pub struct TicketWorker {
     kanban: Arc<KanbanService>,
     config: TicketWorkerConfig,
@@ -94,14 +83,11 @@ impl TicketWorker {
         }
     }
 
-    /// Production workers must select a trusted evidence provider. Absence of
-    /// actual acceptance evidence is a blocked result, never successful feedback.
     pub fn with_report_verifier(mut self, verifier: Arc<dyn super::TicketReportVerifier>) -> Self {
         self.report_verifier = Some(verifier);
         self
     }
 
-    /// Claim the next eligible `Ready` card on the configured board.
     pub async fn claim_next(&self) -> Result<Option<KanbanCard>, String> {
         let ready = self
             .kanban
@@ -157,8 +143,6 @@ impl TicketWorker {
         Ok(Some(claimed))
     }
 
-    /// Claim and execute a single ticket if one is available. Returns `Ok(true)`
-    /// when a ticket was worked, `Ok(false)` when no claimable ticket existed.
     pub async fn work_next(&self) -> Result<bool, String> {
         let Some(card) = self.claim_next().await? else {
             return Ok(false);
@@ -186,7 +170,6 @@ impl TicketWorker {
         Ok(true)
     }
 
-    /// Apply a [`WorkerReport`] to the card and record proactive feedback.
     pub(crate) async fn apply_report(
         &self,
         card: &KanbanCard,
@@ -203,8 +186,6 @@ impl TicketWorker {
             let report =
                 super::report_verification::verify_report(verifier.as_ref(), &ticket, report).await;
             if report.outcome == WorkerOutcome::Ready {
-                // Commit the actual proof before advertising Review. A failed
-                // evidence write must not leave a successful-looking card.
                 self.kanban
                     .update_card(
                         &self.config.board_id,
@@ -320,10 +301,6 @@ impl TicketWorker {
         }
         Ok(())
     }
-
-    // The worker loop itself is driven by the host, which owns the shutdown
-    // signal and the poll interval. A second loop here would be a second
-    // answer to the same question, and the host's is the one that runs.
 
     fn extract_signal_kind(card: &KanbanCard) -> SignalKind {
         if let Some(evidence) = card.evidence.as_deref() {

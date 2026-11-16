@@ -1,17 +1,9 @@
-//! Notify queue repository over `brain_notify_queue` — parked outbound
-//! notifications a restart must deliver or park (#111).
-//!
-//! Rows carry the caller's own types: `origin` is the `PushOrigin` enum
-//! (stored as its variant name) and `bg_meta` the `BgTaskMeta` receipt
-//! (stored as its JSON), so the echo rendering survives the round trip.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 
 use crate::agent::service::types::{BgTaskMeta, PushOrigin, QueuedUserMessage};
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// One queued notification row.
 #[derive(Debug, Clone)]
 pub struct NotifyRow {
     pub id: Uuid,
@@ -20,11 +12,9 @@ pub struct NotifyRow {
     pub display_text: String,
     pub origin: PushOrigin,
     pub bg_meta: Option<BgTaskMeta>,
-    /// Unix seconds, the shape `now_unix()` compares against.
     pub created_at: i64,
 }
 
-/// The engine row (strings for the enum/meta, as persisted).
 #[derive(surrealdb::types::SurrealValue)]
 struct NotifyEngineRow {
     record_id: String,
@@ -72,7 +62,6 @@ fn row_from_engine(row: NotifyEngineRow) -> Option<NotifyRow> {
     })
 }
 
-/// Notify queue reads and writes.
 pub struct NotifyQueueRepository {
     pool: BrainStore,
 }
@@ -82,7 +71,6 @@ impl NotifyQueueRepository {
         Self { pool }
     }
 
-    /// Enqueue one parked message.
     pub async fn insert(
         &self,
         session_id: Uuid,
@@ -115,7 +103,6 @@ impl NotifyQueueRepository {
         Ok(())
     }
 
-    /// Every queued notification, oldest first.
     pub async fn all(&self) -> Result<Vec<NotifyRow>, String> {
         let mut response = self
             .pool
@@ -134,7 +121,6 @@ impl NotifyQueueRepository {
         Ok(rows.into_iter().filter_map(row_from_engine).collect())
     }
 
-    /// Remove one delivered notification.
     pub async fn clear(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -147,8 +133,6 @@ impl NotifyQueueRepository {
         Ok(())
     }
 
-    /// Drop rows whose session no longer exists; returns the dropped rows
-    /// so the caller can log exactly what was reaped and why.
     pub async fn clear_dead_sessions(&self) -> Result<Vec<NotifyRow>, String> {
         let all = self.all().await?;
         if all.is_empty() {
@@ -182,8 +166,6 @@ impl NotifyQueueRepository {
         Ok(reaped)
     }
 
-    /// Drop unclaimed rows older than `cutoff` (unix seconds); returns the
-    /// dropped rows for the caller's log.
     pub async fn reap_stale_unclaimed(&self, cutoff: i64) -> Result<Vec<NotifyRow>, String> {
         let all = self.all().await?;
         let stale: Vec<NotifyRow> = all

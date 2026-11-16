@@ -1,26 +1,13 @@
-//! `vision_analyze`.
-//!
-//! The tool reads an image inside the workspace and asks a vision-capable model what it shows.
-//! The image is sent inline as a data URL, so the provider never fetches a URL on its own and
-//! the workspace boundary is not handed to a third party.
-//!
-//! Vision is a *side task*: it is not the turn's main model. The operator names the vision
-//! model in `[tools] vision_model`; when it is absent the configured default model is used.
-
 use base64::Engine as _;
 use phoenix_core::{ContentPart, Message, RiskLevel, ToolSpec};
 use serde_json::{json, Value};
 
-/// The tool's name.
 pub const VISION_TOOL: &str = "vision_analyze";
 
-/// The largest image accepted, in bytes.
 pub const MAX_VISION_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
-/// The default question when the model did not ask one.
 pub const DEFAULT_PROMPT: &str = "Describe this image. Report what is visible, any text it contains, and anything that looks unusual or inconsistent.";
 
-/// The tool specification.
 pub fn spec() -> ToolSpec {
     ToolSpec::new(
         VISION_TOOL,
@@ -37,7 +24,6 @@ pub fn spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The media type of an image, from its extension.
 pub fn media_type(path: &std::path::Path) -> Option<&'static str> {
     let extension = path
         .extension()
@@ -53,7 +39,6 @@ pub fn media_type(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
-/// Build the request the vision model receives.
 pub fn request(
     model: &str,
     media_type: &str,
@@ -71,7 +56,6 @@ pub fn request(
     request
 }
 
-/// Ask the model about an image.
 pub async fn analyze(
     models: &phoenix_models::ModelRouter,
     model: &str,
@@ -100,7 +84,6 @@ pub async fn analyze(
     Ok(content.to_string())
 }
 
-/// The structured result accompanying an answer.
 pub fn structured(model: &str, answer: &str) -> Value {
     json!({"model": model, "answer": answer})
 }

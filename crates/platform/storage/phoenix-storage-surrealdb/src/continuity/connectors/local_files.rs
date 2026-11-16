@@ -1,5 +1,3 @@
-//! Local Files Connector Implementation.
-
 use super::connector::{Connector, ConnectorCapabilities, IngestedItem};
 use async_trait::async_trait;
 use serde_json::json;

@@ -1,5 +1,3 @@
-//! Owner-scoped goal-loop state, evaluations, and continuation repository contract.
-
 use crate::{GoalLoop, GoalLoopTurn, GoalState, Judgement};
 use async_trait::async_trait;
 use phoenix_core::Result;
@@ -27,12 +25,6 @@ pub trait GoalRepository: Send + Sync {
         judgement: &Judgement,
         acceptance_met: bool,
     ) -> Result<GoalState>;
-    /// Set the loop's state directly (`Paused`, `Cancelled`, back to `Active`).
-    ///
-    /// This is the operator control surface behind `/goal pause|resume|cancel`
-    /// and `/loop pause|resume`. Transition validity is the caller's policy;
-    /// storage records whatever state it is given so a loop paused mid-run is
-    /// durable across restarts. Returns the state that was set.
     async fn set_goal_state(&self, goal_id: &str, state: GoalState) -> Result<GoalState>;
     async fn list_goal_turns(&self, goal_id: &str) -> Result<Vec<GoalLoopTurn>>;
 }

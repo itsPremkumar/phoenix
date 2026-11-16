@@ -1,7 +1,3 @@
-//! `BatchedGridWorkflow` (`swarms/structs/batched_grid_workflow.py` port):
-//! grid execution — `agent[i]` handles `task[i]`, all concurrently, repeated
-//! for `max_loops` rounds.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -12,7 +8,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Grid pairing of agents to tasks.
 pub struct BatchedGridWorkflow {
     ctx: SwarmContext,
     name: String,
@@ -48,7 +43,6 @@ impl BatchedGridWorkflow {
         })
     }
 
-    /// One grid pass: `agent[i]` runs `task[i]`; returns answers in task order.
     pub async fn step(&self, tasks: &[String]) -> Result<Vec<Result<String>>> {
         if tasks.len() > self.agents.len() {
             return Err(SwarmsError::invalid(format!(
@@ -87,7 +81,6 @@ impl BatchedGridWorkflow {
         result
     }
 
-    /// The string form splits the task on newlines into the per-agent grid.
     async fn execute(&self, task: &str) -> Result<Value> {
         let conversation = Arc::new(Conversation::new(None, None, None, "User", 8192));
         conversation.add_user(task);

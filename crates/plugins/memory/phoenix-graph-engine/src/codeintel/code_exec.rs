@@ -1,39 +1,22 @@
-//! The `execute_code` tool.
-//!
-//! A code kernel writes the program to a temporary file and runs it with the configured
-//! interpreter. It is deliberately *not* a persistent REPL: each call starts a fresh process,
-//! so a mangled global cannot leak into the next call, and the process is killed when the call
-//! times out.
-//!
-//! The interpreter is operator configuration, never model input. The model chooses only the
-//! language (`python` or `node`); the executable, its arguments and the environment allowlist
-//! come from `[tools]`.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use phoenix_core::{RiskLevel, ToolSpec};
 use serde_json::{json, Value};
 
-/// The tool's name.
 pub const EXECUTE_CODE_TOOL: &str = "execute_code";
 
-/// The environment variables passed through to code execution.
 pub const SHELL_ENV_ALLOWLIST: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
     "TEMP", "TMP",
 ];
 
-/// The largest program accepted, in bytes.
 pub const MAX_CODE_BYTES: usize = 128 * 1024;
 
-/// The default timeout for one program.
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
-/// The largest combined output returned, in bytes.
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// The language a program is written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     Python,
@@ -41,7 +24,6 @@ pub enum Language {
 }
 
 impl Language {
-    /// Parse the model's language name. The aliases match what a model tends to emit.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "python" | "python3" | "py" => Some(Self::Python),
@@ -50,7 +32,6 @@ impl Language {
         }
     }
 
-    /// The file extension used for the temporary program.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Python => "py",
@@ -59,16 +40,11 @@ impl Language {
     }
 }
 
-/// The interpreter settings for this run.
 #[derive(Debug, Clone)]
 pub struct KernelConfig {
-    /// The Python executable.
     pub python: String,
-    /// The Node executable.
     pub node: String,
-    /// The default timeout.
     pub timeout_ms: u64,
-    /// The output budget.
     pub max_output_bytes: usize,
 }
 
@@ -92,20 +68,14 @@ impl KernelConfig {
     }
 }
 
-/// One finished program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeRun {
-    /// The combined standard output and standard error, bounded.
     pub output: String,
-    /// The process exit code, when it exited on its own.
     pub exit_code: Option<i32>,
-    /// Whether the output was cut at the budget.
     pub truncated: bool,
-    /// The microseconds the program took.
     pub duration_ms: u64,
 }
 
-/// The tool specification.
 pub fn spec() -> ToolSpec {
     ToolSpec::new(
         EXECUTE_CODE_TOOL,
@@ -123,11 +93,6 @@ pub fn spec() -> ToolSpec {
     .with_categories(&["code", "process"])
 }
 
-/// Run a program.
-///
-/// `root` is the workspace root. The temporary program lives under `.phoenix/exec` inside it,
-/// so the file the interpreter reads is subject to the same workspace boundary as every other
-/// tool.
 pub async fn run(
     root: &Path,
     config: &KernelConfig,
@@ -143,8 +108,6 @@ pub async fn run(
         return Err(format!("`code` must be at most {MAX_CODE_BYTES} bytes"));
     }
     let program = config.program(language).to_string();
-    // A missing interpreter is reported before a child is spawned: the message names the
-    // setting to change instead of surfacing a bare `NotFound`.
     if program_on_path(&program).is_none() {
         return Err(format!(
             "the {language:?} interpreter `{program}` is not on the path; set the interpreter in [tools]"
@@ -182,8 +145,6 @@ pub async fn run(
         timeout,
     )
     .await;
-    // The program is deleted whether it succeeded, failed or timed out. A leftover program is
-    // workspace litter and, worse, a file the next turn might mistake for source.
     let _ = std::fs::remove_file(&path);
     let mut run = result?;
     run.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
@@ -205,8 +166,6 @@ async fn run_program(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    // The same allowlist the shell tools use: provider credentials in the service environment
-    // must not be visible to model-written code.
     command.env_clear();
     for key in SHELL_ENV_ALLOWLIST {
         if let Ok(value) = std::env::var(key) {
@@ -220,7 +179,6 @@ async fn run_program(
         Ok(Ok(output)) => output,
         Ok(Err(error)) => return Err(format!("`{program}` failed: {error}")),
         Err(_) => {
-            // `kill_on_drop` kills the child when the future is dropped, which happens here.
             return Err(format!(
                 "the program timed out after {} ms",
                 timeout.as_millis()
@@ -246,7 +204,6 @@ async fn run_program(
     })
 }
 
-/// Find an executable on the path, or an explicit path to one.
 pub fn program_on_path(program: &str) -> Option<PathBuf> {
     let candidate = PathBuf::from(program);
     if candidate.components().count() > 1 {
@@ -266,15 +223,12 @@ pub fn program_on_path(program: &str) -> Option<PathBuf> {
 
 fn executable_extensions() -> &'static [&'static str] {
     if cfg!(windows) {
-        // `PATHEXT` is what the shell would try; these are the three that matter for the
-        // interpreters the kernel supports.
         &["", ".exe", ".cmd", ".bat"]
     } else {
         &[""]
     }
 }
 
-/// Render a run as the tool output.
 pub fn render(run: &CodeRun) -> (String, Value) {
     let mut text = run.output.clone();
     if text.is_empty() {

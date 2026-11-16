@@ -1,5 +1,3 @@
-//! Agent-to-agent direct messaging, inbox queues, and threads.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

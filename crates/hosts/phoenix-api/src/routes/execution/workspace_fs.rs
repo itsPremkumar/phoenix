@@ -1,12 +1,3 @@
-//! Local-workspace folder routes: the operator's folder picker and file reads.
-//!
-//! Every path is resolved through a [`PathJail`] built from the configured
-//! `[security] workspace_roots` — the same policy the agent's fs tools obey.
-//! A route here can never reach outside an allowed root, and writes are
-//! refused outright when the installation is `read_only`. These routes serve
-//! the UI's folder picker and project Files tab; the agent's own file work
-//! goes through the jailed `project_files_manage` tool.
-
 use std::path::PathBuf;
 
 use axum::{
@@ -22,7 +13,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The folder routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/workspace/fs/list", get(list_dir))
@@ -35,10 +25,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The jail for this request, built from the configured workspace roots.
-///
-/// An empty `workspace_roots` is a configuration state, not a crash: the
-/// routes answer a 503 that tells the operator exactly what to set.
 fn jail_for(state: &AppState) -> Result<PathJail, Response> {
     let roots = &state.config.security.workspace_roots;
     if roots.is_empty() {
@@ -67,7 +53,6 @@ pub struct ListQuery {
     pub max: Option<usize>,
 }
 
-/// `GET /api/workspace/fs/list` — one level of a directory, jailed.
 pub async fn list_dir(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
@@ -116,9 +101,6 @@ pub struct ValidateRequest {
     pub path: String,
 }
 
-/// `POST /api/workspace/fs/validate` — what the picker asks before saving a
-/// project folder: does it exist, is it inside an allowed root, is it
-/// writable? Every answer is a fact; none is a failure.
 pub async fn validate_path(
     State(state): State<AppState>,
     Json(body): Json<ValidateRequest>,
@@ -157,7 +139,6 @@ pub struct ReadQuery {
     pub max_bytes: Option<usize>,
 }
 
-/// `GET /api/workspace/fs/read` — one bounded text read, jailed.
 pub async fn read_file(
     State(state): State<AppState>,
     Query(query): Query<ReadQuery>,
@@ -188,8 +169,6 @@ pub struct WriteRequest {
     pub content: String,
 }
 
-/// `PUT /api/workspace/fs/write` — one jailed write from the operator's UI.
-/// Refused outright in `read_only` installations.
 pub async fn write_file(
     State(state): State<AppState>,
     Json(body): Json<WriteRequest>,
@@ -220,7 +199,6 @@ pub async fn write_file(
     }
 }
 
-/// `POST /api/workspace/fs/mkdir` — create a folder inside an allowed root.
 pub async fn create_dir(
     State(state): State<AppState>,
     Json(body): Json<WriteRequest>,

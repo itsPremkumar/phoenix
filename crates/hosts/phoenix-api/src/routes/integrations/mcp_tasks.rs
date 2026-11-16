@@ -1,9 +1,3 @@
-//! Authenticated inspection and cancellation requests for remote MCP tasks.
-//!
-//! Polling and the initial submit-tool bridge are deliberately separate lifecycle
-//! services; these routes only expose records after a configured MCP task driver has
-//! persisted them.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -21,7 +15,6 @@ use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow};
 use sha2::Digest;
 use std::sync::Arc;
 
-/// Phoenix Agent adapter used by the durable MCP task notifier.
 pub(crate) struct McpTaskAgentNotifier {
     agent: phoenix_agent::AgentRunner,
     conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,

@@ -1,7 +1,3 @@
-//! One audio decision for notification delivery. The caller first applies
-//! attention, duration, method, quiet and category gates. This policy selects
-//! one cue and preserves per-category repeat history across settings updates.
-
 use super::payload::NotificationKind;
 pub use crate::config_notifications::NotificationEvent as SoundEvent;
 use crate::config_notifications::{CompletionSound, NotificationsConfig};
@@ -165,9 +161,6 @@ pub fn decide(kind: NotificationKind, now_ms: u64, bell_transport: bool) -> Soun
         .unwrap_or(SoundDecision::Suppress(SuppressReason::Disabled))
 }
 
-/// Give back a repeat slot that `decide` reserved for a cue that did not play.
-/// Only the exact reservation is released, so a later decision in the same
-/// category keeps its own slot.
 pub fn release(kind: NotificationKind, reserved_ms: u64) {
     if let Ok(mut policy) = policy_cell().write() {
         let slot = &mut policy.last_played_ms[event_for_kind(kind).index()];
@@ -177,8 +170,6 @@ pub fn release(kind: NotificationKind, reserved_ms: u64) {
     }
 }
 
-/// Decide from this request's configuration while holding the shared history
-/// lock. Request snapshots never replace the installed TUI/model policy.
 pub fn decide_configured(
     config: &NotificationsConfig,
     kind: NotificationKind,

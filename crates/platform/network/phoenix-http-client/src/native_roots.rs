@@ -1,7 +1,3 @@
-//! Coalesces overlapping platform-root reads without retaining completed trust snapshots.
-//! Later callers always reload. File/directory overrides bypass coalescing so their contents
-//! are reread independently; custom Codex CA bundles are handled by the caller.
-
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -38,8 +34,6 @@ impl NativeRootsLoader {
 }
 
 pub(crate) fn load() -> Arc<RootCertStore> {
-    // rustls-native-certs treats these as overrides of the platform store.
-    // Preserve fresh file reads even when several callers construct clients together.
     if std::env::var_os("SSL_CERT_FILE").is_some() || std::env::var_os("SSL_CERT_DIR").is_some() {
         return Arc::new(load_roots());
     }

@@ -1,12 +1,3 @@
-//! The channel routes.
-//!
-//! A channel is a way for a person to reach the agent when they are not in the browser.
-//! The routes manage the channels, report their health, and — for the generic webhook
-//! channel — accept an incoming message.
-//!
-//! The webhook route is the one that does work: it takes a signed request, resolves the
-//! chat's thread, and starts a turn. Everything else is inspection.
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -21,7 +12,6 @@ use phoenix_security::identity::Principal;
 
 use crate::AppState;
 
-/// The channel routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/channels", get(list_channels))
@@ -39,17 +29,14 @@ fn to_channel_state(state: &AppState) -> phoenix_channels::routes::ChannelRouteS
     }
 }
 
-/// The configured channels and their health, delegated to phoenix-channels.
 async fn list_channels(State(state): State<AppState>) -> Response {
     phoenix_channels::routes::list_channels(State(to_channel_state(&state))).await
 }
 
-/// The health of one channel, delegated to phoenix-channels.
 async fn channel_health(State(state): State<AppState>, path: Path<String>) -> Response {
     phoenix_channels::routes::channel_health(State(to_channel_state(&state)), path).await
 }
 
-/// The chat-to-thread bindings.
 async fn list_bindings(State(state): State<AppState>) -> Response {
     match state.store.list_channel_bindings().await {
         Ok(bindings) => Json(json!({
@@ -73,7 +60,6 @@ async fn list_bindings(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The messages of a chat.
 async fn list_messages(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<MessageQuery>,
@@ -113,7 +99,6 @@ async fn list_messages(
     }
 }
 
-/// The query of `GET /api/channels/messages`.
 #[derive(Debug, serde::Deserialize)]
 pub struct MessageQuery {
     pub channel: String,
@@ -122,10 +107,6 @@ pub struct MessageQuery {
     pub limit: Option<usize>,
 }
 
-/// The text of a message row.
-///
-/// The parts are stored as a JSON array of content parts, so the text is the
-/// concatenation of the text parts.
 fn text_of(row: &phoenix_storage_surrealdb::MessageRow) -> String {
     let Ok(parts) = serde_json::from_str::<Value>(&row.parts) else {
         return String::new();
@@ -140,7 +121,6 @@ fn text_of(row: &phoenix_storage_surrealdb::MessageRow) -> String {
         .join("\n")
 }
 
-/// The body of `POST /api/channels/{channel_id}/send`.
 #[derive(Debug, serde::Deserialize)]
 pub struct SendMessage {
     pub chat_id: String,
@@ -151,7 +131,6 @@ pub struct SendMessage {
     pub markdown: bool,
 }
 
-/// Send a message to a chat.
 async fn send_message(
     State(state): State<AppState>,
     Path(channel_id): Path<String>,
@@ -180,17 +159,12 @@ async fn send_message(
     }
 }
 
-/// Accept an inbound webhook message and run it as a turn.
 async fn webhook_inbound(
     State(state): State<AppState>,
     Path(channel_id): Path<String>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    // The webhook secret is operator-provided per channel through the environment:
-    // `PHOENIX_WEBHOOK_SECRET_<CHANNEL>` when set, otherwise the shared
-    // `PHOENIX_WEBHOOK_SECRET`. The adapter that posts replies back reads the
-    // same secret, so both sides of the conversation sign with one value.
     let Some(secret) = crate::routes::parity::channels_ext::channel_webhook_secret(&channel_id)
     else {
         return (
@@ -205,8 +179,6 @@ async fn webhook_inbound(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     if !adapter.verify(&body, signature) {
-        // The signature is checked before the body is read, so a stranger cannot make
-        // the agent do work.
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "the signature is missing or wrong"})),
@@ -245,7 +217,6 @@ async fn webhook_inbound(
         )
     };
     if !allowed {
-        // A rejection notice is an oracle: it tells a stranger the bot is there.
         return (StatusCode::NO_CONTENT, Json(json!({}))).into_response();
     }
 
@@ -292,9 +263,6 @@ async fn webhook_inbound(
     };
 
     if let Some(ref bot) = bound_bot {
-        // The inbound text is recorded on the bot's own message row so the
-        // message survives a restart and shows up in the bot's inbox, not just
-        // in the channel transcript.
         let payload = json!({
             "channel": channel_id,
             "chat_id": message.chat_id,
@@ -406,10 +374,6 @@ async fn webhook_inbound(
                 )),
             )
             .await;
-        // The reply is queued, so it must also be delivered here: nothing else in
-        // the process flushes the outbox, and a queued reply that is never sent is
-        // indistinguishable from a dropped one. A failure stays in the outbox with
-        // its error for the retry path, and is logged rather than hidden.
         if let Err(error) = manager.flush_outbox().await {
             tracing::warn!(%error, %channel_id, "channel reply was queued but could not be delivered");
         }
@@ -422,8 +386,6 @@ async fn webhook_inbound(
     .into_response()
 }
 
-/// Enforce the two-tier IM slash-command permission split (Admins vs. regular
-/// users restricted to `user_allowed_commands`).
 pub(crate) fn authorize_channel_command(
     sender_id: &str,
     canonical_command: &str,
@@ -488,8 +450,6 @@ mod tests {
             callback_url: None,
             updated_at: String::new(),
         };
-        // The kanban family is what a kanban bot is for: "card" covers every
-        // card command, and it does not open the rest of the catalogue.
         assert!(authorize_channel_command("user-1", "card:create", Some(&binding)));
         assert!(authorize_channel_command("user-1", "card:move", Some(&binding)));
         assert!(authorize_channel_command("user-1", "card:done", Some(&binding)));

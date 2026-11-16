@@ -1,14 +1,3 @@
-//! Ollama-specific response handling with XML tool call fallback.
-//!
-//! Some models running through Ollama (notably Qwen3-coder) output XML-style tool calls
-//! when given many tools (6+), instead of using the native JSON tool_calls format.
-//! This module wraps the standard OpenAI response parsing with XML fallback logic,
-//! isolating this behavior to the Ollama provider only.
-//!
-//! Known affected models:
-//! - qwen3-coder
-//! - qwen3-coder-32b
-
 use crate::conversation::message::{Message, MessageContentBlock};
 use crate::maybe_send::MaybeSend;
 use crate::{
@@ -28,11 +17,6 @@ pub use crate::formats::openai::{
     create_request, format_messages, format_tools, get_usage, validate_tool_schemas,
 };
 
-/// Parse XML-style tool calls from content (Ollama/Qwen3-coder fallback format).
-///
-/// Format: `<function=name><parameter=key>value</parameter>...</function>`
-///
-/// Returns a tuple of (prefix_text, tool_calls) where prefix_text is any text before the first function tag.
 pub fn parse_xml_tool_calls(content: &str) -> (Option<String>, Vec<MessageContentBlock>) {
     let mut tool_calls = Vec::new();
 
@@ -80,10 +64,6 @@ pub fn parse_xml_tool_calls(content: &str) -> (Option<String>, Vec<MessageConten
     (prefix, tool_calls)
 }
 
-/// Convert OpenAI's API response to internal Message format, with XML tool call fallback.
-///
-/// This wraps the standard OpenAI response parsing and adds XML fallback for models
-/// like Qwen3-coder that output XML tool calls when given many tools.
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     let message = openai::response_to_message(response)?;
 
@@ -125,7 +105,6 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     Ok(message)
 }
 
-/// Extract text content from a message's content items.
 fn extract_text_from_message(message: &Message) -> String {
     message
         .content
@@ -141,7 +120,6 @@ fn extract_text_from_message(message: &Message) -> String {
         .join("")
 }
 
-/// Check if a message contains only text content (no tool requests/responses).
 fn is_text_only_message(message: &Message) -> bool {
     message
         .content
@@ -149,14 +127,6 @@ fn is_text_only_message(message: &Message) -> bool {
         .all(|c| matches!(c, MessageContentBlock::Text(_)))
 }
 
-/// Streaming message handler with XML tool call post-processing for Ollama.
-///
-/// This wraps the standard OpenAI streaming handler and post-processes messages
-/// to detect and parse XML tool calls. When XML markers are detected in text
-/// messages, it buffers them until the stream completes, then parses and emits
-/// the tool calls.
-///
-/// This approach avoids exposing any internal types from openai.rs.
 pub fn response_to_streaming_message_ollama<S>(
     stream: S,
 ) -> impl Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
@@ -321,7 +291,6 @@ mod tests {
 
     #[test]
     fn test_parse_xml_tool_calls_qwen_format() {
-        // Test the exact format observed from Qwen3-coder via Ollama
         let content = r#"I'll create a file at /tmp/hello.txt with the content "hello".
 
 <function=developer__text_editor>
@@ -358,7 +327,6 @@ hello
     async fn test_response_to_message_xml_fallback() -> anyhow::Result<()> {
         use futures::StreamExt;
 
-        // Test that response_to_message falls back to XML parsing when no JSON tool_calls
         let response = json!({
             "choices": [{
                 "message": {
@@ -411,7 +379,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_response_to_message_prefers_json_over_xml() -> anyhow::Result<()> {
-        // Test that JSON tool_calls take precedence over XML in content
         let response = json!({
             "choices": [{
                 "message": {
@@ -430,8 +397,6 @@ data: [DONE]"#;
 
         let message = response_to_message(&response)?;
 
-        // Should have both text (from content) and tool request (from tool_calls)
-        // The XML in content should NOT be parsed since we have JSON tool_calls
         let tool_requests: Vec<_> = message
             .content
             .iter()

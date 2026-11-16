@@ -1,19 +1,3 @@
-//! Operational tail: supervision, capability mesh, deliberation, predictive RSI,
-//! enterprise structure and assistant inspection.
-//!
-//! Each of these existed in Alpha and had no Phoenix route. They are grouped here
-//! because they share a shape: a small durable record, or a projection over records that
-//! already exist, with an explicit statement of what is *not* executed.
-//!
-//! Nothing here fabricates a result:
-//!
-//! * capability routing ranks **stored** profiles by capability overlap and says so;
-//! * deliberation tallies **submitted** votes and returns `null` on a tie;
-//! * predictive calibration computes mean absolute error over **recorded** predictions,
-//!   and reports `null` when none have an outcome yet;
-//! * assistants are read through the same `AssistantRepository` the OpenAI-compatible
-//!   routes use.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
@@ -40,13 +24,8 @@ const EXECUTIVE: &str = "enterprise_executive";
 const DEPARTMENT: &str = "enterprise_department";
 const DISCOVERY: &str = "enterprise_discovery";
 
-/// The operational tail routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // The supervision routes come from `routes/supervision.rs`, which is
-        // mounted as a whole module. Registering heartbeat, observation, adopt
-        // and recover here as well made the router panic at startup on
-        // duplicate method routes.
         .route("/api/deliberation/run", post(run_deliberation))
         .route("/api/deliberation/evaluate", post(evaluate_deliberation))
         .route("/api/rsi/predictive/status", get(predictive_status))
@@ -436,7 +415,6 @@ async fn enterprise_discovery(State(state): State<AppState>, principal: Principa
     }
 }
 
-/// One assistant as JSON (`AssistantCompatRow` deliberately does not implement `Serialize`).
 fn assistant_json(row: &phoenix_storage_surrealdb::assistants::AssistantCompatRow) -> Value {
     json!({
         "id": row.id,

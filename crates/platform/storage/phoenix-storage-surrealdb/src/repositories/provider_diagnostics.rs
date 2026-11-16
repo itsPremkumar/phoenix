@@ -1,5 +1,3 @@
-//! SurrealDB adapter for provider diagnostics and routing.
-
 use crate::provider_diagnostics::{
     validate_diagnostic, FailureClass, ProviderDiagnostic, ProviderDiagnosticsRepository,
     ProviderRoute,

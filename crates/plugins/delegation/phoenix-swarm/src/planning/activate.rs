@@ -1,13 +1,9 @@
-//! Validation-marking, activation, and rejection of proposed plans.
-
 use crate::error::{Result, SwarmError};
 use crate::types::*;
 
 use super::proposals::PlanningService;
 
 impl PlanningService {
-    /// Mark a `Proposed` plan as `Validated` (idempotent if already `Validated`).
-    /// Errors if the plan is in any other state.
     pub async fn mark_validated(&self, proposal_id: &str, now: &str) -> Result<()> {
         let mut p = self
             .store
@@ -45,12 +41,6 @@ impl PlanningService {
         Ok(())
     }
 
-    /// Activate a `Validated` plan.
-    ///
-    /// When `config.operator_activation_required` is set, any `activated_by` that does not
-    /// start with `"operator:"` is rejected with [`SwarmError::ActivationRequired`].
-    /// On success the plan is marked `Activated`, stamped, persisted, and a `PlanActivated`
-    /// event is emitted. Idempotent if already `Activated`.
     pub async fn activate(&self, proposal_id: &str, activated_by: &str, now: &str) -> Result<()> {
         let mut p = self
             .store
@@ -92,10 +82,6 @@ impl PlanningService {
         Ok(())
     }
 
-    /// Reject a proposal with a human-readable reason.
-    ///
-    /// The plan is moved to `Rejected` and the reason is recorded. There is no dedicated
-    /// event kind for rejection in the schema, so only persistence is performed.
     pub async fn reject(&self, proposal_id: &str, reason: &str, _now: &str) -> Result<()> {
         let mut p = self
             .store

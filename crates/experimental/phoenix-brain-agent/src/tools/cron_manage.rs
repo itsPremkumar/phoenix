@@ -1,8 +1,3 @@
-//! Cron Manage Tool
-//!
-//! Allows the agent to create, list, update, delete, enable, and disable cron
-//! jobs. Jobs run in isolated sessions with configurable provider/model/thinking.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::channels::target_resolver::{
@@ -13,7 +8,6 @@ use crate::shim::db::{CronJobPatch, CronJobRepository};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Tool for managing cron jobs via the agent.
 pub struct CronManageTool {
     repo: CronJobRepository,
 }
@@ -131,7 +125,6 @@ impl Tool for CronManageTool {
     }
 
     fn requires_approval_for_input(&self, input: &Value) -> bool {
-        // create, update, delete, disable, and test need approval; list/enable are safe
         matches!(
             input.get("action").and_then(|v| v.as_str()),
             Some("create") | Some("update") | Some("delete") | Some("disable") | Some("test")
@@ -183,7 +176,6 @@ impl CronManageTool {
             }
         };
 
-        // Validate cron expression (user provides 5-field, we prepend "0" for seconds)
         let cron_with_secs = format!("0 {cron_expr}");
         if let Err(e) = cron_with_secs.parse::<cron::Schedule>() {
             return Ok(ToolResult::error(format!(
@@ -211,7 +203,6 @@ impl CronManageTool {
         }
         let prompt = prompt_input;
 
-        // Check for duplicate name
         if let Ok(Some(_)) = self.repo.find_by_name(name).await {
             return Ok(ToolResult::error(format!(
                 "A cron job named '{name}' already exists. Use a different name or delete the existing one first."
@@ -223,9 +214,6 @@ impl CronManageTool {
             .and_then(|v| v.as_str())
             .unwrap_or("UTC")
             .to_string();
-        // Validate the timezone now — it's honored by the scheduler (jobs run
-        // in this zone's wall clock, DST-aware), so an unknown zone must be
-        // rejected here rather than silently falling back to UTC.
         let parsed_tz = match crate::cron::parse_timezone(&tz) {
             Some(t) => t,
             None => {
@@ -260,10 +248,6 @@ impl CronManageTool {
             .and_then(|v| v.as_str())
             .map(String::from);
 
-        // Bake `oc://` URLs / `here` to their CONCRETE form at create time
-        // (#148): the row stores only `channel:chat[:thread]`, resolved once
-        // against live ownership maps — the job never re-resolves at fire
-        // time, so a later channel re-bind never silently moves delivery.
         let deliver_to = match &deliver_to {
             Some(raw) => match bake_delivery_target(raw, context).await {
                 Ok(baked) => Some(baked),
@@ -321,8 +305,6 @@ impl CronManageTool {
             goal_template,
         );
         job.next_run_at = crate::cron::next_run_utc(cron_expr, parsed_tz, chrono::Utc::now());
-        // #544: one-shot retirement flag. Set after construction (like
-        // next_run_at above) so the constructor keeps its arity.
         job.run_once = input
             .get("run_once")
             .and_then(|v| v.as_bool())
@@ -339,10 +321,6 @@ impl CronManageTool {
             .as_deref()
             .unwrap_or("none (results logged only)");
 
-        // Confirmation feedback: show the next few fire times in the job's
-        // timezone so the agent (and user) can verify the schedule means what
-        // they intended before treating it as done — this is what catches a
-        // day-of-week mistake that still parses fine.
         let next_runs = crate::cron::format_upcoming(cron_expr, parsed_tz, 3, chrono::Utc::now());
 
         Ok(ToolResult::success(format!(
@@ -365,7 +343,6 @@ impl CronManageTool {
             }
         };
 
-        // Resolve by ID first, then by name (same resolution as delete/test).
         let job = match self.repo.find_by_id(job_id).await {
             Ok(Some(j)) => j,
             Ok(None) => match self.repo.find_by_name(job_id).await {
@@ -385,7 +362,6 @@ impl CronManageTool {
         let mut changed: Vec<String> = Vec::new();
         let mut provided = 0usize;
 
-        // Name (a rename checks for a collision with another job).
         if let Some(name) = input.get("name").and_then(|v| v.as_str()) {
             provided += 1;
             if name.is_empty() {
@@ -406,7 +382,6 @@ impl CronManageTool {
             }
         }
 
-        // Cron schedule: validated exactly like create.
         let mut schedule_changed = false;
         if let Some(cron_expr) = input.get("cron").and_then(|v| v.as_str()) {
             provided += 1;
@@ -428,7 +403,6 @@ impl CronManageTool {
             }
         }
 
-        // Timezone: validated exactly like create.
         let mut tz_changed = false;
         let effective_tz = if let Some(tz) = input.get("tz").and_then(|v| v.as_str()) {
             provided += 1;
@@ -450,8 +424,6 @@ impl CronManageTool {
             job.timezone.clone()
         };
 
-        // Prompt: omitting it keeps the existing one (the whole point of a
-        // patch-style update).
         if let Some(prompt) = input.get("prompt").and_then(|v| v.as_str()) {
             provided += 1;
             if prompt.is_empty() {
@@ -463,7 +435,6 @@ impl CronManageTool {
             }
         }
 
-        // Optional string overrides: present = set, empty string = clear.
         for (key, current) in [
             ("provider", job.provider.as_deref()),
             ("model", job.model.as_deref()),
@@ -483,18 +454,10 @@ impl CronManageTool {
                 "provider" => patch.provider = Some(value),
                 "model" => patch.model = Some(value),
                 "deliver_to" => {
-                    // Fail-fast on update too (#107): a newly-set target whose
-                    // credential can't resolve would silently drop every
-                    // future run's result. override_change yields
-                    // Option<String>: None = clear (legal), Some(v) = set —
-                    // validate before accepting.
                     match value {
                         None => patch.deliver_to = Some(None),
                         Some(v) if v.is_empty() => patch.deliver_to = Some(None),
                         Some(v) => {
-                            // Bake `oc://` URLs / `here` at update time too
-                            // (#148) — same create-time law: the row keeps
-                            // only the concrete baked form.
                             let v = match bake_delivery_target(&v, context).await {
                                 Ok(baked) => baked,
                                 Err(reason) => {
@@ -568,8 +531,6 @@ impl CronManageTool {
             }
         }
 
-        // #544: one-shot retirement flag. Nothing else validates it — a
-        // one-shot is orthogonal to deliver_to and to the trigger gate.
         if let Some(once) = input.get("run_once").and_then(|v| v.as_bool()) {
             provided += 1;
             if once != job.run_once {
@@ -578,7 +539,6 @@ impl CronManageTool {
             }
         }
 
-        // Validate set_goal against effective deliver_to on update
         let effective_set_goal = patch.set_goal.unwrap_or(job.set_goal);
         if effective_set_goal {
             let effective_deliver_to = match &patch.deliver_to {
@@ -624,9 +584,6 @@ impl CronManageTool {
             )));
         }
 
-        // A changed schedule or timezone must recompute the next fire time:
-        // store the newly computed next_run_at directly. Also, if a previously disabled
-        // job is re-enabled and its next_run_at is expired or missing, recompute it.
         if schedule_changed || tz_changed {
             let effective_cron = input
                 .get("cron")
@@ -670,7 +627,6 @@ impl CronManageTool {
                 .get("cron")
                 .and_then(|v| v.as_str())
                 .unwrap_or(&job.cron_expr);
-            // Both were validated above, so this cannot fail.
             if let Some(tz) = crate::cron::parse_timezone(&effective_tz) {
                 let next_runs =
                     crate::cron::format_upcoming(effective_cron, tz, 3, chrono::Utc::now());
@@ -697,8 +653,6 @@ impl CronManageTool {
         let lines: Vec<String> = jobs
             .iter()
             .map(|j| {
-                // #544: a one-shot that has fired reads `disabled (spent)` —
-                // its state is legible rather than inferred from the schedule.
                 let status = match (j.enabled, j.run_once) {
                     (false, true) => "disabled (spent one-shot)",
                     (false, false) => "disabled",
@@ -746,11 +700,9 @@ impl CronManageTool {
             }
         };
 
-        // Step 1: Look up the job to show what will be deleted
         let job = match self.repo.find_by_id(job_id).await {
             Ok(Some(j)) => j,
             Ok(None) => {
-                // Try by name
                 match self.repo.find_by_name(job_id).await {
                     Ok(Some(j)) => j,
                     _ => {
@@ -771,7 +723,6 @@ impl CronManageTool {
             .unwrap_or(false);
 
         if !confirm {
-            // Safety check: show job details, do NOT delete
             let deliver = job.deliver_to.as_deref().unwrap_or("none");
             return Ok(ToolResult::success(format!(
                 "⚠️  DELETE REQUEST (not yet executed)\n\n\
@@ -790,12 +741,10 @@ impl CronManageTool {
             )));
         }
 
-        // Step 2: Back up all jobs before deleting
         if let Ok(all_jobs) = self.repo.list_all().await {
             self.backup_jobs(&all_jobs).await;
         }
 
-        // Step 3: Actually delete
         let deleted = self
             .repo
             .delete(&job.id.to_string())
@@ -832,7 +781,6 @@ impl CronManageTool {
             let _ = fs::write(&backup_path, json);
         }
 
-        // Rotate: keep only the 10 most recent backups
         if let Ok(entries) = fs::read_dir(&backup_dir) {
             let mut files: Vec<_> = entries
                 .filter_map(|e| e.ok())
@@ -882,7 +830,6 @@ impl CronManageTool {
         let job_id = match input.get("job_id").and_then(|v| v.as_str()) {
             Some(id) if !id.is_empty() => id,
             _ => {
-                // Also accept name
                 match input.get("name").and_then(|v| v.as_str()) {
                     Some(name) if !name.is_empty() => {
                         if let Ok(Some(job)) = self.repo.find_by_name(name).await {
@@ -901,7 +848,6 @@ impl CronManageTool {
             }
         };
 
-        // Try ID first, then name
         if let Ok(Some(job)) = self.repo.find_by_id(job_id).await {
             return self.trigger_by_id(&job.id.to_string(), &job.name).await;
         }
@@ -941,11 +887,6 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// Helper for the optional string overrides on update (provider, model,
-/// deliver_to, deliver_api_key). Returns whether the field was provided, the
-/// tri-state value to store in the patch (`Some(None)` = clear back to NULL,
-/// `Some(Some(v))` = set), and a human-readable change line that stays empty
-/// when the value is unchanged.
 fn override_change(
     input: &Value,
     key: &str,
@@ -974,22 +915,6 @@ fn override_change(
     };
     (true, Some(new_val), line)
 }
-/// Validate a `deliver_to` target BEFORE a job goes live (#107). Mirrors the
-/// credential resolution the scheduler's delivery path performs, so a target
-/// that passes here can still fail transiently at send time — but never
-/// fails on a *missing* credential. Returns Err(reason) when every future
-/// run would silently drop its result.
-/// Resolve an `oc://` target URL (or the `here` token) to its CONCRETE
-/// deliver_to form at CREATE/UPDATE time (#148, D11 bake law). The cron job
-/// row stores only `telegram:<chat>[:<thread>]` / `discord:<id>` / … — never
-/// a URL — so the fire-time delivery path stays legacy-grammar-only and the
-/// job's target survives the originating session's death. `here` and session
-/// URLs resolve against the ambient `origin_target` stamp + the live session
-/// table; a headless surface (no origin) refuses `here` loudly.
-///
-/// Cron turns deliver ONLY to the baked target: a URL is resolved once, at
-/// the moment the human approved the job — later channel re-binds never
-/// silently move an existing job's delivery.
 pub(crate) async fn bake_delivery_target(
     raw: &str,
     context: &ToolExecutionContext,
@@ -1024,13 +949,9 @@ pub(crate) async fn bake_delivery_target(
     }
 
     if !is_target_url(raw) {
-        return Ok(raw.to_string()); // legacy grammar or webhook — untouched
+        return Ok(raw.to_string());
     }
 
-    // Live world: the ChannelManager behind the tool context's session's
-    // agent, when the surface wired one. Interactive sessions have it; cron
-    // and daemon surfaces do not — `here` then refuses (no origin) and
-    // channel-authority URLs refuse (no reverse maps to prove ownership).
     let world = context.world.clone().ok_or_else(|| {
         format!(
             "'{raw}' needs a live channel surface to resolve (no channel manager on this \
@@ -1038,7 +959,6 @@ pub(crate) async fn bake_delivery_target(
         )
     })?;
 
-    // Sessions from the DB for the resolver's session-authority arm.
     let sessions = match &context.service_context {
         Some(sc) => crate::services::SessionService::new(sc.clone())
             .list_sessions(crate::db::repository::SessionListOptions {

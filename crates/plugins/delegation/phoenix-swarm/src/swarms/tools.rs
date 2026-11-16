@@ -1,10 +1,3 @@
-//! Tool calling (`swarms/tools/` port).
-//!
-//! A tool is any async function with a declared JSON-Schema. [`ToolRegistry`] holds
-//! registered tools, renders their OpenAI function schemas for the LLM request, and
-//! executes calls with retry (`tool_execution_retry`). [`DeferredCatalog`] implements
-//! `dynamic_tools`: tools stay behind a searchable `tool_search` tool until loaded.
-
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -12,7 +5,6 @@ use std::sync::Arc;
 
 use crate::swarms::error::{Result, SwarmsError};
 
-/// Build an OpenAI-style function schema (`py_func_to_openai_func_str.py` equivalent).
 pub fn function_schema(name: &str, description: &str, parameters: Value) -> Value {
     json!({
         "type": "function",
@@ -28,22 +20,18 @@ pub fn function_schema(name: &str, description: &str, parameters: Value) -> Valu
     })
 }
 
-/// A callable tool with a declared schema (`BaseTool.function_map` entries).
 #[async_trait]
 pub trait SwarmTool: Send + Sync {
     fn name(&self) -> &str;
     fn description(&self) -> &str;
-    /// JSON Schema for the arguments object (`{"type": "object", "properties": ...}`).
     fn parameters_schema(&self) -> Value;
     async fn execute(&self, args: &Value) -> Result<String>;
 
-    /// The OpenAI function-call schema for this tool.
     fn schema(&self) -> Value {
         function_schema(self.name(), self.description(), self.parameters_schema())
     }
 }
 
-/// Adapter turning a closure into a [`SwarmTool`] (the common registration path).
 pub struct FunctionTool<F> {
     name: String,
     description: String,
@@ -89,7 +77,6 @@ where
     }
 }
 
-/// Registry of named tools with retrying execution.
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: parking_lot::RwLock<BTreeMap<String, Arc<dyn SwarmTool>>>,
@@ -104,7 +91,6 @@ impl ToolRegistry {
         self.tools.write().insert(tool.name().to_owned(), tool);
     }
 
-    /// Register a synchronous closure as a tool.
     pub fn register_fn(
         &self,
         name: impl Into<String>,
@@ -144,12 +130,10 @@ impl ToolRegistry {
         self.len() == 0
     }
 
-    /// OpenAI schemas for every registered tool (deduplicated by name).
     pub fn schemas(&self) -> Vec<Value> {
         self.tools.read().values().map(|t| t.schema()).collect()
     }
 
-    /// Execute a tool by name with retries (`tool_execution_retry`).
     pub async fn execute(&self, name: &str, args: &Value, retries: u32) -> Result<String> {
         let tool = self
             .get(name)
@@ -185,18 +169,11 @@ impl std::fmt::Debug for ToolRegistry {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Deferred tools (dynamic_tools / tool_search)
-// ---------------------------------------------------------------------------
-
-/// A tool deferred behind `tool_search` until a search loads it.
 struct DeferredTool {
     tool: Arc<dyn SwarmTool>,
     loaded: bool,
 }
 
-/// Catalog implementing `dynamic_tools`: only always-loaded tools are exposed to
-/// the model; everything else is reachable through the `tool_search` tool.
 pub struct DeferredCatalog {
     entries: parking_lot::RwLock<Vec<DeferredTool>>,
     search_tool: Arc<dyn SwarmTool>,
@@ -242,7 +219,6 @@ impl DeferredCatalog {
         });
     }
 
-    /// Tokenized keyword-overlap search (`DynamicToolLoader::search`); loads hits.
     pub fn search_and_load(&self, query: &str, max_results: usize) -> Vec<String> {
         let terms: Vec<String> = query
             .to_lowercase()
@@ -279,8 +255,6 @@ impl DeferredCatalog {
         loaded
     }
 
-    /// Schemas of every exposed tool: always-loaded + loaded deferred + the
-    /// `tool_search` tool itself (only when there is anything deferred).
     pub fn schemas(&self) -> Vec<Value> {
         let entries = self.entries.read();
         let mut schemas: Vec<Value> = entries
@@ -294,7 +268,6 @@ impl DeferredCatalog {
         schemas
     }
 
-    /// Execute `tool_search` (detects the sentinel and loads tools) or a normal tool.
     pub async fn execute(
         &self,
         registry: &ToolRegistry,
@@ -383,7 +356,7 @@ mod tests {
             false,
         );
         let schemas = catalog.schemas();
-        assert_eq!(schemas.len(), 1); // only tool_search exposed
+        assert_eq!(schemas.len(), 1);
         assert_eq!(catalog.search_and_load("web search", 5), vec!["web_search"]);
         assert_eq!(catalog.schemas().len(), 2);
     }

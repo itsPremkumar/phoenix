@@ -1,11 +1,3 @@
-//! Line-ending preserving text handling for patch application.
-//!
-//! Files are split into logical lines while each line keeps its original terminator
-//! (`\n`, `\r\n`, or `\r`). Inserted lines use the first terminator seen in the file
-//! (fallback `\n`), and applied updates always leave the file with a trailing newline,
-//! matching the apply_patch format's historical behavior.
-
-/// A replacement: `(start_index, lines_to_remove, new_lines)`.
 pub(crate) type Replacement = (usize, usize, Vec<String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +23,6 @@ struct SourceLine {
     ending: Option<LineEnding>,
 }
 
-/// One file's contents split into lines that remember their terminators.
 #[derive(Debug, Clone)]
 pub(crate) struct SourceFile {
     lines: Vec<SourceLine>,
@@ -82,8 +73,6 @@ impl SourceFile {
         self.lines.iter().map(|line| line.text.clone()).collect()
     }
 
-    /// Rebuild the file from source-ordered, non-overlapping replacements. Unchanged
-    /// lines keep their original terminators; inserted lines use the preferred terminator.
     pub(crate) fn apply_replacements(&mut self, replacements: &[Replacement]) {
         let mut source_lines = std::mem::take(&mut self.lines).into_iter();
         let mut new_lines = Vec::new();
@@ -106,8 +95,6 @@ impl SourceFile {
         new_lines.extend(source_lines);
         self.lines = new_lines;
 
-        // Updates have historically added a trailing newline; this also gives an
-        // unterminated last line an ending when an insertion moved it inward.
         for line in &mut self.lines {
             line.ending.get_or_insert(self.preferred_ending);
         }

@@ -1,5 +1,3 @@
-//! Phoenix Self-Evolution Subsystem.
-
 pub mod evaluator;
 pub mod scaffold;
 pub mod synthesizer;

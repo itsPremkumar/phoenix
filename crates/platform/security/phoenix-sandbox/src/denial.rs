@@ -1,16 +1,6 @@
-//! Sandbox-denial classification for child output.
-//!
-//! A contained child that tries to escape its policy usually fails with an ordinary permission
-//! error. Reporting that as a sandbox denial (instead of a generic tool failure) is what lets the
-//! agent ask for escalation instead of retrying blindly. The keyword list mirrors Codex's
-//! heuristic; classification is best-effort and never authorizes anything by itself.
-
-/// One classified denial.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SandboxDenial {
-    /// Stable reason id (`operation_not_permitted`, `permission_denied`, ...).
     pub reason: &'static str,
-    /// Backend that produced the failure.
     pub backend: &'static str,
 }
 
@@ -25,10 +15,8 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("sandbox", "policy_denied"),
 ];
 
-/// Exit codes that mean "the command itself was wrong" and never a sandbox denial.
 const QUICK_REJECT_CODES: &[i32] = &[2, 126, 127];
 
-/// Classify combined child output. `exit_code` is the raw exit status when known.
 pub fn classify_denial(output: &str, exit_code: Option<i32>) -> Option<SandboxDenial> {
     if let Some(code) = exit_code {
         if QUICK_REJECT_CODES.contains(&code) {

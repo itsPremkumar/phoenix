@@ -1,35 +1,14 @@
-//! Standing approvals, per-capability overrides and the auto-approve setting.
-//!
-//! An *interactive* approval answers one call. A *standing* approval answers a class of
-//! calls: "always allow this, from this origin, for this fingerprint". The second kind
-//! is what makes an assistant usable, and it is also what makes it dangerous, so the
-//! standing approval is deliberately narrow.
-//!
-//! A standing approval carries:
-//!
-//! * the **capability** it covers, always;
-//! * an optional **fingerprint**, which pins it to one exact call;
-//! * an optional **origin**, which pins it to one kind of caller.
-//!
-//! The narrower the grant, the fewer calls it covers. A grant with neither a
-//! fingerprint nor an origin is the broadest thing this module can express, and it is
-//! deliberately still narrower than "allow everything": it names one capability.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::trust::origin::{GateRequirement, Origin};
 
-/// How the operator wants permission prompts handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// Ask about everything that is not ungated.
     Ask,
-    /// Allow anything that is not forbidden.
     Allow,
-    /// Allow nothing that needs a decision.
     Deny,
 }
 
@@ -52,21 +31,15 @@ impl PermissionMode {
     }
 }
 
-/// A standing approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistentApproval {
-    /// The capability the approval covers.
     pub capability: String,
-    /// The exact call the approval covers. `None` means any call of that capability.
     pub fingerprint: Option<String>,
-    /// The caller kind the approval covers. `None` means any origin.
     pub origin: Option<Origin>,
-    /// When the approval was granted.
     pub granted_at: String,
 }
 
 impl PersistentApproval {
-    /// A standing approval for one capability, at one origin, for one exact call.
     pub fn exact(
         capability: impl Into<String>,
         fingerprint: impl Into<String>,
@@ -81,7 +54,6 @@ impl PersistentApproval {
         }
     }
 
-    /// Whether this approval covers a call.
     pub fn covers(&self, capability: &str, fingerprint: &str, origin: Origin) -> bool {
         if self.capability != capability {
             return false;
@@ -100,7 +72,6 @@ impl PersistentApproval {
     }
 }
 
-/// The set of standing approvals.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersistentApprovalPolicy {
     grants: Vec<PersistentApproval>,
@@ -111,41 +82,33 @@ impl PersistentApprovalPolicy {
         Self::default()
     }
 
-    /// Add a standing approval.
     pub fn grant(&mut self, approval: PersistentApproval) {
         self.grants.push(approval);
     }
 
-    /// Remove the standing approvals for a capability.
     pub fn revoke(&mut self, capability: &str) -> usize {
         let before = self.grants.len();
         self.grants.retain(|grant| grant.capability != capability);
         before - self.grants.len()
     }
 
-    /// Whether a standing approval covers a call.
     pub fn allows(&self, capability: &str, fingerprint: &str, origin: Origin) -> bool {
         self.grants
             .iter()
             .any(|grant| grant.covers(capability, fingerprint, origin))
     }
 
-    /// The standing approvals.
     pub fn grants(&self) -> &[PersistentApproval] {
         &self.grants
     }
 }
 
-/// A per-capability override of the gate requirement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityPermissionOverride {
-    /// The capability the override covers.
     pub capability: String,
-    /// The requirement the override installs.
     pub requirement: GateRequirement,
 }
 
-/// The set of per-capability overrides.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityOverridePolicy {
     overrides: BTreeMap<String, GateRequirement>,
@@ -156,26 +119,18 @@ impl CapabilityOverridePolicy {
         Self::default()
     }
 
-    /// Install an override.
     pub fn set(&mut self, capability: &str, requirement: GateRequirement) {
         self.overrides.insert(capability.to_string(), requirement);
     }
 
-    /// Remove an override.
     pub fn remove(&mut self, capability: &str) -> bool {
         self.overrides.remove(capability).is_some()
     }
 
-    /// The override for a capability, if there is one.
     pub fn get(&self, capability: &str) -> Option<GateRequirement> {
         self.overrides.get(capability).copied()
     }
 
-    /// The requirement for a capability at an origin, with the override applied.
-    ///
-    /// An override replaces the matrix entry for every origin. That is what "override"
-    /// means, and it is why overrides are a separate mechanism from the matrix rather
-    /// than a special case in it.
     pub fn resolve(
         &self,
         matrix: &crate::trust::origin::OriginGateMatrix,
@@ -187,16 +142,12 @@ impl CapabilityOverridePolicy {
     }
 }
 
-/// Whether low-risk calls are approved without a human.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoApproveSetting {
-    /// Whether auto-approval is on.
     pub enabled: bool,
-    /// The highest risk level that may be auto-approved.
     pub max_risk: Option<phoenix_core::RiskLevel>,
 }
 impl AutoApproveSetting {
-    /// Whether a call of this risk may be auto-approved.
     pub fn allows(&self, risk: phoenix_core::RiskLevel) -> bool {
         if !self.enabled {
             return false;
@@ -261,7 +212,6 @@ mod tests {
             overrides.resolve(&matrix, "memory_read", Origin::Automation),
             GateRequirement::Ungated
         );
-        // A capability with no override still follows the matrix.
         assert_eq!(
             overrides.resolve(&matrix, "fs_write", Origin::Automation),
             GateRequirement::Forbidden

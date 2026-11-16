@@ -1,8 +1,3 @@
-//! Shared Google stream-chunk processing: the single Rust implementation of the chunk handler the
-//! TS duplicates across `google.ts` and `google-vertex.ts` — text/thinking part transitions with
-//! thought-signature retention, function-call tool calls, finish-reason mapping, and usage
-//! accounting.
-
 use serde_json::{Map, Value};
 
 use crate::event_stream::{AssistantMessageEvent, AssistantMessageEventWriter};
@@ -15,9 +10,7 @@ use crate::types::{
     Usage, UsageCost,
 };
 
-/// Streaming state shared by the Gemini and Vertex providers.
 pub struct GoogleStreamState {
-    /// Currently open block kind ("text" or "thinking").
     current_kind: Option<&'static str>,
     tool_call_counter: u64,
 }
@@ -61,8 +54,6 @@ impl GoogleStreamState {
         }
     }
 
-    /// Process one streamed `GenerateContentResponse` chunk.
-    // Long by design: mirrors the provider's stream shape.
     #[allow(clippy::too_many_lines)]
     pub fn handle_chunk(
         &mut self,
@@ -274,7 +265,6 @@ impl GoogleStreamState {
         Ok(())
     }
 
-    /// Close any remaining open block at end of stream.
     pub fn finish(&mut self, output: &AssistantMessage, writer: &AssistantMessageEventWriter) {
         self.close_current_block(output, writer);
     }

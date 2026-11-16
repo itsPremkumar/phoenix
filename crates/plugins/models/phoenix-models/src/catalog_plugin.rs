@@ -1,5 +1,3 @@
-//! Lifecycle plugin for the provider independent model catalog API.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;

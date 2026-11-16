@@ -1,96 +1,46 @@
-//! Owner-scoped remote MCP task contracts.
-
-/// MCP task row type (for phoenix-mcp and similar)
-/// Maps to a SurrealDB task record row type
-///
-/// This struct mirrors the fields needed by phoenix-mcp for MCP task records.
-/// For SurrealDB-backed operations, use the `SurrealMcpTaskRepository` from
-/// `phoenix_storage_surrealdb`.
 #[derive(Clone, Debug)]
 pub struct McpTaskRow {
-    /// The task's unique identifier
     pub id: String,
-    /// The owner of the task
     pub owner_id: String,
-    /// The thread ID the task belongs to
     pub thread_id: String,
-    /// The run ID associated with the task
     pub run_id: Option<String>,
-    /// The tool call identifier
     pub tool_call_id: Option<String>,
-    /// The server/agent name
     pub server_id: String,
-    /// The driver name
     pub driver_name: String,
-    /// The remote task ID from the driver
     pub remote_task_id: String,
-    /// The task name
     pub task_name: String,
-    /// The current status
     pub status: String,
-    /// The poll tool name
     pub poll_tool: String,
-    /// The cancel tool name
     pub cancel_tool: Option<String>,
-    /// The result JSON (optional)
     pub result_json: Option<String>,
-    /// The result preview (optional)
     pub result_preview: Option<String>,
-    /// Whether the result was truncated
     pub result_truncated: bool,
-    /// The result artifact JSON (optional)
     pub result_artifact_json: Option<String>,
-    /// The input required JSON (optional)
     pub input_required_json: Option<String>,
-    /// The driver data JSON
     pub driver_data_json: String,
-    /// The error string (optional)
     pub error: Option<String>,
-    /// Whether cancel was requested
     pub cancel_requested: bool,
-    /// Last polled at (optional)
     pub last_polled_at: Option<String>,
-    /// Last poll error (optional)
     pub last_poll_error: Option<String>,
-    /// Poll attempt count
     pub poll_attempt_count: u32,
-    /// Consecutive poll error count
     pub consecutive_poll_error_count: u32,
-    /// Next poll at time (optional)
     pub next_poll_at: Option<String>,
-    /// Cancel attempt count
     pub cancel_attempt_count: u32,
-    /// Last cancel error (optional)
     pub last_cancel_error: Option<String>,
-    /// Next cancel at time (optional)
     pub next_cancel_at: Option<String>,
-    /// Notification status
     pub notification_status: String,
-    /// Notification error (optional)
     pub notification_error: Option<String>,
-    /// Notification attempt count
     pub notification_attempt_count: u32,
-    /// Notification run ID (optional)
     pub notification_run_id: Option<String>,
-    /// Notification next at time (optional)
     pub notification_next_at: Option<String>,
-    /// Notification lease owner (optional)
     pub notification_lease_owner: Option<String>,
-    /// Notification lease expires at (optional)
     pub notification_lease_expires_at: Option<String>,
-    /// Notification dispatch attempt
     pub notification_dispatch_attempt: u32,
-    /// Notification capacity wait count
     pub notification_capacity_wait_count: u32,
-    /// Lease owner (optional)
     pub lease_owner: Option<String>,
-    /// Lease expires at (optional)
     pub lease_expires_at: Option<String>,
-    /// Completed at time (optional)
     pub completed_at: Option<String>,
-    /// Created at time
     pub created_at: String,
-    /// Updated at time
     pub updated_at: String,
 }
 
@@ -146,8 +96,6 @@ impl McpTaskRow {
     }
 }
 
-/// Async, owner-scoped contract implemented by the primary SurrealDB adapter.
-/// Scoping must produce a real restricted repository view, never a no-op fallback.
 #[async_trait::async_trait]
 pub trait McpTaskRepository: Send + Sync + 'static {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn McpTaskRepository>;

@@ -1,21 +1,3 @@
-//! Quiet delivery engine (Notifications v2, fork #50).
-//!
-//! Holds a deferred notification until the target session has been quiet
-//! for a window: no active turn, and `quiet_for` elapsed since the last
-//! observed turn end. Any turn activity restarts the clock. A starvation
-//! cap (`max_delay`) forces delivery — queueing into the running turn —
-//! so a permanently busy session cannot defer a notice forever.
-//!
-//! The quiet clock is PER TARGET, stored in the registry (not on a
-//! watcher's stack): every watcher for a target reads and restarts the
-//! same clock, and a batch sweep sees every entry's real window.
-//!
-//! Release is a per-target BATCH: when one deferred entry becomes due,
-//! every entry for the same target that is due under the same clock drains
-//! together — the first wakes the session, the rest ride the woken turn's
-//! boundaries. Route (and the fork #17/#19 channel-ownership gate)
-//! re-evaluates at fire time via `deliver_to_session`.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -25,23 +7,16 @@ use uuid::Uuid;
 use super::session_routes::{Delivery, deliver_to_session, turn_probe};
 use crate::agent::QueuedUserMessage;
 
-/// How often a watcher re-probes the target's turn state.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// A banked notification awaiting its quiet window.
 pub struct DeferredNotify {
     pub msg: QueuedUserMessage,
     pub quiet_for: Duration,
     pub max_delay: Duration,
-    /// Birth of THIS entry — the starvation cap runs per entry, so a
-    /// late-arriving entry is not starved by an older one's clock.
     pub created_at: Instant,
 }
 
-/// Per-target state: the shared quiet clock plus that target's entries.
 struct TargetState {
-    /// Last instant the target was observed mid-turn (or the first defer
-    /// for this target — conservative: a fresh target waits a full window).
     last_busy: Instant,
     entries: HashMap<Uuid, DeferredNotify>,
 }
@@ -51,9 +26,6 @@ fn registry() -> &'static Mutex<HashMap<Uuid, TargetState>> {
     CELL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Bank a notification for quiet delivery; returns its id (the cancel/list
-/// handle). The watcher task lives in the tokio runtime that spawned it —
-/// the same process that owns the target session, so probes stay valid.
 pub fn defer_quiet(
     target: Uuid,
     msg: QueuedUserMessage,
@@ -78,11 +50,6 @@ pub fn defer_quiet(
     id
 }
 
-/// Cancel a deferred notification before it fires. `false` = already
-/// delivered, already cancelled, or unknown id (`too_late` in the v2
-/// verdict vocabulary).
-/// No lib consumer yet — the `cancel` action rides a later enum value
-/// (fork #50); the id returned by `defer_quiet` is the handle.
 #[cfg_attr(not(test), expect(dead_code))]
 pub fn cancel_deferred(id: Uuid) -> bool {
     let Ok(mut guard) = registry().lock() else {
@@ -97,10 +64,6 @@ pub fn cancel_deferred(id: Uuid) -> bool {
     false
 }
 
-/// Due predicate, pure so the window math is pinable by tests.
-///
-/// Due when the starvation cap is hit regardless of turn state (forced
-/// delivery), or when the target is idle AND the quiet window has elapsed.
 pub fn is_due(
     mid_turn: bool,
     quiet_elapsed: Duration,
@@ -114,8 +77,6 @@ pub fn is_due(
     !mid_turn && quiet_elapsed >= quiet_for
 }
 
-/// Watch one deferred entry; on the first due sweep for its target, drain
-/// every due entry for that target in one batch.
 async fn watch(id: Uuid, target: Uuid, poll: Duration) {
     loop {
         tokio::time::sleep(poll).await;
@@ -123,18 +84,13 @@ async fn watch(id: Uuid, target: Uuid, poll: Duration) {
         let mid_turn = turn_probe(target).is_some_and(|probe| probe());
 
         let Some(batch) = sweep(id, target, now, mid_turn) else {
-            continue; // not due yet (or own entry already gone)
+            continue;
         };
         release_batch(target, batch, mid_turn);
         return;
     }
 }
 
-/// Check + collect under one lock: due-ness of the firing entry and of
-/// every same-target entry under the SHARED clock. Returns `None` while
-/// waiting; `Some(batch)` exactly once, with the entries removed from the
-/// registry (empty target states pruned). An already-vanished firing entry
-/// yields `Some(vec![])` — the watcher stops without delivering.
 fn sweep(
     firing_id: Uuid,
     target: Uuid,
@@ -147,10 +103,9 @@ fn sweep(
             return None;
         };
         let Some(state) = guard.get_mut(&target) else {
-            return Some(Vec::new()); // target state gone — everything delivered/cancelled
+            return Some(Vec::new());
         };
         if mid_turn {
-            // Any turn activity restarts the quiet clock.
             state.last_busy = now;
         }
         let quiet_elapsed = now.duration_since(state.last_busy);
@@ -187,11 +142,6 @@ fn sweep(
     fired.then_some(batch)
 }
 
-/// Deliver a drained batch. The first entry wakes (`interrupt=false`)
-/// unless the target is mid-turn at fire time — then ALL ride the running
-/// turn (`interrupt=true`, the starvation cap's forced delivery);
-/// subsequent entries always ride. The channel-ownership gate
-/// re-evaluates per delivery inside `deliver_to_session`.
 fn release_batch(target: Uuid, batch: Vec<(Uuid, DeferredNotify)>, mid_turn: bool) {
     for (idx, (id, entry)) in batch.into_iter().enumerate() {
         let interrupt = mid_turn || idx > 0;
@@ -211,8 +161,6 @@ fn release_batch(target: Uuid, batch: Vec<(Uuid, DeferredNotify)>, mid_turn: boo
     }
 }
 
-/// External v2 state name for a delivery outcome (diagnostics only here;
-/// the tool-level mapping lives in the session_notify tool).
 fn outcome_state(delivery: &Delivery) -> &'static str {
     match delivery {
         Delivery::Delivered => "delivered",

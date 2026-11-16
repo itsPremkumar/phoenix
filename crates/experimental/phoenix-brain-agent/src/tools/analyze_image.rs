@@ -1,9 +1,3 @@
-//! Analyze Image Tool
-//!
-//! Analyzes image files or URLs using vision-capable models.
-//! Two backends: Google Gemini (default) or provider-native vision model
-//! (uses the same OpenAI-compatible API with a vision-capable model).
-
 use super::error::resolve_tool_path;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -11,7 +5,6 @@ use serde_json::Value;
 
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-/// Image vision/analysis tool using Google Gemini
 pub struct AnalyzeImageTool {
     api_key: String,
     model: String,
@@ -79,9 +72,7 @@ impl Tool for AnalyzeImageTool {
             .unwrap_or("Describe this image in detail.")
             .to_string();
 
-        // Build the image part — either base64 from file or URL
         let image_part = if image_src.starts_with("http://") || image_src.starts_with("https://") {
-            // Fetch URL and convert to base64
             let client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
@@ -125,7 +116,6 @@ impl Tool for AnalyzeImageTool {
                 }
             })
         } else {
-            // Local file
             let resolved_path = resolve_tool_path(&image_src, &context.working_dir());
             let resolved_str = resolved_path.to_string_lossy().to_string();
 
@@ -146,7 +136,6 @@ impl Tool for AnalyzeImageTool {
             })
         };
 
-        // Build Gemini vision request
         let url = format!("{}/models/{}:generateContent", GEMINI_BASE_URL, self.model);
 
         let body = serde_json::json!({
@@ -182,7 +171,6 @@ impl Tool for AnalyzeImageTool {
         let status = response.status().as_u16();
         tracing::info!("analyze_image: Gemini HTTP status={}", status);
 
-        // Read body as text first so we can log it on failure
         let body_text = response.text().await.map_err(|e| {
             super::error::ToolError::Execution(format!("Failed to read response body: {}", e))
         })?;
@@ -207,7 +195,6 @@ impl Tool for AnalyzeImageTool {
             ))
         })?;
 
-        // Extract text response
         let empty_vec = vec![];
         let candidates = json["candidates"].as_array().unwrap_or(&empty_vec);
         let mut result_text = String::new();

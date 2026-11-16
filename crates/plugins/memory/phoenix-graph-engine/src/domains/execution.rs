@@ -1,8 +1,3 @@
-//! Execution Graph Domain (EG) Specification.
-//!
-//! Models what Phoenix is doing: Goals, Plans, Tasks, AgentRuns, Checkpoints, and Artifacts.
-//! Enforces durable state transitions and idempotency guarantees.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

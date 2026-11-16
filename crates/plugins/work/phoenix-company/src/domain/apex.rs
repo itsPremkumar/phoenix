@@ -1,5 +1,3 @@
-//! Apex executive steering loops and autonomous directives.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

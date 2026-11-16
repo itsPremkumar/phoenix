@@ -1,51 +1,22 @@
-//! Micro-compaction.
-//!
-//! Full compaction replaces the older turns with a model-written summary, which costs a model
-//! call and is lossy in a way that is hard to undo. Most of the bulk in a long agent thread is
-//! not the prose: it is the tool output. Micro-compaction prunes the *old* tool results in
-//! place, keeping their call/result pairing intact, and leaves every message where it was.
-//!
-//! The rules are deliberately conservative:
-//!
-//! * only `tool` messages are touched;
-//! * the newest `keep_recent` results are never touched, because the model is about to use
-//!   them;
-//! * a small result is kept — the marker would be longer than the content;
-//! * an already-pruned result is left alone, so a second pass is a no-op;
-//! * the marker names the tool and the size, so the model knows that something existed and
-//!   can ask for it again.
-//!
-//! Micro-compaction never replaces the message: the result keeps its `tool_call_id`, so a
-//! provider that validates call/result pairing still sees a well-formed conversation.
-
 use phoenix_core::{ContentPart, Message, Role};
 
-/// The prefix of the marker that replaces a pruned tool result.
 pub const MICRO_PRUNED_PREFIX: &str = "[tool output omitted:";
 
-/// How many of the newest tool results are protected.
 pub const DEFAULT_KEEP_RECENT_TOOL_RESULTS: usize = 4;
 
-/// The smallest result worth pruning. A smaller result is kept: the marker costs bytes too.
 pub const DEFAULT_MIN_TOOL_RESULT_BYTES: usize = 1_024;
 
-/// A planned micro-compaction.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MicroCompactionPlan {
-    /// The history with the old tool results replaced by markers.
     pub messages: Vec<Message>,
-    /// How many tool results were pruned.
     pub pruned: usize,
-    /// How many bytes the pruning removed, net of the markers that replaced the results.
     pub saved_bytes: usize,
 }
 
-/// Whether a tool result has already been pruned by micro-compaction.
 pub fn is_pruned(message: &Message) -> bool {
     message.role == Role::Tool && message.text().trim_start().starts_with(MICRO_PRUNED_PREFIX)
 }
 
-/// The marker that replaces one tool result.
 pub fn marker(message: &Message) -> String {
     let tool = message.name.as_deref().unwrap_or("tool");
     format!(
@@ -54,10 +25,6 @@ pub fn marker(message: &Message) -> String {
     )
 }
 
-/// Plan a micro-compaction.
-///
-/// Returns `None` when there is nothing to do: fewer than `keep_recent` tool results, or no
-/// old result large enough to be worth pruning.
 pub fn plan(
     history: &[Message],
     keep_recent: usize,
@@ -69,8 +36,6 @@ pub fn plan(
         .filter(|(_, message)| message.role == Role::Tool && !is_pruned(message))
         .map(|(index, _)| index)
         .collect();
-    // The newest results are the ones the model is working from. If there are not more than
-    // `keep_recent` of them, there is nothing old enough to prune.
     if candidates.len() <= keep_recent {
         return None;
     }
@@ -82,7 +47,6 @@ pub fn plan(
         let message = &messages[index];
         let size = message.text().len();
         let replacement = marker(message);
-        // A result that is not bigger than its marker is not worth replacing.
         if size < min_bytes || size <= replacement.len() {
             continue;
         }
@@ -161,8 +125,6 @@ mod tests {
             tool("fs_read", &"y".repeat(4_000)),
             tool("fs_read", &"z".repeat(4_000)),
         ];
-        // The first result is old enough, but it is smaller than the threshold, so there is
-        // nothing to prune and the plan is absent.
         assert!(plan(&history, 2, 1_024).is_none());
     }
 

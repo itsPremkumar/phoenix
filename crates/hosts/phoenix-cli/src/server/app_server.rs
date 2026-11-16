@@ -1,10 +1,3 @@
-//! `phoenix app-server` — a newline-delimited JSON-RPC 2.0 server over stdio.
-//!
-//! This is the editor/agent integration surface: a client connects, creates a conversation,
-//! sends user turns and receives the same item events the exec pipeline emits. The protocol
-//! subset is deliberately small and stable: `initialize`, `newConversation`, `sendUserTurn`,
-//! `listConversations`, `interrupt`, `shutdown`.
-
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
@@ -17,7 +10,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::exec::open_store;
 
-/// A JSON-RPC request from a client.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Request {
     #[serde(default)]
@@ -29,10 +21,6 @@ pub struct Request {
 
 use serde_json::{json, Value};
 
-/// Run `phoenix app-server client` — a scripted round-trip against the app server.
-///
-/// The command is the SDK's worked example: it starts the server, creates a
-/// conversation, reads it back and shuts it down.
 pub fn client() -> Result<()> {
     let mut client = crate::app_server_client::AppServerClient::start()?;
     let initialized = client.call("initialize", serde_json::json!({}))?;
@@ -51,11 +39,6 @@ pub fn client() -> Result<()> {
     Ok(())
 }
 
-/// Run the app server over a local socket instead of stdio.
-///
-/// The daemon lets an editor connect to a long-lived Phoenix instead of spawning one per
-/// session. The socket is a named pipe on Windows and a Unix socket elsewhere, and it lives
-/// under the Phoenix home directory.
 #[cfg(not(windows))]
 pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
     let config = Config::load().unwrap_or_default();
@@ -77,13 +60,11 @@ pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
     }
 }
 
-/// Bind the platform's local socket.
 #[cfg(unix)]
 async fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
     tokio::net::UnixListener::bind(path).with_context(|| format!("cannot bind {}", path.display()))
 }
 
-/// Wait for the next client on a Unix socket.
 #[cfg(unix)]
 async fn accept_one(listener: &tokio::net::UnixListener) -> Result<tokio::net::UnixStream> {
     let (stream, _peer) = listener
@@ -93,7 +74,6 @@ async fn accept_one(listener: &tokio::net::UnixListener) -> Result<tokio::net::U
     Ok(stream)
 }
 
-/// Run the daemon over a named pipe.
 #[cfg(windows)]
 pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
@@ -114,21 +94,18 @@ pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
             .context("cannot accept a connection")?;
         let (reader, writer) = tokio::io::split(server);
         serve_connection(config.clone(), store.clone(), reader, writer).await?;
-        // The next connection needs a fresh instance; the first one claimed the name.
         server = ServerOptions::new()
             .create(&name)
             .with_context(|| format!("cannot create the named pipe {name}"))?;
     }
 }
 
-/// The state every daemon connection needs.
 async fn daemon_state() -> Result<(Config, Store)> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = open_store(&config, false).await?;
     Ok((config, store))
 }
 
-/// Serve one connection until the client disconnects.
 async fn serve_connection<R, W>(
     config: Config,
     store: Store,
@@ -196,21 +173,12 @@ where
     Ok(())
 }
 
-/// Run the app server until the client disconnects.
-///
-/// The dispatch is async: the CLI drives every command on one runtime, and a
-/// nested runtime here would panic (the serving loop is already async).
 pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = open_store(&config, false).await?;
     serve(config, store).await
 }
 
-/// Print the startup requirements as JSON without starting the server.
-///
-/// This is the one-shot configuration discovery an editor performs before it decides
-/// whether it can talk to Phoenix at all: it validates the configuration and reports the
-/// providers, models, tools and workspace roots that are available.
 pub fn print_startup_config() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let errors = config.validate();
@@ -273,11 +241,6 @@ pub fn print_startup_config() -> Result<()> {
     Ok(())
 }
 
-/// The JSON-RPC contracts this server implements.
-///
-/// The contract is generated from the same names the dispatcher accepts. An editor reads it
-/// to learn the parameter shape without a hand-written client, and a test asserts that every
-/// method in the dispatcher is named here.
 pub fn contracts() -> Value {
     json!({
         "protocolVersion": "1.0",
@@ -346,7 +309,6 @@ pub fn contracts() -> Value {
     })
 }
 
-/// Print the JSON-RPC contracts and exit.
 pub fn print_contracts() -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&contracts())?);
     Ok(())
@@ -424,20 +386,14 @@ async fn serve(config: Config, store: Store) -> Result<()> {
     Ok(())
 }
 
-/// The server state for one connection.
 pub struct AppServer {
     store: Store,
     agent: AgentRunner,
     threads: Vec<ThreadId>,
-    /// The threads the client subscribed to. A thread that is not subscribed receives no
-    /// notifications.
     subscribed: Vec<ThreadId>,
-    /// The dynamic tools the client registered. The model may call them; the server then
-    /// asks the client to run them.
     dynamic_tools: Vec<DynamicTool>,
 }
 
-/// A tool the client provides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DynamicTool {
     pub name: String,
@@ -606,7 +562,6 @@ impl AppServer {
         }
     }
 
-    /// The dynamic tools the client registered, in the shape the model catalog expects.
     pub fn dynamic_tool_specs(&self) -> Vec<phoenix_core::ToolSpec> {
         self.dynamic_tools
             .iter()
@@ -635,7 +590,6 @@ impl AppServer {
     }
 }
 
-/// Read the text of a persisted message row.
 fn message_text(parts: &str) -> String {
     serde_json::from_str::<Vec<ContentPart>>(parts)
         .ok()
@@ -652,7 +606,6 @@ fn message_text(parts: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Render a persisted assistant message as protocol items.
 fn items_from_message(row: &MessageRow) -> Vec<Value> {
     let mut items = Vec::new();
     if let Ok(parts) = serde_json::from_str::<Vec<ContentPart>>(&row.parts) {

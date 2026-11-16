@@ -1,13 +1,3 @@
-//! Typed SurrealDB access for the cognition tables.
-//!
-//! The module follows the store's own rules: record ids are never interpolated into
-//! query strings (the SDK's typed entry points and bound parameters escape them),
-//! every statement is `.check()`ed by the engine, and every read repeats the owner
-//! predicate so one tenant's cognition never crosses into another's.
-//!
-//! Datetimes cross the boundary as SurrealDB `Datetime`s and as RFC 3339 strings in
-//! the domain records, matching the rest of Phoenix.
-
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use phoenix_storage_surrealdb::engine::{optional, value, SurrealEngine};
@@ -21,25 +11,21 @@ use phoenix_storage_surrealdb::schema::{
 
 use crate::cognition_engine::types::*;
 
-/// The typed access layer over the cognition tables.
 #[derive(Clone)]
 pub struct CognitionRepo {
     engine: SurrealEngine,
 }
 
-/// The current time as a SurrealDB datetime.
 pub fn now_datetime() -> Datetime {
     Datetime::now()
 }
 
-/// Parse an RFC 3339 timestamp into a SurrealDB datetime.
 pub fn datetime_from_rfc3339(value: &str) -> CognitionResult<Datetime> {
     value
         .parse::<Datetime>()
         .map_err(|error| CognitionError::Record(format!("invalid RFC3339 datetime: {error}")))
 }
 
-/// Normalize an entity or subject name: trimmed, lowercased, inner whitespace folded.
 pub fn normalize_name(name: &str) -> String {
     name.split_whitespace()
         .collect::<Vec<_>>()
@@ -51,8 +37,6 @@ fn uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-// The internal SurrealDB row shapes. They mirror the schema fields; the domain
-// records in `types` carry strings instead of `Datetime`s.
 macro_rules! cognition_rows {
     ($($name:ident { $($field:ident : $ty:ty),+ $(,)? }),+ $(,)?) => {
         $(#[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
@@ -229,13 +213,10 @@ cognition_rows! {
 }
 
 impl CognitionRepo {
-    /// Open the repo over an already-open engine. The schema is applied by the
-    /// engine on open; this module never defines tables itself.
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
 
-    /// The engine underneath, for live queries and one-off statements.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
@@ -244,10 +225,6 @@ impl CognitionRepo {
         RecordId::new(MEMORY_ENTITY_TABLE, record_id)
     }
 
-    // ------------------------------------------------------------------ graph
-
-    /// Create or observe an entity by name. Observing bumps the observation count,
-    /// refreshes `last_seen_at` and lifts salience by 10% toward 1.
     pub async fn upsert_entity(
         &self,
         owner: &OwnerScope,
@@ -337,7 +314,6 @@ impl CognitionRepo {
         Ok(record)
     }
 
-    /// Read an entity by (normalized) name.
     pub async fn get_entity_by_name(
         &self,
         owner: &OwnerScope,
@@ -359,7 +335,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().next().map(entity_from_row))
     }
 
-    /// Full-text entity lookup over the normalized names.
     pub async fn search_entities(
         &self,
         owner: &OwnerScope,
@@ -384,12 +359,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(entity_from_row).collect())
     }
 
-    /// Assert a fact edge between two (possibly new) entities.
-    ///
-    /// A currently-valid duplicate (same endpoints and kind) strengthens the
-    /// existing fact's confidence instead of creating a parallel edge; a contradicting
-    /// restatement at a later event time invalidates the old edge and records the new
-    /// one, keeping the graph's history.
     pub async fn relate_fact(
         &self,
         owner: &OwnerScope,
@@ -406,7 +375,6 @@ impl CognitionRepo {
             Some(stamp) => datetime_from_rfc3339(stamp)?,
             None => now.clone(),
         };
-        // A duplicate assertion strengthens the existing fact.
         let duplicates: Vec<FactRow> = self
             .engine
             .query_with(
@@ -453,8 +421,6 @@ impl CognitionRepo {
                 .map_err(storage)?;
             fact_id = row.fact_id;
         } else {
-            // An assertion that restates the same endpoints and kind with a later
-            // event time invalidates the older fact (Zep's invalidation, not delete).
             if input.t_valid.is_some() {
                 let superseded: Vec<FactRow> = self
                     .engine
@@ -525,7 +491,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Invalidate a fact: the event-time end of its validity. History is kept.
     pub async fn invalidate_fact(
         &self,
         owner: &OwnerScope,
@@ -549,7 +514,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// The out-edges of one entity that are still valid.
     pub async fn outgoing_facts(
         &self,
         owner: &OwnerScope,
@@ -575,9 +539,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(fact_from_row).collect())
     }
 
-    /// Project the currently-valid fact graph into memory for PPR and community
-    /// detection. The projection is bounded by a cap so a runaway graph cannot take
-    /// the process down; the cap is generous for local use.
     pub async fn load_graph(
         &self,
         owner: &OwnerScope,
@@ -640,9 +601,6 @@ impl CognitionRepo {
         })
     }
 
-    // ------------------------------------------------------------ reflections
-
-    /// Append a node to the reflection tree.
     pub async fn insert_reflection(
         &self,
         owner: &OwnerScope,
@@ -691,7 +649,6 @@ impl CognitionRepo {
         })
     }
 
-    /// The reflection tree, shallowest first.
     pub async fn list_reflections(
         &self,
         owner: &OwnerScope,
@@ -730,10 +687,6 @@ impl CognitionRepo {
             .collect())
     }
 
-    // ------------------------------------------------------------ communities
-
-    /// Persist one community-detection run's output, replacing the previous
-    /// generation for the owner and scope.
     pub async fn save_communities(
         &self,
         owner: &OwnerScope,
@@ -786,7 +739,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// The latest communities.
     pub async fn list_communities(
         &self,
         owner: &OwnerScope,
@@ -819,9 +771,6 @@ impl CognitionRepo {
             .collect())
     }
 
-    // --------------------------------------------------------------- profiles
-
-    /// Read a profile, creating an empty one when absent.
     pub async fn upsert_profile(
         &self,
         owner: &OwnerScope,
@@ -881,7 +830,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Write a profile back, bumping its version.
     pub async fn save_profile(
         &self,
         owner: &OwnerScope,
@@ -915,7 +863,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// List profiles, most recently updated first.
     pub async fn list_profiles(
         &self,
         owner: &OwnerScope,
@@ -937,9 +884,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(profile_from_row).collect())
     }
 
-    // ----------------------------------------------------------------- affect
-
-    /// Read one agent's affect state.
     pub async fn get_affect(
         &self,
         owner_id: &str,
@@ -966,7 +910,6 @@ impl CognitionRepo {
         }))
     }
 
-    /// Write one agent's affect state.
     pub async fn save_affect(
         &self,
         owner_id: &str,
@@ -998,9 +941,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    // ----------------------------------------------------------------- bandit
-
-    /// The per-strategy statistics, seeding missing arms at zero.
     pub async fn bandit_stats(&self, owner: &OwnerScope) -> CognitionResult<Vec<StrategyStats>> {
         let rows: Vec<BanditRow> = self
             .engine
@@ -1035,7 +975,6 @@ impl CognitionRepo {
         Ok(out)
     }
 
-    /// Persist one arm's statistics.
     pub async fn save_bandit_stats(
         &self,
         owner: &OwnerScope,
@@ -1071,7 +1010,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// Record usefulness feedback for a recall trace.
     pub async fn record_feedback(
         &self,
         owner: &OwnerScope,
@@ -1103,10 +1041,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    // -------------------------------------------------------------- blackboard
-
-    /// Write to a swarm's blackboard. A keyed write supersedes the active entry
-    /// with the same key; an unkeyed write just appends.
     pub async fn board_write(
         &self,
         owner: &OwnerScope,
@@ -1214,7 +1148,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Read a board's active entries.
     pub async fn board_list(
         &self,
         owner: &OwnerScope,
@@ -1279,7 +1212,6 @@ impl CognitionRepo {
             .collect())
     }
 
-    /// Full-text search over one board.
     pub async fn board_search(
         &self,
         owner: &OwnerScope,
@@ -1323,9 +1255,6 @@ impl CognitionRepo {
             .collect())
     }
 
-    // -------------------------------------------------------------- unknowns
-
-    /// Record (or find) a known unknown by its question text.
     pub async fn upsert_unknown(
         &self,
         owner: &OwnerScope,
@@ -1383,7 +1312,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Write an unknown back (state transitions, answers).
     pub async fn save_unknown(
         &self,
         owner: &OwnerScope,
@@ -1415,7 +1343,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// List unknowns in a state, most salient first.
     pub async fn list_unknowns(
         &self,
         owner: &OwnerScope,
@@ -1447,9 +1374,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(unknown_from_row).collect())
     }
 
-    // -------------------------------------------------------------- cue hits
-
-    /// Log a fired prospective cue.
     pub async fn log_cue_hit(&self, owner: &OwnerScope, hit: &CueHit) -> CognitionResult<()> {
         let record_id = uuid();
         let record_id_value = record_id.clone();
@@ -1475,16 +1399,12 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// Whether a prospective already fired within the window, so cues do not
-    /// refire every step.
     pub async fn has_recent_cue_hit(
         &self,
         owner: &OwnerScope,
         prospective_id: &str,
         within_seconds: i64,
     ) -> CognitionResult<bool> {
-        // The cutoff is computed in Rust and passed as a datetime; SurrealQL
-        // duration literals cannot cross the wire as bound strings.
         let cutoff =
             (chrono::Utc::now() - chrono::Duration::seconds(within_seconds.max(0))).to_rfc3339();
         let cutoff = datetime_from_rfc3339(&cutoff)?;
@@ -1506,9 +1426,6 @@ impl CognitionRepo {
         Ok(rows.first().map(|row| row.count > 0).unwrap_or(false))
     }
 
-    // ---------------------------------------------------------------- sensory
-
-    /// Persist a snapshot of the in-process sensory ring buffer.
     pub async fn save_sensory_snapshot(
         &self,
         owner_id: &str,
@@ -1536,9 +1453,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    // ---------------------------------------------------------------- working
-
-    /// Save one page of the paged working set.
     pub async fn save_working_page(
         &self,
         owner_id: &str,
@@ -1573,9 +1487,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    // --------------------------------------------------------------- handoffs
-
-    /// Create a memory handoff to another agent.
     pub async fn create_handoff(
         &self,
         owner: &OwnerScope,
@@ -1624,7 +1535,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Consume (mark read) one open handoff addressed to the agent.
     pub async fn consume_handoff(
         &self,
         owner: &OwnerScope,
@@ -1671,7 +1581,6 @@ impl CognitionRepo {
         }))
     }
 
-    /// The open handoffs addressed to one agent.
     pub async fn open_handoffs(
         &self,
         owner: &OwnerScope,
@@ -1706,12 +1615,6 @@ impl CognitionRepo {
             .collect())
     }
 
-    // ------------------------------------------------- tool-facing records
-
-    /// Write a durable note (the `memory_write` verb).
-    ///
-    /// The kind maps onto the memory taxonomy: `fact` lands as semantic,
-    /// `insight` as reflective, everything else as a plain note.
     pub async fn write_note(
         &self,
         owner: &OwnerScope,
@@ -1746,10 +1649,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// Mark a durable record dormant (the `memory_forget` verb).
-    ///
-    /// Forgetting is a write, not a delete: the record stays queryable in the
-    /// audit surface and can be revived by hand.
     pub async fn dormant_record(&self, owner: &OwnerScope, record_id: &str) -> CognitionResult<()> {
         self.engine
             .execute_with(
@@ -1767,18 +1666,12 @@ impl CognitionRepo {
         Ok(())
     }
 
-    // ----------------------------------------------------------------- counts
-
-    /// One scalar count from any table, owner-scoped.
     pub async fn count(
         &self,
         owner: &OwnerScope,
         table: &str,
         extra_predicate: Option<&str>,
     ) -> CognitionResult<i64> {
-        // The table name comes from Phoenix's own schema constants, never from
-        // user input; only the optional predicate is composed, and it is a
-        // compile-time string in this crate.
         let sql = match extra_predicate {
             Some(predicate) => format!(
                 "SELECT count() AS count FROM {table} WHERE owner_id = $owner \
@@ -1812,8 +1705,6 @@ fn fact_row_id(fact_id: &str) -> RecordId {
 }
 
 fn affect_record_id(owner_id: &str, agent_id: &str) -> String {
-    // SurrealDB record ids can carry any string; the colon form keeps the pair
-    // readable. `⟨…⟩` escaping is handled by the SDK when the id is bound.
     format!("{owner_id}:{agent_id}")
 }
 
@@ -1896,20 +1787,9 @@ fn unknown_from_row(row: UnknownRow) -> UnknownRecord {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Phase 2: the skill library, the hierarchy, agent models, calibration,
-// live subscriptions and versioned history.
-// ---------------------------------------------------------------------------
-
-/// A time-travel read: the rows as they were at a moment, with a flag saying
-/// whether the engine honored the version clause or the read degraded to an
-/// as-of filter over creation times.
 #[derive(Debug, Clone)]
 pub struct HistoryRead<T> {
-    /// The rows the engine returned.
     pub rows: Vec<T>,
-    /// True when the engine answered from the versionstamps; false when the
-    /// read degraded to a `created_at <= at` filter (deletions invisible).
     pub exact: bool,
 }
 
@@ -1977,11 +1857,7 @@ fn blackboard_from_row(row: BlackboardRow) -> BlackboardRecord {
 }
 
 impl CognitionRepo {
-    // ------------------------------------------------------------ skills
 
-    /// Create (or update) a skill by name. Updating an existing skill bumps
-    /// its version and keeps its outcome ledger — editing a skill's steps is
-    /// not the same as relearning it.
     pub async fn upsert_skill(
         &self,
         owner: &OwnerScope,
@@ -2089,8 +1965,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Search the library by BM25 over names and descriptions, restricted to a
-    /// status when given.
     pub async fn search_skills(
         &self,
         owner: &OwnerScope,
@@ -2126,7 +2000,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(skill_from_row).collect())
     }
 
-    /// List skills by status, most recently updated first.
     pub async fn list_skills(
         &self,
         owner: &OwnerScope,
@@ -2158,9 +2031,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(skill_from_row).collect())
     }
 
-    /// Record one outcome for a skill: a success extends the success streak and
-    /// resets the failure streak, and vice versa. The caller decides what the
-    /// new streaks mean for the status.
     pub async fn record_skill_outcome(
         &self,
         owner: &OwnerScope,
@@ -2211,7 +2081,6 @@ impl CognitionRepo {
         Ok(record)
     }
 
-    /// Move a skill through its lifecycle.
     pub async fn set_skill_status(
         &self,
         owner: &OwnerScope,
@@ -2236,9 +2105,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    // ---------------------------------------------------------- hierarchy
-
-    /// Append a node to the summary tree.
     pub async fn insert_hierarchy_node(
         &self,
         owner: &OwnerScope,
@@ -2306,7 +2172,6 @@ impl CognitionRepo {
         })
     }
 
-    /// List nodes at one level, newest first.
     pub async fn list_hierarchy(
         &self,
         owner: &OwnerScope,
@@ -2330,9 +2195,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(hierarchy_from_row).collect())
     }
 
-    // ------------------------------------------------------- agent models
-
-    /// Read (or create) one agent's model of another.
     pub async fn upsert_agent_model(
         &self,
         owner: &OwnerScope,
@@ -2392,11 +2254,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Write a model back (trust, tags, ledger).
-    ///
-    /// The update goes by natural key, not by record id: the model's row was
-    /// created under a uuid, and the unique (owner, scope, subject, observer)
-    /// index must see exactly one row per pair.
     pub async fn save_agent_model(
         &self,
         owner: &OwnerScope,
@@ -2430,7 +2287,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// One observer's models, most-trusted first.
     pub async fn list_agent_models(
         &self,
         owner: &OwnerScope,
@@ -2455,9 +2311,6 @@ impl CognitionRepo {
         Ok(rows.into_iter().map(agent_model_from_row).collect())
     }
 
-    // -------------------------------------------------------- calibration
-
-    /// Record a predicted confidence; the outcome comes later.
     pub async fn record_calibration(
         &self,
         owner: &OwnerScope,
@@ -2497,7 +2350,6 @@ impl CognitionRepo {
         })
     }
 
-    /// Settle a prediction with its outcome, writing the Brier score.
     pub async fn resolve_calibration(
         &self,
         owner: &OwnerScope,
@@ -2542,8 +2394,6 @@ impl CognitionRepo {
         Ok(())
     }
 
-    /// The running calibration: (resolved count, mean Brier). The mean is the
-    /// agent's calibration score — lower is better calibrated.
     pub async fn calibration_stats(
         &self,
         owner: &OwnerScope,
@@ -2577,14 +2427,6 @@ impl CognitionRepo {
         Ok((count, mean))
     }
 
-    // ---------------------------------------------------- live + versioned
-
-    /// Subscribe to a swarm's blackboard pushes.
-    ///
-    /// This is the phase-2 upgrade over polling: the engine pushes each change
-    /// Live push stream over `memory_blackboard` for swarm collaboration.
-    /// Uses `db.select("memory_blackboard").live()` + Rust owner/swarm filtering
-    /// so notifications are delivered in-process on SurrealDB 4.0.1.
     pub async fn subscribe_blackboard(
         &self,
         owner: &OwnerScope,
@@ -2604,9 +2446,6 @@ impl CognitionRepo {
         .map_err(|error| CognitionError::Storage(format!("cannot open the live query: {error}")))
     }
 
-    /// A board as it was at a moment: a `VERSION` read against SurrealKV's
-    /// versionstamps, degrading to a created-at filter when the engine does
-    /// not honor the clause.
     pub async fn board_history_at(
         &self,
         owner: &OwnerScope,

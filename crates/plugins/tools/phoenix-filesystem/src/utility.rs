@@ -1,19 +1,10 @@
-//! Small deterministic utilities that do not reach a provider or the network.
-//!
-//! These are the "breadth" tools: filesystem verbs that are too narrow for `fs_write`, and
-//! pure text/time/UUID/URL helpers. They are advertised only when their prerequisites are
-//! configured (`fs_*` needs a workspace jail), and every path goes through the same
-//! [`PathJail`] as the rest of the built-ins.
-
 use base64::Engine as _;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_security::PathJail;
 use serde_json::{json, Map, Value};
 use sha1::Digest as _;
 
-/// The largest file `fs_checksum` and `fs_copy` will read.
 const MAX_UTILITY_FILE_BYTES: u64 = 8 * 1024 * 1024;
-/// The largest text any pure-text tool will hash, encode or match.
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 
 pub const FS_STAT_TOOL: &str = "fs_stat";
@@ -44,17 +35,10 @@ const ALL_TOOLS: &[&str] = &[
     URL_TOOL,
 ];
 
-/// Whether `name` belongs to this module. Used by the registry dispatch.
 pub fn is_tool(name: &str) -> bool {
     ALL_TOOLS.contains(&name)
 }
 
-/// The tools this module contributes.
-///
-/// The whole group belongs to the workspace toolkit: the filesystem verbs need the jail, and
-/// the pure-text helpers are the rest of the same set. It is advertised as a unit, so a
-/// registry without a workspace has no utilities at all and a registry that mounts the
-/// filesystem plugin cannot register the same name twice.
 pub fn specs(workspace_available: bool) -> Vec<ToolSpec> {
     if !workspace_available {
         return Vec::new();
@@ -182,7 +166,6 @@ pub fn specs(workspace_available: bool) -> Vec<ToolSpec> {
     specs
 }
 
-/// Execute one utility tool. Callers must have checked [`is_tool`] first.
 pub fn execute(name: &str, arguments: &Value, jail: Option<&PathJail>) -> ToolOutput {
     let Some(object) = arguments.as_object() else {
         return ToolOutput::error("arguments must be a JSON object");
@@ -647,7 +630,6 @@ mod tests {
         assert!(!root.path().join("one.txt").exists());
         assert!(!execute(FS_DELETE_TOOL, &json!({"path":"three.txt"}), Some(&jail)).is_error);
 
-        // Every path helper is jailed.
         for tool in [FS_STAT_TOOL, FS_DELETE_TOOL, FS_CHECKSUM_TOOL] {
             let output = execute(tool, &json!({"path":"../outside"}), Some(&jail));
             assert!(output.is_error, "{tool} accepted an escaping path");
@@ -746,8 +728,6 @@ mod tests {
 
     #[test]
     fn the_group_is_advertised_only_with_a_workspace() {
-        // The whole group belongs to the workspace toolkit, so a registry without a
-        // workspace has no utilities at all.
         assert!(specs(false).is_empty());
         assert_eq!(specs(true).len(), ALL_TOOLS.len());
     }

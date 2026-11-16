@@ -65,52 +65,26 @@ macro_rules! pipeline_with_new_stream {
     };
 }
 
-/// The default batch size for batch processing.
 const DEFAULT_BATCH_SIZE: usize = 256;
 
-/// A pipeline for indexing files, adding metadata, chunking, transforming, embedding, and then
-/// storing them.
-///
-/// The `Pipeline` struct orchestrates the entire file indexing process. It is designed to be
-/// flexible and performant, allowing for various stages of data transformation and storage to be
-/// configured and executed asynchronously.
-///
-/// # Fields
-///
-/// * `stream` - The stream of `Node` items to be processed.
-/// * `storage` - Optional storage backend where the processed nodes will be stored.
-/// * `concurrency` - The level of concurrency for processing nodes.
-/// * `stats` - Statistics collector for monitoring pipeline execution.
 pub struct Pipeline<T: Chunk> {
     stream: IndexingStream<T>,
-    // storage: Vec<Arc<dyn Persist<Input = T, Output = T>>>,
     storage_setup_fns: Vec<DynStorageSetupFn>,
     concurrency: usize,
     indexing_defaults: IndexingDefaults,
     batch_size: usize,
     stats: StatsCollector,
     node_caches: Vec<DynNodeCacheSet>,
-    // Source ids (the id a node entered the pipeline with, kept in `parent_id`)
-    // that had a failure anywhere in their fan-out. Populated by the pipeline
-    // stages while nodes flow through them so failures survive `filter_errors`.
     failed_ids: Arc<FailedIds>,
-    // Pairs of (cache registration pointer, source id) for nodes that passed
-    // each cache's filter. `run` marks each source only in the caches that
-    // actually processed it instead of every cache combined by `merge`.
     passed_cache_ids: Arc<PassedCacheIds>,
 }
 
 type DynStorageSetupFn =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<()>> + Send>> + Send + Sync>;
 
-/// Marks a node id as processed in a `NodeCache`. Type erased so the cache registered in
-/// [`Pipeline::filter_cached`] survives the node type changing across pipeline stages.
 type DynNodeCacheSet =
     Arc<dyn Fn(uuid::Uuid) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
-/// Shared registry of source ids whose processing failed. Pipelines produced
-/// by `split_by` share one registry; `merge` links independent registries so
-/// [`Pipeline::run`] sees failures recorded by either side.
 #[derive(Default)]
 struct FailedIds {
     own: StdMutex<HashSet<Uuid>>,
@@ -125,8 +99,6 @@ impl FailedIds {
             .extend(ids.iter().copied());
     }
 
-    /// Whether `id` was recorded in this registry or in any registry linked
-    /// into it by [`Pipeline::merge`].
     fn contains(id: &Uuid, root: &Arc<FailedIds>) -> bool {
         let mut visited = HashSet::new();
         let mut stack = vec![Arc::clone(root)];
@@ -158,15 +130,6 @@ impl FailedIds {
     }
 }
 
-/// Shared registry of cache-filter passes, keyed by the cache registration
-/// pointer and the source id of the node that passed. Pipelines produced by
-/// `split_by` share one registry; `merge` links independent registries so
-/// [`Pipeline::run`] sees passes recorded by either side.
-///
-/// `run` marks each source id only in the caches whose filter it actually
-/// passed. Without this scoping a merged pipeline would mark every completed
-/// source in every cache, and a later run with a changed `split_by` predicate
-/// could skip a node in a branch that never processed it.
 #[derive(Default)]
 struct PassedCacheIds {
     own: StdMutex<HashSet<(usize, Uuid)>>,
@@ -181,8 +144,6 @@ impl PassedCacheIds {
             .insert((cache_key, id));
     }
 
-    /// All `(cache registration, source id)` pairs recorded in this registry
-    /// or in any registry linked into it by [`Pipeline::merge`].
     fn collect(root: &Arc<PassedCacheIds>) -> HashSet<(usize, Uuid)> {
         let mut visited = HashSet::new();
         let mut stack = vec![Arc::clone(root)];
@@ -214,16 +175,11 @@ impl PassedCacheIds {
     }
 }
 
-/// Records the source ids of nodes whose processing failed. The ids are
-/// checked by [`Pipeline::run`] when it decides which source nodes may be
-/// marked as cached.
 fn record_failed_ids(failed_ids: &Arc<FailedIds>, ids: &[Uuid]) {
     failed_ids.record(ids);
 }
 
 impl<T: Chunk> Default for Pipeline<T> {
-    /// Creates a default `Pipeline` with an empty stream, no storage, and a concurrency level equal
-    /// to the number of CPUs.
     fn default() -> Self {
         Self {
             stream: IndexingStream::<T>::empty(),
@@ -240,15 +196,6 @@ impl<T: Chunk> Default for Pipeline<T> {
 }
 
 impl<T: Chunk> Pipeline<T> {
-    /// Creates a `Pipeline` from a given loader.
-    ///
-    /// # Arguments
-    ///
-    /// * `loader` - A loader that implements the `Loader` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` initialized with the provided loader.
     pub fn from_loader(loader: impl Loader<Output = T> + 'static) -> Self {
         let stream = loader.into_stream();
         Self {
@@ -257,23 +204,12 @@ impl<T: Chunk> Pipeline<T> {
         }
     }
 
-    /// Sets the default LLM client to be used for LLM prompts for all transformers in the
-    /// pipeline.
     #[must_use]
     pub fn with_default_llm_client(mut self, client: impl SimplePrompt + 'static) -> Self {
         self.indexing_defaults = IndexingDefaults::from_simple_prompt(Box::new(client));
         self
     }
 
-    /// Creates a `Pipeline` from a given stream.
-    ///
-    /// # Arguments
-    ///
-    /// * `stream` - An `IndexingStream` containing the nodes to be processed.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` initialized with the provided stream.
     pub fn from_stream(stream: impl Into<IndexingStream<T>>) -> Self {
         Self {
             stream: stream.into(),
@@ -281,34 +217,12 @@ impl<T: Chunk> Pipeline<T> {
         }
     }
 
-    /// Sets the concurrency level for the pipeline. By default the concurrency is set to the
-    /// number of cpus.
-    ///
-    /// # Arguments
-    ///
-    /// * `concurrency` - The desired level of concurrency.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated concurrency level.
     #[must_use]
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {
         self.concurrency = concurrency;
         self
     }
 
-    /// Sets the embed mode for the pipeline. The embed mode controls what (combination) fields of a
-    /// [`Node`] be embedded with a vector when transforming with [`crate::transformers::Embed`]
-    ///
-    /// See also [`swiftide_core::indexing::EmbedMode`].
-    ///
-    /// # Arguments
-    ///
-    /// * `embed_mode` - The desired embed mode.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated embed mode.
     #[must_use]
     pub fn with_embed_mode(mut self, embed_mode: EmbedMode) -> Self {
         self.stream = self
@@ -322,18 +236,6 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    /// Filters out cached nodes using the provided cache.
-    ///
-    /// Nodes are only marked in the cache once they have made it through the whole pipeline, so
-    /// a node that fails partway is retried on the next run instead of being skipped.
-    ///
-    /// # Arguments
-    ///
-    /// * `cache` - A cache that implements the `NodeCache` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated stream that filters out cached nodes.
     #[must_use]
     pub fn filter_cached(mut self, cache: impl NodeCache<Input = T> + 'static) -> Self {
         let cache = Arc::new(cache);
@@ -376,17 +278,6 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    /// Adds a transformer to the pipeline.
-    ///
-    /// Closures can also be provided as transformers.
-    ///
-    /// # Arguments
-    ///
-    /// * `transformer` - A transformer that implements the `Transformer` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated stream that applies the transformer to each node.
     #[must_use]
     pub fn then<Output: Chunk>(
         self,
@@ -426,19 +317,6 @@ impl<T: Chunk> Pipeline<T> {
         pipeline_with_new_stream!(self, stream.boxed())
     }
 
-    /// Adds a batch transformer to the pipeline.
-    ///
-    /// If the transformer has a batch size set, the batch size from the transformer is used,
-    /// otherwise the pipeline default batch size ([`DEFAULT_BATCH_SIZE`]).
-    ///
-    /// # Arguments
-    ///
-    /// * `transformer` - A transformer that implements the `BatchableTransformer` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated stream that applies the batch transformer to each
-    /// batch of nodes.
     #[must_use]
     pub fn then_in_batch<Output: Chunk>(
         self,
@@ -483,23 +361,13 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .err_into::<anyhow::Error>()
-            .try_buffer_unordered(concurrency) // First get the streams from each future
-            .try_flatten_unordered(None) // Then flatten the streams into a single stream
+            .try_buffer_unordered(concurrency)
+            .try_flatten_unordered(None)
             .boxed();
 
         pipeline_with_new_stream!(self, stream)
     }
 
-    /// Adds a chunker transformer to the pipeline.
-    ///
-    /// # Arguments
-    ///
-    /// * `chunker` - A transformer that implements the `ChunkerTransformer` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated stream that applies the chunker transformer to
-    /// each node.
     #[must_use]
     pub fn then_chunk<Output: Chunk>(
         self,
@@ -537,20 +405,6 @@ impl<T: Chunk> Pipeline<T> {
         pipeline_with_new_stream!(self, stream.boxed())
     }
 
-    /// Transforms and expands a single node into many nodes
-    ///
-    /// Sementacially identical to `then_chunk` and repurposes the `ChunkerTransformer` trait.
-    ///
-    /// The real difference is in communicating intent and the trace/span names.
-    ///
-    /// # Arguments
-    ///
-    /// * `transformer` - A transformer that implements the `ChunkerTransformer` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the updated stream that applies the chunker transformer to
-    /// each node.
     #[must_use]
     pub fn then_expand<Output: Chunk>(
         self,
@@ -588,20 +442,6 @@ impl<T: Chunk> Pipeline<T> {
         pipeline_with_new_stream!(self, stream.boxed())
     }
 
-    /// Persists indexing nodes using the provided storage backend.
-    ///
-    /// # Arguments
-    ///
-    /// * `storage` - A storage backend that implements the `Storage` trait.
-    ///
-    /// # Returns
-    ///
-    /// An instance of `Pipeline` with the configured storage backend.
-    ///
-    /// # Panics
-    ///
-    /// Panics if batch size turns out to be not set and batch storage is still invoked.
-    /// Pipeline only invokes batch storing if the batch size is set, so should be alright.
     #[must_use]
     pub fn then_store_with<Output: Chunk>(
         mut self,
@@ -611,7 +451,6 @@ impl<T: Chunk> Pipeline<T> {
 
         let storage_closure = storage.clone();
 
-        // Ensure we run the setup function only once.
         let completed = Arc::new(Mutex::new(false));
         let setup_fn: DynStorageSetupFn = Arc::new(move || {
             let completed = Arc::clone(&completed);
@@ -627,7 +466,6 @@ impl<T: Chunk> Pipeline<T> {
         });
         self.storage_setup_fns.push(setup_fn);
 
-        // add storage to the stream instead of doing it at the end
         let failed_ids = self.failed_ids.clone();
         let stream = if storage.batch_size().is_some() {
             self.stream
@@ -690,20 +528,6 @@ impl<T: Chunk> Pipeline<T> {
         pipeline_with_new_stream!(self, stream)
     }
 
-    /// Splits the stream into two streams based on a predicate.
-    ///
-    /// Note that this is not lazy. It will start consuming the stream immediately
-    /// and send each item to the left or right stream based on the predicate.
-    ///
-    /// The other streams have a buffer, but should be started as soon as possible.
-    /// The channels of the resulting streams are bounded and the parent stream will panic
-    /// if sending fails.
-    ///
-    /// They can either be run concurrently, alternated between or merged back together.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the receiving pipelines buffers are full or unavailable.
     #[must_use]
     pub fn split_by<P>(self, predicate: P) -> (Self, Self)
     where
@@ -751,19 +575,10 @@ impl<T: Chunk> Pipeline<T> {
         (left_pipeline, right_pipeline)
     }
 
-    /// Merges two streams into one
-    ///
-    /// This is useful for merging two streams that have been split using the `split_by` method.
-    ///
-    /// The full stream can then be processed using the `run` method.
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
         let stream = tokio_stream::StreamExt::merge(self.stream, other.stream);
 
-        // Combine the cache registrations of both pipelines so nodes that
-        // complete in either stream mark all caches. Pipelines produced by
-        // `split_by` share the same `Arc` allocations for registrations they
-        // inherited, so pointer equality dedupes those.
         for cache in other.node_caches {
             if !self
                 .node_caches
@@ -774,9 +589,6 @@ impl<T: Chunk> Pipeline<T> {
             }
         }
 
-        // Link the failure registries so `run` sees failures recorded by
-        // either side. Pipelines produced by `split_by` already share one
-        // registry; skip the link in that case.
         if !Arc::ptr_eq(&self.failed_ids, &other.failed_ids) {
             self.failed_ids
                 .linked
@@ -785,9 +597,6 @@ impl<T: Chunk> Pipeline<T> {
                 .push(other.failed_ids);
         }
 
-        // Link the cache-pass registries so `run` sees which caches processed
-        // each node. Pipelines produced by `split_by` already share one
-        // registry; skip the link in that case.
         if !Arc::ptr_eq(&self.passed_cache_ids, &other.passed_cache_ids) {
             self.passed_cache_ids
                 .linked
@@ -802,10 +611,6 @@ impl<T: Chunk> Pipeline<T> {
         }
     }
 
-    /// Throttles the stream of nodes, limiting the rate to 1 per duration.
-    ///
-    /// Useful for rate limiting the indexing pipeline. Uses `tokio_stream::StreamExt::throttle`
-    /// internally which has a granularity of 1ms.
     #[must_use]
     pub fn throttle(mut self, duration: impl Into<Duration>) -> Self {
         self.stream = tokio_stream::StreamExt::throttle(self.stream, duration.into())
@@ -814,10 +619,6 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    // Silently filters out errors encountered by the pipeline.
-    //
-    // This method filters out errors encountered by the pipeline, preventing them from bubbling up
-    // and terminating the stream. Note that errors are not logged.
     #[must_use]
     pub fn filter_errors(mut self) -> Self {
         self.stream = self
@@ -833,11 +634,6 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    /// Provide a closure to selectively filter nodes or errors
-    ///
-    /// This allows you to skip specific errors or nodes, or do ad hoc inspection.
-    ///
-    /// If the closure returns true, the result is kept, otherwise it is skipped.
     #[must_use]
     pub fn filter<F>(mut self, filter: F) -> Self
     where
@@ -855,46 +651,21 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    /// Logs all results processed by the pipeline.
-    ///
-    /// This method logs all results processed by the pipeline at the `DEBUG` level.
     #[must_use]
     pub fn log_all(self) -> Self {
         self.log_errors().log_nodes()
     }
 
-    /// Returns a snapshot of the current pipeline statistics
-    ///
-    /// This method provides real-time access to pipeline statistics during and after
-    /// execution. The returned statistics include node counts, token usage, and timing
-    /// information.
-    ///
-    /// # Example
-    ///
-    /// ```rust,ignore
-    /// let pipeline = Pipeline::from_loader(loader).then(transformer);
-    ///
-    /// // During or after execution
-    /// let stats = pipeline.stats();
-    /// println!("Processed {} nodes", stats.nodes_processed);
-    /// ```
     #[must_use]
     pub fn stats(&self) -> swiftide_core::statistics::PipelineStats {
         self.stats.get_stats()
     }
 
-    /// Returns a reference to the statistics collector
-    ///
-    /// This provides direct access to the `StatsCollector` for recording additional
-    /// metrics or for use by transformers that need to report their own statistics.
     #[must_use]
     pub fn stats_collector(&self) -> &StatsCollector {
         &self.stats
     }
 
-    /// Logs all errors encountered by the pipeline.
-    ///
-    /// This method logs all errors encountered by the pipeline at the `ERROR` level.
     #[must_use]
     pub fn log_errors(mut self) -> Self {
         self.stream = self
@@ -905,9 +676,6 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    /// Logs all nodes processed by the pipeline.
-    ///
-    /// This method logs all nodes processed by the pipeline at the `DEBUG` level.
     #[must_use]
     pub fn log_nodes(mut self) -> Self {
         self.stream = self
@@ -918,18 +686,6 @@ impl<T: Chunk> Pipeline<T> {
         self
     }
 
-    /// Runs the indexing pipeline.
-    ///
-    /// This method processes the stream of nodes, applying all configured transformations and
-    /// storing the results.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` indicating the success or failure of the pipeline execution.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if no storage backend is configured or if any stage of the pipeline fails.
     #[tracing::instrument(skip_all, fields(total_nodes), name = "indexing_pipeline.run")]
     pub async fn run(mut self) -> Result<()> {
         self.stats.start();
@@ -939,7 +695,6 @@ impl<T: Chunk> Pipeline<T> {
             self.concurrency
         );
 
-        // Ensure all storage backends are set up before processing nodes
         let setup_futures = self
             .storage_setup_fns
             .into_iter()
@@ -952,29 +707,14 @@ impl<T: Chunk> Pipeline<T> {
 
         while let Some(node) = self.stream.try_next().await? {
             total_nodes += 1;
-            // Count successful nodes as stored (nodes that reach the end of the stream)
             self.stats.increment_nodes_stored(1);
 
-            // Nodes reaching the end of the stream made it through the whole
-            // pipeline, but a source node is only marked as cached once every
-            // child it produced completed successfully. Collect the
-            // candidates now and mark them only after the stream finished
-            // without errors. Chunked nodes share the id of the node that
-            // entered the pipeline, so each is cached once.
             if !self.node_caches.is_empty() {
                 completed_ids.insert(node.parent_id.unwrap_or_else(|| node.id()));
             }
         }
 
-        // The stream completed without errors; only now mark the parents in
-        // the caches. Parents that had a failure recorded anywhere in their
-        // fan-out are skipped so their failed chunks are retried on the next
-        // run.
         if !self.node_caches.is_empty() {
-            // Each source id is marked only in the caches whose filter it
-            // actually passed. Marking every cache combined by `merge` would
-            // let one branch skip a node another branch processed when the
-            // `split_by` predicate changes between runs.
             let passed = PassedCacheIds::collect(&self.passed_cache_ids);
 
             let to_mark: Vec<(DynNodeCacheSet, Uuid)> = completed_ids
@@ -994,8 +734,6 @@ impl<T: Chunk> Pipeline<T> {
                 })
                 .collect();
 
-            // Bound the marking work to the pipeline's concurrency so a large
-            // corpus does not issue one serial round-trip per source id.
             let mark_futures: Vec<Pin<Box<dyn Future<Output = ()> + Send>>> = to_mark
                 .into_iter()
                 .map(|(mark_cached, id)| mark_cached(id))
@@ -1048,7 +786,6 @@ mod tests {
         assert_send(Pipeline::<String>::default().run());
     }
 
-    /// Tests a simple run of the indexing pipeline.
     #[test_log::test(tokio::test)]
     async fn test_simple_run() {
         let mut loader = MockLoader::new();
@@ -1289,7 +1026,6 @@ mod tests {
             }
         });
 
-        // change the chunk to 'left'
         left = left
             .then(move |mut node: TextNode| {
                 node.chunk = "left".to_string();
@@ -1389,15 +1125,12 @@ mod tests {
 
         let pipeline = Pipeline::from_loader(loader).then_store_with(storage);
 
-        // Test that we can access stats before running
         let initial_stats = pipeline.stats();
         assert_eq!(initial_stats.nodes_processed, 0);
         assert_eq!(initial_stats.nodes_stored, 0);
 
         pipeline.run().await.unwrap();
 
-        // After running, stats should be updated (access via the moved pipeline would not work,
-        // but we verify the internal behavior through the run method's logging)
     }
 
     #[test_log::test(tokio::test)]
@@ -1411,10 +1144,8 @@ mod tests {
 
         let pipeline = Pipeline::from_loader(loader).then_store_with(storage.clone());
 
-        // Access the stats collector
         let collector = pipeline.stats_collector();
 
-        // Record some token usage manually (simulating what transformers would do)
         collector.record_token_usage("gpt-4", 100, 50);
         collector.record_token_usage("gpt-3.5", 50, 25);
 
@@ -1422,10 +1153,8 @@ mod tests {
         assert_eq!(stats.total_requests(), 2);
         assert_eq!(stats.total_tokens(), 225);
 
-        // Run the pipeline
         pipeline.run().await.unwrap();
 
-        // Verify storage has the nodes
         let nodes = storage.get_all().await;
         assert_eq!(nodes.len(), 2);
     }
@@ -1455,7 +1184,6 @@ mod tests {
         storage.expect_setup().returning(|| Ok(()));
         storage.expect_batch_size().returning(|| None);
 
-        // The node never makes it through the pipeline, so nothing may be cached
         cache.expect_set().times(0);
         cache.expect_set_by_id().times(0);
 
@@ -1504,7 +1232,6 @@ mod tests {
         cache.expect_name().returning(|| "test_cache");
         cache.expect_get().times(1).returning(|_| true);
 
-        // Already cached, so no marking either
         cache.expect_set_by_id().times(0);
 
         let pipeline = Pipeline::from_loader(loader)
@@ -1552,7 +1279,6 @@ mod tests {
         chunker.expect_concurrency().returning(|| None);
         chunker.expect_name().returning(|| "chunker");
 
-        // Three chunks make it through, but only the shared parent id gets cached
         cache
             .expect_set_by_id()
             .times(1)
@@ -1610,8 +1336,6 @@ mod tests {
 
         cache.expect_name().returning(|| "test_cache");
         cache.expect_get().times(1).returning(|_| false);
-        // The chunker yields one child and then errors: the source must not
-        // be cached, or its failed chunks would be skipped on the next run.
         cache.expect_set_by_id().times(0);
 
         chunker.expect_transform_node().returning(|node| {
@@ -1635,7 +1359,6 @@ mod tests {
 
         pipeline.run().await.unwrap();
 
-        // The successful child was still stored
         assert_eq!(storage.get_all().await.len(), 1);
     }
 
@@ -1653,15 +1376,10 @@ mod tests {
 
         shared_cache.expect_name().returning(|| "shared_cache");
         shared_cache.expect_get().times(1).returning(|_| false);
-        // Registered before split_by, so both halves inherit the same
-        // registration; merge must not mark it twice.
         shared_cache.expect_set_by_id().times(1).returning(|_| ());
 
         left_cache.expect_name().returning(|| "left_cache");
         left_cache.expect_get().times(0);
-        // The node was routed to the right branch, so the left cache must
-        // not be marked; otherwise a later run with a changed predicate
-        // would skip the node on the left branch.
         left_cache.expect_set_by_id().times(0);
 
         right_cache.expect_name().returning(|| "right_cache");
@@ -1710,9 +1428,6 @@ mod tests {
 
         right_cache.expect_name().returning(|| "right_cache");
         right_cache.expect_get().times(1).returning(|_| false);
-        // The right source fails midway, so it must never be marked, and the
-        // left node never passed the right cache's filter, so the right cache
-        // gets no marks at all.
         right_cache.expect_set_by_id().times(0);
 
         chunker.expect_transform_node().returning(|node| {
@@ -1740,7 +1455,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The left node and the one successful right child were stored
         assert_eq!(storage.get_all().await.len(), 2);
     }
 }

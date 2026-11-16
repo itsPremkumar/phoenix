@@ -1,22 +1,6 @@
-//! The local operator must have one owner label, not two.
-//!
-//! The server composition and the operator's own commands used to bind the store
-//! with the literal `local`, while the API resolved the local, authentication-
-//! disabled operator to [`LOCAL_OWNER_SCOPE`]. Two labels for one operator means
-//! two disjoint sets of rows: a thread an automation created was invisible to
-//! `/api/threads`, and the API's threads were invisible to `phoenix threads list`.
-//!
-//! These tests pin the repair: the rows written under the old label move to the
-//! canonical scope when the schema is applied, and a row owned by a real principal
-//! keeps its owner.
-
 use phoenix_core::ThreadId;
 use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
 
-/// The owner label the local store used to be bound with.
-///
-/// The local operator has one label, [`LOCAL_OWNER_SCOPE`]. This is the one it had
-/// before, and the repair moves the rows written under it into the canonical one.
 const LEGACY_LOCAL_OWNER_LABEL: &str = "local";
 
 #[tokio::test]
@@ -38,7 +22,6 @@ async fn a_row_written_under_the_legacy_label_moves_to_the_canonical_scope() {
         "the thread is visible to the owner that wrote it"
     );
 
-    // Every open applies the schema, and the schema carries the repair.
     repositories.engine.repair_owner_scope().await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
@@ -121,12 +104,7 @@ async fn a_duplicate_under_two_labels_keeps_the_newer_row() {
     let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
     let engine = &repositories.engine;
 
-    // `memory_profile` has a unique index over (owner_id, scope, kind, subject),
-    // so the same profile under two owner labels is a duplicate: the second row
-    // cannot be moved without merging the pair.
     let profile = |owner: &str, stamp: &str, name: &str| {
-        // The timestamps are datetimes in the schema, so they are written as the
-        // datetime literal rather than as a string.
         format!(
             "{{ record_id: 'profile-{owner}', owner_id: '{owner}', scope: 'workspace', \
              kind: 'agent', subject: 'default', display_name: '{name}', summary: '', \
@@ -180,7 +158,5 @@ async fn a_duplicate_under_two_labels_keeps_the_newer_row() {
 
 #[test]
 fn the_local_scope_is_the_one_the_api_resolves() {
-    // The API's local, authentication-disabled operator resolves to this scope,
-    // so the two sides of the installation only agree if this is the one label.
     assert_eq!(LOCAL_OWNER_SCOPE, "local-user");
 }

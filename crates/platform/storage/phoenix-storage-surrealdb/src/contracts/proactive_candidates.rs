@@ -1,5 +1,3 @@
-//! Evidence-backed proactive candidates, signal receipts, and repository contract.
-
 use async_trait::async_trait;
 use chrono::DateTime;
 use phoenix_core::{PhoenixError, Result};

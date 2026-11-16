@@ -1,5 +1,3 @@
-//! Owner-scoped artifact/file grants and violation repository contract.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use serde::{Deserialize, Serialize};

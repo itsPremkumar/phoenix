@@ -8,8 +8,6 @@ pub enum DocumentFormat {
     Anthropic,
 }
 
-/// Media types that providers accept as native document input. Anything else is
-/// reported back to the caller rather than being sent as an unusable blob.
 pub const SUPPORTED_DOCUMENT_MEDIA_TYPES: [&str; 1] = ["application/pdf"];
 
 pub fn document_media_type_is_supported(mime_type: &str) -> bool {
@@ -42,8 +40,6 @@ pub fn convert_document(document: &DocumentContent, format: &DocumentFormat) -> 
     }
 }
 
-/// Explains why a document was dropped so the model, and the caller reading the
-/// request, can act on it instead of silently losing the attachment.
 pub fn unsupported_document_text(document: &DocumentContent, reason: &str) -> String {
     match &document.name {
         Some(name) => format!(

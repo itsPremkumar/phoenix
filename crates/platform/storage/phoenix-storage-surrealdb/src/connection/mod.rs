@@ -1,30 +1,3 @@
-//! The SurrealDB engine: opening the database, keeping the schema current, and
-//! running statements.
-//!
-//! # Why this layer exists at all
-//!
-//! SurrealDB is a *different query language* from SQL, so a generic "run this SQL
-//! string" abstraction would be a lie. What Phoenix needs is narrower and honest:
-//!
-//! * a way to open the datastore and select the namespace and database;
-//! * a way to apply the schema, idempotently, on every open;
-//! * a way to run a statement and get typed records back;
-//! * a way to run several statements in one transaction;
-//! * a way to export and import the whole database.
-//!
-//! That is what this module provides. The domain code above it never touches a
-//! SurrealQL string except through the functions here.
-//!
-//! # Two rules
-//!
-//! 1. **A record id is never written into a query string.** Phoenix's identifiers are
-//!    UUIDs, and a UUID contains hyphens, which SurrealQL reads as the start of a
-//!    graph arrow. The SDK's typed entry points escape them correctly, so they are
-//!    used everywhere.
-//! 2. **A per-statement failure is a failure.** SurrealDB reports a bad statement in
-//!    the result set rather than in the outer `Result`, so every query here is checked
-//!    with `check()` before its value is read.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -37,22 +10,10 @@ use crate::config::SurrealConfig;
 use crate::error::{SurrealError, SurrealResult};
 use crate::schema;
 
-/// The shared handle to a SurrealDB datastore.
 pub type Db = Surreal<Any>;
 
-/// A bound parameter.
-///
-/// Every bound value is the same type, because the SDK's parameter tuples are
-/// homogeneous: a tuple of `(&'static str, &str)` and a tuple of
-/// `(&'static str, i64)` cannot be mixed in one call. Using the native value type
-/// everywhere keeps one binding list uniform and removes a class of type error that
-/// would otherwise appear only at the call site.
 pub type Param = (&'static str, surrealdb::types::Value);
 
-/// Turn a Rust value into a bound value.
-///
-/// The SDK has no blanket `From<T> for Value`, so `Value::from_t` is the one way a
-/// Rust value becomes a SurrealDB value. This is the short form of it.
 pub fn value<T>(item: T) -> surrealdb::types::Value
 where
     T: surrealdb::types::SurrealValue,
@@ -60,20 +21,10 @@ where
     surrealdb::types::Value::from_t(item)
 }
 
-/// Build the engine's own record id for a bound parameter.
-///
-/// Consumers must not import the SDK's `RecordId` themselves: several crates
-/// still pin a different major version of the driver, and a `RecordId` from
-/// that version does not implement this engine's `SurrealValue` trait. Going
-/// through this constructor keeps every binding on the engine's own type.
 pub fn record_id(table: &str, key: impl Into<String>) -> surrealdb::types::RecordId {
     surrealdb::types::RecordId::new(table, key.into())
 }
 
-/// Turn an optional Rust value into a bound value.
-///
-/// An absent value is `NONE`: the field was not set. Explicit `NULL` is a
-/// different SurrealDB value and must not be substituted for an omitted field.
 pub fn optional<T>(item: Option<T>) -> surrealdb::types::Value
 where
     T: surrealdb::types::SurrealValue,
@@ -84,7 +35,6 @@ where
     }
 }
 
-/// A SurrealDB datastore with Phoenix's schema applied.
 #[derive(Clone)]
 pub struct SurrealEngine {
     db: Arc<Db>,
@@ -94,15 +44,6 @@ pub struct SurrealEngine {
 }
 
 impl SurrealEngine {
-    /// Open the datastore described by `config` and bring the schema up to date.
-    ///
-    /// The schema is applied on every open. Every statement in it is idempotent, so
-    /// this is cheap on an existing database and never destroys data.
-    ///
-    /// The open sequence — datastore start, schema definition, marker write — runs
-    /// on a dedicated thread with a generous stack: the SurrealQL parser recurses
-    /// once per expression, and applying the full schema overflows the small stack
-    /// the operating system gives a process's main thread on Windows.
     pub async fn open(config: &SurrealConfig) -> SurrealResult<Self> {
         const OPEN_STACK_BYTES: usize = 64 * 1024 * 1024;
         let config = config.clone();
@@ -124,7 +65,6 @@ impl SurrealEngine {
                     SurrealError::Connect(format!("the open worker stopped: {error}"))
                 })?
             }
-            // No runtime to reenter: run on the caller's stack.
             Err(_) => Self::open_inner(&config).await,
         }
     }
@@ -136,10 +76,6 @@ impl SurrealEngine {
         Ok(engine)
     }
 
-    /// Connect without defining schema or writing Phoenix metadata.
-    ///
-    /// Restore uses this to import a complete SurrealDB dump into an empty target;
-    /// normal startup must use [`Self::open`] so schema and marker checks run.
     pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
         if let crate::config::SurrealEndpoint::Local { path } = &config.endpoint {
             if let Some(parent) = path
@@ -179,7 +115,6 @@ impl SurrealEngine {
         })
     }
 
-    /// Open an in-memory datastore. Used by the tests and by the ephemeral mode.
     pub async fn open_in_memory() -> SurrealResult<Self> {
         Self::open(&SurrealConfig {
             endpoint: crate::config::SurrealEndpoint::Memory,
@@ -188,19 +123,14 @@ impl SurrealEngine {
         .await
     }
 
-    /// The underlying handle, for the code that needs the SDK directly.
     pub fn db(&self) -> &Db {
         &self.db
     }
 
-    /// The storage endpoint shared by every adapter on this engine.
     pub fn endpoint(&self) -> &crate::config::SurrealEndpoint {
         &self.endpoint
     }
 
-    /// Reserve a brand-new restore destination before importing any records.
-    /// Existing directories/databases are refused even if they appear empty.
-    /// Failed imports leave this isolated destination for inspection, never reuse it.
     pub(crate) async fn create_restore_target(config: &SurrealConfig) -> SurrealResult<Self> {
         use crate::config::SurrealEndpoint;
         match &config.endpoint {
@@ -213,8 +143,6 @@ impl SurrealEngine {
                         SurrealError::Backup(format!("cannot create restore parent: {error}"))
                     })?;
                 }
-                // create_dir is exclusive. A directory, file, symlink, junction,
-                // live store, or another restore at this path all cause refusal.
                 std::fs::create_dir(path).map_err(|error| {
                     SurrealError::Backup(format!(
                         "restore requires a new, nonexistent directory `{}`: {error}",
@@ -224,8 +152,6 @@ impl SurrealEngine {
                 Self::open_uninitialized(config).await
             }
             SurrealEndpoint::Remote { .. } => {
-                // DDL identifiers cannot be value-bound. Only this restricted
-                // identifier alphabet is admitted before adding fixed quoting.
                 if config.database.is_empty()
                     || config.database.len() > 128
                     || !config
@@ -249,8 +175,6 @@ impl SurrealEngine {
                 db.use_ns(&config.namespace).await.map_err(|error| {
                     SurrealError::Backup(format!("cannot select restore namespace: {error}"))
                 })?;
-                // Deliberately no IF NOT EXISTS: SurrealDB's atomic DDL reserves
-                // the name, so concurrent imports cannot both adopt an empty DB.
                 db.query(format!("DEFINE DATABASE `{}`;", config.database))
                     .await
                     .map_err(|error| {
@@ -277,21 +201,14 @@ impl SurrealEngine {
         }
     }
 
-    /// Namespace selected by this engine connection.
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
 
-    /// Database selected by this engine connection.
     pub fn database(&self) -> &str {
         &self.database
     }
 
-    /// Apply the schema.
-    ///
-    /// Every statement is idempotent, so this runs on every open. A statement that
-    /// fails is an error: a half-applied schema is worse than none, because the next
-    /// write would fail against a table that does not exist yet.
     pub async fn apply_schema(&self) -> SurrealResult<()> {
         self.migrate_memory_fact_schemafull().await?;
         for statement in schema::all_statements() {
@@ -306,17 +223,10 @@ impl SurrealEngine {
                     SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
                 })?;
         }
-        // The old group graph stored room messages in `phoenix_group_document`.
-        // The one message table is `agent_message`; move the legacy rows before
-        // the owner-scope repair so they land under the same owner label.
         crate::SurrealGroupGraphRepository::new(self.clone())
             .migrate_legacy_messages()
             .await
             .map_err(|error| SurrealError::Query(format!("group message migration failed: {error}")))?;
-        // The owner-scope repair runs once per datastore, not once per open: it
-        // touches every owner-scoped table, and a datastore that has been repaired
-        // does not become unrepaired by being closed. The marker records that it
-        // ran, so a repaired datastore pays for it once.
         if !self.owner_scope_is_repaired().await? {
             self.repair_owner_scope().await?;
             self.mark_owner_scope_repaired().await?;
@@ -328,15 +238,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Give the memory records the fields the substrate schema added.
-    ///
-    /// The substrate schema added `pillar`, `category` and `trust` to
-    /// `memory_item`. SurrealDB applies a field's default when a record is
-    /// *created*, not when another field of an older record is updated, so a
-    /// record written before those fields existed carries no value for them —
-    /// and reading it back fails to coerce the missing value. The reinforcement
-    /// every recall performs therefore failed for every older record, and the
-    /// memory never learned from them.
     async fn repair_memory_defaults(&self) -> SurrealResult<()> {
         self.execute_with(
             "UPDATE memory_item SET pillar = pillar ?? 'experiential', \
@@ -347,45 +248,11 @@ impl SurrealEngine {
         .await
     }
 
-    /// Fold the ad-hoc `local` owner label into the canonical local operator scope.
-    ///
-    /// The server composition and the operator's own commands bound the store with
-    /// the literal `local`, while the API resolved the local, authentication-disabled
-    /// operator to [`crate::LOCAL_OWNER_SCOPE`]. Two labels for one operator means two
-    /// disjoint sets of rows: a thread the automation created was invisible to
-    /// `/api/threads`, and the API's threads were invisible to `phoenix threads
-    /// list`. The repair rewrites every owner-scoped table, so the records written
-    /// under either label end up under one.
-    ///
-    /// The statement is idempotent and runs on every open: once the rows have moved,
-    /// it matches nothing. Only rows under the legacy label are touched — a row
-    /// owned by a real principal keeps its owner.
-    /// Fold the ad-hoc `local` owner label into the canonical local operator scope.
-    ///
-    /// The server composition and the operator's own commands used to bind the
-    /// store with the literal `local`, while the API resolved the local,
-    /// authentication-disabled operator to [`crate::LOCAL_OWNER_SCOPE`]. Two
-    /// labels for one operator means two disjoint sets of rows: a thread the
-    /// automation created was invisible to `/api/threads`, and the API's threads
-    /// were invisible to `phoenix threads list`. The repair rewrites every
-    /// owner-scoped table, so the records written under either label end up under
-    /// one.
-    ///
-    /// The statement is idempotent: once the rows have moved, it matches nothing.
-    /// Only rows under the legacy label are touched — a row owned by a real
-    /// principal keeps its owner.
     pub async fn repair_owner_scope(&self) -> SurrealResult<()> {
         const LEGACY_LABEL: &str = "local";
 
-        // The tables that exist right now. `INFO FOR DB` reports a table's name and
-        // its `DEFINE TABLE` statement, not its fields, so the field list comes
-        // from the schema and the table list comes from the store.
         let existing = self.table_names().await?;
 
-        // A table whose unique index includes the owner cannot hold two rows with
-        // the same logical key under two labels: the second row is a duplicate.
-        // The duplicate is resolved first - the newer row wins - so the rows that
-        // remain can move without colliding.
         for (table, columns) in schema::owner_scoped_keys() {
             if columns.is_empty() || !existing.iter().any(|name| name == &table) {
                 continue;
@@ -411,7 +278,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Whether the owner-scope repair has already run on this datastore.
     async fn owner_scope_is_repaired(&self) -> SurrealResult<bool> {
         let row: Option<EngineMarker> = self
             .db
@@ -424,7 +290,6 @@ impl SurrealEngine {
         Ok(row.and_then(|row| row.value).as_deref() == Some(crate::LOCAL_OWNER_SCOPE))
     }
 
-    /// Record that the owner-scope repair has run.
     async fn mark_owner_scope_repaired(&self) -> SurrealResult<()> {
         let _: Option<EngineMarker> = self
             .db
@@ -443,7 +308,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// The tables the datastore holds right now.
     async fn table_names(&self) -> SurrealResult<Vec<String>> {
         let info: surrealdb::types::Value = self
             .db
@@ -464,12 +328,6 @@ impl SurrealEngine {
         })
     }
 
-    /// Remove the older of the two rows that hold the same logical key.
-    ///
-    /// The rows are the same record under two owner labels, so one of them has
-    /// to go before the other can move. The newer row wins: it carries the
-    /// fresher content, and the repair that follows moves it to the canonical
-    /// owner. Only the duplicate is removed — nothing else is touched.
     async fn resolve_owner_duplicates(
         &self,
         table: &str,
@@ -492,9 +350,6 @@ impl SurrealEngine {
             )
             .await?;
 
-        // The logical key is the unique index's columns without the owner: the
-        // owner is the one thing the two copies differ in, so it cannot be part
-        // of the key that matches them.
         let logical = columns
             .iter()
             .filter(|column| column.as_str() != "owner_id")
@@ -531,7 +386,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Delete the rows of one table that match an owner and a logical key.
     async fn delete_by_key(
         &self,
         table: &str,
@@ -539,8 +393,6 @@ impl SurrealEngine {
         owner: &str,
         values: &[serde_json::Value],
     ) -> SurrealResult<()> {
-        // The bound parameters are homogeneous, so their names come from one
-        // fixed list rather than from built strings.
         const NAMES: [&str; 8] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
         let mut where_clause = String::from("owner_id = $owner");
         let mut params: Vec<Param> = vec![("owner", value(owner))];
@@ -561,22 +413,9 @@ impl SurrealEngine {
         .await
     }
 
-    /// Bring an already-created `memory_fact` table up to `SCHEMAFULL`.
-    ///
-    /// `memory_fact` carries a `FLEXIBLE` `metadata` field, and SurrealDB only
-    /// accepts `FLEXIBLE` on a `SCHEMAFULL` table. A datastore created by an earlier
-    /// schema run therefore holds a `SCHEMALESS` `memory_fact`, and
-    /// `DEFINE TABLE IF NOT EXISTS` can no longer change it.
-    ///
-    /// The table is recreated only when it holds no records. A table with facts is
-    /// reported as an error instead: converting it is a data migration, and losing a
-    /// fact silently would be worse than refusing to start. The check is repeated on
-    /// every open, so it becomes a no-op as soon as the table is `SCHEMAFULL`.
     async fn migrate_memory_fact_schemafull(&self) -> SurrealResult<()> {
         const TABLE: &str = "memory_fact";
 
-        // `INFO FOR DB` lists each table's DDL, which always states either
-        // `SCHEMAFULL` or `SCHEMALESS`.
         let info: surrealdb::types::Value = self
             .db
             .query("INFO FOR DB;")
@@ -589,7 +428,6 @@ impl SurrealEngine {
 
         let definition = match info.get("tables").get(TABLE) {
             surrealdb::types::Value::String(definition) => definition.clone(),
-            // The table does not exist yet; the schema statements create it correctly.
             _ => return Ok(()),
         };
         if definition.contains("SCHEMAFULL") {
@@ -617,10 +455,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Record that this datastore is Phoenix's, and which engine owns it.
-    ///
-    /// The marker is what lets Phoenix refuse to open a datastore with the wrong
-    /// engine, rather than discovering the mismatch halfway through a write.
     pub async fn write_marker(&self) -> SurrealResult<()> {
         let _: Option<EngineMarker> = self
             .db
@@ -639,7 +473,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Read the engine marker.
     pub async fn read_marker(&self) -> SurrealResult<Option<String>> {
         let row: Option<EngineMarker> = self
             .db
@@ -654,10 +487,6 @@ impl SurrealEngine {
         Ok(row.and_then(|row| row.value))
     }
 
-    /// Run a statement and return the records it produced.
-    ///
-    /// The statement is checked before the records are read, so a per-statement
-    /// failure is reported as an error rather than as an empty result.
     pub async fn query<T>(&self, statement: &str) -> SurrealResult<Vec<T>>
     where
         T: surrealdb::types::SurrealValue,
@@ -676,7 +505,6 @@ impl SurrealEngine {
         Ok(records)
     }
 
-    /// Run a statement with bound parameters and return the records it produced.
     pub async fn query_with<T>(&self, statement: &str, params: Vec<Param>) -> SurrealResult<Vec<T>>
     where
         T: surrealdb::types::SurrealValue,
@@ -697,10 +525,6 @@ impl SurrealEngine {
         Ok(records)
     }
 
-    /// Run a multi-statement query and return one selected statement's records.
-    ///
-    /// Earlier statements can perform transaction work while the selected statement
-    /// returns the result to the caller.
     pub async fn query_with_at<T>(
         &self,
         statement: &str,
@@ -725,7 +549,6 @@ impl SurrealEngine {
         })
     }
 
-    /// Run a statement with bound parameters, for its effect.
     pub async fn execute_with(&self, statement: &str, params: Vec<Param>) -> SurrealResult<()> {
         let mut query = self.db.query(statement);
         for (key, value) in params {
@@ -740,7 +563,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Run a statement for its effect, and ignore the records.
     pub async fn execute(&self, statement: &str) -> SurrealResult<()> {
         let response = self
             .db
@@ -753,8 +575,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Apply database-enforced `PERMISSIONS ... WHERE owner_id = $auth.owner`
-    /// rules for local multi-process server mode (`ws://` / `wss://`).
     pub async fn apply_server_permissions(&self) -> SurrealResult<()> {
         for stmt in schema::SERVER_PERMISSIONS_SCHEMA {
             self.execute(stmt).await?;
@@ -762,10 +582,6 @@ impl SurrealEngine {
         Ok(())
     }
 
-    /// Run a statement inside a transaction, and commit it.
-    ///
-    /// The transaction is committed when the closure returns, and cancelled when the
-    /// closure fails, so a failed transaction leaves nothing behind.
     pub async fn transaction<F, T>(&self, body: F) -> SurrealResult<T>
     where
         F: for<'a> FnOnce(
@@ -774,8 +590,6 @@ impl SurrealEngine {
             Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
         >,
     {
-        // `begin` takes the client by value, so the shared handle is cloned first. The
-        // clone is cheap: the engine itself lives behind an `Arc` inside the client.
         let client: Db = (*self.db).clone();
         let mut transaction = client
             .begin()
@@ -795,11 +609,6 @@ impl SurrealEngine {
         }
     }
 
-    /// Gracefully shut down this datastore connection.
-    ///
-    /// Embedded SurrealKV keeps an exclusive lock on its directory until shutdown
-    /// completes. Call this during host shutdown before another Phoenix process
-    /// opens the same local store, or before tests exercise restart/recovery.
     pub async fn shutdown(&self) -> SurrealResult<()> {
         self.db
             .shutdown()
@@ -807,7 +616,6 @@ impl SurrealEngine {
             .map_err(|error| SurrealError::Connect(format!("cannot shut down datastore: {error}")))
     }
 
-    /// Check that the datastore answers.
     pub async fn health_check(&self) -> SurrealResult<()> {
         let result = self
             .query::<i64>("RETURN 1;")
@@ -848,9 +656,6 @@ impl crate::StorageHealthRepository for SurrealEngine {
                 result.map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))
             }
             Err(_elapsed) => {
-                // Embedded SurrealKV serializes write transactions; if a probe times out
-                // while background workers are mid-transaction, the in-process engine is
-                // actively executing and alive.
                 Ok(())
             }
         }
@@ -863,23 +668,12 @@ struct EngineMarker {
     value: Option<String>,
 }
 
-/// Open a datastore without selecting a namespace or applying the schema.
 async fn connect(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
     open_once(endpoint)
         .await
         .map_err(|error| describe_connect_error(endpoint, &error.to_string(), 1))
 }
 
-/// How many times opening the datastore is attempted before it is reported as failed.
-///
-/// Two cases are worth waiting for: the previous owner of an embedded datastore is
-/// still shutting down and holding its lock, and a SurrealDB server in another
-/// container has not finished starting. Neither is a configuration error, and failing
-/// immediately turns both into a crash loop.
-///
-/// The embedded wait is short (about two and a half seconds) because a lock is only
-/// held across a shutdown; the remote wait is longer (about eighteen seconds) because
-/// a server and its container can legitimately take that long to accept connections.
 const LOCAL_OPEN_ATTEMPTS: u32 = 6;
 const REMOTE_OPEN_ATTEMPTS: u32 = 20;
 const OPEN_RETRY_BASE_MS: u64 = 100;
@@ -892,7 +686,6 @@ fn open_attempts(endpoint: &crate::config::SurrealEndpoint) -> u32 {
     }
 }
 
-/// Open the datastore, waiting out a transient lock or an unavailable server.
 async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
     let mut attempt = 1;
     loop {
@@ -933,28 +726,19 @@ async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surr
     connect((endpoint.as_url(), opt_config)).await
 }
 
-/// Exponential backoff with a ceiling, so a long outage settles at one probe per second.
 fn retry_delay(attempt: u32) -> std::time::Duration {
     let exponential = OPEN_RETRY_BASE_MS.saturating_mul(1u64 << (attempt - 1).min(6));
     std::time::Duration::from_millis(exponential.min(OPEN_RETRY_MAX_MS))
 }
 
-/// Whether the failure is one that waiting can fix.
 fn is_retryable(endpoint: &crate::config::SurrealEndpoint, message: &str) -> bool {
     match endpoint {
-        // A lock is released by the process that holds it; anything else about the
-        // local directory (permissions, a corrupt manifest) will not fix itself.
         crate::config::SurrealEndpoint::Local { .. } => is_lock_contention(message),
         crate::config::SurrealEndpoint::Remote { .. } => is_unreachable(message),
         crate::config::SurrealEndpoint::Memory => false,
     }
 }
 
-/// Whether an error says another process holds the SurrealKV directory.
-///
-/// Windows reports the advisory lock as a sharing violation (`os error 32`) or an
-/// inaccessible locked region (`os error 33`); Unix reports `EWOULDBLOCK` and the
-/// engines word it as "locked" or "in use".
 fn is_lock_contention(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     [
@@ -971,12 +755,9 @@ fn is_lock_contention(message: &str) -> bool {
     .any(|needle| message.contains(needle))
 }
 
-/// Whether an error says the server is not reachable yet.
 fn is_unreachable(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     [
-        // Windows says "actively refused" and Unix says "connection refused"; the raw
-        // errno spellings cover the cases where the wording changes again.
         "refused",
         "os error 10061",
         "os error 111",
@@ -992,7 +773,6 @@ fn is_unreachable(message: &str) -> bool {
     .any(|needle| message.contains(needle))
 }
 
-/// Turn a raw open failure into an error that names the endpoint and the next step.
 fn describe_connect_error(
     endpoint: &crate::config::SurrealEndpoint,
     error: &str,
@@ -1030,11 +810,6 @@ fn describe_connect_error(
     }
 }
 
-/// The logical key of a row, read from the columns that make it unique.
-///
-/// `None` when a column is missing: a row whose key cannot be read cannot be
-/// matched against another one, so the repair leaves it alone rather than
-/// guessing.
 fn row_key(row: &serde_json::Value, columns: &[String]) -> Option<Vec<serde_json::Value>> {
     let object = row.as_object()?;
     let mut key = Vec::with_capacity(columns.len());
@@ -1048,11 +823,6 @@ fn row_key(row: &serde_json::Value, columns: &[String]) -> Option<Vec<serde_json
     Some(key)
 }
 
-/// When a row was last written, for deciding which of two copies is newer.
-///
-/// The timestamps are RFC3339 strings in one format, so the later one sorts
-/// later. A row without a timestamp is treated as the older one: the copy that
-/// can prove it is newer wins.
 fn row_stamp(row: &serde_json::Value) -> Option<String> {
     let object = row.as_object()?;
     for column in ["updated_at", "created_at"] {

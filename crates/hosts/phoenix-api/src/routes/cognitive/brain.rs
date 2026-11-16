@@ -1,9 +1,3 @@
-//! The workspace directive routes: the brain files and the proposals that change them.
-//!
-//! The files themselves are documents on disk. These routes report what the agent sees,
-//! seed the templates, and carry the review queue for a proposed change. A proposal is
-//! never applied without an explicit decision — the same rule the skill library follows.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,7 +11,6 @@ use phoenix_storage_surrealdb::NewBrainProposal;
 
 use crate::AppState;
 
-/// The directive routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/brain/files", get(list_files))
@@ -38,17 +31,14 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The query of `GET /api/brain/proposals`.
 #[derive(Debug, Deserialize)]
 pub struct ProposalsQuery {
     #[serde(default)]
     pub status: Option<String>,
 }
 
-/// The body of `POST /api/brain/proposals`.
 #[derive(Debug, Deserialize)]
 pub struct CreateProposal {
-    /// `brain_file`, `skill`, `command` or `tool`.
     pub target_kind: String,
     pub target_name: String,
     #[serde(default)]
@@ -62,22 +52,17 @@ pub struct CreateProposal {
     pub confidence: Option<f64>,
 }
 
-/// The body of `PUT /api/brain/files/{name}`.
 #[derive(Debug, Deserialize)]
 pub struct PutFile {
     pub content: String,
-    /// Confirm that removing content is intended. A brain file is append-only by
-    /// default: a shrinking write needs an explicit statement.
     #[serde(default)]
     pub cleanup_intent: bool,
 }
 
-/// The brain directory, resolved from the configuration.
 fn brain_root(state: &AppState) -> std::path::PathBuf {
     phoenix_memory::brain::resolve_root(&state.config.brain.root)
 }
 
-/// The directive files the agent sees.
 async fn list_files(State(state): State<AppState>) -> Response {
     let root = brain_root(&state);
     let context = phoenix_memory::brain::discover(
@@ -114,7 +99,6 @@ async fn list_files(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// One directive file.
 async fn get_file(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let root = brain_root(&state);
     match phoenix_memory::brain::load_brain_file(&root, &name) {
@@ -133,10 +117,6 @@ async fn get_file(State(state): State<AppState>, Path(name): Path<String>) -> Re
     }
 }
 
-/// Write a directive file.
-///
-/// The write goes through the safety rules: a shrinking write is refused unless the
-/// caller says it is intended, and a backup is taken first.
 async fn put_file(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -199,7 +179,6 @@ async fn put_file(
     }
 }
 
-/// Write the brain templates into the directory, without overwriting anything.
 async fn seed(State(state): State<AppState>) -> Response {
     let root = brain_root(&state);
     match phoenix_memory::brain::seed_templates(&root) {
@@ -217,7 +196,6 @@ async fn seed(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The backups of a directive file.
 async fn list_backups(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let root = brain_root(&state);
     let backups = phoenix_memory::brain::safety::list_backups(&root, &name);
@@ -232,7 +210,6 @@ async fn list_backups(State(state): State<AppState>, Path(name): Path<String>) -
     .into_response()
 }
 
-/// The proposal queue.
 async fn list_proposals(
     State(state): State<AppState>,
     Query(query): Query<ProposalsQuery>,
@@ -262,7 +239,6 @@ async fn list_proposals(
     .into_response()
 }
 
-/// File a proposal to change a directive file.
 async fn create_proposal(
     State(state): State<AppState>,
     Json(body): Json<CreateProposal>,
@@ -297,7 +273,6 @@ async fn create_proposal(
         .into_response()
 }
 
-/// Approve a proposal.
 async fn approve_proposal(
     State(state): State<AppState>,
     Path(proposal_id): Path<String>,
@@ -305,7 +280,6 @@ async fn approve_proposal(
     decide(state, proposal_id, "approved").await
 }
 
-/// Reject a proposal.
 async fn reject_proposal(
     State(state): State<AppState>,
     Path(proposal_id): Path<String>,
@@ -313,7 +287,6 @@ async fn reject_proposal(
     decide(state, proposal_id, "rejected").await
 }
 
-/// Record a decision on a proposal.
 async fn decide(state: AppState, proposal_id: String, decision: &str) -> Response {
     match state
         .store

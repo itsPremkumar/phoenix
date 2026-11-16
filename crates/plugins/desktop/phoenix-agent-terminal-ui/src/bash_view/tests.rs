@@ -1,7 +1,3 @@
-//! The bash view's unit battery: the wire parsing, the pane geometry,
-//! the key loop, and the lazy tail window's scroll, load-more, and
-//! retry lifecycle.
-
 use super::*;
 use crate::keybindings::KeybindingsManager;
 use crate::theme::{ColorMode, Theme};
@@ -15,7 +11,6 @@ fn theme() -> Theme {
     Theme::builtin("prime", ColorMode::TrueColor)
 }
 
-/// Enter on row `id`'s list row: its detail opens.
 fn open(view: &mut BashView, id: &str) -> BashViewAction {
     view.select(id);
     view.handle_key("enter", &kb())
@@ -28,7 +23,6 @@ fn activities() -> Vec<BashActivity> {
     ]}))
 }
 
-/// A finished row with a nonzero exit (the failed state).
 fn failed_activities() -> Vec<BashActivity> {
     parse_bash_activities(&json!({"activities": [
         {"id":"f","command":"grep -rn panic src/","pid":7,"startedAt":"2026-09-22T01:00:00Z","status":"finished","exitCode":2,"durationMs":5_612},
@@ -42,7 +36,6 @@ fn frame_text(frame: &[Line]) -> Vec<String> {
         .collect()
 }
 
-/// The span styles of one frame row, for the color assertions.
 fn row_text(frame: &[Line], needle: &str) -> Option<Line> {
     frame
         .iter()
@@ -59,7 +52,6 @@ fn parse_reads_the_wire_shape() {
     assert!(rows[0].running());
     assert_eq!(rows[1].exit_code, Some(0));
     assert!(!rows[1].running());
-    // Rows without a nonempty id drop.
     let rows = parse_bash_activities(&json!({"activities": [
         {"command":"x"},
         {"id":"  ","command":"y"},
@@ -69,7 +61,6 @@ fn parse_reads_the_wire_shape() {
     assert_eq!(rows[0].id, "z");
 }
 
-/// The registry's own order survives within each side.
 #[test]
 fn running_shells_ride_the_top_of_the_list() {
     let rows = parse_bash_activities(&json!({"activities": [
@@ -131,7 +122,6 @@ fn the_list_hint_drops_unbound_keys() {
     );
 }
 
-/// The command column carries the remaining width; the fixed fact columns hug their content.
 #[test]
 fn the_columns_distribute_across_the_full_width() {
     let view = BashView::new(activities(), 24);
@@ -189,7 +179,6 @@ fn the_selection_wash_spans_the_whole_width() {
     }
 }
 
-/// One style constant (`Theme::selection_row_style`), not a per-surface copy.
 #[test]
 fn the_selected_row_paints_the_shared_selection_style() {
     let theme = theme();
@@ -210,8 +199,6 @@ fn the_selected_row_paints_the_shared_selection_style() {
     );
 }
 
-/// The selected row's wash patches a background onto its spans, so
-/// the color check compares the foreground only.
 #[test]
 fn the_status_column_color_codes_the_states() {
     let success = theme().fg_style(ThemeColor::Success).fg;
@@ -233,8 +220,6 @@ fn the_status_column_color_codes_the_states() {
     assert!(failed.iter().all(|span| span.style.fg != success));
 }
 
-/// No rule rides below the hint — exactly one blank under it, the same treatment as the
-/// `/model` view; a tall catalog fills the whole budget, a short one still ends on the blank.
 #[test]
 fn the_pane_runs_to_the_bottom() {
     let rows: Vec<BashActivity> = (0..20)
@@ -251,8 +236,6 @@ fn the_pane_runs_to_the_bottom() {
     for viewport in [10usize, 16, 24] {
         let view = BashView::new(rows.clone(), viewport);
         let frame = view.render(&theme(), 70, &kb());
-        // The hint is the last content row with exactly one blank below it (the dock
-        // anchors the pane's rows on the screen's bottom).
         assert!(frame.len() <= viewport, "never past the budget");
         let text = frame_text(&frame);
         let last_row = text.last().expect("the trailing blank row");
@@ -308,7 +291,6 @@ fn enter_opens_the_detail_and_the_cancel_action() {
         view.handle_key("enter", &kb()),
         BashViewAction::Kill { id: "a".into() }
     );
-    // Back to the list, then the finished row: it offers no actions.
     assert_eq!(view.handle_key("left", &kb()), BashViewAction::None);
     assert_eq!(view.mode, Mode::List);
     view.handle_key("down", &kb());
@@ -321,7 +303,6 @@ fn enter_opens_the_detail_and_the_cancel_action() {
     let _ = first_generation;
 }
 
-/// No labeled-pair blocks, no section labels, no duplicated title.
 #[test]
 fn the_detail_is_one_metadata_row_the_command_and_the_output() {
     let mut view = BashView::new(activities(), 40);
@@ -432,7 +413,6 @@ fn back_returns_to_the_list_and_escape_closes() {
     assert_eq!(view.handle_key("ctrl+c", &kb()), BashViewAction::Close);
 }
 
-/// Drops a detail pane whose row vanished.
 #[test]
 fn a_refresh_keeps_the_surviving_selection() {
     let mut view = BashView::new(activities(), 24);
@@ -471,7 +451,6 @@ fn short_viewports_never_clip_the_panes() {
     assert!(text.iter().any(|row| row.contains("Cancel command")));
 }
 
-/// The action row and the hint never yield.
 #[test]
 fn a_tight_viewport_keeps_the_output_minimum_over_the_command() {
     let mut catalog = activities();
@@ -486,11 +465,10 @@ fn a_tight_viewport_keeps_the_output_minimum_over_the_command() {
     assert!(text.iter().any(|row| row.contains("Fetching output")));
 }
 
-/// A tail taller than the region drops the OLDEST lines, never the newest.
 #[test]
 fn the_region_anchors_on_the_newest_output() {
     let mut catalog = activities();
-    catalog[0].command = "run".to_string(); // short command, long output
+    catalog[0].command = "run".to_string();
     let mut view = BashView::new(catalog, 20);
     view.handle_key("enter", &kb());
     let tail: Vec<String> = (1..=30).map(|n| format!("line-{n:02}")).collect();
@@ -512,7 +490,6 @@ fn the_region_anchors_on_the_newest_output() {
     assert!(marker < newest, "the marker rides above the content");
 }
 
-/// A `\u{2193}` marker rides under the last row while scrolled up.
 #[test]
 fn the_region_scrolls_up_and_down() {
     let mut catalog = activities();
@@ -521,8 +498,6 @@ fn the_region_scrolls_up_and_down() {
     view.handle_key("enter", &kb());
     let tail: Vec<String> = (1..=40).map(|n| format!("line-{n:02}")).collect();
     view.set_output("a", &tail.join("\n"), view.detail_generation);
-    // A paint records the region's height; the keys walk the same
-    // window (the real flow paints before keys arrive).
     let _ = view.render(&theme(), 70, &kb());
     let mut frame = view.render(&theme(), 70, &kb());
     let text = frame_text(&frame);
@@ -559,8 +534,6 @@ fn the_region_scrolls_up_and_down() {
     );
 }
 
-/// The window doubles (50 -> 100 -> 200, the wire's cap), the grown response anchors the
-/// region where it stopped, and the cap or a non-growing response ends the loads.
 #[test]
 fn up_at_the_loaded_top_lazily_loads_more_of_the_tail() {
     let mut catalog = activities();
@@ -572,17 +545,13 @@ fn up_at_the_loaded_top_lazily_loads_more_of_the_tail() {
         .collect();
     view.set_output("a", &first.join("\n"), view.detail_generation);
     let _ = view.render(&theme(), 70, &kb());
-    // A full window does not promise more: up walks the loaded lines.
     assert_eq!(view.handle_key("up", &kb()), BashViewAction::None);
 
-    // Scroll to the loaded top: the next up issues the lazy load.
     for _ in 0..FIRST_TAIL_LINES {
         match view.handle_key("up", &kb()) {
             BashViewAction::LoadMore { id, lines, .. } => {
                 assert_eq!(id, "a");
                 assert_eq!(lines, FIRST_TAIL_LINES * 2);
-                // The grown window: same newest lines plus the older
-                // ones prepended.
                 let mut grown: Vec<String> = (1..=FIRST_TAIL_LINES * 2)
                     .map(|n| format!("line-{n:03}"))
                     .collect();
@@ -598,8 +567,6 @@ fn up_at_the_loaded_top_lazily_loads_more_of_the_tail() {
     let frame = view.render(&theme(), 70, &kb());
     let text = frame_text(&frame);
     let joined = text.join(" ");
-    // The region continues into the older lines (anchored just above
-    // where the walk stopped), not back onto the newest output.
     assert!(
         joined.contains("line-049"),
         "the region walks into the older lines: {joined}"
@@ -610,7 +577,6 @@ fn up_at_the_loaded_top_lazily_loads_more_of_the_tail() {
     );
     assert!(!view.tail_complete, "the grown window may still grow");
 
-    // Up at the top again: the last possible window.
     for _ in 0..(FIRST_TAIL_LINES * 2 + 8) {
         match view.handle_key("up", &kb()) {
             BashViewAction::LoadMore { lines, .. } => {
@@ -625,7 +591,6 @@ fn up_at_the_loaded_top_lazily_loads_more_of_the_tail() {
     }
     assert_eq!(view.tail_window, TAIL_LINES);
     assert!(view.tail_complete, "the wire's line cap is the end");
-    // No further loads: the up key just walks (or rests at the top).
     for _ in 0..TAIL_LINES + 4 {
         assert!(
             matches!(view.handle_key("up", &kb()), BashViewAction::None),
@@ -655,7 +620,6 @@ fn a_load_more_that_grew_nothing_completes_the_tail() {
                 assert_eq!(id, "a");
                 assert_eq!(generation, view.detail_generation);
                 assert_eq!(lines, FIRST_TAIL_LINES * 2);
-                // The kernel's retained buffer had nothing more.
                 view.set_output("a", &tail.join("\n"), generation);
                 break;
             }
@@ -701,7 +665,6 @@ fn a_short_window_completes_the_tail() {
     );
 }
 
-/// A kill error touches neither the window nor the claim and clears only on the registry refresh.
 #[test]
 fn an_error_releases_the_load_claim_and_a_success_clears_it() {
     let mut catalog = activities();
@@ -740,8 +703,6 @@ fn an_error_releases_the_load_claim_and_a_success_clears_it() {
             .any(|row| row.contains("Error: kernel stalled")),
         "the fetch error surfaces"
     );
-    // The retry re-issues the same grown window (not the wire cap):
-    // the restored window doubles from the loaded size.
     let mut retried = false;
     for _ in 0..FIRST_TAIL_LINES {
         match view.handle_key("up", &kb()) {
@@ -749,8 +710,6 @@ fn an_error_releases_the_load_claim_and_a_success_clears_it() {
                 lines, generation, ..
             } => {
                 assert_eq!(lines, FIRST_TAIL_LINES * 2);
-                // The grown window lands: the shown fetch error is
-                // stale — the fetch just succeeded.
                 let grown: Vec<String> = (1..=FIRST_TAIL_LINES * 2)
                     .map(|n| format!("line-{n:03}"))
                     .collect();
@@ -773,8 +732,6 @@ fn an_error_releases_the_load_claim_and_a_success_clears_it() {
         "the error row is gone after the landing"
     );
 
-    // A kill error keeps its lifecycle: it neither clears the error on
-    // a tail landing nor releases a load claim.
     view.set_error("Could not kill bash command: gone".to_string(), false, None);
     assert!(view.error.is_some());
     view.set_output("a", &tail.join("\n"), view.detail_generation);
@@ -786,7 +743,6 @@ fn an_error_releases_the_load_claim_and_a_success_clears_it() {
     assert!(view.error.is_none());
 }
 
-/// Restores the loaded window, so the retry re-issues the same cap request.
 #[test]
 fn a_failed_final_load_keeps_the_tail_reachable() {
     let mut catalog = activities();
@@ -795,8 +751,6 @@ fn a_failed_final_load_keeps_the_tail_reachable() {
     view.handle_key("enter", &kb());
     let lines =
         |count: u32| -> Vec<String> { (1..=count).map(|n| format!("line-{n:03}")).collect() };
-    // The real flow: 50 loads, grows to 100, then the final growth to
-    // the 200-line wire cap - which FAILS.
     view.set_output(
         "a",
         &lines(FIRST_TAIL_LINES).join("\n"),
@@ -832,8 +786,6 @@ fn a_failed_final_load_keeps_the_tail_reachable() {
         }
     }
     assert!(failed, "the final (cap) load was issued");
-    // The failure restored the loaded window, not the failed
-    // request's cap, so the retry re-issues the same cap request.
     assert_eq!(view.tail_window, FIRST_TAIL_LINES * 2);
     assert!(!view.tail_complete, "the failed load never ends the tail");
     assert!(!view.loading_more);
@@ -852,7 +804,6 @@ fn a_failed_final_load_keeps_the_tail_reachable() {
     assert!(retried, "the cap retry re-issues after the failure");
 }
 
-/// The next Up stacks no duplicate; the still-in-flight load later lands and clears it.
 #[test]
 fn a_kill_error_never_releases_the_load_claim() {
     let mut catalog = activities();
@@ -878,7 +829,6 @@ fn a_kill_error_never_releases_the_load_claim() {
         }
     }
     assert!(view.loading_more, "the load is in flight");
-    // The kill fails while the load is still in flight.
     view.set_error(
         "Could not kill bash command: still running".to_string(),
         false,
@@ -903,7 +853,6 @@ fn a_kill_error_never_releases_the_load_claim() {
     assert!(!view.loading_more);
 }
 
-/// While the open fetch is still in flight, Up does nothing.
 #[test]
 fn an_up_press_retries_a_failed_open_fetch() {
     let mut view = BashView::new(activities(), 24);
@@ -916,8 +865,6 @@ fn an_up_press_retries_a_failed_open_fetch() {
         Some(generation),
     );
     assert!(view.fetch_error);
-    // An Up press retries the open fetch under the same generation -
-    // once: the in-flight claim holds key repeats at bay.
     assert_eq!(
         view.handle_key("up", &kb()),
         BashViewAction::OpenDetail {
@@ -940,8 +887,6 @@ fn an_up_press_retries_a_failed_open_fetch() {
     let text = frame_text(&frame);
     assert!(text.iter().any(|row| row.contains("line one")));
 
-    // A retry that FAILS releases the claim for the next Up, and a kill error meanwhile
-    // never touches it: back out, reopen, fail the open fetch, retry, fail the retry, retry again.
     view.handle_key("left", &kb());
     view.handle_key("enter", &kb());
     let reopened = view.detail_generation;
@@ -973,20 +918,15 @@ fn an_up_press_retries_a_failed_open_fetch() {
     );
     view.set_output("a", "line two", reopened);
     assert!(!view.open_retry);
-    // The kill error survives the landing — its lifecycle is the
-    // registry refresh, never a fetch success.
     assert!(view.error.is_some());
     view.clear_error();
     assert!(view.error.is_none());
 }
 
-/// Scrolling never underflows the region and never leaves a marker-only row.
 #[test]
 fn a_one_row_region_keeps_the_output_line() {
     let mut catalog = activities();
     catalog[0].command = "run".to_string();
-    // viewport 9: fixed 7 (running row) leaves a 2-row budget - the
-    // one-line command and exactly one output row.
     let mut view = BashView::new(catalog, 9);
     view.handle_key("enter", &kb());
     let tail: Vec<String> = (1..=5).map(|n| format!("line-{n}")).collect();
@@ -1000,8 +940,6 @@ fn a_one_row_region_keeps_the_output_line() {
     );
     assert_eq!(view.detail_region_rows.get(), 1);
 
-    // Scrolling up never panics and never leaves a marker-only row:
-    // the single row shows the scrolled line itself.
     for expected in ["line-4", "line-3", "line-2", "line-1"] {
         view.handle_key("up", &kb());
         let frame = view.render(&theme(), 70, &kb());
@@ -1116,8 +1054,6 @@ fn durations_format_compactly() {
     assert_eq!(format_duration(Some(125_000)), "2m 05s");
 }
 
-/// The dock's shells row lists only the running shells, each `<command, truncated> · <elapsed>`;
-/// done and failed runs stay rows inside the bash view.
 #[test]
 fn the_dock_shell_items_list_running_shells_only() {
     let mut rows = activities();
@@ -1194,8 +1130,6 @@ fn registry_changes_preserve_failed_tail_fetches_and_their_retry() {
     );
 }
 
-/// The hosts clear a kill error before they apply the refresh. A refresh that drops the open
-/// detail's row still retires that detail's fetch error, without a second changed refresh.
 #[test]
 fn dropping_the_detail_retires_its_fetch_error() {
     let mut view = BashView::new(activities(), 40);

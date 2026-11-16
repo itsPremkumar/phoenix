@@ -1,44 +1,29 @@
-//! Multi-agent structures (`swarms/structs/` port).
-//!
-//! Every structure shares three invariants from the Python library:
-//! 1. All agents collaborate through one shared [`Conversation`].
-//! 2. Agents read the shared transcript as typed turns (`messages_for`) and
-//!    contribute only their final answer — never their own full transcript.
-//! 3. Every run ends with the output formatter applied to the shared
-//!    conversation (`history_output_formatter`), and is durably tracked in the
-//!    configured [`SwarmsStore`] when one is wired.
-
 pub mod util;
 
-// Structure modules — batch 1.
 pub mod agent_rearrange;
 pub mod batched_grid;
 pub mod concurrent;
 pub mod round_robin;
 pub mod sequential;
 
-// Structure modules — batch 2.
 pub mod groupchat;
 pub mod hierarchical;
 pub mod majority_voting;
 pub mod mixture_of_agents;
 pub mod spreadsheet;
 
-// Structure modules — batch 3.
 pub mod agent_loader;
 pub mod agent_registry;
 pub mod agent_router;
 pub mod model_router;
 pub mod multi_agent_router;
 
-// Structure modules — batch 4.
 pub mod graph_workflow;
 pub mod heavy_swarm;
 pub mod phased_fan_out;
 pub mod planner_generator_evaluator;
 pub mod planner_worker;
 
-// Structure modules — batch 5.
 pub mod auto_swarm_builder;
 pub mod council;
 pub mod cron_job;
@@ -56,8 +41,6 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Shared execution context handed to every structure: the LLM backend, the
-/// durable store (optional), and concurrency defaults.
 #[derive(Clone)]
 pub struct SwarmContext {
     pub llm: Arc<dyn SwarmLlm>,
@@ -65,7 +48,6 @@ pub struct SwarmContext {
     pub default_model: String,
     pub max_workers: usize,
     pub verbose: bool,
-    /// Output type used when a structure's own default is not overridden.
     pub default_output_type: OutputType,
 }
 
@@ -98,7 +80,6 @@ impl SwarmContext {
         self
     }
 
-    /// Open a durable run record; `None` when no store is wired.
     pub async fn begin_run(
         &self,
         swarm_type: SwarmType,
@@ -134,7 +115,6 @@ impl SwarmContext {
         Some(run_id)
     }
 
-    /// Close a durable run record.
     pub async fn finish_run(
         &self,
         run_id: &Option<String>,
@@ -173,7 +153,6 @@ impl SwarmContext {
         }
     }
 
-    /// Append a structured event to the run's event log.
     pub async fn record_event(&self, run_id: &str, kind: &str, actor: &str, payload: Value) {
         let Some(store) = self.store.as_ref() else {
             return;
@@ -193,21 +172,14 @@ impl SwarmContext {
     }
 }
 
-/// Uniform contract all structures implement, so [`crate::swarms::structures::swarm_router::SwarmRouter`]
-/// and the HTTP API can dispatch on [`SwarmType`] and track runs identically.
 #[async_trait]
 pub trait SwarmStructure: Send + Sync {
     fn swarm_type(&self) -> SwarmType;
     fn name(&self) -> &str;
-    /// The shared conversation of the most recent run.
     fn conversation(&self) -> Arc<Conversation>;
-    /// Execute `task` and return the formatted output. Implementations persist
-    /// their run via [`SwarmContext::begin_run`]/[`SwarmContext::finish_run`].
     async fn run(&self, task: &str) -> Result<Value>;
 }
 
-/// Shared boilerplate: every structure stores its `name` and the latest run's
-/// conversation behind a lock, and funnels `run` into a `run_impl` method.
 macro_rules! impl_structure {
     ($t:ty, $kind:expr) => {
         #[::async_trait::async_trait]
@@ -233,7 +205,6 @@ macro_rules! impl_structure {
 
 pub(crate) use impl_structure;
 
-/// Build a worker agent from an [`crate::swarms::types::AgentSpec`] (AutoSwarmBuilder path).
 pub fn agent_from_spec(
     spec: &crate::swarms::types::AgentSpec,
     ctx: &SwarmContext,

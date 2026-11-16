@@ -1,8 +1,3 @@
-//! Lifecycle for the separately installed SurrealDB server used by remote-only builds.
-//!
-//! Development builds can still opt into `embedded-db`. Packaged builds omit that feature,
-//! so the CLI owns a loopback SurrealDB child and connects through the normal WebSocket SDK.
-
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,7 +17,6 @@ impl Drop for SurrealSidecar {
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
-            // `surreal db start` spawns a child `surreal-db` process; kill the whole tree.
             let _ = Command::new("taskkill")
                 .args(["/PID", &self.0.id().to_string(), "/T", "/F"])
                 .stdin(Stdio::null())
@@ -40,8 +34,6 @@ impl Drop for SurrealSidecar {
     }
 }
 
-/// Start a local SurrealDB server only for a non-embedded build configured with a local path.
-/// A remote endpoint remains operator-managed and is never spawned or changed.
 #[cfg(not(feature = "embedded-db"))]
 pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
     let settings = &mut config.database.surreal;
@@ -98,8 +90,6 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    // Keep the path as the durable configuration value so backups and CLI commands
-    // continue to refer to the same store. Only the in-memory connection endpoint changes.
     settings.endpoint = Some(endpoint);
     settings.path = None;
     tracing::info!(database = %executable.display(), "started managed loopback SurrealDB");

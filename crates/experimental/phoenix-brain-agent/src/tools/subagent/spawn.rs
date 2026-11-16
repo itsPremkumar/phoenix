@@ -1,8 +1,3 @@
-//! spawn_agent tool — creates a child agent with forked context.
-//!
-//! Sub-agent progress is streamed to `~/.opencrabs/tmp/detached/<agent_id>.json`
-//! so the main orchestrator can track status without session_search.
-
 use super::manager::{SubAgent, SubAgentManager};
 use crate::agent::service::work_status::{WorkState, WorkStatus};
 use crate::tools::error::{Result, ToolError};
@@ -13,14 +8,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// How much of a sub-agent's output the pushed message carries. Enough to act
-/// on, short of pasting a long transcript into the parent's context.
 const PUSHED_OUTPUT_LIMIT: usize = 4000;
 
-/// Build the message a finished sub-agent injects into the session that
-/// spawned it. Pure, so the framing is testable without spawning anything.
-///
-/// `outcome` is the output on success or the error on failure.
 pub(crate) fn completion_message(
     label: &str,
     agent_id: &str,
@@ -72,8 +61,6 @@ pub(crate) fn completion_message(
     }
 }
 
-/// Keep the tail of a long output: the conclusion matters more than the
-/// opening, same as the detached-command completion path.
 fn truncate_output(output: &str) -> String {
     if output.chars().count() <= PUSHED_OUTPUT_LIMIT {
         return output.to_string();
@@ -83,7 +70,6 @@ fn truncate_output(output: &str) -> String {
     format!("…(truncated)\n{tail}")
 }
 
-/// Deliver a finished sub-agent's outcome to the session that spawned it.
 pub(crate) fn push_result(
     parent_session_id: uuid::Uuid,
     label: &str,
@@ -93,9 +79,6 @@ pub(crate) fn push_result(
     use crate::agent::service::session_routes::{Delivery, deliver_to_session};
 
     let msg = completion_message(label, agent_id, outcome);
-    // interrupt=true (fork #13): a sub-agent completion is the parent's own
-    // awaited work — it must reach the parent even mid-turn, exactly as
-    // before the gate existed.
     match deliver_to_session(parent_session_id, msg, true) {
         Delivery::Delivered => {
             tracing::info!(
@@ -103,25 +86,18 @@ pub(crate) fn push_result(
             );
         }
         Delivery::Parked => {
-            // Not lost: it leaves when the owning channel claims the session.
             tracing::info!(
                 "Sub-agent {agent_id}'s result is parked for session {parent_session_id} until \
                  its channel claims it"
             );
         }
         Delivery::NoRoute => {
-            // The parent is waiting on this either way, so say so rather than
-            // returning quietly.
             tracing::warn!(
                 "Sub-agent {agent_id}'s result had nowhere to go for session \
                  {parent_session_id}; the parent will not hear about it"
             );
         }
         Delivery::RefusedInFlight { redirected_to } => {
-            // Unreachable by construction: interrupt=true is passed above and
-            // the fork #13 gate refuses only when interrupt is unset. Arm kept
-            // explicit so a future call-site change cannot drop the outcome
-            // silently (port seam: upstream's match has no catch-all).
             tracing::warn!(
                 "Sub-agent {agent_id}'s result was refused by the interrupt gate \
                  for session {parent_session_id} (redirected to {redirected_to:?}); the \
@@ -129,9 +105,6 @@ pub(crate) fn push_result(
             );
         }
         Delivery::Redirected { to } => {
-            // The parent was replaced on its channel while the sub-agent ran
-            // (fork #17), so the result was REDIRECTED to the session that
-            // owns the channel now (fork #19) — delivered, not dropped.
             tracing::info!(
                 "Sub-agent {agent_id}'s result was redirected from session \
                  {parent_session_id} to session {to}, which now owns its channel"
@@ -140,7 +113,6 @@ pub(crate) fn push_result(
     }
 }
 
-/// Tool that spawns a child agent to handle a sub-task.
 pub struct SpawnAgentTool {
     manager: Arc<SubAgentManager>,
     parent_registry: Arc<crate::tools::ToolRegistry>,
@@ -230,8 +202,6 @@ impl Tool for SpawnAgentTool {
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
-        // Nesting enforcement (#1195): children spawned with allow_nested=false
-        // are pure workers. Root / unmanaged sessions pass freely.
         if let Some(ref mgr) = context.subagent_manager
             && !mgr.nesting_allowed_for_session(context.session_id)
         {
@@ -253,11 +223,6 @@ impl Tool for SpawnAgentTool {
             .unwrap_or("sub-agent")
             .to_string();
 
-        // Resolve the child's capability grant (#1173). Explicit `read_only`
-        // wins; a deprecated typed `agent_type` maps to its historical
-        // effective grant (loudly); anything else defaults to full access.
-        // Nesting grant (#1195): absent = true (backward compatible). A
-        // non-boolean is a hard error, mirroring read_only above.
         let allow_nested = match input.get("allow_nested") {
             None | Some(serde_json::Value::Bool(_)) => input
                 .get("allow_nested")
@@ -271,9 +236,6 @@ impl Tool for SpawnAgentTool {
             }
         };
 
-        // A non-boolean `read_only` is a hard error, not a silent default —
-        // the caller asked for a specific capability and must not get a
-        // different one because of a type mistake.
         let explicit_read_only = match input.get("read_only") {
             Some(v) => Some(v.as_bool().ok_or_else(|| {
                 ToolError::InvalidInput(
@@ -284,8 +246,6 @@ impl Tool for SpawnAgentTool {
             None => None,
         };
 
-        // Brain pre-injection flag (#145): absent = false (lean default).
-        // Non-boolean is a hard error.
         let include_brain = match input.get("include_brain") {
             None | Some(serde_json::Value::Bool(_)) => input
                 .get("include_brain")
@@ -321,12 +281,6 @@ impl Tool for SpawnAgentTool {
             (None, None) => (false, None),
         };
 
-        // Optional plan-state override (#908 option A): plan-driven
-        // execution hands the child the PARENT's session id so the worker's
-        // plan tool resolves the parent's checklist while the worker session
-        // itself stays fresh. A malformed UUID is a hard error — silently
-        // falling back to the child's own session would let the worker run
-        // against an empty plan and report success on nothing.
         let plan_session_override = match input
             .get("plan_session")
             .and_then(|v| v.as_str())
@@ -339,14 +293,12 @@ impl Tool for SpawnAgentTool {
             None => None,
         };
 
-        // We need a ServiceContext to create a session for the child
         let service_context = context
             .service_context
             .as_ref()
             .ok_or_else(|| ToolError::Execution("No service context available".into()))?
             .clone();
 
-        // Create a new session for the child agent
         let session_service = crate::services::SessionService::new(service_context.clone());
         let child_session = session_service
             .create_session(Some(format!("subagent: {}", label)))
@@ -355,19 +307,11 @@ impl Tool for SpawnAgentTool {
 
         let child_session_id = child_session.id;
         let agent_id = SubAgentManager::generate_id();
-        // Cut before the child is built so its working directory can point at
-        // the new tree from the first turn.
         let worktree = super::worktree::create(&context.working_dir(), &agent_id);
 
-        // Create cancel token and input channel for the child
         let cancel_token = CancellationToken::new();
         let (input_tx, input_rx) = mpsc::unbounded_channel::<String>();
 
-        // Per-call provider / model overrides, read from the tool
-        // call's input. Precedence (issue #152): per-call > config >
-        // parent inheritance. Empty strings are treated as unset so an
-        // optional schema field passed as "" doesn't accidentally
-        // resolve to an invalid provider name.
         let call_provider = input
             .get("provider")
             .and_then(|v| v.as_str())
@@ -381,13 +325,8 @@ impl Tool for SpawnAgentTool {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        // Load config and extract model override before entering block scope
         let config = crate::config::Config::load()
             .map_err(|e| ToolError::Execution(format!("Config load failed: {}", e)))?;
-        // Precedence: per-call > config > parent default, for provider and
-        // model alike; the winning value is normalised so "custom:<name>"
-        // or "<provider>/<model>" resolves to the provider it names (#1316).
-        // When the model is None the child uses its provider's default.
         let child = super::provider_pair::child_pair(
             &config,
             call_provider.as_deref(),
@@ -396,13 +335,7 @@ impl Tool for SpawnAgentTool {
         let model_override = child.model.clone();
         let effective_provider_name = child.provider.clone();
 
-        // Build a minimal AgentService for the child
         let child_service = {
-            // Use the resolved per-call/config provider if any,
-            // otherwise inherit parent's. The fallback-on-failure
-            // path keeps a typo in the override from breaking the
-            // spawn entirely — same shape as the prior config-only
-            // resolution.
             let provider = if let Some(ref provider_name) = effective_provider_name {
                 match crate::provider::create_provider_by_name(&config, provider_name).await
                 {
@@ -434,13 +367,7 @@ impl Tool for SpawnAgentTool {
                     })?
             };
 
-            // Build the child's tool registry (#1173): parent's tools minus
-            // recursive/dangerous ones, then restricted to read-only when the
-            // parent granted only read access. The #649 Editing-parent
-            // restriction below applies on top of either grant.
             let child_registry = super::build_child_registry(&self.parent_registry);
-            // Explicit read_only grant from the spawn call (#1173): strip
-            // mutating tools before any other consideration.
             if read_only {
                 crate::tools::plan_gate::restrict_registry_to_read_only(&child_registry);
                 tracing::info!(
@@ -449,15 +376,6 @@ impl Tool for SpawnAgentTool {
                 );
             }
 
-            // #649: a child spawned while the PARENT session is in Plan-mode
-            // Editing must be read-only. The child runs under a fresh session
-            // that resolves to NoPlan, so the per-call plan gate never fires
-            // for it; strip the mutating tools from its registry instead so it
-            // can read and review the design but cannot write the project, run
-            // bash, or spawn further agents (which would escape the parent's
-            // write-freeze). Currently reachable only after spawn_agent leaves
-            // EDITING_DENIED_NAMES; landing this filter first keeps that
-            // removal safe.
             if matches!(
                 crate::utils::plan_files::plan_mode_state(context.session_id).await,
                 crate::utils::plan_files::PlanModeState::PreInitEditing
@@ -470,11 +388,6 @@ impl Tool for SpawnAgentTool {
                 );
             }
 
-            // A private checkout for this child (#1151). A fan-out spawns
-            // several at once against one tree, so they collide by
-            // construction rather than by coincidence. `None` is a normal
-            // outcome — outside a repository, or if git refuses — and means
-            // the child works where it always did.
             let child_dir = worktree
                 .as_ref()
                 .map(|w| w.path.clone())
@@ -491,13 +404,9 @@ impl Tool for SpawnAgentTool {
                 crate::agent::AgentService::new(provider, service_context.clone(), &config)
                     .await
                     .with_tool_registry(child_registry)
-                    .with_auto_approve_tools(true) // children auto-approve (parent already approved spawn)
+                    .with_auto_approve_tools(true)
                     .with_working_directory(child_dir)
-                    // #129: a sub-agent is a headless session (owner ruling C)
-                    // — backstop flag so interactive-only tools hard-error.
                     .with_headless(true)
-                    // The parent already planned this work; a throwaway child
-                    // plan nobody reviews would be worse than no plan.
                     .with_plan_gate_exempt(true)
                     .with_plan_session_override(plan_session_override);
 
@@ -508,16 +417,6 @@ impl Tool for SpawnAgentTool {
             Arc::new(agent)
         };
 
-        // Typed preambles are gone (#1173, Proposal B): a restricted child
-        // gets one factual capability line derived from its actual grant —
-        // no role-play text that could drift from what the registry truly
-        // allows. Full-access children receive just the task.
-        // #145: stacked capability + lean context note via child_prompt.
-        // #129 (owner ruling A): a sub-agent is a headless session — the
-        // self-containedness preamble rides on EVERY spawned child prompt,
-        // below the capability note and the context note, above the task
-        // (child_prompt emits notes-then-task, so the preamble slots
-        // between them; byte-exact task preserved).
         let stacked = super::brain::child_prompt(read_only, include_brain, &prompt);
         let notes_len = stacked.len() - prompt.len();
         let full_prompt = format!(
@@ -527,12 +426,6 @@ impl Tool for SpawnAgentTool {
             &stacked[notes_len..]
         );
 
-        // Create the status file in Pending state before spawning. new()
-        // writes the file; we don't need the returned handle, but we do
-        // propagate any write error. The parent session is captured before
-        // the first write so the file is born with the binding (#110): if
-        // the daemon restarts mid-run, boot-resume can route the revived
-        // result back to the session that is waiting on it.
         let parent_session_for_status = context.session_id.to_string();
         let _ = WorkStatus::new_agent(
             &agent_id,
@@ -543,7 +436,6 @@ impl Tool for SpawnAgentTool {
         )
         .map_err(|e| ToolError::Execution(format!("Failed to create status file: {e}")))?;
 
-        // Spawn background task with input loop
         let cancel_clone = cancel_token.clone();
         let manager = self.manager.clone();
         let agent_id_clone = agent_id.clone();
@@ -551,15 +443,11 @@ impl Tool for SpawnAgentTool {
         let prompt_clone = full_prompt;
         let label_clone = label.clone();
         let mut input_rx = input_rx;
-        // The session that asked for this agent, so a result nobody is waiting
-        // on still reaches the caller instead of sitting in the manager map
-        // (#1036). Not the child's session, which nothing is listening to.
         let parent_session_id = context.session_id;
 
         let handle = tokio::spawn(async move {
             tracing::info!("Sub-agent {} starting: {}", agent_id_clone, prompt_clone);
 
-            // Transition to Running state.
             let mut status = WorkStatus::read(&agent_id_clone).unwrap_or_else(|| {
                 WorkStatus::new_agent(
                     &agent_id_clone,
@@ -576,12 +464,9 @@ impl Tool for SpawnAgentTool {
                 tracing::warn!("Failed to write running status: {e}");
             }
 
-            // Reload with correct state.
-
             let mut current_prompt = prompt_clone;
             let mut iteration: usize = 0;
 
-            // Run prompt → wait for input → run again loop
             let final_output = loop {
                 iteration += 1;
                 let result = child_service
@@ -595,7 +480,6 @@ impl Tool for SpawnAgentTool {
 
                 match result {
                     Ok(response) => {
-                        // Extract a short summary of what the agent did this turn.
                         let summary = if response.stop_reason
                             == Some(crate::provider::types::StopReason::ToolUse)
                         {
@@ -609,15 +493,6 @@ impl Tool for SpawnAgentTool {
                             .unwrap_or_else(|e| tracing::warn!("status write failed: {e}"));
 
                         manager.update_output(&agent_id_clone, response.content.clone());
-                        // Natural completion (#1184): the internal tool loop
-                        // only returns with a pending tool call when the round
-                        // is genuinely gated (approval prompt or iteration
-                        // cap). Any other stop reason means the model finished
-                        // its answer — completing here delivers the result to
-                        // the parent instead of parking the agent as
-                        // phantom-"Running" forever. Interactive follow-ups
-                        // remain available via `resume_agent`, which accepts
-                        // Completed agents.
                         if response.stop_reason
                             != Some(crate::provider::types::StopReason::ToolUse)
                         {
@@ -628,12 +503,6 @@ impl Tool for SpawnAgentTool {
                             );
                             break response.content;
                         }
-                        // Genuinely gated (pending approval / cap): park so
-                        // wait_agent can observe round-boundary progress and
-                        // the parent can nudge with input. The status file
-                        // parks too (#1183): a parked agent reading
-                        // `state: "Running"` with `completed_at: null` misled
-                        // every consumer into waiting on finished work.
                         manager.mark_awaiting_input(&agent_id_clone);
                         if let Err(e) = status.mark_awaiting_input() {
                             tracing::warn!(
@@ -647,7 +516,6 @@ impl Tool for SpawnAgentTool {
                             iteration
                         );
 
-                        // Wait for follow-up input or shutdown
                         let next = tokio::select! {
                             msg = input_rx.recv() => msg,
                             _ = cancel_clone.cancelled() => {
@@ -676,9 +544,6 @@ impl Tool for SpawnAgentTool {
                     }
                     Err(e) => {
                         tracing::error!("Sub-agent {} failed: {}", agent_id_clone, e);
-                        // A dropped write here loses the record of a failure
-                        // that already happened, and leaves the file reading
-                        // `Running` forever. Proceed either way, but say so.
                         if let Err(write_err) = status.mark_failed(e.to_string()) {
                             tracing::error!(
                                 "Sub-agent {} failed and its failure status could not be written, \
@@ -699,9 +564,6 @@ impl Tool for SpawnAgentTool {
                 }
             };
 
-            // #147: persist the COMPLETE output — the 200-char stub lost
-            // every full report to restarts/compaction, and nothing in
-            // production ever read the summary's content.
             if let Err(write_err) = status.mark_completed(final_output.clone()) {
                 tracing::error!(
                     "Sub-agent {} completed but its status could not be written, so it will keep \
@@ -709,12 +571,6 @@ impl Tool for SpawnAgentTool {
                     agent_id_clone
                 );
             }
-            // Return the tree, unless the child left work in it. A tree with
-            // a commit or an uncommitted edit survives: discarding a child's
-            // work silently would be worse than the collisions the isolation
-            // exists to prevent. Settle this BEFORE reporting, so a kept tree
-            // is named in the result the parent reads rather than only in the
-            // log, where nobody would find it.
             let final_output = match &worktree_for_cleanup {
                 Some(wt) => {
                     let removed = wt.cleanup();
@@ -733,7 +589,6 @@ impl Tool for SpawnAgentTool {
             );
         });
 
-        // Register in manager
         self.manager.insert(SubAgent {
             read_only,
             include_brain,

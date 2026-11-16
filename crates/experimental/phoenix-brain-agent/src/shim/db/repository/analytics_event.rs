@@ -1,12 +1,5 @@
-//! Analytics event repository over `brain_analytics_event`.
-//!
-//! The `emit_*` helpers are static because analytics is fire-and-forget:
-//! the caller has no repository handle at the emission site, so each one
-//! opens the process store itself and logs rather than propagates failures.
-
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// Analytics event reads and writes.
 pub struct AnalyticsEventRepository {
     pool: BrainStore,
 }
@@ -16,7 +9,6 @@ impl AnalyticsEventRepository {
         Self { pool }
     }
 
-    /// Append one named event row.
     pub async fn record(
         &self,
         session_id: &str,
@@ -45,7 +37,6 @@ impl AnalyticsEventRepository {
         Ok(())
     }
 
-    /// The turn recovered from streaming errors mid-flight.
     pub async fn emit_streaming_recovery(
         session_id: &str,
         provider: Option<&str>,
@@ -63,7 +54,6 @@ impl AnalyticsEventRepository {
         }
     }
 
-    /// A phantom-tool verdict was resolved by a retry.
     pub async fn emit_resolve_phantom(session_id: &str, retries: i64, completed: i64) {
         if let Some(pool) = crate::db::global_pool() {
             let repo = Self::new(pool);
@@ -77,7 +67,6 @@ impl AnalyticsEventRepository {
         let _ = completed;
     }
 
-    /// A turn went phantom (stream cut before any tool verdict).
     pub async fn emit_phantom(session_id: &str, provider: Option<&str>, model: Option<&str>) {
         if let Some(pool) = crate::db::global_pool() {
             let repo = Self::new(pool);

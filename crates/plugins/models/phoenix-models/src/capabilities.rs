@@ -1,18 +1,8 @@
-//! Capability negotiation for provider requests.
-//!
-//! Phoenix's capability table is tri-state: `Supported`, `Unsupported`, `Unknown` and
-//! `NotVerified`. This module turns that metadata into a decision *before* a request is
-//! sent. An explicitly unsupported capability is always an error. A capability that is
-//! merely unverified is a warning under the default policy and an error under strict mode;
-//! Phoenix never guesses support from a model name, and it never silently strips a feature
-//! the caller asked for.
-
 use phoenix_core::{CapabilityState, Message, ModelDescriptor, PhoenixError, Result as PResult};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{ChatRequest, ResponseFormat};
 
-/// A capability a particular request needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityNeed {
@@ -51,17 +41,12 @@ impl CapabilityNeed {
     }
 }
 
-/// Why a request cannot be sent exactly as written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityIssueKind {
-    /// The operator or the curated table says the model cannot do this.
     Unsupported,
-    /// There is no evidence either way. Permissive mode warns; strict mode refuses.
     NotVerified,
-    /// The estimated input is close to (or over) the model's context window.
     ContextWindow,
-    /// The requested output budget exceeds the model's declared maximum.
     OutputLimit,
 }
 
@@ -99,7 +84,6 @@ impl CapabilityReport {
     }
 }
 
-/// Inspect a request against one model's declared capabilities.
 pub fn inspect(model: &ModelDescriptor, request: &ChatRequest) -> CapabilityReport {
     let mut issues = Vec::new();
     let text_tokens: u64 = request.messages.iter().map(Message::estimated_tokens).sum();
@@ -215,11 +199,6 @@ pub fn inspect(model: &ModelDescriptor, request: &ChatRequest) -> CapabilityRepo
     }
 }
 
-/// Refuse a request that cannot work as written.
-///
-/// `strict` controls only the unverified case. Explicitly unsupported capabilities and
-/// definite context/output overflows are errors under every policy, because sending them
-/// would either fail upstream or silently change the request after the caller asked for it.
 pub fn enforce(
     model: &ModelDescriptor,
     request: &ChatRequest,

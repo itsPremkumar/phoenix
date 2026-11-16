@@ -1,13 +1,3 @@
-//! Persisted roaming node identity.
-//!
-//! A roaming node is identified by an ed25519 keypair. The public key doubles
-//! as the iroh [`EndpointId`], so the identity is self-certifying: iroh proves
-//! at the QUIC-TLS handshake that a peer holds the secret for the id it claims.
-//!
-//! The secret key is persisted as hex in a `0600` file inside goose's config
-//! directory. This mirrors the storage approach used by a sibling production
-//! iroh project.
-
 use std::path::{Path, PathBuf};
 
 use iroh::{PublicKey, SecretKey};
@@ -16,33 +6,22 @@ use crate::roaming::error::RoamingError;
 
 const KEY_FILE_NAME: &str = "roaming_node_key";
 
-/// A roaming node's long-lived identity.
 #[derive(Clone)]
 pub struct RoamingIdentity {
     secret: SecretKey,
 }
 
 impl RoamingIdentity {
-    /// Wrap an existing secret key.
     pub fn from_secret(secret: SecretKey) -> Self {
         Self { secret }
     }
 
-    /// Generate a fresh, ephemeral identity (not persisted).
     pub fn generate() -> Self {
         Self {
             secret: SecretKey::generate(),
         }
     }
 
-    /// Load the node identity from `path`, creating and persisting a new one if
-    /// the file does not exist.
-    ///
-    /// First creation is serialized on a sidecar advisory lock and lands via a
-    /// fully written temporary file renamed into place, so racing processes
-    /// agree on one key and a crash mid-write can never leave a truncated key
-    /// at the final path (which would permanently disable roaming until the
-    /// user deletes it — changing the endpoint ID peers trusted).
     pub fn load_or_create(path: &Path) -> Result<Self, RoamingError> {
         use fs2::FileExt as _;
 
@@ -64,7 +43,6 @@ impl RoamingIdentity {
         lock.lock_exclusive()?;
 
         let result = (|| {
-            // A racer may have created the key while we waited for the lock.
             if path.exists() {
                 return Self::load(path);
             }
@@ -77,7 +55,6 @@ impl RoamingIdentity {
         result
     }
 
-    /// Load the node identity from a hex-encoded key file.
     pub fn load(path: &Path) -> Result<Self, RoamingError> {
         ensure_private_file(path)?;
         let hex = std::fs::read_to_string(path)?;
@@ -87,7 +64,6 @@ impl RoamingIdentity {
         })
     }
 
-    /// Persist the identity to `path` with `0600` permissions.
     pub fn save(&self, path: &Path) -> Result<(), RoamingError> {
         let parent = path.parent().ok_or_else(|| {
             RoamingError::Identity(format!("key path {} has no parent", path.display()))
@@ -99,18 +75,15 @@ impl RoamingIdentity {
         Ok(())
     }
 
-    /// The iroh secret key.
     pub(crate) fn secret_key(&self) -> &SecretKey {
         &self.secret
     }
 
-    /// The node's public key / [`iroh::EndpointId`].
     pub fn public_key(&self) -> PublicKey {
         self.secret.public()
     }
 }
 
-/// The default node key path inside goose's config directory.
 pub fn default_key_path(config_dir: &Path) -> PathBuf {
     config_dir.join(KEY_FILE_NAME)
 }

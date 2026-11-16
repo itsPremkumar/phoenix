@@ -1,13 +1,3 @@
-//! The `GraphEngine`: the facade that runs the whole lifecycle.
-//!
-//! * [`GraphEngine::ingest`] — chunk, extract, merge (LightRAG semantics),
-//!   apply bi-temporal validity (Graphiti semantics), record provenance.
-//! * [`GraphEngine::analyze`] — degrees, PageRank, hierarchical communities,
-//!   community reports (GraphRAG semantics).
-//! * [`GraphEngine::query`] — `local`, `global`, `drift` and `ppr` retrieval,
-//!   every mode traced.
-//! * [`GraphEngine::answer`] — narrate a bundle through the configured model.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -37,24 +27,14 @@ use crate::types::{
     GraphQuery, IngestReport, RelationHit, SearchMode, TraceSummary,
 };
 
-/// How the engine behaves. Every default is the value the reference systems
-/// ship with, scaled for a local installation.
 #[derive(Debug, Clone)]
 pub struct GraphEngineConfig {
-    /// Chunk target size, in approximate tokens.
     pub chunk_tokens: usize,
-    /// Chunk overlap, in approximate tokens.
     pub chunk_overlap: usize,
-    /// The candidate pool the database fuses over before `top_k` is chosen.
     pub pool: usize,
-    /// Default answer count for retrieval.
     pub top_k: usize,
-    /// How deep the community hierarchy may grow.
     pub max_levels: usize,
-    /// Whether `analyze` runs after each ingest. Cheap structural analysis
-    /// only — narration never runs implicitly.
     pub analyze_on_ingest: bool,
-    /// Whether community reports get an LLM narration during `analyze`.
     pub narrate_reports: bool,
 }
 
@@ -72,8 +52,6 @@ impl Default for GraphEngineConfig {
     }
 }
 
-/// The graph engine. Cheap to clone — every field is behind an `Arc` or a
-/// value type.
 #[derive(Clone)]
 pub struct GraphEngine {
     repository: SurrealGraphRepository,
@@ -84,11 +62,6 @@ pub struct GraphEngine {
 }
 
 impl GraphEngine {
-    /// Build an engine over an opened repository.
-    ///
-    /// The embedder must produce vectors at the schema's HNSW dimension; a
-    /// mismatching provider embedder is a configuration error, caught here
-    /// rather than as a failed write later.
     pub fn new(
         repository: SurrealGraphRepository,
         embedder: Arc<dyn Embedder>,
@@ -111,7 +84,6 @@ impl GraphEngine {
         })
     }
 
-    /// Build the default offline engine over an opened repository.
     pub fn offline(repository: SurrealGraphRepository) -> Result<Self> {
         Self::new(
             repository,
@@ -120,7 +92,6 @@ impl GraphEngine {
         )
     }
 
-    /// Open a datastore and build the default offline engine over it.
     pub async fn open(config: &SurrealConfig) -> Result<Self> {
         let engine = SurrealEngine::open(config).await.map_err(|error| {
             PhoenixError::Storage(format!("cannot open the graph datastore: {error}"))
@@ -128,7 +99,6 @@ impl GraphEngine {
         Self::offline(SurrealGraphRepository::from_engine(engine))
     }
 
-    /// An engine over a throwaway in-memory datastore.
     pub async fn open_in_memory() -> Result<Self> {
         let engine = SurrealEngine::open_in_memory().await.map_err(|error| {
             PhoenixError::Storage(format!("cannot open the graph datastore: {error}"))
@@ -136,25 +106,20 @@ impl GraphEngine {
         Self::offline(SurrealGraphRepository::from_engine(engine))
     }
 
-    /// Attach a language model, enabling LLM extraction callers may swap in
-    /// and report narration.
     pub fn with_llm(mut self, llm: Arc<dyn GraphLlm>) -> Self {
         self.llm = Some(llm);
         self
     }
 
-    /// Override the configuration.
     pub fn with_config(mut self, config: GraphEngineConfig) -> Self {
         self.config = config;
         self
     }
 
-    /// The repository, for callers that need direct storage access.
     pub fn repository(&self) -> &SurrealGraphRepository {
         &self.repository
     }
 
-    /// The configuration in force.
     pub fn config(&self) -> &GraphEngineConfig {
         &self.config
     }
@@ -163,9 +128,6 @@ impl GraphEngine {
         PhoenixError::Storage(error.to_string())
     }
 
-    // ------------------------------------------------------------------ ingest
-
-    /// Ingest one document: chunk, extract, merge, apply validity, persist.
     pub async fn ingest(&self, scope: &GraphScope, input: GraphIngest) -> Result<IngestReport> {
         if input.text.trim().is_empty() {
             return Err(PhoenixError::Invalid(
@@ -175,7 +137,6 @@ impl GraphEngine {
         let started = std::time::Instant::now();
         let document_hash = content_hash(&input.text);
 
-        // Incremental ingest: identical content is a no-op.
         if let Some(existing) = self
             .repository
             .find_document_by_hash(scope, &document_hash)
@@ -203,7 +164,6 @@ impl GraphEngine {
             self.config.chunk_overlap,
         );
 
-        // 1. Persist the document shell.
         self.repository
             .upsert_document(GraphDocumentRow {
                 id: RecordId::new(
@@ -227,7 +187,6 @@ impl GraphEngine {
             .await
             .map_err(Self::storage_error)?;
 
-        // 2. Extract from every chunk.
         struct ChunkExtraction {
             chunk: Chunk,
             extraction: crate::types::ExtractionOutput,
@@ -238,7 +197,6 @@ impl GraphEngine {
             extractions.push(ChunkExtraction { chunk, extraction });
         }
 
-        // 3. Persist chunks with their vectors.
         let chunk_texts: Vec<String> = extractions
             .iter()
             .map(|item| item.chunk.text.clone())
@@ -276,8 +234,6 @@ impl GraphEngine {
                 .map_err(Self::storage_error)?;
         }
 
-        // 4. Merge entities (LightRAG semantics) in memory, then persist with
-        //    one embedding batch.
         let mut entity_cache: HashMap<String, GraphEntityRow> = HashMap::new();
         for (index, item) in extractions.iter().enumerate() {
             let chunk_id = chunk_ids[index].clone();
@@ -353,7 +309,6 @@ impl GraphEngine {
                 .map_err(Self::storage_error)?;
         }
 
-        // 5. Merge relations, applying contradiction expiry.
         let existing_relations = self
             .repository
             .active_relations(scope)
@@ -443,7 +398,6 @@ impl GraphEngine {
                 .map_err(Self::storage_error)?;
         }
 
-        // 6. Episode provenance: chunk -> entity mentions.
         for (index, item) in extractions.iter().enumerate() {
             let chunk_id = chunk_ids.get(index).cloned().unwrap_or_default();
             let mut seen: Vec<String> = Vec::new();
@@ -463,7 +417,6 @@ impl GraphEngine {
             }
         }
 
-        // 7. Claims.
         let mut claim_count = 0usize;
         for (index, item) in extractions.iter().enumerate() {
             let chunk_id = chunk_ids.get(index).cloned();
@@ -501,7 +454,6 @@ impl GraphEngine {
             }
         }
 
-        // 8. Close the document.
         self.repository
             .update_document_counts(
                 scope,
@@ -541,9 +493,6 @@ impl GraphEngine {
         Ok(report)
     }
 
-    // ----------------------------------------------------------------- analyze
-
-    /// Recompute degrees, PageRank, the community hierarchy and reports.
     pub async fn analyze(&self, scope: &GraphScope) -> Result<AnalysisReport> {
         let started = std::time::Instant::now();
         let entities = self
@@ -566,7 +515,6 @@ impl GraphEngine {
             });
         }
 
-        // Deterministic node order: entity ids sorted.
         let mut ordered_ids: Vec<String> =
             entities.iter().map(|row| row.entity_id.clone()).collect();
         ordered_ids.sort();
@@ -613,7 +561,6 @@ impl GraphEngine {
         let levels =
             community::detect_levels(&graph_edges, ordered_ids.len(), self.config.max_levels);
 
-        // Persist entity metrics with the level-0 community binding.
         let mut level0_id_of: HashMap<usize, String> = HashMap::new();
         let mut community_rows: Vec<Vec<GraphCommunityRow>> = Vec::with_capacity(levels.len());
         let mut membership_rows: Vec<Vec<(String, String)>> = Vec::with_capacity(levels.len());
@@ -699,8 +646,6 @@ impl GraphEngine {
             level_communities.push(communities);
         }
 
-        // Parent links: a level-L community's parent is the level-(L+1)
-        // community that contains its first member.
         for level in 1..level_communities.len() {
             let finer = &level_communities[level - 1];
             let coarser = &level_communities[level];
@@ -748,9 +693,6 @@ impl GraphEngine {
         })
     }
 
-    // ------------------------------------------------------------------ query
-
-    /// Run one retrieval. Every mode writes an audit trace.
     pub async fn query(&self, scope: &GraphScope, query: GraphQuery) -> Result<GraphContextBundle> {
         if query.query.trim().is_empty() {
             return Err(PhoenixError::Invalid("the query text is empty".into()));
@@ -783,8 +725,6 @@ impl GraphEngine {
         Ok(bundle)
     }
 
-    /// Reuse the canonical GraphRAG traversal and owner-scoped repositories in a
-    /// bounded read lane without hidden embedding or narration provider calls.
     pub async fn query_without_model_calls(
         &self,
         scope: &GraphScope,
@@ -800,8 +740,6 @@ impl GraphEngine {
         engine.query(scope, query).await
     }
 
-    /// Hybrid entity seeds: BM25 fused with the query vector, inside the
-    /// database. Shared by `local`, `drift` and `ppr`.
     async fn hybrid_seeds(
         &self,
         scope: &GraphScope,
@@ -953,7 +891,6 @@ impl GraphEngine {
                 },
             })
             .collect();
-        // The leading entities of the leading communities join the bundle.
         let mut entity_hits = Vec::new();
         for community in communities.iter().take(3) {
             let mut member_ids = community.member_ids.clone();
@@ -1000,7 +937,6 @@ impl GraphEngine {
         scope: &GraphScope,
         query: &GraphQuery,
     ) -> Result<GraphContextBundle> {
-        // Global half: community seeds.
         let level = self.resolve_level(scope, query.level).await?;
         let keywords = search_util::extract_keywords(&query.query, 8).join(" ");
         let text = if keywords.is_empty() {
@@ -1034,7 +970,6 @@ impl GraphEngine {
             })
             .collect();
 
-        // Seed entities: the hybrids plus each community's leading members.
         let (fused, mut entity_hits, mut trace) = self.hybrid_seeds(scope, query).await?;
         let mut seed_ids: Vec<String> = entity_hits
             .iter()
@@ -1069,7 +1004,6 @@ impl GraphEngine {
         }
         seed_ids.truncate(query.top_k.saturating_mul(2));
 
-        // Local half: the walk.
         let edges = self
             .repository
             .relations_touching(scope, &seed_ids, query.include_expired)
@@ -1114,7 +1048,6 @@ impl GraphEngine {
             bundle.trace = trace;
             return Ok(bundle);
         }
-        // Pull the 2-hop closure around the seeds.
         let first_edges = self
             .repository
             .relations_touching(
@@ -1222,7 +1155,6 @@ impl GraphEngine {
         });
         entity_hits.truncate(query.top_k);
 
-        // Edges touching the activated set, scored by endpoint activation.
         let active_ids: Vec<String> = entity_hits
             .iter()
             .map(|hit| hit.entity_id.clone())
@@ -1250,8 +1182,6 @@ impl GraphEngine {
         })
     }
 
-    /// Resolve the community level for global/drift: the requested one, else
-    /// the highest level that exists, else 0.
     async fn resolve_level(&self, scope: &GraphScope, requested: Option<i64>) -> Result<i64> {
         if let Some(level) = requested {
             return Ok(level);
@@ -1269,8 +1199,6 @@ impl GraphEngine {
         Ok(0)
     }
 
-    /// Render relation rows as hits, resolving endpoint names and adding
-    /// neighbour entities the walk surfaced.
     async fn render_relations(
         &self,
         scope: &GraphScope,
@@ -1360,7 +1288,6 @@ impl GraphEngine {
         Ok((relation_hits, extras))
     }
 
-    /// Source chunks for a set of entities, ranked by mention weight.
     async fn chunks_for(
         &self,
         scope: &GraphScope,
@@ -1439,9 +1366,6 @@ impl GraphEngine {
         Ok(hits)
     }
 
-    // ------------------------------------------------------------ read models
-
-    /// Scope-wide statistics.
     pub async fn stats(&self, scope: &GraphScope) -> Result<GraphStats> {
         self.repository
             .stats(scope)
@@ -1449,7 +1373,6 @@ impl GraphEngine {
             .map_err(Self::storage_error)
     }
 
-    /// Search entities (hybrid when text is given, else the highest-degree).
     pub async fn search_entities(
         &self,
         scope: &GraphScope,
@@ -1524,7 +1447,6 @@ impl GraphEngine {
         }
     }
 
-    /// One entity's neighbourhood and full temporal history.
     pub async fn entity_detail(
         &self,
         scope: &GraphScope,
@@ -1600,7 +1522,6 @@ impl GraphEngine {
         }))
     }
 
-    /// The community hierarchy at a level.
     pub async fn communities(&self, scope: &GraphScope, level: i64) -> Result<Vec<CommunityHit>> {
         let rows = self
             .repository
@@ -1621,7 +1542,6 @@ impl GraphEngine {
             .collect())
     }
 
-    /// Narrate an answer over a retrieval bundle, when a model is attached.
     pub async fn answer(&self, scope: &GraphScope, query: GraphQuery) -> Result<String> {
         let Some(llm) = self.llm.as_ref() else {
             return Err(PhoenixError::Unavailable(
@@ -1642,14 +1562,12 @@ impl GraphEngine {
     }
 }
 
-/// One entity's full graph view.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntityDetail {
     pub entity: EntityHit,
     pub neighbors: Vec<EntityHit>,
     pub relations: Vec<RelationHit>,
     pub claims: Vec<ClaimHit>,
-    /// Relations ordered by domain time — the entity's fact history.
     pub timeline: Vec<RelationHit>,
 }
 
@@ -1662,13 +1580,11 @@ fn content_hash(text: &str) -> String {
     out
 }
 
-/// The dedupe key of a relation: endpoint pair (order-free) plus predicate.
 fn relation_key(from: &str, to: &str, predicate: &str) -> (String, String, String) {
     let (a, b) = if from <= to { (from, to) } else { (to, from) };
     (a.to_string(), b.to_string(), predicate.to_string())
 }
 
-/// Split a narration into a title line and a summary paragraph.
 fn split_narration(text: &str) -> (String, String) {
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
     let title = lines
@@ -1727,7 +1643,6 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         assert!(report.entities >= 2, "{report:?}");
         assert!(report.relations >= 1, "{report:?}");
 
-        // Re-ingest is skipped by content hash.
         let again = engine
             .ingest(
                 &scope,
@@ -1742,7 +1657,6 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
             .expect("re-ingest succeeds");
         assert!(again.skipped);
 
-        // Local retrieval returns entities, relations and sources.
         let bundle = engine
             .query(
                 &scope,
@@ -1757,7 +1671,6 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         assert!(bundle.trace.seeds >= 1, "no seeds: {bundle:?}");
         assert!(!bundle.entities.is_empty(), "{bundle:?}");
 
-        // The context renders into prompt sections.
         let context = crate::search::render_context(&bundle);
         assert!(context.contains("### Entities"));
     }
@@ -1825,8 +1738,6 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
             )
             .await
             .expect("second ingest");
-        // The heuristic extractor emits co-mention relations; the flipped
-        // polarity on the same triple expires the earlier edge.
         if report.contradictions > 0 {
             let stats = engine.stats(&scope).await.expect("stats");
             assert!(stats.active_relations < stats.relations);

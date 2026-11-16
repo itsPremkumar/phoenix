@@ -1,5 +1,3 @@
-//! Thread state, history, branches, artifacts, feedback, and roster record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadStateRow {
     pub thread_id: String,

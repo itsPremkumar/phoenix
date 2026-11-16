@@ -1,13 +1,9 @@
-//! The `cargo install opencrabs --force` upgrade strategy, for installs
-//! that came from crates.io rather than a release binary.
-
 use super::super::error::{Result, ToolError};
 use super::super::r#trait::ToolResult;
 use super::EvolveTool;
 use crate::agent::ProgressEvent;
 
 impl EvolveTool {
-    /// Update via `cargo install opencrabs --force`.
     pub(super) async fn evolve_via_cargo_install(
         &self,
         sid: uuid::Uuid,
@@ -64,7 +60,6 @@ impl EvolveTool {
             )));
         }
 
-        // Signal restart
         if let Some(ref cb) = self.progress {
             cb(
                 sid,
@@ -73,8 +68,6 @@ impl EvolveTool {
                         "Evolved via cargo install: v{} -> v{}.",
                         current_version, latest_version
                     ),
-                    // evolve replaced the running exe in place; the handler
-                    // resolves it via current_exe().
                     binary_path: None,
                 },
             );

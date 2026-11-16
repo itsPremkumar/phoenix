@@ -1,7 +1,3 @@
-//! The Commit: one atomic unit of work. Entries, document upserts, task
-//! records, submissions, and memos land all-or-nothing and become visible only
-//! after storage accepts the batch.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,10 +6,8 @@ use crate::storage::{DocumentHistoryRow, DocumentRow, EntryRow, MemoRow};
 use crate::task::{ConversationRow, Submission, TaskRecord};
 use crate::{CommitError, Ownership};
 
-/// The assigned monotonically increasing commit sequence for one storage.
 pub type Seq = u64;
 
-/// Collected writes of one commit; handed to the storage backend as a unit.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommitBatch {
     pub conversations: Vec<ConversationRow>,
@@ -38,12 +32,10 @@ impl CommitBatch {
     }
 }
 
-/// Builder handed to commit closures. IDs are allocated here; sequence numbers
-/// are assigned by the backend.
 pub struct Tx {
     batch: CommitBatch,
     now: i64,
-    doc_versions: Vec<(String, String, u64)>, // (conversation, kind) → next version, filled by the harness
+    doc_versions: Vec<(String, String, u64)>,
 }
 
 impl Tx {
@@ -69,7 +61,6 @@ impl Tx {
         id
     }
 
-    /// Append an entry to a conversation; returns the entry id.
     pub fn entry(&mut self, conversation_id: &str, kind: &str, data: EntryData) -> String {
         let entry = Entry::new(kind, data, self.now);
         let id = entry.id.clone();
@@ -82,7 +73,6 @@ impl Tx {
         id
     }
 
-    /// Create a document at its initial value.
     pub fn doc_init(&mut self, conversation_id: &str, kind: &str, data: Value) {
         self.batch.doc_inits.push(DocumentRow {
             conversation_id: conversation_id.to_string(),
@@ -93,13 +83,11 @@ impl Tx {
         });
     }
 
-    /// Overwrite a document. The harness fills the next version and history
-    /// rows based on the kind's [`DocSpec`].
     pub fn doc_set(&mut self, conversation_id: &str, kind: &str, data: Value) {
         self.doc_versions.push((
             conversation_id.to_string(),
             kind.to_string(),
-            u64::MAX, // resolved by the harness at commit time
+            u64::MAX,
         ));
         self.batch.doc_sets.push(DocumentRow {
             conversation_id: conversation_id.to_string(),
@@ -118,8 +106,6 @@ impl Tx {
         self.batch.submissions.push(submission);
     }
 
-    /// Save a memo — first committed value wins; later writes of the same
-    /// (task, key) are ignored by storage.
     pub fn memo(&mut self, task_id: &str, key: &str, value: Value) {
         self.batch.memos.push(MemoRow {
             task_id: task_id.to_string(),
@@ -132,7 +118,6 @@ impl Tx {
         Ok(self.batch)
     }
 
-    /// (internal) Pending doc version resolutions set by the harness.
     pub(crate) fn pending_doc_versions(&self) -> &[(String, String, u64)] {
         &self.doc_versions
     }

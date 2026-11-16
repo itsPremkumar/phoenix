@@ -1,21 +1,10 @@
-//! Option-list validation shared by the interactive-question tools.
-//!
-//! Contract: trim every entry, drop empties, enforce the distinct-count
-//! bounds, and refuse duplicates case-sensitively (the buttons are
-//! rendered verbatim, so `Yes` and `yes` are different buttons).
-
-/// Why an option list was rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptionsError {
-    /// Fewer valid options than `min` (carries the valid count).
     TooFew { count: usize, min: usize },
-    /// More valid options than the cap (carries the count).
     TooMany(usize),
-    /// The same option appears twice (carries the duplicate).
     Duplicate(String),
 }
 
-/// Trim, drop empties, and enforce `min..=max` distinct options.
 pub fn check_options(raw: Vec<String>, min: usize, max: usize) -> Result<Vec<String>, OptionsError> {
     let options: Vec<String> = raw
         .into_iter()

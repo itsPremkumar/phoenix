@@ -1,5 +1,3 @@
-//! SurrealDB persistence for Phoenix's learning ledger and caches.
-
 use crate::{
     feedback::{FeedbackEvent, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision},
     FeedbackKind, LearningRepository,

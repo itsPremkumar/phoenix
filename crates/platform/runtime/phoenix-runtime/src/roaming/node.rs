@@ -1,6 +1,3 @@
-//! The roaming node: owns the iroh [`Endpoint`] and [`Router`], hosts agents
-//! over the `goose-acp/1` ALPN, and dials remote agents as a client.
-
 use std::sync::Arc;
 
 use futures::io::{AsyncRead, AsyncWrite};
@@ -21,24 +18,13 @@ use crate::roaming::identity::RoamingIdentity;
 use crate::roaming::relay::RelaySettings;
 use crate::roaming::trust::TrustBook;
 
-/// ALPN identifying the goose ACP-over-iroh protocol.
 pub const ROAMING_ACP_ALPN: &[u8] = b"goose-acp/1";
 
-/// Cap on the handshake phase (open bi-stream + read the client hello). A peer
-/// that connects and then stalls without completing the handshake is dropped
-/// rather than parking the accept task indefinitely (Slowloris guard).
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// How often a sharing node re-checks the persisted allowlist to force-close
-/// connections for revoked keys. Armed automatically by [`RoamingNode::share`].
 const DEFAULT_REVOCATION_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Serves an accepted, authorized ACP byte stream. Implemented by the
-/// integration layer (e.g. `goose-cli`) so this crate does not depend on the
-/// concrete agent/session machinery.
 pub trait AcpStreamServer: Send + Sync + 'static {
-    /// Drive the ACP protocol to completion over the given stream for the
-    /// accepted peer identified by `client`.
     fn serve_stream(
         &self,
         client: EndpointId,
@@ -46,53 +32,20 @@ pub trait AcpStreamServer: Send + Sync + 'static {
         send: Box<dyn AsyncWrite + Send + Unpin>,
     ) -> futures::future::BoxFuture<'static, anyhow::Result<()>>;
 
-    /// A stable, human-facing id for the agent being shared, surfaced to
-    /// clients in the handshake ack.
     fn agent_id(&self) -> String;
 }
 
-/// Configuration for binding a roaming node.
-///
-/// For the common case use [`RoamingConfig::new`] and the `with_*` chainers,
-/// which default to iroh's public relays, an empty allowlist (accepts no
-/// one), and an in-memory directory:
-///
-/// ```no_run
-/// use phoenix_roaming::{RoamingConfig, RoamingIdentity, RoamingNode};
-/// # async fn f() -> anyhow::Result<()> {
-/// let node = RoamingNode::bind(RoamingConfig::new(RoamingIdentity::generate())).await?;
-/// # Ok(()) }
-/// ```
 pub struct RoamingConfig {
     pub identity: RoamingIdentity,
     pub relay: RelaySettings,
     pub trust: TrustBook,
-    /// Optional path to the persisted trust allowlist. When set, it is
-    /// re-read on every inbound connection so `peers accept`/`revoke` from a
-    /// separate process take effect against a running `share` without a
-    /// restart. When `None` only the in-memory `trust` is consulted.
     pub trust_path: Option<std::path::PathBuf>,
-    /// Directory used to track observed connections. Defaults to an in-memory
-    /// directory; pass [`Directory::persistent`] to make `roam list` work from
-    /// a separate process.
     pub directory: Directory,
-    /// Optional explicit socket address to bind the QUIC endpoint to. When set
-    /// with relays disabled, the default IP transports are cleared first so a
-    /// single-family local path is used — iroh's multipath negotiation
-    /// otherwise stalls (`MultipathNotNegotiated`) when both the specified IPv4
-    /// and a default `[::]` IPv6 socket are candidates with no relay fallback.
     pub bind_addr: Option<std::net::SocketAddr>,
-    /// Override the CA trust used for relay TLS. `None` (the default) uses
-    /// the system roots. Tests pass `CaTlsConfig::insecure_skip_verify()`
-    /// (available under iroh's `test-utils` feature) to run against a local
-    /// self-signed relay.
     pub relay_tls: Option<iroh::tls::CaTlsConfig>,
 }
 
 impl RoamingConfig {
-    /// A config for `identity` with sensible defaults: iroh's public relays,
-    /// an empty trust allowlist (accepts no one until a peer key is accepted),
-    /// an in-memory directory, and no explicit bind address.
     pub fn new(identity: RoamingIdentity) -> Self {
         Self {
             identity,
@@ -105,20 +58,17 @@ impl RoamingConfig {
         }
     }
 
-    /// Use a specific relay configuration (default: iroh's public relays).
     pub fn with_relay(mut self, relay: RelaySettings) -> Self {
         self.relay = relay;
         self
     }
 
-    /// Bind the QUIC endpoint to a specific socket address.
     pub fn with_bind_addr(mut self, addr: std::net::SocketAddr) -> Self {
         self.bind_addr = Some(addr);
         self
     }
 }
 
-/// A bound roaming node.
 pub struct RoamingNode {
     endpoint: Endpoint,
     router: Mutex<Option<Router>>,
@@ -126,16 +76,11 @@ pub struct RoamingNode {
     trust_path: Option<std::path::PathBuf>,
     directory: Directory,
     relay: RelaySettings,
-    /// Live authorized inbound connections, by peer key. Lets revocation reach
-    /// into the open data plane: a key that leaves the allowlist gets its
-    /// connections force-closed, not just refused on the next dial.
     live: Mutex<std::collections::HashMap<EndpointId, Vec<Connection>>>,
     revocation_watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl RoamingNode {
-    /// Bind the iroh endpoint. Does not start accepting until [`Self::share`]
-    /// (or a manual router) is set up.
     pub async fn bind(config: RoamingConfig) -> Result<Arc<Self>, RoamingError> {
         let relay_mode = config.relay.to_relay_mode()?;
         let relay = config.relay.clone();
@@ -171,30 +116,18 @@ impl RoamingNode {
         }))
     }
 
-    /// The node's public key / endpoint id.
     pub fn endpoint_id(&self) -> EndpointId {
         self.endpoint.id()
     }
 
-    /// Access the underlying iroh endpoint (advanced use).
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
 
-    /// Shared trust book (for CLI commands to inspect/mutate).
     pub fn trust(&self) -> Arc<Mutex<TrustBook>> {
         self.trust.clone()
     }
 
-    /// Start accepting inbound ACP connections, serving each authorized stream
-    /// via `server`. Returns once the router is spawned; it runs in the
-    /// background until [`Self::shutdown`].
-    ///
-    /// If a `trust_path` is configured, live revocation is armed automatically:
-    /// a watcher force-closes existing connections when their key leaves the
-    /// allowlist. This is a crate invariant, not something callers opt into —
-    /// a share that only checked trust at connect time would let a revoked
-    /// peer keep an already-open session.
     pub async fn share(
         self: &Arc<Self>,
         server: Arc<dyn AcpStreamServer>,
@@ -211,17 +144,12 @@ impl RoamingNode {
         Ok(())
     }
 
-    /// Wait (up to `timeout`) for the endpoint to contact a relay and be
-    /// reachable. Returns `true` if it came online.
     pub async fn wait_online(&self, timeout: std::time::Duration) -> bool {
         tokio::time::timeout(timeout, self.endpoint.online())
             .await
             .is_ok()
     }
 
-    /// The endpoint's currently-known relay URLs, read from its live address.
-    /// These are what let a client reach this node when no static relay URLs
-    /// are configured (e.g. under [`RelaySettings::N0Default`]).
     pub fn live_relay_urls(&self) -> Vec<String> {
         self.endpoint
             .addr()
@@ -234,14 +162,6 @@ impl RoamingNode {
             .collect()
     }
 
-    /// Produce this node's [`ConnectionCard`]: its public identity plus the
-    /// relay URLs a peer needs to reach it. The card carries nothing secret and
-    /// grants no access — a peer must also be accepted into this node's trust
-    /// allowlist before it can connect.
-    ///
-    /// The relays advertised merge the configured relays with any live relay the
-    /// endpoint has since registered with. Call [`Self::wait_online`] first so a
-    /// live relay URL is available.
     pub fn card(&self) -> ConnectionCard {
         let mut relay_urls = self.relay.advertised_urls();
         for url in self.live_relay_urls() {
@@ -252,7 +172,6 @@ impl RoamingNode {
         ConnectionCard::new(self.endpoint_id(), relay_urls)
     }
 
-    /// Cleanly shut the router and endpoint down.
     pub async fn shutdown(&self) -> Result<(), RoamingError> {
         if let Some(watcher) = self.revocation_watcher.lock().await.take() {
             watcher.abort();
@@ -286,10 +205,6 @@ impl RoamingNode {
         }
     }
 
-    /// Force-close any live connections whose peer key is no longer allowed by
-    /// `trust`. Revocation reaches into the open data plane: the allowlist is
-    /// not just a gate on new dials, it is authority over connections that
-    /// already exist. Returns the number of connections closed.
     pub async fn enforce_trust(&self, trust: &TrustBook) -> usize {
         let to_close: Vec<(EndpointId, Vec<Connection>)> = {
             let mut live = self.live.lock().await;
@@ -308,8 +223,6 @@ impl RoamingNode {
             for conn in conns {
                 conn.close(0u32.into(), b"revoked");
                 closed += 1;
-                // One disconnect per closed connection so the directory's
-                // per-peer live count reaches zero.
                 self.directory.record_disconnect(client, now_ms()).await;
             }
             tracing::info!(%client, "roaming: force-closed live connection(s) for revoked key");
@@ -317,10 +230,6 @@ impl RoamingNode {
         closed
     }
 
-    /// Watch the persisted trust allowlist and force-close live connections
-    /// for any key that leaves it. Complements the per-connection re-read in
-    /// the accept path: that gates *new* dials, this revokes *existing* ones.
-    /// No-op unless a `trust_path` is configured.
     pub async fn watch_revocations(self: &Arc<Self>, poll: std::time::Duration) {
         let Some(path) = self.trust_path.clone() else {
             return;
@@ -337,9 +246,6 @@ impl RoamingNode {
                 }
                 match TrustBook::load(&path) {
                     Ok(book) => {
-                        // Only advance the watermark on a successful load so a
-                        // transient failure is retried on the next poll rather
-                        // than leaving revoked connections open.
                         last_modified = modified;
                         node.enforce_trust(&book).await;
                     }
@@ -354,14 +260,6 @@ impl RoamingNode {
         }
     }
 
-    /// Dial a remote node using its [`ConnectionCard`], returning the authorized
-    /// bi-stream halves ready to feed to an ACP client transport.
-    ///
-    /// The dial target is reconstructed from the card (endpoint id + relay
-    /// URLs). The connection only succeeds if the remote has accepted *this*
-    /// node's key into its allowlist. Use [`Self::connect_with_addr`] when the
-    /// caller already has a dialable [`EndpointAddr`] (e.g. a direct LAN address
-    /// learned out of band).
     pub async fn connect(
         &self,
         card: &ConnectionCard,
@@ -371,8 +269,6 @@ impl RoamingNode {
         self.connect_with_addr(addr, label).await
     }
 
-    /// Dial a remote node at an explicit [`EndpointAddr`]. Authorization happens
-    /// on the remote side purely by this node's authenticated key.
     pub async fn connect_with_addr(
         &self,
         addr: iroh::EndpointAddr,
@@ -384,9 +280,6 @@ impl RoamingNode {
             .await
             .map_err(|e| RoamingError::Transport(format!("connect failed: {e}")))?;
 
-        // Bound the client side of the handshake too: a host that accepts the
-        // connection but never acks (or stalls mid-frame) must not park the
-        // dialer forever. Mirrors the host-side Slowloris guard.
         let handshake = async {
             let (mut send, mut recv) = conn
                 .open_bi()
@@ -409,10 +302,6 @@ impl RoamingNode {
 
         match ack {
             HostAck::Accepted { agent_id } => {
-                // Host-controlled display text: printed by connect/delegate
-                // and persisted for `roam connections`. Sanitize like client
-                // labels so a malicious host can't inject terminal control
-                // sequences.
                 let agent_id =
                     sanitize_label(agent_id).unwrap_or_else(|| "remote-agent".to_string());
                 self.directory
@@ -424,9 +313,6 @@ impl RoamingNode {
                         now_ms(),
                     )
                     .await;
-                // Balance the connect when the dialed connection closes for
-                // any reason (normal command teardown included), so the
-                // directory doesn't report the remote connected forever.
                 {
                     let directory = self.directory.clone();
                     let remote = conn.remote_id();
@@ -448,20 +334,14 @@ impl RoamingNode {
     }
 }
 
-/// A dialed, authorized client stream to a remote agent.
 pub struct RoamingClientStream {
     pub agent_id: String,
-    /// Kept alive so the connection isn't dropped while the stream is in use.
     pub conn: Connection,
     pub send: iroh::endpoint::SendStream,
     pub recv: iroh::endpoint::RecvStream,
 }
 
 impl RoamingClientStream {
-    /// Consume the stream into `futures::io` read/write halves ready to feed to
-    /// an ACP client transport (e.g. `ByteStreams::new(send, recv)`), plus the
-    /// live [`Connection`] which the caller must keep alive for the duration of
-    /// the session. This saves consumers from repeating the tokio-compat dance.
     pub fn into_futures_io(
         self,
     ) -> (
@@ -488,12 +368,8 @@ impl ProtocolHandler for RoamingAcpHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let client = connection.remote_id();
 
-        // Bound the whole handshake phase so a peer that connects and then
-        // stalls (never opening its stream or never sending a hello) is dropped
-        // instead of parking this task forever (Slowloris guard).
         let handshake = async {
             let (send, mut recv) = connection.accept_bi().await?;
-            // Authorize the key *before* acking so "Accepted" is truthful.
             let decision = self.authorize(client, &mut recv).await;
             Ok::<_, AcceptError>((send, recv, decision))
         };
@@ -518,13 +394,6 @@ impl ProtocolHandler for RoamingAcpHandler {
                 }
                 self.node.register_live(client, connection.clone()).await;
 
-                // Close the accept/register TOCTOU: a revocation that lands
-                // after `authorize` read the allowlist but before the line
-                // above can be processed by the revocation watcher while this
-                // connection is still absent from `live`, so it would never be
-                // force-closed. Re-read trust now that we are registered; if
-                // the key is no longer allowed, drop the connection here. A
-                // failed reload fails closed, matching `authorize`.
                 let still_allowed = match &self.node.trust_path {
                     Some(path) => match TrustBook::load(path) {
                         Ok(book) => book.is_allowed(&client),
@@ -562,11 +431,6 @@ impl ProtocolHandler for RoamingAcpHandler {
                     code: reason.to_string(),
                 };
                 let _ = send_ack(&mut send, &ack).await;
-                // Returning drops the connection, and a QUIC close can beat
-                // the ack to the peer — which would turn a precise "rejected:
-                // not_allowlisted" into a generic "connection lost" on the
-                // client. Finish the stream and give the client a moment to
-                // read the ack and close first.
                 let _ = send.finish();
                 let _ =
                     tokio::time::timeout(std::time::Duration::from_secs(3), connection.closed())
@@ -579,10 +443,6 @@ impl ProtocolHandler for RoamingAcpHandler {
 }
 
 impl RoamingAcpHandler {
-    /// Authorize a connection purely by the transport-authenticated peer key.
-    /// The peer's identity is already proven by QUIC-TLS; this only checks the
-    /// allowlist. The [`ClientHello`] carries just a display label — nothing
-    /// trusted for authorization. Returns the sanitized label on success.
     async fn authorize(
         &self,
         client: EndpointId,
@@ -592,13 +452,6 @@ impl RoamingAcpHandler {
         let hello: ClientHello =
             serde_json::from_slice(&hello_bytes).map_err(|e| format!("bad hello: {e}"))?;
 
-        // Re-read the persisted allowlist so `peers accept`/`revoke` from a
-        // separate process take effect against this running share without a
-        // restart. Reads are atomic (writers rename into place), so we never see
-        // a half-written file. If a path is set but the read genuinely fails we
-        // fail *closed* rather than fall back to a stale in-memory book — a
-        // just-revoked peer must not slip through. We snapshot under the lock and
-        // drop it before any decision so the mutex isn't held across I/O.
         let refreshed = match &self.node.trust_path {
             Some(path) => match TrustBook::load(path) {
                 Ok(book) => Some(book),
@@ -640,10 +493,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// The label is attacker-controlled display text (it comes from the connecting
-/// peer's hello) and is surfaced in `roam connections`. Strip control
-/// characters and cap the length so it can't corrupt terminal output; drop it
-/// entirely if nothing printable remains.
 fn sanitize_label(label: String) -> Option<String> {
     const MAX_LABEL_CHARS: usize = 64;
     let cleaned: String = label
@@ -666,15 +515,12 @@ mod tests {
     #[test]
     fn sanitize_label_strips_control_chars_and_caps_length() {
         assert_eq!(sanitize_label("laptop".into()), Some("laptop".into()));
-        // Control chars (incl. ANSI escape) are removed.
         assert_eq!(
             sanitize_label("lap\x1b[31mtop\n".into()),
             Some("lap[31mtop".into())
         );
-        // Whitespace-only / empty collapses to None.
         assert_eq!(sanitize_label("   ".into()), None);
         assert_eq!(sanitize_label("\n\t".into()), None);
-        // Length is capped.
         let long = "x".repeat(200);
         assert_eq!(sanitize_label(long).unwrap().chars().count(), 64);
     }

@@ -1,4 +1,3 @@
-//! Load files from a directory
 use std::{
     io::Read as _,
     path::{Path, PathBuf},
@@ -9,18 +8,6 @@ use ignore::{DirEntry, Walk};
 use swiftide_core::{Loader, indexing::IndexingStream, indexing::TextNode};
 use tracing::{Span, debug_span, instrument};
 
-/// The `FileLoader` struct is responsible for loading files from a specified directory, filtering
-/// them based on their extensions, and creating a stream of these files for further processing.
-///
-/// # Example
-///
-/// Create a pipeline that loads the current directory and indexes all files with the ".rs"
-///
-/// ```no_run
-/// # use swiftide_indexing as indexing;
-/// # use swiftide_indexing::loaders::FileLoader;
-/// indexing::Pipeline::from_loader(FileLoader::new(".").with_extensions(&["rs"]));
-/// ```
 #[derive(Clone, Debug)]
 pub struct FileLoader {
     pub(crate) root: PathBuf,
@@ -28,15 +15,6 @@ pub struct FileLoader {
 }
 
 impl FileLoader {
-    /// Creates a new `FileLoader` with the specified path.
-    ///
-    /// # Arguments
-    ///
-    /// - `root`: The root directory to load files from.
-    ///
-    /// # Returns
-    ///
-    /// A new instance of `FileLoader`.
     pub fn new(root: impl AsRef<Path>) -> Self {
         Self {
             root: root.as_ref().to_path_buf(),
@@ -44,15 +22,6 @@ impl FileLoader {
         }
     }
 
-    /// Adds extensions to the loader.
-    ///
-    /// # Arguments
-    ///
-    /// - `extensions`: A list of extensions to add without the leading dot.
-    ///
-    /// # Returns
-    ///
-    /// The `FileLoader` instance with the added extensions.
     #[must_use]
     pub fn with_extensions(mut self, extensions: &[impl AsRef<str>]) -> Self {
         let existing = self.extensions.get_or_insert_default();
@@ -60,34 +29,18 @@ impl FileLoader {
         self
     }
 
-    /// Lists the nodes (files) that match the specified extensions.
-    ///
-    /// # Returns
-    ///
-    /// A vector of `TextNode` representing the matching files.
-    ///
-    /// # Panics
-    ///
-    /// This method will panic if it fails to read a file's content.
     pub fn list_nodes(&self) -> Vec<TextNode> {
         self.iter().filter_map(Result::ok).collect()
     }
 
-    /// Iterates over the files in the directory
     pub fn iter(&self) -> impl Iterator<Item = anyhow::Result<TextNode>> + use<> {
         Iter::new(&self.root, self.extensions.clone()).fuse()
     }
 }
 
-/// An iterator that walks over the files in a directory and loads them.
-///
-/// This is a private struct that is used to implement the `FileLoader` iterator.
 struct Iter {
-    /// The walk instance that iterates over the files in the directory.
     walk: Walk,
-    /// The extensions to include.
     include_extensions: Option<Vec<String>>,
-    /// A span that tracks the current file loader.
     span: Span,
 }
 
@@ -97,10 +50,8 @@ impl Iterator for Iter {
     fn next(&mut self) -> Option<Self::Item> {
         let _span = self.span.enter();
         loop {
-            // stop the iteration if there are no more entries
             let entry = self.walk.next()?;
 
-            // propagate any errors that occur during the directory traversal
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(err) => return Some(Err(err.into())),
@@ -114,7 +65,6 @@ impl Iterator for Iter {
 }
 
 impl Iter {
-    /// Creates a new `Iter` instance.
     fn new(root: &Path, include_extensions: Option<Vec<String>>) -> Self {
         let span = debug_span!("file_loader", root = %root.display());
         tracing::debug!(parent: &span, extensions = ?include_extensions, "Loading files");
@@ -128,7 +78,6 @@ impl Iter {
     #[instrument(skip_all, fields(path = %entry.path().display()))]
     fn load(&self, entry: &DirEntry) -> Option<anyhow::Result<TextNode>> {
         if entry.file_type().is_some_and(|ft| !ft.is_file()) {
-            // Skip directories and non-files
             return None;
         }
         if let Some(extensions) = &self.include_extensions {
@@ -157,8 +106,6 @@ impl Iter {
 }
 
 fn read_node(entry: &DirEntry) -> anyhow::Result<TextNode> {
-    // Files might be invalid utf-8, so we need to read them as bytes and convert it lossy, as
-    // Swiftide (currently) works internally with strings.
     let mut file = fs_err::File::open(entry.path()).context("Failed to open file")?;
     let mut buf = vec![];
     file.read_to_end(&mut buf).context("Failed to read file")?;
@@ -176,14 +123,6 @@ fn read_node(entry: &DirEntry) -> anyhow::Result<TextNode> {
 impl Loader for FileLoader {
     type Output = String;
 
-    /// Converts the `FileLoader` into a stream of `TextNode`.
-    ///
-    /// # Returns
-    ///
-    /// An `IndexingStream` representing the stream of files.
-    ///
-    /// # Errors
-    /// This method will return an error if it fails to read a file's content.
     fn into_stream(self) -> IndexingStream<String> {
         IndexingStream::iter(self.iter())
     }

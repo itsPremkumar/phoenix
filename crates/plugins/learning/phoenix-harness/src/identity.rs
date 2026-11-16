@@ -1,11 +1,3 @@
-//! The identity of one run directory.
-//!
-//! A sweep may be re-run to resume it, but only into a directory that belongs to the same
-//! configuration: the same models, the same recursion shape, the same task stream. Re-using a
-//! directory written by a different configuration would mix two experiments' caches, which is
-//! the kind of quiet difference this method exists to remove. The identity is written once,
-//! before the first rollout, and verified on every re-run.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,43 +5,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{HarnessError, Result};
 
-/// The method version this crate implements. Bump when the meaning of a cached run changes.
 pub const METHOD_VERSION: u32 = 2;
 
-/// The identity one run directory belongs to.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RunIdentity {
-    /// The method version.
     pub method_version: u32,
-    /// The benchmark name.
     pub benchmark: String,
-    /// The substrate name.
     pub substrate: String,
-    /// The width or the depth.
     pub k: usize,
-    /// The modes that were requested, as on-disk tokens.
     pub modes: Vec<String>,
-    /// The seed.
     pub seed: Option<i64>,
-    /// The tag.
     pub tag: String,
-    /// The split of the benchmark.
     pub split: String,
-    /// The exact task stream that was resolved, in run order.
     pub task_stream: BTreeMap<String, Vec<String>>,
-    /// The proposer channel kind.
     #[serde(default)]
     pub proposer_channel: String,
-    /// The proposer model id, when one is named.
     #[serde(default)]
     pub proposer_model: String,
-    /// The selector model id, when one differs from the proposer's.
     #[serde(default)]
     pub selector_model: String,
 }
 
 impl RunIdentity {
-    /// Build the identity of a run about to start.
     pub fn of(
         benchmark: &str,
         substrate: &str,
@@ -79,12 +56,10 @@ impl RunIdentity {
         }
     }
 
-    /// The identity file's path under a runs root.
     pub fn path(runs_root: &Path) -> std::path::PathBuf {
         runs_root.join("config.json")
     }
 
-    /// Write the identity, refusing to overwrite a different one.
     pub fn commit(&self, runs_root: &Path) -> Result<()> {
         let path = Self::path(runs_root);
         if path.is_file() {
@@ -98,11 +73,9 @@ impl RunIdentity {
         Ok(())
     }
 
-    /// Verify the directory belongs to this configuration, or fail with the exact differences.
     pub fn verify(&self, runs_root: &Path) -> Result<()> {
         let path = Self::path(runs_root);
         if !path.is_file() {
-            // Nothing recorded: the directory is fresh enough to adopt.
             return Ok(());
         }
         let body = std::fs::read_to_string(&path)?;

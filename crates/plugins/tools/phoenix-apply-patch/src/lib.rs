@@ -1,15 +1,3 @@
-//! Phoenix-native implementation of the `apply_patch` file format.
-//!
-//! The engine is deliberately I/O-agnostic: callers provide a [`PatchFs`] implementation
-//! (the tool registry supplies a path-jailed one; tests use in-memory variants). Application
-//! runs in two phases. The prepare phase reads the pre-state and decides every change
-//! without writing, so a hunk that does not match is reported before anything is touched.
-//! The commit phase then writes, and a failed write rolls the already-committed changes
-//! back, so the patch either lands whole or does not land at all. The accumulated
-//! [`AppliedPatch`] delta reports what was actually committed — and marks itself inexact
-//! when a pre-state could not be read or the rollback itself failed — so callers can keep
-//! turn diffs honest.
-
 pub mod hashline;
 pub mod parser;
 
@@ -26,19 +14,12 @@ pub use parser::parse_patch;
 pub use parser::BEGIN_PATCH_MARKER;
 pub use parser::END_PATCH_MARKER;
 
-/// Filesystem operations the engine needs. Paths are the exact strings spelled in the
-/// patch; implementations decide how to resolve and contain them.
 pub trait PatchFs {
-    /// Read a UTF-8 text file. `Ok(None)` means the path does not exist; `Err` means it
-    /// exists but cannot be read as text (binary, oversized, permission denied).
     fn read(&self, path: &str) -> Result<Option<String>, String>;
-    /// Replace (or create) a UTF-8 text file, creating missing parents.
     fn write(&self, path: &str, contents: &str) -> Result<(), String>;
-    /// Delete a file. Removing a missing path is an error.
     fn remove(&self, path: &str) -> Result<(), String>;
 }
 
-/// One committed file change, in application order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppliedChange {
     Add {
@@ -60,7 +41,6 @@ pub enum AppliedChange {
 }
 
 impl AppliedChange {
-    /// The path spelled in the patch for this change (update source for moves).
     pub fn path(&self) -> &str {
         match self {
             AppliedChange::Add { path, .. }
@@ -69,8 +49,6 @@ impl AppliedChange {
         }
     }
 
-    /// Machine-readable kind: `add`, `delete`, or `update` (moves are updates with a
-    /// `move_to` target).
     pub fn kind(&self) -> &'static str {
         match self {
             AppliedChange::Add { .. } => "add",
@@ -80,9 +58,6 @@ impl AppliedChange {
     }
 }
 
-/// The textual mutations that were committed while applying a patch. `exact` is false when
-/// a pre-state could not be read (binary/oversized/unreadable) or a write failed, meaning
-/// the recorded old/new contents must not be trusted for diffing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AppliedPatch {
     pub changes: Vec<AppliedChange>,
@@ -104,14 +79,12 @@ impl AppliedPatch {
         self.changes.is_empty()
     }
 
-    /// Reference-format success report: `A`/`M`/`D` lines in application order.
     pub fn summary(&self) -> String {
         let mut out = String::from("Success. Updated the following files:\n");
         out.push_str(&self.summary_lines());
         out
     }
 
-    /// Just the `A`/`M`/`D` lines (used when a failure must report partial progress).
     pub fn summary_lines(&self) -> String {
         let mut out = String::new();
         for path in &self.added {
@@ -126,9 +99,6 @@ impl AppliedPatch {
         out
     }
 
-    /// Rewrite every path with `map`, in place. Callers use this to hand downstream
-    /// consumers (turn-diff tracking, structured payloads) display-normalized paths
-    /// without re-reading the filesystem.
     pub fn map_paths(&mut self, map: impl Fn(&str) -> String) {
         for change in &mut self.changes {
             match change {
@@ -149,7 +119,6 @@ impl AppliedPatch {
     }
 }
 
-/// Why a patch could not be applied.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApplyPatchError {
     Parse(ParseError),
@@ -220,7 +189,6 @@ impl fmt::Display for ApplyPatchError {
 
 impl std::error::Error for ApplyPatchError {}
 
-/// A failed application together with the changes that were committed before the failure.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApplyPatchFailure {
     pub error: ApplyPatchError,
@@ -251,18 +219,12 @@ impl fmt::Display for ApplyPatchFailure {
 
 impl std::error::Error for ApplyPatchFailure {}
 
-/// Parse and apply `patch` in one step.
 pub fn apply_patch(patch: &str, fs: &dyn PatchFs) -> Result<AppliedPatch, ApplyPatchFailure> {
     let parsed = parse_patch(patch)
         .map_err(|error| ApplyPatchFailure::without_delta(ApplyPatchError::Parse(error)))?;
     apply_parsed(&parsed, fs)
 }
 
-/// The workspace paths a patch touches, in first-seen order: every hunk target plus any
-/// `*** Move to:` destination.
-///
-/// Session-scoped patch approvals are keyed per file (Codex parity), so this is the set of
-/// paths one approval for this patch would cover.
 pub fn patch_paths(patch: &str) -> Result<Vec<String>, ParseError> {
     let parsed = parse_patch(patch)?;
     let mut paths: Vec<String> = Vec::new();
@@ -284,12 +246,6 @@ pub fn patch_paths(patch: &str) -> Result<Vec<String>, ParseError> {
     Ok(paths)
 }
 
-/// One prepared file change: everything decided, nothing written yet.
-///
-/// The patch is applied in two phases. The *prepare* phase reads the pre-state and
-/// computes what each file would become; the *commit* phase writes. Splitting them
-/// means a patch whose later hunk does not apply — a context that does not match, a
-/// file that cannot be read — never writes the earlier hunks at all.
 #[derive(Debug, Clone, PartialEq)]
 enum Prepared {
     Add {
@@ -310,19 +266,12 @@ enum Prepared {
     },
 }
 
-/// A prepared change and whether its pre-state was fully known.
-///
-/// `inexact` is true when a pre-state could not be read, so the rollback would not
-/// know what to restore. The change is still prepared — it is the *guarantee* that is
-/// lost, not the change itself.
 #[derive(Debug, Clone, PartialEq)]
 struct PreparedChange {
     change: Prepared,
     inexact: bool,
 }
 
-/// Apply an already-parsed patch. Callers that must inspect metadata (for example the
-/// optional environment marker) parse first and use this entry point.
 pub fn apply_parsed(
     parsed: &ParsedPatch,
     fs: &dyn PatchFs,
@@ -345,7 +294,6 @@ pub fn apply_parsed(
         ));
     }
 
-    // The prepare phase reads and decides; it never writes.
     let mut prepared: Vec<PreparedChange> = Vec::with_capacity(parsed.hunks.len());
     for hunk in &parsed.hunks {
         match prepare_hunk(hunk, fs) {
@@ -361,15 +309,11 @@ pub fn apply_parsed(
         }
     }
 
-    // The commit phase writes. If a write fails, the changes already made are undone,
-    // so the patch either lands whole or does not land at all.
     for (index, entry) in prepared.iter().enumerate() {
         if let Err(error) = commit_prepared(&entry.change, fs) {
             let undone = rollback(fs, &prepared[..index]);
             let mut failure = AppliedPatch::new();
             if undone.is_err() {
-                // The rollback itself failed, so what is on disk is no longer the
-                // original. The delta records what survived.
                 failure.exact = false;
                 for entry in &prepared[..index] {
                     if let Some(recorded) = record_prepared(&entry.change) {
@@ -425,15 +369,12 @@ pub fn apply_parsed(
     Ok(applied)
 }
 
-/// Read the pre-state and compute the change, without writing anything.
 fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPatchError> {
     match hunk {
         Hunk::AddFile { path, contents } => {
             let (overwritten, inexact) = match fs.read(path) {
                 Ok(Some(text)) => (Some(text), false),
                 Ok(None) => (None, false),
-                // The pre-state could not be read, so the rollback would not know what
-                // to restore.
                 Err(_) => (None, true),
             };
             Ok(PreparedChange {
@@ -506,7 +447,6 @@ fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPa
     }
 }
 
-/// Write one prepared change.
 fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatchError> {
     match change {
         Prepared::Add { path, content, .. } => {
@@ -536,9 +476,6 @@ fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatch
                         message,
                     })?;
                 if let Err(message) = fs.remove(path) {
-                    // The destination write landed but the source removal did not, so
-                    // the move is half-applied. Put the destination back: a move that
-                    // leaves a duplicate behind is worse than one that did not happen.
                     let _ = undo_destination(fs, destination, overwritten_move);
                     return Err(ApplyPatchError::RemoveOriginal {
                         path: path.clone(),
@@ -557,7 +494,6 @@ fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatch
     }
 }
 
-/// Restore a move destination to the state it was in before the move.
 fn undo_destination(
     fs: &dyn PatchFs,
     destination: &str,
@@ -566,18 +502,12 @@ fn undo_destination(
     match overwritten_move {
         Some(previous) => fs.write(destination, previous),
         None => {
-            // The destination did not exist before the move.
             let _ = fs.remove(destination);
             Ok(())
         }
     }
 }
 
-/// Undo the changes that were already committed.
-///
-/// The pre-state of every change was captured during the prepare phase, so this is a
-/// straight restore. The rollback is best-effort: every change is attempted even if an
-/// earlier one could not be undone, so one stuck file does not strand the rest.
 fn rollback(fs: &dyn PatchFs, committed: &[PreparedChange]) -> Result<(), String> {
     let mut first_error: Option<String> = None;
     for entry in committed.iter().rev() {
@@ -593,7 +523,6 @@ fn rollback(fs: &dyn PatchFs, committed: &[PreparedChange]) -> Result<(), String
     }
 }
 
-/// Undo one committed change.
 fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
     match change {
         Prepared::Add {
@@ -601,7 +530,6 @@ fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
         } => match overwritten {
             Some(previous) => fs.write(path, previous),
             None => {
-                // The file did not exist before, so it must not exist now.
                 let _ = fs.remove(path);
                 Ok(())
             }
@@ -626,7 +554,6 @@ fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
     }
 }
 
-/// The delta entry a prepared change would produce, for the failure report.
 fn record_prepared(change: &Prepared) -> Option<AppliedChange> {
     match change {
         Prepared::Add {
@@ -660,7 +587,6 @@ fn record_prepared(change: &Prepared) -> Option<AppliedChange> {
     }
 }
 
-/// Locate each chunk in the original lines and produce non-overlapping replacements.
 fn compute_replacements(
     original_lines: &[String],
     path: &str,
@@ -692,9 +618,6 @@ fn compute_replacements(
             continue;
         }
 
-        // The last element of `old_lines` is frequently an empty string that represents
-        // the terminating newline of the region; retry without it when the direct search
-        // fails so end-of-file edits still locate their context.
         let mut pattern: &[String] = &chunk.old_lines;
         let mut new_slice: &[String] = &chunk.new_lines;
         let mut found = seek_sequence(original_lines, pattern, line_index, chunk.is_end_of_file);
@@ -713,8 +636,6 @@ fn compute_replacements(
             });
         };
 
-        // Context lines appear on both sides of the patch; keep the original lines in
-        // place so their exact spelling and terminators survive mixed-ending files.
         let mut old_start = 0usize;
         let mut new_start = 0usize;
         for &(old_context, new_context) in &chunk.context_line_indices {
@@ -775,7 +696,6 @@ mod tests {
             self.files.lock().unwrap().get(path).cloned()
         }
 
-        /// Make every write to `path` fail, so the rollback path can be exercised.
         fn fail_writes_for(&mut self, path: &str) {
             self.failing_writes.insert(path.to_string());
         }
@@ -977,8 +897,6 @@ mod tests {
             failure.error,
             ApplyPatchError::ExpectedLinesNotFound { .. }
         ));
-        // The patch is atomic: the hunk that could not be prepared is discovered
-        // before anything is written, so the earlier add never happened.
         assert!(failure.applied.is_empty());
         assert!(fs.contents("added.txt").is_none());
         assert_eq!(fs.contents("second.txt").as_deref(), Some("content\n"));
@@ -987,7 +905,6 @@ mod tests {
     #[test]
     fn a_failed_write_rolls_back_the_earlier_changes() {
         let mut fs = MemoryFs::with_files(&[("first.txt", "old\n"), ("second.txt", "content\n")]);
-        // The write of `second.txt` fails; the add of `first.txt` has already landed.
         fs.fail_writes_for("second.txt");
         let patch = concat!(
             "*** Begin Patch\n",
@@ -1001,7 +918,6 @@ mod tests {
         );
         let failure = apply_patch(patch, &fs).unwrap_err();
         assert!(matches!(failure.error, ApplyPatchError::Write { .. }));
-        // The rollback restored the file the add had overwritten.
         assert_eq!(fs.contents("first.txt").as_deref(), Some("old\n"));
         assert_eq!(fs.contents("second.txt").as_deref(), Some("content\n"));
     }
@@ -1044,7 +960,6 @@ mod tests {
         let patch = "*** Begin Patch\n*** Delete File: ghost.txt\n*** End Patch";
         let failure = apply_patch(patch, &fs).unwrap_err();
         assert!(matches!(failure.error, ApplyPatchError::Delete { .. }));
-        // Nothing was written, so there is no delta to distrust.
         assert!(failure.applied.is_empty());
     }
 
@@ -1083,8 +998,6 @@ mod tests {
             failure.error,
             ApplyPatchError::RemoveOriginal { .. }
         ));
-        // The move is undone: the source is where it was and the destination does not
-        // exist. Leaving a duplicate behind would be a half-applied move.
         assert_eq!(fs.contents("source.txt").as_deref(), Some("content\n"));
         assert!(fs.contents("dest.txt").is_none());
         assert!(failure.applied.changes.is_empty());

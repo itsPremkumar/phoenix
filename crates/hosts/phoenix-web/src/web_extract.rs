@@ -1,41 +1,19 @@
-//! Web extraction: fetch a page and reduce it to readable text.
-//!
-//! The search tool finds *where* something was said. The extract tool reads the page it was
-//! said on. Both are bounded: a page is fetched with a timeout, its body is capped, and the
-//! result is trimmed to text the model can read.
-//!
-//! The HTML is reduced rather than passed through. A model that reads raw markup spends its
-//! context on tags, and the tags are not what the page is saying.
-
 use std::time::Duration;
 
-/// How long a page may take to fetch.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The largest response body that is read.
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
-/// The largest text that is returned.
 pub const MAX_TEXT_CHARS: usize = 32 * 1024;
 
-/// The result of an extraction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedPage {
-    /// The page's final URL, after redirects.
     pub url: String,
-    /// The page's title, when it has one.
     pub title: Option<String>,
-    /// The page's readable text.
     pub text: String,
-    /// Whether the text was cut at the limit.
     pub truncated: bool,
 }
 
-/// Reduce an HTML document to readable text.
-///
-/// The rules are deliberately simple and predictable: scripts and styles are dropped
-/// entirely, block-level tags become newlines, and every other tag is dropped but its
-/// surrounding text is kept.
 pub fn html_to_text(html: &str) -> (String, Option<String>) {
     let meta = crate::extract::extract_meta(html);
     let title = if meta.title.is_empty() {
@@ -55,11 +33,6 @@ pub fn trim_text(text: &str) -> (String, bool) {
     (cut, true)
 }
 
-/// Check that a URL may be fetched.
-///
-/// The same rules as the search tool: only `http` and `https`, and never a link-local or
-/// private address. A tool that fetches a URL the operator did not name is a server-side
-/// request forgery waiting to happen.
 pub fn check_url(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -77,8 +50,6 @@ pub fn check_url(url: &str) -> Result<(), String> {
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or(authority);
-    // An IPv6 authority is bracketed: `[::1]:8080`. The port is outside the brackets, so the
-    // host is taken from inside them.
     let host = if let Some(inner) = host.strip_prefix('[') {
         inner.split(']').next().unwrap_or(inner)
     } else {
@@ -94,7 +65,6 @@ pub fn check_url(url: &str) -> Result<(), String> {
     if lower == "::1" || lower.starts_with("fc") || lower.starts_with("fd") {
         return Err("the URL points at a private address".into());
     }
-    // The loopback range, and the unspecified address.
     if lower.starts_with("127.") || lower == "0.0.0.0" {
         return Err("the URL points at a loopback address".into());
     }

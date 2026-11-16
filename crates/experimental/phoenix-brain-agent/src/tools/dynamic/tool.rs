@@ -1,8 +1,3 @@
-//! Dynamic tool types and executor.
-//!
-//! `DynamicToolDef` is the TOML-serializable definition.
-//! `DynamicTool` wraps a definition and implements the `Tool` trait.
-
 use crate::tools::error::Result;
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -10,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Executor type for a dynamic tool.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutorType {
@@ -18,30 +12,16 @@ pub enum ExecutorType {
     Shell,
 }
 
-/// What to do with a parameter value when it lands in one of the
-/// edge-case shapes (`null`, empty array, empty string). Configured
-/// per-param in `tools.toml` so the same call can hand off cleanly to
-/// servers that disagree on what "absent" means (issue #95).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CoerceAction {
-    /// Pass the value through as-is. Default; preserves the
-    /// pre-coercion behaviour for every existing tools.toml entry.
     #[default]
     Keep,
-    /// Drop the key entirely. For HTTP this means it does not appear
-    /// in the JSON body. For shell, the `{{#name}}…{{/name}}` block
-    /// that wraps the parameter is collapsed away.
     Omit,
-    /// Replace the value with an explicit JSON `null`. Useful when the
-    /// downstream server expects `null` rather than an empty array.
     Null,
-    /// Reject the call before it leaves the tool. Returns an error to
-    /// the agent so it can adjust.
     Error,
 }
 
-/// Parameter definition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParamDef {
     pub name: String,
@@ -53,17 +33,12 @@ pub struct ParamDef {
     pub required: bool,
     #[serde(default)]
     pub default: Option<Value>,
-    /// What to do when the resolved value is an empty container
-    /// (empty array, empty object, empty string). Default `Keep`.
     #[serde(default)]
     pub coerce_empty_to: CoerceAction,
-    /// What to do when the resolved value is JSON `null`. Default
-    /// `Keep`.
     #[serde(default)]
     pub coerce_null_to: CoerceAction,
 }
 
-/// A single dynamic tool definition as parsed from tools.toml.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicToolDef {
     pub name: String,
@@ -97,8 +72,6 @@ fn default_string_type() -> String {
     "string".to_string()
 }
 
-/// Shell quoting context a `{{param}}` placeholder lands in, tracked while
-/// scanning a shell command template so each value is escaped correctly (#523).
 #[derive(Clone, Copy, PartialEq)]
 enum ShellQuoteCtx {
     None,
@@ -106,12 +79,6 @@ enum ShellQuoteCtx {
     Double,
 }
 
-/// Escape a string value for the shell quoting context it is substituted into
-/// (#523). Single-quoted and unquoted spans use the exact previous single-quote
-/// escaping (`'` → `'\''`) so working templates are byte-for-byte unchanged; a
-/// double-quoted span backslash-escapes the characters the shell still expands
-/// there (`\`, `` ` ``, `$`, `"`). `!` is intentionally not escaped: history
-/// expansion is off in the non-interactive `sh -c` these commands run under.
 fn escape_for_shell_ctx(s: &str, ctx: ShellQuoteCtx) -> String {
     match ctx {
         ShellQuoteCtx::Single | ShellQuoteCtx::None => s.replace('\'', "'\\''"),
@@ -151,19 +118,9 @@ impl DynamicToolDef {
         })
     }
 
-    /// Render `template` by substituting `{{name}}` placeholders with
-    /// the matching value from `params`. Also expands mustache-style
-    /// conditional sections `{{#name}}…{{/name}}`: when `name` is
-    /// present in `params` the section's body is rendered (with its
-    /// inner `{{name}}` substituted); when it's absent the entire
-    /// section, including its enclosing tags, is dropped. This lets
-    /// `coerce_empty_to = "omit"` cleanly remove a CLI flag like
-    /// `{{#ids}}--ids {{ids}}{{/ids}}` instead of leaving a dangling
-    /// `--ids ` with no value.
     pub fn render_template(template: &str, params: &Value) -> String {
         let obj = params.as_object();
 
-        // Section pass first, then the standard `{{name}}` substitution.
         let mut result = Self::resolve_sections(template, obj);
         if let Some(obj) = obj {
             for (key, value) in obj {
@@ -178,12 +135,6 @@ impl DynamicToolDef {
         result
     }
 
-    /// Resolve `{{#name}}...{{/name}}` conditional sections against the params
-    /// (body kept when `name` is present), leaving `{{name}}` placeholders for
-    /// a later substitution pass. Shared by [`render_template`] and
-    /// [`render_shell_command`]. Single-pass left-to-right so nested tags
-    /// collapse predictably; malformed tags pass through untouched so the
-    /// error is at least visible.
     fn resolve_sections(template: &str, obj: Option<&serde_json::Map<String, Value>>) -> String {
         let mut after_sections = String::with_capacity(template.len());
         let mut rest = template;
@@ -215,19 +166,6 @@ impl DynamicToolDef {
         after_sections
     }
 
-    /// Render a SHELL command template, escaping each string parameter for the
-    /// quoting context it lands in (#523). The generic single-quote escaper
-    /// (`shell_escape_params`) corrupted values placed in a DOUBLE-quoted
-    /// argument like `-p "{{prompt}}"`: `$`, backtick and `\` stayed
-    /// shell-interpreted (the `command_code` 44% failure). Here we scan the
-    /// template tracking whether each `{{name}}` sits in a single-quoted,
-    /// double-quoted, or unquoted span and escape accordingly: single-quoted
-    /// and unquoted spans use `'` → `'\''` (the exact previous behavior, so
-    /// every working template is byte-for-byte unchanged), while a
-    /// double-quoted span backslash-escapes `\`, backtick, `$`, and `"`.
-    ///
-    /// Non-string values pass through via `to_string()` (numbers/bools are
-    /// shell-safe). Unknown placeholders are emitted verbatim, as before.
     pub fn render_shell_command(template: &str, params: &Value) -> String {
         let resolved = Self::resolve_sections(template, params.as_object());
         let obj = params.as_object();
@@ -236,7 +174,6 @@ impl DynamicToolDef {
         let mut idx = 0usize;
         while idx < resolved.len() {
             let tail = &resolved[idx..];
-            // Placeholder?
             if let Some(rest) = tail.strip_prefix("{{")
                 && !rest.starts_with(['#', '/'])
                 && let Some(end) = rest.find("}}")
@@ -249,15 +186,11 @@ impl DynamicToolDef {
                         other => out.push_str(&other.to_string()),
                     }
                 } else {
-                    // Unknown placeholder: emit verbatim (render_template does
-                    // the same by leaving unmatched keys in place).
                     out.push_str(&resolved[idx..idx + advance]);
                 }
                 idx += advance;
                 continue;
             }
-            // Literal char: track quote state, honoring backslash escapes in a
-            // double-quoted span so an author's `\"` does not close the quote.
             let c = tail.chars().next().expect("non-empty tail");
             let clen = c.len_utf8();
             match quote {
@@ -291,15 +224,6 @@ impl DynamicToolDef {
         out
     }
 
-    /// Escape string values in params for use in single-quoted shell
-    /// arguments. Replaces each `'` with `'\''` (end single-quote,
-    /// escaped single-quote, resume single-quote) — the standard POSIX
-    /// shell idiom for embedding a single quote inside a single-quoted
-    /// string.
-    ///
-    /// Non-string values (numbers, booleans, arrays, objects) pass
-    /// through unchanged — they are already safe for shell usage since
-    /// `render_template` converts them with `to_string()`.
     pub fn shell_escape_params(params: &Value) -> Value {
         match params {
             Value::Object(map) => {
@@ -315,14 +239,12 @@ impl DynamicToolDef {
     }
 }
 
-/// Top-level tools.toml structure.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DynamicToolsConfig {
     #[serde(default)]
     pub tools: Vec<DynamicToolDef>,
 }
 
-/// Runtime tool wrapping a TOML definition.
 pub struct DynamicTool {
     def: DynamicToolDef,
 }
@@ -347,19 +269,12 @@ impl DynamicTool {
         Value::Object(out)
     }
 
-    /// Apply per-parameter `coerce_empty_to` / `coerce_null_to` rules
-    /// (issue #95) to the extracted params. Returns `Ok(params)` with
-    /// the coerced map, or `Err(message)` when any param had its
-    /// `Error` rule triggered. `Omit` removes the key; `Null` replaces
-    /// the value with `Value::Null`; `Keep` is the no-op default.
     fn coerce_params(&self, params: Value) -> std::result::Result<Value, String> {
         let mut map = match params {
             Value::Object(m) => m,
             other => return Ok(other),
         };
 
-        // Drop the action enum into a small Vec of decisions so we
-        // mutate the map after walking the param defs.
         for p in &self.def.params {
             let Some(v) = map.get(&p.name) else { continue };
 
@@ -446,14 +361,6 @@ impl DynamicTool {
         params: &Value,
         context: &ToolExecutionContext,
     ) -> Result<ToolResult> {
-        // Write all parameters to a temporary JSON file and expose the
-        // path via OPENCRABS_PARAMS environment variable. This lets tool
-        // commands read structured data (JSON arrays, multiline strings,
-        // nested objects) without shell quoting or heredoc fragility.
-        //
-        // Backward compatibility: if the command template contains
-        // {{param}} placeholders, we still expand them (with shell
-        // escaping) so existing tools.toml entries continue to work.
         let params_file = match tempfile::NamedTempFile::new() {
             Ok(f) => f,
             Err(e) => {
@@ -472,10 +379,6 @@ impl DynamicTool {
             )));
         }
 
-        // Escape string parameters for the quoting context each `{{param}}`
-        // lands in (#523): single-quoted / unquoted keep the previous
-        // `'message={{message}}'` behavior, double-quoted args like
-        // `-p "{{prompt}}"` now escape `$`, backtick and `\` too.
         let cmd = match &self.def.command {
             Some(c) => DynamicToolDef::render_shell_command(c, params),
             None => {
@@ -484,19 +387,11 @@ impl DynamicTool {
                 ));
             }
         };
-        // The bash hard blocklist applies to dynamic shell tools too (OC-06):
-        // a `sh -c` executor ran with no floor, so a dynamic tool (or a
-        // `{{param}}` expanded into one) could run what bash refuses. Checked
-        // on the rendered command, after parameter substitution.
         if let Some(reason) = super::super::bash::assert_command_allowed(&cmd) {
             return Ok(ToolResult::error(format!(
                 "dynamic shell tool refused: {reason}. This is on the command blocklist (OC-06)."
             )));
         }
-        // Detach stdin from the parent TTY so mouse-capture bytes don't
-        // leak into captured stdout (same TUI-bleed issue as bash.rs).
-        // Platform shell pair (`cmd /C` on Windows) — a hardcoded `sh -c`
-        // here made every dynamic shell tool fail to spawn on Windows.
         use crate::shim::utils::shell::PushShellCommand;
         let (shell, shell_arg) = crate::utils::shell::shell_pair();
         let output = tokio::process::Command::new(shell)
@@ -508,8 +403,6 @@ impl DynamicTool {
             .output()
             .await;
 
-        // Clean up the params file after execution (NamedTempFile drops
-        // automatically but we can be explicit).
         drop(params_file);
 
         match output {

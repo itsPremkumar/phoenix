@@ -1,16 +1,3 @@
-//! Backup and recovery of the memory subsystem.
-//!
-//! "Backup, recovery, and schema migration" is one of the memory capabilities the
-//! specification names, and a memory system that cannot be restored is a memory
-//! system that cannot be trusted with anything the operator cares about.
-//!
-//! The backup is a versioned, checksummed JSON document rather than a copy of the
-//! database file. A file copy would carry the schema with it and would only restore
-//! into a database at exactly the same version. The document carries the *records*,
-//! not the schema, so it restores into any database that knows how to hold them, and
-//! the checksum makes a truncated or edited backup detectable rather than silently
-//! wrong.
-
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,33 +7,21 @@ use crate::preferences::{MemoryPreference, PreferenceService};
 use crate::service::{MemoryItem, MemoryRelation, MemoryService, MemorySummary};
 use crate::types::MemoryType;
 
-/// The version of the backup format.
 pub const BACKUP_VERSION: u32 = 1;
 
-/// One complete backup of a memory scope.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryBackup {
-    /// The format version.
     pub version: u32,
-    /// The scope the backup covers.
     pub scope: String,
-    /// When the backup was taken.
     pub exported_at: String,
-    /// The records.
     pub records: Vec<MemoryItem>,
-    /// The preferences.
     pub preferences: Vec<MemoryPreference>,
-    /// The compressed-context summaries.
     pub summaries: Vec<MemorySummary>,
-    /// The knowledge-graph edges.
     pub relations: Vec<MemoryRelation>,
-    /// The SHA-256 of the payload, over the canonical JSON of everything but the
-    /// checksum itself.
     pub checksum: String,
 }
 
 impl MemoryBackup {
-    /// The payload the checksum is computed over.
     fn payload(&self) -> String {
         serde_json::to_string(&serde_json::json!({
             "version": self.version,
@@ -60,7 +35,6 @@ impl MemoryBackup {
         .unwrap_or_default()
     }
 
-    /// Recompute the checksum and compare it with the stored one.
     pub fn verify(&self) -> bool {
         let mut hasher = Sha256::new();
         hasher.update(self.payload().as_bytes());
@@ -69,22 +43,15 @@ impl MemoryBackup {
     }
 }
 
-/// What one restore did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreReport {
-    /// The records that were written.
     pub records: usize,
-    /// The preferences that were written.
     pub preferences: usize,
-    /// The summaries that were written.
     pub summaries: usize,
-    /// The edges that were written.
     pub relations: usize,
-    /// The records that were skipped because the backup already held them.
     pub skipped: usize,
 }
 
-/// Export a scope as a backup document.
 pub async fn export(service: &MemoryService, scope: &str) -> Result<MemoryBackup> {
     let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
         scope: Some(scope.to_string()),
@@ -117,10 +84,6 @@ pub async fn export(service: &MemoryService, scope: &str) -> Result<MemoryBackup
     Ok(backup)
 }
 
-/// Restore a backup into a scope.
-///
-/// The checksum is verified first: a backup that has been edited or truncated is
-/// refused rather than half-restored.
 pub async fn import(service: &MemoryService, backup: &MemoryBackup) -> Result<RestoreReport> {
     if backup.version > BACKUP_VERSION {
         return Err(PhoenixError::Invalid(format!(
@@ -138,8 +101,6 @@ pub async fn import(service: &MemoryService, backup: &MemoryBackup) -> Result<Re
 
     for record in &backup.records {
         let memory_type = record.memory_type;
-        // The restored record keeps its identifier so the graph edges still point at
-        // the right thing.
         let request = crate::service::MemoryWrite {
             memory_type: Some(memory_type),
             scope: Some(scope.clone()),
@@ -226,7 +187,6 @@ pub async fn import(service: &MemoryService, backup: &MemoryBackup) -> Result<Re
     Ok(report)
 }
 
-/// Read a backup document and check its checksum.
 pub fn parse_backup(raw: &str) -> Result<MemoryBackup> {
     let backup: MemoryBackup = serde_json::from_str(raw).map_err(|error| {
         PhoenixError::Invalid(format!("the backup is not a memory backup: {error}"))
@@ -239,7 +199,6 @@ pub fn parse_backup(raw: &str) -> Result<MemoryBackup> {
     Ok(backup)
 }
 
-/// Whether every record in a scope is live.
 pub async fn all_live(service: &MemoryService, scope: &str) -> Result<bool> {
     let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
         scope: Some(scope.to_string()),
@@ -250,11 +209,8 @@ pub async fn all_live(service: &MemoryService, scope: &str) -> Result<bool> {
     Ok(!live.is_empty())
 }
 
-/// Version of the signed portable substrate bundle format.
 pub const SUBSTRATE_BUNDLE_VERSION: u32 = 1;
 
-/// Portable, SHA-256 checksummed bundle of canonical substrate records,
-/// `linked_to` association edges, and parametric registry rows.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SubstrateBundle {
     #[serde(default)]
@@ -289,20 +245,17 @@ impl SubstrateBundle {
         .unwrap_or_default()
     }
 
-    /// Compute the SHA-256 hex digest over the bundle's canonical payload.
     pub fn compute_checksum(&self) -> String {
         let mut hasher = Sha256::new();
         hasher.update(self.payload_json().as_bytes());
         format!("{:x}", hasher.finalize())
     }
 
-    /// Verify that the stored `checksum` matches the recomputed SHA-256 digest.
     pub fn verify(&self) -> bool {
         !self.checksum.trim().is_empty() && self.compute_checksum() == self.checksum
     }
 }
 
-/// Report from importing (or dry-run previewing) a [`SubstrateBundle`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubstrateImportReport {
     #[serde(default)]
@@ -321,8 +274,6 @@ pub struct SubstrateImportReport {
     pub parametric_restored: usize,
 }
 
-/// Export an owner-scoped, redacted, SHA-256 signed [`SubstrateBundle`] from
-/// the canonical SurrealDB substrate.
 pub async fn export_substrate_bundle(
     service: &MemoryService,
     workspace: &str,
@@ -389,9 +340,6 @@ pub async fn export_substrate_bundle(
     Ok(bundle)
 }
 
-/// Import (or dry-run preview) a [`SubstrateBundle`] into the caller's owner partition,
-/// verifying the SHA-256 checksum and routing records through reconciliation and
-/// calibration gates.
 pub async fn import_substrate_bundle(
     service: &MemoryService,
     bundle: &SubstrateBundle,

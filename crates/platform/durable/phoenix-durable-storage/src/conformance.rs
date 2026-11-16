@@ -1,8 +1,3 @@
-//! The storage conformance suite — the port of Pi Durable's
-//! `registerStorageConformance`. Every backend (memory, SurrealDB) must pass
-//! the same battery; a backend that skips these tests does not exist as far
-//! as the harness is concerned.
-
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -60,7 +55,6 @@ fn task(id: &str, status: TaskStatus) -> TaskRecord {
     }
 }
 
-/// Run the full conformance battery against one backend instance.
 pub async fn run(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     atomicity(backend.clone(), ctx).await?;
     seq_monotonic_and_reopen(backend.clone(), ctx).await?;
@@ -72,14 +66,12 @@ pub async fn run(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), Stri
     Ok(())
 }
 
-/// A partially visible batch must never be observable: commits are all-or-nothing.
 async fn atomicity(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     let cid = new_id();
     backend
         .commit(batch_with_entry(&cid, "first"), ctx)
         .await
         .map_err(|e| e.to_string())?;
-    // A valid commit followed by reading the snapshot: the entry is there.
     let snap: SessionSnapshot = backend.load(ctx).await.map_err(|e| e.to_string())?;
     assert!(
         snap.entries.iter().any(|r| r.conversation_id == cid),
@@ -88,7 +80,6 @@ async fn atomicity(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), St
     Ok(())
 }
 
-/// Sequence numbers are monotonic and a reopen folds to the same state.
 async fn seq_monotonic_and_reopen(
     backend: Arc<dyn StorageBackend>,
     ctx: &Ctx,
@@ -113,13 +104,11 @@ async fn seq_monotonic_and_reopen(
     assert_eq!(entry_count, 2, "both entries must survive");
     let last_seq = snap1.last_seq;
     drop(snap1);
-    // "Reopen" = load again; state must be identical.
     let snap2: SessionSnapshot = backend.load(ctx).await.map_err(|e| e.to_string())?;
     assert_eq!(snap2.last_seq, last_seq, "reopen must not advance the seq");
     Ok(())
 }
 
-/// Submissions dedup on (conversation, request_id): the second commit is rejected.
 async fn submission_dedup(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     let cid = new_id();
     let sub = Submission {
@@ -169,7 +158,6 @@ async fn submission_dedup(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result
     Ok(())
 }
 
-/// Memos are first-committed-wins: a later value for the same key is ignored.
 async fn memo_first_wins(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     let tid = new_id();
     let mut tx = Tx::new(0);
@@ -180,7 +168,6 @@ async fn memo_first_wins(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<
         .await
         .map_err(|e| e.to_string())?;
 
-    // A competing attempt after a "crash" writes a different memo — ignored.
     let mut tx = Tx::new(0);
     tx.memo(&tid, "approval", serde_json::json!({ "by": "mallory" }));
     backend
@@ -202,7 +189,6 @@ async fn memo_first_wins(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<
     Ok(())
 }
 
-/// Rewindable documents keep versioned history; snapshot_as_of works.
 async fn rewindable_docs(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     let cid = new_id();
     let mut tx = Tx::new(0);
@@ -245,7 +231,6 @@ async fn rewindable_docs(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<
     Ok(())
 }
 
-/// The journal tail returns commits in order for viewer replay.
 async fn tail(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     let cid = new_id();
     backend
@@ -269,10 +254,9 @@ async fn tail(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String>
     Ok(())
 }
 
-/// The single-owner lease: second owner rejected, refresh and release work.
 async fn ownership_lease(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String> {
     if backend.capabilities() == StorageCaps::default() {
-        return Ok(()); // backends without leases skip
+        return Ok(());
     }
     let lease: OwnershipLease = backend
         .try_acquire_ownership("owner-a", 60_000, ctx)
@@ -299,15 +283,12 @@ async fn ownership_lease(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<
     Ok(())
 }
 
-/// Convenience for tests: a well-formed conversation + pending task + pending
-/// submission (used by the golden-run tests in the agent crate).
 pub fn seed_conversation(cid: &str) -> CommitBatch {
     let mut tx = Tx::new(0);
     tx.create_conversation(cid.to_string(), Ownership::conversation(cid.to_string()));
     tx.into_batch().expect("batch")
 }
 
-/// Unused-shim guard: entry constructor parity with the core (compile-time only).
 #[allow(dead_code)]
 fn entry_parity() {
     let _ = Entry::new(Entry::USER, EntryData::Reset { note: None }, 0);

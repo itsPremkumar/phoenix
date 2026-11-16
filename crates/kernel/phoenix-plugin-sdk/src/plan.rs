@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{validate_manifest, PluginActivation, PluginError, PluginManifest};
 
-/// Pure v1 dependency/grant preflight, using iterative DFS to preserve existing order.
 pub fn plan_activation(
     manifests: &[PluginManifest],
     configuration: &BTreeMap<String, PluginActivation>,

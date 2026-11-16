@@ -1,9 +1,3 @@
-//! Slack Connect Tool
-//!
-//! Agent-callable tool that connects a Slack bot at runtime via Socket Mode.
-//! Accepts bot token + app token, saves to keys.toml, spawns the bot,
-//! and waits for a successful connection.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::channels::ChannelFactory;
@@ -13,7 +7,6 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Tool that connects a Slack bot by accepting bot + app tokens.
 pub struct SlackConnectTool {
     channel_factory: Arc<ChannelFactory>,
     slack_state: Arc<SlackState>,
@@ -77,7 +70,6 @@ impl Tool for SlackConnectTool {
     }
 
     async fn execute(&self, input: Value, _context: &ToolExecutionContext) -> Result<ToolResult> {
-        // Check if already connected
         if self.slack_state.is_connected().await {
             return Ok(ToolResult::success(
                 "Slack is already connected.".to_string(),
@@ -112,7 +104,6 @@ impl Tool for SlackConnectTool {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
 
-        // Save tokens to keys.toml for persistence
         if let Err(e) = crate::config::write_secret_key("channels.slack", "token", &bot_token) {
             tracing::error!("Failed to save Slack bot token: {}", e);
         }
@@ -120,7 +111,6 @@ impl Tool for SlackConnectTool {
             tracing::error!("Failed to save Slack app token: {}", e);
         }
 
-        // Persist to config so startup can read them (field is 'token', not 'bot_token')
         if let Err(e) = crate::config::Config::write_key("channels.slack", "enabled", "true") {
             tracing::error!("Failed to enable Slack in config: {}", e);
         }
@@ -141,7 +131,6 @@ impl Tool for SlackConnectTool {
             tracing::error!("Failed to save Slack allowed_users: {}", e);
         }
 
-        // Create and spawn the Slack agent
         let factory = self.channel_factory.clone();
         let agent = factory.create_agent_service().await;
         let service_context = factory.service_context();
@@ -160,15 +149,12 @@ impl Tool for SlackConnectTool {
             channel_msg_repo,
         );
 
-        // Detached background task; the bot runs until the process exits.
         sl_agent.start(bot_token, app_token);
 
-        // Wait for the bot to connect (SlackAgent sets slack_state on connect)
         let timeout = Duration::from_secs(30);
         let start = std::time::Instant::now();
         loop {
             if slack_state.is_connected().await {
-                // Set owner channel if provided so send tool works immediately
                 if let Some(ch) = input
                     .get("channel_id")
                     .and_then(|v| v.as_str())

@@ -1,5 +1,3 @@
-//! team_delete tool — cancel all agents in a team and remove the team.
-
 use super::manager::TeamManager;
 use crate::tools::error::{Result, ToolError};
 use crate::tools::subagent::manager::SubAgentManager;
@@ -8,7 +6,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Tool that deletes a team, cancelling all its running agents.
 pub struct TeamDeleteTool {
     subagent_manager: Arc<SubAgentManager>,
     team_manager: Arc<TeamManager>,

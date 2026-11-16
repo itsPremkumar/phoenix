@@ -1,6 +1,3 @@
-//! `/api/durable/*` routes. Read-only viewer deployments connect with
-//! `read_only = true` and use only the GET/SSE routes.
-
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -106,7 +103,6 @@ struct SubmitBody {
     attachments: Vec<Value>,
     #[serde(default)]
     request_id: Option<String>,
-    /// steer | follow_up | reject
     #[serde(default)]
     when_busy: Option<String>,
     #[serde(default)]
@@ -221,7 +217,6 @@ async fn abort(State(state): State<Arc<DurableState>>, Path(id): Path<String>) -
     }
 }
 
-/// SSE structural view: snapshot events then live commit events.
 async fn watch(
     State(state): State<Arc<DurableState>>,
     Path(id): Path<String>,
@@ -360,7 +355,6 @@ async fn usage(
             Json(serde_json::to_value(usage).unwrap_or(json!({})))
         }
         None => {
-            // Session-wide totals: fold over all conversations.
             let mut total = phoenix_durable_core::doc::UsageDoc::default();
             for conversation in state.harness.conversation_ids() {
                 let usage = state.harness.usage(&conversation);

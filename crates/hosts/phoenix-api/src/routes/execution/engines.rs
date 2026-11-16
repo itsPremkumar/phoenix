@@ -1,10 +1,3 @@
-//! The memory engines: reminders, procedures, utility and extraction health.
-//!
-//! These are the parts of the memory system that learn: a memory that was marked helpful
-//! is offered first, a procedure that worked is one the loop can try again, a reminder is
-//! captured once and only once, and the operator can see whether the automatic capture is
-//! healthy.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,7 +8,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The memory engine routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -31,27 +23,16 @@ pub fn router() -> Router<AppState> {
             "/api/memory/utility",
             get(list_utility).post(record_utility),
         )
-        // The agent-memory subsystem owns `/api/memory/beliefs`; this is the narrower
-        // automatic-capture report the memory engines keep.
         .route("/api/memory/extraction/health", get(extraction_health))
-        // The agent-memory subsystem owns `/api/memory/beliefs` (the belief ledger).
-        // This is the narrower claim check, so it lives under its own path.
         .route("/api/memory/beliefs/check", post(check_beliefs))
 }
 
-/// The body of a belief check.
 #[derive(Debug, Deserialize)]
 pub struct BeliefRequest {
-    /// The claims to check.
     pub claims: Vec<String>,
-    /// The ground truth the claims are checked against.
     pub ground_truth: Vec<String>,
 }
 
-/// Check claims against a ground truth.
-///
-/// A claim the ground truth does not cover is `unknown`: the check never turns silence
-/// into a verdict.
 async fn check_beliefs(
     State(_state): State<AppState>,
     Json(body): Json<BeliefRequest>,
@@ -72,60 +53,43 @@ async fn check_beliefs(
     .into_response()
 }
 
-/// The body of a reminder capture.
 #[derive(Debug, Deserialize)]
 pub struct ReminderRequest {
-    /// What the user asked to be reminded of.
     pub intent: String,
-    /// The scope the reminder belongs to.
     #[serde(default)]
     pub scope: Option<String>,
-    /// When the reminder is due.
     #[serde(default)]
     pub due_at: Option<String>,
-    /// The idempotent source of the request.
     #[serde(default)]
     pub source_id: Option<String>,
 }
 
-/// The body of a utility record.
 #[derive(Debug, Deserialize)]
 pub struct UtilityRequest {
-    /// The memory the utility belongs to.
     pub memory_id: String,
-    /// Whether the memory helped.
     pub helpful: bool,
 }
 
-/// The body of a procedure verdict.
 #[derive(Debug, Deserialize)]
 pub struct VerdictRequest {
-    /// Whether the procedure worked.
     pub success: bool,
 }
 
-/// The query for the recall.
 #[derive(Debug, Deserialize)]
 pub struct RecallQuery {
-    /// The task the procedures are recalled for.
     pub task: String,
-    /// The scope the procedures belong to.
     #[serde(default)]
     pub scope: Option<String>,
-    /// The maximum number of procedures to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The query for the utility list.
 #[derive(Debug, Deserialize)]
 pub struct UtilityQuery {
-    /// The maximum number of records to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The reminders that are waiting.
 async fn list_reminders(
     State(state): State<AppState>,
     Query(_query): Query<UtilityQuery>,
@@ -140,15 +104,12 @@ async fn list_reminders(
     }
 }
 
-/// Capture a reminder.
 async fn capture_reminder(
     State(state): State<AppState>,
     Json(body): Json<ReminderRequest>,
 ) -> Response {
     let scope = body.scope.unwrap_or_else(|| "workspace".to_string());
     let source_id = body.source_id.unwrap_or_else(|| {
-        // Without an explicit source the intent itself is the source, so the same request
-        // is not captured twice.
         format!("intent:{}", body.intent.trim())
     });
     match state
@@ -172,7 +133,6 @@ async fn capture_reminder(
     }
 }
 
-/// Recall the procedures that match a task.
 async fn recall_procedures(
     State(state): State<AppState>,
     Query(query): Query<RecallQuery>,
@@ -191,7 +151,6 @@ async fn recall_procedures(
     }
 }
 
-/// Record the verdict of a procedure.
 async fn record_procedure_verdict(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -208,7 +167,6 @@ async fn record_procedure_verdict(
     }
 }
 
-/// The utility of the memories.
 async fn list_utility(
     State(state): State<AppState>,
     Query(query): Query<UtilityQuery>,
@@ -238,7 +196,6 @@ async fn list_utility(
     }
 }
 
-/// Record that a memory was retrieved and whether it helped.
 async fn record_utility(
     State(state): State<AppState>,
     Json(body): Json<UtilityRequest>,
@@ -262,7 +219,6 @@ async fn record_utility(
     }
 }
 
-/// The state of the automatic capture.
 async fn extraction_health(State(state): State<AppState>) -> Response {
     let scope = "workspace".to_string();
     match state.store.get_extraction_health(&scope).await {
@@ -276,7 +232,6 @@ async fn extraction_health(State(state): State<AppState>) -> Response {
             "last_at": health.last_at,
         }))
         .into_response(),
-        // A store that has never captured anything reports `unknown`, not `healthy`.
         Ok(None) => Json(json!({
             "scope": scope,
             "status": "unknown",
@@ -291,7 +246,6 @@ async fn extraction_health(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The JSON shape of a prospective memory.
 fn prospective_json(row: &phoenix_storage_surrealdb::cognitive::ProspectiveRow) -> Value {
     json!({
         "id": row.id,
@@ -305,7 +259,6 @@ fn prospective_json(row: &phoenix_storage_surrealdb::cognitive::ProspectiveRow) 
     })
 }
 
-/// The JSON shape of a procedural memory.
 fn procedural_json(row: &phoenix_storage_surrealdb::cognitive::ProceduralRow) -> Value {
     json!({
         "id": row.id,

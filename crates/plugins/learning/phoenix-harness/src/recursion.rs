@@ -1,13 +1,3 @@
-//! Parallel and sequential task-level recursion.
-//!
-//! Each mode schedules `4k` rollouts and `3k` improvement stages, including the shared base
-//! executions. An invalid proposal gets one retry before it inherits the current harness.
-//!
-//! * **Parallel** (`agg`) is *width*: `2k` candidates drawn independently from the same
-//!   evidence, then `k` independent compositions of a final.
-//! * **Sequential** (`seq`) is *depth*: `k` nested passes over the same shared base evidence,
-//!   where each round composes a checkpoint from the round's candidates and every earlier one.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,81 +13,50 @@ use crate::proposer::{extract_notes, CallOptions, Proposer};
 use crate::spec::{BenchPrompts, BenchmarkAdapter, RunView};
 use crate::tree::{self, Diversity, HarnessTree};
 
-/// How many times a stage is attempted before it inherits the current harness.
 pub const STAGE_ATTEMPTS: usize = 2;
 
-/// How many transport attempts one call gets.
 pub const TRANSPORT_ATTEMPTS: u32 = 2;
 
-/// The default width of a concurrent phase.
 pub const PHASE_WIDTH: usize = 4;
 
-/// Builds a run id from a rollout label.
 pub type RunIdOf = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-/// One improvement stage, including its retries, its harness and its decision notes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Stage {
-    /// The label the stage is known by.
     pub label: String,
-    /// `INV`, `DOM`, `AGG` or `COMPOSE`.
     pub dimension: String,
-    /// The harness the stage produced.
     pub tree: HarnessTree,
-    /// Whether the stage changed nothing.
     pub kept_base: bool,
-    /// Whether the stage fell back to the inherited harness.
     pub fell_back: bool,
-    /// Why it failed, when it did.
     pub error: String,
-    /// What it cost.
     pub usd: f64,
-    /// How many invocations it took.
     pub attempts: usize,
-    /// Whether every call was served from the cache.
     pub cached: bool,
-    /// The decision notes.
     pub notes: String,
 }
 
-/// The result of one recursion mode over one task.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModeResult {
-    /// `agg` or `seq`.
     pub mode: String,
-    /// The task.
     pub task_id: String,
-    /// The width or the depth.
     pub k: usize,
-    /// How many replicates each candidate and final was rolled.
     pub probes: usize,
-    /// The stages, in order.
     pub stages: Vec<Stage>,
-    /// The harness each stage produced.
     pub trees: BTreeMap<String, HarnessTree>,
-    /// Every rollout the mode made, keyed by primary label.
     pub rollouts: BTreeMap<String, RunView>,
-    /// The labels of the composed finals.
     pub finals: Vec<String>,
-    /// The budget ledger.
     pub ledger: Option<Ledger>,
-    /// How alike the finals are.
     pub similarity: Option<Diversity>,
-    /// Whether the parallel population collapsed to near-identical finals.
     pub collapsed: bool,
-    /// Whether the spend cap stopped a phase short.
     pub capped: bool,
-    /// The errors the mode recorded.
     pub errors: Vec<String>,
 }
 
 impl ModeResult {
-    /// Whether the mode produced a usable final.
     pub fn ok(&self) -> bool {
         !self.finals.is_empty() && self.errors.is_empty()
     }
 
-    /// The stages that fell back to the inherited harness.
     pub fn fell_back(&self) -> Vec<String> {
         self.stages
             .iter()
@@ -106,7 +65,6 @@ impl ModeResult {
             .collect()
     }
 
-    /// The mode as a record.
     pub fn to_record(&self) -> serde_json::Value {
         serde_json::json!({
             "mode": self.mode,
@@ -137,9 +95,6 @@ impl ModeResult {
     }
 }
 
-/// Repair then validate a proposed tree.
-///
-/// Returns `(kept_base, "")` when the tree is accepted, and the error otherwise.
 fn accept_tree(
     surface: &tree::SurfaceSpec,
     adapter: &dyn BenchmarkAdapter,
@@ -177,7 +132,6 @@ fn accept_tree(
     (kept, String::new())
 }
 
-/// Build the evidence, propose an edit, and retry an invalid proposal once.
 #[allow(clippy::too_many_arguments)]
 async fn run_stage(
     label: String,
@@ -309,7 +263,6 @@ async fn run_stage(
         let (kept, rejection) = accept_tree(&surface, adapter.as_ref(), &mut new, &fallback);
         if !rejection.is_empty() {
             error = rejection;
-            // Write the rejected tree back so the proposer can see what it did and fix it.
             let _ = tree::write_tree(&surface, &new, tree.root.join("harness"), false);
             continue;
         }
@@ -340,7 +293,6 @@ async fn run_stage(
     }
 }
 
-/// Materialise a harness and roll it once. A dead rollout is recorded, never raised.
 async fn roll(
     adapter: Arc<dyn BenchmarkAdapter>,
     task_id: String,
@@ -386,15 +338,6 @@ async fn roll(
     }
 }
 
-/// Roll independent harnesses concurrently, each `probes` times, then merge and record.
-///
-/// Replicate `r > 1` of a label runs under the sub-label `{label}#{r}`, so its run id -- and
-/// therefore its memoization marker and its trajectory -- is distinct from replicate 1. A
-/// stochastic rollout is exactly what makes replication worth paying for: the merged view
-/// carries what the *harness* does across draws, not what one draw did.
-///
-/// The ledger records every replicate under its sub-label, so the budget identity counts
-/// them; the returned map is keyed by the primary label.
 async fn roll_many(
     adapter: Arc<dyn BenchmarkAdapter>,
     task_id: String,
@@ -410,7 +353,6 @@ async fn roll_many(
         return out;
     }
     let probes = probes.max(1);
-    // (primary label, sub-label, tree)
     let mut flat: Vec<(String, String, HarnessTree)> = Vec::new();
     for (label, tree) in &items {
         for probe in 1..=probes {
@@ -422,8 +364,6 @@ async fn roll_many(
             flat.push((label.clone(), sub_label, tree.clone()));
         }
     }
-    // The rollouts go in chunks of `width`, so a wide mode does not open every session at
-    // once. The order of the results is the caller's order, whatever order they finish in.
     let mut rolled: Vec<RunView> = Vec::new();
     for chunk in flat.chunks(width.max(1)) {
         let mut set = JoinSet::new();
@@ -444,7 +384,6 @@ async fn roll_many(
             }
         }
     }
-    // Merge the replicates back under the primary label, in the caller's order.
     for (primary, _tree) in &items {
         let mut replicates: Vec<RunView> = rolled
             .iter()
@@ -494,13 +433,10 @@ async fn roll_many(
     out
 }
 
-/// Whether the spend cap is exhausted.
 fn over_budget(ledger: &Ledger, max_usd: Option<f64>) -> bool {
     max_usd.map(|cap| ledger.usd() >= cap).unwrap_or(false)
 }
 
-/// The width recursion: `2k` candidates from shared evidence, then `k` independent
-/// compositions.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_parallel(
     task_id: &str,
@@ -676,8 +612,6 @@ pub async fn run_parallel(
         .map(|stage| (stage.label.clone(), stage.tree.clone()))
         .collect();
     let similarity = tree::diversity(&final_trees);
-    // A population that folded to one body has stopped exploring: every "independent"
-    // composition is the same text, and the mode's width was spent without being used.
     result.collapsed = finals.len() > 1 && similarity.mean_line_jaccard > 0.98;
     if result.collapsed {
         tracing::warn!(
@@ -692,7 +626,6 @@ pub async fn run_parallel(
     Ok(result)
 }
 
-/// The depth recursion: `k` nested passes over the same shared base evidence.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_sequential(
     task_id: &str,
@@ -909,7 +842,6 @@ pub async fn run_sequential(
     Ok(result)
 }
 
-/// Run a set of stages concurrently, bounded by `width`.
 #[allow(clippy::too_many_arguments)]
 async fn run_stages<F>(
     specs: &[(String, String, usize)],
@@ -931,8 +863,6 @@ where
 {
     let width = width.max(1);
     let mut out: Vec<Stage> = Vec::new();
-    // The stages run in chunks of `width`, so a wide mode does not open every session at
-    // once. The order of the results is the caller's order, whatever order they finish in.
     for chunk in specs.chunks(width) {
         let mut set = JoinSet::new();
         for (label, dimension, index) in chunk {
@@ -974,7 +904,6 @@ where
             }
         }
     }
-    // The stages come back in completion order; the caller's order is the stable one.
     let order: BTreeMap<String, usize> = specs
         .iter()
         .enumerate()
@@ -984,7 +913,6 @@ where
     out
 }
 
-/// Record stages in a stable order after their concurrent phase finishes.
 fn record_sessions(ledger: &mut Ledger, stages: &[Stage]) {
     for stage in stages {
         ledger.session(
@@ -996,11 +924,6 @@ fn record_sessions(ledger: &mut Ledger, stages: &[Stage]) {
     }
 }
 
-/// Dispatch on the on-disk mode token.
-///
-/// `probes` replicates every candidate and final to separate a good edit from a lucky
-/// rollout; `max_usd` stops the remaining phases once the ledger reaches it. Both default
-/// to the published method's behaviour (`1` probe, no cap).
 #[allow(clippy::too_many_arguments)]
 pub async fn run_mode(
     mode: &str,
@@ -1060,7 +983,6 @@ pub async fn run_mode(
     }
 }
 
-/// The prompt profile a task uses.
 pub fn prompts_for(adapter: &dyn BenchmarkAdapter, task_id: &str) -> BenchPrompts {
     crate::spec::resolve_prompts(adapter, task_id)
 }

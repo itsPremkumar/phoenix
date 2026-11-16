@@ -1,20 +1,3 @@
-//! SurrealDB-backed attachment persistence.
-//!
-//! Attachments are stored as records in the `attachment` table, keyed by the
-//! `file_id` the store assigns. Record ids never reach a query string: writes
-//! go through the SDK's typed `upsert`/`select` entry points with a
-//! [`RecordId`], reads filter on bound parameters only, and every statement
-//! result is checked. The table definition is applied idempotently when the
-//! store is constructed, following the engine's schema conventions.
-//!
-//! Behavior notes:
-//!
-//! * `ephemeral` uploads are never persisted; the bytes are returned inline so
-//!   nothing durable is written, matching the request field's meaning.
-//! * Every durable upload stores the bytes inline in the record (base64), so
-//!   resolving with a `download_url_ttl` returns a self-contained `data:` URL,
-//!   which trivially outlives any requested lifetime.
-
 use std::fmt;
 
 use base64::Engine as _;
@@ -28,16 +11,8 @@ use crate::attachment_store::{
     AttachmentStoreResult, ResolveRequest, UploadFuture, UploadRequest, UploadResult,
 };
 
-/// The table holding stored attachments.
 pub const ATTACHMENT_TABLE: &str = "attachment";
 
-/// Idempotent schema for the attachment table, applied on construction.
-///
-/// These statements mirror the conventions of `phoenix-storage-surrealdb`'s
-/// schema module: `SCHEMAFULL` tables, typed fields with defaults, and indexes
-/// declared alongside the fields. They cannot be added to the shared schema
-/// module from this crate, so the store owns them and re-applies them on every
-/// construction, which is a no-op on an existing datastore.
 const SCHEMA_STATEMENTS: &[&str] = &[
     "DEFINE TABLE IF NOT EXISTS attachment SCHEMAFULL PERMISSIONS NONE;",
     "DEFINE FIELD IF NOT EXISTS file_id ON TABLE attachment TYPE string;",
@@ -55,12 +30,6 @@ const SCHEMA_STATEMENTS: &[&str] = &[
          ON TABLE attachment COLUMNS thread_id;",
 ];
 
-/// One stored attachment, as SurrealDB returns it.
-///
-/// The attachment bytes live in `data` as standard base64. Tags are kept as a
-/// JSON object string because SurrealDB's `SCHEMAFULL` fields and the SDK's
-/// typed records are happiest with flat, typed columns; the map is small and
-/// only round-trips through this store.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct AttachmentRecord {
     file_id: String,
@@ -74,19 +43,12 @@ struct AttachmentRecord {
     updated_at: Datetime,
 }
 
-/// SurrealDB-backed implementation of [`AttachmentStore`].
-///
-/// Cloneable and cheap to clone: the engine handle is shared.
 #[derive(Clone)]
 pub struct SurrealAttachmentStore {
     engine: SurrealEngine,
 }
 
 impl SurrealAttachmentStore {
-    /// Wrap an opened engine and make sure the attachment table exists.
-    ///
-    /// The schema statements are idempotent, so calling this repeatedly over
-    /// the same datastore is safe and never destroys data.
     pub async fn from_engine(engine: SurrealEngine) -> AttachmentStoreResult<Self> {
         for statement in SCHEMA_STATEMENTS {
             engine.execute(statement).await.map_err(|error| {
@@ -99,7 +61,6 @@ impl SurrealAttachmentStore {
         Ok(Self { engine })
     }
 
-    /// The underlying engine, for callers that need direct access.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
@@ -119,7 +80,6 @@ impl AttachmentStore for SurrealAttachmentStore {
     #[tracing::instrument(level = "trace", skip_all)]
     fn upload(&self, request: UploadRequest) -> UploadFuture<'_> {
         Box::pin(async move {
-            // An ephemeral upload skips durable persistence by definition.
             if request.ephemeral {
                 return Ok(UploadResult::Inline {
                     bytes: request.data,
@@ -185,9 +145,6 @@ impl AttachmentStore for SurrealAttachmentStore {
                 ));
             };
 
-            // The bytes are stored inline, so a requested URL is a
-            // self-contained data URL that remains valid indefinitely —
-            // strictly longer than any requested TTL.
             let file_url = match request.download_url_ttl {
                 Some(_) => Some(format!(
                     "data:application/octet-stream;base64,{}",
@@ -198,8 +155,6 @@ impl AttachmentStore for SurrealAttachmentStore {
 
             Ok(AttachmentMetadata {
                 file_name: record.file_name,
-                // The bytes are in hand but the digest was never computed at
-                // upload time; report it as absent rather than guessing.
                 digest: None,
                 size_bytes: u64::try_from(record.size_bytes).ok(),
                 mime_type: None,
@@ -242,7 +197,6 @@ mod tests {
             panic!("durable store returned a file reference");
         };
 
-        // Without a TTL the file URL is omitted.
         let metadata = store
             .resolve(ResolveRequest {
                 file_id: &file_id,
@@ -255,7 +209,6 @@ mod tests {
         assert_eq!(metadata.size_bytes, Some(payload.len() as u64));
         assert_eq!(metadata.file_url, None);
 
-        // With a TTL the returned URL carries the bytes.
         let metadata = store
             .resolve(ResolveRequest {
                 file_id: &file_id,

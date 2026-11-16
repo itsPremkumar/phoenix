@@ -1,5 +1,3 @@
-//! Git Worktree and Isolated Workspace Directory Manager.
-
 use std::path::PathBuf;
 use std::process::Command;
 use tracing::{info, warn};
@@ -11,8 +9,6 @@ pub struct WorktreeManager {
 }
 
 impl WorktreeManager {
-    /// Plan an isolated location without filesystem or Git side effects. The
-    /// production host verifies and prepares it after durable assignment admission.
     pub fn planned_worktree_path(&self, ticket_slug: &str) -> Result<PathBuf, String> {
         if ticket_slug.is_empty()
             || ticket_slug.len() > 128
@@ -41,8 +37,6 @@ impl WorktreeManager {
         }
     }
 
-    /// Prepares an isolated worktree directory for a ticket.
-    /// E.g. `<base_work_dir>/<ticket_slug>`.
     pub fn prepare_worktree(&self, ticket_slug: &str) -> Result<PathBuf, String> {
         let worktree_path = self.base_work_dir.join(ticket_slug);
         if worktree_path.exists() {
@@ -57,7 +51,6 @@ impl WorktreeManager {
 
         info!(path = ?worktree_path, branch = %branch_name, "creating isolated git worktree");
 
-        // Execute: git worktree add <path> -b <branch>
         let output = Command::new("git")
             .current_dir(&self.repo_root)
             .args([
@@ -80,7 +73,6 @@ impl WorktreeManager {
         Ok(worktree_path)
     }
 
-    /// Cleans up and prunes a worktree when a ticket completes.
     pub fn cleanup_worktree(&self, ticket_slug: &str) -> Result<(), String> {
         let worktree_path = self.base_work_dir.join(ticket_slug);
         if !worktree_path.exists() {

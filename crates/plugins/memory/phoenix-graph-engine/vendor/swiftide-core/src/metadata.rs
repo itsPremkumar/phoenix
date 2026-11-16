@@ -1,8 +1,3 @@
-//! Metadata is a key-value store for indexation nodes
-//!
-//! Typically metadata is used to extract or generate additional information about the node
-//!
-//! Internally it uses a `BTreeMap` to store the key-value pairs, to ensure the data is sorted.
 use std::collections::{BTreeMap, btree_map::IntoValues};
 
 use serde::Deserializer;

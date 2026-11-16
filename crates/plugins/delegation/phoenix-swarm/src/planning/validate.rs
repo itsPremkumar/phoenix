@@ -1,26 +1,13 @@
-//! Pure validation of a proposed plan graph.
-//!
-//! No store access here: [`validate_proposal`] takes a [`PlanProposal`] and a
-//! [`SwarmConfig`] and either returns `Ok(())` or `Err((plan_id, reason))`. It is safe to
-//! call before any persistence attempt.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::config::SwarmConfig;
 use crate::types::*;
 
-/// Hard upper bounds on graph size (independent of per-swarm `task_limit`).
 pub const MAX_NODES: usize = 1024;
-/// Hard upper bound on the number of edges in a proposal graph.
 pub const MAX_EDGES: usize = 4096;
 
-/// Roles that are always considered satisfiable without an explicit request.
 const BUILTIN_ROLES: &[&str] = &["any"];
 
-/// Validate a proposed plan graph.
-///
-/// Returns `Ok(())` when the plan is structurally and policy sound, otherwise
-/// `Err((plan_id, reason))` with a human-readable explanation.
 pub fn validate_proposal(
     p: &PlanProposal,
     config: &SwarmConfig,
@@ -28,7 +15,6 @@ pub fn validate_proposal(
     let pid = p.id.clone();
     let err = |reason: String| Err((pid.clone(), reason));
 
-    // --- Task presence and count bounds ------------------------------------
     if p.tasks.is_empty() {
         return err("plan must contain at least one task".into());
     }
@@ -54,7 +40,6 @@ pub fn validate_proposal(
         ));
     }
 
-    // --- Edge endpoints must reference real tasks --------------------------
     let ids: HashSet<&str> = p.tasks.iter().map(|t| t.id.as_str()).collect();
     for e in &p.edges {
         if !ids.contains(e.from.as_str()) {
@@ -65,12 +50,10 @@ pub fn validate_proposal(
         }
     }
 
-    // --- No cycles through DependsOn / Blocks edges -------------------------
     if let Some(cycle) = find_cycle(p, &ids) {
         return err(format!("dependency cycle detected: {}", cycle.join(" -> ")));
     }
 
-    // --- Required roles must be requested (or built-in) ---------------------
     let requested: HashSet<String> = p.requested_roles.iter().map(|r| r.role.clone()).collect();
     for t in &p.tasks {
         if let Some(role) = &t.required_role {
@@ -84,7 +67,6 @@ pub fn validate_proposal(
         }
     }
 
-    // --- Budget sanity -----------------------------------------------------
     if p.budget.max_tokens == 0 {
         return err("budget.max_tokens must be > 0".into());
     }
@@ -96,7 +78,6 @@ pub fn validate_proposal(
         ));
     }
 
-    // --- Acceptance confidence in [0.0, 1.0] --------------------------------
     let c = p.acceptance.min_confidence;
     if c < 0.0 || c > 1.0 {
         return err(format!(
@@ -105,7 +86,6 @@ pub fn validate_proposal(
         ));
     }
 
-    // --- Priority within 1..=10 --------------------------------------------
     for t in &p.tasks {
         if !(1..=10).contains(&t.priority) {
             return err(format!(
@@ -118,8 +98,6 @@ pub fn validate_proposal(
     Ok(())
 }
 
-/// Detect a cycle through `DependsOn` / `Blocks` edges using colored DFS.
-/// Returns the cycle path (node ids) if one exists, else `None`.
 fn find_cycle<'a>(p: &'a PlanProposal, ids: &HashSet<&'a str>) -> Option<Vec<String>> {
     let mut adj: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
     for e in &p.edges {
@@ -127,11 +105,10 @@ fn find_cycle<'a>(p: &'a PlanProposal, ids: &HashSet<&'a str>) -> Option<Vec<Str
             EdgeKind::DependsOn | EdgeKind::Blocks => {
                 adj.entry(e.from.as_str()).or_default().push(e.to.as_str());
             }
-            EdgeKind::Enables => { /* soft dependency: not cycle-forming */ }
+            EdgeKind::Enables => {  }
         }
     }
 
-    // 0 = unvisited, 1 = in progress, 2 = finished
     let mut color: HashMap<&'a str, u8> = ids.iter().map(|i| (*i, 0u8)).collect();
     let mut stack: Vec<&'a str> = Vec::new();
 
@@ -158,7 +135,6 @@ fn dfs<'a>(
         for &nxt in neighbors {
             match color.get(&nxt).copied().unwrap_or(0) {
                 1 => {
-                    // Back edge: reconstruct the cycle from `nxt` onward in the stack.
                     if let Some(pos) = stack.iter().position(|&s| s == nxt) {
                         return Some(stack[pos..].to_vec());
                     }
@@ -169,7 +145,7 @@ fn dfs<'a>(
                         return Some(path);
                     }
                 }
-                _ => { /* already finished: no cycle through here */ }
+                _ => {  }
             }
         }
     }

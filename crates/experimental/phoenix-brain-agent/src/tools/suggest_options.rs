@@ -1,18 +1,3 @@
-//! `suggest_options` tool.
-//!
-//! Lets the agent surface OPTIONAL next-step suggestions the user may accept or
-//! ignore. This is non-blocking: it fires a
-//! `ProgressEvent::SuggestedOptions` and returns immediately without awaiting
-//! any answer. Each surface renders the options as its own INTERACTIVE UI —
-//! tap-to-send buttons under the reply on chat channels (Telegram/Discord/…), a
-//! pick-list or gray ghost-text accept in the TUI. The rendering is the tool's
-//! job; the model must NOT write the suggestions as plain text in its reply, or
-//! they land as dead text with no button to tap.
-//!
-//! Intended for "here's a likely next thing you might ask" — a convenience, not
-//! a question. If the agent genuinely cannot proceed without a choice, it should
-//! ask directly in your reply instead.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::agent::ProgressEvent;
@@ -20,11 +5,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Hard cap on options. More than a handful is noise the user won't read;
-/// 8 accommodates branchy decisions without truncation (#1178).
 pub const MAX_OPTIONS: usize = 8;
 
-/// Visual button style hint for platforms supporting rich button styling (e.g. Telegram Bot API 10.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionStyle {
@@ -34,8 +16,6 @@ pub enum SuggestionStyle {
     Danger,
 }
 
-/// Raw suggestion item deserialized from polymorphic input:
-/// either a bare string or an object `{ "label": "...", "style": "..." }`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum RawSuggestionItem {
@@ -62,7 +42,6 @@ impl RawSuggestionItem {
     }
 }
 
-/// A parsed, validated suggestion item with a message label and button style hint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuggestionItem {
     pub label: String,
@@ -145,18 +124,14 @@ impl Tool for SuggestOptionsTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        // Pure UI signal. No filesystem, shell, or network.
         vec![]
     }
 
     fn requires_approval(&self) -> bool {
-        // The tool IS a passive UI hint — nothing to approve.
         false
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
-        // #129 belt-and-braces: headless surfaces have no UI to render the
-        // options — fail LOUDLY rather than park a verdict nobody sees.
         if context.headless {
             return Err(ToolError::Execution(
                 "suggest_options is not available headless — no interactive user \
@@ -173,9 +148,6 @@ impl Tool for SuggestOptionsTool {
         }
         let options = options.expect("checked Ok above");
 
-        // Non-blocking: fire the event and return. Surfaces without a progress
-        // bridge (channels, A2A) simply don't render it — not an error, the
-        // suggestions are always optional.
         let count = options.len();
         if let Some(cb) = context.progress_callback.as_ref() {
             cb(context.session_id, ProgressEvent::SuggestedOptions(options));
@@ -187,9 +159,6 @@ impl Tool for SuggestOptionsTool {
     }
 }
 
-/// First fold-tier word of a label: the token the `N. <FirstWord>` folded
-/// button shows. Lowercased and stripped of surrounding punctuation so
-/// `Run` vs `run,` still collide.
 pub(crate) fn first_fold_word(label: &str) -> String {
     label
         .split_whitespace()
@@ -199,11 +168,6 @@ pub(crate) fn first_fold_word(label: &str) -> String {
         .to_lowercase()
 }
 
-/// Trim, drop empties, enforce the 1..=MAX distinct contract, refuse
-/// same-first-word sets (folded buttons would collide), and apply
-/// single-option promotion rules:
-/// - A single unmarked option (`SuggestionStyle::Default`) is promoted to `SuggestionStyle::Primary`.
-/// - A single option explicitly marked `SuggestionStyle::Danger` stays `Danger`.
 pub(crate) fn sanitize_options(
     raw: Vec<RawSuggestionItem>,
 ) -> std::result::Result<Vec<SuggestionItem>, String> {
@@ -234,7 +198,6 @@ pub(crate) fn sanitize_options(
         }
     };
 
-    // Filter and align trimmed labels with their styles
     let mut items: Vec<SuggestionItem> = Vec::with_capacity(valid_labels.len());
     let mut converted_iter = converted.into_iter();
     for label in valid_labels {
@@ -249,11 +212,6 @@ pub(crate) fn sanitize_options(
         }
     }
 
-    // Same-first-word guard (owner order 2026-09-15, #235): n>=2 with two
-    // options sharing the first fold word would render colliding `N. <FirstWord>`
-    // buttons (e.g. `1. Run` / `2. Run`). Refuse with a rephrase nudge so the
-    // model restarts each option with a distinctive verb. Single-option sets
-    // are exempt (they render one `Go!` button, no fold).
     if items.len() >= 2 {
         use std::collections::HashMap;
         let mut seen: HashMap<String, &str> = HashMap::new();
@@ -272,9 +230,6 @@ pub(crate) fn sanitize_options(
         }
     }
 
-    // Single unmarked option promotion:
-    // If there is only 1 option and its style is Default, promote to Primary.
-    // If it is single and Danger, it remains Danger.
     if items.len() == 1 && items[0].style == SuggestionStyle::Default {
         items[0].style = SuggestionStyle::Primary;
     }

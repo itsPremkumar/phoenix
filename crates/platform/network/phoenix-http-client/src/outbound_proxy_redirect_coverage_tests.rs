@@ -44,7 +44,7 @@ async fn transport_resolves_routes_for_execute_and_stream_redirects() {
         ));
     let mut request = Request::new(Method::POST, initial_url.to_string())
         .with_json(&serde_json::json!({"input": "redirected request"}));
-    request.timeout = Some(Duration::from_secs(/*secs*/ 2));
+    request.timeout = Some(Duration::from_secs( 2));
 
     let response = transport
         .execute(request.clone())
@@ -223,8 +223,6 @@ async fn route_aware_pool_retains_credentials_for_same_origin_and_route() {
 async fn route_aware_pool_sanitizes_redirected_failure_logs() {
     const SUBPROCESS_ENV_VAR: &str = "CODEX_HTTP_CLIENT_REDIRECT_FAILURE_LOG_TEST";
     if std::env::var_os(SUBPROCESS_ENV_VAR).is_none() {
-        // Bazel runs unit tests in one process. Isolate the tracing subscriber and callsite
-        // cache from other tests that install different subscribers while requests are in flight.
         let test_module = module_path!()
             .split_once("::")
             .expect("test module should include the crate name")
@@ -375,7 +373,6 @@ fn spawn_failing_listener() -> (std::net::SocketAddr, std::thread::JoinHandle<()
                 Err(error) => panic!("failing listener should accept: {error}"),
             }
         };
-        // Accepted sockets inherit the listener's nonblocking mode on macOS.
         stream
             .set_nonblocking(false)
             .expect("failing stream should become blocking");

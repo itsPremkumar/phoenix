@@ -1,20 +1,7 @@
-//! Per-card expansion (the TS components' private `expanded`):
-//! `toggled_cards` holds the indices whose card a click flipped away
-//! from the conversation level (XOR), so new entries, rebuilds, and
-//! the Ctrl+O reset need no code.
-
 use super::AgentView;
 use crate::chat::Detail;
 
 impl AgentView {
-    /// The detail one entry's card renders at: the conversation level,
-    /// flipped for the entries a click toggled away from it. Exact for
-    /// both sides: the never-toggled entries get `self.detail` (a click
-    /// can only toggle the kinds `transcript_click_target` matches),
-    /// and the card renderers read `Detail` only through
-    /// `tool_output_expanded()` — the level's other readers (thinking
-    /// blocks, edit diffs) belong to rows no click can toggle, so the
-    /// flip never leaks into them.
     #[must_use]
     pub(super) fn entry_detail(&self, index: usize) -> Detail {
         if self.toggled_cards.contains(&index) {
@@ -28,8 +15,6 @@ impl AgentView {
         }
     }
 
-    /// Toggle the clicked card's own expansion; the invalidation rides the in-place-mutation
-    /// path, so a paused window keeps its absolute row while the clicked card grows or shrinks.
     pub(crate) fn toggle_card_expansion(&mut self, index: usize) {
         self.prepare_entry_mutation(index);
         if !self.toggled_cards.remove(&index) {
@@ -38,10 +23,6 @@ impl AgentView {
         self.mark_entry_stale(index);
     }
 
-    /// The Ctrl+O cycle (`app.tools.expand`, TS `toggleToolOutputExpansion` +
-    /// `applyChatExpansion`): step the conversation level and reset every card to it — the
-    /// flips are XOR-ed against the level. The stale-mark is required: a toggled entry's cache
-    /// slot holds its flipped rows.
     pub(crate) fn cycle_detail(&mut self) {
         for index in std::mem::take(&mut self.toggled_cards) {
             self.mark_entry_stale(index);
@@ -58,8 +39,6 @@ pub(super) mod tests {
     use crate::tool_card::ToolCallCard;
     use serde_json::json;
 
-    /// A settled `bash` card whose output out-talls the collapsed preview, so expansion is the
-    /// only way its first output lines render.
     pub(in crate::view) fn finished_tool_card(id: &str, line: &str) -> ChatEntry {
         let output = (1..=8)
             .map(|number| format!("{line} {number}"))
@@ -90,16 +69,12 @@ pub(super) mod tests {
             .join("\n")
     }
 
-    /// The Ctrl+O cycle resets a toggled card (TS `applyChatExpansion` overwrites every
-    /// component's `expanded`): the cleared flip re-renders.
     #[test]
     fn the_detail_cycle_resets_a_toggled_card() {
         let mut view = AgentView::new(Theme::builtin("prime", ColorMode::TrueColor));
         view.push_entry(finished_tool_card("c0", "alpha"));
         view.push_entry(finished_tool_card("c1", "beta"));
         assert_eq!(view.detail, Detail::Overview);
-        // The click toggles card 0 alone: its first output lines render,
-        // card 1's stay folded.
         view.toggle_card_expansion(0);
         let toggled = transcript_text(&mut view);
         assert!(
@@ -110,8 +85,6 @@ pub(super) mod tests {
             !toggled.contains("beta 1"),
             "the other card stays collapsed: {toggled}"
         );
-        // The cycle resets every card to each new level: `details` keeps
-        // the output collapsed, `all` expands every card.
         view.cycle_detail();
         let at_details = transcript_text(&mut view);
         assert_eq!(view.detail, Detail::Details);

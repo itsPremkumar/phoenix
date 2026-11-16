@@ -1,11 +1,3 @@
-//! The A2A protocol routes: capability cards and delegation.
-//!
-//! A2A is how one agent discovers what another can do and hands it work. The card
-//! plane here is built from the live workforce roster — every bot *is* a capability
-//! card — with explicit registrations layered on top. Delegation picks a card by
-//! capability match and delivers the task to that bot's inbox on the agent-message
-//! plane, so an A2A handoff is just a routed message with a receipt.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -19,7 +11,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The A2A protocol routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -31,7 +22,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/protocols/a2a/tasks", post(create_task))
 }
 
-/// One capability card, as the roster projects it.
 fn bot_card(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
     let skills: Vec<String> = serde_json::from_str(&bot.skills).unwrap_or_default();
     let toolsets: Vec<String> = serde_json::from_str(&bot.toolsets).unwrap_or_default();
@@ -53,7 +43,6 @@ fn merge_registered(registered: &BTreeMap<String, Value>) -> Vec<Value> {
     registered.values().cloned().collect()
 }
 
-/// Every capability card: the live bot roster plus explicit registrations.
 async fn list_cards(State(state): State<AppState>) -> Response {
     let mut cards: Vec<Value> = state
         .store
@@ -66,7 +55,6 @@ async fn list_cards(State(state): State<AppState>) -> Response {
     Json(json!({"cards": cards, "count": cards.len()})).into_response()
 }
 
-/// One agent's card.
 async fn get_card(State(state): State<AppState>, Path(agent_id): Path<String>) -> Response {
     if let Some(card) = state.a2a_cards.read().await.get(&agent_id) {
         return Json(card.clone()).into_response();
@@ -87,7 +75,6 @@ struct RegisterCardRequest {
     card: Value,
 }
 
-/// Register (or replace) an explicit capability card.
 async fn register_card(
     State(state): State<AppState>,
     Json(request): Json<RegisterCardRequest>,
@@ -115,16 +102,12 @@ async fn register_card(
 
 #[derive(Deserialize)]
 struct DelegateRequest {
-    /// What the delegated task needs. Matched against card capabilities and roles.
     capability: String,
-    /// The task instruction delivered to the chosen agent's inbox.
     instruction: String,
-    /// Explicit agent selection; when absent the best capability match wins.
     agent_id: Option<String>,
     correlation_id: Option<String>,
 }
 
-/// Delegate a task: pick a card and deliver the work to its inbox.
 async fn delegate(State(state): State<AppState>, Json(request): Json<DelegateRequest>) -> Response {
     if request.instruction.trim().is_empty() {
         return (
@@ -209,8 +192,6 @@ struct CreateTaskRequest {
     correlation_id: Option<String>,
 }
 
-/// Create an A2A task: deliver an instruction to an agent's inbox and report the
-/// message id the sender correlates on.
 async fn create_task(
     State(state): State<AppState>,
     Json(request): Json<CreateTaskRequest>,
@@ -246,5 +227,4 @@ async fn create_task(
     }
 }
 
-/// The shared card registry carried on the app state.
 pub(crate) type CardRegistry = Arc<tokio::sync::RwLock<BTreeMap<String, Value>>>;

@@ -1,5 +1,3 @@
-//! Evolution experiments, candidates, evaluations, and promotion provenance records.
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvolutionExperimentRow {
     pub id: String,

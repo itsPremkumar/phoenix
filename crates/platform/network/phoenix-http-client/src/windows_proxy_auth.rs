@@ -1,9 +1,3 @@
-//! Authenticates a connection to a Windows proxy after a CONNECT 407.
-//! Codex owns the connection. Curl reaches it through a local socket used only for
-//! authentication. The caller receives the authenticated connection and buffered data.
-//! HTTPS proxies that require authentication tokens bound to their TLS connection
-//! are not supported because curl does not own that connection.
-
 mod pipe;
 
 pub(crate) use pipe::ProxyPipe;
@@ -42,13 +36,10 @@ use url::Host;
 use crate::OutboundProxyRoute;
 use crate::build_rustls_client_config_with_custom_ca;
 
-/// Reads and writes a TCP or TLS connection to the proxy.
 trait ProxyIo: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> ProxyIo for T {}
 
 struct CurlSocket {
-    // After CONNECT, this duplicate lets Tokio wait for curl's socket without polling.
-    // All reads still go through curl so bytes in curl's own buffers are preserved.
     readiness: Option<std::net::TcpStream>,
     expected_peer: Arc<Mutex<Option<SocketAddr>>>,
     cancellation: watch::Sender<()>,
@@ -70,12 +61,9 @@ impl Handler for CurlSocket {
     }
 }
 
-/// TLS configuration for the connection to an HTTPS proxy.
 #[derive(Clone)]
 pub enum WindowsProxyTls {
-    /// Use the shared default roots and custom CA configuration.
     Default,
-    /// Reuse the caller's TLS configuration.
     Custom(Arc<ClientConfig>),
 }
 
@@ -96,8 +84,6 @@ fn parse_proxy_url(proxy_url: &str) -> io::Result<Url> {
     Ok(proxy)
 }
 
-/// Opens a new connection to the selected proxy and authenticates a CONNECT tunnel.
-/// Call only after the proxy rejects a CONNECT request with 407.
 pub async fn connect_windows_proxy(
     proxy_url: &str,
     target: &Url,
@@ -110,14 +96,10 @@ pub async fn connect_windows_proxy(
     let listener = Arc::new(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?);
     let local_port = listener.local_addr()?.port();
 
-    // Keep the real hostname for Windows' HTTP/<proxy host> identity. Resolve it to our
-    // local socket for this handle only; Codex connects to the original proxy URL below.
     let mut dns = List::new();
     dns.append(&format!("{proxy_host}:{local_port}:127.0.0.1"))
         .map_err(io::Error::other)?;
     let mut auth = Auth::new();
-    // Curl uses the signed-in user for Negotiate and separately advertised NTLM.
-    // libcurl 8.22 removes NTLM from Windows Negotiate; check this behavior on upgrades.
     auth.gssnegotiate(true).ntlm(true);
     let expected_peer = Arc::new(Mutex::new(None));
     let (cancellation, _authentication_alive) = watch::channel(());
@@ -141,14 +123,11 @@ pub async fn connect_windows_proxy(
 
     let listener_guard = Arc::clone(&listener);
     let mut authentication = tokio::task::spawn_blocking(move || {
-        // Keep the port reserved until curl stops, even if the caller cancels.
         let _listener_guard = listener_guard;
         curl.perform().map_err(io::Error::other)?;
         Ok::<_, io::Error>(curl)
     });
-    // Curl can reconnect. Keep the proxy connection that completed authentication.
     let (authenticated, _) = watch::channel(None);
-    // Owning the jobs here also closes the real and local sockets if the caller cancels.
     let mut connections = JoinSet::new();
     let mut curl = loop {
         tokio::select! {
@@ -164,7 +143,6 @@ pub async fn connect_windows_proxy(
                     }
                     *expected = None;
                 }
-                // Curl has moved to this socket, so earlier attempts cannot authenticate.
                 connections.shutdown().await;
                 let proxy = proxy.clone();
                 let proxy_tls = proxy_tls.clone();
@@ -179,16 +157,12 @@ pub async fn connect_windows_proxy(
                             changed.map_err(io::Error::other)?;
                             let selected = *done.borrow_and_update() == Some(peer.port());
                             if selected {
-                                // Do not shut down the real writer. EOF on this side lets
-                                // curl return all bytes already sent to its local socket.
                                 to_curl.shutdown().await?;
                                 return Ok(Some((from_proxy, to_proxy)));
                             }
                         }
                         result = async {
                             tokio::try_join!(
-                                // copy flushes before waiting for more input, so Rustls
-                                // sends CONNECT before curl waits for the proxy response.
                                 tokio::io::copy(&mut from_curl, &mut to_proxy),
                                 async {
                                     tokio::io::copy_buf(&mut from_proxy, &mut to_curl).await?;
@@ -220,7 +194,6 @@ pub async fn connect_windows_proxy(
     let mut prefix = Vec::new();
     let mut buffer = [0; 8192];
     loop {
-        // curl can hold bytes even while the socket isn't readable.
         let read = match curl.recv(&mut buffer) {
             Ok(read) => read,
             Err(error) if error.is_again() => {

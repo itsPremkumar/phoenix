@@ -1,10 +1,3 @@
-//! Provider Vision Tool
-//!
-//! Analyzes images by rolling through every provider vision candidate
-//! (vision_model + usable key) via the OpenAI-compatible API, then the
-//! fallback chain entries, with Gemini `[image.vision]` strictly last
-//! (#430). Registered as `analyze_image` whenever any candidate exists.
-
 use super::analyze_image::{AnalyzeImageTool, base64_encode, detect_mime_type};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::provider::factory::VisionCandidate;
@@ -12,9 +5,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use uuid::Uuid;
 
-/// What to tell the user when no vision backend resolves at all.
-///
-/// Shared so the request-time path and [`VisionSetupHintTool`] cannot drift.
 pub(crate) const VISION_SETUP_HINT: &str = "Image analysis isn't set up yet. To enable it, either: (1) set a \
      multimodal `vision_model` on your active provider via the \
      `config_manager` tool (works for OpenAI-compatible providers), \
@@ -22,22 +12,8 @@ pub(crate) const VISION_SETUP_HINT: &str = "Image analysis isn't set up yet. To 
      wizard (or an `[image.vision]` section). It hot-reloads, so no \
      restart is needed. Tell the user this.";
 
-/// Image vision/analysis tool rolling through provider vision candidates.
-///
-/// Holds NO candidate list. It used to be built once at startup and baked in,
-/// which meant a `config.toml` edit changed nothing until restart, and meant
-/// the list could not know which provider the session was actually running on
-/// (#1318). Resolution happens per request instead, from `Config::current()`,
-/// the same way the Telegram governors read their knobs live.
 pub struct ProviderVisionTool {
-    /// An explicit candidate list, when the caller already resolved one.
-    ///
-    /// `analyze_video` extracts frames locally and hands them to a vision
-    /// backend it has already picked, so it pins that rather than re-deriving
-    /// it. `None` is the ordinary case: resolve from config per request.
     pinned: Option<Vec<VisionCandidate>>,
-    /// Gemini fallback, tried only after EVERY candidate fails. Gemini is
-    /// never primary while any provider can serve vision (owner contract).
     gemini_fallback: Option<AnalyzeImageTool>,
 }
 
@@ -55,11 +31,6 @@ impl ProviderVisionTool {
         }
     }
 
-    /// Pin an explicit candidate list, skipping config resolution.
-    ///
-    /// The tuple shape carries no per-provider cap, so a pinned candidate
-    /// sends no `max_tokens` and lets the endpoint decide (#2120), which is
-    /// what `analyze_video`'s frame calls want.
     pub fn with_candidates(candidates: Vec<(String, String, String)>) -> Self {
         Self {
             pinned: Some(
@@ -77,8 +48,6 @@ impl ProviderVisionTool {
         }
     }
 
-    /// Candidates for THIS request: current provider, then the configured
-    /// chain, read from config now so an edit needs no restart (#1318).
     fn candidates_for(session_provider: Option<&str>) -> Vec<VisionCandidate> {
         crate::provider::factory::vision_candidates_for(
             &crate::config::Config::current(),
@@ -86,14 +55,11 @@ impl ProviderVisionTool {
         )
     }
 
-    /// Attach a Gemini fallback (`image.vision` key + model). Tried only if the
-    /// provider's own vision call fails.
     pub fn with_gemini_fallback(mut self, api_key: String, model: String) -> Self {
         self.gemini_fallback = Some(AnalyzeImageTool::new(api_key, model));
         self
     }
 
-    /// Run the Gemini fallback if present; otherwise return `primary`.
     async fn fallback_or(
         &self,
         input: &Value,
@@ -111,13 +77,8 @@ impl ProviderVisionTool {
     }
 }
 
-/// Longest single candidate reason kept in the surfaced failure message
-/// (#1792). An API error body can be a full HTML page; the model, the endpoint
-/// and the head of the reason are what identify a misconfigured candidate.
 pub(crate) const VISION_FAILURE_REASON_LIMIT: usize = 240;
 
-/// Char-safe clip with a marker, so one huge error body cannot drown the rest
-/// of the list.
 pub(crate) fn clip_failure_reason(reason: &str) -> String {
     if reason.chars().count() <= VISION_FAILURE_REASON_LIMIT {
         return reason.to_string();
@@ -127,11 +88,6 @@ pub(crate) fn clip_failure_reason(reason: &str) -> String {
     clipped
 }
 
-/// Aggregate per-candidate failures into the surfaced error (#1792): every
-/// tried model and endpoint with its own reason, numbered. The message used to
-/// carry only the LAST candidate's error, so one endpoint's 400 (an
-/// opencode-go MissingSessionID) read like a blanket failure of the whole
-/// chain and hid which entry was actually wrong.
 pub(crate) fn format_vision_failures(failures: &[String]) -> String {
     let mut out = format!("All {} provider vision candidates failed:", failures.len());
     for (i, entry) in failures.iter().enumerate() {
@@ -201,15 +157,9 @@ impl Tool for ProviderVisionTool {
             .unwrap_or("Describe this image in detail.")
             .to_string();
 
-        // Build image_url content part
         let image_url = if image_src.starts_with("http://") || image_src.starts_with("https://") {
             image_src.clone()
         } else {
-            // Local file — resolve the path (expand ~, join relative to the
-            // working dir) BEFORE reading (#720). The system prompt renders paths
-            // tilde-collapsed, so the model passes ~/…; reading it raw fails on a
-            // literal ~ dir. analyze_image already did this; the provider-vision
-            // path (which runs before the Gemini fallback) had missed it.
             let resolved = super::error::resolve_tool_path(&image_src, &context.working_dir());
             let resolved_str = resolved.to_string_lossy().to_string();
             let bytes = tokio::fs::read(&resolved).await.map_err(|e| {
@@ -228,19 +178,11 @@ impl Tool for ProviderVisionTool {
             .build()
             .map_err(|e| super::error::ToolError::Execution(e.to_string()))?;
 
-        // Roll through candidates in order (#430): a failure logs and tries
-        // the next; Gemini runs only after every candidate failed. #1792: every
-        // failure is kept, not just the last, so the surfaced error names the
-        // offending candidate instead of blaming the whole chain for it.
         let mut failures: Vec<String> = Vec::new();
         let candidates = match &self.pinned {
             Some(pinned) => pinned.clone(),
             None => Self::candidates_for(context.session_provider.as_deref()),
         };
-        // Nothing configured anywhere: say how to fix it rather than failing
-        // opaquely. Emitted HERE, at request time, so it follows a config
-        // edit — the old startup gate could register this permanently over a
-        // config that had since gained vision (#1318).
         if candidates.is_empty() && self.gemini_fallback.is_none() {
             return Ok(ToolResult::error(VISION_SETUP_HINT.to_string()));
         }
@@ -250,9 +192,6 @@ impl Tool for ProviderVisionTool {
                 candidate,
                 &question,
                 &image_url,
-                // The conversation id, so a gateway that asks to be told which
-                // conversation a call belongs to gets the same one the chat
-                // path sends for it (#1792).
                 Some(context.session_id),
             )
             .await
@@ -292,22 +231,6 @@ impl Tool for ProviderVisionTool {
     }
 }
 
-/// The complete header set for one vision call: auth, then the gateway's
-/// client-identification contract.
-///
-/// Split out so the contract is testable without a live endpoint. The identity
-/// half is [`crate::provider::identity::headers_for`], the very same
-/// call the chat path makes (`custom_openai_compatible.rs`), on the same
-/// per-conversation id. That parity is the fix for #1792: `analyze_image`
-/// hand-rolled its request with `Content-Type` and `Authorization` only, so it
-/// was the one path that reached a gateway anonymously. OpenCode Go was the
-/// gateway that acted on it, answering the image call with
-/// `400 Request is missing x-opencode-session` while chat on the same provider
-/// worked, because chat went through `headers_for` and vision did not.
-///
-/// Hosts with no identity contract get nothing extra, which is `headers_for`'s
-/// deliberate opt-in (see its module docs on gateway fingerprinting); this
-/// must not become a blanket header dump.
 pub(crate) fn vision_headers(
     base_url: &str,
     api_key: &str,
@@ -323,21 +246,8 @@ pub(crate) fn vision_headers(
     headers
 }
 
-/// Output cap used when an endpoint REFUSES a request that omits
-/// `max_tokens` (#2120).
-///
-/// Only reachable on that specific refusal: the default request carries no cap
-/// at all, because a reasoning vision model shares the completion budget with
-/// its reasoning tokens and a fixed 1024 left the answer truncated or empty.
-/// Generous on purpose, since this fires only where the endpoint demands a
-/// number and a small one would reproduce the bug.
 pub(crate) const VISION_RETRY_MAX_TOKENS: u32 = 65000;
 
-/// Build the request body for one vision call.
-///
-/// `max_tokens` is OMITTED entirely when no cap is set, rather than sent as
-/// `null`: some gateways reject an explicit null, and the whole point is to
-/// let the endpoint apply its own default (#2120).
 pub(crate) fn vision_request_body(
     model: &str,
     question: &str,
@@ -360,19 +270,11 @@ pub(crate) fn vision_request_body(
     body
 }
 
-/// True when the failure names the output cap.
-///
-/// The request carried no cap, so a 400 that mentions `max_tokens` at all is
-/// the endpoint asking for the field. No wording analysis: one substring check,
-/// one retry. A range violation cannot be produced by a request that sent no
-/// value, so there is nothing to disambiguate.
 pub(crate) fn needs_max_tokens(reason: &str) -> bool {
     let m = reason.to_lowercase();
     m.contains("max_tokens") || m.contains("max_completion_tokens")
 }
 
-/// One [OI]-compatible vision call. `Err` carries the reason so the
-/// caller can log it and roll to the next candidate.
 pub(crate) async fn try_vision_candidate(
     client: &reqwest::Client,
     candidate: &VisionCandidate,
@@ -386,10 +288,6 @@ pub(crate) async fn try_vision_candidate(
 
     let send = |max_tokens: Option<u32>| {
         let body = vision_request_body(vision_model, question, image_url, max_tokens);
-        // Auth plus the gateway's client identification, from one place: an
-        // opencode endpoint answers a request without `X-Opencode-Session` with
-        // a flat 400, which is what made every candidate in the chain look
-        // broken (#1792).
         let mut request = client.post(base_url.as_str());
         for (key, value) in vision_headers(base_url, api_key, session) {
             request = request.header(key.as_str(), value.as_str());
@@ -415,9 +313,6 @@ pub(crate) async fn try_vision_candidate(
                 .as_array()
                 .and_then(|choices| choices.first());
             if choice.and_then(|c| c["finish_reason"].as_str()) == Some("length") {
-                // The answer hit the budget. Worth a log line: this is the
-                // exact symptom #2120 was filed for, and with no cap sent it
-                // means the endpoint's own default is the ceiling.
                 tracing::warn!(
                     "analyze_image: {vision_model} finished on 'length' (cap {max_tokens:?}); \
                      the answer may be truncated. Set providers.<name>.vision_max_tokens \
@@ -438,7 +333,6 @@ pub(crate) async fn try_vision_candidate(
     match send(candidate.max_tokens).await {
         Ok(text) => Ok(text),
         Err(reason) if candidate.max_tokens.is_none() && needs_max_tokens(&reason) => {
-            // This endpoint demands an explicit cap. Send one, once.
             tracing::warn!(
                 "analyze_image: {vision_model} @ {base_url} rejected a request without \
                  max_tokens ({reason}); retrying once with {VISION_RETRY_MAX_TOKENS}"
@@ -449,11 +343,6 @@ pub(crate) async fn try_vision_candidate(
     }
 }
 
-/// Placeholder `analyze_image` registered when no vision backend is configured
-/// (no provider `vision_model`, no Gemini `image.vision` key). Instead of the
-/// tool simply being absent — which leaves the agent unable to explain why it
-/// can't see an image — this returns a clear, actionable setup hint the agent
-/// relays to the user on the TUI or a channel.
 pub struct VisionSetupHintTool;
 
 #[async_trait]

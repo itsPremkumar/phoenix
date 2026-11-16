@@ -1,12 +1,3 @@
-//! Pure output-sanitization primitives shared by portable command helpers
-//! (FEAT-025 D4).
-//!
-//! These helpers previously lived in the TUI command, client, and OSC8
-//! modules. Relocating the pure algorithms here gives `/export` and
-//! `/structcopy` exactly one implementation with no TUI, client, or
-//! configuration dependency. TUI callers delegate back to these functions so
-//! behavior cannot drift.
-
 use std::sync::OnceLock;
 
 use icu_properties::CodePointSetData;
@@ -18,19 +9,10 @@ use serde_json::Value;
 
 use crate::redact::redact_secrets;
 
-/// Strip ANSI/OSC/control sequences from `s` into `out`.
-///
-/// Handles CSI (`ESC [ … final`), OSC (`ESC ] … BEL` or `ESC \`), DCS, SOS,
-/// PM, APC, and standalone two-byte ESC sequences. OSC 8 hyperlink wrappers
-/// (`ESC ] 8 ; … BEL` / `ESC \`) are stripped along with the rest.
 pub fn strip_ansi_into(s: &str, out: &mut String) {
     strip_ansi_impl(s, out, false);
 }
 
-/// Drop control bytes from a streaming text chunk, keeping printable
-/// characters, `\n` and `\t`. The terminal UI applies it to every streamed
-/// chunk before rendering; notification payloads apply it after stripping
-/// whole escape sequences.
 #[must_use]
 pub fn sanitize_stream_chunk(chunk: &str) -> String {
     chunk
@@ -39,13 +21,11 @@ pub fn sanitize_stream_chunk(chunk: &str) -> String {
         .collect()
 }
 
-/// Unicode Bidi_Control: the marks, embeddings, overrides and isolates that reorder how a line is displayed.
 #[must_use]
 pub fn is_bidi_control(ch: char) -> bool {
     !ch.is_ascii() && CodePointSetData::new::<BidiControl>().contains(ch)
 }
 
-/// `(char index, char)` for each character a reader cannot see: controls other than tab, newline and carriage return, U+2028/U+2029, Bidi_Control and Default_Ignorable code points, except a zero-width joiner inside an emoji sequence, one variation selector after a visible non-ASCII base or in a keycap, and tag characters forming an emoji subdivision flag; visible lookalikes and the non-ignorable format characters U+FFF9-U+FFFB and U+13430-U+1343F are not reported.
 #[must_use]
 pub fn hidden_chars(text: &str) -> Vec<(usize, char)> {
     let pictographic = CodePointSetData::new::<ExtendedPictographic>();
@@ -106,18 +86,10 @@ pub fn hidden_chars(text: &str) -> Vec<(usize, char)> {
     hidden
 }
 
-/// Like [`strip_ansi_into`], but SGR sequences (`ESC [ … m`: colour, bold,
-/// underline, reset) pass through untouched so a renderer that understands
-/// them can paint the output as the tool emitted it. Everything else — OSC
-/// (including OSC 8 hyperlink wrappers), cursor movement, DCS, lone control
-/// bytes — is still removed; only the styling survives.
 pub fn strip_ansi_keep_sgr_into(s: &str, out: &mut String) {
     strip_ansi_impl(s, out, true);
 }
 
-/// Length in bytes of the UTF-8 sequence that starts with `lead`. Falls back
-/// to `1` for continuation bytes / invalid leads so callers always make
-/// forward progress.
 pub fn utf8_seq_len(lead: u8) -> usize {
     if lead < 0xc0 {
         1
@@ -137,7 +109,6 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
         if bytes[i] == 0x1b && i + 1 < bytes.len() {
             let next = bytes[i + 1];
             match next {
-                // CSI: ESC [ ... <final byte 0x40..=0x7E>
                 b'[' => {
                     let mut j = i + 2;
                     let mut final_byte = 0u8;
@@ -159,7 +130,6 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
                     i = j;
                     continue;
                 }
-                // OSC / DCS / SOS / PM / APC: ESC ] | P | X | ^ | _ ... ST(ESC \) or BEL
                 b']' | b'P' | b'X' | b'^' | b'_' => {
                     let mut j = i + 2;
                     while j < bytes.len() {
@@ -176,16 +146,12 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
                     i = j;
                     continue;
                 }
-                // Standalone two-byte ESC sequence (RIS, charset selection, etc.)
                 _ => {
                     i += 2;
                     continue;
                 }
             }
         }
-        // Strip lone control bytes that ratatui would otherwise drop (and which
-        // mean nothing in transcript output) but keep \n, \r, \t as legitimate
-        // formatting.
         let b = bytes[i];
         if b < 0x80 {
             if b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t' {
@@ -195,9 +161,6 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
             out.push(b as char);
             i += 1;
         } else {
-            // UTF-8 multi-byte sequence: copy the whole code point intact.
-            // Pushing `b as char` would mis-decode it as Latin-1 and mangle
-            // non-ASCII text (CJK, accented Latin, emoji, …).
             let len = utf8_seq_len(b);
             let end = (i + len).min(bytes.len());
             if let Ok(chunk) = std::str::from_utf8(&bytes[i..end]) {
@@ -208,10 +171,6 @@ fn strip_ansi_impl(s: &str, out: &mut String, keep_sgr: bool) {
     }
 }
 
-/// Mask credentials in a URL so it can appear in output or a report.
-///
-/// Userinfo is replaced with `***` and query values under sensitive keys are
-/// masked. A URL that does not parse is returned unchanged.
 pub fn redact_url_for_display(url: &str) -> String {
     let Ok(mut parsed) = url::Url::parse(url) else {
         return url.to_string();
@@ -247,7 +206,6 @@ fn is_sensitive_url_query_key(key: &str) -> bool {
     is_sensitive_key_name(key)
 }
 
-/// True when `role` names an internal, non-user-visible message role.
 pub fn is_internal_role(role: &str) -> bool {
     matches!(
         role.trim().to_ascii_lowercase().as_str(),
@@ -255,7 +213,6 @@ pub fn is_internal_role(role: &str) -> bool {
     )
 }
 
-/// Credential names shared by config, URL and JSON output checks.
 const SENSITIVE_KEY_NAMES: &[&str] = &[
     "access_key",
     "access_token",
@@ -285,8 +242,6 @@ const SENSITIVE_KEY_NAMES: &[&str] = &[
     "tokens",
 ];
 
-/// Use the existing text redactor's identifier normalization, including
-/// camelCase and acronym boundaries, instead of maintaining another parser.
 #[must_use]
 pub fn normalize_key(key: &str) -> String {
     crate::redact::normalize_sensitive_key(key)
@@ -296,22 +251,17 @@ fn key_spellings(key: &str) -> [String; 2] {
     [normalize_key(key), normalize_key(&key.to_ascii_lowercase())]
 }
 
-/// Precise credential check for settings, headers and flags. Usage settings
-/// such as max_tokens and token_budget remain visible.
 #[must_use]
 pub fn is_sensitive_key_name(key: &str) -> bool {
     key_spellings(key).iter().any(|normalized| {
         SENSITIVE_KEY_NAMES.contains(&normalized.as_str())
             || ["_authorization", "_cookie", "_passwd", "_password", "_secret", "_token"]
                 .iter().any(|suffix| normalized.ends_with(suffix))
-            // Retain config's subscription-key and custom key protection.
             || (normalized.ends_with("_key")
                 && !matches!(normalized.as_str(), "public_key" | "endpoint_key"))
     })
 }
 
-/// Broad export check; model-bound text keeps its existing credential-shaped
-/// policy in redact.rs. One shared normalization handles every spelling.
 #[must_use]
 pub fn is_sensitive_key(key: &str) -> bool {
     is_sensitive_key_name(key)
@@ -335,11 +285,6 @@ pub fn is_sensitive_key(key: &str) -> bool {
         })
 }
 
-/// Sanitize arbitrary text for safe export output.
-///
-/// Strips ANSI/control bytes, normalizes newlines, then applies private-key,
-/// bearer-token, JWT, URL-credential, and keyed-secret redaction in the exact
-/// established order.
 pub fn sanitize_text(input: &str) -> String {
     let mut visible = String::with_capacity(input.len());
     strip_ansi_into(input, &mut visible);
@@ -357,9 +302,6 @@ pub fn sanitize_text(input: &str) -> String {
     redact_secrets(&urls)
 }
 
-/// Whether an arbitrary value carries material the shared redactor masks.
-/// Formatting-only changes (URL canonicalization, newlines, ANSI) do not make
-/// a harmless config value a credential.
 #[must_use]
 pub fn contains_secret(input: &str) -> bool {
     let mut visible = String::with_capacity(input.len());
@@ -380,10 +322,6 @@ pub fn contains_secret(input: &str) -> bool {
         })
 }
 
-/// Recursively redact a JSON value.
-///
-/// A value under a sensitive key is replaced wholesale; other strings pass
-/// through [`sanitize_text`], and arrays/objects are traversed in place.
 pub fn redact_json(value: &mut Value, key: Option<&str>) {
     if key.is_some_and(is_sensitive_key) {
         *value = Value::String("[redacted]".to_string());
@@ -405,8 +343,6 @@ pub fn redact_json(value: &mut Value, key: Option<&str>) {
     }
 }
 
-/// Collapse whitespace and neutralize inline backticks for a single-line
-/// export field.
 pub fn inline_text(input: &str) -> String {
     sanitize_text(input)
         .split_whitespace()
@@ -545,12 +481,6 @@ mod tests {
 
     #[test]
     fn sanitize_text_redacts_private_keys_bearer_and_jwt() {
-        // Assemble the PEM markers and the provider-token prefix at runtime so
-        // this source file never contains a literal private-key header (or a
-        // literal token) for a secret scanner to match. The runtime strings are
-        // identical to the real shapes, and this mirrors the convention the
-        // pre-move test used in `config::persistence` - moving that test into
-        // this crate silently dropped it, which is what GitGuardian caught.
         let begin = ["-----BEGIN RSA", " PRIVATE KEY-----"].concat();
         let end = ["-----END RSA", " PRIVATE KEY-----"].concat();
         let bearer = format!("{} abcdefghijklmnop", "Bearer");

@@ -1,18 +1,3 @@
-//! The durable run store: the subagent domain's port over SurrealDB.
-//!
-//! The platform document fixes one authority per durable fact: subagent runs
-//! live in the primary database as *subagent parent-child run and result*
-//! entities, next to runs, tasks and swarms — never in a side database a plugin
-//! owns. This crate owns the **contract** ([`SubagentRunStore`]) and an
-//! in-memory implementation for tests and non-durable modes; the SurrealDB
-//! adapter lives behind the `surreal` feature ([`crate::surreal_store`]) and the
-//! CLI composition selects which one the runtime gets.
-//!
-//! Records are owner-scoped from birth: every method that lists takes the
-//! records' stored owner into account, and the scoped view
-//! ([`SubagentRunStore::scoped_to`]) hides every other owner's rows — owner
-//! isolation is a store invariant, not a caller habit.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
@@ -26,7 +11,6 @@ use crate::error::{SubagentError, SubagentResult};
 use crate::lineage::Lineage;
 use crate::state::SubagentState;
 
-/// The stored outcome of a finished run.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StoredResult {
@@ -44,7 +28,6 @@ pub struct StoredResult {
 }
 
 impl StoredResult {
-    /// The stored form of a [`crate::spawn::ChildResult`].
     pub fn from_result(result: &crate::spawn::ChildResult) -> Self {
         Self {
             answer: result.answer.clone(),
@@ -57,7 +40,6 @@ impl StoredResult {
         }
     }
 
-    /// The collected [`crate::spawn::ChildResult`] for the run.
     pub fn to_result(&self, run_id: &str) -> crate::spawn::ChildResult {
         crate::spawn::ChildResult {
             run_id: run_id.to_string(),
@@ -72,16 +54,13 @@ impl StoredResult {
     }
 }
 
-/// One durable subagent run record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentRunRecord {
     pub run_id: String,
     pub parent_run_id: Option<String>,
-    /// The conversation thread the run belongs to, when the caller had one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
-    /// The owner scope the run is visible in.
     pub owner: String,
     pub goal: String,
     #[serde(default)]
@@ -100,22 +79,17 @@ pub struct SubagentRunRecord {
     pub result: Option<StoredResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The verification verdict, when the run was verified.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::verifier::Verdict>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: BTreeMap<String, serde_json::Value>,
-    /// How many times the run was resumed.
     #[serde(default)]
     pub attempts: u32,
-    /// The validated request the run spawned from, kept verbatim so a resume
-    /// replays the same work rather than a reconstruction of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn_request: Option<crate::spawn::SpawnRequest>,
 }
 
 impl SubagentRunRecord {
-    /// A fresh record for a validated spawn.
     pub fn new(
         run_id: &RunId,
         lineage: Lineage,
@@ -150,16 +124,10 @@ impl SubagentRunRecord {
     }
 }
 
-/// The durable subagent store. All methods are owner-isolating: a scoped view
-/// sees only its owner's rows.
 #[async_trait]
 pub trait SubagentRunStore: Send + Sync {
-    /// Persist a new record. A duplicate run id is a store error.
     async fn create(&self, record: SubagentRunRecord) -> SubagentResult<()>;
 
-    /// Move a run to the next state, stamping the update time and the terminal
-    /// error when one is given. An illegal transition is refused by the store,
-    /// mirroring the in-memory state machine.
     async fn transition(
         &self,
         run_id: &str,
@@ -167,7 +135,6 @@ pub trait SubagentRunStore: Send + Sync {
         error: Option<&str>,
     ) -> SubagentResult<SubagentRunRecord>;
 
-    /// Persist the final result and move the run to `completed` in one write.
     async fn complete(
         &self,
         run_id: &str,
@@ -175,50 +142,37 @@ pub trait SubagentRunStore: Send + Sync {
         verdict: Option<crate::verifier::Verdict>,
     ) -> SubagentResult<SubagentRunRecord>;
 
-    /// The run record, if the owner may see it.
     async fn get(&self, run_id: &str) -> SubagentResult<Option<SubagentRunRecord>>;
 
-    /// The direct children of a run, oldest first.
     async fn list_children(
         &self,
         parent_run_id: &str,
         limit: usize,
     ) -> SubagentResult<Vec<SubagentRunRecord>>;
 
-    /// Every record currently holding budget slots, newest first.
     async fn list_live(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>>;
 
-    /// Every resumable record (finished or stopped, not closed), newest first.
     async fn list_resumable(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>>;
 
-    /// Every record of one owner, newest first.
     async fn list_by_owner(
         &self,
         owner: &str,
         limit: usize,
     ) -> SubagentResult<Vec<SubagentRunRecord>>;
 
-    /// How many records of one owner hold budget slots.
     async fn count_live(&self) -> SubagentResult<usize>;
 
-    /// Increment the resume counter and stamp the update time.
     async fn record_resume(&self, run_id: &str) -> SubagentResult<SubagentRunRecord>;
 
-    /// Attach metadata to a run without touching its state.
     async fn merge_metadata(
         &self,
         run_id: &str,
         metadata: BTreeMap<String, serde_json::Value>,
     ) -> SubagentResult<SubagentRunRecord>;
 
-    /// The owner-scoped view of this store: the same backend, every read and
-    /// write restricted to records whose owner matches.
     fn scoped_to(&self, owner: &str) -> Arc<dyn SubagentRunStore>;
 }
 
-/// The in-memory store: tests, tools and non-durable modes. A scoped view
-/// shares the same backing records as its wide parent and filters by owner, so
-/// scoping is a visibility boundary, never a second copy of the data.
 #[derive(Default)]
 pub struct InMemorySubagentStore {
     records: Arc<RwLock<BTreeMap<String, SubagentRunRecord>>>,
@@ -226,12 +180,10 @@ pub struct InMemorySubagentStore {
 }
 
 impl InMemorySubagentStore {
-    /// A store that sees every owner.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// A store scoped to one owner from birth.
     pub fn scoped(owner: impl Into<String>) -> Self {
         Self {
             records: Arc::default(),
@@ -451,8 +403,6 @@ impl SubagentRunStore for InMemorySubagentStore {
     }
 
     fn scoped_to(&self, owner: &str) -> Arc<dyn SubagentRunStore> {
-        // The scoped view shares the same backing records; only its
-        // visibility filter changes. Never a second copy of the data.
         Arc::new(InMemorySubagentStore {
             records: Arc::clone(&self.records),
             scope: Some(owner.to_string()),
@@ -461,7 +411,6 @@ impl SubagentRunStore for InMemorySubagentStore {
 }
 
 impl SubagentRunRecord {
-    /// Test helper: rename a record's id before creating it.
     #[doc(hidden)]
     pub fn with_id(mut self, run_id: impl Into<String>) -> Self {
         self.run_id = run_id.into();
@@ -535,7 +484,6 @@ mod tests {
         assert_eq!(result.state, SubagentState::Completed);
         assert_eq!(result.result.as_ref().unwrap().answer, "done");
 
-        // An illegal transition is refused by the store itself.
         let error = store
             .transition("r1", SubagentState::Running, None)
             .await
@@ -573,8 +521,6 @@ mod tests {
         assert!(scoped.get("theirs").await.unwrap().is_none());
         assert_eq!(scoped.list_by_owner("owner-a", 10).await.unwrap().len(), 1);
 
-        // The wide store still sees both; both records hold budget slots
-        // because a created run reserves one before it executes.
         assert_eq!(store.list_by_owner("owner-a", 10).await.unwrap().len(), 1);
         assert_eq!(store.count_live().await.unwrap(), 2);
     }
@@ -590,7 +536,6 @@ mod tests {
         store.create(child).await.unwrap();
 
         assert_eq!(store.list_children("parent", 10).await.unwrap().len(), 1);
-        // Both records hold budget slots: the created parent and the running child.
         assert_eq!(store.count_live().await.unwrap(), 2);
         assert!(store
             .list_live(10)

@@ -1,5 +1,3 @@
-//! `phoenix trace THREAD_ID` — replay persisted rollout events for a thread.
-
 use anyhow::{Context, Result};
 use phoenix_config::{Config, ConfigError};
 use phoenix_core::ThreadId;

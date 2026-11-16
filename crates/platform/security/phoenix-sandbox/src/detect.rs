@@ -1,26 +1,15 @@
-//! Backend capability detection.
-//!
-//! Detection is a probe, not a promise: it reports what this specific host can enforce, and
-//! callers must fail closed when it reports unavailable.
-
 use std::path::PathBuf;
 
-/// The platform containment mechanism Phoenix would use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxBackend {
-    /// Windows restricted-token sandbox with ACL-granted write roots.
     WindowsRestrictedToken,
-    /// Linux bubblewrap (`bwrap`) with read-only binds and namespace isolation.
     LinuxBwrap,
-    /// macOS seatbelt profiles via `sandbox-exec`.
     MacOsSeatbelt,
-    /// No OS backend on this host.
     Unsupported,
 }
 
 impl SandboxBackend {
-    /// Human-readable backend name used by `phoenix sandbox status` and diagnostics.
     pub fn name(&self) -> &'static str {
         match self {
             Self::WindowsRestrictedToken => "windows-restricted-token",
@@ -31,21 +20,16 @@ impl SandboxBackend {
     }
 }
 
-/// Probe result for a backend.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SandboxCapability {
     pub backend: SandboxBackend,
     pub available: bool,
-    /// Human-readable reason when unavailable.
     pub reason: Option<String>,
-    /// Backing tool the backend would execute (helper binary, `bwrap`, `sandbox-exec`).
     pub program: Option<PathBuf>,
-    /// Platform caveats that hold even when the backend is available.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
 }
 
-/// Probe the platform backend.
 pub fn detect() -> SandboxCapability {
     #[cfg(windows)]
     {
@@ -71,7 +55,6 @@ pub fn detect() -> SandboxCapability {
     }
 }
 
-/// Convenience for callers that only need the yes/no.
 pub fn backend_available() -> bool {
     detect().available
 }

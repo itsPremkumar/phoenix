@@ -1,8 +1,3 @@
-//! Choose one anonymised final output, then reflect on its refinement evidence.
-//!
-//! The selection is blind: the candidates are shuffled, renamed and presented as artefacts.
-//! The chooser sees what each run *produced*, never how it was produced.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,52 +13,30 @@ use crate::proposer::{CallOptions, Proposer};
 use crate::spec::{BenchmarkAdapter, RunView};
 use crate::tree::HarnessTree;
 
-/// What one selection decided.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Selection {
-    /// The task.
     pub task_id: String,
-    /// The recursion mode.
     pub mode: String,
-    /// The width or the depth.
     pub k: usize,
-    /// The anonymous id of the chosen candidate.
     pub chosen_id: String,
-    /// The label of the chosen candidate.
     pub chosen_label: String,
-    /// The run id of the chosen candidate.
     pub chosen_run_id: String,
-    /// Whether the chosen candidate was a base rollout.
     pub chosen_is_base: bool,
-    /// The chooser's reasoning.
     pub why: String,
-    /// The anonymous id -> label map.
     pub id_map: BTreeMap<String, String>,
-    /// The candidates that were dropped, and why.
     pub dropped: Vec<String>,
-    /// The candidates a deterministic screen removed before the chooser ran, with the gate
-    /// that removed them. A free regex is worth more than a paid session.
     pub screened: Vec<String>,
-    /// How many candidates were in the pool.
     pub n_candidates: usize,
-    /// Whether the selection committed.
     pub ok: bool,
-    /// Whether the neutral stand-in was used.
     pub fallback: bool,
-    /// Why it failed, when it did.
     pub error: String,
-    /// What the selection and the reflection cost.
     pub usd: f64,
-    /// The lesson the reflection produced.
     pub experience: Experience,
-    /// Whether the pool held a single candidate.
     pub trivial: bool,
-    /// `deliverable` or `trajectory`.
     pub evidence: String,
 }
 
 impl Selection {
-    /// The selection as a record.
     pub fn to_record(&self) -> serde_json::Value {
         serde_json::json!({
             "task_id": self.task_id,
@@ -89,10 +62,6 @@ impl Selection {
     }
 }
 
-/// The deterministic screens a candidate must clear before the chooser sees it.
-///
-/// These are free, and every candidate that fails one would have wasted a paid session.
-/// The screens judge the *deliverable*, never the harness that produced it.
 pub fn screen_deliverable(label: &str, body: &str) -> Option<String> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
@@ -136,7 +105,6 @@ pub fn screen_deliverable(label: &str, body: &str) -> Option<String> {
     None
 }
 
-/// A deterministic PRNG, so a seeded shuffle is stable across runs and machines.
 struct Rng(u64);
 
 impl Rng {
@@ -168,9 +136,6 @@ impl Rng {
     }
 }
 
-/// The anonymous id for an index: `A..Z`, `AA..AZ`, `BA...`.
-///
-/// The alphabet is deliberately narrow: the chooser always accepts these ids.
 pub fn anon_id(index: usize) -> String {
     let mut out = String::new();
     let mut n = index + 1;
@@ -182,7 +147,6 @@ pub fn anon_id(index: usize) -> String {
     out
 }
 
-/// The anonymous id -> label map, by canonical sort then a seeded shuffle.
 pub fn assign_ids(
     labels: &[String],
     task_id: &str,
@@ -202,15 +166,10 @@ pub fn assign_ids(
         .collect()
 }
 
-/// Whether a label is a base rollout.
 pub fn is_base(label: &str) -> bool {
     label.starts_with("base")
 }
 
-/// The one home for selection-pool construction: exactly the `k` finals of the mode.
-///
-/// The labels are derived from `k` -- `agg1..aggk` for the parallel mode, `c1..ck` for the
-/// sequential one -- so the reference executions are not in the pool.
 pub fn selection_pool(
     mode: &str,
     k: usize,
@@ -227,12 +186,6 @@ pub fn selection_pool(
         .collect()
 }
 
-/// Drop the candidates that produced nothing or fail the deterministic screens, recording
-/// each drop and its cause.
-///
-/// The length screen is soft: if every candidate fails it, the length-screened ones are
-/// restored, because a screen must never leave the chooser with an empty pool -- it would
-/// turn a weak field into no answer at all. The placeholder screen is hard.
 fn render_pool(
     candidates: &BTreeMap<String, RunView>,
     adapter: &dyn BenchmarkAdapter,
@@ -251,8 +204,6 @@ fn render_pool(
             selection.dropped.push(label.clone());
             continue;
         }
-        // The screen runs after the emptiness drop so the record stays readable: a dropped
-        // candidate was never delivered, a screened one was delivered and rejected on sight.
         let Some(gate) = screen_deliverable(label, &rendered) else {
             pool.insert(label.clone(), view.clone());
             artifacts.insert(label.clone(), rendered);
@@ -302,21 +253,14 @@ fn render_pool(
     (pool, artifacts)
 }
 
-/// The wording of the rendered-evidence note, when a benchmark supplies assets.
 const DEFAULT_ASSETS_NOTE: &str = "     Rendered evidence for this candidate is in `{anon}/`: \
                                    {names}. OPEN THESE -- they show what the artifact actually \
                                    does when run, which its source alone does not tell you.\n";
 
-/// The wording of the rendered-evidence line, when a benchmark supplies assets.
 const DEFAULT_ASSETS_LINE: &str = "    context/candidates/<id>/     RENDERED EVIDENCE for that \
                                    candidate ({shown}) -- what the\n                                artifact \
                                    actually DOES when run. Source alone does not show this.\n";
 
-/// Write one anonymised, untrimmed file per candidate.
-///
-/// The assets -- the rendered evidence a benchmark supplies alongside the artefact -- are
-/// copied into the candidate's own directory, so the chooser can open what the artefact
-/// actually *does* rather than only what it says.
 fn write_candidates(
     selection: &Selection,
     artifacts: &BTreeMap<String, String>,
@@ -370,7 +314,6 @@ fn write_candidates(
     Ok(asset_names)
 }
 
-/// Parse the `choice` block out of a reply.
 pub fn parse_choice(text: &str) -> Option<String> {
     let start = text.find("```choice")?;
     let rest = &text[start + "```choice".len()..];
@@ -386,17 +329,14 @@ pub fn parse_choice(text: &str) -> Option<String> {
     Some(body.to_string())
 }
 
-/// Parse the `why` block out of a reply.
 pub fn parse_why(text: &str) -> String {
     extract_block(text, "why").unwrap_or_default()
 }
 
-/// Parse the `edits` block out of a reply.
 pub fn parse_edits(text: &str) -> Option<String> {
     extract_block(text, "edits")
 }
 
-/// Parse the `experience` block out of a reply into an [`Experience`].
 pub fn parse_experience(text: &str) -> Option<Experience> {
     let body = extract_block(text, "experience")?;
     let mut experience = Experience::default();
@@ -428,7 +368,6 @@ fn extract_block(text: &str, name: &str) -> Option<String> {
     Some(text[start..end].trim().to_string())
 }
 
-/// The neutral stand-in after a selector failure: a delivered base, else the first final.
 fn fallback(
     selection: &mut Selection,
     pool: &BTreeMap<String, RunView>,
@@ -458,7 +397,6 @@ fn fallback(
     true
 }
 
-/// Write the selection record.
 fn persist(selection: &Selection, root: &Path, run_dir: &str) {
     let mut record = selection.to_record();
     if let Some(map) = record.as_object_mut() {
@@ -475,10 +413,6 @@ fn persist(selection: &Selection, root: &Path, run_dir: &str) {
     }
 }
 
-/// Pick one output.
-///
-/// A selector failure falls back to a delivered base and never raises; an adapter bug does
-/// raise, because it is a bug and not a selection outcome.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_selection(
     task_id: &str,
@@ -613,7 +547,6 @@ pub async fn run_selection(
     Ok(selection)
 }
 
-/// Deliver the single `k = 1` final without a selector session.
 pub fn trivial_selection(
     task_id: &str,
     k: usize,
@@ -662,8 +595,6 @@ pub fn trivial_selection(
     Ok(selection)
 }
 
-/// Learn from the harness edits, the decisions, the trajectories and the deliverables, after
-/// the adoption has been made.
 #[allow(clippy::too_many_arguments)]
 pub async fn reflect_adoption(
     task_id: &str,
@@ -763,7 +694,6 @@ pub async fn reflect_adoption(
     Ok(experience)
 }
 
-/// Copy a tree.
 fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in walkdir::WalkDir::new(src).sort_by_file_name() {

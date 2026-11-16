@@ -1,8 +1,3 @@
-//! Phoenix Artifact Verification Plugin (`phoenix.artifact`).
-//!
-//! Provides artifact verification, integrity checks, diff validation,
-//! and metadata proofing as a dedicated plugin crate.
-
 pub mod artifact_verify;
 pub use artifact_verify::*;
 

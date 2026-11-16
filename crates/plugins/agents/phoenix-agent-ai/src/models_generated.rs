@@ -1,8 +1,3 @@
-//! Compiled fallback catalog ported from the TS `packages/ai/src/models.generated.ts`.
-//!
-//! The full catalog is fetched at runtime (no-cold-start chain: validated disk cache ->
-//! packaged bundled snapshot -> this compiled fallback). Hand-maintained; there is no generator.
-
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -13,9 +8,6 @@ use crate::types::{
 
 type ProviderCatalog = HashMap<String, HashMap<String, Model>>;
 
-/// The compat fields the fallback table carries: the
-/// [`OpenAiCompletionsCompat`] subset the TS fallback file uses. Absent
-/// fields stay `None` on the wire.
 struct RawCompat {
     supports_store: Option<bool>,
     supports_developer_role: Option<bool>,
@@ -28,7 +20,6 @@ struct RawCompat {
     supports_strict_mode: Option<bool>,
 }
 
-/// One entry of the compiled fallback table, in the TS `MODELS` layout.
 struct RawModel {
     provider: &'static str,
     id: &'static str,
@@ -36,11 +27,8 @@ struct RawModel {
     api: &'static str,
     base_url: &'static str,
     reasoning: bool,
-    /// The `thinkingLevelMap` pairs, in the TS level order; `None` marks a
-    /// level as unsupported, an absent level is simply not listed.
     thinking_levels: &'static [(ModelThinkingLevel, Option<&'static str>)],
     input: &'static [ModelInput],
-    /// (`input`, `output`, `cacheRead`, `cacheWrite`) in $/million tokens.
     cost: (f64, f64, f64, f64),
     context_window: u64,
     max_tokens: u64,
@@ -4372,8 +4360,6 @@ compat: Some(RawCompat {
         }),
     },];
 
-/// Expand a raw compat into the wire compat object (the fallback
-/// table only uses the OpenAI-completions shape).
 fn compat_from_raw(raw: &RawCompat) -> ModelCompat {
     ModelCompat::from_kind(CompatKind::OpenAiCompletions(Box::new(
         OpenAiCompletionsCompat {
@@ -4392,7 +4378,6 @@ fn compat_from_raw(raw: &RawCompat) -> ModelCompat {
     )))
 }
 
-/// Expand one raw table entry into a full [`Model`].
 fn model_from_raw(raw: &RawModel) -> Model {
     let thinking_level_map = (!raw.thinking_levels.is_empty()).then(|| {
         raw.thinking_levels
@@ -4447,27 +4432,22 @@ fn catalog() -> &'static ProviderCatalog {
     &CATALOG
 }
 
-/// Look up a model by provider and model id (TS `getModel`).
 #[must_use]
 pub fn get_model(provider: &str, model_id: &str) -> Option<&'static Model> {
     catalog().get(provider)?.get(model_id)
 }
 
-/// All providers in the catalog (TS `getProviders`).
 pub fn get_providers() -> Vec<&'static str> {
     let mut providers: Vec<&'static str> = catalog().keys().map(String::as_str).collect();
     providers.sort_unstable();
     providers
 }
 
-/// All models for one provider, in catalog order (TS `getModels`).
 #[must_use]
 pub fn get_models(provider: &str) -> Vec<&'static Model> {
     let Some(models) = catalog().get(provider) else {
         return Vec::new();
     };
-    // The table is provider/id-sorted, but keep the explicit id sort so the
-    // ordering never depends on the HashMap iteration order.
     let mut models: Vec<&'static Model> = models.values().collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     models
@@ -4492,9 +4472,6 @@ mod tests {
             110,
             "offline Prime Inference onboarding entries"
         );
-        // The compiled transport table: one-plus template per tuple.
-        // The models are collected first: the tuples borrow from them, so
-        // the values must outlive the loop.
         let models: Vec<Model> = RAW_MODELS.iter().map(model_from_raw).collect();
         let mut tuples: Vec<(&str, &str, &str)> = Vec::new();
         for model in &models {
@@ -4530,10 +4507,6 @@ mod tests {
         assert!(get_models("nope").is_empty());
     }
 
-    /// The compiled Prime Inference section is the conservative fallback (TS #2519): it declares no
-    /// reasoning controls — the live catalog's `supported_parameters` rebuild them at runtime — and
-    /// it never carries the zai thinking format (TS #2459: Prime Inference rejects
-    /// `enable_thinking` with a 400).
     #[test]
     fn prime_inference_fallback_declares_no_reasoning_controls() {
         let glm_53 = get_model("prime-inference", "z-ai/glm-5.3").expect("compiled");
@@ -4562,7 +4535,6 @@ mod tests {
                 model.id
             );
         }
-        // The direct z.ai provider keeps the toggle.
         let glm = get_model("zai", "glm-4.7").expect("direct zai template is compiled");
         assert!(matches!(
             glm.compat_kind(),

@@ -1,5 +1,3 @@
-//! Phoenix Exact-Decision Reuse Plugin (`phoenix.decisions`).
-
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};
@@ -28,8 +26,6 @@ impl Default for DecisionCacheSettings {
     }
 }
 
-/// The lifecycle-managed exact-decision ring. Keys must include an owner/scope
-/// and a complete trustworthy fingerprint; it is never a policy authority.
 pub struct DecisionCacheService {
     cache: Mutex<crate::DecisionCache>,
     active: AtomicBool,

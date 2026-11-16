@@ -1,81 +1,39 @@
-//! Activation scoring: deciding which skills are worth offering for a turn.
-//!
-//! The score is deliberately explainable. A skill that appears in the prompt is a claim
-//! about relevance, and an unexplainable claim is not reviewable. Every score carries the
-//! reasons that produced it.
-//!
-//! Two rules govern the numbers:
-//!
-//! * A curated keyword always beats a name or description word. A skill author who wrote
-//!   `keywords: ["pull request"]` means it, and the name of the skill must not outrank it.
-//! * A veto keyword forces the score to zero. One `exclude_keywords` match is enough,
-//!   because the veto exists for the case where the other signals are misleading.
-
 use serde::{Deserialize, Serialize};
 
 use crate::activation::ActivationCriteria;
 
-/// The score awarded when a curated keyword matches the query exactly.
 pub const KEYWORD_EXACT_SCORE: u32 = 10;
-/// The score awarded when a curated pattern matches the query.
 pub const PATTERN_SCORE: u32 = 12;
-/// The score awarded per word of the skill name that appears in the query.
 pub const NAME_WORD_SCORE: u32 = 8;
-/// The score awarded per word of the skill description that appears in the query.
 pub const DESCRIPTION_WORD_SCORE: u32 = 2;
-/// The ceiling for the name-and-description fallback. The fallback exists to rescue a
-/// skill with no curated criteria, not to compete with a curated one.
 pub const MAX_FALLBACK_SCORE: u32 = 20;
 
-/// How a skill is chosen for a turn.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "strategy", rename_all = "snake_case")]
 pub enum ActivationStrategy {
-    /// Only the curated criteria count. The default, and the only strategy under which a
-    /// curated keyword is guaranteed to be the deciding signal.
     #[default]
     CriteriaOnly,
-    /// The curated criteria count, and the name and description are a fallback.
-    ///
-    /// This exists because a large fraction of agent-authored skills carry no `activation`
-    /// block at all. Under `CriteriaOnly` those skills can never be reached, which is
-    /// indistinguishable from the feature being broken.
     NameAndDescription,
-    /// The skill is never activated automatically. It stays reachable by an explicit
-    /// request.
     Disabled,
-    /// The skill belongs to a third-party extension and is activated by that extension's
-    /// own criteria. Phoenix does not score it.
     ThirdParty { extension_id: String },
 }
 
-/// The outcome of scoring one skill against one query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivationScore {
-    /// The skill's name.
     pub name: String,
-    /// The activation score. Zero means "not offered".
     pub score: u32,
-    /// Whether a veto keyword matched. A vetoed skill is never offered, whatever its score
-    /// would otherwise have been.
     pub vetoed: bool,
-    /// The keywords that matched.
     pub matched_keywords: Vec<String>,
-    /// The patterns that matched.
     pub matched_patterns: Vec<String>,
-    /// Why the score is what it is.
     pub reasons: Vec<String>,
 }
 
 impl ActivationScore {
-    /// Whether this skill should be offered.
     pub fn is_active(&self) -> bool {
         !self.vetoed && self.score > 0
     }
 }
 
-/// Words that carry no signal. They are dropped before the name and description fallback
-/// so that a skill called "the commit helper" does not activate on every message.
 const STOP_WORDS: &[&str] = &[
     "a", "an", "and", "any", "are", "as", "at", "be", "but", "by", "can", "do", "for", "from",
     "has", "have", "how", "i", "if", "in", "is", "it", "its", "me", "my", "not", "of", "on", "or",
@@ -84,7 +42,6 @@ const STOP_WORDS: &[&str] = &[
     "your",
 ];
 
-/// Split text into lowercase word tokens.
 fn tokenize(text: &str) -> Vec<String> {
     text.split(|character: char| !character.is_alphanumeric() && character != '_')
         .filter(|token| !token.is_empty())
@@ -92,8 +49,6 @@ fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Lowercase and collapse whitespace, so a phrase compares the same however it was
-/// punctuated.
 fn normalise_phrase(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
@@ -101,11 +56,6 @@ fn normalise_phrase(text: &str) -> String {
         .to_lowercase()
 }
 
-/// Whether `phrase` appears in `haystack` as a whole phrase.
-///
-/// A phrase may be one word or several. Word boundaries are checked on both sides, so
-/// "pr" does not match inside "program" and "tech debt" does not match inside
-/// "biotech debt".
 fn contains_phrase(haystack: &str, phrase: &str) -> bool {
     let haystack = normalise_phrase(haystack);
     let phrase = normalise_phrase(phrase);
@@ -136,13 +86,11 @@ fn contains_phrase(haystack: &str, phrase: &str) -> bool {
     false
 }
 
-/// Whether `needle` appears in `haystack` as a whole word.
 fn contains_word(haystack: &[String], needle: &str) -> bool {
     let needle = needle.to_lowercase();
     haystack.iter().any(|token| token == &needle)
 }
 
-/// Score one skill against a query.
 pub fn score_skill(
     name: &str,
     description: &str,
@@ -174,7 +122,6 @@ pub fn score_skill(
 
     let query_tokens = tokenize(query);
 
-    // A veto wins outright.
     for veto in &criteria.exclude_keywords {
         if contains_phrase(query, veto) {
             result.vetoed = true;
@@ -186,7 +133,6 @@ pub fn score_skill(
         }
     }
 
-    // Curated criteria.
     for keyword in &criteria.keywords {
         if contains_phrase(query, keyword) {
             result.score += KEYWORD_EXACT_SCORE;
@@ -217,7 +163,6 @@ pub fn score_skill(
         }
     }
 
-    // The name and description fallback.
     if matches!(strategy, ActivationStrategy::NameAndDescription) {
         let name_tokens = tokenize(name);
         let description_tokens = tokenize(description);
@@ -250,10 +195,6 @@ pub fn score_skill(
     result
 }
 
-/// Score every skill and return the active ones, best first.
-///
-/// Ties are broken by name so the ordering is stable across runs. A stable ordering
-/// matters: an unstable prompt is an unreviewable prompt.
 pub fn select_activated(
     skills: &[(String, String, ActivationCriteria)],
     query: &str,
@@ -335,7 +276,6 @@ mod tests {
             &ActivationStrategy::NameAndDescription,
         );
         assert!(score.is_active());
-        // The fallback is capped, so it can never outrank a curated keyword on its own.
         assert!(score.score <= MAX_FALLBACK_SCORE);
     }
 

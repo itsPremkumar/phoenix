@@ -1,5 +1,3 @@
-//! Cron job definitions, updates, and execution history records.
-
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde :: Serialize, serde :: Deserialize)]

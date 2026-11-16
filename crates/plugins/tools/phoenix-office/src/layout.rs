@@ -1,57 +1,19 @@
-//! The office workspace convention.
-//!
-//! Every office record lives at a predictable path inside the workspace. The convention is
-//! the API: a skill that knows the convention can find every commitment, decision and
-//! debt record without asking the agent where they are.
-//!
-//! ```text
-//! projects/commitments/
-//!   open/              tracked commitments
-//!   resolved/          completed commitments
-//!   signals/pending/   obligations extracted from conversation, awaiting triage
-//!   signals/expired/   signals that were dismissed
-//!   parked-ideas/      the backburner
-//!   decisions/         dated decision records
-//!   tech-debt/         the debt backlog
-//!   calibration.md     dismissed false positives
-//! context/intel/       durable intelligence and summaries
-//! tasks/               delegation plans
-//! projects/<owner>-<repo>/readiness/<branch-slug>.md
-//! ```
-//!
-//! The layout is a convention *over a directory*, resolved through the workspace jail. A
-//! path that would escape the root is rejected, not sanitised into something that looks
-//! safe but is not.
-
 use std::path::{Path, PathBuf};
 
-/// The directory that holds every commitment record.
 pub const COMMITMENTS: &str = "projects/commitments";
-/// Open commitments.
 pub const OPEN: &str = "projects/commitments/open";
-/// Resolved commitments.
 pub const RESOLVED: &str = "projects/commitments/resolved";
-/// Signals awaiting triage.
 pub const SIGNALS_PENDING: &str = "projects/commitments/signals/pending";
-/// Signals that were dismissed.
 pub const SIGNALS_EXPIRED: &str = "projects/commitments/signals/expired";
-/// Parked ideas.
 pub const PARKED_IDEAS: &str = "projects/commitments/parked-ideas";
-/// Decision records.
 pub const DECISIONS: &str = "projects/commitments/decisions";
-/// The technical debt backlog.
 pub const TECH_DEBT: &str = "projects/commitments/tech-debt";
-/// The file of dismissed false positives.
 pub const CALIBRATION: &str = "projects/commitments/calibration.md";
-/// Durable intelligence and summaries.
 pub const INTEL: &str = "context/intel";
-/// Delegation plans.
 pub const TASKS: &str = "tasks";
 
-/// The longest a generated slug may be.
 pub const MAX_SLUG_LENGTH: usize = 50;
 
-/// The office layout rooted at a workspace directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfficeLayout {
     root: PathBuf,
@@ -66,7 +28,6 @@ impl OfficeLayout {
         &self.root
     }
 
-    /// The path of a directory in the convention.
     pub fn dir(&self, relative: &str) -> PathBuf {
         self.root.join(relative)
     }
@@ -111,17 +72,11 @@ impl OfficeLayout {
         self.dir(TASKS)
     }
 
-    /// The path of the record for `slug` in `directory`.
     pub fn record_path(&self, directory: &str, slug: &str) -> Result<PathBuf, LayoutError> {
         let slug = slugify(slug)?;
         Ok(self.dir(directory).join(format!("{slug}.md")))
     }
 
-    /// The path of a PR readiness record for a branch.
-    ///
-    /// The owner and repository are joined with a hyphen so the directory sorts by
-    /// project, and the branch is slugged so a branch name like `feature/Thing` becomes a
-    /// legal file name.
     pub fn readiness_path(
         &self,
         owner: &str,
@@ -139,7 +94,6 @@ impl OfficeLayout {
             .join(format!("{branch}.md")))
     }
 
-    /// Every directory the convention defines, in a stable order.
     pub fn directories(&self) -> Vec<PathBuf> {
         [
             OPEN,
@@ -166,11 +120,6 @@ pub enum LayoutError {
     SlugTooLong(String),
 }
 
-/// Turn a title into a file-name slug.
-///
-/// The rules are lowercase, hyphen-separated, at most fifty characters, and no character
-/// outside `[a-z0-9-]`. A title that reduces to nothing is an error, not an empty file
-/// name: an unnamed record is a record nobody can find.
 pub fn slugify(title: &str) -> Result<String, LayoutError> {
     let mut slug = String::with_capacity(title.len());
     let mut pending_separator = false;

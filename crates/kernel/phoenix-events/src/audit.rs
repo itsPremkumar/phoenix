@@ -1,39 +1,17 @@
-//! The security audit event.
-//!
-//! A flat kind enum cannot answer the question a security review asks: *where was the
-//! boundary, and which way was it decided?* "PermissionDenied" does not say whether
-//! the denial was at the tool boundary, the egress boundary, or the trust boundary, and
-//! those have very different causes.
-//!
-//! So a security audit event names a **boundary** and a **decision** separately. The
-//! boundary is where the check happened. The decision is which way it went. The pair
-//! is what makes the audit answerable.
-
 use serde::{Deserialize, Serialize};
 
-/// Where a security check happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SecurityBoundary {
-    /// The trust class of the caller.
     Trust,
-    /// The per-origin gate matrix.
     Origin,
-    /// The tool's own policy.
     Tool,
-    /// The permission policy.
     Permission,
-    /// The network egress policy.
     Egress,
-    /// The filesystem jail.
     Filesystem,
-    /// The secret store.
     Secrets,
-    /// The budget.
     Budget,
-    /// The sandbox.
     Sandbox,
-    /// The approval gate.
     Approval,
 }
 
@@ -54,15 +32,11 @@ impl SecurityBoundary {
     }
 }
 
-/// How the check went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SecurityDecision {
-    /// The check passed.
     Allowed,
-    /// The check refused.
     Denied,
-    /// The check asked a human.
     Escalated,
 }
 
@@ -76,23 +50,16 @@ impl SecurityDecision {
     }
 }
 
-/// A security decision, recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecurityAuditEvent {
-    /// Where the check happened.
     pub boundary: SecurityBoundary,
-    /// How it went.
     pub decision: SecurityDecision,
-    /// What was being checked. A capability name, a host, a path.
     pub subject: String,
-    /// Why, in one line.
     pub reason: String,
-    /// When it happened.
     pub occurred_at: String,
 }
 
 impl SecurityAuditEvent {
-    /// A decision that allowed something.
     pub fn allowed(
         boundary: SecurityBoundary,
         subject: impl Into<String>,
@@ -108,7 +75,6 @@ impl SecurityAuditEvent {
         }
     }
 
-    /// A decision that refused something.
     pub fn denied(
         boundary: SecurityBoundary,
         subject: impl Into<String>,
@@ -124,13 +90,11 @@ impl SecurityAuditEvent {
         }
     }
 
-    /// Whether the decision refused something.
     pub fn is_denial(&self) -> bool {
         self.decision == SecurityDecision::Denied
     }
 }
 
-/// The audit trail.
 #[derive(Debug, Default)]
 pub struct SecurityAuditTrail {
     events: std::sync::Mutex<Vec<SecurityAuditEvent>>,
@@ -141,7 +105,6 @@ impl SecurityAuditTrail {
         Self::default()
     }
 
-    /// Record a decision.
     pub fn record(&self, event: SecurityAuditEvent) {
         let mut events = self
             .events
@@ -150,7 +113,6 @@ impl SecurityAuditTrail {
         events.push(event);
     }
 
-    /// Every recorded decision.
     pub fn events(&self) -> Vec<SecurityAuditEvent> {
         self.events
             .lock()
@@ -158,7 +120,6 @@ impl SecurityAuditTrail {
             .clone()
     }
 
-    /// The denials at one boundary.
     pub fn denials_at(&self, boundary: SecurityBoundary) -> Vec<SecurityAuditEvent> {
         self.events()
             .into_iter()
@@ -214,8 +175,6 @@ mod tests {
 
     #[test]
     fn a_flat_kind_enum_could_not_answer_this() {
-        // The point of the boundary/decision pair: an origin denial and an egress
-        // denial are both denials, and they have different causes.
         let origin = SecurityAuditEvent::denied(
             SecurityBoundary::Origin,
             "shell_exec",

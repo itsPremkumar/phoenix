@@ -1,5 +1,3 @@
-//! Owner-scoped SurrealDB persistence for the cron API and scheduler ledger.
-
 use crate::{CronJobRow, CronJobRunRow, CronJobUpdate, CronRepository, NewCronJob};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -102,8 +100,6 @@ impl SurrealCronRepository {
     }
 
     fn record_key(owner_id: &str, id: &str) -> String {
-        // Length prefixes keep the mapping injective even when either component
-        // contains punctuation used by a delimiter-based encoding.
         format!("{}:{owner_id}{}:{id}", owner_id.len(), id.len())
     }
 

@@ -1,7 +1,5 @@
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Map provider-side tool names to internal display names.
-/// Mirrors Registry::resolve_tool_name so TUI surfaces show friendly names.
 pub fn resolve_display_tool_name(name: &str) -> &str {
     match name {
         "communicate" => "swarm",
@@ -38,9 +36,6 @@ pub fn is_edit_tool_name(name: &str) -> bool {
     )
 }
 
-/// Canonical name refined by input shape, for diff and summary rendering.
-/// `edit` with an `edits` array renders like the old `multiedit`, and
-/// `apply_patch` carrying a unified diff renders like the old `patch`.
 pub fn edit_render_name<'a>(name: &'a str, input: &serde_json::Value) -> &'a str {
     match canonical_tool_name(name) {
         "edit" if input.get("edits").is_some_and(|edits| edits.is_array()) => "multiedit",
@@ -59,7 +54,6 @@ pub fn edit_render_name<'a>(name: &'a str, input: &serde_json::Value) -> &'a str
     }
 }
 
-/// A compact diagnostic, independent of transport wrappers and UI truncation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolFailureSummary {
     pub reason: String,
@@ -107,7 +101,6 @@ fn strip_wrappers(mut line: &str) -> (&str, u8) {
             && let Some((tag, tail)) = rest.split_once(']')
             && !tag.is_empty()
             && tag.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
-            // Uppercase errno and compiler codes are content, not transport labels.
             && !tag.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         {
             line = tail;
@@ -171,8 +164,6 @@ pub fn truncate_middle_display(s: &str, max_width: usize) -> String {
     )
 }
 
-/// Remove terminal control sequences for classification and compact display only.
-/// The caller's original tool output remains untouched.
 fn without_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -202,9 +193,6 @@ fn without_ansi(text: &str) -> String {
     out
 }
 
-/// Extract the strongest diagnostic across the entire output, without modifying
-/// raw output or applying display-width limits. Wrappers and exit summaries are
-/// weaker evidence than diagnostics and explicit cause chains.
 pub fn parse_tool_failure(content: &str) -> Option<ToolFailureSummary> {
     let mut best: Option<(u8, String)> = None;
     let mut code = None;
@@ -213,8 +201,6 @@ pub fn parse_tool_failure(content: &str) -> Option<ToolFailureSummary> {
     let normalized = without_ansi(content);
     for raw in normalized.lines() {
         let raw = raw.trim_end();
-        // Only a standalone timing record is metadata. A diagnostic may
-        // legitimately contain the same text and must not be truncated.
         if raw.trim_start().starts_with("[tool timing:") && raw.ends_with(']') {
             continue;
         }

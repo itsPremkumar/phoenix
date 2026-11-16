@@ -1,22 +1,3 @@
-//! Parameter resolution.
-//!
-//! A recipe declares *what* it needs; this module decides *what it got*. The order is fixed
-//! and never depends on the caller:
-//!
-//! 1. A value the caller supplied wins.
-//! 2. Otherwise the declared default is used.
-//! 3. Otherwise, for a `user_prompt` parameter, the operator is asked.
-//! 4. Otherwise the parameter is missing and the recipe cannot be built.
-//!
-//! Two details matter for safety:
-//!
-//! * The built-in `recipe_dir` parameter is **always** the recipe's own directory and can
-//!   never be overridden by a caller. A recipe that includes a partial therefore always
-//!   resolves it against its own directory, not one a caller chose.
-//! * A `file` parameter is replaced by the file's *contents*, not by its path. A recipe that
-//!   declares a file parameter means "give me this text", and the contents are what the
-//!   template substitutes. The file is read through a bounded, symlink-aware read.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -27,34 +8,24 @@ use crate::manifest::{
 };
 use crate::RecipeError;
 
-/// The maximum size of a file parameter's contents, in bytes.
 pub const MAX_FILE_PARAMETER_BYTES: usize = 512 * 1024;
 
-/// The resolved parameters for one recipe.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResolvedParameters {
-    /// The values, keyed by parameter name.
     pub values: BTreeMap<String, Value>,
-    /// The names of the parameters that could not be resolved.
     pub missing: Vec<String>,
 }
 
 impl ResolvedParameters {
-    /// Whether every declared parameter was resolved.
     pub fn is_complete(&self) -> bool {
         self.missing.is_empty()
     }
 
-    /// The value of one parameter.
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key)
     }
 }
 
-/// Resolve a recipe's parameters.
-///
-/// `user_prompt` is called for a `user_prompt` parameter that neither the caller nor a
-/// default supplied. It may be `None`, in which case such a parameter is reported missing.
 pub fn resolve_parameters(
     recipe: &Recipe,
     supplied: &[(String, String)],
@@ -68,7 +39,6 @@ pub fn resolve_parameters(
     let mut values: BTreeMap<String, Value> = BTreeMap::new();
     let mut missing: Vec<String> = Vec::new();
 
-    // The built-in directory parameter is never overridable.
     if let Some(dir) = recipe_dir {
         values.insert(
             RECIPE_DIR_PARAM.to_string(),
@@ -108,10 +78,6 @@ pub fn resolve_parameters(
     Ok(ResolvedParameters { values, missing })
 }
 
-/// Resolve a recipe's parameters without reading `file` parameters' contents.
-///
-/// The path is kept as the value, which is what a caller needs when it wants to report
-/// *where* the file was rather than its text.
 pub fn resolve_parameters_without_file_expansion(
     recipe: &Recipe,
     supplied: &[(String, String)],
@@ -135,10 +101,6 @@ pub fn resolve_parameters_without_file_expansion(
     Ok(resolved)
 }
 
-/// Resolve the path a `file` parameter refers to.
-///
-/// A relative path is resolved against the recipe's own directory, so a recipe's file
-/// parameter means the same thing wherever it is run from.
 fn resolve_file_path(raw: &str, recipe_dir: Option<&Path>) -> PathBuf {
     let expanded = expand_home(raw);
     let path = Path::new(&expanded);
@@ -152,7 +114,6 @@ fn resolve_file_path(raw: &str, recipe_dir: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Expand a leading `~` to the user's home directory.
 pub fn expand_home(path: &str) -> String {
     if path == "~" {
         return home_directory()
@@ -167,7 +128,6 @@ pub fn expand_home(path: &str) -> String {
     path.to_string()
 }
 
-/// The user's home directory.
 pub fn home_directory() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -179,7 +139,6 @@ pub fn home_directory() -> Option<PathBuf> {
     }
 }
 
-/// Read a `file` parameter's contents, refusing a file that is not a regular file.
 fn read_file_parameter(path: &Path) -> Result<String, RecipeError> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| RecipeError::Io(format!("cannot read `{}`: {error}", path.display())))?;
@@ -206,11 +165,6 @@ fn read_file_parameter(path: &Path) -> Result<String, RecipeError> {
         .map_err(|error| RecipeError::Io(format!("cannot read `{}`: {error}", path.display())))
 }
 
-/// Build a runnable recipe from a template and a set of values.
-///
-/// The template is rendered and the result is parsed back into a [`Recipe`], so the caller
-/// always gets a recipe whose `{{ … }}` placeholders are gone. The `recipe_dir` parameter is
-/// always supplied.
 pub fn build_recipe(
     content: &str,
     recipe_dir: Option<&Path>,
@@ -227,7 +181,6 @@ pub fn build_recipe(
         return Err(RecipeError::MissingParameters(resolved.missing));
     }
     let rendered = render_recipe(&template_recipe, &resolved.values, recipe_dir)?;
-    // The rendered document must still be a valid recipe.
     let report = crate::validate::validate_recipe(&rendered);
     if !report.is_valid() {
         return Err(RecipeError::Invalid(report.error_text()));
@@ -235,7 +188,6 @@ pub fn build_recipe(
     Ok(rendered)
 }
 
-/// Render every templated field of a recipe.
 pub fn render_recipe(
     recipe: &Recipe,
     values: &BTreeMap<String, Value>,
@@ -291,13 +243,10 @@ pub fn render_recipe(
         }
         rendered.agents = Some(rendered_agents);
     }
-    // The parameters are consumed by the render: the rendered recipe has no placeholders
-    // left, so it declares no parameters.
     rendered.parameters = None;
     Ok(rendered)
 }
 
-/// The parameters a caller must supply, as `(key, description)` pairs.
 pub fn required_parameters(recipe: &Recipe) -> Vec<(String, String)> {
     recipe
         .parameter_list()

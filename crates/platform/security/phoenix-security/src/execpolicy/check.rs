@@ -1,14 +1,8 @@
-//! JSON rendering for `phoenix execpolicy check`.
-
 use serde::Serialize;
 
 use crate::execpolicy::decision::Decision;
 use crate::execpolicy::rule::RuleMatch;
 
-/// Render the matched rules and the effective decision as Codex's `execpolicy check` JSON.
-///
-/// `decision` is omitted when nothing matched; matched rules serialize as externally tagged
-/// `prefixRuleMatch`/`heuristicsRuleMatch` objects.
 pub fn format_matches_json(
     matched_rules: &[RuleMatch],
     pretty: bool,

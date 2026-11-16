@@ -1,8 +1,3 @@
-//! Scripted faux provider registration from a JSON script (the verification
-//! seam shared by pa-cli's `PRIME_AGENT_FAUX_SCRIPT` harness and the daemon
-//! worker). Entries carry plain text or content-block arrays (thinking, text,
-//! tool calls) so visual and behavioral harnesses can script full turns.
-
 use serde_json::Value;
 
 use super::{
@@ -12,30 +7,14 @@ use super::{
 };
 use crate::types::StopReason;
 
-/// A parsed faux script: model definition plus queued response steps.
 #[derive(Clone)]
 pub struct FauxScript {
     pub model: FauxModelDefinition,
     pub tokens_per_second: Option<f64>,
     pub responses: Vec<FauxResponseStep>,
-    /// The `repeatLastResponse` script key: once the queued responses run out, the provider
-    /// re-serves the last one on every further call instead of erroring (the default stays the
-    /// finite response budget).
     pub repeat_last_response: bool,
 }
 
-/// Parse a `{"responses": [...], "modelId": ..., "tokensPerSecond": ..., "repeatLastResponse":
-/// ...}` script.
-///
-/// Entry forms: a plain string, `{"text": "..."}`, or `{"content": [{"type":
-/// "thinking"|"text"|"toolCall", ...}], "stopReason"?}`. The stop reason defaults to `toolUse` when
-/// the entry carries a tool call.
-///
-/// # Errors
-///
-/// Returns `Err` when the script is not a JSON object, `responses` is not an array, a response
-/// entry is neither a string nor an object, a `content` block is malformed, or `stopReason` is
-/// unknown; entry objects without a usable `content`/`text` are accepted as empty responses.
 pub fn parse_faux_script(script: &Value) -> Result<FauxScript, String> {
     let Some(object) = script.as_object() else {
         return Err("the faux script must be a JSON object".to_string());
@@ -70,8 +49,6 @@ pub fn parse_faux_script(script: &Value) -> Result<FauxScript, String> {
                 .and_then(Value::as_u64)
                 .unwrap_or(128_000),
         ),
-        // The default request budget mirrors the registry faux model; scripts override it (the
-        // combined input+output ceiling fixtures need a small window and a small output budget).
         max_tokens: Some(
             object
                 .get("maxTokens")
@@ -103,7 +80,6 @@ pub fn parse_faux_script(script: &Value) -> Result<FauxScript, String> {
     })
 }
 
-/// Parse one scripted response entry into a queued faux step.
 fn parse_script_step(entry: &Value) -> Result<FauxResponseStep, String> {
     let content = match entry {
         Value::String(text) => vec![faux_text(text)],
@@ -130,8 +106,6 @@ fn parse_script_step(entry: &Value) -> Result<FauxResponseStep, String> {
         Some(other) => return Err(format!("unknown faux script stopReason {other}")),
         None => None,
     };
-    // Optional scripted error text (verification harness only): rides the message with `stopReason:
-    // "error"`, so overflow-recovery harnesses can script provider overflow responses.
     let error_message = entry
         .get("errorMessage")
         .and_then(Value::as_str)
@@ -146,8 +120,6 @@ fn parse_script_step(entry: &Value) -> Result<FauxResponseStep, String> {
             StopReason::Stop
         }
     });
-    // Optional harness pacing: `delayMs` holds the stream closed before the first delta
-    // (verification harness only).
     let delay_ms = entry
         .get("delayMs")
         .and_then(Value::as_u64)
@@ -167,7 +139,6 @@ fn parse_script_step(entry: &Value) -> Result<FauxResponseStep, String> {
     })
 }
 
-/// Parse one scripted content block (thinking, text, or tool call).
 fn parse_content_block(block: &Value) -> Result<super::AssistantContent, String> {
     let Some(object) = block.as_object() else {
         return Err("a faux script content block must be an object".to_string());
@@ -199,7 +170,6 @@ fn parse_content_block(block: &Value) -> Result<super::AssistantContent, String>
     }
 }
 
-/// Register a faux provider from a parsed script and queue its responses.
 #[must_use]
 pub fn register_faux_provider_from_script(script: &FauxScript) -> FauxProviderRegistration {
     let registration = register_faux_provider(RegisterFauxProviderOptions {

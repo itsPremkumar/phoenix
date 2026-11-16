@@ -18,25 +18,12 @@ pub struct ContextManifest {
     pub required_tools: Vec<String>,
 }
 
-/// Extract and parse a machine-readable `ContextManifest` from a compaction summary.
-///
-/// Searches for a fenced code block tagged `context-manifest` (or `context_manifest`),
-/// and parses it either as YAML or JSON. Fails soft (returns `None`) if omitted or malformed.
 pub fn parse_context_manifest(summary: &str) -> Option<ContextManifest> {
     let block = extract_manifest_block(summary)?;
     parse_manifest_text(&block)
 }
 
-/// #1960: does discarding `discarded` unload something the session still holds
-/// as `active`?
-///
-/// True for the same name, and for a parent/child pair in either direction: an
-/// auxiliary document `<skill>/<file.md>` is unreachable once the bare `<skill>`
-/// is pruned, and pruning the child out from under an active parent is the same
-/// self-contradiction one level down. Two unrelated slugs that merely share a
-/// text prefix (`dev` vs `dev-tools`) do NOT collide, hence the `/` boundary.
 fn skill_names_collide(active: &str, discarded: &str) -> bool {
-    // `parent` covers `child` when `child` is one of its auxiliary documents.
     let parent_covers = |parent: &str, child: &str| {
         child
             .strip_prefix(parent)
@@ -154,26 +141,16 @@ fn parse_inline_items(s: &str, target: &mut Vec<String>) {
     }
 }
 
-/// One `## N.` section of a continuation document, heading and body verbatim.
 struct SummarySection {
-    /// The heading line as written, e.g. `## 1. Chronological Analysis`.
     heading: String,
-    /// Heading + body, byte-for-byte.
     text: String,
-    /// True for blocks a woken agent cannot recover from the document alone.
     must_keep: bool,
 }
 
-/// The sections a trimmed document must never lose: the obligation (0), the
-/// recovery playbook (7), the next step (8) and the manifest (10) — plus the
-/// preamble before the first heading, kept rather than guessed at.
 fn is_must_keep_section(number: Option<u32>) -> bool {
     matches!(number, None | Some(0) | Some(7) | Some(8) | Some(10))
 }
 
-/// Split a continuation document at its `## N.` headings. Lossless: the
-/// concatenation of the returned sections is the input, byte for byte.
-/// Fence-aware — a `##` line inside a code block is content, not a heading.
 fn split_summary_sections(summary: &str) -> Vec<SummarySection> {
     let mut sections: Vec<SummarySection> = Vec::new();
     let mut heading = String::new();
@@ -229,7 +206,6 @@ fn split_summary_sections(summary: &str) -> Vec<SummarySection> {
     sections
 }
 
-/// `## 3. Title` → `Some(3)`. Any other line, `### 3.` included, is `None`.
 fn parse_section_number(line: &str) -> Option<u32> {
     let rest = line.strip_prefix("## ")?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -239,8 +215,6 @@ fn parse_section_number(line: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// A dropped section's replacement: its heading, so the document still reads
-/// as a document, and a pointer to where the content really lives.
 fn section_stub(section: &SummarySection) -> String {
     if section.heading.is_empty() {
         return String::new();
@@ -252,9 +226,6 @@ fn section_stub(section: &SummarySection) -> String {
     )
 }
 
-/// Remove the largest fenced code block from `text`, replacing it with a
-/// one-line pointer. A fence is removed whole, never cut in half. `None`
-/// when no fenced block remains.
 fn remove_largest_fenced_block(text: &str) -> Option<String> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut blocks: Vec<(usize, usize)> = Vec::new();
@@ -304,41 +275,16 @@ fn remove_largest_fenced_block(text: &str) -> Option<String> {
     Some(out)
 }
 
-/// The §0 status line the prompt mandates, matched case-insensitively so a
-/// capitalisation slip is not read as a lost obligation.
 fn has_obligation_status(summary: &str) -> bool {
     summary.to_lowercase().contains("obligation status")
 }
 
 impl AgentService {
-    /// The per-turn plan reminder pinned at the end of the prompt, keyed to
-    /// the session's plan-mode state: an Active checklist gets the task
-    /// nudge (`format_plan_reminder`), an Editing session (pre-init or
-    /// design prose) gets the Editing rules (`format_editing_reminder`),
-    /// and NoPlan gets nothing. Loaded through the shared plan store so
-    /// legacy statuses map (and terminal ones resolve) first.
-    /// The user message as the model should see it: the raw text plus the
-    /// per-turn plan reminder and any relevant MEMORY.md recall.
-    ///
-    /// Both additions are context-only. The DB always stores the clean
-    /// `user_message`, so neither can pollute chat history, and neither piles
-    /// up across turns.
-    ///
-    /// Shared because the two message paths had drifted (#995): the tool loop
-    /// appended plan reminder AND recall, `prepare_message_context` appended
-    /// only the reminder, and the two blocks were otherwise identical. Whether
-    /// memory surfaced therefore depended on which code path a session took,
-    /// which is not a property of the memory.
-    /// Augment the user message for LLM context:
-    /// 1. Temporal grounding: inject [Current time: YYYY-MM-DD HH:MM:SS UTC (user: ...)] (#153).
-    /// 2. Active plan reminder.
-    /// 3. Memory recall.
     pub(crate) async fn augment_user_message(
         session_id: Uuid,
         user_message: &str,
         brain_dir: Option<&std::path::Path>,
     ) -> String {
-        // Temporal grounding (#153): inject context-only time marker at turn start.
         let now = chrono::Utc::now();
         let tz_info = brain_dir
             .and_then(|dir| crate::timezone::GLOBAL_TZ_CACHE.resolve_from_brain_dir(dir));
@@ -357,13 +303,6 @@ impl AgentService {
             out.push_str(&reminder);
         }
 
-        // Ride relevant memory along with the message (#799). MEMORY.md was
-        // written constantly and read almost never; #800 made reading cheap,
-        // but a cheap read still has to be chosen, and the model cannot decide
-        // to recall a correction it has forgotten exists.
-        // #1957: MEMORY.md is the owner's personal context and this recall
-        // rides into transcripts a shared/group session can read, so shared
-        // sessions skip it like the search surfaces do.
         if !crate::memory::internal_content_blocked(session_id)
             && let Some(recall) = crate::memory_recall::recall_for(user_message).await
         {
@@ -384,8 +323,6 @@ impl AgentService {
             PlanModeState::PreInitEditing => Some(format_editing_reminder(None)),
             PlanModeState::PostInitEditing => {
                 let md = plan_files::plan_md_path(session_id).await;
-                // Checklist plans have no design document (#1145): don't
-                // point the reminder at a file that does not exist.
                 Some(if md.exists() {
                     format_editing_reminder(Some(md))
                 } else {
@@ -399,10 +336,6 @@ impl AgentService {
         }
     }
 
-    /// Helper to prepare message context for LLM requests
-    ///
-    /// This extracts the common setup logic shared between send_message() and
-    /// send_message_streaming() to reduce code duplication.
     pub(super) async fn prepare_message_context(
         &self,
         session_id: Uuid,
@@ -413,11 +346,6 @@ impl AgentService {
             .await
     }
 
-    /// Like [`prepare_message_context`](Self::prepare_message_context) but
-    /// persists `display_text` (when set) to the DB instead of the full
-    /// `user_message`. The LLM context still receives `user_message`, so
-    /// turn-scoped scaffolding (reaction guidance, steering prefaces) reaches
-    /// the model without polluting session history or future context.
     pub(super) async fn prepare_message_context_with_display(
         &self,
         session_id: Uuid,
@@ -425,7 +353,6 @@ impl AgentService {
         display_text: Option<String>,
         model: Option<String>,
     ) -> Result<(String, LLMRequest, MessageService, SessionService)> {
-        // Get or create session
         let session_service = SessionService::new(self.context.clone());
         let _session = session_service
             .get_session(session_id)
@@ -433,7 +360,6 @@ impl AgentService {
             .map_err(AgentError::db)?
             .ok_or(AgentError::SessionNotFound(session_id))?;
 
-        // Load conversation context with budget-aware message trimming
         let message_service = MessageService::new(self.context.clone());
         let all_db_messages = message_service
             .list_messages_for_session(session_id)
@@ -447,36 +373,22 @@ impl AgentService {
         });
         let context_window = self.context_limit_for_session(session_id);
 
-        // Load from last compaction point — no arbitrary trimming
         let db_messages = Self::messages_from_last_compaction(all_db_messages);
 
         let mut context =
             AgentContext::from_db_messages(session_id, db_messages, context_window as usize);
 
-        // Add system brain if available (count its tokens for accurate tracking).
-        // `live_system_brain` rebuilds from disk when a brain file changed so
-        // edits take effect on the next turn without a restart (#213). The
-        // session-aware variant patches the Runtime Info Model/Provider lines
-        // to the session's resolved pair, not the startup default.
         if let Some(brain) = self.live_system_brain_for_session(session_id) {
             context.token_count += AgentContext::estimate_tokens(&brain);
             context.system_brain = Some(brain);
         }
 
-        // Add user message. If a plan is actively executing, append a compact
-        // reminder of its incomplete tasks so it rides at the END of the prompt
-        // (best recall) every turn — without it the plan scrolls out of the
-        // recency window in a long conversation and the model forgets it was
-        // mid-plan (discussion #177). Regenerated each turn from the plan file;
-        // the DB only ever stores the clean user message, so it never piles up.
         let brain_dir = self.brain_workspace_path();
         let context_user_message =
             Self::augment_user_message(session_id, &user_message, brain_dir.as_deref()).await;
         let user_msg = Message::user(context_user_message);
         context.add_message(user_msg);
 
-        // Save user message to database. When a display override is set,
-        // history records the compact form; the full text was context-only.
         message_service
             .create_message(
                 session_id,
@@ -486,16 +398,9 @@ impl AgentService {
             .await
             .map_err(AgentError::db)?;
 
-        // Build base LLM request. The output reservation is bounded by this
-        // session's active context window so a 200K route keeps input headroom.
         let request = LLMRequest::new(model_name.clone(), context.messages.clone())
             .with_max_tokens(self.request_max_tokens_for_session(session_id));
 
-        // Surface a small "Recently accessed" anchor section so the
-        // agent re-uses real paths from prior sessions / pre-compaction
-        // turns instead of hallucinating directory layouts. Filtered
-        // against the live messages so we don't double-list paths the
-        // agent just touched in this same session.
         let working_directory = self.get_working_directory_for_session(session_id);
         let recent_paths = self.recent_paths_for_dir(&working_directory).await;
         let augmented_system = Self::augment_system_with_recent_paths(
@@ -510,19 +415,12 @@ impl AgentService {
             request
         };
 
-        // Pass working directory so proxy-aware providers can forward it
         request.working_directory = Some(working_directory.to_string_lossy().to_string());
         request.session_id = Some(session_id);
 
         Ok((model_name, request, message_service, session_service))
     }
 
-    /// Append a "Recently accessed" anchor section to `system_brain`,
-    /// listing only the paths from the persistent recent-paths store
-    /// that don't already appear verbatim in any of the live messages.
-    /// Returns `base` unchanged when there's nothing to surface — keeps
-    /// the prompt clean during normal uncompacted runs where the literal
-    /// tool_call/tool_result blocks already mention the path.
     pub(crate) fn augment_system_with_recent_paths(
         base: Option<String>,
         recent_paths: &[String],
@@ -568,48 +466,13 @@ impl AgentService {
         Some(out)
     }
 
-    /// Load messages from the compaction boundary forward.
-    ///
-    /// #1649 frozen segments: delta-segment markers EXTEND the window (the
-    /// earlier segments stay in force), so they are not boundaries. The
-    /// boundary is the LAST marker whose banner does NOT carry the delta
-    /// sentinel — a full-window compaction, a hard truncate, a consolidation,
-    /// the RSI seal, a cron boundary or a user clear, all of which restart
-    /// history. The sentinel is matched ANCHORED at the row start, never as a
-    /// substring (#1928): a summary whose BODY quotes the sentinel is still a
-    /// boundary, or the reload would skip a real restart and anchor on the
-    /// newest segment instead.
-    /// Result: `[boundary][segments…][tail]` reconstructs the live window
-    /// exactly; a session with no segment markers reloads byte-identically
-    /// to the classic last-marker behaviour.
-    ///
-    /// Anchored on `role == "user" && starts_with(..)`, NOT a substring match
-    /// (#175). Every marker is written as a `user` row whose content BEGINS
-    /// with the prefix: `CompactionOutcome::marker` (compaction.rs:43),
-    /// `AgentContext::hard_truncate_to` (context.rs:346), the tool-loop
-    /// persist path (tool_loop.rs:3791), the RSI cycle seal (rsi.rs:1172) and
-    /// the cron run boundary (`CRON_RUN_BOUNDARY`, written at run start by
-    /// `open_run_boundary` in `cron/scheduler.rs`). A plain `contains` instead
-    /// re-anchored the window on any message that merely QUOTED the prefix —
-    /// an assistant row echoing the banner, or a lane reading it out of a log
-    /// or a compaction summary. Audit over four live DBs: 1813 `user` marker
-    /// rows, all 1813 starting with the prefix; 243 `assistant` rows
-    /// containing it, none of them a marker.
     pub fn messages_from_last_compaction(
         all_messages: Vec<crate::db::models::Message>,
     ) -> Vec<crate::db::models::Message> {
         use crate::agent::context::{COMPACTION_MARKER_PREFIX, SEGMENT_SENTINEL};
 
-        // The DELTA banner is the sentinel ANCHORED at the row start, not
-        // merely present anywhere in it (#1928). A full-window summary whose
-        // body quotes "DELTA SEGMENT." must still count as a boundary; a bare
-        // `contains` skipped it, so the reload anchored on the newest segment
-        // instead of the restart.
         let delta_banner = format!("{COMPACTION_MARKER_PREFIX} — {SEGMENT_SENTINEL}");
 
-        // Walk backward to the last marker that RESTARTS history. Segment
-        // markers (delta-bannered, #175 anchored prefix) are skipped: the
-        // boundary they extend from is what the reload anchors on.
         let boundary_idx = all_messages.iter().rposition(|msg| {
             msg.role == "user"
                 && msg.content.starts_with(COMPACTION_MARKER_PREFIX)
@@ -631,12 +494,6 @@ impl AgentService {
         }
     }
 
-    /// Synchronous compaction: compute a summary and apply it to `context` in place.
-    /// Used by the manual `/compact` command and the two emergency callsites that
-    /// recover from "context too large" provider errors. The async path used by
-    /// `enforce_context_budget` does NOT go through here — it spawns
-    /// `compute_compaction_summary` directly and applies the result via
-    /// `apply_compaction_summary` once the LLM call finishes.
     pub(super) async fn compact_context(
         &self,
         session_id: Uuid,
@@ -645,10 +502,6 @@ impl AgentService {
         cancel_token: Option<&CancellationToken>,
         notifier: Option<super::compaction_notice::CompactionNotifier>,
     ) -> Result<(String, String)> {
-        // This call replaces the whole context, so a background summariser
-        // still describing the pre-call conversation is describing something
-        // that will not exist by the time it returns. Applying its result
-        // later would overwrite the compaction happening right here.
         if let Some(superseded) = self.take_pending_compaction(session_id) {
             tracing::info!("Background compaction superseded by a synchronous one — aborting it");
             superseded.abort();
@@ -661,9 +514,6 @@ impl AgentService {
             provider,
             self.fallback_chain_snapshot(),
             session_id,
-            // Manual `/compact` and emergency recovery are full-window by
-            // definition: the caller wants everything re-derived into one
-            // marker now (#1649 scoping only applies to the background path).
             CompactionScope::FullWindow,
             context.messages.clone(),
             context.token_count,
@@ -688,19 +538,6 @@ impl AgentService {
         Ok((summary, applied_marker))
     }
 
-    /// Attach the state a model's prose summary cannot be trusted to carry.
-    ///
-    /// Both blocks are harness-written so they survive a summary that forgot
-    /// them, and both ride INSIDE the persisted marker rather than arriving as
-    /// separate messages that can scroll away:
-    ///
-    /// - session plan artifacts, so the post-compaction agent resumes the plan
-    ///   instead of rediscovering it;
-    /// - live sub-agent IDs, so `wait_agent` / `send_input` / `resume_agent` /
-    ///   `close_agent` still have something to address (#936).
-    ///
-    /// Owns no `&self` and takes the manager by value: the background
-    /// summariser calls it from a spawned task with nothing but a snapshot.
     pub(super) async fn decorate_compaction_summary(
         summary: String,
         session_id: Uuid,
@@ -716,50 +553,9 @@ impl AgentService {
         }
     }
 
-    /// Send the summariser request, walking `[providers.fallback]` when the
-    /// session's provider fails (#1247).
-    ///
-    /// Compaction used to call `provider.complete()` once and surface whatever
-    /// came back. Every other request path in the process walks the chain, so
-    /// a session whose primary was rate-limited or out of credit kept chatting
-    /// happily via a fallback while `/compact` died on the dead primary — and
-    /// with the context window full, a session that cannot compact cannot
-    /// recover at all.
-    ///
-    /// Mirrors the tool loop's walk deliberately: skip the primary's own name,
-    /// try every remaining entry in configured order (#1251 — no provider is
-    /// ever dropped from the walk for having failed before), remap the model
-    /// to each fallback's default when it doesn't carry the requested one,
-    /// and report the whole ledger if everything dies.
-    /// `pub(crate)` for the regression tests in `src/tests` — no caller outside
-    /// Bound on a single summariser attempt for a session with no compaction
-    /// history to scale from. Not a guess: it is the 300s every HTTP provider
-    /// in this codebase already enforces per request
-    /// (`anthropic.rs::DEFAULT_TIMEOUT`), extended to the CLI providers that
-    /// ship no timeout at all.
     pub(crate) const COMPACTION_ATTEMPT_FLOOR: std::time::Duration =
         std::time::Duration::from_secs(300);
 
-    /// One summariser attempt, bounded.
-    ///
-    /// HTTP providers already cap a single request at
-    /// `anthropic.rs::DEFAULT_TIMEOUT` (300s). CLI providers carry no timeout
-    /// at all, so a summariser that stopped answering held the session for as
-    /// long as the process felt like living, and the fallback chain below was
-    /// never reached because the first attempt never returned (#1255). This
-    /// extends the bound every HTTP provider already honours to the ones that
-    /// do not, and a provider that blows it is handed on rather than waited
-    /// out: `Timeout` is retryable, so `should_try_next_provider` walks.
-    ///
-    /// HTTP providers are asked through `stream()` and the stream is folded
-    /// into one response by [`super::compaction_stream::collect_stream`]
-    /// (#1519). The non-streaming request held the gateway's connection open
-    /// until the whole summary existed, and a summary of a full window does
-    /// not finish inside a gateway idle limit of about two minutes, so the
-    /// request came back 504 on every retry while chat turns on the same
-    /// model streamed fine. CLI providers keep `complete()`: there is no
-    /// gateway in front of a subprocess, and their stream path is the one
-    /// that runs tools.
     async fn compaction_attempt(
         provider: &Arc<dyn Provider>,
         request: LLMRequest,
@@ -791,7 +587,6 @@ impl AgentService {
         }
     }
 
-    /// compaction should send a summariser request.
     pub(crate) async fn complete_compaction_request(
         primary: &Arc<dyn Provider>,
         fallbacks: &[Arc<dyn Provider>],
@@ -841,10 +636,6 @@ impl AgentService {
             });
         }
 
-        // Size is the one failure where the order matters: a narrower window
-        // than the one that just refused is a refusal spent before the
-        // answer, so an overflow walks widest first (#1379). Everything else
-        // keeps the configured order.
         let ordered: Vec<Arc<dyn Provider>> = if matches!(
             first_err,
             crate::provider::ProviderError::ContextLengthExceeded(_)
@@ -862,9 +653,6 @@ impl AgentService {
             if name == primary_name {
                 continue;
             }
-            // A substitute runs its own configured model, not the one the
-            // failed request carried; the same rule the chat chain applies,
-            // through the same function (#1374).
             let fb_request =
                 crate::provider::fallback::substitute_request(fallback.as_ref(), &request);
             tracing::info!(
@@ -924,9 +712,6 @@ impl AgentService {
         )))
     }
 
-    /// #1930: the summariser's system prompt. Dense knowledge transfer under a
-    /// hard budget — the document is trimmed mechanically if it overruns, so
-    /// the instruction is completeness of FACTS, not volume of prose.
     pub(crate) fn compaction_system_prompt() -> String {
         "You are a continuation document generator. Your job is to create a dense, \
          complete knowledge transfer document from a conversation so that a fresh AI agent can \
@@ -940,16 +725,6 @@ impl AgentService {
             .to_string()
     }
 
-    /// #1930: the closing directive of the continuation-document prompt — the
-    /// hard budget and the order in which it is spent.
-    ///
-    /// The prompt used to close by ordering maximum verbosity, with no stated
-    /// size and nothing trimming the result: measured 2026-10-04 that produced a
-    /// 27.8 KB mean (max 69.2 KB) against a 3 000-token budget. Retention is
-    /// ordered so the blocks a woken agent cannot work without (obligation
-    /// status, the `context-manifest` fence, the next step, the Recovery
-    /// Playbook) are named MUST, and the cheapest content to drop (long
-    /// snippets, long quotes) is named FIRST TO GO.
     pub(crate) fn compaction_budget_directive(summary_budget_tokens: u32) -> String {
         format!(
             "BUDGET: the whole document MUST fit ~{summary_budget_tokens} tokens. A document \
@@ -968,16 +743,6 @@ impl AgentService {
         )
     }
 
-    /// #1960: the live skill set stamped into the summariser's §10 manifest
-    /// instructions.
-    ///
-    /// The compactor authors `active_skills` / `discard_skills` from conversation
-    /// memory alone: nothing in its input says which skills the session holds
-    /// RIGHT NOW, so it can prune a load-bearing one and revoke the #219
-    /// re-injection with a well-formed fence and no warning. The harness owns that
-    /// registry (the same inventory `append_skill_stamp` reads), so the names go
-    /// in as measured fact instead of guesswork. An empty inventory stamps nothing:
-    /// zero marginal tokens for sessions that never touched a skill.
     pub(crate) fn compaction_active_skill_stamp(active_skills: &[String]) -> String {
         if active_skills.is_empty() {
             return String::new();
@@ -999,11 +764,6 @@ impl AgentService {
         )
     }
 
-    /// #1649: the scope header prepended to the summariser prompt. Empty for
-    /// `FullWindow` — the first-compaction prompt stays byte-identical to the
-    /// classic one (the parity probe pins this). Delta and consolidation get
-    /// a short prelude that re-aims the same exhaustive body at their
-    /// narrower input instead of duplicating the whole prompt per scope.
     pub(crate) fn compaction_scope_prelude(scope: CompactionScope) -> String {
         match scope {
             CompactionScope::FullWindow => String::new(),
@@ -1028,15 +788,6 @@ impl AgentService {
         }
     }
 
-    /// Compute a compaction summary from a snapshot of messages.
-    ///
-    /// This is the LLM-facing half of compaction. It does not touch any live
-    /// session state — it operates entirely on the cloned snapshot — so it
-    /// is safe to call from a background `tokio::spawn` task while the agent
-    /// keeps appending new messages to the live context.
-    ///
-    /// Returns the raw summary text. Callers that want to apply it to a live
-    /// context should call `apply_compaction_summary` once the future resolves.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn compute_compaction_summary(
         provider: Arc<dyn Provider>,
@@ -1058,9 +809,6 @@ impl AgentService {
     ) -> Result<String> {
         let remaining_budget = snapshot_max_tokens.saturating_sub(snapshot_token_count);
 
-        // Skip any leading user messages that consist only of ToolResult blocks —
-        // they are orphaned (their tool_use was removed by a prior trim) and would
-        // cause the API to reject the request with a 400.
         let start = snapshot_messages
             .iter()
             .position(|m| {
@@ -1072,10 +820,6 @@ impl AgentService {
             })
             .unwrap_or(snapshot_messages.len());
 
-        // Reserve room for the summariser's OUTPUT budget + prompt headroom.
-        // Both derive from the SAME constant as the request's
-        // `max_output_tokens` (#1930): a reserve that disagrees with the
-        // allowance hands the summariser more input than the window can hold.
         let output_reserve = super::request_budget::compaction_summary_input_reserve();
         let max_input_budget = snapshot_max_tokens.saturating_sub(output_reserve);
         let all_msgs = &snapshot_messages[start..];
@@ -1261,15 +1005,9 @@ impl AgentService {
             active_skill_stamp = Self::compaction_active_skill_stamp(&active_skills),
         );
 
-        // #1649: the scope prelude rides in front of the unchanged body;
-        // FullWindow gets an empty prelude, so the first-compaction prompt is
-        // byte-identical to the classic one.
         let compaction_prompt = format!("{}{}", Self::compaction_scope_prelude(scope), base_prompt);
         summary_messages.push(Message::user(compaction_prompt));
 
-        // Never send a {provider, model} pair the user didn't configure.
-        // If the requested model isn't supported by this provider, remap to
-        // the provider's own default — same invariant `stream_complete` enforces.
         let mut effective_model = model_name;
         let supported = provider.supported_models();
         if !supported.is_empty() && !supported.iter().any(|m| m == &effective_model) {
@@ -1289,10 +1027,6 @@ impl AgentService {
         request.working_directory = Some(working_directory.to_string_lossy().to_string());
         request.session_id = Some(session_id);
 
-        // The summariser's output never reaches a UI: the stream is folded
-        // into one response inside `compaction_attempt`, no progress callback
-        // is attached (#1519). `cancel` aborts the request mid-flight if the
-        // caller signals (e.g. 90% hard-truncate firing on the same session).
         let response = Self::complete_compaction_request(
             &provider,
             &fallbacks,
@@ -1303,11 +1037,6 @@ impl AgentService {
         )
         .await?;
 
-        // #1933: a `MaxTokens` stop means the request hit its output allowance
-        // and the document is CUT, whatever its token count reads. The trim
-        // guard cannot see this — a capped document sits exactly at the budget,
-        // which the guard's `before > budget` test never inspects — so the
-        // response's own verdict is read here, at the source.
         Self::warn_if_summary_truncated(response.stop_reason.clone(), &response.usage);
 
         let summary = Self::extract_text_from_response(&response);
@@ -1316,7 +1045,6 @@ impl AgentService {
             tracing::warn!("Failed to save compaction summary to daily log: {}", e);
         }
 
-        // Index the updated memory file in the background so memory_search picks it up.
         let memory_path = crate::config::opencrabs_home()
             .join("memory")
             .join(format!("{}.md", chrono::Local::now().format("%Y-%m-%d")));
@@ -1331,50 +1059,17 @@ impl AgentService {
             }
         });
 
-        // #1930: the prompt ASKS for a ~3 000-token document, but asking is not
-        // enforcing — measured 2026-10-04, 208 of the 210 live markers exceeded
-        // the budget (mean 27.8 KB, max 69.2 KB) because a 40 000-token output
-        // allowance sat against a 9 000-token input reserve. Trim structurally
-        // HERE, after generation and BEFORE the #482 correction below, so the
-        // correction always survives into the persisted marker.
         let summary = Self::enforce_summary_budget(
             summary,
             super::request_budget::compaction_summary_output_tokens() as usize,
             &active_skills,
         );
 
-        // #482: the summary is obeyed as the continuation document, so an
-        // artifact it reports as complete is acted on — the incident claimed a
-        // finished transcription, quoted the "exact text" of files that had
-        // never been written, and ordered the woken agent to transcribe it.
-        // The detectors that guard a live turn are not wired onto this path,
-        // and this is the one surface whose output becomes durable context, so
-        // the artifact-existence check runs against the very messages being
-        // summarised.
         let summary = Self::flag_unbacked_artifacts(summary, &snapshot_messages);
 
         Ok(summary)
     }
 
-    /// Enforce the continuation document's token budget, structurally (#1930).
-    ///
-    /// The summariser prompt *asks* for a document of `budget_tokens`, but
-    /// asking is not enforcing: on 2026-10-04 the live markers read a mean of
-    /// 27 831 B against an ~11.7 KB budget (max 69 154 B; 208 of 210 over), and
-    /// a 40 000-token output allowance against a 9 000-token input reserve
-    /// guaranteed a model could produce one. A summary that is not trimmed
-    /// becomes the woken agent's ENTIRE context and is re-loaded every turn, so
-    /// its cost compounds with the session's own length.
-    ///
-    /// Trimming is at SECTION granularity and never inside a fence: a fenced
-    /// block is dropped whole or not at all. Four blocks are never candidates,
-    /// because a woken agent cannot recover them from the document alone —
-    /// section 0 (the obligation), section 7 (recovery), section 8 (next step)
-    /// and the `context-manifest` fence — and the preamble before the first
-    /// heading is kept rather than guessed at. If the must-keep set alone
-    /// exceeds the budget the guard WARNs and ships it: that is a prompt
-    /// defect, not a trimming one, and silently cutting the obligation out
-    /// would be worse than an over-budget document.
     pub(crate) fn enforce_summary_budget(
         summary: String,
         budget_tokens: usize,
@@ -1382,12 +1077,6 @@ impl AgentService {
     ) -> String {
         let before = crate::tokenizer::count_tokens(&summary);
         if before <= budget_tokens {
-            // #1933: an under-budget document can still be INCOMPLETE. When the
-            // summariser is cut at source (`stop_reason = MaxTokens`) the visible
-            // document is short — it FITS the budget — while missing the §10
-            // fence entirely. This early return is exactly why the one failure
-            // that removes the fence was the one the guard never inspected, so
-            // the invariants are checked on BOTH paths.
             Self::warn_on_summary_invariants(&summary, active_skills);
             return summary;
         }
@@ -1395,8 +1084,6 @@ impl AgentService {
         let sections = split_summary_sections(&summary);
         let manifest = extract_manifest_block(&summary);
 
-        // Largest trimmable section first; must-keep sections are never in this
-        // list, so neither pass can reach the four load-bearing blocks.
         let mut trimmable: Vec<usize> = sections
             .iter()
             .enumerate()
@@ -1408,8 +1095,6 @@ impl AgentService {
         let mut rendered: Vec<String> = sections.iter().map(|s| s.text.clone()).collect();
         let mut total = before;
 
-        // Pass 1 — fenced code blocks go first, the directive's own order
-        // ("name the file and line instead of pasting the block").
         for &i in &trimmable {
             while total > budget_tokens {
                 let Some(next) = remove_largest_fenced_block(&rendered[i]) else {
@@ -1428,8 +1113,6 @@ impl AgentService {
             }
         }
 
-        // Pass 2 — drop whole trimmable sections, largest first, leaving the
-        // heading plus a one-line pointer so the document stays navigable.
         for &i in &trimmable {
             if total <= budget_tokens {
                 break;
@@ -1446,8 +1129,6 @@ impl AgentService {
 
         let mut result = rendered.concat();
 
-        // Section 10 keeps the manifest fence in the normal shape, but a sloppy
-        // model may place it anywhere; re-attach it if trimming reached it.
         if let Some(block) = manifest
             && parse_context_manifest(&result).is_none()
         {
@@ -1461,8 +1142,6 @@ impl AgentService {
 
         let after = crate::tokenizer::count_tokens(&result);
 
-        // The two invariants this guard exists to protect. WARN rather than
-        // ship a document that violates them.
         Self::warn_on_summary_invariants(&result, active_skills);
         if after > budget_tokens {
             tracing::warn!(
@@ -1482,23 +1161,6 @@ impl AgentService {
         result
     }
 
-    /// WARN when a continuation document is missing a block a woken agent cannot
-    /// recover from anywhere else (#1930, #1933), or when its manifest prunes a
-    /// skill the harness still holds active (#1960).
-    ///
-    /// Runs on the UNDER-budget path too, not only after a trim: a document cut
-    /// at source is short AND incomplete at once, and the trim-only check could
-    /// never see that combination. `parse_context_manifest` is
-    /// position-independent, so this is a real presence test rather than a shape
-    /// guess.
-    ///
-    /// The retention leg is the content half of the same problem: a manifest with
-    /// a well-formed fence that lists an active skill under `discard_skills`
-    /// passes every presence check and still revokes the #219 re-injection, which
-    /// is exactly how the 2026-10-06 specimen lost `opencrabs-dev` while keeping
-    /// `opencrabs-dev/harvest.md`. WARN only, never rewrite: the guard cannot know
-    /// whether the summariser's judgement or the registry is the stale side, and a
-    /// silent edit would hide the disagreement instead of surfacing it.
     fn warn_on_summary_invariants(document: &str, active_skills: &[String]) {
         let manifest = parse_context_manifest(document);
         if manifest.is_none() {
@@ -1522,16 +1184,6 @@ impl AgentService {
         }
     }
 
-    /// #1960: entries of `discard_skills` that collide with a skill the harness
-    /// still holds active.
-    ///
-    /// A collision is an exact name match or a parent/child pair in either
-    /// direction, because pruning one silently unloads the other: the live
-    /// specimen discarded `opencrabs-dev` while keeping
-    /// `opencrabs-dev/harvest.md`, and an auxiliary document cannot be reached
-    /// once its parent body is gone. Returns an empty Vec for a document with no
-    /// fence (the presence check owns that) or for a session with no active
-    /// skills, so this is silent exactly when there is nothing to protect.
     pub(crate) fn manifest_discard_conflicts(
         document: &str,
         active_skills: &[String],
@@ -1550,16 +1202,6 @@ impl AgentService {
             .collect()
     }
 
-    /// WARN when the summariser's own stop reason says the document is
-    /// incomplete (#1933).
-    ///
-    /// A `MaxTokens` stop means the request hit its output allowance: the
-    /// document is CUT, whatever its token count reads. On 2026-10-04 the cut
-    /// landed before §10, so the persisted marker carried no `context-manifest`
-    /// fence — and the trim guard never saw it, because a capped document sits
-    /// exactly at the budget and the guard only inspected over-budget ones.
-    /// This is the visibility leg: read the response's own verdict, not the
-    /// document's size.
     pub(crate) fn warn_if_summary_truncated(
         stop_reason: Option<crate::provider::StopReason>,
         usage: &crate::provider::TokenUsage,
@@ -1577,15 +1219,6 @@ impl AgentService {
         }
     }
 
-    /// Append a harness-written correction for artifacts the summary reports as
-    /// complete but which no tool call in the summarised conversation produced
-    /// (#482).
-    ///
-    /// Rides inside the persisted marker, like `decorate_compaction_summary`'s
-    /// blocks: a correction a summary cannot be trusted to carry has to arrive
-    /// WITH it, not as a later message that can scroll away. The correction
-    /// quotes each claim back, the posture of `nudge::unbacked_facts_nudge` —
-    /// the model cannot reword its way past a name that appears nowhere.
     fn flag_unbacked_artifacts(summary: String, messages: &[Message]) -> String {
         let claims = crate::agent::service::phantom::claimed_artifacts(&summary);
         if claims.is_empty() {
@@ -1619,12 +1252,6 @@ impl AgentService {
         )
     }
 
-    /// Everything the summarised conversation observed: tool results, tool
-    /// inputs (what was actually run — a path in a `write_file` argument is as
-    /// real as one in its result) and the user's own text.
-    ///
-    /// The summariser's own output is deliberately absent: the summary is the
-    /// claim under test, and letting it vouch for itself is the defect.
     fn compaction_evidence(messages: &[Message]) -> String {
         let mut evidence = String::new();
         for msg in messages {
@@ -1651,32 +1278,12 @@ impl AgentService {
         evidence
     }
 
-    /// Apply a previously-computed compaction summary to a live `AgentContext`.
-    ///
-    /// Builds the recovered-brain preamble plus a snapshot of the most recent
-    /// messages, then calls `AgentContext::compact_with_summary` to do the
-    /// in-place swap (replace older messages with the summary, keep the recent
-    /// tail within 55% of the window).
-    /// Apply a summary that was computed in the background, keeping whatever
-    /// the turn appended while the summariser was still thinking.
-    ///
-    /// `apply_compaction_summary` clears the whole message vector, which is
-    /// right when the summariser blocked the turn: nothing could arrive in the
-    /// meantime. A background summariser leaves a gap, and everything in that
-    /// gap (the tool calls and results of the turn still running) is work the
-    /// summary never saw and cannot describe. Clearing it would silently
-    /// delete the most recent thing the agent did.
     pub(crate) fn apply_compaction_summary_after(
         context: &mut AgentContext,
         scope: CompactionScope,
         summary: &str,
         snapshot_len: usize,
     ) -> String {
-        // The index addresses the message vector this turn is appending to.
-        // A vector shorter than the snapshot cannot be that one: the context
-        // is rebuilt from the database at the start of every turn, so this
-        // means the pending entry outlived its turn. There is no delta to
-        // keep, only a summary to apply.
         if snapshot_len > context.messages.len() {
             tracing::warn!(
                 "Compaction snapshot ({snapshot_len} messages) outlived its context ({}) — \
@@ -1687,15 +1294,8 @@ impl AgentService {
         }
 
         let mut delta = context.messages.split_off(snapshot_len);
-        // The summary replaces everything the snapshot covered, so it is
-        // computed against exactly what it summarises — scoped (#1649): a
-        // delta segment replaces only what followed the last marker, a
-        // consolidation replaces the segment run, full window clears all.
         let applied_marker = Self::apply_scoped_compaction_summary(context, scope, summary);
 
-        // The summary lands as a user message. A delta opening with tool
-        // results has lost the assistant tool_use that authorised them, and
-        // the provider rejects that shape outright.
         let orphans = delta
             .iter()
             .position(|m| !AgentContext::is_orphaned_tool_result_msg(m))
@@ -1713,63 +1313,25 @@ impl AgentService {
         applied_marker
     }
 
-    /// Returns the marker text the apply welded into the context (#1928).
     pub(super) fn apply_compaction_summary(context: &mut AgentContext, summary: &str) -> String {
-        // The synchronous path (`/compact`, the two emergency recoveries):
-        // full-window by definition — the summary was computed against the
-        // whole window, so the apply clears everything and prepends one
-        // marker. The background path goes through
-        // `apply_compaction_summary_after` with the scope it spawned with.
         Self::apply_scoped_compaction_summary(context, CompactionScope::FullWindow, summary)
     }
 
-    /// Scope-aware apply (#1649). Welds the recovered brain context onto the
-    /// summary, then: full window clears all and prepends one marker
-    /// (classic behaviour); delta appends a frozen segment after the existing
-    /// markers; consolidation replaces the segment run with one superseding
-    /// marker.
     pub(crate) fn apply_scoped_compaction_summary(
         context: &mut AgentContext,
         scope: CompactionScope,
         summary: &str,
     ) -> String {
-        // No verbatim recent-pairs snapshot is welded onto the marker: the
-        // summary prompt's "IMMEDIATE TASK" section already quotes the last
-        // exchange from the history, so a second copy duplicated it inside
-        // the marker and re-billed it on every subsequent compaction (#1649).
-        // The raw tail a background compaction keeps
-        // (`apply_compaction_summary_after`) covers continuation mechanically.
-        // No brain files are welded on either: SOUL.md, USER.md and AGENTS.md
-        // are injected into the system prompt on EVERY turn
-        // (`prompt_builder::CORE_BRAIN_FILES` / `ALWAYS_LOADED_FILES`), and
-        // `system_brain` survives compaction untouched. Welding them here
-        // duplicated ~16k tokens onto the in-memory marker while the marker
-        // persisted to the DB carried none, so the confirmation reported a
-        // size the next request never had, and the background path re-sent
-        // the duplicate on every turn until the next reload (#1676).
         let marker_body = summary.to_string();
 
         let applied_marker = match scope {
             CompactionScope::FullWindow => {
-                // After compaction, the summary IS the conversation — it's
-                // prepended as a single user message and the agent picks up
-                // from there. We do NOT preserve a raw pre-compaction tail:
-                // the summary already embeds the recent-snapshot prose, so
-                // keeping the raw tail on top would just duplicate ~half the
-                // window and defeat the whole purpose of compacting. Pass 0
-                // so `compact_with_summary` clears everything and prepends
-                // just the summary.
                 context.compact_with_summary(marker_body, 0)
             }
             CompactionScope::DeltaSinceMarker => {
-                // The prior frozen segments stay in force verbatim; only the
-                // messages the delta summary described are replaced by this
-                // new segment marker.
                 context.compact_with_delta_summary(marker_body)
             }
             CompactionScope::SegmentConsolidation => {
-                // The segments merge into ONE superseding marker; the tail
-                // after the segment run is untouched.
                 context.consolidate_segments(marker_body)
             }
         };
@@ -1782,10 +1344,6 @@ impl AgentService {
         applied_marker
     }
 
-    /// Save a compaction summary to a daily memory log at `~/.opencrabs/memory/YYYY-MM-DD.md`.
-    ///
-    /// Multiple compactions per day append to the same file. The brain workspace's
-    /// `MEMORY.md` is left untouched — it stays as user-curated durable memory.
     pub(super) async fn save_compaction_summary_to_memory(
         summary: &str,
     ) -> std::result::Result<(), String> {
@@ -1797,7 +1355,6 @@ impl AgentService {
         let date = chrono::Local::now().format("%Y-%m-%d");
         let memory_path = memory_dir.join(format!("{}.md", date));
 
-        // Read existing content (if any — multiple compactions per day stack)
         let existing = std::fs::read_to_string(&memory_path).unwrap_or_default();
 
         let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
@@ -1816,10 +1373,6 @@ impl AgentService {
     }
 }
 
-/// Harness-written plan-state block appended to every compaction summary
-/// while session plan artifacts exist: state (Editing / Active), the
-/// absolute `.md` path when present, and one line on what to do next.
-/// `None` when the session is NoPlan (no plan chatter in the summary).
 pub(crate) async fn plan_state_block(session_id: Uuid) -> Option<String> {
     use crate::shim::utils::plan_files::{self, PlanModeState};
     let md = plan_files::plan_md_path(session_id).await;
@@ -1842,10 +1395,6 @@ pub(crate) async fn plan_state_block(session_id: Uuid) -> Option<String> {
                 .to_string(),
         ),
         PlanModeState::PostInitEditing => {
-            // PostInitEditing either has a design `.md` to refine (design track)
-            // or no `.md` at all — a checklist plan waiting on the user's
-            // Approve (#1145: checklist init no longer writes the scaffold).
-            // Don't point at a file that does not exist.
             if md.exists() {
                 Some(format!(
                     "[PLAN MODE — injected by the harness, not from the user]\n\
@@ -1902,10 +1451,6 @@ pub(crate) async fn plan_state_block(session_id: Uuid) -> Option<String> {
     }
 }
 
-/// The Editing reminder for a CHECKLIST plan: the checklist is the
-/// deliverable and there is no design document to refine (#1145 — checklist
-/// init no longer writes the scaffold `.md`). Pure, like
-/// [`format_editing_reminder`].
 pub(crate) fn format_checklist_editing_reminder() -> &'static str {
     "[PLAN MODE — injected by the harness, not from the user]\n\
      \n\
@@ -1922,10 +1467,6 @@ pub(crate) fn format_checklist_editing_reminder() -> &'static str {
      - No project file edits"
 }
 
-/// Build the pinned Editing reminder: the session is in Plan mode, so the
-/// turn refines the SESSION PLAN instead of executing. `md_path` is the
-/// design document once `plan init` created it (post-init); `None` means
-/// pre-init (no document yet). Pure (no IO) so it's unit-testable.
 pub(crate) fn format_editing_reminder(md_path: Option<std::path::PathBuf>) -> String {
     match md_path {
         Some(md) => format!(
@@ -1963,10 +1504,6 @@ pub(crate) fn format_editing_reminder(md_path: Option<std::path::PathBuf>) -> St
     }
 }
 
-/// Build the pinned plan reminder from a plan document. `None` unless the
-/// checklist is live (Active) with unresolved tasks — Editing (pre-init flag
-/// or design prose) gets no execution nagging. Pure (no IO) so it's
-/// unit-testable; `active_plan_reminder` does the file load.
 pub(crate) fn format_plan_reminder(plan: &crate::tui::plan::PlanDocument) -> Option<String> {
     use crate::shim::tui::plan::{PlanStatus, TaskStatus};
 
@@ -1982,8 +1519,6 @@ pub(crate) fn format_plan_reminder(plan: &crate::tui::plan::PlanDocument) -> Opt
         .iter()
         .filter(|t| matches!(t.status, TaskStatus::Completed))
         .count();
-    // Skipped tasks are intentionally resolved; once every task is done or
-    // skipped there's nothing left to nag about.
     let resolved = plan
         .tasks
         .iter()
@@ -1993,12 +1528,6 @@ pub(crate) fn format_plan_reminder(plan: &crate::tui::plan::PlanDocument) -> Opt
         return None;
     }
 
-    // #1903: staleness cutoff. The reminder is written for in-flight
-    // plans; when the plan file has not moved in max_age_hours, the full
-    // block is permanent prompt overhead the model often cannot clear
-    // (a CLI provider with no native plan tool can neither `complete`
-    // nor `discard`). Shrink to a one-line stale note that names the
-    // human exits instead. 0 disables the cutoff (remind forever).
     let max_age_hours = crate::config::Config::current()
         .agent
         .plan_reminder_max_age_hours;
@@ -2026,8 +1555,6 @@ pub(crate) fn format_plan_reminder(plan: &crate::tui::plan::PlanDocument) -> Opt
     );
     let mut tasks: Vec<&crate::tui::plan::PlanTask> = plan.tasks.iter().collect();
     tasks.sort_by_key(|t| t.order);
-    // Resolve the set of completed/skipped task ids once, so we can name a
-    // blocked task's specific unmet dependencies.
     let resolved_ids: std::collections::HashSet<uuid::Uuid> = plan
         .tasks
         .iter()
@@ -2035,7 +1562,6 @@ pub(crate) fn format_plan_reminder(plan: &crate::tui::plan::PlanDocument) -> Opt
         .map(|t| t.id)
         .collect();
     for t in &tasks {
-        // [Type, N★] suffix gives the model the task shape at a glance.
         let meta = format!("[{}, {}★]", t.task_type, t.complexity.clamp(1, 5));
         match &t.status {
             TaskStatus::InProgress => {
@@ -2050,7 +1576,6 @@ pub(crate) fn format_plan_reminder(plan: &crate::tui::plan::PlanDocument) -> Opt
                 }
             }
             TaskStatus::Pending => {
-                // Pending but with unmet deps → call it out as blocked, naming them.
                 let unmet: Vec<usize> = t
                     .dependencies
                     .iter()

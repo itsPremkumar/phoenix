@@ -1,23 +1,3 @@
-//! Google Gemini Provider Implementation
-//!
-//! Implements the Provider trait for Google's Gemini models.
-//! Uses the Gemini REST API (different format from OpenAI-compatible APIs).
-//!
-//! ## API Format
-//! - Base URL: `https://generativelanguage.googleapis.com/v1beta`
-//! - Auth: `x-goog-api-key` request header
-//! - Chat: `POST /models/{model}:generateContent`
-//! - Stream: `POST /models/{model}:streamGenerateContent?alt=sse`
-//!
-//! ## Role Mapping
-//! Gemini uses `"user"` and `"model"` (not `"assistant"`)
-//!
-//! ## Supported Models
-//! - gemini-2.0-flash
-//! - gemini-3.1-flash-image-preview
-//! - gemini-1.5-pro
-//! - gemini-1.5-flash
-
 use super::error::{ProviderError, Result};
 use super::r#trait::{Provider, ProviderStream};
 use super::types::*;
@@ -34,16 +14,8 @@ const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta"
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
-// TCP keepalive: OS-level probes detect silent connection drops without
-// waiting for the 300s request timeout. Critical for streaming.
 const DEFAULT_TCP_KEEPALIVE: Duration = Duration::from_secs(15);
 
-/// The streaming client: same pool and keepalive tuning as the request client,
-/// deliberately NO total request timeout. reqwest's `.timeout()` bounds the
-/// whole exchange including the body read, so on an SSE stream it is a
-/// wall-clock guillotine on healthy responses (#1687). Inter-chunk silence is
-/// guarded at the app level in `brain/agent/service/helpers.rs`; a handshake
-/// that never lands is still bounded by `connect_timeout`.
 fn build_stream_client() -> Client {
     Client::builder()
         .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
@@ -54,11 +26,6 @@ fn build_stream_client() -> Client {
         .expect("Failed to create streaming HTTP client")
 }
 
-/// The NON-streaming request client: same pool and keepalive tuning as the
-/// stream client, plus a total ceiling. That ceiling is a budget on a call that
-/// buffers its whole body (title generation, compaction, `/models`); streams
-/// never touch this client, so `with_timeout` can only ever change how long a
-/// non-streaming call is allowed to hang (#1687).
 fn build_request_client(timeout: Duration) -> Client {
     Client::builder()
         .timeout(timeout)
@@ -70,50 +37,19 @@ fn build_request_client(timeout: Duration) -> Client {
         .expect("Failed to create HTTP client")
 }
 
-/// Google Gemini provider
 #[derive(Clone)]
 pub struct GeminiProvider {
     api_key: String,
     client: Client,
-    /// Client for `stream()`: no total wall-clock ceiling, so a healthy long
-    /// stream is never cut (#1687).
     stream_client: Client,
-    /// The resolved `[providers.gemini] timeout_secs` / `[agent] timeout_secs`
-    /// (#1688), mirrored from the client `with_timeout` rebuilt. `None` means
-    /// the compiled `DEFAULT_TIMEOUT` is what the request client carries.
     request_timeout: Option<Duration>,
-    /// The resolved `stream_idle_timeout_secs` at either tier. Inter-chunk
-    /// silence is enforced in `brain/agent/service/helpers.rs`, which asks the
-    /// provider for this; `None` defers to that file's runtime table.
     stream_idle_timeout: Option<Duration>,
-    /// The resolved thinking-loop guard ceiling in seconds (#1690), from
-    /// `[providers.gemini]` then `[agent]`. `Some(0)` disables the guard for
-    /// this provider, which is why this is seconds rather than a `Duration`.
     thinking_loop_timeout: Option<u64>,
     model: String,
     cached_content_name: Arc<std::sync::Mutex<Option<String>>>,
-    /// User override from `providers.gemini.context_window` in config.toml.
-    /// When set, becomes the compaction budget (overrides agent.context_limit).
     configured_context_window: Option<u32>,
 }
 
-/// Strip JSON-Schema keys that Gemini's `function_declarations.parameters`
-/// validator rejects (issue #99). Gemini accepts a narrow subset of
-/// OpenAPI 3 — built-in tools like `http`, `tool_manage`, etc. declare
-/// `additionalProperties` on dynamic dict fields (headers, query
-/// params) which is valid JSON-Schema and accepted by every other
-/// provider, but Gemini returns 400 INVALID_ARGUMENT
-/// `Unknown name "additionalProperties"`.
-///
-/// Beyond `additionalProperties`, Gemini's schema validator also rejects
-/// `default` and `example` values inside property definitions (e.g. in
-/// `grep.rs` where fields have `"default": false`). These are valid JSON
-/// Schema keywords but not supported in Gemini function declarations.
-///
-/// Walks the schema recursively and removes any of the following keys
-/// from every object node: `additionalProperties`, `default`, `example`.
-/// Other Gemini-incompatible keys (`$ref`, `oneOf`, `nullable`, etc.)
-/// are left alone for now; expand here if real-world usage surfaces them.
 pub(crate) fn sanitize_schema_for_gemini(value: Value) -> Value {
     match value {
         Value::Object(mut map) => {
@@ -134,7 +70,6 @@ pub(crate) fn sanitize_schema_for_gemini(value: Value) -> Value {
 }
 
 impl GeminiProvider {
-    /// Create a new Gemini provider
     pub fn new(api_key: String) -> Self {
         let client = build_request_client(DEFAULT_TIMEOUT);
         let stream_client = build_stream_client();
@@ -152,51 +87,32 @@ impl GeminiProvider {
         }
     }
 
-    /// Set the NON-STREAMING request ceiling and rebuild that client only.
-    ///
-    /// `stream_client` is never touched, so a user raising or lowering
-    /// `timeout_secs` cannot put a wall clock back on an SSE body (#1687).
-    /// Pairs with the `request_timeout()` trait accessor.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.client = build_request_client(timeout);
         self.request_timeout = Some(timeout);
         self
     }
 
-    /// Set the inter-chunk streaming inactivity timeout (#1688/#1689).
-    ///
-    /// Stored rather than baked into a client: the stream loop in
-    /// `helpers.rs` owns the clock and asks the provider for this value,
-    /// falling back to its runtime table when it is `None`.
     pub fn with_stream_idle_timeout(mut self, timeout: Duration) -> Self {
         self.stream_idle_timeout = Some(timeout);
         self
     }
 
-    /// Set the resolved thinking-loop guard ceiling in seconds (#1690).
-    ///
-    /// `0` is a value here, not an absent one: it disables the guard for this
-    /// provider. The factory resolves `[providers.gemini]` → `[agent]` and
-    /// always calls this, so a provider built from config never falls back to
-    /// the `[agent]` read in `brain/agent/service/helpers.rs`.
     pub fn with_thinking_loop_timeout(mut self, secs: u64) -> Self {
         self.thinking_loop_timeout = Some(secs);
         self
     }
 
-    /// Set the default model
     pub fn with_model(mut self, model: String) -> Self {
         self.model = model;
         self
     }
 
-    /// Override the context-window budget from `providers.gemini.context_window`.
     pub fn with_context_window(mut self, context_window: u32) -> Self {
         self.configured_context_window = Some(context_window);
         self
     }
 
-    /// Build the generate content URL for a given model
     fn generate_url(&self, model: &str, stream: bool) -> String {
         if stream {
             format!(
@@ -208,7 +124,6 @@ impl GeminiProvider {
         }
     }
 
-    /// Convert our LLMRequest to the Gemini request format
     fn build_gemini_request(&self, request: &LLMRequest) -> Value {
         let mut contents: Vec<Value> = Vec::new();
         let mut pending_tool_results: Vec<Value> = Vec::new();
@@ -217,10 +132,9 @@ impl GeminiProvider {
             let role = match msg.role {
                 Role::User => "user",
                 Role::Assistant => "model",
-                Role::System => continue, // System messages go into systemInstruction
+                Role::System => continue,
             };
 
-            // Collect parts for this message
             let mut text_parts: Vec<Value> = Vec::new();
             let mut tool_use_parts: Vec<Value> = Vec::new();
             let mut tool_result_parts: Vec<Value> = Vec::new();
@@ -231,7 +145,6 @@ impl GeminiProvider {
                         text_parts.push(serde_json::json!({"text": text}));
                     }
                     ContentBlock::Thinking { .. } => {
-                        // Gemini doesn't use Anthropic-style thinking blocks; skip.
                     }
                     ContentBlock::Image { source } => {
                         let inline_data = match source {
@@ -276,13 +189,11 @@ impl GeminiProvider {
                 }
             }
 
-            // Tool results must be bundled into a "user" message with functionResponse parts
             if !tool_result_parts.is_empty() {
                 pending_tool_results.extend(tool_result_parts);
                 continue;
             }
 
-            // Flush any pending tool results before this message
             if !pending_tool_results.is_empty() {
                 contents.push(serde_json::json!({
                     "role": "user",
@@ -304,7 +215,6 @@ impl GeminiProvider {
             }));
         }
 
-        // Flush any remaining tool results
         if !pending_tool_results.is_empty() {
             contents.push(serde_json::json!({
                 "role": "user",
@@ -319,21 +229,18 @@ impl GeminiProvider {
             }
         });
 
-        // Reuse a previously created cachedContents resource if one is set.
         if let Ok(guard) = self.cached_content_name.lock()
             && let Some(name) = guard.as_ref()
         {
             body["cachedContent"] = serde_json::Value::String(name.clone());
         }
 
-        // System instruction (full: stable brain + runtime suffix)
         if let Some(system) = request.system_full() {
             body["systemInstruction"] = serde_json::json!({
                 "parts": [{"text": system}]
             });
         }
 
-        // Tools
         if let Some(ref tools) = request.tools
             && !tools.is_empty()
         {
@@ -358,7 +265,6 @@ impl GeminiProvider {
         body
     }
 
-    /// Parse a Gemini response JSON into an LLMResponse
     fn parse_response(&self, model: &str, json: Value) -> LLMResponse {
         let mut content_blocks: Vec<ContentBlock> = Vec::new();
         let mut stop_reason = Some(StopReason::EndTurn);
@@ -419,13 +325,11 @@ impl GeminiProvider {
                 cache_creation_tokens,
                 ..Default::default()
             },
-            // Non-streaming path — active streaming time only meaningful for stream_complete.
             streaming_active_secs: None,
             tool_text_leak: false,
         }
     }
 
-    /// Handle API error response
     async fn handle_error(&self, response: reqwest::Response) -> ProviderError {
         let status = response.status().as_u16();
         if let Ok(body) = response.json::<Value>().await {
@@ -449,11 +353,7 @@ impl GeminiProvider {
         }
     }
 
-    /// Create or reuse a cachedContents resource for prompt caching.
-    /// Gemini prompt caching works by creating a named cachedContents resource
-    /// via a separate API call, then referencing it in subsequent generateContent requests.
     async fn ensure_cached_content(&self, system: &str, tools: &[Tool]) -> Result<()> {
-        // Check if we already have a cached content name
         {
             let guard = self.cached_content_name.lock().unwrap();
             if guard.is_some() {
@@ -484,7 +384,7 @@ impl GeminiProvider {
                         .collect(),
                 )
             },
-            ttl: Some("3600s".to_string()), // 1 hour TTL
+            ttl: Some("3600s".to_string()),
         };
 
         let url = format!("{}/cachedContents", GEMINI_BASE_URL);
@@ -500,7 +400,6 @@ impl GeminiProvider {
 
         let status = response.status();
         if !status.is_success() {
-            // Non-fatal: log the error and return without caching
             let error_text = response.text().await.unwrap_or_default();
             tracing::warn!(
                 "Failed to create cachedContent for Gemini (status={}): {}",
@@ -512,9 +411,7 @@ impl GeminiProvider {
 
         let cached_response: CachedContentResponse = response.json().await?;
 
-        // Store the cached content name for future requests
         if let Ok(mut guard) = self.cached_content_name.lock() {
-            // The name comes back as "cachedContents/xxxxxx" — use it as-is
             tracing::info!(
                 "Gemini cachedContent created: name={}, tokens={:?}",
                 cached_response.name,
@@ -542,7 +439,6 @@ impl Provider for GeminiProvider {
             message_count
         );
 
-        // Create cachedContent on first request if system prompt exists
         if let (Some(system), Some(tools)) = (request.system_full(), request.tools.as_ref())
             && !tools.is_empty()
             && let Err(e) = self.ensure_cached_content(&system, tools).await
@@ -604,7 +500,6 @@ impl Provider for GeminiProvider {
             message_count
         );
 
-        // Create cachedContent on first request if system prompt exists
         if let (Some(system), Some(tools)) = (request.system_full(), request.tools.as_ref())
             && !tools.is_empty()
             && let Err(e) = self.ensure_cached_content(&system, tools).await
@@ -615,9 +510,6 @@ impl Provider for GeminiProvider {
         let body = self.build_gemini_request(&request);
         let url = self.generate_url(&model, true);
         let retry_config = RetryConfig::default();
-        // Bound ONE send's connect + TLS + response headers (#680/#682). The
-        // budget is per attempt, so a retry's backoff sleep is charged to the
-        // retry policy and never to this clock.
         let send_budget = crate::agent::service::helpers::send_handshake_timeout_for(
             false,
             self.base_url(),
@@ -654,7 +546,6 @@ impl Provider for GeminiProvider {
         let byte_stream = response.bytes_stream();
         let buffer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
 
-        // Track accumulated state for tool calls across chunks
         let state = std::sync::Arc::new(std::sync::Mutex::new(GeminiStreamState {
             emitted_message_start: false,
             accumulated_text: String::new(),
@@ -704,7 +595,6 @@ impl Provider for GeminiProvider {
                                     }
                                 };
 
-                                // Emit MessageStart once
                                 if !st.emitted_message_start {
                                     st.emitted_message_start = true;
                                     events.push(Ok(StreamEvent::MessageStart {
@@ -760,7 +650,6 @@ impl Provider for GeminiProvider {
                                             let tool_idx = st.tool_call_count;
                                             st.tool_call_count += 1;
 
-                                            // Emit tool use as a new content block
                                             events.push(Ok(StreamEvent::ContentBlockStop {
                                                 index: 0,
                                             }));
@@ -779,7 +668,6 @@ impl Provider for GeminiProvider {
                                     }
                                 }
 
-                                // Capture token usage from usageMetadata
                                 if let Some(usage) = json["usageMetadata"].as_object() {
                                     if let Some(v) = usage.get("promptTokenCount") {
                                         st.input_tokens = v.as_u64().unwrap_or(0) as u32;
@@ -840,7 +728,6 @@ impl Provider for GeminiProvider {
     }
 
     async fn fetch_models(&self) -> Vec<String> {
-        // Fetch live model list from Gemini models API
         let url = format!("{}/models?pageSize=100", GEMINI_BASE_URL);
 
         #[derive(serde::Deserialize)]
@@ -867,14 +754,12 @@ impl Provider for GeminiProvider {
                             .unwrap_or_default()
                             .into_iter()
                             .map(|m| {
-                                // Strip "models/" prefix from name like "models/gemini-2.0-flash"
                                 m.name
                                     .strip_prefix("models/")
                                     .unwrap_or(&m.name)
                                     .to_string()
                             })
                             .filter(|m| {
-                                // Only surfacing generative text/multimodal models
                                 m.contains("gemini") || m.contains("gemma")
                             })
                             .collect();
@@ -918,7 +803,6 @@ impl Provider for GeminiProvider {
     }
 
     fn calculate_cost(&self, model: &str, input_tokens: u32, output_tokens: u32) -> f64 {
-        // Gemini 2.0 Flash pricing: $0.075/M input, $0.30/M output (≤128k)
         match model {
             m if m.contains("flash") => {
                 let input_cost = (input_tokens as f64 / 1_000_000.0) * 0.075;
@@ -939,13 +823,9 @@ impl Provider for GeminiProvider {
     }
 }
 
-/// Streaming state persisted across SSE chunks
 struct GeminiStreamState {
     emitted_message_start: bool,
     accumulated_text: String,
-    /// Count of tool calls emitted so far this stream, used only to index
-    /// successive ContentBlockStart events; the calls themselves are emitted
-    /// inline, never re-read, so we track the count rather than the payloads.
     tool_call_count: usize,
     input_tokens: u32,
     output_tokens: u32,
@@ -958,9 +838,6 @@ struct GeminiPart {
     text: String,
 }
 
-// ── Prompt caching structs ──────────────────────────────────────────────
-
-/// Request body for POST /v1beta/cachedContents
 #[derive(Serialize)]
 struct CachedContentRequest {
     model: String,
@@ -987,7 +864,6 @@ struct CachedContentFunctionDecl {
     parameters: Value,
 }
 
-/// Response from POST /v1beta/cachedContents
 #[derive(Deserialize)]
 struct CachedContentResponse {
     name: String,

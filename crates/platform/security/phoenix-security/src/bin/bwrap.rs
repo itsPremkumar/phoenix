@@ -22,8 +22,6 @@ fn main() {
         .collect::<Vec<*const c_char>>();
     argv_ptrs.push(std::ptr::null());
 
-    // SAFETY: We provide a null-terminated argv vector whose pointers remain
-    // valid for the duration of the call.
     let exit_code = unsafe { bwrap_main(cstrings.len() as libc::c_int, argv_ptrs.as_ptr()) };
     std::process::exit(exit_code);
 }

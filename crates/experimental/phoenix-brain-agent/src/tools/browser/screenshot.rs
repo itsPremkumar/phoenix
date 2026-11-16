@@ -1,5 +1,3 @@
-//! browser_screenshot — Capture a screenshot of the current page.
-
 use super::manager::BrowserManager;
 use crate::tools::error::Result;
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -61,13 +59,6 @@ impl Tool for BrowserScreenshotTool {
             Err(e) => return Ok(ToolResult::error(format!("Browser error: {e}"))),
         };
 
-        // Pre-flight health check. `page.url()` is a cheap CDP call that
-        // round-trips the underlying connection — if it fails the page is
-        // not responding (CDP handler task exited, browser process died,
-        // tab was closed externally, etc.). Without this the screenshot
-        // call below would either hang or return a generic
-        // "Screenshot failed: {e}" with no signal whether the page was
-        // dead or the capture itself failed.
         if let Err(e) = page.url().await {
             return Ok(ToolResult::error(format!(
                 "Screenshot failed: page is not responding (CDP connection may be dead). \
@@ -77,7 +68,6 @@ impl Tool for BrowserScreenshotTool {
         }
 
         let bytes = if let Some(sel) = selector {
-            // Screenshot a specific element
             let element = match super::manager::resolve_element(&page, sel).await {
                 Ok(el) => el,
                 Err(e) => return Ok(ToolResult::error(format!("Element '{sel}' not found: {e}"))),
@@ -92,7 +82,6 @@ impl Tool for BrowserScreenshotTool {
                 Err(e) => return Ok(ToolResult::error(format!("Element screenshot failed: {e}"))),
             }
         } else {
-            // Full page screenshot
             match page
                 .screenshot(
                     chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotParams::builder()
@@ -108,20 +97,6 @@ impl Tool for BrowserScreenshotTool {
             }
         };
 
-        // No-op repeat detection: if the bytes hash matches the previous
-        // capture for this session, the page hasn't changed since the last
-        // screenshot. Send the agent an actionable error instead of a 25KB
-        // duplicate image — saves context tokens AND breaks the
-        // screenshot-spam pattern at the tool layer (semantic-loop
-        // detection in tool_loop.rs handles it from the agent side too,
-        // this is the defense-in-depth half).
-        //
-        // Only applies to full-page screenshots: an element screenshot can
-        // legitimately repeat for different selectors against a stable
-        // page, so we don't dedupe those.
-        //
-        // After 3 consecutive identical captures, force-break with a hard
-        // error to stop the screenshot loop entirely (#664).
         if selector.is_none() {
             let hash = BrowserManager::hash_screenshot_bytes(&bytes);
             if Some(hash) == self.manager.last_screenshot_hash(context.session_id).await {

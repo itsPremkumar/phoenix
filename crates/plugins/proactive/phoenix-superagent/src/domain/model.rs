@@ -1,5 +1,3 @@
-//! Core Domain Model Entities for Phoenix Superagent.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,7 +7,6 @@ use super::{
     stage::{ReportStatus, TicketStage},
 };
 
-/// Type of integration source stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
@@ -23,11 +20,6 @@ pub enum SourceKind {
     AgentToAgent,
 }
 
-/// An integration source instance.
-///
-/// Option fields are skipped (rather than serialized as JSON `null`) when
-/// absent: the SurrealDB SCHEMAFULL columns they land in are `option<...>`
-/// and an explicit JSON `null` is rejected on `CONTENT` writes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
@@ -42,7 +34,6 @@ pub struct Source {
     pub updated_at: DateTime<Utc>,
 }
 
-/// An immutable, structured trigger ingested from a source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Trigger {
     pub id: String,
@@ -57,9 +48,6 @@ pub struct Trigger {
     pub received_at: DateTime<Utc>,
 }
 
-/// A conversation or activity thread grouping related triggers in time order.
-/// Option fields are skipped when absent (see [`Source`]: the SCHEMAFULL
-/// columns are `option<...>` and JSON `null` is rejected on writes).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Thread {
     pub id: String,
@@ -71,7 +59,6 @@ pub struct Thread {
     pub last_trigger_at: DateTime<Utc>,
 }
 
-/// Specialization domain for an authorized ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TicketDomain {
@@ -98,7 +85,6 @@ impl std::fmt::Display for TicketDomain {
     }
 }
 
-/// A structured question posed to a human when an agent needs a decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attention {
     pub question_id: String,
@@ -107,8 +93,6 @@ pub struct Attention {
     pub posed_at: DateTime<Utc>,
 }
 
-/// Progress report emitted by a Worker assignment.
-/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssignmentReport {
     pub status: ReportStatus,
@@ -120,8 +104,6 @@ pub struct AssignmentReport {
     pub reported_at: DateTime<Utc>,
 }
 
-/// The Ticket: Aggregate root representing authorized autonomous work.
-/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -151,7 +133,6 @@ impl Ticket {
     }
 }
 
-/// Status of an Assignment binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssignmentStatus {
@@ -160,8 +141,6 @@ pub enum AssignmentStatus {
     Ended,
 }
 
-/// The Assignment: Binding of a Ticket to an isolated worker session.
-/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Assignment {
     pub id: String,
@@ -177,8 +156,6 @@ pub struct Assignment {
     pub latest_report: Option<AssignmentReport>,
 }
 
-/// Outbox item for at-least-once external messaging delivery.
-/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxItem {
     pub id: String,

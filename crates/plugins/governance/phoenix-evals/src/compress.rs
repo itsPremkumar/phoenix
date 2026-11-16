@@ -1,39 +1,16 @@
-//! The trajectory compressor.
-//!
-//! A trajectory is the record of a run: the system message, the user's turns, the
-//! assistant's turns and the tool calls in between. It is valuable as training data and
-//! expensive as context.
-//!
-//! The compressor protects two ends and summarises the middle:
-//!
-//! - the **head** — the system message, the first user turn, the first assistant turn and
-//!   the first tool result. These are what the trajectory *is*;
-//! - the **tail** — the last `n` turns, which are the context the next turn would need.
-//!
-//! Two rules make the result usable:
-//!
-//! 1. A tool call and its result are never separated. A result whose call is gone is noise.
-//! 2. The summary replaces whole turns, so the turn count stays meaningful.
-
 use serde::{Deserialize, Serialize};
 
-/// One turn of a trajectory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
-    /// Who spoke: `system`, `human`, `assistant` or `tool`.
     pub role: String,
-    /// What was said.
     pub content: String,
-    /// The tool this turn calls, for an assistant turn that calls one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
-    /// The call this turn answers, for a tool turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
 }
 
 impl Turn {
-    /// A plain turn.
     pub fn new(role: &str, content: impl Into<String>) -> Self {
         Self {
             role: role.to_string(),
@@ -43,20 +20,15 @@ impl Turn {
         }
     }
 
-    /// Whether this turn is a tool result.
     pub fn is_tool_result(&self) -> bool {
         self.role == "tool"
     }
 }
 
-/// How the compressor is configured.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompressConfig {
-    /// How many turns at the head are protected.
     pub head_turns: usize,
-    /// How many turns at the tail are protected.
     pub tail_turns: usize,
-    /// The largest summary, in characters.
     pub max_summary_chars: usize,
 }
 
@@ -70,24 +42,16 @@ impl Default for CompressConfig {
     }
 }
 
-/// A compressed trajectory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompressedTrajectory {
-    /// The protected head.
     pub head: Vec<Turn>,
-    /// The summary of the middle, when there was one.
     pub summary: Option<String>,
-    /// The protected tail.
     pub tail: Vec<Turn>,
-    /// How many turns the middle held.
     pub summarised_turns: usize,
-    /// How many characters the middle held.
     pub summarised_chars: usize,
 }
 
 impl CompressedTrajectory {
-    /// The compressed trajectory as turns again: the head, the summary as a human turn, and
-    /// the tail.
     pub fn to_turns(&self) -> Vec<Turn> {
         let mut turns = self.head.clone();
         if let Some(summary) = &self.summary {
@@ -98,11 +62,6 @@ impl CompressedTrajectory {
     }
 }
 
-/// Compress a trajectory.
-///
-/// The middle is summarised by `summarize`, which is given the turns to summarise. The
-/// function returns the middle as it is when there is nothing to summarise, so a caller
-/// always gets a usable trajectory.
 pub fn compress<F>(turns: &[Turn], config: &CompressConfig, summarize: F) -> CompressedTrajectory
 where
     F: FnOnce(&[Turn]) -> String,
@@ -122,9 +81,6 @@ where
     let tail = turns[tail_start..].to_vec();
     let middle = &turns[head_end..tail_start];
 
-    // A tool result whose call is in the middle must not be separated from it. When the
-    // boundary falls between a call and its result, the result moves into the middle, so the
-    // pair stays together.
     let (middle, tail) = keep_tool_pairs_together(&middle, &tail);
 
     let summarised_chars: usize = middle.iter().map(|turn| turn.content.len()).sum();
@@ -143,10 +99,6 @@ where
     }
 }
 
-/// Move a leading tool result into the middle so it stays with its call.
-///
-/// The call is in the head and the result would start the tail; keeping the result with the
-/// call is what makes the tail readable.
 fn keep_tool_pairs_together(middle: &[Turn], tail: &[Turn]) -> (Vec<Turn>, Vec<Turn>) {
     let mut middle = middle.to_vec();
     let mut tail = tail.to_vec();
@@ -154,7 +106,6 @@ fn keep_tool_pairs_together(middle: &[Turn], tail: &[Turn]) -> (Vec<Turn>, Vec<T
         if !first.is_tool_result() {
             break;
         }
-        // The result belongs to a call that is already in the middle, so it moves back.
         let call_id = first.tool_call_id.clone();
         let has_call = middle.iter().any(|turn| {
             turn.tool_call.as_deref() == call_id.as_deref() && turn.tool_call.is_some()
@@ -167,10 +118,6 @@ fn keep_tool_pairs_together(middle: &[Turn], tail: &[Turn]) -> (Vec<Turn>, Vec<T
     (middle, tail)
 }
 
-/// The deterministic summary of a set of turns.
-///
-/// It is deliberately plain: it says who said what. A summary that invents a conclusion is
-/// worse than one that quotes.
 pub fn plain_summary(turns: &[Turn]) -> String {
     let mut lines = Vec::new();
     for turn in turns {
@@ -245,7 +192,6 @@ mod tests {
         trajectory.push(Turn::new("human", "next"));
 
         let compressed = compress(&trajectory, &config, plain_summary);
-        // The result is in the middle with its call, not alone at the start of the tail.
         let tail_ids: Vec<_> = compressed
             .tail
             .iter()

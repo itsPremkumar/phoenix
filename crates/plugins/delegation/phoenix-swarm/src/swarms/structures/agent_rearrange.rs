@@ -1,11 +1,3 @@
-//! `AgentRearrange` — the flow-DSL orchestrator (`swarms/structs/agent_rearrange.py` port).
-//!
-//! A flow string like `"researcher -> analyst, critic -> writer"` declares steps
-//! separated by `->` with parallel agents inside a step separated by `,`.
-//! Execution: for each loop, steps run in order; parallel steps run concurrently;
-//! every agent reads the shared conversation as typed turns and contributes only
-//! its final answer.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -16,8 +8,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Parse a flow string into ordered steps of parallel agent groups.
-/// `"a -> b, c -> d"` becomes `[["a"], ["b", "c"], ["d"]]`.
 pub fn parse_flow(flow: &str) -> Result<Vec<Vec<String>>> {
     let steps: Vec<Vec<String>> = flow
         .split("->")
@@ -36,7 +26,6 @@ pub fn parse_flow(flow: &str) -> Result<Vec<Vec<String>>> {
     Ok(steps)
 }
 
-/// An agent-flow orchestrator.
 pub struct AgentRearrange {
     ctx: SwarmContext,
     name: String,
@@ -51,7 +40,6 @@ pub struct AgentRearrange {
 }
 
 impl AgentRearrange {
-    /// Build a rearrange swarm; validates that the flow references known agents.
     pub fn new(
         ctx: SwarmContext,
         name: impl Into<String>,
@@ -99,7 +87,6 @@ impl AgentRearrange {
         &self.steps
     }
 
-    /// Human-readable execution plan without invoking any LLM (`explain`).
     pub fn explain(&self) -> String {
         let mut lines = vec![format!("Flow: {}", self.flow)];
         for (idx, step) in self.steps.iter().enumerate() {
@@ -143,7 +130,6 @@ impl AgentRearrange {
         Some(lines.join("\n"))
     }
 
-    /// Run one step (sequential or parallel) and record answers in `conversation`.
     async fn run_step(
         &self,
         conversation: &Arc<Conversation>,

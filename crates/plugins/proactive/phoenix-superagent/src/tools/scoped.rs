@@ -1,5 +1,3 @@
-//! One registered tool identity, dispatched to its host-owned project context.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;

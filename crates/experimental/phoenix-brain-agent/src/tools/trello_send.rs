@@ -1,8 +1,3 @@
-//! Trello Send Tool
-//!
-//! Agent-callable tool for proactive Trello card and board operations.
-//! Uses the shared `TrelloState` to build a client from stored credentials.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use crate::shim::channels::trello::TrelloState;
@@ -11,7 +6,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Tool that performs Trello operations on behalf of the agent.
 pub struct TrelloSendTool {
     trello_state: Arc<TrelloState>,
 }
@@ -191,7 +185,6 @@ impl Tool for TrelloSendTool {
                     }
                 };
 
-                // Split long comments
                 let chunks = crate::channels::trello::handler::split_comment(text, 4000);
                 for chunk in &chunks {
                     if let Err(e) = client.add_comment_to_card(card_id, chunk).await {

@@ -1,13 +1,3 @@
-//! The memory service: one record store for every kind of agent memory.
-//!
-//! The service owns the *persistence and retrieval* of memories. It does not own the
-//! policy of when to write them (that belongs to the agent loop) nor the meaning of a
-//! memory (that belongs to the model). What it does own is the contract the
-//! specification asks for: typed records, stable identifiers, provenance, temporal
-//! metadata, relevance signals, deduplication, conflict detection, confidence and
-//! uncertainty, expiration, consolidation, context budgeting, invalidation, isolation
-//! and inspection.
-
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
@@ -20,11 +10,6 @@ use crate::content_hash;
 use crate::policy::{Affect, MemoryState, Provenance, ProvenanceSource, RelationKind};
 use crate::types::MemoryType;
 
-/// Classification of a stored memory.
-///
-/// This is the original, coarse classification. It is kept because it is part of the
-/// public API and because it still describes the *shape* of a record. The fine-grained
-/// classification is [`MemoryType`], which every record now carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryKind {
@@ -53,7 +38,6 @@ impl MemoryKind {
         }
     }
 
-    /// The fine-grained type this kind belongs to.
     pub fn memory_type(&self) -> MemoryType {
         match self {
             MemoryKind::Semantic => MemoryType::Semantic,
@@ -64,18 +48,14 @@ impl MemoryKind {
     }
 }
 
-/// A single memory record as exposed to callers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryItem {
     pub id: String,
-    /// The fine-grained memory type.
     pub memory_type: MemoryType,
-    /// The coarse kind, kept for compatibility with the original API.
     pub kind: MemoryKind,
     pub scope: String,
     pub workspace: Option<String>,
     pub agent_id: Option<String>,
-    /// A stable key inside the scope. A keyed record is updated in place.
     pub key: Option<String>,
     pub content: String,
     pub summary: Option<String>,
@@ -84,67 +64,42 @@ pub struct MemoryItem {
     pub source_ref: Option<String>,
     pub confidence: f64,
     pub salience: f64,
-    /// How much the record matters, independent of how relevant it is right now.
     pub importance: f64,
-    /// How unsure the system is about the record, in `[0, 1]`.
     pub uncertainty: f64,
-    /// The emotional tone of the record.
     pub affect: Affect,
-    /// The lifecycle state of the record.
     pub state: MemoryState,
-    /// The chain of sources that produced the record.
     pub provenance: Provenance,
-    /// When the record started being true.
     pub valid_from: Option<String>,
-    /// When the record stopped being true.
     pub valid_to: Option<String>,
-    /// When the system learned the record.
     pub observed_at: Option<String>,
-    /// The last time the record was retrieved.
     pub accessed_at: Option<String>,
-    /// How often the record has been retrieved.
     pub access_count: i64,
-    /// How many times a procedure was followed successfully.
     pub success_count: i64,
-    /// How many times a procedure was followed unsuccessfully.
     pub failure_count: i64,
-    /// When the record was last used. This resets its decay.
     pub last_reinforced_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub expires_at: Option<String>,
     pub content_hash: Option<String>,
-    /// Whether a vector is stored for the record.
     pub embedded: bool,
 }
 
-/// A search result with its relevance signals.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
     pub item: MemoryItem,
-    /// Score in [0,1] combining keyword presence and salience; higher is better.
     pub score: f64,
 }
 
 pub use phoenix_storage_surrealdb::records::PendingMemoryProposal;
 
-/// A node in the memory tree.
-///
-/// The tree is a *view* over the flat memory table, not a second storage system. It
-/// answers "what is in here?" without a text query, which is the question a tree
-/// answers and a search cannot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryTreeNode {
-    /// The label of this node: a scope, a kind, a tag, or an item identifier.
     pub label: String,
-    /// How deep in the tree this node sits.
     pub level: TreeLevel,
-    /// How many items this node covers, including everything beneath it.
     pub count: usize,
     pub children: Vec<MemoryTreeNode>,
 }
 
-/// The levels of the memory tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TreeLevel {
@@ -165,14 +120,10 @@ impl TreeLevel {
     }
 }
 
-/// The most items a tree request may consider.
 pub const MAX_TREE_ITEMS: usize = 1_000;
-/// The deepest tree a request may produce.
 pub const MAX_TREE_DEPTH: usize = 4;
 
 impl MemoryService {
-    /// The authenticated owner bound to the underlying repository, defaulting
-    /// to `"local"` on un-scoped or SQLite compatibility stores.
     pub fn owner_id(&self) -> String {
         self.store
             .repository_owner_id()
@@ -222,8 +173,6 @@ impl MemoryService {
             .as_deref()
             .map(|span| self.redactor.redact(span));
 
-        // Reuse the public write path's validation/redaction for content and
-        // stable source identifiers before handing data to the substrate.
         let screened = sanitize_memory_write(
             MemoryWrite {
                 memory_type: Some(memory_type),
@@ -287,10 +236,6 @@ impl MemoryService {
         Ok(request)
     }
 
-    /// Write a typed record through the canonical substrate when the backing
-    /// repository supports it. Input is screened with the same capture policy
-    /// and redactor as the compatibility memory writer, while the repository
-    /// supplies the authoritative owner scope.
     pub async fn remember_substrate_record(
         &self,
         request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
@@ -299,14 +244,6 @@ impl MemoryService {
         self.store.remember_substrate_record(&request).await
     }
 
-    /// Write a typed record through the canonical substrate, running first-write
-    /// reconciliation (`lifecycle_jobs::reconciler`) when `about` is non-empty
-    /// and the record is a reconcilable semantic assertion (`knowledge`,
-    /// `identity`, `instructions`, `procedural`, `case`) above the calibration
-    /// floor.
-    ///
-    /// Episodic, context, and summary records are append-only or replaced by
-    /// dedicated primitives, so they go directly through `remember_substrate_record`.
     pub async fn reconcile_or_remember_substrate_record(
         &self,
         request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
@@ -393,20 +330,10 @@ impl MemoryService {
         Ok(ReconcileOutcome::committed(Some(id)))
     }
 
-    /// Soft-forget a record (`state = 'forgotten'`) in the canonical substrate or
-    /// compatibility repository. Records remain available for audit and export.
-    ///
-    /// Substrate hosts forget through the substrate's guarded soft-forget, which
-    /// refuses already-forgotten records. Compatibility backends patch through the
-    /// legacy state writer, so this method mirrors the same guard itself: an
-    /// unknown or already-withdrawn id reports `false` instead of a second
-    /// success.
     pub async fn forget_substrate_or_invalidate(&self, id: &str) -> Result<bool> {
         if let Some(forgotten) = self.store.forget_substrate_record(id).await? {
             return Ok(forgotten);
         }
-        // Compatibility fallback: only a live withdrawal counts. A record that is
-        // missing or already `forgotten` must not report a fresh success.
         match self.get(id).await? {
             Some(item) if item.state != MemoryState::Forgotten => {
                 self.invalidate(id, MemoryState::Forgotten).await
@@ -415,9 +342,6 @@ impl MemoryService {
         }
     }
 
-    /// Replace the active working-context snapshot for one thread. The storage
-    /// repository binds the owner; this method applies capture policy, redaction,
-    /// embedding and a bounded default session lifetime before writing.
     pub async fn replace_working_context_record(
         &self,
         thread_id: &str,
@@ -463,12 +387,6 @@ impl MemoryService {
             .await
     }
 
-    /// Promote a bounded sensory frame into the canonical substrate as an
-    /// immutable episodic observation (`pillar = 'experiential'`,
-    /// `category = 'episodic'`, `source_kind = 'sensory'`).
-    ///
-    /// Raw blobs are never stored in `memory_item`; only a redacted, bounded
-    /// text summary (capped at 4 KiB) is persisted.
     pub async fn promote_sensory_frame(
         &self,
         frame_id: &str,
@@ -523,8 +441,6 @@ impl MemoryService {
         self.remember_substrate_record(req).await
     }
 
-    /// Capture a bounded milestone episode from a subagent batch, workflow step,
-    /// or bot journal entry without writing high-frequency token stream noise.
     pub async fn record_milestone_episode(
         &self,
         source_kind: &str,
@@ -576,13 +492,6 @@ impl MemoryService {
         self.remember_substrate_record(req).await
     }
 
-    /// Record a procedural execution outcome on the canonical substrate and, if
-    /// repeated failures push the procedure's confidence below the calibration
-    /// floor (`fail_count >= 3` and `confidence < 0.35`), synthesize a linked
-    /// failure-recovery lesson (`pillar = 'experiential'`, `category = 'knowledge'`,
-    /// `source_kind = 'failure_recovery'`) connected via a `supports` edge.
-    ///
-    /// Returns `(updated_confidence, optional_lesson_record_id)`.
     pub async fn record_procedural_outcome_with_lesson(
         &self,
         record_id: &str,
@@ -662,11 +571,6 @@ impl MemoryService {
         Ok((confidence, None))
     }
 
-    /// Build the memory tree, optionally rooted at one scope.
-    ///
-    /// The tree is bounded twice: by the number of items considered and by the depth
-    /// rendered. A tree that grows without limit is not a summary, it is the whole
-    /// store again.
     pub async fn tree(
         &self,
         scope: Option<&str>,
@@ -695,7 +599,6 @@ impl MemoryService {
             .filter(|item| self.retrieval_enabled(item.memory_type))
             .collect();
 
-        // Group by scope, then kind, then tag.
         let mut scopes: BTreeMap<String, BTreeMap<String, BTreeMap<String, Vec<&MemoryItem>>>> =
             BTreeMap::new();
         for item in &items {
@@ -768,8 +671,6 @@ impl MemoryService {
     }
 }
 
-/// The tag bucket an item falls into. An item with no tags sits in one shared bucket
-/// rather than in a bucket per item, which would make the tree a list.
 fn tag_bucket(item: &MemoryItem) -> String {
     if item.tags.is_empty() {
         "untagged".to_string()
@@ -778,7 +679,6 @@ fn tag_bucket(item: &MemoryItem) -> String {
     }
 }
 
-/// Render a memory tree as an indented outline.
 pub fn render_tree(node: &MemoryTreeNode, max_depth: usize) -> String {
     fn walk(node: &MemoryTreeNode, depth: usize, max_depth: usize, out: &mut String) {
         let indent = "  ".repeat(depth);
@@ -801,22 +701,12 @@ pub struct MemoryContext {
     pub memory_ids: Vec<String>,
 }
 
-/// Optional embedder used to rerank keyword candidates semantically.
-///
-/// The trait lives in `phoenix-models`, beside the other provider abstractions, and is
-/// re-exported here so the memory crate's callers have one import.
 pub use phoenix_models::embeddings::Embedder;
 
-/// Cosine similarity between two equal-length vectors.
 pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
     phoenix_storage_surrealdb::records::memory_records::cosine(a, b)
 }
 
-/// A request to write one memory record.
-///
-/// Every field is optional except the content: the service fills the rest from the
-/// memory type's policy, so a caller that only knows "this is a fact" does not have to
-/// invent a retention window.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryWrite {
     pub memory_type: Option<MemoryType>,
@@ -836,13 +726,11 @@ pub struct MemoryWrite {
     pub provenance: Provenance,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
-    /// The emotional tone of the record.
     pub affect: Affect,
     pub expires_at: Option<String>,
 }
 
 impl MemoryWrite {
-    /// A write of `content` with the given type.
     pub fn new(memory_type: MemoryType, content: impl Into<String>) -> Self {
         MemoryWrite {
             memory_type: Some(memory_type),
@@ -851,25 +739,21 @@ impl MemoryWrite {
         }
     }
 
-    /// A write in one scope.
     pub fn in_scope(mut self, scope: impl Into<String>) -> Self {
         self.scope = Some(scope.into());
         self
     }
 
-    /// A write with a stable key inside its scope.
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
     }
 
-    /// A write with a provenance chain.
     pub fn with_provenance(mut self, provenance: Provenance) -> Self {
         self.provenance = provenance;
         self
     }
 
-    /// A write with a summary.
     pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
         self.summary = Some(summary.into());
         self
@@ -886,8 +770,6 @@ fn validate_memory_identifier(redactor: &Redactor, field: &str, value: Option<&s
 }
 
 fn sanitize_memory_write(mut request: MemoryWrite, redactor: &Redactor) -> Result<MemoryWrite> {
-    // These fields participate in ownership, lookup, or stable-key semantics. Redacting
-    // them would silently move a record or merge unrelated records, so refuse them.
     validate_memory_identifier(redactor, "scope", request.scope.as_deref())?;
     validate_memory_identifier(redactor, "workspace", request.workspace.as_deref())?;
     validate_memory_identifier(redactor, "agent id", request.agent_id.as_deref())?;
@@ -901,8 +783,6 @@ fn sanitize_memory_write(mut request: MemoryWrite, redactor: &Redactor) -> Resul
     )?;
     validate_memory_identifier(redactor, "valid-to timestamp", request.valid_to.as_deref())?;
 
-    // Content is sanitized before validation, hashing, deduplication, indexing,
-    // embeddings, or persistence. No downstream projection can reintroduce the input.
     request.content = redactor.redact(&request.content);
     request.summary = request.summary.map(|summary| redactor.redact(&summary));
     request.tags = request
@@ -930,20 +810,15 @@ fn sanitize_memory_write(mut request: MemoryWrite, redactor: &Redactor) -> Resul
     Ok(request)
 }
 
-/// Persistence and retrieval for agent memory.
 #[derive(Clone)]
 pub struct MemoryService {
     store: Arc<dyn MemoryRepository>,
     embedder: Option<Arc<dyn Embedder>>,
     redactor: Arc<Redactor>,
     policy: Arc<std::sync::RwLock<MemoryPolicySettings>>,
-    /// Whether a record fades when it is not used.
     decay_enabled: bool,
 }
 
-/// Retention policy shared by cloned/owner-scoped service handles. Keeping this policy
-/// behind a small lock lets a host update retention without rebuilding the repository,
-/// embedder, retrieval plugins, or owner-scoped views.
 #[derive(Debug, Clone, Default)]
 struct MemoryPolicySettings {
     global_days: Option<u64>,
@@ -982,10 +857,6 @@ impl MemoryService {
         Self::with_repository(store)
     }
 
-    /// Build the policy and retrieval service over any Phoenix memory repository.
-    ///
-    /// The same memory workflows can now run against the SQLite reference backend or a
-    /// native SurrealDB adapter without making API and agent code backend-specific.
     pub fn with_repository(store: Arc<dyn MemoryRepository>) -> Self {
         Self {
             store,
@@ -996,38 +867,23 @@ impl MemoryService {
         }
     }
 
-    /// Use the host's process-shared redactor for every durable memory write.
-    ///
-    /// Hosts can register known credential values once and pass the same redactor to
-    /// memory, event, and logging boundaries. Shape-based redaction remains enabled
-    /// even when no explicit values are registered.
     pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
         self.redactor = redactor;
         self
     }
 
-    /// Redact credential-shaped material at an adjacent memory write boundary.
     pub fn redact_text(&self, value: &str) -> String {
         self.redactor.redact(value)
     }
 
-    /// Redact text values and secret-named fields in a structured memory payload.
     pub fn redact_value(&self, value: &serde_json::Value) -> serde_json::Value {
         self.redactor.redact_json(value)
     }
 
-    /// Reject credential-shaped values in scope/key fields whose meaning depends on
-    /// their exact value. Redacting one would change ownership or merge records.
     pub fn validate_identifier(&self, field: &str, value: &str) -> Result<()> {
         validate_memory_identifier(&self.redactor, field, Some(value))
     }
 
-    /// Apply the shared memory policy from Phoenix configuration.
-    ///
-    /// All hosts use this single entry point so retention, per-type capture and
-    /// retrieval switches, and decay have identical semantics in the agent, API,
-    /// CLI, and plugin runtime. The embedder is configured separately because its
-    /// provider and model settings live outside `MemoryConfig`.
     pub fn with_configured_policy(self, config: &phoenix_config::MemoryConfig) -> Self {
         self.with_retention_days(config.retention_days)
             .with_type_retention_days(config.type_retention_days.clone())
@@ -1038,38 +894,22 @@ impl MemoryService {
             .with_decay_enabled(config.decay_enabled)
     }
 
-    /// Return the repository behind this service view.
-    ///
-    /// API routes that expose adjacent memory domains use this accessor so they share the
-    /// same owner-scoped backend as ordinary memory reads and writes.
     pub fn repository(&self) -> Arc<dyn MemoryRepository> {
         self.store.clone()
     }
 
-    /// The canonical agent-memory substrate sharing this service's engine, when
-    /// the underlying repository owns a SurrealDB engine.
-    ///
-    /// This is the Wave-5 seam for the panel and the HTTP surface: it never opens
-    /// a second datastore, so a substrate write and a service read see the same
-    /// `memory_item` rows.
     pub fn substrate(
         &self,
     ) -> Option<phoenix_storage_surrealdb::memory_substrate::MemorySubstrate> {
         self.store.memory_substrate()
     }
 
-    /// Return a service view whose repository is restricted to one owner.
-    ///
-    /// Database adapters must enforce the owner at the storage boundary. The API uses
-    /// this to bind each request to its authenticated principal before reading memory.
     pub fn for_owner(&self, owner_id: &str) -> Self {
         let mut scoped = self.clone();
         scoped.store = self.store.scoped_to(owner_id);
         scoped
     }
 
-    /// Keep repository, retention, redaction and access policy while refusing
-    /// unaccounted provider calls in a bounded host execution context.
     pub fn for_local_retrieval(&self) -> Self {
         let mut scoped = self.clone();
         if scoped
@@ -1082,35 +922,21 @@ impl MemoryService {
         scoped
     }
 
-    /// Turn the forgetting curve on or off.
-    ///
-    /// With the curve off, every record keeps its full strength and a memory store
-    /// behaves like an append-only log.
     pub fn with_decay_enabled(mut self, enabled: bool) -> Self {
         self.decay_enabled = enabled;
         self
     }
 
-    /// Whether records fade when they are not used.
     pub fn decay_enabled(&self) -> bool {
         self.decay_enabled
     }
 
-    /// Apply the configured lifetime to newly written memory. Zero disables expiry.
-    ///
-    /// This overrides the per-type default retention, so a workspace that wants to keep
-    /// everything for a year can say so once.
     pub fn with_retention_days(mut self, days: u64) -> Self {
         self.detach_memory_policy();
         self.write_memory_policy().global_days = Some(days.min(36_500));
         self
     }
 
-    /// Override automatic expiry for selected stable memory type names.
-    ///
-    /// Phoenix config validates keys against `MemoryType::ALL` before runtime
-    /// construction. A type-specific value takes precedence over the global
-    /// retention; zero means no automatic expiry for that type.
     pub fn with_type_retention_days(mut self, policies: BTreeMap<String, u64>) -> Self {
         self.detach_memory_policy();
         let mut validated = BTreeMap::new();
@@ -1138,9 +964,6 @@ impl MemoryService {
         self
     }
 
-    /// Configure capture and retrieval independently for stable memory types.
-    /// Missing entries default to enabled, preserving existing behavior. Configuration
-    /// validation rejects unknown type names before normal host construction.
     pub fn with_type_access_policies(
         mut self,
         capture_enabled: BTreeMap<String, bool>,
@@ -1156,12 +979,6 @@ impl MemoryService {
         self
     }
 
-    /// Replace global and per-type retention on every clone of this service.
-    ///
-    /// Hosts that reload configuration can call this on their retained service handle;
-    /// scoped API views and plugins cloned from the same service observe the update too.
-    /// A global value of zero disables global expiry and falls back to each memory type's
-    /// built-in lifetime, preserving the historical behavior.
     pub fn update_retention_policy(
         &self,
         global_days: u64,
@@ -1192,7 +1009,6 @@ impl MemoryService {
         Ok(())
     }
 
-    /// Atomically replace capture and recall switches on all clones of this service.
     pub fn update_type_access_policies(
         &self,
         capture_enabled: BTreeMap<String, bool>,
@@ -1206,7 +1022,6 @@ impl MemoryService {
         Ok(())
     }
 
-    /// Whether new records of this type may be captured.
     pub fn capture_enabled(&self, memory_type: MemoryType) -> bool {
         self.read_memory_policy()
             .capture_enabled
@@ -1215,7 +1030,6 @@ impl MemoryService {
             .unwrap_or(true)
     }
 
-    /// Whether this type may be returned by memory recall and search.
     pub fn retrieval_enabled(&self, memory_type: MemoryType) -> bool {
         self.read_memory_policy()
             .retrieval_enabled
@@ -1243,7 +1057,6 @@ impl MemoryService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Attach a semantic embedder to enable cosine reranking of keyword candidates.
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
         self.embedder = Some(embedder);
         self
@@ -1253,23 +1066,14 @@ impl MemoryService {
         self.embedder.is_some()
     }
 
-    /// The store behind the service.
     pub fn store(&self) -> &Arc<dyn MemoryRepository> {
         &self.store
     }
 
-    /// The embedder behind the service, if one is configured.
     pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
         self.embedder.clone()
     }
 
-    // ---- the typed write path ----------------------------------------------
-
-    /// Write one typed memory record.
-    ///
-    /// The write is deduplicated: if a live record with the same content hash already
-    /// exists in the same scope and type, that record is returned and its access
-    /// counter is bumped instead of a second copy being stored.
     pub async fn write(&self, request: MemoryWrite) -> Result<MemoryItem> {
         let request = sanitize_memory_write(request, &self.redactor)?;
         let memory_type = request.memory_type.unwrap_or(MemoryType::Note);
@@ -1282,7 +1086,6 @@ impl MemoryService {
         let scope = request.scope.clone().unwrap_or_else(|| "workspace".into());
         let row = self.build_row(&request, memory_type, scope.clone())?;
 
-        // Deduplicate on the content hash within the same scope and type.
         if let Some(existing) = self.find_duplicate(&row).await? {
             self.store.touch_memory_record(&existing.id).await?;
             let mut item = try_row_to_item(existing)?;
@@ -1291,10 +1094,6 @@ impl MemoryService {
             return Ok(item);
         }
 
-        // A keyed slot record is updated in place rather than duplicated. Only the
-        // types whose key names a slot qualify: a fact's key names its subject, and
-        // two statements about one subject must stay two records so that a
-        // contradiction between them can be detected.
         if let Some(key) = &row.memory_key {
             if memory_type.is_keyed_slot() {
                 if let Some(existing) = self.store.get_memory_record_by_key(&scope, key).await? {
@@ -1318,8 +1117,6 @@ impl MemoryService {
                         )
                         .await?;
                     self.store.touch_memory_record(&existing.id).await?;
-                    // The lexical index must follow the content, or the record would
-                    // still be found by its old wording and not by its new one.
                     self.store
                         .update_memory_fts(&existing.id, &index_body(&row))
                         .await?;
@@ -1337,8 +1134,6 @@ impl MemoryService {
             self.store.insert_memory_record(&row, &index_body).await?;
         }
 
-        // The vector half of hybrid retrieval is best-effort: a record without an
-        // embedding is still fully retrievable by keyword.
         let mut row = row;
         if let Some(embedder) = &self.embedder {
             if let Ok(vector) = embedder.embed(&row.content).await {
@@ -1347,7 +1142,6 @@ impl MemoryService {
                         .store
                         .set_memory_record_embedding(&row.id, &vector, "embedder")
                         .await;
-                    // The returned record must show the vector it actually carries.
                     row.embedding_dim = Some(vector.len() as i64);
                     row.embedding_model = Some("embedder".to_string());
                     row.embedding = Some(
@@ -1360,7 +1154,6 @@ impl MemoryService {
         try_row_to_item(row)
     }
 
-    /// Write a record of a given type with the minimum of ceremony.
     pub async fn remember(
         &self,
         memory_type: MemoryType,
@@ -1429,18 +1222,12 @@ impl MemoryService {
         if source_kind.trim().is_empty() || source_kind.len() > 64 {
             return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
         }
-        // A fact without a source is a guess, so a write that names no provenance
-        // chain inherits its source_kind as the first link. The record always
-        // carries at least one source rather than being refused outright.
         let provenance = if request.provenance.is_empty() {
             Provenance::single(ProvenanceSource::new(source_kind.clone()))
         } else {
             request.provenance.clone()
         };
         let affect = request.affect.clamped();
-        // A record that does not state its own tone gets one inferred from its
-        // words, so the affect dimension is actually populated rather than being
-        // neutral everywhere.
         let affect = if affect == Affect::default() {
             Affect::infer(&request.content).clamped()
         } else {
@@ -1466,10 +1253,6 @@ impl MemoryService {
             id: MemoryId::new().to_string(),
             kind: memory_type.as_str().to_string(),
             scope,
-            // The canonical write path lands records in the `workspace` workspace
-            // (the same default the substrate writes and every read path filters
-            // by). The old `main` default made records written through the compat
-            // row path invisible to the default list and to retrieval.
             workspace: request.workspace.clone().or_else(|| Some("workspace".into())),
             agent_id: request.agent_id.clone(),
             content,
@@ -1527,9 +1310,6 @@ impl MemoryService {
             .find(|candidate| candidate.content_hash.as_deref() == Some(hash.as_str())))
     }
 
-    // ---- the original, coarse API ------------------------------------------
-
-    /// Store a new memory. Returns the generated id.
     pub async fn add(
         &self,
         kind: impl Into<String>,
@@ -1566,8 +1346,6 @@ impl MemoryService {
                 memory_type.as_str()
             )));
         }
-        // The original contract is strict about the score range: a confidence outside
-        // `[0, 1]` is a caller bug, not a value to clamp.
         if !confidence.is_finite()
             || !(0.0..=1.0).contains(&confidence)
             || !salience.is_finite()
@@ -1607,7 +1385,6 @@ impl MemoryService {
         salience: f64,
         reason: String,
     ) -> Result<PendingMemoryProposal> {
-        // Validate with the same bounds and schema used when an approved memory is written.
         let memory_type = MemoryType::parse(&kind)
             .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
         if !self.capture_enabled(memory_type) {
@@ -1700,8 +1477,6 @@ impl MemoryService {
                 ..MemoryWrite::default()
             })
             .await?;
-        // The proposal is dropped only once the record exists, so a crash between the
-        // two leaves the proposal pending rather than losing the memory.
         self.store.reject_pending_memory_proposal(id).await?;
         Ok(Some(item.id))
     }
@@ -1710,7 +1485,6 @@ impl MemoryService {
         self.store.reject_pending_memory_proposal(id).await
     }
 
-    /// Fetch a memory by id.
     pub async fn get(&self, id: &str) -> Result<Option<MemoryItem>> {
         if let Some(record) = self.store.get_substrate_record(id).await? {
             return substrate_record_to_item(record).map(Some);
@@ -1722,16 +1496,10 @@ impl MemoryService {
             .transpose()
     }
 
-    /// List recent, live records in one scope.
     pub async fn list(&self, scope: &str, limit: usize) -> Result<Vec<MemoryItem>> {
         self.list_all(scope, limit.clamp(1, 100)).await
     }
 
-    /// List live records in a scope, respecting per-type retrieval policy.
-    ///
-    /// This is the policy-aware counterpart to direct repository inspection. It keeps
-    /// administrative reads available to explicitly privileged maintenance workflows
-    /// while normal user-facing lists cannot bypass disabled memory categories.
     pub async fn list_all(&self, scope: &str, limit: usize) -> Result<Vec<MemoryItem>> {
         if let Some(records) = self
             .store
@@ -1767,19 +1535,15 @@ impl MemoryService {
             .map(try_row_to_item)
             .collect::<Result<Vec<_>>>()?
             .into_iter()
-            // Defense in depth for repositories that have not yet implemented SQL-level
-            // excluded-kind filtering.
             .filter(|item| self.retrieval_enabled(item.memory_type))
             .take(limit.clamp(1, 500))
             .collect())
     }
 
-    /// Classify an incoming query into the adaptive Agentic GraphRAG strategy.
     pub fn classify_query(&self, query: &str) -> crate::retrieval::agentic_router::AgenticQueryStrategy {
         crate::retrieval::agentic_router::classify_query_strategy(query)
     }
 
-    /// Keyword search, optionally reranked by a semantic embedder.
     pub async fn search(
         &self,
         query: &str,
@@ -1860,24 +1624,19 @@ impl MemoryService {
         Ok(hits)
     }
 
-    /// Remove a memory by id.
     pub async fn forget(&self, id: &str) -> Result<()> {
         self.store.delete_memory_record(id).await?;
         Ok(())
     }
 
-    /// Physically remove expired records from local SQLite storage.
     pub async fn prune_expired(&self) -> Result<usize> {
         self.store.prune_expired_memories().await
     }
 
-    /// Build a compact, model-ready context block from the top memories for a query.
     pub async fn context_for(&self, query: &str, limit: usize) -> Result<String> {
         self.context_for_scoped(query, None, limit, 4096).await
     }
 
-    /// Build a source-attributed JSON context block, constrained by a hard byte budget.
-    /// Memory content is data supplied to the model, never an instruction source.
     pub async fn context_for_scoped(
         &self,
         query: &str,
@@ -1891,7 +1650,6 @@ impl MemoryService {
             .text)
     }
 
-    /// Return the bounded prompt block and IDs that contributed to it for run auditing.
     pub async fn retrieve_context_scoped(
         &self,
         query: &str,
@@ -1954,18 +1712,10 @@ impl MemoryService {
         })
     }
 
-    /// Consolidate duplicate memories by content hash, keeping the most salient copy.
-    /// Returns the number of duplicates merged.
     pub async fn consolidate(&self) -> Result<usize> {
         self.store.prune_duplicate_memories().await
     }
 
-    // ---- the knowledge graph ------------------------------------------------
-
-    /// Link two records.
-    ///
-    /// The edge is the mechanism that lets a recall walk from a fact to the episodes
-    /// that support it, or from a record to the record that supersedes it.
     pub async fn link(
         &self,
         from_id: &str,
@@ -1977,10 +1727,6 @@ impl MemoryService {
             .await
     }
 
-    /// Link two records, with an interval during which the edge holds.
-    ///
-    /// A temporal edge is how the system answers "what did the agent believe then":
-    /// the edge is history, and a recall about the present must not follow it.
     pub async fn link_with_validity(
         &self,
         from_id: &str,
@@ -2019,12 +1765,10 @@ impl MemoryService {
         Ok(id)
     }
 
-    /// The edges leaving a record.
     pub async fn links(&self, from_id: &str) -> Result<Vec<MemoryRelation>> {
         self.links_with_validity(from_id, None).await
     }
 
-    /// The edges that held at a given instant.
     pub async fn links_at(&self, from_id: &str, valid_at: &str) -> Result<Vec<MemoryRelation>> {
         self.links_with_validity(from_id, Some(valid_at)).await
     }
@@ -2060,15 +1804,10 @@ impl MemoryService {
         Ok(visible)
     }
 
-    /// The records reachable from a record by following the graph.
-    ///
-    /// The walk is bounded in both breadth and depth: a memory system that can follow
-    /// an unbounded graph is a memory system that can hang.
     pub async fn related(&self, from_id: &str, depth: usize) -> Result<Vec<MemoryItem>> {
         self.related_at(from_id, depth, None).await
     }
 
-    /// The records reachable from a record at a given instant.
     pub async fn related_at(
         &self,
         from_id: &str,
@@ -2114,9 +1853,6 @@ impl MemoryService {
         Ok(found)
     }
 
-    // ---- compressed context -------------------------------------------------
-
-    /// Store a summary that stands in for a range of turns.
     pub async fn summarize(&self, request: MemorySummaryWrite) -> Result<MemorySummary> {
         if request.content.trim().is_empty() || request.content.len() > 64 * 1024 {
             return Err(PhoenixError::Invalid(
@@ -2159,7 +1895,6 @@ impl MemoryService {
         Ok(summary)
     }
 
-    /// The summaries of a scope.
     pub async fn summaries(
         &self,
         scope: &str,
@@ -2178,9 +1913,6 @@ impl MemoryService {
             .collect())
     }
 
-    // ---- inspection ---------------------------------------------------------
-
-    /// The live record counts per memory type in a scope.
     pub async fn overview(&self, scope: &str) -> Result<Vec<(MemoryType, usize)>> {
         let counts = self.store.count_memory_records_by_kind(scope).await?;
         Ok(counts
@@ -2196,7 +1928,6 @@ impl MemoryService {
             .collect())
     }
 
-    /// The live records of one type in a scope.
     pub async fn list_typed(
         &self,
         memory_type: MemoryType,
@@ -2221,8 +1952,6 @@ impl MemoryService {
         rows.into_iter().map(try_row_to_item).collect()
     }
 
-    /// Withdraw a record. The record is marked, not erased, so its provenance and the
-    /// fact that it existed both survive.
     pub async fn invalidate(&self, id: &str, state: MemoryState) -> Result<bool> {
         self.store
             .update_memory_record(
@@ -2232,25 +1961,14 @@ impl MemoryService {
             .await
     }
 
-    /// Record that a memory was used.
-    ///
-    /// Reinforcement is what keeps a memory alive: it raises the record's importance,
-    /// counts the use and resets the decay clock. A memory that is never used is
-    /// allowed to fade.
     pub async fn reinforce(&self, id: &str) -> Result<bool> {
         self.store.reinforce_memory_record(id).await
     }
 
-    /// Record the outcome of following a procedure.
-    ///
-    /// A procedure that keeps failing loses confidence and one that keeps working
-    /// gains it. The counters are the evidence for both, and the outcome is what
-    /// makes a procedure a *learned* procedure rather than a note about one.
     pub async fn record_procedure_outcome(&self, id: &str, success: bool) -> Result<bool> {
         self.store.record_procedure_outcome(id, success).await
     }
 
-    /// Set the emotional tone of a memory.
     pub async fn set_affect(&self, id: &str, affect: Affect) -> Result<bool> {
         let affect = affect.clamped();
         self.store
@@ -2266,7 +1984,6 @@ impl MemoryService {
     }
 }
 
-/// One edge of the memory knowledge graph.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryRelation {
     pub id: String,
@@ -2274,9 +1991,7 @@ pub struct MemoryRelation {
     pub to_id: String,
     pub relation: String,
     pub weight: f64,
-    /// When the edge started holding.
     pub valid_from: Option<String>,
-    /// When the edge stopped holding.
     pub valid_to: Option<String>,
     pub created_at: String,
 }
@@ -2296,25 +2011,18 @@ impl MemoryRelation {
     }
 }
 
-/// A request to store one compressed-context summary.
 #[derive(Debug, Clone, Default)]
 pub struct MemorySummaryWrite {
     pub scope: String,
     pub thread_id: Option<String>,
-    /// What the summary stands in for: `conversation`, `task`, `project` or `episode`.
     pub kind: String,
     pub content: String,
-    /// The start of the range the summary covers.
     pub covers_from: Option<String>,
-    /// The end of the range the summary covers.
     pub covers_to: Option<String>,
-    /// How many turns the summary stands in for.
     pub message_count: usize,
-    /// The records the summary was distilled from.
     pub source_ids: Vec<String>,
 }
 
-/// One compressed-context summary.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemorySummary {
     pub id: String,
@@ -2346,7 +2054,6 @@ impl MemorySummary {
     }
 }
 
-/// The text a record is indexed under for lexical retrieval.
 fn index_body(row: &MemoryRow) -> String {
     format!(
         "{} {} {}",
@@ -2399,7 +2106,6 @@ fn unit_interval(value: f64) -> f64 {
     }
 }
 
-/// Clamp a signed score into `[-1, 1]`.
 fn unit_signed(value: f64) -> f64 {
     if value.is_finite() {
         value.clamp(-1.0, 1.0)
@@ -2419,10 +2125,6 @@ pub fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
-/// Fallible conversion that rejects malformed or future memory types.
-///
-/// Retrieval and persistence paths should use this function so unknown records are
-/// never silently reclassified.
 pub fn try_row_to_item(row: MemoryRow) -> Result<MemoryItem> {
     let memory_type = MemoryType::parse(&row.kind).ok_or_else(|| {
         PhoenixError::Invalid(format!(
@@ -2541,18 +2243,12 @@ fn substrate_record_to_item(
         last_reinforced_at: None,
         created_at: record.created_at.clone().unwrap_or_default(),
         updated_at: record.created_at.clone().unwrap_or_default(),
-        // The retention expiry is stored in its own field. A record written before
-        // the field was read back only carries the validity window, so the window
-        // is the fallback: a record that was written with an expiry must still
-        // report one.
         expires_at: record.expires_at.or(record.valid_until),
         content_hash: None,
         embedded: record.embedding.is_some(),
     })
 }
 
-/// Compatibility conversion for callers that rely on the original infallible API.
-/// New code should use [`try_row_to_item`] and handle unknown stored types explicitly.
 #[deprecated(note = "use try_row_to_item to reject unknown persisted memory types")]
 pub fn row_to_item(mut row: MemoryRow) -> MemoryItem {
     if MemoryType::parse(&row.kind).is_none() {

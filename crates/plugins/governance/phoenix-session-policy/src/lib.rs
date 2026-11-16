@@ -1,14 +1,3 @@
-//! Session policy (phoenix.policy.sandbox, phoenix.policy.presets, phoenix.policy.checkpoint).
-//!
-//! Three decisions that must be made per session rather than per call:
-//!
-//! * what a confined process may write and which programs may run;
-//! * which permission preset is selected, and whether the effective grants have
-//!   drifted into a custom state;
-//! * when a turn boundary deserves a checkpoint.
-//!
-//! All three fail closed. An unreadable policy is a refusal, not a default allow.
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
@@ -16,50 +5,33 @@ use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginMan
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Sandbox service name.
 pub const SANDBOX_SERVICE: &str = "policy.sandbox";
-/// Preset service name.
 pub const PRESETS_SERVICE: &str = "policy.presets";
-/// Checkpoint service name.
 pub const CHECKPOINTS_SERVICE: &str = "policy.checkpoints";
 
-/// How much a confined process may change on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileEffectMode {
-    /// Reads only.
     ReadOnly,
-    /// Writes under the declared roots.
     WorkspaceWrite,
-    /// Unrestricted writes. Requires an explicit operator choice.
     DangerFullAccess,
 }
 
-/// Which programs may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionMode {
-    /// Nothing runs.
     Deny,
-    /// Only programs on the allow list.
     AllowListed,
-    /// Any bare program name.
     Trusted,
 }
 
-/// One session's confinement policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SandboxPolicy {
-    /// File effects.
     pub file_effects: FileEffectMode,
-    /// Execution.
     pub execution: ExecutionMode,
-    /// Whether network egress is permitted.
     pub network: bool,
-    /// Programs allowed under AllowListed.
     pub allowed_programs: Vec<String>,
-    /// Roots a workspace write may touch.
     pub write_roots: Vec<String>,
 }
 
@@ -75,54 +47,38 @@ impl Default for SandboxPolicy {
     }
 }
 
-/// One proposed execution.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxRequest {
-    /// Bare program name.
     pub program: String,
-    /// Literal arguments.
     pub args: Vec<String>,
-    /// Working directory.
     #[serde(default)]
     pub cwd: Option<String>,
-    /// Paths the call intends to write.
     #[serde(default)]
     pub write_paths: Vec<String>,
 }
 
-/// The argv a supervisor may execute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfinedArgv {
-    /// Bare program name.
     pub program: String,
-    /// Literal arguments.
     pub args: Vec<String>,
-    /// Working directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }
 
-/// Why a request was refused.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SandboxError {
-    /// The program was not a bare name.
     #[error("program {0} must be a bare name without a path separator")]
     InvalidProgram(String),
-    /// Execution is denied by policy.
     #[error("execution is denied by policy")]
     ExecutionDenied,
-    /// The program is not on the allow list.
     #[error("program {0} is not allowed by policy")]
     ProgramDenied(String),
-    /// The write is outside the permitted roots.
     #[error("write to {0} is outside the permitted roots")]
     WriteDenied(String),
-    /// A read-only session attempted a write.
     #[error("a read-only session cannot write {0}")]
     ReadOnlyDenied(String),
 }
 
-/// Resolves one policy per session.
 #[derive(Debug, Default, Clone)]
 pub struct SandboxResolver {
     default: SandboxPolicy,
@@ -130,7 +86,6 @@ pub struct SandboxResolver {
 }
 
 impl SandboxResolver {
-    /// Build a resolver with a fallback policy.
     pub fn new(default: SandboxPolicy) -> Self {
         Self {
             default,
@@ -138,7 +93,6 @@ impl SandboxResolver {
         }
     }
 
-    /// Set one session's policy.
     pub fn set(&self, session: &str, policy: SandboxPolicy) {
         self.per_session
             .lock()
@@ -146,7 +100,6 @@ impl SandboxResolver {
             .insert(session.to_string(), policy);
     }
 
-    /// The policy in force for one session.
     pub fn resolve(&self, session: &str) -> SandboxPolicy {
         self.per_session
             .lock()
@@ -156,7 +109,6 @@ impl SandboxResolver {
             .unwrap_or_else(|| self.default.clone())
     }
 
-    /// Confine one request, or refuse it.
     pub fn confine(
         &self,
         session: &str,
@@ -228,52 +180,36 @@ fn check_write(policy: &SandboxPolicy, path: &str) -> Result<(), SandboxError> {
     }
 }
 
-/// One selectable permission preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetOption {
-    /// Option id.
     pub id: String,
-    /// Display label.
     pub label: String,
-    /// Grants this option implies.
     pub grants: BTreeSet<String>,
 }
 
-/// The set of options one deployment offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetSpec {
-    /// Preset name.
     pub name: String,
-    /// Offered options.
     pub options: Vec<PresetOption>,
-    /// The option selected before anyone chooses.
     pub default_option: String,
 }
 
-/// The effective state derived from a selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetState {
-    /// Selected option id.
     pub selected: String,
-    /// Effective grants.
     pub grants: BTreeSet<String>,
-    /// True when the grants carry additions beyond the selected option.
     pub custom: bool,
 }
 
-/// Why a preset operation failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PolicyError {
-    /// The specification is unusable.
     #[error("invalid preset specification: {0}")]
     InvalidSpec(String),
-    /// The option id is unknown.
     #[error("unknown preset option {0}")]
     UnknownOption(String),
 }
 
 impl PresetSpec {
-    /// Validate the specification.
     pub fn validate(&self) -> Result<(), PolicyError> {
         if self.options.is_empty() {
             return Err(PolicyError::InvalidSpec("no options".into()));
@@ -299,7 +235,6 @@ impl PresetSpec {
         Ok(())
     }
 
-    /// Derive the effective state.
     pub fn state(
         &self,
         selected: Option<&str>,
@@ -325,15 +260,11 @@ impl PresetSpec {
     }
 }
 
-/// When to checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CheckpointPolicy {
-    /// Checkpoint every N turns. Zero disables the periodic rule.
     pub every_turns: u32,
-    /// Checkpoint after a turn that changed files.
     pub on_write: bool,
-    /// Retain at most this many checkpoints.
     pub max_checkpoints: usize,
 }
 
@@ -347,35 +278,27 @@ impl Default for CheckpointPolicy {
     }
 }
 
-/// The answer for one turn boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckpointDecision {
-    /// Whether to take a checkpoint.
     pub should_checkpoint: bool,
-    /// Why.
     pub reason: String,
-    /// How many checkpoints to retain.
     pub prune_to: usize,
 }
 
-/// Decides checkpointing at turn boundaries.
 #[derive(Debug, Clone)]
 pub struct CheckpointScheduler {
     policy: CheckpointPolicy,
 }
 
 impl CheckpointScheduler {
-    /// Build a scheduler.
     pub fn new(policy: CheckpointPolicy) -> Self {
         Self { policy }
     }
 
-    /// The policy in force.
     pub fn policy(&self) -> CheckpointPolicy {
         self.policy
     }
 
-    /// Decide for one completed turn.
     pub fn observe(&self, turn: u64, had_writes: bool) -> CheckpointDecision {
         let (should_checkpoint, reason) = if had_writes && self.policy.on_write {
             (true, "the turn changed files".to_string())
@@ -398,17 +321,14 @@ impl CheckpointScheduler {
     }
 }
 
-/// The sandbox plugin (phoenix.policy.sandbox).
 pub struct SandboxPolicyPlugin {
     manifest: PluginManifest,
     resolver: SandboxResolver,
 }
 
 impl SandboxPolicyPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.policy.sandbox";
 
-    /// Build the plugin.
     pub fn new(default: SandboxPolicy) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "sandbox"));
@@ -446,17 +366,14 @@ impl PhoenixPlugin for SandboxPolicyPlugin {
     }
 }
 
-/// The preset plugin (phoenix.policy.presets).
 pub struct PresetPlugin {
     manifest: PluginManifest,
     spec: PresetSpec,
 }
 
 impl PresetPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.policy.presets";
 
-    /// Build the plugin.
     pub fn new(spec: PresetSpec) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "permission_presets"));
@@ -488,17 +405,14 @@ impl PhoenixPlugin for PresetPlugin {
     }
 }
 
-/// The checkpoint plugin (phoenix.policy.checkpoint).
 pub struct CheckpointPolicyPlugin {
     manifest: PluginManifest,
     scheduler: CheckpointScheduler,
 }
 
 impl CheckpointPolicyPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.policy.checkpoint";
 
-    /// Build the plugin.
     pub fn new(policy: CheckpointPolicy) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "checkpoint"));

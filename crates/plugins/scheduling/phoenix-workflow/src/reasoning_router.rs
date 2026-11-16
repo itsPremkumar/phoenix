@@ -1,43 +1,3 @@
-//! The **Adaptive Reasoning Router** — a saved, reusable *service*, not a Fleet
-//! member.
-//!
-//! A Fleet answers *who*: the exact provider/model assignments an operator
-//! saved for each worker. A Reasoning Router answers a much smaller question,
-//! for an already frozen worker route: *how hard should this already-chosen
-//! model think on this task?* Those are different kinds of thing, so they are
-//! different kinds of value here:
-//!
-//! - A Router is **never dispatchable**. It has no role, no tools, no shell, no
-//!   write authority, and no delegation budget. It cannot be named by a task.
-//! - A Router is **referenced, not embedded**. It is saved once at
-//!   `routers/<name>.toml` and referenced by name from any number of Fleets, so
-//!   two Fleets can share one Router configuration without duplicating it.
-//! - A Router **never changes a route**. Provider, model, member, role, tools,
-//!   and permissions are all frozen before it is called and are not among the
-//!   things it is allowed to answer.
-//!
-//! ## Cheap by construction
-//!
-//! A Router call is a per-task tax on someone's tokens, so its own reasoning is
-//! capped at [`RouterCallReasoning`] — `off` or `low`, nothing else. `medium`,
-//! `high`, and `max` are **rejected at parse time rather than silently clamped**:
-//! an operator who wrote `high` asked for something this service will not do,
-//! and quietly running at `off` while the file says `high` is exactly the kind
-//! of invisible substitution receipts exist to prevent.
-//!
-//! The reverse lie is equally forbidden. A profile that asks for `low` is
-//! *called* at `low` wherever the route can express it; nothing here forces
-//! `off` and then reports `low`. Normalization against the route's real
-//! capability is recorded on the receipt (see
-//! [`crate::fleet_reasoning::RouterCallDisclosure`]).
-//!
-//! ## Legacy inline routers
-//!
-//! The prototype form — a `[[members]]` entry with `kind = "router"` inside the
-//! Fleet file — still parses, is labelled `legacy_inline`, and is **normalized
-//! into the same [`CapturedReasoningRouter`]** the named store produces. There
-//! is one runtime representation of the service, whichever way it was written.
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -47,24 +7,12 @@ use crate::fleet_exact::{FrozenRoute, ReasoningTier, RouterMember};
 use crate::named_fleet::FleetSearchRoot;
 use crate::protocol_shim::fleet::PermissionCeiling;
 
-/// Directory (under each search root) that holds saved Router profiles.
 pub const REASONING_ROUTER_DIR: &str = "routers";
-/// Wire value of the `schema` key that selects a Router profile document.
 pub const REASONING_ROUTER_SCHEMA_KIND: &str = "reasoning_router";
-/// Current revision of the Router profile schema.
 pub const REASONING_ROUTER_SCHEMA_REVISION: u32 = 1;
-/// Stable service label a receipt prints so the reader can tell at a glance
-/// that this is the reasoning service and not a Fleet member.
 pub const REASONING_ROUTER_SERVICE_KIND: &str = "reasoning_router";
-/// Origin recorded for a Router that was written inline in a Fleet file.
 pub const LEGACY_INLINE_ROUTER_ORIGIN: &str = "legacy_inline";
 
-/// The reasoning a **Router call itself** may run at.
-///
-/// Deliberately not [`ReasoningTier`]: this type exists precisely so that
-/// `medium`/`high`/`max` are unrepresentable. A Router emits one ~15-byte JSON
-/// object; anything above `low` spends a user's tokens on thinking about a
-/// question that does not need thought.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RouterCallReasoning {
@@ -82,7 +30,6 @@ impl RouterCallReasoning {
         }
     }
 
-    /// The concrete tier this maps onto for capability normalization.
     #[must_use]
     pub const fn tier(self) -> ReasoningTier {
         match self {
@@ -91,10 +38,6 @@ impl RouterCallReasoning {
         }
     }
 
-    /// Parse a configured value.
-    ///
-    /// `medium`/`high`/`max` are a distinct, named error rather than a clamp —
-    /// see the module docs.
     pub fn parse(value: &str, router: &str) -> Result<Self, ReasoningRouterError> {
         let trimmed = value.trim();
         match trimmed.to_ascii_lowercase().as_str() {
@@ -114,10 +57,6 @@ impl RouterCallReasoning {
     }
 }
 
-/// A Router identity qualified by the origin its definition came from.
-///
-/// Path-free for the same reason [`crate::QualifiedFleetId`] is: an absolute
-/// path in a durable receipt leaks the operator's home directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QualifiedRouterId {
     pub name: String,
@@ -131,26 +70,18 @@ impl QualifiedRouterId {
     }
 }
 
-/// A saved Router profile: one exact provider/model plus a cheap call ceiling.
-///
-/// This is *the* reusable unit. Any number of Fleets may reference the same
-/// profile by name; none of them owns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReasoningRouterProfile {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub schema_revision: u32,
-    /// Exact configured provider id.
     pub provider: String,
-    /// Exact model id.
     pub model: String,
-    /// What the Router's own call runs at. `off` or `low` only.
     pub call_reasoning: RouterCallReasoning,
 }
 
 impl ReasoningRouterProfile {
-    /// Parse a Router profile document.
     pub fn parse(text: &str) -> Result<Self, ReasoningRouterError> {
         let doc: RouterProfileToml =
             toml::from_str(text).map_err(|error| ReasoningRouterError::Parse(error.to_string()))?;
@@ -192,12 +123,6 @@ impl ReasoningRouterProfile {
         })
     }
 
-    /// Load one profile from a labelled search root set.
-    ///
-    /// A bare name present under more than one origin is **ambiguous**: a
-    /// personal `~/.codewhale` Router silently shadowing a project Router would
-    /// change which provider sees every task's routing summary. Naming the
-    /// origin (`codewhale_home/fast`) resolves it.
     pub fn load_by_name(
         name: &str,
         search_roots: &[FleetSearchRoot],
@@ -230,9 +155,6 @@ impl ReasoningRouterProfile {
             });
         };
         if candidates.len() > 1 {
-            // Unlike legacy Fleet role maps, there is no first-hit-wins fallback
-            // here: every Router profile names an exact provider/model, so a
-            // shadowed one always changes behavior.
             return Err(ReasoningRouterError::AmbiguousRouter {
                 name: bare.to_string(),
                 origins: candidates
@@ -262,35 +184,20 @@ impl ReasoningRouterProfile {
     }
 }
 
-/// The Router service as frozen into a Workflow snapshot.
-///
-/// Whether it came from a named profile or from the legacy inline member, this
-/// is the single runtime representation. Nothing downstream branches on which
-/// form the operator wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapturedReasoningRouter {
-    /// Always [`REASONING_ROUTER_SERVICE_KIND`]. Recorded explicitly so a
-    /// receipt states what kind of thing this is instead of implying it.
     #[serde(default = "default_service_kind")]
     pub service_kind: String,
-    /// The Router's id: the profile name, or the inline member's id.
     pub id: String,
-    /// The origin the definition came from, or [`LEGACY_INLINE_ROUTER_ORIGIN`].
     #[serde(default = "default_router_origin")]
     pub origin: String,
-    /// True when this was written inline in the Fleet file rather than saved as
-    /// a reusable profile.
     #[serde(default)]
     pub legacy_inline: bool,
-    /// The Router's own exact provider/model.
     pub route: FrozenRoute,
-    /// What the operator configured this Router's call to run at.
     #[serde(default)]
     pub requested_call_reasoning: RouterCallReasoning,
-    /// Always `false`. Stated rather than implied.
     #[serde(default)]
     pub dispatchable: bool,
-    /// Always [`PermissionCeiling::ROUTER`].
     #[serde(default = "router_permissions")]
     pub permissions: PermissionCeiling,
 }
@@ -308,7 +215,6 @@ fn router_permissions() -> PermissionCeiling {
 }
 
 impl CapturedReasoningRouter {
-    /// Capture a saved, reusable profile.
     #[must_use]
     pub fn from_profile(profile: &ReasoningRouterProfile, origin: impl Into<String>) -> Self {
         Self {
@@ -326,11 +232,6 @@ impl CapturedReasoningRouter {
         }
     }
 
-    /// Normalize the prototype inline form into the same captured service.
-    ///
-    /// The inline member's own `reasoning` was a full [`ReasoningTier`]; it is
-    /// mapped onto the cheap call ceiling here, and anything above `low` is
-    /// rejected by the Fleet parser rather than clamped silently.
     #[must_use]
     pub fn from_legacy_inline(member: &RouterMember) -> Self {
         Self {
@@ -345,32 +246,26 @@ impl CapturedReasoningRouter {
         }
     }
 
-    /// `origin/id` — the stable display form a receipt prints.
     #[must_use]
     pub fn qualified(&self) -> String {
         format!("{}/{}", self.origin, self.id)
     }
 
-    /// A Router is never a worker. Constant, not a policy lookup.
     #[must_use]
     pub const fn is_dispatchable(&self) -> bool {
         false
     }
 
-    /// The Router's tool surface is empty, always.
     #[must_use]
     pub const fn tool_surface(&self) -> &'static [&'static str] {
         &[]
     }
 }
 
-/// How a Fleet points at its Router.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum FleetRouterRef {
-    /// A saved, reusable profile named by `reasoning_router = "<name>"`.
     Profile { name: String },
-    /// The prototype inline `[[members]] kind = "router"` form.
     LegacyInline(Box<RouterMember>),
 }
 
@@ -487,8 +382,6 @@ call_reasoning = "low"
         assert_eq!(profile.call_reasoning, RouterCallReasoning::Off);
     }
 
-    /// The whole point of the cheap ceiling: an expensive tier is an error the
-    /// operator can see, never a clamp they cannot.
     #[test]
     fn medium_high_and_max_are_rejected_not_clamped() {
         for value in ["medium", "high", "max", "xhigh"] {
@@ -549,7 +442,6 @@ call_reasoning = "low"
         assert_eq!(captured.permissions.delegation_depth, 0);
     }
 
-    /// One saved profile, two Fleets. The service is referenced, not owned.
     #[test]
     fn one_saved_profile_serves_more_than_one_fleet() {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -570,7 +462,6 @@ call_reasoning = "low"
         assert_eq!(first_id, second_id);
         assert_eq!(first_id.qualified(), "workspace/luna-low");
 
-        // Two independent captures of the same saved service agree exactly.
         let a = CapturedReasoningRouter::from_profile(&first, &first_id.origin);
         let b = CapturedReasoningRouter::from_profile(&second, &second_id.origin);
         assert_eq!(a, b);
@@ -600,7 +491,6 @@ call_reasoning = "low"
         }
     }
 
-    /// Bare-name ambiguity across origins must fail; a qualified origin works.
     #[test]
     fn a_bare_name_defined_in_two_origins_is_ambiguous_until_qualified() {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -657,8 +547,6 @@ call_reasoning = "low"
         ));
     }
 
-    /// A captured router serializes into a durable snapshot with no secrets and
-    /// no paths, and older records without the newer fields still read.
     #[test]
     fn a_captured_router_is_durable_and_backward_compatible() {
         let profile = ReasoningRouterProfile::parse(LUNA).expect("parse");

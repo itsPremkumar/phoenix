@@ -1,39 +1,19 @@
-//! The sensitivity model: what the user's decisions teach the gate.
-//!
-//! The loop is the one THUNLP's ProactiveAgent measured and Claude Duet promises:
-//! an **accept** says "more like this", a **reject** says "not this", and an
-//! **ignore** — the most honest signal of all — says "I was busy, and you guessed
-//! wrong about that". Ignoring raises the effective cooldown for the kind, so a
-//! user who never answers runs-failed cards sees fewer of them without anyone
-//! having to configure anything.
-//!
-//! The model is deliberately conservative: fewer than `MIN_OBSERVATIONS` decisions
-//! for a kind changes nothing. An agent that rewrites its manners after two
-//! data points is not learning, it is flailing.
-
 use crate::signal::SignalKind;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// How many decisions of one kind must exist before they move the gate.
 pub const MIN_OBSERVATIONS: u32 = 5;
 
-/// A decision the user made about an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FeedbackDecision {
-    /// The user took the proposal.
     Accept,
-    /// The user said no.
     Reject,
-    /// The user dismissed it without deciding.
     Ignore,
-    /// The user pushed it back to later.
     Snooze,
 }
 
 impl FeedbackDecision {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             FeedbackDecision::Accept => "accept",
@@ -43,7 +23,6 @@ impl FeedbackDecision {
         }
     }
 
-    /// Parse the wire name, refusing everything else.
     pub fn parse(value: &str) -> Option<FeedbackDecision> {
         match value {
             "accept" => Some(FeedbackDecision::Accept),
@@ -55,29 +34,21 @@ impl FeedbackDecision {
     }
 }
 
-/// The counts one signal kind has accumulated.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KindStats {
-    /// How many cards were accepted.
     pub accepted: u32,
-    /// How many cards were rejected.
     pub rejected: u32,
-    /// How many cards were ignored.
     pub ignored: u32,
-    /// How many cards were snoozed.
     pub snoozed: u32,
-    /// Whether the operator muted the kind outright.
     #[serde(default)]
     pub muted: bool,
 }
 
 impl KindStats {
-    /// The total number of decisions recorded.
     pub fn total(&self) -> u32 {
         self.accepted + self.rejected + self.ignored + self.snoozed
     }
 
-    /// The share of decisions that were accepts, 0..=1, 0 when there are none.
     pub fn accept_ratio(&self) -> f64 {
         let total = self.total();
         if total == 0 {
@@ -87,10 +58,6 @@ impl KindStats {
         }
     }
 
-    /// The probability the user accepts a card of this kind, used by
-    /// arbitration's expected-value scoring. Thin data keeps the neutral 0.5
-    /// prior; learned data is clamped away from certainty in both directions,
-    /// because no kind is ever certain.
     pub fn accept_probability(&self) -> f64 {
         if self.total() < MIN_OBSERVATIONS {
             return 0.5;
@@ -98,7 +65,6 @@ impl KindStats {
         self.accept_ratio().clamp(0.05, 0.95)
     }
 
-    /// The share of decisions that were ignores, 0..=1, 0 when there are none.
     pub fn ignore_ratio(&self) -> f64 {
         let total = self.total();
         if total == 0 {
@@ -109,18 +75,12 @@ impl KindStats {
     }
 }
 
-/// What the gate has learned, per signal kind.
-///
-/// The model serializes to one JSON value that lives in the proactive state table,
-/// so it survives a restart and can be inspected by the operator.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SensitivityModel {
-    /// Per-kind statistics, keyed by the kind's wire name.
     pub kinds: HashMap<String, KindStats>,
 }
 
 impl SensitivityModel {
-    /// Record one decision.
     pub fn record(&mut self, kind: SignalKind, decision: FeedbackDecision) {
         let stats = self.kinds.entry(kind.as_str().to_string()).or_default();
         match decision {
@@ -131,7 +91,6 @@ impl SensitivityModel {
         }
     }
 
-    /// Whether the operator muted the kind.
     pub fn is_muted(&self, kind: SignalKind) -> bool {
         self.kinds
             .get(kind.as_str())
@@ -139,8 +98,6 @@ impl SensitivityModel {
             .unwrap_or(false)
     }
 
-    /// Mute or unmute a kind. Muting is an operator decision; the model only
-    /// ever reads it.
     pub fn set_muted(&mut self, kind: SignalKind, muted: bool) {
         self.kinds
             .entry(kind.as_str().to_string())
@@ -148,12 +105,6 @@ impl SensitivityModel {
             .muted = muted;
     }
 
-    /// Whether enough ignores have accumulated that this kind should speak less.
-    ///
-    /// "Less" is a deferral at the gate, not a drop: the signal still reaches the
-    /// brief. The bar is high — a strong majority of ignores *and* almost no
-    /// accepts — because a user who ignores everything is not asking for silence,
-    /// they are asking for the agent to pick its moments.
     pub fn wants_less(&self, kind: SignalKind) -> bool {
         let Some(stats) = self.kinds.get(kind.as_str()) else {
             return false;
@@ -163,10 +114,6 @@ impl SensitivityModel {
             && stats.accept_ratio() < 0.2
     }
 
-    /// The multiplier applied to the configured minimum gap for this kind.
-    ///
-    /// 1.0 until the observations are there; then it grows with the ignore ratio,
-    /// so a kind that is always ignored waits roughly twice as long between cards.
     pub fn cooldown_multiplier(&self, kind: SignalKind) -> f64 {
         let Some(stats) = self.kinds.get(kind.as_str()) else {
             return 1.0;
@@ -177,11 +124,6 @@ impl SensitivityModel {
         1.0 + stats.ignore_ratio()
     }
 
-    /// The trust weight for this kind, 0.5..=2.0, used by judgment to order cards
-    /// and by autonomous mode to budget its daily allowance.
-    ///
-    /// A kind whose accepts dominate earns weight; a kind whose rejects dominate
-    /// loses it. Thin data weighs nothing.
     pub fn weight(&self, kind: SignalKind) -> f64 {
         let Some(stats) = self.kinds.get(kind.as_str()) else {
             return 1.0;
@@ -195,8 +137,6 @@ impl SensitivityModel {
         weight.clamp(0.5, 2.0)
     }
 
-    /// The probability the user accepts this kind, per
-    /// [`KindStats::accept_probability`], with the 0.5 prior for unseen kinds.
     pub fn accept_probability(&self, kind: SignalKind) -> f64 {
         self.kinds
             .get(kind.as_str())
@@ -204,13 +144,10 @@ impl SensitivityModel {
             .unwrap_or(0.5)
     }
 
-    /// Serialize for the state table.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
     }
 
-    /// Restore from the state table. A value that does not parse is the default —
-    /// the model restarts its learning rather than refusing to start.
     pub fn from_json(value: serde_json::Value) -> Self {
         serde_json::from_value(value).unwrap_or_default()
     }

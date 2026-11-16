@@ -1,33 +1,3 @@
-//! Multi-Source Trigger Intake, Idempotent Deduplication, Gate Admission, and
-//! Subscription Fan-out.
-//!
-//! Wave-2 (plan §5.A A1+A2): the deterministic gate (`crate::gate`) sits at
-//! the **front door**. On ingest, intake builds a [`GateInput`] from what the
-//! trigger, the stored source row, and the active policy provide, runs
-//! [`gate::admit`], and records the disposition on the trigger's flow:
-//!
-//! * [`Admission::Explicit`] → the routing path (subscription fan-out if the
-//!   thread has subscribed tickets, otherwise onward to the EvalEngine with
-//!   the admission attached);
-//! * [`Admission::Inferred`] → onward to the EvalEngine (candidate for
-//!   assessment; never auto-accepted outside `auto`);
-//! * [`Admission::NotAdmitted`] → filtered with its stable [`GateCode`] —
-//!   no fan-out, no eval.
-//!
-//! **Trigger ids** are deterministic (`crate::ids::key`): the incoming trigger
-//! has no id of its own, so one is derived as
-//! `key(["trigger", source_id, external_event_id])`. Live-event, history
-//! backfill, and topic poll of the same native message therefore produce **one**
-//! trigger id, and re-ingest of the same native id is a no-op (`DuplicateDropped`)
-//! — checked both by the legacy `(thread, external_event_id)` lookup and by the
-//! deterministic record id itself.
-//!
-//! The immutable trigger stream keeps every ingested trigger; the admission
-//! disposition travels with the trigger on the outcome (and into the logs).
-//! Persisting the disposition as a `superagent_trigger` column needs a schema
-//! field on the SCHEMAFULL table (centralized in `storage/schema.rs`, outside
-//! this wave's file scope), so it is carried structurally instead.
-
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
@@ -38,26 +8,16 @@ use crate::gate::{self, ActorRef, Addressing, Admission, AdmissionCells, GateCod
 use crate::ids;
 use crate::storage::SuperagentRepository;
 
-/// What intake did with one incoming trigger.
 #[derive(Debug)]
 pub enum IntakeOutcome {
-    /// Fan-out delivered directly to subscribed tickets as context (bypasses
-    /// eval; B2 — subscriptions are context, not authority).
     DeliveredToSubscribedTickets(Vec<String>),
-    /// Legacy pre-gate outcome, kept for backward compatibility: ready for
-    /// evaluation by the EvalEngine without a recorded admission. The current
-    /// `ingest` produces [`IntakeOutcome::Admitted`] instead.
     ReadyForEval { trigger: Trigger, thread: Thread },
-    /// Duplicate event, dropped idempotently (re-ingest of the same native id).
     DuplicateDropped,
-    /// The deterministic gate admitted the trigger; the admission strength
-    /// rides with it to the two-layer eval (§5.A A1+A2).
     Admitted {
         trigger: Trigger,
         thread: Thread,
         admission: Admission,
     },
-    /// Refused by the deterministic gate and filtered: no fan-out, no eval.
     NotAdmitted {
         trigger_id: String,
         thread_id: String,
@@ -65,28 +25,11 @@ pub enum IntakeOutcome {
     },
 }
 
-/// The source-side inputs the gate needs that the raw trigger cannot provide.
-///
-/// Defaults preserve the pre-gate behavior of the crate's default admission
-/// matrix (chat-style scope observing all messages, unlisted mentions are
-/// candidates). Hosts with richer source configuration override via
-/// [`TriggerIntake::with_gate_settings`].
 #[derive(Debug, Clone)]
 pub struct GateSettings {
-    /// Whether the source scope observes all messages (chat-style scopes do;
-    /// issue-style scopes only see addressed messages). Unaddressed messages
-    /// in a narrow scope are refused with [`GateCode::NoMention`].
     pub scope_observes_all: bool,
-    /// The source's 3-cell admission table. Defaults mirror the domain
-    /// admission matrix: `listed_unaddressed = inferred`,
-    /// `unlisted_addressed = inferred`, `unlisted_unaddressed = ignore`.
     pub cells: AdmissionCells,
-    /// The current trigger model carries a single `addresses_agent` boolean;
-    /// when true an addressed message maps to [`Addressing::Mention`],
-    /// otherwise to [`Addressing::Direct`].
     pub addressed_maps_to_mention: bool,
-    /// The `source_enabled` gate input when the host has no stored source row
-    /// for the id (a stored row's `enabled` flag always wins).
     pub assume_source_enabled: bool,
 }
 
@@ -111,8 +54,6 @@ pub struct TriggerIntake {
     reuse: OnceLock<Arc<dyn AdmissionReuse>>,
 }
 
-/// Optional exact reuse of a pure gate decision. Implementations receive every
-/// input and the current policy seal; model verdicts and mutations are excluded.
 pub trait AdmissionReuse: Send + Sync {
     fn admission(
         &self,
@@ -139,20 +80,11 @@ impl TriggerIntake {
             .map_err(|_| "admission reuse provider is already attached".into())
     }
 
-    /// Override the source-side gate inputs (allowed list / cells / visibility
-    /// come from the stored policy and source row where they exist). Additive
-    /// builder; construction sites stay unchanged.
     pub fn with_gate_settings(mut self, settings: GateSettings) -> Self {
         self.gate_settings = settings;
         self
     }
 
-    /// Ingests an incoming raw trigger, deduplicates, gates, assigns to
-    /// thread, and fans out.
-    ///
-    /// The signature is unchanged from the pre-gate version; the gate inputs
-    /// the caller does not provide are derived from the stored source row, the
-    /// active policy, and [`GateSettings`].
     #[allow(clippy::too_many_arguments)]
     pub async fn ingest(
         &self,
@@ -166,13 +98,11 @@ impl TriggerIntake {
         payload: serde_json::Value,
         thread_title: Option<String>,
     ) -> Result<IntakeOutcome, String> {
-        // 1. Resolve or create Thread
         let thread = self
             .repo
             .get_or_create_thread(source_id, external_thread_id, thread_title)
             .await?;
 
-        // 2. Check Deduplication (legacy thread+event lookup)
         if self
             .repo
             .trigger_exists(&thread.id, external_event_id)
@@ -187,9 +117,6 @@ impl TriggerIntake {
             return Ok(IntakeOutcome::DuplicateDropped);
         }
 
-        // 3. Deterministic trigger id (C3): live event, history backfill, and
-        //    topic poll of the same native message all derive one id, so a
-        //    re-ingest of the same native id is a no-op even across threads.
         let trigger_id = ids::key(&["trigger", source_id, external_event_id]);
         if self.trigger_id_exists(&trigger_id).await? {
             info!(
@@ -209,13 +136,10 @@ impl TriggerIntake {
                 .as_ref()
                 .is_some_and(|s| s.bot_identities.iter().any(|bot| bot == sender_id));
 
-        // 4. Compute cryptographic payload digest
         let mut hasher = Sha256::new();
         hasher.update(payload.to_string().as_bytes());
         let payload_hash = format!("{:x}", hasher.finalize());
 
-        // 5. Deterministic gate admission (§5.A A1+A2) — decided by code,
-        //    never by a model, before any fan-out or evaluation.
         let admission = self
             .admit(
                 source_id,
@@ -240,8 +164,6 @@ impl TriggerIntake {
             received_at: Utc::now(),
         };
 
-        // Persist trigger in immutable stream (admitted or not: the audit
-        // stream keeps everything).
         self.repo.insert_trigger(&trigger).await?;
 
         match &admission {
@@ -279,8 +201,6 @@ impl TriggerIntake {
             }
         }
 
-        // 6. Check Thread Subscriptions for direct Context Fan-Out (B2:
-        //    subscriptions are context, not authority — no new eval).
         let subscribed = self
             .repo
             .get_subscribed_tickets_for_thread(&thread.id)
@@ -308,7 +228,6 @@ impl TriggerIntake {
             ));
         }
 
-        // 7. Unsubscribed: onward to the two-layer eval with the admission.
         Ok(IntakeOutcome::Admitted {
             trigger,
             thread,
@@ -316,11 +235,6 @@ impl TriggerIntake {
         })
     }
 
-    /// Build the [`GateInput`] for one incoming trigger and run
-    /// [`gate::admit`]. Takes what the trigger provides (actor, bot flag,
-    /// addressing) and what the repo provides (stored source row, active
-    /// policy, live tickets on the thread); the rest comes from
-    /// [`GateSettings`].
     async fn admit(
         &self,
         source_id: &str,
@@ -335,8 +249,6 @@ impl TriggerIntake {
         let source = self.repo.get_source(source_id).await?;
         let source_enabled = match source.as_ref() {
             Some(source) => source.enabled,
-            // Hosts that never created a source row keep admitting: the
-            // off-switch is opt-in through the stored row.
             None => self.gate_settings.assume_source_enabled,
         };
 
@@ -361,9 +273,6 @@ impl TriggerIntake {
 
         let thread_has_live_tickets = self.thread_has_live_tickets(thread_id).await?;
 
-        // The pure legacy gate models visibility; the source boundary also
-        // requires an explicitly configured bot identity. A bot cannot turn
-        // itself into an admitted actor by saying it is human in its body.
         if is_bot && !listed && source_enabled {
             return Ok(Admission::NotAdmitted {
                 code: GateCode::NotHuman,
@@ -416,8 +325,6 @@ impl TriggerIntake {
         }
     }
 
-    /// Revalidate a stored trigger at the router's authority boundary. Tool
-    /// calls cannot invent explicit strength or skip a disabled source.
     pub async fn admission_for_trigger(
         &self,
         trigger: &Trigger,
@@ -434,9 +341,6 @@ impl TriggerIntake {
         .await
     }
 
-    /// Whether the thread already has live (open) tickets — the follow-up
-    /// override input (gate rule 4). A thread has live tickets when any ticket
-    /// subscribed to it has not ended.
     async fn thread_has_live_tickets(&self, thread_id: &str) -> Result<bool, String> {
         let subscribed = self
             .repo
@@ -452,10 +356,6 @@ impl TriggerIntake {
         Ok(false)
     }
 
-    /// Whether a trigger record already exists under a deterministic id.
-    /// Backs the "re-ingest of the same native id is a no-op" rule: the
-    /// legacy `(thread, external_event_id)` lookup cannot see a duplicate
-    /// arriving on a different thread.
     async fn trigger_id_exists(&self, trigger_id: &str) -> Result<bool, String> {
         Ok(self.repo.get_trigger(trigger_id).await?.is_some())
     }
@@ -489,8 +389,6 @@ mod tests {
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("schema");
         repo.save_policy(&policy).await.expect("save policy");
-        // save_policy leaves `is_active` to the schema default; activate
-        // explicitly so the gate input under test is deterministic.
         let _ = repo
             .engine()
             .execute("UPDATE superagent_policy SET is_active = true;")
@@ -529,13 +427,8 @@ mod tests {
         )
     }
 
-    /// The front-door gate matrix pinned at intake: listed+addressed is
-    /// Explicit, unlisted+addressed is an Inferred candidate, unaddressed
-    /// unlisted messages are refused, bots only infer, and a disabled source
-    /// admits nothing.
     #[tokio::test]
     async fn gate_dispositions_are_pinned_at_intake() {
-        // Listed sender addressing the agent → Explicit, routed onward.
         let mut policy = Policy::default();
         policy
             .allowed_members
@@ -560,8 +453,6 @@ mod tests {
             other => panic!("expected Admitted, got {other:?}"),
         }
 
-        // Unlisted sender addressing the agent → Inferred candidate (the
-        // mirrored default cell for unlisted+addressed is inferred).
         let intake2 = self::intake().await;
         let (s, t, e, sender, name, bot, addr, payload, title) =
             ingest_args("github", "issue:2", "evt:2", "stranger", false, true);
@@ -577,8 +468,6 @@ mod tests {
             other => panic!("expected Admitted, got {other:?}"),
         }
 
-        // Unlisted sender, unaddressed, observing scope → cell ignore →
-        // NotAdmitted with the stable code.
         let intake3 = self::intake().await;
         let (s, t, e, sender, name, bot, addr, payload, title) =
             ingest_args("github", "issue:3", "evt:3", "stranger", false, false);
@@ -596,9 +485,6 @@ mod tests {
             other => panic!("expected NotAdmitted, got {other:?}"),
         }
 
-        // A bot addressing the agent → Inferred with the Bot basis (never
-        // explicit), while an unaddressed bot in an observing scope is still
-        // an inferred candidate.
         let mut bot_policy = Policy::default();
         bot_policy
             .bot_whitelist
@@ -615,7 +501,6 @@ mod tests {
             other => panic!("expected Admitted for bot, got {other:?}"),
         }
 
-        // Disabled stored source → SourceOff, nothing is admitted.
         let engine = Arc::new(
             SurrealEngine::open_in_memory()
                 .await
@@ -649,8 +534,6 @@ mod tests {
         }
     }
 
-    /// Re-ingest of the same native id is a no-op — via the legacy
-    /// thread+event lookup and via the deterministic id across threads.
     #[tokio::test]
     async fn reingest_of_the_same_native_id_is_a_noop() {
         let intake = intake().await;
@@ -673,7 +556,6 @@ mod tests {
             .expect("first ingest");
         assert!(matches!(first, IntakeOutcome::Admitted { .. }));
 
-        // Same thread+event: legacy dedupe.
         let second = intake
             .ingest(
                 &s,
@@ -690,8 +572,6 @@ mod tests {
             .expect("second ingest");
         assert!(matches!(second, IntakeOutcome::DuplicateDropped));
 
-        // Same native event on a different thread: the deterministic id
-        // dedupes (one trigger per native message, C3).
         let third = intake
             .ingest(
                 &s,
@@ -709,8 +589,6 @@ mod tests {
         assert!(matches!(third, IntakeOutcome::DuplicateDropped));
     }
 
-    /// The follow-up override: a human message on a thread with live tickets
-    /// continues the conversation without re-mentioning (gate rule 4).
     #[tokio::test]
     async fn follow_up_on_a_live_thread_is_admitted_without_rementioning() {
         let engine = Arc::new(
@@ -721,7 +599,6 @@ mod tests {
         let repo = SuperagentRepository::new(engine);
         repo.initialize_schema().await.expect("schema");
 
-        // Create the thread and a live (open) ticket subscribed to it.
         let thread = repo
             .get_or_create_thread("github", "issue:77", Some("live".into()))
             .await
@@ -757,9 +634,6 @@ mod tests {
         .expect("ticket");
 
         let intake = TriggerIntake::new(repo);
-        // Unaddressed from a sender nobody listed — only the follow-up
-        // override makes this visible, and it does (inferred follow-up), so
-        // the message fans out to the live ticket as context.
         let (s, t, e, sender, name, bot, addr, payload, title) = ingest_args(
             "github",
             "issue:77",
@@ -779,7 +653,6 @@ mod tests {
             other => panic!("expected fan-out to the live ticket, got {other:?}"),
         }
 
-        // Without a live ticket the same unaddressed message is refused.
         let intake2 = self::intake().await;
         let (s, t, e, sender, name, bot, addr, payload, title) = ingest_args(
             "github",

@@ -1,29 +1,17 @@
-//! Discovery and loading of layered `.rules` files.
-//!
-//! Phoenix mirrors Codex's layering: an operator-managed system layer, a per-user layer and a
-//! per-project layer. Strictest-decision evaluation makes the layer order irrelevant to a
-//! decision; the layers exist so `--ignore-rules` can skip the user and project rules without
-//! dropping an operator's managed defaults.
-
 use std::path::{Path, PathBuf};
 
 use crate::execpolicy::error::{Error, Result};
 use crate::execpolicy::parser::PolicyParser;
 use crate::execpolicy::policy::Policy;
 
-/// The rules directories that apply to one project, lowest precedence first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RulesDirs {
-    /// Operator-managed defaults; never skipped by `--ignore-rules`.
     pub system: Vec<PathBuf>,
-    /// Per-user rules; skipped by `--ignore-rules`.
     pub user: Vec<PathBuf>,
-    /// Per-project rules; skipped by `--ignore-rules`.
     pub project: Vec<PathBuf>,
 }
 
 impl RulesDirs {
-    /// The directories to load for one run, in load order.
     pub fn selected(&self, ignore_user_and_project: bool) -> Vec<PathBuf> {
         let mut selected = self.system.clone();
         if !ignore_user_and_project {
@@ -34,7 +22,6 @@ impl RulesDirs {
     }
 }
 
-/// Discover the rules directories for `project_root` from the environment.
 pub fn discover_rules_dirs(project_root: &Path) -> RulesDirs {
     let mut user = Vec::new();
     if let Ok(appdata) = std::env::var("APPDATA") {
@@ -68,23 +55,13 @@ pub fn discover_rules_dirs(project_root: &Path) -> RulesDirs {
     }
 }
 
-/// The outcome of loading a set of rules directories.
 #[derive(Clone, Debug)]
 pub struct LoadedPolicy {
-    /// The merged policy. When any file failed to parse this is empty, matching Codex's
-    /// degraded mode: parse failures drop all file rules rather than a subset of them.
     pub policy: Policy,
-    /// Every `*.rules` file that was found, sorted by file name within each directory.
     pub files: Vec<PathBuf>,
-    /// Parse failures, rendered for display.
     pub warnings: Vec<String>,
 }
 
-/// Load every `*.rules` file from `dirs` into one policy.
-///
-/// Missing directories are skipped silently (candidate directories need not exist); failures to
-/// read a directory or file are errors, while parse failures degrade to an empty file policy
-/// with warnings.
 pub fn load_policy_from_dirs(dirs: &[PathBuf]) -> Result<LoadedPolicy> {
     let mut files = Vec::new();
     for dir in dirs {

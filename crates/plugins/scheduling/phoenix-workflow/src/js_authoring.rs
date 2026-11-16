@@ -58,9 +58,6 @@ fn compile_js_like_workflow(
     Ok(workflow)
 }
 
-// Role/profile names are case-insensitive roster keys; the IR stores the
-// canonical lowercase form. Invalid tokens are left as-is so validation
-// reports them.
 fn normalize_leaf_profiles(nodes: &mut [WorkflowNode]) {
     for node in nodes {
         match node {
@@ -577,7 +574,6 @@ workflow({
         };
         assert_eq!(scout.role.as_deref(), Some("scout"));
         assert_eq!(scout.profile, None);
-        // Provider/model are not required identity fields on role steps.
         assert_eq!(scout.model_policy.provider, None);
         assert_eq!(scout.model_policy.model, None);
 
@@ -643,11 +639,6 @@ workflow({
             assert_eq!(leaf.role.as_deref(), Some(expected_role));
             assert_eq!(leaf.mode, TaskMode::ReadOnly);
             assert!(!leaf.permissions.allow_write);
-            // No explicit `allowed_tools` anywhere: the read-only lowering
-            // alone scopes the source-gathering explore role, and its
-            // catalog-visible surface (tool_search + deferred grep_files) is
-            // pinned from the TUI side (scout_surface_keeps_tool_search_
-            // grep_files_activation_path).
             assert!(leaf.permissions.allowed_tools.is_empty());
             assert_eq!(
                 leaf.permissions.deny_all_tools,
@@ -694,14 +685,6 @@ workflow({
                     ],
                     "the scout grep must not include its own authored prompt"
                 );
-                // The fixture is preserved verbatim from the source project,
-                // so its evidence paths describe that repository's layout
-                // (top-level `fleets/`, un-prefixed `crates/…`). The host
-                // worktree names crates differently and has no top-level
-                // fleets directory, so fixture paths are not resolved against
-                // the repository here; the stopship fleet fixture the scope
-                // names is mirrored into `testdata/fleets/` and exercised by
-                // `named_fleet::tests::loads_workspace_fleet_file`.
                 assert!(
                     leaf.file_scope
                         .iter()

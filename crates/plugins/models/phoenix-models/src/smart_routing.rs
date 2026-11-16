@@ -1,54 +1,24 @@
-//! Smart routing: choosing a model by how hard the request is.
-//!
-//! Most requests are easy. A model that can write a haiku should not be the model
-//! that reasons for an hour. Sending everything to the strongest available model is
-//! the most expensive way to be wrong about a cost.
-//!
-//! So a request is scored on a handful of dimensions, and the score picks a **tier**.
-//! The tier picks a model. The dimensions are chosen because each one is a *reason* a
-//! request might be hard, and a request that is hard in one way is hard in that way
-//! regardless of what it is about.
-//!
-//! The score is explainable. Every dimension that contributed is reported with its
-//! weight, because a routing decision that cannot be explained is a routing decision
-//! nobody can debug when the bill arrives.
-
 use serde::{Deserialize, Serialize};
 
-/// The dimensions a request is scored on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Dimension {
-    /// How long the input is.
     InputLength,
-    /// How much output the request asks for.
     OutputBudget,
-    /// Whether the request carries tools.
     HasTools,
-    /// How many tools the request carries.
     ToolCount,
-    /// Whether a specific tool is forced.
     ForcedToolChoice,
-    /// Whether the request carries an image or a file.
     HasAttachments,
-    /// Whether a structured response is required.
     StructuredOutput,
-    /// Whether reasoning was asked for.
     ReasoningRequested,
-    /// Whether the prompt looks like code.
     LooksLikeCode,
-    /// Whether the prompt carries a long document.
     CarriesDocument,
-    /// Whether the request carries few-shot examples.
     HasExamples,
-    /// Whether the request is unusually creative.
     HighTemperature,
-    /// How many turns the conversation has.
     TurnCount,
 }
 
 impl Dimension {
-    /// Every dimension, in a stable order.
     pub fn all() -> [Dimension; 13] {
         [
             Dimension::InputLength,
@@ -67,7 +37,6 @@ impl Dimension {
         ]
     }
 
-    /// The dimension's stable name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Dimension::InputLength => "input_length",
@@ -87,30 +56,23 @@ impl Dimension {
     }
 }
 
-/// One dimension's contribution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DimensionScore {
     pub dimension: Dimension,
-    /// How much this dimension contributed.
     pub weight: f64,
 }
 
-/// The score of a request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComplexityScore {
-    /// The total score. Higher is harder.
     pub total: f64,
-    /// The contributions, in dimension order.
     pub contributions: Vec<DimensionScore>,
 }
 
 impl ComplexityScore {
-    /// The tier the score falls into.
     pub fn tier(&self) -> ComplexityTier {
         ComplexityTier::for_score(self.total)
     }
 
-    /// The contribution of one dimension.
     pub fn contribution(&self, dimension: Dimension) -> f64 {
         self.contributions
             .iter()
@@ -120,23 +82,15 @@ impl ComplexityScore {
     }
 }
 
-/// The three tiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ComplexityTier {
-    /// A simple request. A cheap, fast model.
     Cheap,
-    /// A request of ordinary difficulty.
     Balanced,
-    /// A request that needs the strongest model available.
     Capable,
 }
 
 impl ComplexityTier {
-    /// The tier a score falls into.
-    ///
-    /// The thresholds are fixed constants rather than configuration, because a
-    /// threshold that moves changes what every past decision meant.
     pub fn for_score(score: f64) -> Self {
         if score < 3.0 {
             ComplexityTier::Cheap
@@ -156,54 +110,28 @@ impl ComplexityTier {
     }
 }
 
-/// The facts about a request that the scorer needs.
-///
-/// The scorer does not read a provider request. It reads this summary, so the
-/// dimensions are testable without a provider and the same scorer works for every
-/// transport.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RequestShape {
-    /// The input length, in characters.
     pub input_chars: usize,
-    /// The output budget the request asks for, in tokens.
     pub output_tokens: u32,
-    /// The number of tools the request carries.
     pub tool_count: usize,
-    /// Whether a specific tool is forced.
     pub forced_tool_choice: bool,
-    /// Whether the request carries an image or a file.
     pub has_attachments: bool,
-    /// Whether a structured response is required.
     pub structured_output: bool,
-    /// Whether reasoning was asked for.
     pub reasoning: bool,
-    /// Whether the prompt looks like code.
     pub looks_like_code: bool,
-    /// Whether the prompt carries a long document.
     pub carries_document: bool,
-    /// Whether the request carries few-shot examples.
     pub has_examples: bool,
-    /// The requested temperature.
     pub temperature: f64,
-    /// The number of turns in the conversation.
     pub turn_count: u32,
 }
 
-/// The length at which an input is considered long.
 pub const LONG_INPUT_CHARS: usize = 8_000;
-/// The length at which a document is considered a document rather than a message.
 pub const DOCUMENT_INPUT_CHARS: usize = 24_000;
-/// The output budget at which the request is considered long-form.
 pub const LARGE_OUTPUT_TOKENS: u32 = 2_000;
-/// The temperature above which a request is considered unusually creative.
 pub const HIGH_TEMPERATURE: f64 = 1.1;
-/// The turn count at which the conversation is considered long.
 pub const MANY_TURNS: u32 = 12;
 
-/// Score a request.
-///
-/// Every dimension is independent and every one is explainable: the caller can see
-/// exactly which facts made the request expensive.
 pub fn score(shape: &RequestShape) -> ComplexityScore {
     let mut contributions: Vec<DimensionScore> = Vec::new();
 
@@ -214,7 +142,6 @@ pub fn score(shape: &RequestShape) -> ComplexityScore {
     };
 
     if shape.input_chars >= LONG_INPUT_CHARS {
-        // The longer the input, the more the model has to hold in mind.
         push(
             Dimension::InputLength,
             (shape.input_chars as f64 / LONG_INPUT_CHARS as f64).min(3.0),
@@ -236,9 +163,6 @@ pub fn score(shape: &RequestShape) -> ComplexityScore {
         }
     }
     if shape.forced_tool_choice {
-        // A forced tool is a constraint the model has to satisfy, so it counts for a
-        // little on its own. It is a nudge, not a reason to reach for the strongest
-        // model.
         push(Dimension::ForcedToolChoice, 0.5);
     }
     if shape.has_attachments {
@@ -248,9 +172,6 @@ pub fn score(shape: &RequestShape) -> ComplexityScore {
         push(Dimension::StructuredOutput, 1.0);
     }
     if shape.reasoning {
-        // Reasoning is the one dimension that on its own demands the capable tier. A
-        // request that asks a model to think is a request whose answer depends on the
-        // model being able to think.
         push(Dimension::ReasoningRequested, 5.0);
     }
     if shape.looks_like_code {
@@ -277,12 +198,6 @@ pub fn score(shape: &RequestShape) -> ComplexityScore {
     }
 }
 
-/// Derive a request's shape from the normalised request.
-///
-/// The derivation is deliberately conservative: a fact that cannot be seen from the
-/// request is not guessed. An attachment that is not in the request is not counted,
-/// because counting an attachment that is not there would send a simple request to an
-/// expensive model for no reason.
 pub fn shape_of(request: &crate::types::ChatRequest) -> RequestShape {
     use phoenix_core::ContentPart;
     let mut input_chars = 0usize;
@@ -319,26 +234,17 @@ pub fn shape_of(request: &crate::types::ChatRequest) -> RequestShape {
     }
 }
 
-/// The model each tier uses.
-///
-/// A tier with no model is not an error: it means "use the default". A deployment with
-/// one model fills the cheap tier and leaves the others, and the router falls back
-/// correctly.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TierSelection {
-    /// The model for cheap requests.
     #[serde(default)]
     pub cheap: Option<String>,
-    /// The model for ordinary requests.
     #[serde(default)]
     pub balanced: Option<String>,
-    /// The model for hard requests.
     #[serde(default)]
     pub capable: Option<String>,
 }
 
 impl TierSelection {
-    /// The model for a tier.
     pub fn model_for(&self, tier: ComplexityTier) -> Option<&str> {
         match tier {
             ComplexityTier::Cheap => self.cheap.as_deref(),
@@ -347,12 +253,6 @@ impl TierSelection {
         }
     }
 
-    /// The model for a score, falling back to the balanced tier and then to the
-    /// capable one.
-    ///
-    /// The fallback is *upward*: a request that is too hard for the cheap model is
-    /// better served by a stronger model than by a weaker one. The reverse would mean a
-    /// difficult request silently gets a worse answer.
     pub fn model_for_score(&self, score: &ComplexityScore) -> Option<&str> {
         let tier = score.tier();
         self.model_for(tier)
@@ -403,7 +303,6 @@ mod tests {
         assert!(score.contribution(Dimension::HasTools) > 0.0);
         assert!(score.contribution(Dimension::ToolCount) > 0.0);
         assert!(score.contribution(Dimension::HasAttachments) > 0.0);
-        // The total is the sum of the contributions, so the number is checkable.
         let sum: f64 = score.contributions.iter().map(|entry| entry.weight).sum();
         assert!((sum - score.total).abs() < 1e-9);
     }

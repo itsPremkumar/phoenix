@@ -1,28 +1,12 @@
-//! Source-level invariants that the type system cannot express.
-//!
-//! Some properties are about what a file *says*, not about what it can do. The clearest
-//! example is `EffectiveTrustClass`: it deliberately does not implement `Deserialize`,
-//! so no wire format can turn a string into a privileged trust class. A test cannot
-//! assert that, because a test that needed `Deserialize` would not compile.
-//!
-//! The gate reads the source instead. It is not as strong as a type-level guarantee, and
-//! it is honest about that: it catches the mistake of adding the derive, which is the
-//! realistic way the property would be lost.
-
 use std::path::Path;
 
-/// A source-level invariant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRule {
-    /// The file the rule applies to, relative to the repository root.
     pub file: String,
-    /// A pattern that must **not** appear in the file.
     pub forbidden: Vec<String>,
-    /// A human-readable explanation of what the rule protects.
     pub because: String,
 }
 
-/// The rules this repository enforces.
 pub fn rules() -> Vec<SourceRule> {
     vec![SourceRule {
         file: "crates/compat/security/phoenix-trust/src/trust.rs".to_string(),
@@ -34,15 +18,11 @@ pub fn rules() -> Vec<SourceRule> {
     }]
 }
 
-/// The problems found in a file.
 pub fn check_file(path: &Path, contents: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for (number, line) in contents.lines().enumerate() {
         let trimmed = line.trim();
-        // A derive is the realistic way the property is lost, so it is checked for
-        // explicitly: `#[derive(Serialize, Deserialize)]` on the type.
         if trimmed.starts_with("#[derive(") && trimmed.contains("Deserialize") {
-            // Only the derive that sits directly above the guarded type matters.
             let following = contents
                 .lines()
                 .skip(number + 1)
@@ -67,7 +47,6 @@ pub fn check_file(path: &Path, contents: &str) -> Vec<String> {
     problems
 }
 
-/// The problems found across a set of files.
 pub fn check(files: &[(std::path::PathBuf, String)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (path, contents) in files {

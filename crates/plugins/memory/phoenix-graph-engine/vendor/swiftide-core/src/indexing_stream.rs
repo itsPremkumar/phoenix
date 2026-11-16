@@ -1,8 +1,5 @@
 #![allow(clippy::from_over_into)]
 
-//! This module defines the `IndexingStream` type, which is used internally by a pipeline  for
-//! handling asynchronous streams of `Node<T>` items in the indexing pipeline.
-
 use crate::node::{Chunk, Node};
 use anyhow::Result;
 use futures_util::stream::{self, Stream};
@@ -11,12 +8,6 @@ use tokio::sync::mpsc::Receiver;
 
 pub use futures_util::StreamExt;
 
-// We need to inform the compiler that `inner` is pinned as well
-/// An asynchronous stream of `Node<T>` items.
-///
-/// Wraps an internal stream of `Result<Node<T>>` items.
-///
-/// Streams, iterators and vectors of `Result<Node<T>>` can be converted into an `IndexingStream`.
 #[pin_project::pin_project]
 pub struct IndexingStream<T: Chunk> {
     #[pin]
@@ -46,12 +37,6 @@ impl<T: Chunk> Into<IndexingStream<T>> for Vec<Node<T>> {
         IndexingStream::from_nodes(self)
     }
 }
-
-// impl Into<IndexingStream> for anyhow::Error {
-//     fn into(self) -> IndexingStream {
-//         IndexingStream::iter(vec![Err(self)])
-//     }
-// }
 
 impl<T: Chunk> Into<IndexingStream<T>> for Result<Vec<Node<T>>> {
     fn into(self) -> IndexingStream<T> {
@@ -89,10 +74,6 @@ impl<T: Chunk> IndexingStream<T> {
         }
     }
 
-    /// Creates an `IndexingStream` from an iterator of `Result<Node<T>>`.
-    ///
-    /// WARN: Also works with Err items directly, which will result
-    /// in an _incorrect_ stream
     pub fn iter<I>(iter: I) -> Self
     where
         I: IntoIterator<Item = Result<Node<T>>> + Send + 'static,

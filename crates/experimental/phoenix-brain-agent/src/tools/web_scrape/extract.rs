@@ -1,15 +1,5 @@
-//! Main-content isolation for `web_scrape`, ported from insight_forge's
-//! `extract_main_content`.
-//!
-//! Everything here is synchronous and returns owned `String`s on purpose:
-//! `scraper`'s `Html`/`Selector` types hold `Rc` and are `!Send`, so keeping
-//! them out of any `async fn` is what lets the tool's async `execute()` stay
-//! `Send` (extraction runs to completion before the pipeline ever `.await`s).
-
 use scraper::{Html, Selector};
 
-/// Content-container selectors, tried in priority order. The first match whose
-/// serialized HTML is substantial (> 100 chars) wins.
 const MAIN_SELECTORS: &[&str] = &[
     "article#main-content",
     "main",
@@ -22,7 +12,6 @@ const MAIN_SELECTORS: &[&str] = &[
     ".article-content",
 ];
 
-/// Structural elements removed from the `<body>` fallback — never real content.
 const JUNK_SELECTORS: &[&str] = &[
     "header",
     "footer",
@@ -41,15 +30,8 @@ const JUNK_SELECTORS: &[&str] = &[
     "[class*='social']",
 ];
 
-/// Minimum serialized length for a container to count as "the main content".
 const MIN_CONTENT_LEN: usize = 100;
 
-/// Isolate the main content of `html` and return it as an HTML fragment.
-///
-/// Tries the priority container selectors first; if none has substantial
-/// content, falls back to `<body>` with the structural junk elements stripped.
-/// Returns the input unchanged only when there is no usable body, so the caller
-/// always has something to convert.
 pub fn extract_main_content(html: &str) -> String {
     let document = Html::parse_document(html);
 
@@ -64,9 +46,6 @@ pub fn extract_main_content(html: &str) -> String {
         }
     }
 
-    // Body fallback: serialize <body>, then delete each junk element's markup.
-    // Same approach as insight_forge — selector-driven string removal against
-    // the serialized fragment.
     if let Ok(body_sel) = Selector::parse("body")
         && let Some(body) = document.select(&body_sel).next()
     {

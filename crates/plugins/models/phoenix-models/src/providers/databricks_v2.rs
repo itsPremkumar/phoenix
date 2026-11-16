@@ -53,7 +53,6 @@ const DATABRICKS_V2_LIST_MODEL_SERVICES_PATH: &str = "api/2.1/unity-catalog/mode
 const DATABRICKS_V2_MODEL_SERVICE_PREFIX: &str = "model-services/";
 const DATABRICKS_V2_CATALOG_PAGE_SIZE: usize = 100;
 const DATABRICKS_V2_MAX_CATALOG_PAGES: usize = 100;
-// Model-services intermittently uses 499 for transient gateway timeouts.
 const DATABRICKS_V2_TRANSIENT_GATEWAY_STATUS: u16 = 499;
 
 #[derive(Clone, Copy)]
@@ -73,8 +72,6 @@ const DATABRICKS_V2_ENDPOINTS_CATALOG: ModelCatalog = ModelCatalog {
     label: "AI Gateway endpoints",
 };
 
-// LIST can include metadata-only services but omits caller-effective grants.
-// Inference enforces EXECUTE.
 const DATABRICKS_V2_MODEL_SERVICES_CATALOG: ModelCatalog = ModelCatalog {
     path: DATABRICKS_V2_LIST_MODEL_SERVICES_PATH,
     items_key: "model_services",
@@ -160,9 +157,6 @@ impl DatabricksV2Provider {
         })
     }
 
-    /// Routes requests through a gateway deployment served under a different
-    /// base path. Accepts either the base path (`my-gateway`) or a full route
-    /// (`my-gateway/openai/v1/responses`), since callers configure the latter.
     pub fn with_gateway_path(mut self, gateway_path: &str) -> Result<Self> {
         let trimmed = gateway_path.trim().trim_matches('/');
         if trimmed.is_empty() {
@@ -230,8 +224,6 @@ impl DatabricksV2Provider {
         let (clean_name, _) = extract_reasoning_effort(routing_name);
         let lower = clean_name.to_lowercase();
 
-        // Claude model services also serve `anthropic/v1/messages`; the MLflow
-        // chat route drops the prompt-cache breakpoints Anthropic needs.
         if is_openai_responses_model(&clean_name) || Self::looks_like_gpt5(&lower) {
             DatabricksV2Route::OpenAiResponses
         } else if Self::is_claude_model(&lower) {
@@ -295,7 +287,6 @@ impl DatabricksV2Provider {
 
     fn model_service_supports_chat(item: &Value, fallback_name: &str) -> bool {
         let Some(api_types) = item.get("supported_api_types") else {
-            // Older workspaces omit capabilities; only the service leaf is safe to inspect.
             return Self::name_looks_chat_capable(fallback_name);
         };
         let Some(api_types) = api_types.as_array() else {
@@ -388,7 +379,6 @@ impl DatabricksV2Provider {
         let is_model_service = Self::is_model_service_fqn(&model_config.model_name);
         let mut format_config = model_config.clone();
         if is_model_service {
-            // Keep UC namespace text out of OpenAI format heuristics.
             format_config.model_name = "model-service".to_string();
         }
         let mut payload = openai::create_request(
@@ -399,12 +389,10 @@ impl DatabricksV2Provider {
             &ImageFormat::OpenAi,
             true,
         )?;
-        // MLflow chat uses system; Gemini rejects the OpenAI developer role.
         payload["messages"][0]["role"] = "system".into();
         if is_model_service {
             payload["model"] = Value::String(model_config.model_name.clone());
         }
-        // The gateway maps `stream_options` into Gemini's `generation_config`, which rejects it.
         if Self::is_gemini_model_service(&model_config.model_name) {
             if let Some(object) = payload.as_object_mut() {
                 object.remove("stream_options");

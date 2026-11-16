@@ -1,49 +1,21 @@
-//! The cross-domain and cross-model transfer tests.
-//!
-//! A transfer test asks whether a change that was learned somewhere still holds
-//! somewhere else. That question is only worth asking when the somewhere else is really
-//! somewhere else, and the ways it is usually not are enumerable:
-//!
-//! * **Domain isolation.** Two cases in the same comparison must not share a domain,
-//!   or the transfer test measures one domain twice.
-//! * **Runtime isolation.** They must not share a runtime either, or the second case
-//!   runs inside the first one's state.
-//! * **Tool-schema isolation.** They must not share a tool schema, or the second case
-//!   has the first case's tools.
-//! * **Expiry exclusion.** A case that has expired is excluded and named.
-//! * **Held-out task separation.** A case that uses a held-out task is a leak: the
-//!   held-out tasks are the ones reserved for the final comparison.
-//!
-//! A leak is reported, not scored. A test that is not a test does not get a number.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// One case of a transfer suite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferCase {
-    /// The case's identifier.
     pub id: String,
-    /// The comparison the case belongs to.
     pub group: String,
-    /// The domain the case runs in.
     pub domain: String,
-    /// The model the case runs against.
     pub model: String,
-    /// The runtime the case runs in.
     pub runtime: String,
-    /// The tool schema the case runs with.
     pub tool_schema: String,
-    /// The tasks the case runs.
     pub task_ids: Vec<String>,
-    /// When the case expires, in seconds since the epoch.
     #[serde(default)]
     pub expires_at: Option<i64>,
 }
 
 impl TransferCase {
-    /// A case.
     pub fn new(id: impl Into<String>, group: impl Into<String>, domain: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -58,25 +30,17 @@ impl TransferCase {
     }
 }
 
-/// The report of the isolation check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IsolationReport {
-    /// The cases that share a domain with another case in their comparison.
     pub domain_leaks: Vec<String>,
-    /// The cases that share a runtime with another case in their comparison.
     pub runtime_leaks: Vec<String>,
-    /// The cases that share a tool schema with another case in their comparison.
     pub tool_schema_leaks: Vec<String>,
-    /// The cases that have expired and are excluded.
     pub expired: Vec<String>,
-    /// The cases that use a held-out task.
     pub held_out_leaks: Vec<String>,
-    /// Whether the suite is a test at all.
     pub clean: bool,
 }
 
 impl IsolationReport {
-    /// The JSON shape of the report.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "clean": self.clean,
@@ -89,10 +53,6 @@ impl IsolationReport {
     }
 }
 
-/// Check that a transfer suite really transfers.
-///
-/// The cases that are excluded are the ones that expired; the rest are checked against
-/// each other within their comparison.
 pub fn check_isolation(cases: &[TransferCase], held_out: &[String], now: i64) -> IsolationReport {
     let held_out: BTreeSet<&str> = held_out.iter().map(|task| task.as_str()).collect();
     let mut expired: Vec<String> = Vec::new();
@@ -116,7 +76,6 @@ pub fn check_isolation(cases: &[TransferCase], held_out: &[String], now: i64) ->
         live.push(case);
     }
 
-    // The comparisons are grouped; within a group nothing may be shared.
     let mut by_group: BTreeMap<&str, Vec<&TransferCase>> = BTreeMap::new();
     for case in &live {
         by_group.entry(case.group.as_str()).or_default().push(case);
@@ -221,7 +180,6 @@ mod tests {
         expired.expires_at = Some(50);
         let report = check_isolation(&[expired], &[], 100);
         assert_eq!(report.expired, vec!["a".to_string()]);
-        // An expired case is excluded, so it cannot leak with a live one.
         assert!(report.domain_leaks.is_empty());
     }
 

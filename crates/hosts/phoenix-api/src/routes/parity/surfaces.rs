@@ -1,17 +1,3 @@
-//! Remaining operator surfaces the shared frontend calls.
-//!
-//! Every route here is durable, owner-scoped and journalled through the capability
-//! ledger, except where a stronger existing contract is available and used instead:
-//!
-//! * run cancellation delegates to [`phoenix_storage_surrealdb::RunRepository::request_run_cancellation`],
-//!   so the run lifecycle stays authoritative (the ledger only records the intent);
-//! * native goal contracts read through the owner-scoped goal-contract repository when a
-//!   `goal_id` is given; Alpha-style objective contracts use the SurrealDB capability ledger.
-//!
-//! Where a surface is *state-only* - it records and advances operator state but does not
-//! run a model - the response says so (`"executor"`, `"state_only": true`) and the parity
-//! document lists it as such. None of these routes fabricate results.
-
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -53,7 +39,6 @@ const ARTIFACT_ARCHIVE: &str = "run_artifact_archive";
 const LINK: &str = "group_project_link";
 const MERGE: &str = "group_merge";
 
-/// The remaining operator surfaces.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots/handoff", post(bot_handoff))
@@ -101,9 +86,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/models/local/health", get(local_health))
         .route("/api/peer-network/events", get(peer_events))
         .route("/api/subagents/scenarios", get(list_scenarios))
-        // `/api/supervision/anomalies` comes from `routes/supervision.rs`, which
-        // is mounted as a whole module. Registering it here as well made the
-        // router panic at startup on a duplicate method route.
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/artifacts/archive",
             get(read_archive).post(archive_run_artifacts),
@@ -825,8 +807,6 @@ async fn mcp_config(State(state): State<AppState>, principal: Principal) -> Resp
     let mut mcp_servers = serde_json::Map::new();
     for record in &servers {
         let mut config = record.body.clone();
-        // The React client expects the name in the object key and reads `enabled`,
-        // `command`, `url` and optional `description` from each value.
         if let Some(fields) = config.as_object_mut() {
             fields.remove("name");
             fields.remove("updated_at");
@@ -866,8 +846,6 @@ async fn add_mcp_server(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    // The current frontend sends `{ mcp_servers: { [name]: { command, args } } }`.
-    // Keep accepting the older flat `{ name, command, ... }` API shape too.
     let (name, config) = if let Some(servers) = body.get("mcp_servers").and_then(Value::as_object) {
         if servers.len() != 1 {
             return bad("`mcp_servers` must contain exactly one server for this endpoint");
@@ -926,9 +904,6 @@ async fn add_mcp_server(
             return response;
         }
     }
-    // The record id is the server name: `PUT /api/mcp/config/server` and
-    // `DELETE /api/mcp/config/servers/{name}` address servers by name, so a generated
-    // id here would make both of them 404 on a server this route had just created.
     match ledger.get(MCP_SERVER, &name).await {
         Ok(Some(_)) => return conflict(format!("an MCP server named `{name}` already exists")),
         Ok(None) => {}
@@ -1385,8 +1360,6 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
             "default_models": default_models,
         }));
     }
-    // Snapshot the catalog's provider ids before the loop: the loop body pushes
-    // into `rows`, so the filter cannot borrow it for the whole iteration.
     let catalog_provider_ids: std::collections::BTreeSet<String> = rows
         .iter()
         .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned))
@@ -1465,8 +1438,6 @@ fn mask_provider_secret(secret: &str) -> String {
     format!("****{suffix}")
 }
 
-/// Normalize Alpha-compatible extra provider headers before encryption or runtime use.
-/// Header values are treated as secrets because gateways commonly put credentials in them.
 pub(crate) fn validate_provider_headers(
     value: &Value,
 ) -> Result<std::collections::HashMap<String, String>, String> {
@@ -1637,9 +1608,6 @@ async fn configure_provider(
         Some(Value::String(reference)) if !reference.trim().is_empty() => Some(reference.as_str()),
         Some(_) => return bad("credential_ref must be a non-empty string"),
     };
-    // The shared frontend explicitly uses `api_key: null` to clear a saved key.
-    // Distinguish that intent from an omitted field so endpoint-only updates can
-    // continue preserving credentials when they do not mention the key.
     let clear_api_key =
         should_clear_provider_api_key(&body, api_key_env.is_some(), supplied_ref.is_some());
     if [
@@ -1760,8 +1728,6 @@ async fn configure_provider(
             "stored provider model metadata is invalid; repair or remove the invalid entry first",
         );
     }
-    // Persist secrets only after every request field and the resulting model set
-    // have passed validation, avoiding orphaned vault entries on rejected writes.
     let credential_ref = if let Some(key) = api_key {
         match crate::routes::operations::store_credential_secret(
             &ledger,
@@ -1916,8 +1882,6 @@ async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<St
     Ok(value.to_owned())
 }
 
-/// Revalidate a stored endpoint immediately before constructing an adapter, and return the
-/// exact DNS answers that the adapter must pin. This closes the save-to-use DNS rebinding gap.
 pub(crate) async fn resolve_provider_runtime_addresses(
     value: &str,
     allow_local: bool,
@@ -2041,8 +2005,6 @@ pub(super) async fn free_probe(
     let mut available_models = Vec::new();
     let mut errors = Vec::new();
     let agent = state.agent.clone();
-    // Owned ids: the probe futures must not borrow the candidate list, or the
-    // closure stops being general enough for `buffer_unordered`.
     let probe_ids: Vec<String> = candidates
         .iter()
         .map(|candidate| candidate.id.clone())
@@ -2189,10 +2151,6 @@ pub(super) async fn free_probe(
         .await
     {
         Ok((record, _event)) => {
-            // The probe is a discovery pass, so its outcomes feed the same
-            // durable router state the free chat router and the sync worker
-            // read. A failed probe is inconclusive there: it never proves the
-            // chat path is dead.
             let outcomes: Vec<(String, bool, Vec<String>, Option<String>)> = probes
                 .iter()
                 .map(|(name, probe)| {
@@ -2276,12 +2234,9 @@ async fn local_health(
     }))
 }
 
-/// Probe only an explicitly supplied loopback endpoint. Redirects and environment proxies are
-/// disabled so this diagnostic cannot be used to reach arbitrary network services.
 async fn probe_loopback_model_endpoint(base_url: &str) -> (String, bool, Vec<String>, String) {
     let normalized = match normalized_loopback_models_url(base_url) {
         Ok(url) => url,
-        // Do not echo a rejected value: it may contain credentials or query secrets.
         Err(reason) => return (String::new(), false, Vec::new(), reason),
     };
     let display_url = normalized.to_string();
@@ -2635,11 +2590,6 @@ async fn merge_group(
     if into == name {
         return bad("a group cannot be merged into itself");
     }
-    // A merge is a membership move, so it goes through the group repository rather than
-    // producing a note. Both groups must exist; active members of the source that the
-    // target does not already hold are added to the target with their role. The source
-    // group is deliberately left in place: deleting a group (and its transcript) is a
-    // destructive act that a merge should not perform implicitly.
     let repository = state.groups();
     let source = match repository.get_group_by_name(&name).await {
         Ok(Some(group)) => group,
@@ -2735,11 +2685,6 @@ async fn get_job(
 }
 
 fn job_permission(state: &AppState, principal: &Principal, action: Action) -> bool {
-    // Host processes are a human operator capability. In auth-enabled deployments they require
-    // a browser session plus the explicit run permission; a PAT or service token is insufficient.
-    // A single-operator installation has no session to hold: there the local operator *is* the
-    // human, and without this the whole jobs surface answered 403 on a default install while
-    // every other route worked from the same principal.
     let human_session = principal.kind == PrincipalKind::Session
         || (!state.auth.is_enabled() && principal.kind == PrincipalKind::Service);
     let permission = !state.auth.is_enabled()
@@ -2773,8 +2718,6 @@ fn valid_job_env_name(name: &str) -> bool {
         && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
-/// Tokenize the UI's command field as literal argv. Shell expansion and control operators are
-/// intentionally rejected so this endpoint never silently turns into a shell interpreter.
 fn parse_job_command(command: &str) -> Result<(String, Vec<String>), String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -2919,8 +2862,6 @@ async fn run_background_job(
                 .with_origin(Origin::Product)
                 .with_owner_id(Some(owner_id.clone()))
                 .with_approval(ApprovalState::ApprovedOnce)
-                // The start-only call returns the managed session handle immediately. Keep this short
-                // operation alive through process registration so cancellation can terminate by ID.
                 .with_cancellation(CancellationToken::new())
                 .with_environment_overrides(env.clone())
                 .with_process_start_only(true),

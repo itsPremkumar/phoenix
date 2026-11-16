@@ -1,34 +1,17 @@
-//! The brief: the scheduled digest that carries everything that did not deserve
-//! its own card.
-//!
-//! The brief is Claude Duet's morning brief in Phoenix's terms, with one addition
-//! the card-first flow cannot do: it is also where **deferred** signals go. The
-//! policy gate does not throw anything away — what it defers lands in the signal
-//! buffer, and the brief is the buffer's reader. A quiet installation therefore
-//! still gets one message a day that accounts for everything the engine saw, and
-//! a busy one gets its noise folded into a summary instead of a pile of cards.
-
 use crate::item::ProactiveItem;
 use crate::watch::WatchRule;
 use serde::{Deserialize, Serialize};
 
-/// Which brief this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BriefKind {
-    /// The morning brief: what happened overnight and what waits now.
     Morning,
-    /// The evening brief: what the day produced and what is still open.
     Evening,
-    /// An on-demand brief, asked for by the operator or an item's action.
     OnDemand,
-    /// The sleep-time consolidation brief: what the engine folded, pruned and
-    /// learned while nobody was watching (the Letta sleep-time pattern).
     Consolidation,
 }
 
 impl BriefKind {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             BriefKind::Morning => "morning",
@@ -38,7 +21,6 @@ impl BriefKind {
         }
     }
 
-    /// Parse the wire name, refusing everything else.
     pub fn parse(value: &str) -> Option<BriefKind> {
         match value {
             "morning" => Some(BriefKind::Morning),
@@ -50,50 +32,28 @@ impl BriefKind {
     }
 }
 
-/// The assembled inputs of one brief.
 #[derive(Debug, Clone, Default)]
 pub struct BriefInputs {
-    /// Items still waiting for a decision, oldest first.
     pub pending: Vec<ProactiveItem>,
-    /// The deferred signals waiting in the buffer, oldest first, as
-    /// `(kind, signature, summary)` triples.
     pub buffered: Vec<(String, String, String)>,
-    /// The watches currently enabled, with their last-fired times.
     pub watches: Vec<WatchRule>,
-    /// Runs failed in the last 24 hours.
     pub failed_runs_24h: u64,
-    /// Runs completed in the last 24 hours.
     pub completed_runs_24h: u64,
-    /// Approvals waiting right now.
     pub pending_approvals: u64,
-    /// The number of decisions the sensitivity model has recorded.
     pub decisions_recorded: u32,
-    /// What the insight store believes, one line per insight, strongest first.
     pub insights: Vec<String>,
-    /// Routines the miner is confident enough to offer as automations.
     pub routine_offers: Vec<String>,
 }
 
-/// The rendered brief.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Brief {
-    /// Which brief this is.
     pub kind: BriefKind,
-    /// The rendered Markdown.
     pub text: String,
-    /// How many signals the buffer carried in.
     pub buffered_count: usize,
-    /// How many open items it lists.
     pub pending_count: usize,
-    /// When it was rendered.
     pub rendered_at: String,
 }
 
-/// Render the brief.
-///
-/// The rendering is deterministic — the same inputs give the same text — so a brief
-/// can be tested, diffed and audited. The order is fixed: what waits first, what
-/// happened second, what is being watched third, what has been learned last.
 pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chrono::Utc>) -> Brief {
     let mut sections: Vec<String> = Vec::new();
 

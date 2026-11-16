@@ -1,43 +1,22 @@
-//! The static read of a program.
-//!
-//! The read answers one question: *which tools does this program name?* It is not the
-//! authorization. A program's calls are authorized by the host, one call at a time, every
-//! time the program makes one. The read exists so that the host can tell the difference
-//! between a program that names its tools in plain sight — which an operator can read and
-//! approve — and one that computes the name at run time, which no approval can honestly
-//! cover.
-//!
-//! The read is deliberately a plain text scan rather than a parser. It never *misses* a
-//! call in a way that matters, because a name it does not recognise simply earns no
-//! approval, and an unrecognised name still has to pass the host's own policy when the
-//! program calls it.
-
 use std::collections::BTreeSet;
 
-/// What a program names.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptScan {
-    /// The tool names the program writes as string literals.
     pub named_tools: BTreeSet<String>,
-    /// Whether the program takes a tool's name from something other than a literal.
     pub dynamic_calls: bool,
-    /// How many tool calls the program makes.
     pub call_count: usize,
 }
 
 impl ScriptScan {
-    /// Whether the program reaches any tool.
     pub fn calls_tools(&self) -> bool {
         self.call_count > 0
     }
 
-    /// Whether the program names exactly this tool.
     pub fn names(&self, tool: &str) -> bool {
         self.named_tools.contains(tool)
     }
 }
 
-/// Read the tool calls out of a program.
 pub fn scan_script(code: &str) -> ScriptScan {
     let bytes = code.as_bytes();
     let mut scan = ScriptScan::default();
@@ -48,7 +27,6 @@ pub fn scan_script(code: &str) -> ScriptScan {
         };
         let start = index + offset;
         index = start + "tools".len();
-        // `tools` must be the whole identifier: `mytools` is something else.
         if start > 0 && is_ident_byte(bytes[start - 1]) {
             continue;
         }
@@ -57,7 +35,6 @@ pub fn scan_script(code: &str) -> ScriptScan {
         }
         let mut cursor = skip_space(bytes, index);
         if cursor >= bytes.len() || bytes[cursor] != b'.' {
-            // A plain mention of the object, such as `typeof tools`. Not a call.
             continue;
         }
         cursor = skip_space(bytes, cursor + 1);
@@ -69,7 +46,6 @@ pub fn scan_script(code: &str) -> ScriptScan {
             continue;
         }
         if cursor >= bytes.len() || bytes[cursor] != b'(' {
-            // The function itself was taken, not called: `const call = tools.call`.
             scan.dynamic_calls = true;
             scan.call_count += 1;
             continue;
@@ -86,12 +62,10 @@ pub fn scan_script(code: &str) -> ScriptScan {
     scan
 }
 
-/// Whether a byte can be part of a JavaScript identifier.
 fn is_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
 }
 
-/// Skip whitespace and comments.
 fn skip_space(bytes: &[u8], mut index: usize) -> usize {
     loop {
         while index < bytes.len() && bytes[index].is_ascii_whitespace() {
@@ -115,7 +89,6 @@ fn skip_space(bytes: &[u8], mut index: usize) -> usize {
     }
 }
 
-/// Read a single- or double-quoted string literal.
 fn read_string_literal(bytes: &[u8], index: usize) -> Option<(String, usize)> {
     let quote = *bytes.get(index)?;
     if quote != b'"' && quote != b'\'' {
@@ -128,9 +101,6 @@ fn read_string_literal(bytes: &[u8], index: usize) -> Option<(String, usize)> {
         if byte == b'\\' {
             let next = *bytes.get(cursor + 1)?;
             if next == b'u' {
-                // A unicode escape names the same characters the runtime will see, so it
-                // has to be decoded here too: a name the scan cannot read is a name the
-                // scan would refuse to authorize.
                 let escape = bytes.get(cursor + 2..cursor + 6)?;
                 let code = u32::from_str_radix(std::str::from_utf8(escape).ok()?, 16).ok()?;
                 let character = char::from_u32(code)?;
@@ -236,8 +206,6 @@ mod tests {
 
     #[test]
     fn a_computed_property_is_not_read() {
-        // The name is not visible to the read, so it earns no approval. The host still
-        // checks the call when the program makes it.
         let scan =
             scan_script(r#"async function run() { return await tools["call"]("fs_read", {}); }"#);
         assert!(scan.named_tools.is_empty());

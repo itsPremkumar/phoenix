@@ -1,14 +1,3 @@
-//! Workspace filesystem mutations that are not covered by file reads and writes.
-//!
-//! Directory creation and recursive copy both run through the same root capability as
-//! [`PathJail`]'s read and write paths. Every entry is inspected without following symbolic
-//! links, regular files with another hard link are refused so an outside inode cannot be
-//! copied into the workspace, and copy budgets bound depth, entry count and bytes.
-//!
-//! The copy implementation is adapted from Terax AI's `fs/copy.rs` and the directory listing
-//! ordering from its `fs/tree.rs` (commit `5502f826a6476556182ddbe1466ec2ba94c0fd47`,
-//! Apache-2.0). See `THIRD_PARTY_NOTICES.md`.
-
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -18,10 +7,6 @@ use cap_std::fs::{Dir, OpenOptions};
 
 use crate::path::{ensure_regular_single_link, io_error, natural_cmp, JailError, PathJail};
 
-/// Default bounds for one recursive copy.
-///
-/// The byte cap is deliberately much smaller than a workspace: a copy is a tool call, not a
-/// backup program, and a runaway copy should fail before it fills the disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CopyLimits {
     pub max_depth: usize,
@@ -39,7 +24,6 @@ impl Default for CopyLimits {
     }
 }
 
-/// What one copy created.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CopyReport {
     pub files: usize,
@@ -48,11 +32,6 @@ pub struct CopyReport {
 }
 
 impl PathJail {
-    /// Create a directory and any missing parents inside the jail.
-    ///
-    /// Each component is created relative to the previously opened directory handle, so a
-    /// pre-staged symlink in an intermediate component is rejected instead of followed. An
-    /// existing directory is accepted and reported as `false`.
     pub fn create_dir_all(&self, requested: impl AsRef<Path>) -> Result<bool, JailError> {
         let (directory, relative) = self.capability_path(requested.as_ref())?;
         let display = requested.as_ref().display().to_string();
@@ -96,12 +75,6 @@ impl PathJail {
         Ok(created)
     }
 
-    /// Copy one file or directory tree to a new destination inside the jail.
-    ///
-    /// The destination must not exist. Symbolic links and hard-linked regular files anywhere
-    /// in the source tree are refused. A failed copy removes only the entries this call
-    /// created; the copy is not atomic, so a reader can observe it while it is being built.
-    /// The source and destination may be under different configured roots.
     pub fn copy(
         &self,
         source: impl AsRef<Path>,
@@ -136,8 +109,6 @@ impl PathJail {
         }
 
         if source_metadata.is_dir() {
-            // The absolute paths are compared, not the root handles: two configured roots
-            // may overlap, and a copy must not be able to descend into its own output.
             let source_absolute = self.resolve_existing(source)?;
             let destination_absolute = self.resolve_for_write(destination)?;
             if destination_absolute.starts_with(&source_absolute) {
@@ -183,7 +154,6 @@ impl PathJail {
     }
 }
 
-/// One entry this copy created, remembered so a failure can undo exactly that entry.
 struct CreatedEntry {
     parent: Arc<Dir>,
     name: PathBuf,
@@ -220,10 +190,6 @@ impl CopyState {
         Ok(())
     }
 
-    /// Undo the entries this copy created, newest first.
-    ///
-    /// Only entries this call created are removed. A directory that gained an entry from
-    /// another process in the meantime is left alone rather than deleted wholesale.
     fn remove_created(&mut self) {
         for entry in self.created.drain(..).rev() {
             if entry.directory {
@@ -305,8 +271,6 @@ fn copy_entry(
             )?;
         }
 
-        // Set directory permissions after the children exist: a read-only source directory
-        // must not prevent us from populating it.
         destination_parent
             .set_permissions(destination_name, metadata.permissions())
             .map_err(|error| io_error(destination_label.display().to_string(), error))?;
@@ -382,8 +346,6 @@ fn copy_file(
     let mut destination = destination_parent
         .open_with(destination_name, &write_options)
         .map_err(|error| io_error(destination_label.display().to_string(), error))?;
-    // The destination now exists and belongs to this copy, so a later failure has to
-    // remove it.
     state.created.push(CreatedEntry {
         parent: destination_parent.clone(),
         name: destination_name.to_path_buf(),
@@ -531,7 +493,6 @@ mod tests {
             jail.copy("source", "destination", limits),
             Err(JailError::CopyLimit { kind: "bytes", .. })
         ));
-        // The partial tree is gone, and the sibling the copy never touched is intact.
         assert!(!dir.path().join("destination").exists());
         assert_eq!(
             std::fs::read_to_string(dir.path().join("keep/other.txt")).unwrap(),

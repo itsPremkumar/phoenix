@@ -1,15 +1,3 @@
-//! Consequence simulation: what would this action break?
-//!
-//! The agent is about to do something. Before it does, it can ask the memory what
-//! that would touch: the goals it is carrying, the procedures it has learned, the
-//! facts that would be contradicted, and the experiences that failed with a similar
-//! action before.
-//!
-//! This is not a proof. It is a *review*: the simulator reports what the memory knows
-//! that is relevant, with its evidence, and says plainly when it knows nothing. The
-//! agent decides. A simulator that refused to act would be a different and much worse
-//! tool; one that invented consequences would be worse still.
-
 use phoenix_core::Result;
 use serde::{Deserialize, Serialize};
 
@@ -17,27 +5,18 @@ use crate::epistemic::EpistemicService;
 use crate::service::MemoryService;
 use crate::types::MemoryType;
 
-/// What the simulation found.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Consequences {
-    /// The goals the action touches.
     pub goals: Vec<Consequence>,
-    /// The procedures the action contradicts or follows.
     pub procedures: Vec<Consequence>,
-    /// The facts the action contradicts.
     pub facts: Vec<Consequence>,
-    /// The experiences that failed with a similar action.
     pub failed_experiences: Vec<Consequence>,
-    /// The beliefs the action would contest.
     pub contested_beliefs: Vec<Consequence>,
-    /// How many records the simulation looked at.
     pub considered: usize,
-    /// Whether the memory had nothing to say.
     pub empty: bool,
 }
 
 impl Consequences {
-    /// Whether anything was found.
     pub fn is_empty(&self) -> bool {
         self.goals.is_empty()
             && self.procedures.is_empty()
@@ -46,7 +25,6 @@ impl Consequences {
             && self.contested_beliefs.is_empty()
     }
 
-    /// A one-line summary for the model.
     pub fn summary(&self) -> String {
         if self.is_empty() {
             return "The memory holds nothing relevant to this action.".to_string();
@@ -78,30 +56,16 @@ impl Consequences {
     }
 }
 
-/// One thing the simulation found.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Consequence {
-    /// The identifier of the record it came from.
     pub id: String,
-    /// What it says.
     pub content: String,
-    /// Why it is relevant, in words.
     pub relevance: String,
-    /// How confident the memory is about it.
     pub confidence: f64,
 }
 
-/// The similarity above which a record is considered relevant to an action.
 const RELEVANCE_THRESHOLD: f64 = 0.25;
 
-/// How much of the shorter statement appears in the longer one.
-///
-/// This is the *overlap coefficient*, not the Jaccard index. "Ship the release by
-/// friday" and "run the migration before the release deploy" share one word, which is
-/// a third of the shorter statement — enough to be about the same thing — but a
-/// sixth of the two together, which would read as unrelated. Relevance asks "are
-/// these about the same thing", and the overlap coefficient answers that question
-/// the way a reader would.
 fn relevance(first: &str, second: &str) -> f64 {
     let a: std::collections::HashSet<String> = crate::consolidation::significant_words(first)
         .into_iter()
@@ -116,7 +80,6 @@ fn relevance(first: &str, second: &str) -> f64 {
     shared / (a.len().min(b.len()) as f64)
 }
 
-/// Simulates the consequences of a proposed action.
 #[derive(Clone)]
 pub struct ConsequenceSimulator {
     service: MemoryService,
@@ -127,7 +90,6 @@ impl ConsequenceSimulator {
         ConsequenceSimulator { service }
     }
 
-    /// What would this action touch?
     pub async fn simulate(&self, scope: &str, action: &str) -> Result<Consequences> {
         let action = action.trim();
         if action.is_empty() {
@@ -135,7 +97,6 @@ impl ConsequenceSimulator {
         }
         let mut consequences = Consequences::default();
 
-        // The goals it touches.
         for memory_type in [MemoryType::Goal, MemoryType::Task, MemoryType::Prospective] {
             for item in self.records_of(memory_type, scope).await? {
                 consequences.considered += 1;
@@ -151,7 +112,6 @@ impl ConsequenceSimulator {
             }
         }
 
-        // The procedures it follows or contradicts.
         for item in self.records_of(MemoryType::Procedural, scope).await? {
             consequences.considered += 1;
             let overlap = relevance(&item.content, action);
@@ -165,7 +125,6 @@ impl ConsequenceSimulator {
             }
         }
 
-        // The facts it contradicts: relevant, but not saying the same thing.
         for item in self.records_of(MemoryType::Semantic, scope).await? {
             consequences.considered += 1;
             let overlap = relevance(&item.content, action);
@@ -179,7 +138,6 @@ impl ConsequenceSimulator {
             }
         }
 
-        // The experiences that failed with a similar action before.
         let epistemic = EpistemicService::new(self.service.clone());
         for experience in epistemic.experiences(scope).await? {
             consequences.considered += 1;
@@ -201,7 +159,6 @@ impl ConsequenceSimulator {
             }
         }
 
-        // The beliefs it would contest.
         for belief in epistemic.beliefs(scope).await? {
             consequences.considered += 1;
             let overlap = relevance(&belief.proposition, action);
@@ -222,7 +179,6 @@ impl ConsequenceSimulator {
         Ok(consequences)
     }
 
-    /// The live records of one type in a scope.
     async fn records_of(
         &self,
         memory_type: MemoryType,

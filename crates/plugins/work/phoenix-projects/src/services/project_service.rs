@@ -1,5 +1,3 @@
-//! Business service orchestrating Projects domain logic.
-
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -72,11 +70,6 @@ impl ProjectService {
         .await
     }
 
-    /// Create a project, optionally inside a company and in a folder.
-    ///
-    /// A project's folder is where its work lives on this machine, and its
-    /// company is who owns it. Both are facts of the project, so both are set
-    /// when the project is created rather than patched on later.
     #[allow(clippy::too_many_arguments)]
     pub async fn create_project_in(
         &self,
@@ -218,7 +211,6 @@ impl ProjectService {
         self.repository.delete_project(owner_id, project_id).await
     }
 
-    // Membership
     pub async fn join(
         &self,
         owner_id: &str,
@@ -277,7 +269,6 @@ impl ProjectService {
         self.repository.list_members(project_id).await
     }
 
-    // Decisions
     pub async fn create_decision(
         &self,
         project_id: &str,
@@ -304,12 +295,10 @@ impl ProjectService {
         self.repository.list_decisions(project_id).await
     }
 
-    // Events
     pub async fn list_events(&self, project_id: &str, limit: usize) -> Result<Vec<ProjectEvent>> {
         self.repository.list_events(project_id, limit).await
     }
 
-    // Locks
     pub async fn list_locks(&self, project_id: &str) -> Result<Vec<ProjectLock>> {
         self.repository.list_locks(project_id).await
     }

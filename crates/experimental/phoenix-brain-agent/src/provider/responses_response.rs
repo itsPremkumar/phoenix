@@ -1,32 +1,6 @@
-//! Responses API response adapter: non-streaming `POST /v1/responses` body
-//! -> [`LLMResponse`].
-//!
-//! Wire mapping:
-//! - `output[]` items of `type: "message"` flatten their `content` parts into
-//!   [`ContentBlock::Text`] per `output_text` part.
-//! - `type: "function_call"` items become [`ContentBlock::ToolUse`] keyed by
-//!   `call_id` (the Responses replacement for chat's `tool_calls[].id`),
-//!   with `arguments` parsed through the same partial-repair fallback as the
-//!   chat path so a truncated call surfaces partial intent instead of `{}`.
-//! - `type: "reasoning"` items are dropped: the chat path drops
-//!   `reasoning_content` on responses too, and nothing downstream consumes a
-//!   Thinking block on the response side today.
-//! - Stop reason: `status: "incomplete"` with
-//!   `incomplete_details.reason == "max_output_tokens"` wins (the Responses
-//!   equivalent of chat `finish_reason: "length"`); otherwise any
-//!   `function_call` item means [`StopReason::ToolUse`] (chat's
-//!   `finish_reason: "tool_calls"`); otherwise [`StopReason::EndTurn`].
-//! - Usage: `input_tokens` / `output_tokens` straight across,
-//!   `output_tokens_details.reasoning_tokens` into the reasoning split (#36),
-//!   `input_tokens_details.cached_tokens` into cache-read.
-//!
-//! `status: "failed"` bodies carry a top-level `error` object; that is the
-//! dispatch layer's job to raise (the adapter stays a pure conversion).
-
 use super::custom_openai_compatible::stable_model_id;
 use super::types::{ContentBlock, LLMResponse, StopReason, TokenUsage};
 
-/// The Responses API non-streaming response body.
 #[derive(Debug, Clone, serde::Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct ResponsesResponseBody {
@@ -43,9 +17,6 @@ pub(crate) struct IncompleteDetails {
     pub(crate) reason: Option<String>,
 }
 
-/// One typed entry of the `output` array. Unknown types are preserved as
-/// [`ResponsesOutputItem::Unknown`] so a new item type degrades to "ignored"
-/// instead of failing the whole body.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ResponsesOutputItem {
@@ -61,13 +32,11 @@ pub(crate) enum ResponsesOutputItem {
         #[serde(default)]
         arguments: String,
     },
-    /// Deliberately dropped (see module docs).
     Reasoning,
     #[serde(other)]
     Unknown,
 }
 
-/// A content part inside a `message` output item.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ResponsesContentPart {
@@ -75,8 +44,6 @@ pub(crate) enum ResponsesContentPart {
         #[serde(default)]
         text: String,
     },
-    /// Refusals and any future part type degrade to "ignored" here; a refusal
-    /// turn surfaces as empty content rather than an error.
     #[serde(other)]
     Unknown,
 }
@@ -102,10 +69,6 @@ pub(crate) struct OutputTokensDetails {
     pub(crate) reasoning_tokens: u32,
 }
 
-/// Map a Responses `usage` object onto the shared [`TokenUsage`].
-///
-/// Shared with the streaming adapter so both dialects report the same
-/// splits (`reasoning_tokens`, `cached_tokens`) from the same wire shape.
 pub(crate) fn usage_to_token_usage(usage: ResponsesUsage) -> TokenUsage {
     TokenUsage {
         input_tokens: usage.input_tokens,
@@ -118,13 +81,11 @@ pub(crate) fn usage_to_token_usage(usage: ResponsesUsage) -> TokenUsage {
             .input_tokens_details
             .map(|d| d.cached_tokens)
             .unwrap_or(0),
-        // No provider-reported cost field on this dialect.
         cost_usd: None,
         ..Default::default()
     }
 }
 
-/// Parse a raw JSON body into an [`LLMResponse`].
 pub(crate) fn parse_responses_json(
     raw: serde_json::Value,
     requested_model: &str,
@@ -159,7 +120,6 @@ fn convert(body: ResponsesResponseBody, requested_model: &str) -> LLMResponse {
                     input,
                 });
             }
-            // Dropped: no consumer for response-side reasoning today.
             ResponsesOutputItem::Reasoning | ResponsesOutputItem::Unknown => {}
         }
     }
@@ -185,7 +145,6 @@ fn convert(body: ResponsesResponseBody, requested_model: &str) -> LLMResponse {
         content,
         stop_reason,
         usage,
-        // Non-streaming parse path.
         streaming_active_secs: None,
         tool_text_leak: false,
     }
@@ -215,8 +174,6 @@ mod tests {
             "usage": { "input_tokens": 10, "output_tokens": 5 }
         }));
         assert_eq!(r.id, "resp_1");
-        // The requested id wins: a gateway's backend-local model name must
-        // not replace the identifier the next turn keys on.
         assert_eq!(r.model, "gpt-6");
         let texts: Vec<&str> = r
             .content
@@ -267,7 +224,6 @@ mod tests {
             ],
             "usage": { "input_tokens": 8, "output_tokens": 16 }
         }));
-        // max_output_tokens wins over the tool-call presence.
         assert_eq!(r.stop_reason, Some(StopReason::MaxTokens));
         match &r.content[0] {
             ContentBlock::ToolUse { input, .. } => {

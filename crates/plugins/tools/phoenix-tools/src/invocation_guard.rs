@@ -1,9 +1,3 @@
-//! Additional host-owned constraints for a restricted agent or delegated run.
-//!
-//! A guard can only refuse an invocation. It cannot grant a tool, override an
-//! approval, or replace the registry's sandbox and output bounds. Cloned
-//! registries retain every guard, including nested Code Mode tool calls.
-
 use async_trait::async_trait;
 use phoenix_core::ToolSpec;
 
@@ -12,12 +6,8 @@ use crate::ToolRegistry;
 
 #[async_trait]
 pub trait ToolInvocationGuard: Send + Sync {
-    /// Pure preflight; may be called more than once for a single invocation.
-    /// Identity comes from `invocation`, never the model's argument payload.
     fn check(&self, invocation: &ToolInvocation, spec: &ToolSpec) -> Result<(), String>;
 
-    /// Persist a metadata-only exercise/refusal before the provider is called.
-    /// A required audit failure is a refusal, not permission to proceed.
     async fn record_attempt(
         &self,
         _invocation: &ToolInvocation,
@@ -28,9 +18,6 @@ pub trait ToolInvocationGuard: Send + Sync {
 }
 
 impl ToolRegistry {
-    /// Apply the same inherited guard to agent-owned tools (clarification,
-    /// delegation, mode changes) that do not have a registry provider body.
-    /// This adds constraints only; the caller still owns normal authorization.
     pub async fn guard_host_call(
         &self,
         invocation: &ToolInvocation,

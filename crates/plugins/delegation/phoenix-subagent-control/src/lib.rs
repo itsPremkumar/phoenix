@@ -1,10 +1,3 @@
-//! Subagent control plane (phoenix.subagent.control).
-//!
-//! Delegation creates children; control is a different job. This crate owns the
-//! visible roster, the delivery queue, and interruption. A child id is stable, a
-//! stopped child refuses new messages, and every tool answers with the current
-//! record rather than an optimistic verdict.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,21 +10,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-/// The service name.
 pub const CATALOG_SERVICE: &str = "subagents.catalog";
-/// The list tool.
 pub const LIST_TOOL: &str = "list_agents";
-/// The send tool.
 pub const SEND_TOOL: &str = "send_message";
-/// The interrupt tool.
 pub const INTERRUPT_TOOL: &str = "interrupt_agent";
 
-/// An agent identity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AgentId(String);
 
 impl AgentId {
-    /// Mint an id.
     pub fn mint() -> Self {
         let hex: String = uuid::Uuid::new_v4()
             .simple()
@@ -42,7 +29,6 @@ impl AgentId {
         Self(format!("agent-{hex}"))
     }
 
-    /// As a string.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -54,71 +40,48 @@ impl std::fmt::Display for AgentId {
     }
 }
 
-/// What a child is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatus {
-    /// Working on a turn.
     Running,
-    /// Finished a turn and is available for follow-up.
     Idle,
-    /// Not currently working; a message starts a new turn.
     Inactive,
-    /// Permanently stopped; it accepts nothing further.
     Stopped,
 }
 
 impl AgentStatus {
-    /// Whether a message may be delivered.
     pub fn accepts_messages(self) -> bool {
         !matches!(self, Self::Stopped)
     }
 }
 
-/// One child as a caller sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentRecord {
-    /// Child id.
     pub id: String,
-    /// Short label.
     pub label: String,
-    /// Parent id, when the child was spawned by another child.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// Current state.
     pub status: AgentStatus,
-    /// Creation time.
     pub created_at_ms: u64,
-    /// Last state change.
     pub last_activity_ms: u64,
-    /// Messages waiting.
     pub queued_messages: usize,
 }
 
-/// One queued message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentMessage {
-    /// Message id.
     pub id: String,
-    /// Sender, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// Text.
     pub text: String,
-    /// Queue time.
     pub queued_at_ms: u64,
 }
 
-/// Why a control operation failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ControlError {
-    /// No child owns that id.
     #[error("agent {0} is unknown")]
     Unknown(String),
-    /// The child is stopped.
     #[error("agent {0} is stopped and accepts no further messages")]
     Stopped(String),
-    /// The message was empty.
     #[error("message text is empty")]
     Empty,
 }
@@ -129,19 +92,16 @@ struct Entry {
     inbox: VecDeque<AgentMessage>,
 }
 
-/// The roster and delivery queue.
 #[derive(Debug, Default)]
 pub struct AgentCatalog {
     entries: Mutex<BTreeMap<String, Entry>>,
 }
 
 impl AgentCatalog {
-    /// Build an empty catalog.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register a child and return its id.
     pub fn register(&self, label: impl Into<String>, parent: Option<&str>) -> AgentId {
         let id = AgentId::mint();
         let now = now_ms();
@@ -167,7 +127,6 @@ impl AgentCatalog {
         id
     }
 
-    /// Change a child's state.
     pub fn set_status(&self, id: &str, status: AgentStatus) -> Result<AgentRecord, ControlError> {
         let mut entries = self
             .entries
@@ -184,7 +143,6 @@ impl AgentCatalog {
         Ok(entry.record.clone())
     }
 
-    /// One child.
     pub fn record(&self, id: &str) -> Result<AgentRecord, ControlError> {
         let entries = self
             .entries
@@ -196,7 +154,6 @@ impl AgentCatalog {
             .ok_or_else(|| ControlError::Unknown(id.to_string()))
     }
 
-    /// Children of one parent, or the roots when parent is None.
     pub fn children(&self, parent: Option<&str>) -> Vec<AgentRecord> {
         let entries = self
             .entries
@@ -211,7 +168,6 @@ impl AgentCatalog {
         records
     }
 
-    /// Every descendant of one child, breadth first.
     pub fn descendants(&self, id: &str) -> Vec<AgentRecord> {
         let entries = self
             .entries
@@ -230,7 +186,6 @@ impl AgentCatalog {
         out
     }
 
-    /// Queue a message for a child.
     pub fn send(&self, id: &str, from: Option<&str>, text: &str) -> Result<(), ControlError> {
         if text.trim().is_empty() {
             return Err(ControlError::Empty);
@@ -256,7 +211,6 @@ impl AgentCatalog {
         Ok(())
     }
 
-    /// Drain a child's queued messages.
     pub fn drain(&self, id: &str) -> Result<Vec<AgentMessage>, ControlError> {
         let mut entries = self
             .entries
@@ -270,7 +224,6 @@ impl AgentCatalog {
         Ok(drained)
     }
 
-    /// Ask a child to stop working. It becomes inactive, not stopped.
     pub fn interrupt(&self, id: &str) -> Result<AgentRecord, ControlError> {
         self.set_status(id, AgentStatus::Inactive)
     }
@@ -283,13 +236,11 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// The list tool.
 pub struct ListAgentsTool {
     catalog: std::sync::Arc<AgentCatalog>,
 }
 
 impl ListAgentsTool {
-    /// Build the tool.
     pub fn new(catalog: std::sync::Arc<AgentCatalog>) -> Self {
         Self { catalog }
     }
@@ -359,13 +310,11 @@ impl AgentRecord {
     }
 }
 
-/// The send tool.
 pub struct SendMessageTool {
     catalog: std::sync::Arc<AgentCatalog>,
 }
 
 impl SendMessageTool {
-    /// Build the tool.
     pub fn new(catalog: std::sync::Arc<AgentCatalog>) -> Self {
         Self { catalog }
     }
@@ -418,13 +367,11 @@ impl PhoenixTool for SendMessageTool {
     }
 }
 
-/// The interrupt tool.
 pub struct InterruptAgentTool {
     catalog: std::sync::Arc<AgentCatalog>,
 }
 
 impl InterruptAgentTool {
-    /// Build the tool.
     pub fn new(catalog: std::sync::Arc<AgentCatalog>) -> Self {
         Self { catalog }
     }
@@ -472,17 +419,14 @@ impl PhoenixTool for InterruptAgentTool {
     }
 }
 
-/// The plugin (phoenix.subagent.control).
 pub struct SubagentControlPlugin {
     manifest: PluginManifest,
     catalog: std::sync::Arc<AgentCatalog>,
 }
 
 impl SubagentControlPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.subagent.control";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("delegation", "control"));
@@ -501,7 +445,6 @@ impl SubagentControlPlugin {
         }
     }
 
-    /// The shared catalog.
     pub fn catalog(&self) -> std::sync::Arc<AgentCatalog> {
         self.catalog.clone()
     }

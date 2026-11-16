@@ -1,5 +1,3 @@
-//! Native schemas for operation families ported from the deletion reference.
-
 pub const EXECUTION_SCHEMA: &[&str] = &[
     r#"
     DEFINE TABLE IF NOT EXISTS autopilot_goal SCHEMAFULL PERMISSIONS NONE;

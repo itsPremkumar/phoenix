@@ -102,8 +102,6 @@ where
         })?
 }
 
-// wasm32 has no threads to move blocking work onto, so the tool runs inline
-// and cancellation cannot interrupt it.
 #[cfg(target_arch = "wasm32")]
 async fn invoke_sync<S, T>(
     session: S,
@@ -116,10 +114,6 @@ where
     result::<T>(T::invoke(&session, parameters))
 }
 
-/// Supplies tools whose definitions and implementations may vary by session.
-///
-/// A provider's tool names and their handlers must remain stable from an inference
-/// advertisement until every tool call produced by that inference has been handled.
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait ToolProvider<S>: MaybeSend + MaybeSync {
@@ -186,10 +180,6 @@ where
     }
 }
 
-/// An agent operation that advertises and dispatches tools.
-///
-/// Tools can be registered from rmcp's typed tool traits, or supplied at runtime
-/// by a [`ToolProvider`] whose definitions may vary by session.
 pub struct ToolOperation<S> {
     registered: RegisteredToolProvider<S>,
     providers: Vec<Arc<dyn ToolProvider<S>>>,

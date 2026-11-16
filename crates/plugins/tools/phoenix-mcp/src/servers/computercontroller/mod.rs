@@ -26,194 +26,123 @@ mod docx_tool;
 mod pdf_tool;
 mod xlsx_tool;
 
-/// Parameters for the computer_control tool (macOS — Peekaboo CLI passthrough)
 #[cfg(target_os = "macos")]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ComputerControlParams {
-    /// The peekaboo subcommand and arguments as a single string.
-    /// Examples:
-    ///   "see --app Safari --annotate"
-    ///   "click --on B1"
-    ///   "type --text \"hello\" --return"
-    ///   "hotkey --keys cmd,c"
-    ///   "app launch Safari --open https://example.com"
-    ///   "window list --app Safari --json"
-    ///   "press tab --count 3"
-    ///   "clipboard --action get"
     pub command: String,
-    /// Whether to capture and return a screenshot as part of the result.
-    /// Useful after click/type actions to see the updated UI state.
     #[serde(default)]
     pub capture_screenshot: bool,
 }
 
-/// Parameters for the pdf_tool
-/// Enum for operation parameter in pdf_tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum PdfOperation {
-    /// Extract all text content from the PDF
     ExtractText,
-    /// Extract and save embedded images to PNG files
     ExtractImages,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PdfToolParams {
-    /// Path to the PDF file
     pub path: String,
-    /// Operation to perform on the PDF
     pub operation: PdfOperation,
 }
 
-/// Enum for operation parameter in docx_tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum DocxOperation {
-    /// Extract all text content and structure from the DOCX
     ExtractText,
-    /// Create a new DOCX or update existing one with provided content
     UpdateDoc,
 }
 
-/// Enum for update mode in docx_tool params
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DocxUpdateMode {
-    /// Add content to end of document (default)
     #[default]
     Append,
-    /// Replace specific text with new content
     Replace,
-    /// Add content with specific heading level and styling
     Structured,
-    /// Add an image to the document (with optional caption)
     AddImage,
 }
 
-/// Enum for text alignment in docx_tool params
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone)]
 #[serde(rename_all = "lowercase")]
 pub enum TextAlignment {
-    /// Left alignment
     Left,
-    /// Center alignment
     Center,
-    /// Right alignment
     Right,
-    /// Justified alignment
     Justified,
 }
 
-/// Styling options for text in docx_tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone, Default)]
 pub struct DocxTextStyle {
-    /// Make text bold
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bold: Option<bool>,
-    /// Make text italic
     #[serde(skip_serializing_if = "Option::is_none")]
     pub italic: Option<bool>,
-    /// Make text underlined
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underline: Option<bool>,
-    /// Font size in points
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u32>,
-    /// Text color in hex format (e.g., 'FF0000' for red)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Text alignment
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alignment: Option<TextAlignment>,
 }
 
-/// Additional parameters for update_doc operation
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone, Default)]
 pub struct DocxUpdateParams {
-    /// Update mode (default: append)
     #[serde(default)]
     pub mode: DocxUpdateMode,
-    /// Text to replace (required for replace mode)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_text: Option<String>,
-    /// Heading level for structured mode (e.g., 'Heading1', 'Heading2')
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
-    /// Path to the image file (required for add_image mode)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
-    /// Image width in pixels (optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
-    /// Image height in pixels (optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
-    /// Styling options for the text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<DocxTextStyle>,
 }
 
-/// Parameters for the docx_tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct DocxToolParams {
-    /// Path to the DOCX file
     pub path: String,
-    /// Operation to perform on the DOCX
     pub operation: DocxOperation,
-    /// Content to write (required for update_doc operation)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
-    /// Additional parameters for update_doc operation
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<DocxUpdateParams>,
 }
 
-/// Parameters for the xlsx_tool
-/// Enum for operation parameter in xlsx_tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum XlsxOperation {
-    /// List all worksheets in the workbook
     ListWorksheets,
-    /// Get column names from a worksheet
     GetColumns,
-    /// Get values and formulas from a cell range
     GetRange,
-    /// Search for text in a worksheet
     FindText,
-    /// Update a single cell's value
     UpdateCell,
-    /// Get value and formula from a specific cell
     GetCell,
-    /// Save changes back to the file
     Save,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct XlsxToolParams {
-    /// Path to the XLSX file
     pub path: String,
-    /// Operation to perform on the XLSX file
     pub operation: XlsxOperation,
-    /// Worksheet name (if not provided, uses first worksheet)
     pub worksheet: Option<String>,
-    /// Cell range in A1 notation (e.g., 'A1:C10') for get_range operation
     pub range: Option<String>,
-    /// Text to search for in find_text operation
     pub search_text: Option<String>,
-    /// Whether search should be case-sensitive
     #[serde(default)]
     pub case_sensitive: bool,
-    /// Row number for update_cell and get_cell operations
     pub row: Option<u64>,
-    /// Column number for update_cell and get_cell operations
     pub col: Option<u64>,
-    /// New value for update_cell operation
     pub value: Option<String>,
 }
 
-/// ComputerController MCP Server using official RMCP SDK
 #[derive(Clone)]
 pub struct ComputerControllerServer {
     tool_router: ToolRouter<Self>,
@@ -232,10 +161,6 @@ impl Default for ComputerControllerServer {
 #[tool_router(router = tool_router)]
 impl ComputerControllerServer {
     pub fn new() -> Self {
-        // choose_app_strategy().cache_dir()
-        // - macOS/Linux: ~/.cache/goose/computer_controller/
-        // - Windows:     ~\AppData\Local\Block\goose\cache\computer_controller\
-        // keep previous behavior of defaulting to /tmp/
         let cache_dir = choose_app_strategy(crate::servers::APP_STRATEGY.clone())
             .map(|strategy| strategy.in_cache_dir("computer_controller"))
             .unwrap_or_else(|_| std::env::temp_dir());
@@ -380,7 +305,6 @@ impl ComputerControllerServer {
         }
     }
 
-    // Helper function to generate a cache file path
     #[cfg(target_os = "macos")]
     fn get_cache_path(&self, prefix: &str, extension: &str) -> PathBuf {
         let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
@@ -562,7 +486,6 @@ impl ComputerControllerServer {
         Ok(CallToolResult::success(contents))
     }
 
-    /// Process Excel (XLSX) files to read and manipulate spreadsheet data
     #[tool(
         name = "xlsx_tool",
         description = "
@@ -761,7 +684,6 @@ impl ComputerControllerServer {
         }
     }
 
-    /// Process DOCX files to extract text and create/update documents
     #[tool(
         name = "docx_tool",
         description = "
@@ -786,13 +708,11 @@ impl ComputerControllerServer {
         let path = &params.path;
         let operation = params.operation;
 
-        // Convert enum to string for the existing implementation
         let operation_str = match operation {
             DocxOperation::ExtractText => "extract_text",
             DocxOperation::UpdateDoc => "update_doc",
         };
 
-        // Convert typed params back to JSON for the internal docx_tool impl
         let json_params = params
             .params
             .as_ref()
@@ -810,7 +730,6 @@ impl ComputerControllerServer {
         Ok(CallToolResult::success(result))
     }
 
-    /// Process PDF files to extract text and images
     #[tool(
         name = "pdf_tool",
         description = "
@@ -830,7 +749,6 @@ impl ComputerControllerServer {
         let path = &params.path;
         let operation = params.operation;
 
-        // Convert enum to string for the existing implementation
         let operation_str = match operation {
             PdfOperation::ExtractText => "extract_text",
             PdfOperation::ExtractImages => "extract_images",
@@ -851,8 +769,6 @@ impl ComputerControllerServer {
 #[cfg(target_os = "macos")]
 #[tool_router(router = tool_router_macos)]
 impl ComputerControllerServer {
-    /// Control the computer using Peekaboo CLI for macOS GUI automation.
-    /// Auto-installs via Homebrew on first use.
     #[tool(
         name = "computer_control",
         description = "

@@ -1,5 +1,3 @@
-//! HTTP API for Messages plugin.
-
 pub mod handlers;
 pub mod router;
 

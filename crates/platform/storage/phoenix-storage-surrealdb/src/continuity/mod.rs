@@ -1,8 +1,4 @@
-//! Phoenix Continuity Engine (`continuity.*`)
 #![allow(unused_imports, unused_variables, dead_code)]
-//!
-//! Provides cross-platform identity mapping, canonical context graph,
-//! multi-signal context assembly, DLP privacy policy guards, and session handoff.
 
 pub mod assembler;
 pub mod checkpoint_routes;

@@ -1,6 +1,3 @@
-//! Maps reliable native failures to portable IO kinds without examining error messages.
-//! Ambiguous keyring errors stay Other: NoStorageAccess alone does not prove a locked store.
-
 use crate::keyring_store::CredentialStoreError;
 use std::error::Error;
 use std::io::ErrorKind;
@@ -17,9 +14,9 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
         #[cfg(target_os = "macos")]
         if let Some(error) = error.downcast_ref::<security_framework::base::Error>() {
             return match error.code() {
-                -25291 => ErrorKind::NotConnected, // errSecNotAvailable
-                -25292 | -25293 => ErrorKind::PermissionDenied, // errSecReadOnly / errSecAuthFailed
-                -4 => ErrorKind::Unsupported,      // errSecUnimplemented
+                -25291 => ErrorKind::NotConnected,
+                -25292 | -25293 => ErrorKind::PermissionDenied,
+                -4 => ErrorKind::Unsupported,
                 _ => ErrorKind::Other,
             };
         }
@@ -34,10 +31,10 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
         #[cfg(target_os = "windows")]
         if let Some(error) = error.downcast_ref::<keyring::windows::Error>() {
             return match error.0 {
-                1312 => ErrorKind::NotConnected,  // ERROR_NO_SUCH_LOGON_SESSION
-                5 => ErrorKind::PermissionDenied, // ERROR_ACCESS_DENIED
-                50 => ErrorKind::Unsupported,     // ERROR_NOT_SUPPORTED
-                1460 => ErrorKind::TimedOut,      // ERROR_TIMEOUT
+                1312 => ErrorKind::NotConnected,
+                5 => ErrorKind::PermissionDenied,
+                50 => ErrorKind::Unsupported,
+                1460 => ErrorKind::TimedOut,
                 _ => ErrorKind::Other,
             };
         }
@@ -46,7 +43,3 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
     ErrorKind::Other
 }
 
-// NOTE: the original phoenix-keyring-store crate declared
-// `#[cfg(test)] #[path = "error_kind_tests.rs"]` but the file was never
-// committed (verified in git history), so its test target never compiled.
-// The dangling declaration was removed when the crate moved here.

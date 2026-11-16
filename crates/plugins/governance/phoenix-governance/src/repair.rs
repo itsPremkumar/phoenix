@@ -1,5 +1,3 @@
-//! Self-healing diagnosis and failure taxonomy classification.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

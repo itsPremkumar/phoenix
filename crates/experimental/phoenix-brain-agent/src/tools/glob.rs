@@ -1,7 +1,3 @@
-//! Glob Pattern Matching Tool
-//!
-//! Find files matching glob patterns.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -9,23 +5,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// Glob pattern matching tool
 pub struct GlobTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct GlobInput {
-    /// Glob pattern to match
     pattern: String,
 
-    /// Base directory for search (defaults to working directory)
     #[serde(default)]
     base_dir: Option<String>,
 
-    /// Maximum number of results to return
     #[serde(default)]
     limit: Option<usize>,
 
-    /// Include hidden files
     #[serde(default)]
     include_hidden: bool,
 }
@@ -72,7 +63,7 @@ impl Tool for GlobTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Pattern matching is safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -91,7 +82,6 @@ impl Tool for GlobTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: GlobInput = serde_json::from_value(input)?;
 
-        // Resolve base directory (tilde expansion + absolute/relative resolution).
         let base_dir = if let Some(ref dir) = input.base_dir {
             super::error::resolve_tool_path(dir, &context.working_dir())
         } else {
@@ -105,11 +95,6 @@ impl Tool for GlobTool {
             )));
         }
 
-        // Compile the pattern once and match it against each walked path,
-        // rather than letting the `glob` crate drive the filesystem walk. The
-        // crate's walk follows symlinks (a loop hangs forever), has no time or
-        // entry bound, and runs synchronously on the async executor — a `**`
-        // from a large home dir once hung for 16+ minutes in production.
         let pattern = glob::Pattern::new(&input.pattern)
             .map_err(|e| ToolError::InvalidInput(format!("Invalid glob pattern: {}", e)))?;
 
@@ -117,28 +102,20 @@ impl Tool for GlobTool {
         let limit = input.limit;
         let base = base_dir.clone();
 
-        // Hard bounds so a pathological tree can't hang the agent.
         const MAX_ENTRIES: usize = 500_000;
         const WALK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-        // The walk is blocking — run it off the async executor.
         let walk = tokio::task::spawn_blocking(move || {
             use ignore::WalkBuilder;
             let mut builder = WalkBuilder::new(&base);
             builder
-                // NEVER follow symlinks — this is the loop that hung for minutes.
                 .follow_links(false)
-                // Descend into dotdirs (the target may live under ~/.opencrabs),
-                // but disable all gitignore handling so a `.gitignore` (e.g. the
-                // `*` one in ~/.opencrabs) doesn't hide the very files we seek.
                 .hidden(false)
                 .git_ignore(false)
                 .git_global(false)
                 .git_exclude(false)
                 .ignore(false)
                 .parents(false)
-                // Prune notorious heavyweight dirs that blow up walk time and are
-                // never what a file-find wants.
                 .filter_entry(|e| {
                     !matches!(
                         e.file_name().to_str(),
@@ -167,8 +144,6 @@ impl Tool for GlobTool {
                 if !pattern.matches_path(rel) {
                     continue;
                 }
-                // Preserve the original "skip dot-FILES unless include_hidden"
-                // behaviour (filters the final component only, not parent dirs).
                 if !include_hidden
                     && path
                         .file_name()
@@ -210,10 +185,8 @@ impl Tool for GlobTool {
             )));
         }
 
-        // Sort matches for consistent output
         matches.sort();
 
-        // Format output
         let mut output = format!(
             "Found {} files matching '{}':\n\n",
             matches.len(),
@@ -221,7 +194,6 @@ impl Tool for GlobTool {
         );
 
         for path in &matches {
-            // Make path relative to base_dir for cleaner output
             let display_path = path
                 .strip_prefix(&base_dir)
                 .unwrap_or(path)

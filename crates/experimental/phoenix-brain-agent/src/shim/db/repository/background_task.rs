@@ -1,10 +1,6 @@
-//! Background task repository over `brain_background_task` — the durable
-//! record of long-running tasks a restart must recover.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 use crate::shim::db::store::{optional, value, BrainStore};
-/// One durable background task row.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct BackgroundTaskRow {
     pub record_id: String,
@@ -13,7 +9,6 @@ pub struct BackgroundTaskRow {
     pub command: String,
     pub created_at: String,
 }
-/// Background task reads and writes.
 pub struct BackgroundTaskRepository {
     pool: BrainStore,
 }
@@ -21,7 +16,6 @@ impl BackgroundTaskRepository {
     pub fn new(pool: BrainStore) -> Self {
         Self { pool }
     }
-    /// Durable-record a launched background task.
     pub async fn enqueue(
         &self,
         task_id: Uuid,
@@ -47,7 +41,6 @@ impl BackgroundTaskRepository {
             .map_err(|e| format!("background task enqueue failed: {e}"))?;
         Ok(())
     }
-    /// Every recorded task, oldest first.
     pub async fn all(&self) -> Result<Vec<BackgroundTaskRow>, String> {
         let mut response = self
             .pool
@@ -65,7 +58,6 @@ impl BackgroundTaskRepository {
             .map_err(|e| format!("background task decode failed: {e}"))?;
         Ok(rows)
     }
-    /// Remove one task's record (delivered or finished).
     pub async fn clear(&self, task_id: &Uuid) -> Result<(), String> {
         self.pool
             .db()

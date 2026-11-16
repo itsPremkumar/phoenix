@@ -1,5 +1,3 @@
-//! Company organization blueprints and template definitions.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

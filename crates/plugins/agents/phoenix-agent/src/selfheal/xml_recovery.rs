@@ -1,29 +1,8 @@
-//! The XML tool-call recovery.
-//!
-//! Some providers emit a tool call as **text** rather than as a structured call. The
-//! shapes that show up in practice are:
-//!
-//! ```text
-//! <tool_call>{"name": "fs_read", "arguments": {"path": "a.rs"}}</tool_call>
-//! <tool_call>{"name": "fs_read", "arguments": {"path": "a.rs"}}</tool_call>
-//! <function_calls><function_call>{"name": "fs_read", "arguments": {"path": "a.rs"}}</function_call></function_calls>
-//! <name>fs_read</name><arguments>{"path": "a.rs"}</arguments>
-//! ```
-//!
-//! The recovery parses the text, rebuilds a structured [`ToolCall`] and lets the runtime
-//! execute it. The arguments are validated by the normal tool validation path, so a
-//! recovered call gets exactly the same scrutiny as a native one — a recovery is not a
-//! way around the argument schema or the approval flow.
-//!
-//! A recovered call is still recorded as a recovered call. The audit trail says the
-//! provider broke the contract, which is worth knowing.
-
 use phoenix_core::ToolCall;
 use serde_json::Value;
 
 use super::{SelfHealAction, SelfHealContext, SelfHealDetector};
 
-/// The XML-ish tags a provider might wrap a tool call in.
 const TAGS: &[&str] = &[
     "tool_call",
     "tool_use",
@@ -32,12 +11,10 @@ const TAGS: &[&str] = &[
     "invoke",
 ];
 
-/// The detector and the recovery.
 #[derive(Debug, Clone, Default)]
 pub struct XmlToolCallRecovery;
 
 impl XmlToolCallRecovery {
-    /// Recover a tool call from the text, if there is one.
     pub fn recover(text: &str) -> Option<ToolCall> {
         for tag in TAGS {
             let open = format!("<{tag}>");
@@ -53,7 +30,6 @@ impl XmlToolCallRecovery {
                 return Some(call);
             }
         }
-        // The `<name>` / `<arguments>` shape has no wrapper to search for.
         if let Some(call) = parse_split_shape(text) {
             return Some(call);
         }
@@ -61,19 +37,16 @@ impl XmlToolCallRecovery {
     }
 }
 
-/// Parse the body of a wrapped tool call.
 fn parse_call_body(body: &str) -> Option<ToolCall> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return None;
     }
-    // The body is usually a JSON object. It may itself be fenced.
     let json = strip_fence(trimmed);
     let value: Value = serde_json::from_str(&json).ok()?;
     call_from_value(&value)
 }
 
-/// Parse the `<name>` / `<arguments>` shape.
 fn parse_split_shape(text: &str) -> Option<ToolCall> {
     let name_start = text.find("<name>")?;
     let name_end = text[name_start..].find("</name>")?;
@@ -96,10 +69,8 @@ fn parse_split_shape(text: &str) -> Option<ToolCall> {
     })
 }
 
-/// Build a call from a JSON value.
 fn call_from_value(value: &Value) -> Option<ToolCall> {
     let object = value.as_object()?;
-    // The name may be under `name`, `tool` or `tool_name`.
     let name = object
         .get("name")
         .or_else(|| object.get("tool"))
@@ -117,8 +88,6 @@ fn call_from_value(value: &Value) -> Option<ToolCall> {
         .or_else(|| object.get("args"))
         .cloned()
         .unwrap_or(Value::Object(serde_json::Map::new()));
-    // The arguments must be an object: a tool call with a non-object argument set is
-    // malformed, and the normal validation path will reject it.
     let arguments = if arguments.is_object() {
         arguments
     } else {
@@ -136,7 +105,6 @@ fn call_from_value(value: &Value) -> Option<ToolCall> {
     })
 }
 
-/// Remove a markdown code fence, if there is one.
 fn strip_fence(text: &str) -> String {
     let trimmed = text.trim();
     if !trimmed.starts_with("```") {
@@ -157,7 +125,6 @@ impl SelfHealDetector for XmlToolCallRecovery {
     }
 
     fn inspect(&self, context: &SelfHealContext<'_>) -> Option<SelfHealAction> {
-        // A turn that already produced a structured call has nothing to recover.
         if !context.tool_calls.is_empty() {
             return None;
         }

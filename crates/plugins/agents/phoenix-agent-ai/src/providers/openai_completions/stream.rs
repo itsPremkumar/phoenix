@@ -1,6 +1,3 @@
-//! `OpenAI` Completions streaming core: chunk-driven block state
-//! (`text/thinking/toolcalls/reasoning_details`), SSE decoding, and the provider stream function.
-
 use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
@@ -45,9 +42,7 @@ struct StreamingState {
     next_reasoning_details_index: u64,
     reasoning_details_block: Option<usize>,
     response_service_tier: Option<String>,
-    /// The stop signal arrived in a chunk (`choices[0].finish_reason`).
     saw_finish_reason: bool,
-    /// The SSE terminal marker (`data: [DONE]`) arrived.
     saw_done_marker: bool,
 }
 
@@ -160,7 +155,6 @@ impl StreamingState {
     }
 }
 
-/// Finish all open blocks, emitting `*_end` events (port of `finishBlock`).
 fn finish_blocks(state: &mut StreamingState, writer: &AssistantMessageEventWriter) {
     for index in 0..state.output.content.len() {
         match &state.output.content[index] {
@@ -200,8 +194,6 @@ fn finish_blocks(state: &mut StreamingState, writer: &AssistantMessageEventWrite
     }
 }
 
-/// Handle one parsed SSE chunk. Returns the chunk value for testability.
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 fn handle_chunk(
     chunk: &Value,
@@ -243,7 +235,6 @@ fn handle_chunk(
         return;
     };
 
-    // Fallback: some providers (e.g., Moonshot) return usage in choice.usage.
     if !chunk.get("usage").is_some_and(serde_json::Value::is_object) {
         if let Some(usage) = choice.get("usage") {
             if usage.is_object() {
@@ -279,8 +270,6 @@ fn handle_chunk(
         }
     }
 
-    // Some endpoints return reasoning in reasoning_content (llama.cpp), or reasoning (other openai
-    // compatible endpoints). Use the first non-empty reasoning field to avoid duplication.
     let mut found_reasoning_field: Option<(&str, &str)> = None;
     for field in REASONING_FIELDS {
         if let Some(value) = delta.get(field).and_then(|value| value.as_str()) {
@@ -305,7 +294,6 @@ fn handle_chunk(
     if let Some(tool_calls) = delta.get("tool_calls").and_then(|value| value.as_array()) {
         for tool_call in tool_calls {
             let stream_index = tool_call.get("index").and_then(serde_json::Value::as_u64);
-            // An empty id counts as absent, as TS's truthiness check treats it.
             let id = tool_call
                 .get("id")
                 .and_then(|value| value.as_str())
@@ -356,7 +344,6 @@ fn handle_chunk(
         }
     }
 
-    // Structured reasoning details (e.g., encrypted reasoning + tool binding).
     if let Some(reasoning_details) = delta
         .get("reasoning_details")
         .and_then(|value| value.as_array())
@@ -407,8 +394,6 @@ fn handle_chunk(
                 }
             }
         }
-        // The signature is encoded once at stream end (and on the error path) by
-        // `encode_reasoning_details_signature`, not per delta.
         if !state.reasoning_details_by_index.is_empty() && state.reasoning_details_block.is_none() {
             state
                 .output
@@ -429,8 +414,6 @@ fn handle_chunk(
     }
 }
 
-/// Encode the merged reasoning-details signature once at stream end and on the error path, not on
-/// every `reasoning_details` delta (TS `encodeReasoningDetailsSignature`).
 fn encode_reasoning_details_signature(state: &mut StreamingState) {
     let Some(block_index) = state.reasoning_details_block else {
         return;
@@ -446,8 +429,6 @@ fn encode_reasoning_details_signature(state: &mut StreamingState) {
     }
 }
 
-/// Port of the TS catch settle: finalize tool-call blocks whose parsed preview may lag the
-/// accumulated text under the growth throttle.
 fn settle_partial_tool_calls(state: &mut StreamingState) {
     for (index, accumulator) in &mut state.tool_call_partial_args {
         let Some(AssistantContent::ToolCall(block)) = state.output.content.get_mut(*index) else {
@@ -464,7 +445,6 @@ fn error_to_message(error: &ProviderError) -> String {
         ProviderError::StreamFailure(failure) => failure.message.clone(),
         other => other.to_string(),
     };
-    // Some providers via OpenRouter give additional information in this field.
     if let Some(raw_metadata) = openrouter_raw_metadata(error) {
         message.push('\n');
         message.push_str(&raw_metadata);
@@ -532,7 +512,6 @@ pub fn stream_openai_completions(
     reader
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 async fn run_stream(
     model: &Model,
@@ -618,9 +597,6 @@ async fn run_stream(
         );
     }
 
-    // The TS provider goes through the `openai` SDK, which throws on every non-OK status (2xx only)
-    // and whose `APIError` message the provider surfaces verbatim as the assistant message's error
-    // message.
     if !(200..300).contains(&response.status) {
         let body = response.read_all_text().await.unwrap_or_default();
         return Err(openai_http_error(
@@ -641,8 +617,6 @@ async fn run_stream(
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
             Err(error) => {
-                // TS catch: encode the reasoning-details signature, then settle the partial tool
-                // calls before the error event carries the message.
                 encode_reasoning_details_signature(&mut state);
                 settle_partial_tool_calls(&mut state);
                 repair_unnamed_tool_calls(&mut state.output);
@@ -653,8 +627,6 @@ async fn run_stream(
         let events = decoder.push_text(&chunk);
         for event in &events {
             if mark_done_marker(event, &mut state) {
-                // A held-open body past [DONE] never EOFs; the marker
-                // ends the stream.
                 break;
             }
             if let Some(chunk) = parse_sse_event_data(event) {
@@ -675,8 +647,6 @@ async fn run_stream(
             }
         }
     }
-    // The multiplier table is OpenAI's own; gateways price tiers per endpoint
-    // (OpenRouter reports its cost in usage instead, see parse_chunk_usage).
     if model.provider == "openai" {
         apply_service_tier_pricing(
             &mut state.output.usage,
@@ -687,8 +657,6 @@ async fn run_stream(
 
     encode_reasoning_details_signature(&mut state);
     finish_blocks(&mut state, writer);
-    // After the `*_end` events, so the content indices already streamed to
-    // the client stay valid; the final message is what the session stores.
     repair_unnamed_tool_calls(&mut state.output);
     *output = state.output;
 
@@ -710,13 +678,6 @@ async fn run_stream(
                 .unwrap_or_else(|| "Provider returned an error stop reason".to_string()),
         ));
     }
-    // The drop: the provider ended the stream without its terminal marker —
-    // no stop signal (`finish_reason`), no `[DONE]`, no error frame. A
-    // healthy completion always carries one; an end without one means the
-    // response was cut off mid-flight, so the turn must not settle as a
-    // completed (partial or empty) message. Classified as the retryable
-    // `stream_drop` failure: the auto-retry arms re-issue the same request,
-    // and the exhaustion discloses instead of the silent empty turn.
     if !state.saw_finish_reason && !state.saw_done_marker {
         return Err(ProviderError::StreamFailure(stream_drop_failure(
             open_stream_block(output),
@@ -726,8 +687,6 @@ async fn run_stream(
     Ok(())
 }
 
-/// Record the SSE terminal marker (`data: [DONE]`); `true` when the event
-/// carried it.
 fn mark_done_marker(event: &ServerSentEvent, state: &mut StreamingState) -> bool {
     if event.data.trim() == "[DONE]" {
         state.saw_done_marker = true;
@@ -737,7 +696,6 @@ fn mark_done_marker(event: &ServerSentEvent, state: &mut StreamingState) -> bool
     }
 }
 
-/// The block a dropped stream was inside when the connection ended.
 fn open_stream_block(output: &AssistantMessage) -> OpenStreamBlock {
     match output.content.last() {
         Some(AssistantContent::Thinking(_)) => OpenStreamBlock::Thinking,
@@ -747,12 +705,10 @@ fn open_stream_block(output: &AssistantMessage) -> OpenStreamBlock {
     }
 }
 
-/// Parse the JSON payload of an SSE event; `None` for `[DONE]` and comments.
 #[cfg(test)]
 #[path = "stream_bench.rs"]
 mod stream_bench;
 
-/// The stream-drop pins (the SSE fixtures that end without a stop signal).
 #[cfg(test)]
 #[path = "stream_drop.rs"]
 mod stream_drop;
@@ -776,22 +732,15 @@ mod tests {
     #[path = "stream_pins.rs"]
     mod stream_pins;
 
-    // The #755 output-budget wire pins (the captured request bodies).
     #[path = "stream_max_tokens.rs"]
     mod stream_max_tokens;
 
-    // The wire-level pins (the request head on the wire) live in their
-    // own child module with this file's test harness.
     #[path = "stream_wire.rs"]
     mod stream_wire;
 
-    // The nameless-tool-call pins (#3742): calls the provider streamed
-    // without a function name.
     #[path = "stream_tool_call_name.rs"]
     mod stream_tool_call_name;
 
-    /// Serve one SSE response body for the provider's POST and return the
-    /// bound address.
     async fn serve_sse(body: String) -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -808,7 +757,6 @@ mod tests {
         addr
     }
 
-    /// Run the provider stream against the SSE body and return the final assistant message.
     async fn stream_final_message(mut model: Value, body: String) -> AssistantMessage {
         let addr = serve_sse(body).await;
         model["baseUrl"] = json!(format!("http://{addr}"));
@@ -851,8 +799,6 @@ mod tests {
         })
     }
 
-    // Captured chat-completions chunk shapes: OpenAI echoes `service_tier` on the chunks that
-    // served the request; the final usage-only chunk carries the token accounting.
     const TIERED_CONTENT_CHUNK: &str = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.5\",\"service_tier\":\"priority\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n";
     const USAGE_CHUNK: &str = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.5\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":1000000,\"total_tokens\":2000000,\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
     const DONE: &str = "data: [DONE]\n\n";
@@ -863,8 +809,6 @@ mod tests {
         format!("{content}{usage}{DONE}")
     }
 
-    // Captured OpenRouter chunk shapes: the gateway echoes the upstream model and tier, and reports
-    // billing in the final usage chunk.
     fn openrouter_sse(usage_fields: &str) -> String {
         let content = "data: {\"id\":\"gen-01\",\"object\":\"chat.completion.chunk\",\"model\":\"anthropic/claude-fable-5\",\"service_tier\":\"priority\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hi\"}}]}\n\n";
         let usage = format!("data: {{\"id\":\"gen-01\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{{\"prompt_tokens\":50000,\"completion_tokens\":50000,\"total_tokens\":100000,\"prompt_tokens_details\":{{\"cached_tokens\":0}}{usage_fields}}}}}\n\n");
@@ -937,7 +881,6 @@ mod tests {
             openrouter_sse(",\"cost\":0.003,\"is_byok\":true,\"cost_details\":{\"upstream_inference_cost\":0.2}"),
         )
         .await;
-        // Credits charged by OpenRouter plus the upstream provider's bill.
         assert!((message.usage.cost.total.as_f64() - 0.203).abs() < 1e-9);
         assert!((message.usage.cost.input.as_f64() - 0.1015).abs() < 1e-9);
         assert!((message.usage.cost.output.as_f64() - 0.1015).abs() < 1e-9);

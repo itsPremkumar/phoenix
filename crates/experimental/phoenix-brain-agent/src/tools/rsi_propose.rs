@@ -1,16 +1,3 @@
-//! RSI-side proposal authoring tool.
-//!
-//! Called only by the autonomous RSI agent. Writes a tool or command
-//! proposal to the inbox in `~/.opencrabs/rsi/`. Never installs anything
-//! live — that's the user-facing `rsi_proposals` tool's job.
-//!
-//! This split is deliberate: RSI's restricted tool whitelist must not
-//! include `tool_manage` / `config_manager` directly, because a
-//! hallucinated shell tool installed at 3am has a much larger blast
-//! radius than a hallucinated paragraph of prose. By forcing every RSI
-//! creation through an inbox, the user always gets to see (and the
-//! agent always gets a chance to triage) what RSI wants to add.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::commands::UserCommand;
@@ -120,8 +107,6 @@ impl Tool for RsiProposeTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        // Pure file-write into the inbox under ~/.opencrabs/rsi/.
-        // No shell exec, no network, no installation.
         vec![]
     }
 
@@ -161,9 +146,6 @@ impl Tool for RsiProposeTool {
             ));
         }
 
-        // Efficiency gate: rationale must explicitly state which applies.
-        // Pure passthrough wrappers (same token cost, no error reduction, no new capability)
-        // fail this gate and should not be proposed.
         let rationale_lower = rationale.to_lowercase();
         let has_efficiency_gate = rationale_lower.contains("token savings")
             || rationale_lower.contains("token saving")
@@ -262,7 +244,6 @@ impl Tool for RsiProposeTool {
                     params,
                 };
 
-                // Sanity: shell tools need a command, http tools need a url.
                 if matches!(def.executor, ExecutorType::Shell) && def.command.is_none() {
                     return Ok(ToolResult::error(
                         "shell tools require a 'command' field".to_string(),
@@ -303,8 +284,6 @@ impl Tool for RsiProposeTool {
                     .unwrap_or("prompt")
                     .to_string();
 
-                // Normalise the slash: commands.toml stores them with the
-                // leading "/" by convention.
                 let normalised_name = if name.starts_with('/') {
                     name.clone()
                 } else {
@@ -343,9 +322,6 @@ impl Tool for RsiProposeTool {
                             .to_string(),
                     ));
                 }
-                // Normalise the skill slug — strip any leading slash the
-                // model emitted by analogy with command names, since
-                // skills are stored under a directory not a slash prefix.
                 let normalised_name = name.trim_start_matches('/').to_string();
                 if normalised_name.is_empty()
                     || normalised_name

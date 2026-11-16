@@ -1,38 +1,15 @@
-//! Scan persisted assistant content for embedded tool ledgers (#2122).
-//!
-//! The TUI appends a "ledger" block to each assistant message it renders:
-//! a fenced block whose opener is ` ```ledger ` (v1 — plain-text lines) or
-//! ` ```ledger:v2 ` (v2 — a JSON array of entries, each with `i` for the
-//! tool input and `d` for the display description). [`next_ledger`] walks
-//! a message's text and hands back the blocks one at a time so callers can
-//! audit what tools actually ran, including turns long past.
-//!
-//! This is a reconstruction of the upstream scanner with the fence
-//! convention documented here; the audit consumer only relies on
-//! [`Ledger::is_v2`], [`Ledger::body`] and [`Ledger::end`].
-
-/// One ledger block found in message content.
 pub struct Ledger<'a> {
-    /// `true` for ` ```ledger:v2 ` blocks (JSON entries), `false` for v1.
     pub is_v2: bool,
-    /// The text between the fences — the ledger payload.
     pub body: &'a str,
-    /// Byte offset just past the closing fence, so a caller can advance
-    /// with `rest = &rest[ledger.end..]`.
     pub end: usize,
 }
 
-/// The opener prefix shared by both ledger fence forms.
 const OPENER: &str = "```ledger";
-/// The v2 opener: ` ```ledger:v2 `.
 const V2: &str = "```ledger:v2";
-/// The closing fence line.
 const CLOSER: &str = "```";
 
-/// The first ledger block in `rest`, if any.
 pub fn next_ledger(rest: &str) -> Option<Ledger<'_>> {
     let opener_offset = rest.find(OPENER)?;
-    // The opener must start a line to be a fence, not an inline mention.
     if opener_offset > 0 {
         let prev = rest[..opener_offset].chars().last()?;
         if prev != '\n' {
@@ -45,7 +22,6 @@ pub fn next_ledger(rest: &str) -> Option<Ledger<'_>> {
         }
     }
 
-    // The opener line runs to the first newline (or end of text).
     let after_opener = opener_offset + OPENER.len();
     let line_end = rest[after_opener..]
         .find('\n')
@@ -54,7 +30,6 @@ pub fn next_ledger(rest: &str) -> Option<Ledger<'_>> {
     let opener_line = rest[opener_offset..line_end].trim();
     let is_v2 = opener_line == V2;
 
-    // The body runs from the next line to the closing fence line.
     let body_start = if line_end < rest.len() { line_end + 1 } else { rest.len() };
     let remainder = &rest[body_start..];
     let (body, end) = match remainder.find(CLOSER) {
@@ -68,7 +43,6 @@ pub fn next_ledger(rest: &str) -> Option<Ledger<'_>> {
             };
             (&rest[body_start..close_abs], end)
         }
-        // Unterminated block: the body runs to the end of the text.
         _ => (&rest[body_start..], rest.len()),
     };
 

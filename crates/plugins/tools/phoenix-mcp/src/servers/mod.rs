@@ -9,8 +9,6 @@ use once_cell::sync::Lazy;
 use rmcp::{ServerHandler, ServiceExt};
 use std::collections::HashMap;
 
-// NOTE: "Block" is kept here for backwards compatibility with existing
-// user config/data directories. Changing this would orphan existing installations.
 pub static APP_STRATEGY: Lazy<AppStrategyArgs> = Lazy::new(|| AppStrategyArgs {
     top_level_domain: "Block".to_string(),
     author: "Block".to_string(),
@@ -99,8 +97,6 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, SpawnServerFn>> = Lazy
     extensions.extend([builtin!(computercontroller, ComputerControllerServer)]);
     #[cfg(feature = "memory-server")]
     extensions.extend([builtin!(memory, MemoryServer)]);
-    // The Wave-5 substrate surface: seven MCP tools over the SAME canonical
-    // `memory_item` table (not the file-based goose memory above).
     #[cfg(feature = "memory-server")]
     extensions.extend([builtin!(memory_substrate, SubstrateMemoryServer)]);
     #[cfg(feature = "tutorial-server")]

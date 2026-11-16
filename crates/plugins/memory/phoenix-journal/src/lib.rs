@@ -1,8 +1,3 @@
-//! Phoenix Work Journal Plugin (`phoenix.journal`).
-//!
-//! Provides work session logging, receipt generation, and chronological activity
-//! timelines as a reusable plugin crate.
-
 pub mod bot_work_journal;
 pub use bot_work_journal::*;
 

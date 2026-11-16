@@ -1,5 +1,3 @@
-//! Emergency-stop scope and state record types.
-
 pub const SCOPE_GLOBAL: &str = "global";
 
 pub const SCOPE_OWNER: &str = "owner";

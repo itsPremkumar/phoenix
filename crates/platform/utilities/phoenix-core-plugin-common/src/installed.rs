@@ -1,5 +1,3 @@
-//! Read-only installed-version selection and persisted installation identity.
-
 use phoenix_utils::absolute_path::AbsolutePathBuf;
 use semver::Version;
 use serde::Deserialize;
@@ -67,7 +65,6 @@ pub fn active_plugin_version(plugin_base_root: &AbsolutePathBuf) -> Option<Strin
     }
 }
 
-/// Validates persisted installation metadata and returns its normalized remote identity.
 pub fn parse_remote_plugin_id(contents: &str) -> Result<String, String> {
     let metadata: RemotePluginInstallMetadata = serde_json::from_str(contents)
         .map_err(|err| format!("failed to parse remote plugin install metadata: {err}"))?;

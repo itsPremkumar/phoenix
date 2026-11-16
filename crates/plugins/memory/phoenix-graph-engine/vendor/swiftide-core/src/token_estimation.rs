@@ -5,46 +5,11 @@ use async_trait::async_trait;
 
 use crate::{chat_completion::ChatMessage, prompt::Prompt};
 
-/// Estimate the number of tokens in a given value.
-///
-/// This trait is intentionally async so implementations can defer to remote or
-/// more expensive estimators without blocking.
-///
-/// # Examples
-///
-/// ```rust
-/// # use swiftide_core::token_estimation::{CharEstimator, EstimateTokens};
-/// # use swiftide_core::chat_completion::ChatMessage;
-/// # #[tokio::main]
-/// # async fn main() -> anyhow::Result<()> {
-/// let estimator = CharEstimator;
-/// let message = ChatMessage::new_user("Hello from Swiftide!");
-/// let tokens = estimator.estimate(&message).await?;
-/// assert!(tokens > 0);
-/// # Ok(())
-/// # }
-/// ```
 #[async_trait]
 pub trait EstimateTokens {
     async fn estimate(&self, value: impl Estimatable) -> Result<usize>;
 }
 
-/// A rough estimator when speed matters more than accuracy.
-///
-/// Divides the number of characters by 4 as recommended by `OpenAI`.
-///
-/// # Examples
-///
-/// ```rust
-/// # use swiftide_core::token_estimation::{CharEstimator, EstimateTokens};
-/// # #[tokio::main]
-/// # async fn main() -> anyhow::Result<()> {
-/// let estimator = CharEstimator;
-/// let tokens = estimator.estimate("Roughly four chars per token.").await?;
-/// assert!(tokens > 0);
-/// # Ok(())
-/// # }
-/// ```
 pub struct CharEstimator;
 
 #[async_trait]
@@ -55,38 +20,9 @@ impl EstimateTokens for CharEstimator {
     }
 }
 
-/// A value that can be estimated for the number of tokens it contains.
-///
-/// # Errors
-///
-/// Errors if the value cannot be presented for estimation.
-///
-/// # Examples
-///
-/// ```rust
-/// # use std::borrow::Cow;
-/// # use anyhow::Result;
-/// # use swiftide_core::token_estimation::Estimatable;
-/// struct Snippet {
-///     title: String,
-///     body: String,
-/// }
-///
-/// impl Estimatable for Snippet {
-///     fn for_estimate(&self) -> Result<Vec<Cow<'_, str>>> {
-///         Ok(vec![Cow::Borrowed(&self.title), Cow::Borrowed(&self.body)])
-///     }
-/// }
-/// ```
 pub trait Estimatable: Send + Sync {
-    /// A list of string slices used for estimation
-    ///
-    /// # Errors
-    ///
-    /// Some estimatable values may fail to render or prepare for estimation.
     fn for_estimate(&self) -> Result<Vec<Cow<'_, str>>>;
 
-    /// Optionally return extra tokens that should be added to the estimate.
     fn additional_tokens(&self) -> usize {
         0
     }
@@ -130,9 +66,6 @@ impl Estimatable for &ChatMessage {
                 })
                 .collect(),
             ChatMessage::Assistant(msg, vec) => {
-                // Note that this is not super accurate.
-                //
-                // It's a bit verbose to avoid unnecessary allocations. Is what it is.
                 let mut tool_calls = vec.as_ref().map(|vec| {
                     vec.iter()
                         .filter_map(|c| c.args().map(Cow::Borrowed))
@@ -162,9 +95,6 @@ impl Estimatable for &ChatMessage {
         })
     }
 
-    // 4 each for the role
-    //
-    // See https://github.com/openai/openai-cookbook/blob/main/examples/How_to_count_tokens_with_tiktoken.ipynb
     fn additional_tokens(&self) -> usize {
         4
     }
@@ -186,7 +116,6 @@ impl Estimatable for &[ChatMessage] {
         Ok(total)
     }
 
-    // Apparently every reply is primed with a <|start|>assistant<|message|>
     fn additional_tokens(&self) -> usize {
         self.iter().map(|m| m.additional_tokens()).sum::<usize>() + 3
     }

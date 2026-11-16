@@ -1,27 +1,11 @@
-//! Local access-control state: which peer keys this node accepts inbound
-//! connections from, and which are revoked.
-//!
-//! Trust is a **mutual, public-key allowlist**. A peer is identified by the key
-//! iroh's QUIC-TLS handshake authenticated, and is admitted only if that key is
-//! on this node's allowlist. There is no bearer/token mode: sharing a
-//! [`crate::roaming::ConnectionCard`] grants nothing until the recipient explicitly
-//! accepts the sender's key. An accepted peer gets goose's full ACP surface.
-//!
-//! This is deliberately local, unsigned admin state: it lives on the host under
-//! the user's control. Authentication of *who* a peer is comes from the
-//! transport; this layer decides *whether* they are authorized.
-
 use std::collections::BTreeSet;
 
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 
-/// Persisted trust state: the inbound allowlist plus revocations.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TrustBook {
-    /// Peer keys allowed to connect.
     allowed: BTreeSet<String>,
-    /// Peer keys that are refused regardless of anything else.
     revoked_keys: BTreeSet<String>,
 }
 
@@ -30,22 +14,18 @@ impl TrustBook {
         Self::default()
     }
 
-    /// Accept inbound connections from `key`. Clears any prior revocation.
     pub fn accept(&mut self, key: &EndpointId) {
         let s = key_str(key);
         self.revoked_keys.remove(&s);
         self.allowed.insert(s);
     }
 
-    /// Stop accepting `key` and record it as revoked so a stale card can't
-    /// silently re-add it.
     pub fn revoke_key(&mut self, key: &EndpointId) {
         let s = key_str(key);
         self.allowed.remove(&s);
         self.revoked_keys.insert(s);
     }
 
-    /// Whether `key` is allowed to connect (on the allowlist and not revoked).
     pub fn is_allowed(&self, key: &EndpointId) -> bool {
         let s = key_str(key);
         !self.revoked_keys.contains(&s) && self.allowed.contains(&s)
@@ -55,15 +35,10 @@ impl TrustBook {
         self.revoked_keys.contains(&key_str(key))
     }
 
-    /// Allowed peer keys, sorted.
     pub fn allowed_keys(&self) -> Vec<String> {
         self.allowed.iter().cloned().collect()
     }
 
-    /// Load the trust book. A missing file is an empty book; a *malformed*
-    /// file is a hard error — silently treating corruption as "no one is
-    /// allowed" would strand peers, and treating it as "keep going" would be
-    /// worse. Callers on the authorization path fail closed on this error.
     pub fn load(path: &std::path::Path) -> Result<Self, std::io::Error> {
         match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
@@ -72,9 +47,6 @@ impl TrustBook {
         }
     }
 
-    /// Persist atomically (unique temp file + rename) so a concurrent reader
-    /// on the authorization path never observes a half-written file, and
-    /// concurrent writers never truncate each other's in-flight temp file.
     pub fn save(&self, path: &std::path::Path) -> Result<(), std::io::Error> {
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         static MEMORY_TRUST: std::sync::OnceLock<
@@ -89,16 +61,6 @@ impl TrustBook {
         Ok(())
     }
 
-    /// Read-modify-write the trust book under a cross-process advisory lock.
-    ///
-    /// Atomic replacement in [`save`] protects readers from partial JSON but
-    /// not writers from lost updates: two `goose roam peers` commands (or any
-    /// other embedder) each load the whole book, mutate, and save, so the last
-    /// writer clobbers the other's change with a stale snapshot —
-    /// e.g. a concurrent accept resurrects a peer that was just revoked. This
-    /// serializes the whole load+mutate+save so those edits can't race. The
-    /// lock is held on a sidecar `.lock` file (never the book itself) and
-    /// auto-releases if the holder dies.
     pub fn update(
         path: &std::path::Path,
         mutate: impl FnOnce(&mut Self),
@@ -211,9 +173,6 @@ mod tests {
         let path = std::sync::Arc::new(dir.path().join("trust.json"));
         let keys: Vec<_> = (0..8).map(|_| SecretKey::generate().public()).collect();
 
-        // Each thread does its own lock-guarded load+mutate+save. Without the
-        // cross-process lock these interleave and clobber each other; with it,
-        // every accepted key must survive.
         let handles: Vec<_> = keys
             .iter()
             .map(|key| {

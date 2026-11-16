@@ -1,9 +1,3 @@
-//! Durable Enterprise mission planning and sprint execution.
-//!
-//! Planning records, DAGs, task dispatch claims, and run links live in the
-//! owner-scoped SurrealDB capability ledger. A sprint step starts real Phoenix
-//! runs; it never marks a task complete just because it was selected for work.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -159,7 +153,6 @@ fn task_definition_of_done(index: usize) -> &'static [&'static str] {
     }
 }
 
-/// Read the owner-scoped planning artifacts consumed by Phoenix's War Room.
 async fn pipeline(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = read_permission(&state, &principal) {
         return response;
@@ -183,8 +176,6 @@ async fn pipeline(State(state): State<AppState>, principal: Principal) -> Respon
     .into_response()
 }
 
-/// Decompose one strategic objective into durable department epics and specs.
-/// Repeating the request for the same mission and objective is idempotent.
 async fn decompose_mission(
     State(state): State<AppState>,
     principal: Principal,
@@ -306,8 +297,6 @@ async fn decompose_mission(
     (StatusCode::CREATED, Json(json!({"mission_id": mission_id, "epics": epic_rows, "specs": spec_rows, "journal_warnings": []}))).into_response()
 }
 
-/// Compile a specification into a persisted dependency graph ready for real
-/// Phoenix runs. No task is marked complete during compilation or selection.
 async fn compile_sprint(
     State(state): State<AppState>,
     principal: Principal,
@@ -564,7 +553,6 @@ async fn reconcile_task_runs(
                         json!(bounded_output(run.output.as_deref().unwrap_or("")));
                     task["actual_tokens"] =
                         json!(run.tokens_in.saturating_add(run.tokens_out).max(0) as u64);
-                    // A finished run is not independent evidence that its DoD holds.
                     task["dod_verified"] = json!(false);
                 });
                 newly_completed.push(task_id);
@@ -586,9 +574,6 @@ async fn reconcile_task_runs(
     Ok(newly_completed)
 }
 
-/// Advance dependencies, reconcile actual Phoenix run states, and dispatch at
-/// most two newly-ready tasks. Admission is claimed in SurrealDB before a run
-/// starts so retries cannot launch duplicate work.
 async fn step_sprint(
     State(state): State<AppState>,
     principal: Principal,
@@ -772,8 +757,6 @@ async fn step_sprint(
                 item["execution_output"] = json!(error.public_message());
             });
             derive_sprint_state(&mut failed_body);
-            // Read the status into an owned value first: borrowing `failed_body` for the
-            // status and moving it in the same call is what the borrow checker refused.
             let failed_status = failed_body
                 .get("status")
                 .and_then(Value::as_str)

@@ -1,10 +1,3 @@
-//! Pre-swap probes of a downloaded binary: does it start and report its
-//! version, and how many migrations does it carry (so an older release is
-//! never swapped over a database it cannot open).
-
-/// Run a health check on a binary: execute it with `--version`,
-/// verify it exits cleanly within a timeout. Returns a detailed error
-/// with stderr output on failure.
 pub(super) async fn health_check_binary(path: &std::path::Path) -> std::result::Result<(), String> {
     let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     tracing::info!(
@@ -14,12 +7,6 @@ pub(super) async fn health_check_binary(path: &std::path::Path) -> std::result::
         "evolve: running `<binary> --version` health check"
     );
 
-    // A binary written moments ago can briefly fail to exec even though it is
-    // perfectly valid: ETXTBSY (os 26 — kernel still treats it as open for
-    // write) or a transient ENOENT (os 2) before the write fully settles. This
-    // broke evolve on a VPS — one run failed to spawn with os 2, the next with
-    // os 26, both on the same 79MB binary. Retry the spawn a few times with
-    // backoff before treating it as a real failure.
     let mut attempt = 0u32;
     let result = loop {
         attempt += 1;
@@ -103,9 +90,6 @@ pub(super) async fn health_check_binary(path: &std::path::Path) -> std::result::
     }
 }
 
-/// Run the binary with `print-migration-count` and return the parsed count.
-/// Returns an error if the binary doesn't support this flag or the output
-/// can't be parsed.
 pub(super) async fn get_binary_migration_count(
     path: &std::path::Path,
 ) -> std::result::Result<usize, String> {

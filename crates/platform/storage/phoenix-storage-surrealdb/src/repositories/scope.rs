@@ -1,5 +1,3 @@
-//! SurrealDB adapter for declared file and artifact scopes.
-
 use crate::scope::{
     grant_covers, is_safe_target, is_valid_access, is_valid_kind, ScopeGrant, ScopeRepository,
     ScopeViolation,

@@ -49,8 +49,6 @@ fn terminal_reply_reader_leaves_one_burst_typed_suffix_on_the_descriptor() {
             burst.len()
         );
 
-        // Keep the writer open: a buffered read-ahead must not be rescued by
-        // EOF/readable-HUP while the real tty would have no new bytes ready.
         let (answered, reply, carried) = read_terminal_reply(
             reader.as_raw_fd(),
             case.query,

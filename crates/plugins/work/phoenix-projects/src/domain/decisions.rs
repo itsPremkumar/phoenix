@@ -1,5 +1,3 @@
-//! Project architectural decisions (ADRs) and design consensus.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

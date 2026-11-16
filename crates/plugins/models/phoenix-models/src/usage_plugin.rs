@@ -1,5 +1,3 @@
-//! Plugin-owned API surface for provider usage records and totals.
-
 use std::{str::FromStr, sync::Arc};
 
 use async_trait::async_trait;
@@ -16,7 +14,6 @@ use phoenix_storage_surrealdb::{RunRepository, UsageRecord, UsageRepository, Usa
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// Serialize usage results using the compatibility API's stable envelope.
 pub fn usage_response_json(
     run_id: Option<String>,
     totals: UsageTotals,
@@ -41,7 +38,6 @@ pub fn usage_response_json(
     })
 }
 
-/// Lifecycle-managed owner of provider usage diagnostics.
 pub struct UsagePlugin {
     manifest: PluginManifest,
     policy: Arc<RbacPolicy>,

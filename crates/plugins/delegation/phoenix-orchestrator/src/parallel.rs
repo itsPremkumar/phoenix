@@ -1,28 +1,11 @@
-//! The bounded parallel exploration.
-//!
-//! The harness runs one candidate at a time. The parallel mode runs the proposal scopes
-//! and the candidate probes *at the same time*, each in its own workspace, with a bound
-//! on how many run at once.
-//!
-//! The bound is the point. A parallel mode without one is a way to run out of memory, of
-//! disk, or of the provider's rate limit, and the failure looks like a hang.
-//!
-//! The workspaces are isolated: each probe gets its own directory, so two probes cannot
-//! see each other's files and a probe that writes to the tree cannot corrupt another's
-//! results.
-
 use std::path::{Path, PathBuf};
 
 use futures_util::stream::{self, StreamExt};
 
-/// The settings of a parallel run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParallelSettings {
-    /// How many probes may run at once.
     pub max_concurrency: usize,
-    /// Where the isolated workspaces are created.
     pub workspace_root: PathBuf,
-    /// How many probes there may be in all.
     pub max_probes: usize,
 }
 
@@ -36,18 +19,12 @@ impl Default for ParallelSettings {
     }
 }
 
-/// One isolated workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsolatedWorkspace {
-    /// The label the workspace was made for.
     pub label: String,
-    /// Where it is.
     pub path: PathBuf,
 }
 
-/// Create an isolated workspace for a probe.
-///
-/// The directory is unique, so two probes with the same label do not collide.
 pub fn create_workspace(root: &Path, label: &str) -> Result<IsolatedWorkspace, String> {
     let safe: String = label
         .chars()
@@ -73,7 +50,6 @@ pub fn create_workspace(root: &Path, label: &str) -> Result<IsolatedWorkspace, S
     })
 }
 
-/// Delete an isolated workspace.
 pub fn cleanup(workspace: &IsolatedWorkspace) -> Result<(), String> {
     match std::fs::remove_dir_all(&workspace.path) {
         Ok(()) => Ok(()),
@@ -84,31 +60,20 @@ pub fn cleanup(workspace: &IsolatedWorkspace) -> Result<(), String> {
     }
 }
 
-/// What one probe reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOutcome<T> {
-    /// The probe's label.
     pub label: String,
-    /// The workspace the probe ran in.
     pub workspace: PathBuf,
-    /// What the probe produced.
     pub result: Option<T>,
-    /// Why the probe produced nothing.
     pub error: Option<String>,
 }
 
 impl<T> ProbeOutcome<T> {
-    /// Whether the probe produced a result.
     pub fn succeeded(&self) -> bool {
         self.result.is_some()
     }
 }
 
-/// Run the probes concurrently, with a bound on how many run at once.
-///
-/// The probes are bounded twice: at most `max_probes` are run at all, and at most
-/// `max_concurrency` run at once. The order of the results follows the order of the
-/// probes, so the report does not depend on which probe finished first.
 pub async fn run_probes<T, F, Fut>(
     labels: &[String],
     settings: &ParallelSettings,
@@ -122,9 +87,6 @@ where
     let concurrency = settings.max_concurrency.max(1);
     let root = settings.workspace_root.clone();
 
-    // The probe is FnMut, so it is called once per probe while the workspaces are
-    // made, before anything is awaited. Each future then owns its own probe output,
-    // and nothing shares mutable state while the probes run.
     enum Minted<Fut> {
         Ready(String, IsolatedWorkspace, Fut),
         Failed(String, PathBuf, String),
@@ -208,7 +170,6 @@ mod tests {
             max_probes: 32,
         };
         let outcomes = run_probes(&labels, &settings, |label, _| async move {
-            // The first probe is slow, so a run that did not keep the order would show it.
             if label == "a" {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }

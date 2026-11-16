@@ -1,43 +1,22 @@
-//! The immutable, content-addressed bundles.
-//!
-//! A candidate version is a snapshot that can be referred to. A *bundle* is a snapshot
-//! that is identified by what it contains: two bundles with the same files have the same
-//! identifier, so a reference to a bundle is a reference to that exact content and not
-//! to whatever happens to be at that name later.
-//!
-//! The bundle is immutable. `apply` writes the files into a directory and refuses to
-//! overwrite a file that is already there with different content: a bundle that could
-//! change under a reference would be a lie.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// One file in a bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BundleFile {
-    /// The path, relative to the bundle's root, with forward slashes.
     pub path: String,
-    /// The content.
     pub content: String,
 }
 
-/// A content-addressed bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bundle {
-    /// The bundle's identifier: the digest of its content.
     pub id: String,
-    /// The files, in path order.
     pub files: Vec<BundleFile>,
 }
 
 impl Bundle {
-    /// Build a bundle from its files.
-    ///
-    /// The files are sorted by path and the digest is taken over the sorted list, so the
-    /// identifier does not depend on the order the files were given in.
     pub fn build(mut files: Vec<BundleFile>) -> Result<Bundle, String> {
         if files.is_empty() {
             return Err("a bundle holds at least one file".into());
@@ -62,14 +41,12 @@ impl Bundle {
         Ok(Bundle { id, files })
     }
 
-    /// The identifier a bundle with these files would have.
     pub fn id_for(files: &[BundleFile]) -> String {
         let mut sorted = files.to_vec();
         sorted.sort_by(|left, right| left.path.cmp(&right.path));
         digest_of(&sorted)
     }
 
-    /// The bundle's files, keyed by path.
     pub fn by_path(&self) -> BTreeMap<&str, &str> {
         self.files
             .iter()
@@ -77,11 +54,6 @@ impl Bundle {
             .collect()
     }
 
-    /// Write the bundle into a directory.
-    ///
-    /// A file that is already there with the same content is left alone; a file that is
-    /// there with different content is refused. A bundle is immutable and a reference to
-    /// one has to keep meaning the same thing.
     pub fn apply(&self, root: &Path) -> Result<Vec<String>, String> {
         let mut written = Vec::new();
         for file in &self.files {
@@ -109,10 +81,6 @@ impl Bundle {
     }
 }
 
-/// The digest of a bundle's content.
-///
-/// The path and the content of every file go into the digest, and so does the number of
-/// files: two bundles cannot have the same identifier and different content.
 pub fn digest_of(files: &[BundleFile]) -> String {
     let mut hasher = Sha256::new();
     hasher.update((files.len() as u64).to_be_bytes());
@@ -173,9 +141,7 @@ mod tests {
         let bundle = Bundle::build(vec![file("a.rs", "1"), file("dir/b.rs", "2")]).unwrap();
         let written = bundle.apply(dir.path()).unwrap();
         assert_eq!(written.len(), 2);
-        // Applying it again changes nothing.
         assert!(bundle.apply(dir.path()).unwrap().is_empty());
-        // A file that is there with different content is refused.
         std::fs::write(dir.path().join("a.rs"), "different").unwrap();
         assert!(bundle.apply(dir.path()).is_err());
     }

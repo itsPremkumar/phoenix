@@ -1,38 +1,19 @@
-//! Specialist roles: what a subagent focuses on, and what that focus may touch.
-//!
-//! A role is task focus (`general`, `researcher`, `planner`, `architect`,
-//! `coder`, `reviewer`, `tester`), never a permission grant. A role contributes
-//! a prompt focus and an optional toolset *preference*; the host intersects the
-//! preference with the parent's toolsets, so a role can narrow a child but can
-//! never widen one — the no-widening rule the platform document fixes for bots,
-//! roles and modes alike.
-//!
-//! [`SpecialistRoleProvider`] is the contribution port; [`BuiltInRoles`] is the
-//! linked default panel.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::registry::Named;
 
-/// One specialist role, fully owned and serializable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleSpec {
-    /// The stable identifier, e.g. `reviewer`.
     pub id: String,
-    /// What the role focuses on; shown in pickers, never sent to the model.
     pub description: String,
-    /// The bounded prompt focus the role adds to a child's instructions.
     pub prompt_focus: String,
-    /// The toolsets the role prefers. Empty means no preference: the child runs
-    /// on its parent's toolsets. The host narrows this to what the parent has.
     #[serde(default)]
     pub preferred_toolsets: Vec<String>,
 }
 
 impl RoleSpec {
-    /// A role from its parts.
     pub fn new(
         id: impl Into<String>,
         description: impl Into<String>,
@@ -54,24 +35,18 @@ impl Named for RoleSpec {
     }
 }
 
-/// The contribution port for roles. Implementations must be deterministic for a
-/// given configuration, for the same prompt-cache reason presets are.
 #[async_trait]
 pub trait SpecialistRoleProvider: Send + Sync {
-    /// Every role this provider contributes, in display order.
     fn roles(&self) -> Vec<RoleSpec>;
 
-    /// The provider's stable short name, for inventory and diagnostics.
     fn provider_name(&self) -> &str {
         "roles"
     }
 }
 
-/// The seven specialist roles the platform document names, with bounded focuses.
 pub struct BuiltInRoles;
 
 impl BuiltInRoles {
-    /// The unrestricted generalist: the default when no role is named.
     pub fn general() -> RoleSpec {
         RoleSpec::new(
             "general",
@@ -135,7 +110,6 @@ impl BuiltInRoles {
         )
     }
 
-    /// The whole built-in role panel, in display order.
     pub fn all() -> Vec<RoleSpec> {
         vec![
             Self::general(),
@@ -160,12 +134,6 @@ impl SpecialistRoleProvider for BuiltInRoles {
     }
 }
 
-/// The toolsets a child actually runs on: the parent's toolsets narrowed by the
-/// role preference and the request. Empty parent toolsets mean "the parent's
-/// full set", which the runtime resolves before calling this; here `parent` is
-/// the concrete set the child would inherit.
-///
-/// The rule is narrowing only: every contributed list intersects; nothing adds.
 pub fn narrow_toolsets(
     parent: &[String],
     role: Option<&RoleSpec>,
@@ -229,7 +197,6 @@ mod tests {
     #[test]
     fn toolset_narrowing_never_widens() {
         let parent = set(&["fs", "process", "code", "browser"]);
-        // No role, no request: the parent's set, unchanged.
         assert_eq!(
             narrow_toolsets(&parent, None, &[]),
             vec![
@@ -240,23 +207,19 @@ mod tests {
             ]
         );
 
-        // A role preference narrows.
         let reviewer = BuiltInRoles::reviewer();
         assert_eq!(
             narrow_toolsets(&parent, Some(&reviewer), &[]),
             set(&["code", "fs"])
         );
 
-        // A request narrows further.
         assert_eq!(
             narrow_toolsets(&parent, Some(&reviewer), &set(&["fs"])),
             set(&["fs"])
         );
 
-        // A request naming an unheld toolset cannot conjure it.
         assert!(narrow_toolsets(&parent, None, &set(&["shell-root"])).is_empty());
 
-        // A role with no preference leaves the parent's set alone.
         assert_eq!(
             narrow_toolsets(&parent, Some(&BuiltInRoles::general()), &[]),
             vec![

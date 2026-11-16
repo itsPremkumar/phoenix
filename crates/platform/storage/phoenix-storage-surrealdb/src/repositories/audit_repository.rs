@@ -1,5 +1,3 @@
-//! Cursor-addressable reads for the SurrealDB audit stream.
-
 use crate::{AuditReadRepository, AuditRow};
 use async_trait::async_trait;
 use phoenix_core::{AuditEvent, AuditKind, PhoenixError, Result};

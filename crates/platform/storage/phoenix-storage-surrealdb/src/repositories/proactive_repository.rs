@@ -1,5 +1,3 @@
-//! Native SurrealDB persistence for the proactive agenda.
-
 use crate::{
     proactive_priority, validate_candidate_input, ProactiveCandidate, ProactiveCandidateDecision,
     ProactiveCandidateEvent, ProactiveCandidateInput, ProactiveCandidateRepository,
@@ -79,8 +77,6 @@ struct SignalInboxRecord {
     record_id: String,
     owner_id: String,
     source: String,
-    /// Set by the server-side collector; public signal intake is never trusted
-    /// to assert this value.
     origin: Option<String>,
     source_event_id: String,
     input_json: String,
@@ -652,9 +648,6 @@ impl SurrealProactiveCandidateRepository {
             let now = Datetime::now();
             let engine = self.engine.clone();
             let result = engine.transaction(move |transaction| Box::pin(async move {
-            // SurrealDB's FOR UPDATE only accepts record-id targets, not a filtered
-            // table scan. The transaction below writes each selected record by its
-            // stable id; transaction conflicts are retried by this bounded loop.
             let mut selected = transaction.query("SELECT * FROM proactive_notification_outbox WHERE available_at <= $now AND (state = 'queued' OR (state = 'leased' AND lease_until <= $now)) ORDER BY available_at ASC LIMIT $limit;")
                 .bind(("now", value(now.clone())))
                 .bind(("limit", value(batch_limit)))
@@ -916,9 +909,6 @@ impl SurrealProactiveCandidateRepository {
             let mut last_event_at = None;
             let mut last_event_id = None;
             for event in &events {
-                // Legacy/anonymous runs are not attributable to a human owner. Keep
-                // advancing the durable source cursor, but never expose their data
-                // through a synthetic owner inbox.
                 let owner_id = event.owner_id.trim();
                 if owner_id.is_empty() || owner_id == "__legacy__" {
                     last_event_at = event.finished_at.clone();
@@ -972,10 +962,6 @@ impl SurrealProactiveCandidateRepository {
             let baseline = Datetime::now();
             let cursor_time = cursor.as_ref().and_then(|row| row.last_event_at.clone()).unwrap_or_else(|| baseline.clone());
             let cursor_event = cursor.as_ref().and_then(|row| row.last_event_id.clone()).unwrap_or_default();
-            // Repair the crash window where every task is terminal but the worker
-            // stopped before projecting the parent goal to completed. This check
-            // is intentionally in the same database transaction as the completion
-            // cursor and is safe to repeat across workers.
             let mut active_response = transaction.query("SELECT record_id, owner_id, title, completed_at, result FROM goal WHERE state = 'active' ORDER BY updated_at ASC LIMIT $limit;")
                 .bind(("limit", value(limit.clamp(1, 200) as i64)))
                 .await.map_err(|error| SurrealError::Query(error.to_string()))?
@@ -1557,9 +1543,6 @@ impl SurrealProactiveCandidateRepository {
             .await
     }
 
-    /// Surface dependency-release transitions immediately. `task.ready` is
-    /// appended in the same SurrealDB transaction that promotes a task from
-    /// pending/waiting_dependency, so the event is a durable source of truth.
     async fn collect_task_ready_signals(&self, limit: usize) -> SurrealResult<usize> {
         let cursor_id = Self::id("proactive_source_cursor", "phoenix_task_ready_v1");
         self.engine.transaction(move |transaction| Box::pin(async move {
@@ -3487,9 +3470,6 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                             == Some(true);
                     match self.source_signal_is_current(&input.owner_id, &input).await {
                         Err(error) => Err(error),
-                        // A task may have moved on between the periodic sweep and
-                        // inbox processing. Consume the stale observation without
-                        // creating an agenda item for work that is no longer stuck.
                         Ok(false) => Ok(()),
                         Ok(true) => match self.upsert(&input).await {
                             Ok(upsert) => {
@@ -3566,10 +3546,6 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .transaction(move |transaction| {
                     Box::pin(async move {
                         let mut response = transaction
-                            // `token` is a protected variable in SurrealDB 3.x; binding it makes
-                            // the server reject the statement ("'token' is a protected variable
-                            // and cannot be set"), which failed every inbox pass. The field name
-                            // stays `lease_token`; only the bound name changes.
                             .query("SELECT * FROM $id WHERE status = 'leased' AND lease_token = $lease_token LIMIT 1;")
                             .bind(("id", value(claim.id.clone())))
                             .bind(("lease_token", value(token)))
@@ -3636,23 +3612,17 @@ mod tests {
 
     #[tokio::test]
     async fn insert_ignore_idempotent_duplicate_key_within_transaction() {
-        // Open an in-memory SurrealDB so the test is isolated and fast.
         let engine = SurrealEngine::open_in_memory()
             .await
             .expect("open in-memory");
         let repo = SurrealProactiveCandidateRepository::new(engine.clone());
 
-        // A deterministic signal key: owner + source + event_id all fixed.
         let owner_id = "test-owner";
         let source = "phoenix_run_failure";
         let record_id = "test-event-001";
         let signal_key =
             SurrealProactiveCandidateRepository::signal_key(owner_id, source, record_id);
 
-        // Seed the durable source cursor and a failing run *before* the first
-        // collector pass. Without an existing cursor the collector baselines "now"
-        // and never emits rows for pre-existing failures, so an empty pass would
-        // not prove anything.
         let baseline = "2000-01-01T00:00:00Z"
             .parse::<Datetime>()
             .expect("parse baseline");
@@ -3732,9 +3702,6 @@ mod tests {
             .await
             .expect("seed failing run");
 
-        // The first pass enqueues the failing run; the second pass sees the
-        // advanced cursor and inserts nothing new. Neither may abort even
-        // though both are candidate INSERT IGNORE sites.
         let first = repo
             .collect_run_failure_signals(10)
             .await
@@ -3746,9 +3713,6 @@ mod tests {
             .expect("second pass");
         assert_eq!(second, 0, "the advanced cursor suppresses re-enqueueing");
 
-        // Rewind the source cursor and collect again: the inbox already holds
-        // the signal row, so the existence check suppresses the duplicate and
-        // exactly one record may exist.
         engine
             .execute_with(
                 "UPSERT $id CONTENT $record;",
@@ -3777,7 +3741,6 @@ mod tests {
             "an overlapping pass must not duplicate the signal"
         );
 
-        // Verify that the inbox record exists and has the deterministic key.
         let rows = engine
             .query_with::<SignalInboxRecord>(
                 "SELECT * FROM proactive_signal_inbox WHERE record_id = $key LIMIT 1;",

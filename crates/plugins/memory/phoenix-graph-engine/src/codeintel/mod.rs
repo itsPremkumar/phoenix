@@ -1,4 +1,3 @@
-//! Phoenix Code Intelligence Plugin (`phoenix.codeintel.core`).
 #![allow(unused_imports, dead_code)]
 
 pub mod ast_grep;
@@ -47,8 +46,6 @@ impl PhoenixPlugin for CodeIntelPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // The code intelligence HTTP surface is plugin-owned and required; a host that cannot
-        // mount it fails this activation instead of hiding the surface.
         context
             .register_required_route(format!("/api/plugins/{}/v1", Self::ID), create_router())
             .map_err(|error| error.to_string())?;

@@ -1,5 +1,3 @@
-//! Native goal-autopilot bookkeeping, ported from the deleted operation contracts.
-
 use std::sync::Arc;
 
 use crate::autopilot::{AutopilotGoalRow, AutopilotRepository, MAX_BRIEF_BYTES, STAGES};

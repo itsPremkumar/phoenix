@@ -1,20 +1,3 @@
-//! SKILL.md discovery, activation and loading.
-//!
-//! A skill is a directory containing a `SKILL.md` file with YAML-ish front matter
-//! (`name`, `description`, and an optional `activation:` block) followed by the skill
-//! instructions. Phoenix scans user and project skill directories, builds a bounded index
-//! that is injected into the system prompt, and exposes a `skill` tool that loads one
-//! skill's full text.
-//!
-//! Three properties matter more than the rest:
-//!
-//! * **Activation is bounded.** A skill manifest is untrusted input, so its keyword list,
-//!   pattern count and compiled pattern size all have hard limits. See [`activation`].
-//! * **Trust is host-assigned.** A manifest cannot declare itself trusted. See [`trust`].
-//! * **A skill is offered, not obeyed.** Activation decides when a skill's *instructions*
-//!   are surfaced. What the skill may then *do* is decided by the tool registry and the
-//!   permission policy, never by the skill.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,30 +25,18 @@ const MAX_SKILL_DESCRIPTION_BYTES: usize = 512;
 pub struct Skill {
     pub name: String,
     pub description: String,
-    /// Alternate names the skill can be addressed by.
     pub aliases: Vec<String>,
     pub path: PathBuf,
     pub body: String,
     pub source: SkillSource,
-    /// The semantic version declared by the manifest, if any.
     pub version: Option<String>,
-    /// The activation contract. A skill with no criteria is only offered on an explicit
-    /// request.
     pub activation: ActivationCriteria,
-    /// The host-assigned trust level. Never parsed from the manifest.
     pub trust: SkillTrust,
-    /// The tools the skill is allowed to use. An empty list means no restriction.
     pub required_tools: Vec<String>,
-    /// Whether the skill may be activated automatically.
     pub auto_activate: bool,
 }
 
 impl Skill {
-    /// The body as the model may see it.
-    ///
-    /// An installed skill's body is withheld: it arrived from outside the operator's
-    /// workspace and nobody has reviewed the instructions inside it. Its name and
-    /// description are still offered, so the operator can install it deliberately.
     pub fn exposed_body(&self) -> &str {
         if self.trust.exposes_body() {
             &self.body
@@ -74,10 +45,6 @@ impl Skill {
         }
     }
 
-    /// Whether the skill is allowed to use `tool`.
-    ///
-    /// A skill that declares `required_tools` may only use those tools. An empty list
-    /// means the skill inherits the run's tool policy unchanged.
     pub fn allows_tool(&self, tool: &str) -> bool {
         if self.required_tools.is_empty() {
             return true;
@@ -90,18 +57,11 @@ impl Skill {
 pub enum SkillSource {
     User,
     Project,
-    /// A skill that arrived from a registry, a bundle or another installed package.
     Installed,
-    /// A skill that ships inside the Phoenix binary.
     Bundled,
 }
 
 impl SkillSource {
-    /// The trust level the host assigns to a skill from this source.
-    ///
-    /// A user or project skill is trusted because the operator put it there. A bundled
-    /// skill is trusted because Phoenix shipped it. An installed skill is not, because it
-    /// arrived from outside.
     pub fn trust(&self) -> SkillTrust {
         match self {
             SkillSource::User | SkillSource::Project | SkillSource::Bundled => SkillTrust::Trusted,
@@ -119,7 +79,6 @@ impl SkillSource {
     }
 }
 
-/// A directory to scan for skills, with the source that gives it its trust.
 #[derive(Debug, Clone)]
 pub struct SkillRoot {
     pub dir: PathBuf,
@@ -143,10 +102,6 @@ fn unquote(value: &str) -> String {
         .to_string()
 }
 
-/// Discover skills in the given directories. Each directory may contain either skill
-/// directories (`<dir>/<name>/SKILL.md`) or a flat list of `SKILL.md` files; both shapes
-/// are accepted. Later directories take precedence on name collisions (project over
-/// user).
 pub fn discover_skills(dirs: &[PathBuf]) -> Vec<Skill> {
     let roots: Vec<SkillRoot> = dirs
         .iter()
@@ -163,11 +118,6 @@ pub fn discover_skills(dirs: &[PathBuf]) -> Vec<Skill> {
     discover_skills_in(&roots, &SkillTrustPolicy::standard())
 }
 
-/// The full catalogue: the bundled skills plus whatever is on disk.
-///
-/// A skill on disk with the same name as a bundled one **replaces** it, so an operator can
-/// override a bundled skill with their own version. The bundled copy is a floor, not a
-/// ceiling.
 pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
     let mut skills = bundled_skills();
     for skill in discover_skills(dirs) {
@@ -182,14 +132,8 @@ pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
     skills
 }
 
-/// Discover skills in explicitly-sourced roots, under a trust policy.
-///
-/// The roots carry their own source, so a directory of installed packages can be scanned
-/// without the caller having to remember to distrust it afterwards.
 pub fn discover_skills_in(roots: &[SkillRoot], policy: &SkillTrustPolicy) -> Vec<Skill> {
     let mut skills: Vec<Skill> = Vec::new();
-    // The walk is bounded: a hostile or accidental tree cannot make discovery read an
-    // unbounded number of entries, nor descend without limit.
     let mut remaining_entries = MAX_DISCOVERY_ENTRIES;
     for root in roots {
         if remaining_entries == 0 {
@@ -204,7 +148,6 @@ pub fn discover_skills_in(roots: &[SkillRoot], policy: &SkillTrustPolicy) -> Vec
             &mut skills,
         );
     }
-    // De-duplicate by name, keeping the last (highest precedence) entry.
     let mut seen = std::collections::BTreeSet::new();
     let mut deduped: Vec<Skill> = Vec::new();
     for skill in skills.into_iter().rev() {
@@ -237,8 +180,6 @@ fn walk_dir(
         Ok(entries) => entries,
         Err(_) => return,
     };
-    // Bound temporary memory before sorting; a directory may contain far more entries
-    // than we are willing to inspect.
     let mut entries: Vec<_> = entries.flatten().take(*remaining_entries).collect();
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
@@ -255,8 +196,6 @@ fn walk_dir(
         }
         let path = entry.path();
         if path.is_dir() {
-            // Archive/state directories are metadata, not active skill directories. Hidden
-            // subtrees are not traversed so recoverable archives can live beside skills safely.
             if path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -282,7 +221,6 @@ fn walk_dir(
     }
 }
 
-/// Whether the path is a regular file, without following a symlink.
 fn regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|metadata| metadata.file_type().is_file())
@@ -311,11 +249,6 @@ fn parse_skill(
     Ok(skill)
 }
 
-/// Parse a `SKILL.md` manifest.
-///
-/// `name_hint` supplies the name for a manifest that has no `name:` key, which is how a
-/// bundled catalogue is keyed. A manifest that declares its own name always wins: the
-/// hint is a fallback, not an override.
 pub(crate) fn parse_skill_contents(
     contents: &str,
     name_hint: Option<&str>,
@@ -333,8 +266,6 @@ pub(crate) fn parse_skill_contents(
     for line in front.lines() {
         let line = line.trim();
         if in_activation {
-            // The activation block is parsed by its own reader, which understands the
-            // nested mapping. Top-level keys resume once the block ends.
             if !line.starts_with(' ') && !line.starts_with('\t') && !line.is_empty() {
                 in_activation = false;
             } else {
@@ -346,7 +277,6 @@ pub(crate) fn parse_skill_contents(
         } else if let Some(value) = line.strip_prefix("description:") {
             description = Some(unquote(value.trim()));
         } else if let Some(value) = line.strip_prefix("aliases:") {
-            // A comma or whitespace separated list, optionally bracketed.
             aliases = value
                 .trim()
                 .trim_start_matches('[')
@@ -394,9 +324,6 @@ pub(crate) fn parse_skill_contents(
         )));
     }
 
-    // The activation block is bounded. A manifest that breaks a limit is not activated
-    // automatically, but the skill still loads: a broken manifest must not make a skill
-    // unreachable.
     let activation = activation::parse_activation_block(front).criteria;
     if let Err(error) = activation.enforce_limits() {
         return Err(SkillError::Invalid(format!("{name}: {error}")));
@@ -411,7 +338,6 @@ pub(crate) fn parse_skill_contents(
         source,
         version,
         activation,
-        // Trust comes from the host's source classification, never from the manifest.
         trust: policy.trust_for(source),
         required_tools,
         auto_activate,
@@ -435,7 +361,6 @@ fn split_front_matter(contents: &str) -> (&str, &str) {
     }
 }
 
-/// Render a bounded index (name + description) for prompt injection.
 pub fn render_index(skills: &[Skill], max_bytes: usize) -> String {
     if skills.is_empty() {
         return String::new();
@@ -452,10 +377,6 @@ pub fn render_index(skills: &[Skill], max_bytes: usize) -> String {
     output
 }
 
-/// Render the index of only the skills that activate for `query`.
-///
-/// This is the cheap path: a turn that mentions "commitment digest" sees the digest skill
-/// and nothing else. The full catalog stays one `skill` call away.
 pub fn render_activated_index(
     skills: &[Skill],
     query: &str,
@@ -507,7 +428,6 @@ pub fn load_skill(skills: &[Skill], name: &str) -> Result<Skill, SkillError> {
         .ok_or_else(|| SkillError::NotFound(name.to_string()))
 }
 
-/// Default skill directories: user then project.
 pub fn default_skill_dirs(workspace_root: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(home) = std::env::var("PHOENIX_HOME") {
@@ -559,7 +479,6 @@ mod tests {
         assert_eq!(skills[0].aliases, vec!["d", "showcase"]);
         let loaded = load_skill(&skills, "demo").unwrap();
         assert_eq!(loaded.description, "a demo skill");
-        // A skill can also be addressed by one of its aliases.
         assert_eq!(load_skill(&skills, "d").unwrap().name, "demo");
         assert_eq!(load_skill(&skills, "showcase").unwrap().name, "demo");
         assert!(load_skill(&skills, "missing").is_err());
@@ -598,7 +517,6 @@ mod tests {
         }];
         let skills = discover_skills_in(&roots, &SkillTrustPolicy::standard());
         assert_eq!(skills.len(), 1);
-        // The manifest asked to be trusted. The host said no.
         assert_eq!(skills[0].trust, SkillTrust::Installed);
         assert_eq!(skills[0].exposed_body(), "");
     }

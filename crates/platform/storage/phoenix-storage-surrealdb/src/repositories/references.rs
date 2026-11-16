@@ -1,5 +1,3 @@
-//! Transaction-local ownership validation for linked execution records.
-
 use surrealdb::engine::any::Any;
 use surrealdb::types::{RecordId, SurrealValue};
 

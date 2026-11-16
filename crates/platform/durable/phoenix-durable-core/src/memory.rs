@@ -1,7 +1,3 @@
-//! Test/conformance storage backend. Never persisted; deterministic under the
-//! deterministic clock. The folding logic here defines the exact semantics the
-//! SurrealDB backend must reproduce (see the conformance suite).
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -71,7 +67,6 @@ impl MemState {
     }
 }
 
-/// In-memory backend: tests and conformance only.
 pub struct MemoryStorage {
     state: Mutex<MemState>,
     read_only: bool,
@@ -110,7 +105,6 @@ impl StorageBackend for MemoryStorage {
             return Err(StorageError::ReadOnly);
         }
         let mut state = self.lock();
-        // Submission idempotency: reject a duplicate (conversation, request_id).
         for submission in &batch.submissions {
             if let Some(request_id) = &submission.request_id {
                 if state.submissions.values().any(|s| {

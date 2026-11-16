@@ -38,9 +38,6 @@ pub enum SubagentUpdate {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait SubagentRunner<S>: MaybeSend + MaybeSync {
-    /// Returns every subagent session ID that `message` asks to run, even if that subagent
-    /// has already run. `SubagentOperation` calls this for every message in the parent
-    /// conversation and decides which still need to run.
     fn requested_subagent_session_ids(&self, parent_session: &S, message: &Message) -> Vec<String>;
 
     async fn start(
@@ -164,7 +161,6 @@ impl<S> SubagentOperation<S> {
         }
     }
 
-    /// Limits how many subagents run at once; additional subagents remain pending.
     pub fn with_max_concurrency(mut self, max_concurrency: NonZeroUsize) -> Self {
         self.max_concurrency = max_concurrency;
         self

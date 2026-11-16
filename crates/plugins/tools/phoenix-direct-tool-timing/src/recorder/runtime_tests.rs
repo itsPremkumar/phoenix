@@ -1,5 +1,4 @@
 #![cfg(test)]
-//! Verifies dependency publication at real execution-lock handoffs.
 
 use super::super::DirectToolTimings;
 use super::super::ToolBatchTiming;
@@ -37,7 +36,6 @@ async fn lock_handoff_publishes_review_history_before_admitting_waiter(admission
         Some(shared_initial_path.clone()),
     );
     let releasing_timing = gate.admit(releasing_work, releasing_admission, tool_start);
-    // Fixed historical boundaries keep attribution exact without sleeping for a review.
     {
         let mut state = timings.state();
         let work = state.unique_work("releasing").unwrap();
@@ -68,7 +66,6 @@ async fn lock_handoff_publishes_review_history_before_admitting_waiter(admission
             .is_pending()
     );
 
-    // Runtime cleanup must publish the dependency while it still holds the execution lock.
     drop(releasing_timing);
     assert!(batch.completed().is_none());
     assert!(

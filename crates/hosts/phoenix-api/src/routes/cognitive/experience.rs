@@ -1,12 +1,3 @@
-//! The experience routes.
-//!
-//! An experience is the advice the memory holds: what to do in a situation,
-//! backed by the runs that went well with it. The gate is evidence, not the
-//! operator's optimism: a new experience starts gated, and the surface reports
-//! `applicable` from the stored counts, so one lucky run never reads as a rule.
-//! A retire pass is an operator action, not an automatic death, and a retired
-//! experience keeps its history.
-
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -18,7 +9,6 @@ use serde_json::{json, Value};
 
 use crate::{AppState, ScopedAppState};
 
-/// The experience routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -29,49 +19,34 @@ pub fn router() -> Router<AppState> {
         .route("/api/experience/retire", post(retire_experiences))
 }
 
-/// The query for the experience list.
 #[derive(Debug, Deserialize)]
 pub struct ExperienceQuery {
-    /// The scope to read, or none for the whole library.
     scope: Option<String>,
-    /// The maximum number of experiences to return.
     limit: Option<usize>,
 }
 
-/// The body of a new experience.
 #[derive(Debug, Deserialize)]
 pub struct NewExperience {
-    /// The scope the experience belongs to.
     pub scope: String,
-    /// The situation the experience applies to.
     pub situation: String,
-    /// What was done.
     pub action: String,
-    /// What happened.
     pub outcome: String,
-    /// The evidence the experience needs before it may be applied.
     #[serde(default)]
     pub min_evidence: Option<i64>,
 }
 
-/// The body of a recorded outcome.
 #[derive(Debug, Deserialize)]
 pub struct OutcomeRequest {
-    /// Whether applying the experience worked.
     pub success: bool,
-    /// The run that is the new evidence, when it is known.
     #[serde(default)]
     pub evidence: Option<String>,
 }
 
-/// The body of a retire pass.
 #[derive(Debug, Deserialize)]
 pub struct RetireRequest {
-    /// The scope whose weak experiences are retired.
     pub scope: String,
 }
 
-/// The JSON shape of one experience.
 pub fn experience_json(experience: &ExperienceRow) -> Value {
     json!({
         "id": experience.id,
@@ -91,7 +66,6 @@ pub fn experience_json(experience: &ExperienceRow) -> Value {
     })
 }
 
-/// The experience library, by scope or across the scopes.
 async fn list_experiences(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<ExperienceQuery>,
@@ -112,8 +86,6 @@ async fn list_experiences(
     }
 }
 
-/// Record a new experience. It starts with no evidence and no successes, so it is
-/// not applicable until the gate is met.
 async fn add_experience(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<NewExperience>,
@@ -150,8 +122,6 @@ async fn add_experience(
     }
 }
 
-/// Record the outcome of applying an experience: the counts and the evidence move,
-/// and the gate is read from the stored counts, never assumed.
 async fn record_outcome(
     ScopedAppState(state): ScopedAppState,
     Path(id): Path<String>,
@@ -173,8 +143,6 @@ async fn record_outcome(
     }
 }
 
-/// Retire the experiences of a scope that no longer have the evidence to be
-/// applied. They keep their history; they only stop giving advice.
 async fn retire_experiences(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<RetireRequest>,
@@ -193,7 +161,6 @@ async fn retire_experiences(
     }
 }
 
-/// An invalid request answers 400 with the reason, so a caller can fix the call.
 fn api_invalid(message: &str) -> Response {
     crate::api_error(StatusCode::BAD_REQUEST, message.to_string())
 }

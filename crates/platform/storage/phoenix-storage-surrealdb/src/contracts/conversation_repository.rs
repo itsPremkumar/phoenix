@@ -1,5 +1,3 @@
-//! Owner-scoped conversations, transcripts, thread state, and message queue contract.
-
 use crate::{
     MessageRow, QueuedMessage, ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow,
     ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow, ThreadScheduledTaskRow,
@@ -95,8 +93,6 @@ pub trait ConversationRepository: Send + Sync {
     ) -> Result<()>;
     async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>>;
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage>;
-    /// Read the queued messages without taking them: this is what the operator's
-    /// `phoenix queue --list` shows. A take consumes; a list only looks.
     async fn list_queued_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<QueuedMessage>>;
     async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>>;
 }

@@ -91,10 +91,6 @@ pub fn ends_turn(messages: &[Message]) -> bool {
 pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend + MaybeSync {
     fn name(&self) -> &'static str;
 
-    /// Note on a message something this operation did, so that a pipeline rebuilt
-    /// from the persisted conversation reaches the same conclusion. Notes record
-    /// past actions only — anything an operation would have to compute again does
-    /// not belong here.
     fn set_message_meta(&self, message: &mut Message, key: &str, value: serde_json::Value) {
         message.metadata.set_operation_note(self.name(), key, value);
     }
@@ -158,8 +154,6 @@ pub struct InferenceInput {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait Inference<S, E: MaybeSend + 'static = ConversationEffect>: Operation<S, E> {
-    /// Whether the next step would reach the provider. The machine asks before
-    /// firing the hooks that mark the start of a turn.
     fn applies(&self, conversation: &Conversation) -> bool;
 
     async fn prepare_session(&self, _session: &S) -> Result<Option<S>> {

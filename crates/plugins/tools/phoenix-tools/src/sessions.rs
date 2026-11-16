@@ -1,30 +1,11 @@
-//! The cross-session tools: `list_agents` and `send_message`.
-//!
-//! Two sessions that both run Phoenix can talk to each other. One finds the other with
-//! `list_agents`, and delivers a short note with `send_message`.
-//!
-//! The tools never decide for themselves whether a message may travel — that is the
-//! [`phoenix_security::trust::messaging`] policy, and the tools apply it. What the tools do
-//! decide is *who* the message goes to: a name that answers to more than one session is
-//! refused, because a message that might have gone to the wrong session is worse than
-//! no message.
-
 use phoenix_core::ToolOutput;
 use phoenix_storage_surrealdb::cross_session::{MessageStatus, PeerResolution, SessionMessageRow};
 use serde_json::{json, Value};
 
 use crate::{InvocationContext, ToolRegistry};
 
-/// The largest message that may travel between two sessions.
-///
-/// A message between sessions is a note, not a document. The bound keeps a runaway
-/// session from filling the database with prose meant for its own context.
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 
-/// List the sessions this runtime can reach.
-///
-/// The listing starts with the session's own name, because that is the name its peers
-/// use to address it, and a session that cannot name itself cannot be addressed.
 pub async fn list_agents(
     registry: &ToolRegistry,
     _arguments: &Value,
@@ -62,7 +43,6 @@ pub async fn list_agents(
         }));
     }
     for peer in &peers {
-        // A session is not a peer of itself.
         if invocation
             .thread_id
             .is_some_and(|id| id.to_string() == peer.session_id)
@@ -97,7 +77,6 @@ pub async fn list_agents(
     ToolOutput::ok(listing).with_structured(json!({"agents": entries}))
 }
 
-/// Deliver a note to another session.
 pub async fn send_message(
     registry: &ToolRegistry,
     arguments: &Value,
@@ -227,10 +206,6 @@ pub async fn send_message(
     }
 }
 
-/// The current time.
-///
-/// The clock is read through one function so the held-message deadline is written in
-/// the same format the expiry sweep compares against: RFC 3339, UTC.
 fn now() -> chrono::DateTime<chrono::Utc> {
     chrono::Utc::now()
 }

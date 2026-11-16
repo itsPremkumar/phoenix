@@ -1,47 +1,21 @@
-//! Notify delivery policy (fork #146, DRY): the ONE home of the v2
-//! delivery policy — mode resolution, post-route confirmation, sender-label
-//! validation — shared by every consumer of `deliver_to_session`: the agent
-//! `session_notify` tool, the A2A `session/notify` method (and through it
-//! the CLI verb), and the cron scheduler arm. Consumers map the policy's
-//! plain-`String` errors onto their own surfaces (tool → `ToolError`,
-//! A2A → JSON-RPC INVALID_PARAMS, CLI → transport exit); the policy itself
-//! stays surface-agnostic.
-
 use std::time::Duration;
 
 use serde_json::Value;
 
-/// Resolved v2 delivery policy (fork #50).
 #[derive(Debug)]
 pub enum DeliveryMode {
-    /// Refuse while the target is mid-turn (the failsafe default).
     Now,
-    /// Queue for the target's next tool-loop boundary (alias: interrupt=true).
     TurnEnd,
-    /// Defer until the target has been quiet for `quiet_for`; `max_delay`
-    /// forces delivery into a busy turn (fork #43/#50).
     Quiet {
         quiet_for: Duration,
         max_delay: Duration,
     },
 }
 
-/// Confirmation budget for `confirm: true`: how long the sender watches the
-/// receiving machinery for a wake before falling back to an honest
-/// "routed, unconfirmed" verdict.
 pub(crate) const CONFIRM_CAP: Duration = Duration::from_secs(10);
 
-/// Cap for a sender label: the label rides inside the
-/// `[session-notify from=cli:<label>]` header and the receipt-card summary
-/// line, so a pathological value must not eat the preview budget.
 pub(crate) const SENDER_LABEL_MAX_CHARS: usize = 64;
 
-/// Validate a caller-supplied sender label (fork #146, one copy for the
-/// A2A handler and the CLI verb): the label rides inside
-/// `[session-notify from=cli:<label>]`, so it may not contain the closing
-/// bracket or newlines, and it is capped to keep the receipt-card summary
-/// readable. Empty handling (default vs error) stays with the caller —
-/// the surfaces differ there by design.
 pub(crate) fn validate_sender_label(label: &str) -> Result<(), String> {
     if label.contains(']') || label.contains('\n') || label.contains('\r') {
         return Err("sender label must not contain ']' or newlines".into());
@@ -54,14 +28,6 @@ pub(crate) fn validate_sender_label(label: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Post-route confirmation (owner-approved state-diag, 2026-09-01): watch
-/// the receiving machinery for a bounded budget instead of reporting
-/// "delivered" as a mere queue hand-off. The wake path is verifiable
-/// in-process — a channel-registered turn probe flips to true the moment
-/// the target's loop starts — so the sender gets `woke` (idle target
-/// started a turn), `queued_pending_drain` (already mid-turn; the message
-/// injects at its next tool-loop boundary), or an honest `delivered`
-/// (routed, but no wake observed within `cap`).
 pub(crate) async fn confirm_route(
     target: uuid::Uuid,
     cap: Duration,
@@ -103,15 +69,6 @@ pub(crate) async fn confirm_route(
     )
 }
 
-/// Resolve the v2 delivery policy against the deprecated `interrupt` alias
-/// (fork #50). `interrupt=true` was always "queue for the in-flight turn's
-/// next tool-loop boundary" — that is mode `turn-end`; unset/false was
-/// "refuse while streaming" — mode `now`. Both may be passed only when they
-/// agree; a disagreement is an error, never a silent precedence. `quiet`
-/// defers until the target has been idle for `quiet_for_secs` (starvation
-/// cap `max_delay_secs` forces delivery into a busy turn).
-///
-/// Errors are plain strings; each consumer frames them for its own surface.
 pub(crate) fn resolve_mode(
     mode: Option<&str>,
     interrupt: Option<bool>,
@@ -132,8 +89,6 @@ pub(crate) fn resolve_mode(
         None => None,
         Some(known @ ("now" | "turn-end")) => Some(known),
         Some("quiet") => {
-            // quiet contradicts interrupt=true by definition: quiet WAITS,
-            // turn-end DERAILS. interrupt=false/unset is the natural form.
             if interrupt == Some(true) {
                 return Err(
                     "delivery.mode 'quiet' and interrupt=true disagree — quiet defers, \

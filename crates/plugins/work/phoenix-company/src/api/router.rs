@@ -1,5 +1,3 @@
-//! Router builder for Company OS plugin API.
-
 use axum::{routing::get, Router};
 use std::sync::Arc;
 
@@ -9,7 +7,6 @@ use super::handlers::{
 };
 use crate::services::CompanyService;
 
-/// Standalone router for `phoenix.company.core` without runtime state.
 pub fn create_router() -> Router {
     Router::new()
         .route("/", get(super::handlers::get_plugin_info))
@@ -18,7 +15,6 @@ pub fn create_router() -> Router {
         .route("/companies", get(super::handlers::default_companies))
 }
 
-/// Builds the axum router for `phoenix.company.core`.
 pub fn create_company_router(service: Arc<CompanyService>) -> Router {
     let state = CompanyApiState { service };
 

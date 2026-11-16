@@ -1,5 +1,3 @@
-//! Owner-scoped interrupted-run reconciliation and ambiguous outcome contract.
-
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};

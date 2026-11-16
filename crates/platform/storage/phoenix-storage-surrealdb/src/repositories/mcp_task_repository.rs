@@ -1,5 +1,3 @@
-//! SurrealDB persistence for remote ordinary-MCP task handles.
-
 use crate::{McpTaskRepository, McpTaskRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -124,8 +122,6 @@ impl SurrealMcpTaskRepository {
         }
     }
 
-    /// Insert one owner-scoped in-app notification in the same transaction as the
-    /// terminal MCP task transition. The stable notification key makes retries safe.
     async fn create_terminal_notification(
         transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
         owner_id: &str,

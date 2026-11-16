@@ -1,5 +1,3 @@
-//! Configuration Schema for Phoenix Superagent Plugin.
-
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -7,16 +5,10 @@ use crate::domain::limits::SuperagentLimits;
 use crate::mandate::Capabilities;
 use crate::slots::{MAX_WORKERS_CEILING, MIN_WORKERS};
 
-/// Plan §5.B B4 default for `max_workers`.
 pub const DEFAULT_MAX_WORKERS: usize = 3;
 
-/// Plan §5.C C4 default eval deadline in milliseconds: the deadline starts when
-/// the candidate actually reaches the router session, never while queued.
 pub const DEFAULT_EVAL_TIMEOUT_MS: i64 = 120_000;
 
-/// The default capability ceiling applied to every mandate at accept time
-/// (plan §5.A A6): deny-by-default in every dimension. The assessment can only
-/// ever narrow; an empty ceiling grants nothing beyond the proposal itself.
 pub fn default_policy_max_capabilities() -> Capabilities {
     Capabilities::default()
 }
@@ -37,46 +29,26 @@ pub struct SuperagentConfig {
     pub worktree_base_dir: PathBuf,
     pub limits: SuperagentLimits,
     pub auto_schema: bool,
-    /// Maximum number of concurrently running workers (plan §5.B B4: default 3,
-    /// bounds 1–16). Applied at use time via [`SuperagentConfig::clamped_max_workers`];
-    /// the coordinator consumes it through `SuperagentCoordinator::with_max_workers`.
     #[serde(default = "default_max_workers")]
     pub max_workers: usize,
-    /// Eval deadline in milliseconds (plan §5.C C4: an expired Eval requeues,
-    /// then records `unavailable`; the deadline starts when the candidate
-    /// reaches the router session, never while queued).
     #[serde(default = "default_eval_timeout_ms")]
     pub eval_timeout_ms: i64,
-    /// The policy-maximum capability set every mandate is clamped against at
-    /// accept time (plan §5.A A6: `Capabilities::clamp(proposed, policy_max)`).
-    /// Deny-by-default: a mandate can only hold rights this ceiling grants.
     #[serde(default = "default_policy_max_capabilities")]
     pub policy_max_capabilities: Capabilities,
-    /// An explicit operator-owned proposal for admitted requests. This is
-    /// separate from the maximum: a ceiling is never used as an implicit grant.
     #[serde(default)]
     pub default_capabilities: Capabilities,
-    /// Operator-selected local sources. Empty defaults preserve existing
-    /// startup behavior; channel transports are deliberately not configured.
     #[serde(default)]
     pub cron_sources: std::collections::BTreeMap<String, crate::engine::cron_source::CronSourceCfg>,
     #[serde(default)]
     pub fs_watch_sources: std::collections::BTreeMap<String, FsWatchRegistrationCfg>,
     #[serde(default)]
     pub prompt_sections: std::collections::HashMap<String, String>,
-    /// Host runtime selection; profile/model settings do not grant capabilities.
     #[serde(default)]
     pub execution: ExecutionConfig,
-    /// Opt-in references to existing Phoenix projects, not another project store.
     #[serde(default)]
     pub projects: std::collections::BTreeMap<String, ProjectConfig>,
     #[serde(default)]
     pub intelligence: IntelligenceConfig,
-    /// The deployment's default scope (plan §5.D D3): the workspace/project
-    /// pair stamped on every record written outside an explicitly configured
-    /// project instance (`projects.*`). Defaults to the compatibility scope
-    /// `local`/`local` ([`crate::project_scope::ProjectScope::local`]), so
-    /// existing single-project deployments are unchanged.
     #[serde(default)]
     pub default_scope: crate::project_scope::ProjectScope,
 }
@@ -121,12 +93,10 @@ pub struct ProjectConfig {
     pub workspace: String,
     #[serde(default = "project_root")]
     pub root: PathBuf,
-    /// Local source instances are constructed separately for each project.
     #[serde(default)]
     pub cron_sources: std::collections::BTreeMap<String, crate::engine::cron_source::CronSourceCfg>,
     #[serde(default)]
     pub fs_watch_sources: std::collections::BTreeMap<String, FsWatchRegistrationCfg>,
-    /// Parsed as the existing Policy type by host composition, before activation.
     #[serde(default)]
     pub policy: Option<serde_json::Value>,
     #[serde(default)]
@@ -171,9 +141,6 @@ impl Default for ProjectConfig {
 }
 
 impl ProjectConfig {
-    /// The workspace/project pair this project's durable records are stamped
-    /// with (plan §5.D D3). The project key is the configuration map key;
-    /// the workspace comes from this project's `workspace` setting.
     pub fn scope(&self, project: &str) -> crate::project_scope::ProjectScope {
         crate::project_scope::ProjectScope::new(self.workspace.clone(), project)
     }
@@ -241,8 +208,6 @@ impl Default for ExecutionConfig {
     }
 }
 
-/// Operator-owned independent measurements. Execution still uses the canonical
-/// tool/policy/sandbox path, and absence of proof never implies completion.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CompletionCheck {
@@ -294,8 +259,6 @@ impl ExecutionConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsWatchRegistrationCfg {
-    /// Relative to the host-approved repository root, never an arbitrary
-    /// absolute directory. The activation path checks canonical containment.
     #[serde(default = "default_watch_directory")]
     pub directory: String,
     #[serde(default)]
@@ -352,9 +315,6 @@ impl SuperagentConfig {
         Ok(())
     }
 
-    /// `max_workers` clamped into the plan §5.B B4 bounds `1..=16`
-    /// (`crate::slots::MIN_WORKERS`..=`crate::slots::MAX_WORKERS_CEILING`):
-    /// `0` becomes 1 and anything above 16 is capped at 16.
     pub fn clamped_max_workers(&self) -> usize {
         self.max_workers.clamp(MIN_WORKERS, MAX_WORKERS_CEILING)
     }
@@ -401,26 +361,20 @@ mod tests {
         assert_eq!(config.default_scope, ProjectScope::local());
         config.validate().unwrap();
 
-        // A stored config written before the field existed lands in local.
         let legacy: SuperagentConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.default_scope.workspace, "local");
         assert_eq!(legacy.default_scope.project, "local");
 
-        // Per-project records are stamped with the project's workspace and
-        // the configuration map key.
         let project = ProjectConfig::default();
         assert_eq!(
             project.scope("proj-alpha"),
             ProjectScope::new("local", "proj-alpha")
         );
 
-        // An invalid deployment default is refused at validation time.
         let mut invalid = SuperagentConfig::default();
         invalid.default_scope.project = "   ".into();
         assert!(invalid.validate().is_err());
 
-        // The lowercase-kebab convention is documented, not enforced: the
-        // host's canonical project IDs (which also allow `_`) keep working.
         let mut conventional = SuperagentConfig::default();
         conventional.default_scope = ProjectScope::new("team-ws", "proj-alpha");
         assert!(conventional.default_scope.is_canonical_kebab());
@@ -453,8 +407,6 @@ mod tests {
 
     #[test]
     fn new_fields_roundtrip_from_legacy_configs_missing_them() {
-        // A stored config written before the wave-2 fields existed must still
-        // deserialize: every new field carries a serde default.
         let legacy: SuperagentConfig = serde_json::from_value(serde_json::json!({
             "enabled": true,
             "repo_root": ".",

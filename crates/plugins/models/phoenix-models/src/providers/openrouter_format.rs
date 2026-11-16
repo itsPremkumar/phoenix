@@ -98,9 +98,6 @@ fn reasoning_effort_for_openrouter(effort: ThinkingEffort) -> Option<&'static st
     }
 }
 
-/// Returns true when a reasoning disable request was inserted, which
-/// mandatory-reasoning endpoints reject; the provider downgrades those to
-/// the lowest effort on OpenRouter's mandatory-reasoning error.
 pub fn apply_reasoning_config(payload: &mut Value, model_config: &ModelConfig) -> bool {
     let Some(effort) = model_config.thinking_effort() else {
         return false;
@@ -335,7 +332,6 @@ mod tests {
 
     #[test]
     fn test_apply_reasoning_config_off_skips_non_reasoning_model() {
-        // OpenAI-shaped but canonically non-reasoning; off must drop the clamp.
         let mut payload = json!({
             "model": "openai/gpt-5.1-chat",
             "messages": [],

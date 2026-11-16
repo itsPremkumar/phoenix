@@ -1,50 +1,16 @@
-//! Generate Image Tool
-//!
-//! Generates images from text prompts. Two wire backends:
-//!
-//! * **Gemini** — historical default. Calls
-//!   `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
-//!   with `x-goog-api-key` and `responseModalities: ["TEXT", "IMAGE"]`.
-//!   Optionally accepts an input image (local path or HTTPS URL) for
-//!   img2img editing — the input image is prepended as an `inlineData`
-//!   part so Gemini can modify, restyle, or composite onto it.
-//! * **OpenAI-compatible** — `POST {base_url}/images/generations` with
-//!   `Authorization: Bearer {key}` and `response_format: "b64_json"`.
-//!   Lets users point `generate_image` at OpenRouter, OpenAI, Together,
-//!   DashScope/Qwen-Image, or any custom provider that exposes the
-//!   OpenAI images endpoint by setting `[providers.<name>]
-//!   generation_model = "..."` in `config.toml` (and api_key + base_url
-//!   already there for chat). img2img is NOT supported on this backend.
-//!
-//! Candidate selection mirrors the vision chain (#1672, parity with
-//! #1318): the session's current provider first, then the ordered
-//! `[providers.fallback] generation` chain, then the global Gemini
-//! `[image.generation]` section strictly last — and that last leg alone
-//! is gated by `image.generation.enabled`. Resolution happens PER REQUEST
-//! from `Config::current()`, so editing the chain needs no restart.
-//!
-//! Both backends save the result as a PNG file in
-//! `~/.opencrabs/images/` and return the path.
-
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
 use serde_json::Value;
 
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
-/// Substring match on a candidate's `base_url` is enough to decide which
-/// wire protocol to use — Google's images endpoint lives under this host,
-/// everyone else's `/v1/images/generations` follows the OpenAI shape.
 pub const GEMINI_HOST_MARKER: &str = "generativelanguage.googleapis.com";
 
-/// Which HTTP shape to use for the actual call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Backend {
     Gemini { api_key: String },
     OpenAi { api_key: String, base_url: String },
 }
 
-/// One resolved generation route: a wire backend plus the model to call
-/// on it. The tool holds an ordered list and rolls through at request time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenerationCandidate {
     backend: Backend,
@@ -52,8 +18,6 @@ pub struct GenerationCandidate {
 }
 
 impl GenerationCandidate {
-    /// `"gemini"` or `"openai"` — the wire protocol, for assertions and
-    /// logs without exposing keys.
     pub fn backend_kind(&self) -> &'static str {
         match &self.backend {
             Backend::Gemini { .. } => "gemini",
@@ -61,32 +25,19 @@ impl GenerationCandidate {
         }
     }
 
-    /// The model this candidate would call — read-only accessor for tests
-    /// and wiring; the model is picked at resolution time, never mutated.
     pub fn model(&self) -> &str {
         &self.model
     }
 
-    /// Every backend takes input images (#2045): Gemini as `inlineData`
-    /// parts, the OpenAI-compatible wire as `/images/edits` with `image[]`.
     fn supports_image_input(&self) -> bool {
         true
     }
 }
 
-/// Image generation tool — walks an ordered candidate list, each on the
-/// Gemini or OpenAI-compatible wire, picked per candidate by URL shape.
 pub struct GenerateImageTool {
-    /// Pinned candidates for construction-time callers (tests, explicit
-    /// single-backend wiring). Empty = resolve from `Config::current()`
-    /// per request — the ordinary case, same lifetime contract as
-    /// `ProviderVisionTool` (#1318 → #1672).
     pinned: Vec<GenerationCandidate>,
 }
 
-/// Setup hint emitted at request time when resolution genuinely finds
-/// nothing (mirrors `VISION_SETUP_HINT`: never a permanently-registered
-/// hint over a config that has since gained a route).
 pub const GENERATION_SETUP_HINT: &str = "Image generation is not configured. Options: \
     `/image gemini <GOOGLE_AI_KEY>` for Gemini, or set `generation_model = \"<model>\"` \
     on a provider section (`[providers.<name>]` / `[providers.custom.<name>]` with base_url) \
@@ -94,9 +45,6 @@ pub const GENERATION_SETUP_HINT: &str = "Image generation is not configured. Opt
     provider with `[providers.fallback] generation = [\"<name>\", ...]`.";
 
 impl GenerateImageTool {
-    /// Historical constructor — pinned single Gemini candidate, model
-    /// defaults to whatever `cli/ui.rs` resolved from
-    /// `effective_generation_model(config)`.
     pub fn new(api_key: String, model: String) -> Self {
         Self {
             pinned: vec![GenerationCandidate {
@@ -106,9 +54,6 @@ impl GenerateImageTool {
         }
     }
 
-    /// OpenAI-compatible backend — `base_url` should be the API root
-    /// without a trailing slash or `/chat/completions` suffix
-    /// (`active_provider_generation` already normalises that).
     pub fn with_openai_backend(api_key: String, base_url: String, model: String) -> Self {
         Self {
             pinned: vec![GenerationCandidate {
@@ -118,17 +63,10 @@ impl GenerateImageTool {
         }
     }
 
-    /// Per-request resolution mode: no pinned candidates, the chain is
-    /// rebuilt from live config on every call (#1672).
     pub fn dynamic() -> Self {
         Self { pinned: Vec::new() }
     }
 
-    /// Map a factory candidate tuple `(api_key, base_url, model)` to a
-    /// backend, choosing the wire by URL shape so a Gemini-provider
-    /// override (e.g. `imagen-4.0-generate-001`) still routes through the
-    /// Gemini API rather than misfiring at an OpenAI endpoint that doesn't
-    /// exist there.
     fn candidate_from_tuple(
         (api_key, base_url, model): (String, String, String),
     ) -> GenerationCandidate {
@@ -142,8 +80,6 @@ impl GenerateImageTool {
         }
     }
 
-    /// Global Gemini fallback leg — ONLY `[image.generation]` consults
-    /// `enabled`; provider routes are never vetoed by it (#1672, gap 2).
     fn global_gemini_candidate(config: &crate::config::Config) -> Option<GenerationCandidate> {
         if !config.image.generation.enabled {
             return None;
@@ -155,10 +91,6 @@ impl GenerateImageTool {
         })
     }
 
-    /// The ordered candidate list THIS config would roll: provider chain
-    /// (session provider → `[providers.fallback] generation`) then the
-    /// global Gemini fallback, deduped. Exposed for tests and wiring;
-    /// `execute` rebuilds it per request from `Config::current()`.
     pub fn plan_candidates(
         config: &crate::config::Config,
         session_provider: Option<&str>,
@@ -176,13 +108,6 @@ impl GenerateImageTool {
         out
     }
 
-    /// Resolve provider config → concrete tool. Returns `None` only when
-    /// NO generation route exists at all: a provider candidate (active or
-    /// chain, Gemini flag irrelevant) or the enabled global Gemini leg.
-    /// The returned tool re-resolves per request, so registration
-    /// existence is a coarse gate and the fine answer happens at call
-    /// time (#1672, mirrors the unconditional `analyze_image` registration
-    /// from #1318).
     pub fn from_config(config: &crate::config::Config) -> Option<Self> {
         if !Self::plan_candidates(config, None).is_empty() {
             Some(Self::dynamic())
@@ -258,12 +183,6 @@ impl Tool for GenerateImageTool {
             Err(msg) => return Ok(ToolResult::error(msg)),
         };
 
-        // A caller-supplied filename is used verbatim, so one without an
-        // extension produced an extensionless file. Downstream consumers
-        // identify images by extension: generate_document later failed with
-        // "not a decodable PNG/JPEG ... The image format could not be
-        // determined" on exactly such a path, and that counted against
-        // generate_document rather than against whatever named the file (#889).
         let filename = input["filename"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -277,7 +196,6 @@ impl Tool for GenerateImageTool {
             })
             .unwrap_or_else(|| format!("{}.png", uuid::Uuid::new_v4().simple()));
 
-        // Ensure images directory exists
         let images_dir = crate::config::opencrabs_home().join("images");
         if let Err(e) = tokio::fs::create_dir_all(&images_dir).await {
             return Ok(ToolResult::error(format!(
@@ -287,10 +205,6 @@ impl Tool for GenerateImageTool {
         }
         let save_path = images_dir.join(&filename);
 
-        // Resolve the roll list: pinned at construction wins; otherwise
-        // rebuild from live config per request so a `[providers.fallback]
-        // generation` edit takes effect without a restart (#1672, same
-        // lifetime contract `ProviderVisionTool` established in #1318).
         let mut candidates = if self.pinned.is_empty() {
             let config = crate::config::Config::current();
             Self::plan_candidates(&config, context.session_provider.as_deref())
@@ -306,8 +220,6 @@ impl Tool for GenerateImageTool {
             candidates.retain(GenerationCandidate::supports_image_input);
         }
 
-        // Roll through candidates in order: a failure logs and tries the
-        // next; the aggregate error is returned only when all fail.
         let mut failures: Vec<String> = Vec::new();
         for candidate in &candidates {
             let attempt = match &candidate.backend {
@@ -374,7 +286,6 @@ impl GenerateImageTool {
     ) -> super::error::Result<ToolResult> {
         let url = format!("{}/models/{}:generateContent", GEMINI_BASE_URL, model);
 
-        // Input images first, one inlineData part each, then the text prompt (#2045).
         let mut image_parts: Vec<Value> = Vec::with_capacity(images.len());
         for src in images {
             image_parts.push(build_image_part(src).await?);
@@ -462,8 +373,6 @@ impl GenerateImageTool {
         base_url: &str,
         save_path: &std::path::Path,
     ) -> super::error::Result<ToolResult> {
-        // `/images/generations` for text-only, `/images/edits` when inputs are
-        // given (#2045). Both return the same `data[]` shape.
         let url = format!(
             "{}{}",
             base_url.trim_end_matches('/'),
@@ -546,14 +455,8 @@ impl GenerateImageTool {
     }
 }
 
-/// Build a Gemini-compatible `inlineData` part from a local file path
-/// or HTTPS URL. Reuses `base64_encode` and `detect_mime_type` from
-/// `analyze_image` to stay consistent with the vision tool.
-/// Most input images one call takes (#2045).
 const MAX_INPUT_IMAGES: usize = 8;
 
-/// The `image` argument as a list: a single string (the original form) or an
-/// array of strings. Empty entries are ignored, as an empty string always was.
 pub(crate) fn parse_image_inputs(value: &Value) -> Result<Vec<String>, String> {
     let raw: Vec<&str> = match value {
         Value::Null => return Ok(Vec::new()),
@@ -588,14 +491,12 @@ pub(crate) fn parse_image_inputs(value: &Value) -> Result<Vec<String>, String> {
     Ok(images)
 }
 
-/// Gemini request parts: every input image in order, then the text (#2045).
 pub(crate) fn gemini_request_parts(image_parts: Vec<Value>, prompt: &str) -> Vec<Value> {
     let mut parts = image_parts;
     parts.push(serde_json::json!({"text": prompt}));
     parts
 }
 
-/// The OpenAI-compatible route: generations for text, edits when inputs are given.
 pub(crate) fn openai_images_path(has_inputs: bool) -> &'static str {
     if has_inputs {
         "/images/edits"
@@ -604,8 +505,6 @@ pub(crate) fn openai_images_path(has_inputs: bool) -> &'static str {
     }
 }
 
-/// Bytes, MIME type and a file name for one input image, from a local path or
-/// an HTTPS URL.
 async fn fetch_image_bytes(src: &str) -> super::error::Result<(Vec<u8>, String, String)> {
     use super::analyze_image::detect_mime_type;
 
@@ -667,7 +566,6 @@ async fn fetch_image_bytes(src: &str) -> super::error::Result<(Vec<u8>, String, 
     }
 }
 
-/// One Gemini `inlineData` part for an input image.
 async fn build_image_part(src: &str) -> super::error::Result<Value> {
     use super::analyze_image::base64_encode;
 
@@ -677,7 +575,6 @@ async fn build_image_part(src: &str) -> super::error::Result<Value> {
     }))
 }
 
-/// The multipart body for `/images/edits`: the fields, then one `image[]` per input.
 async fn openai_edit_form(
     model: &str,
     prompt: &str,
@@ -728,7 +625,6 @@ async fn save_decoded_image(
 }
 
 fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    // Use base64 via the standard approach — decode without padding issues
     let clean: String = input
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '+' || *c == '/' || *c == '=')
@@ -737,8 +633,6 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 }
 
 fn base64_decode_inner(input: &str) -> Result<Vec<u8>, String> {
-    // Simple base64 decode without external crate (reqwest already depends on base64 indirectly)
-    // Use the engine from the existing base64 crate that reqwest pulls in
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
         .decode(input)

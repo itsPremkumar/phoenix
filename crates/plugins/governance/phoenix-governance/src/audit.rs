@@ -1,5 +1,3 @@
-//! Tamper-evident audit trail and compliance verification.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

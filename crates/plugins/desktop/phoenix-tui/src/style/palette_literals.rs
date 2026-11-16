@@ -1,6 +1,3 @@
-// Generated from the TUI sources: every distinct `rgb(...)` literal rendered by
-// the TUI crates. Regenerate when adding widgets with new shades; the coverage
-// test in `palette.rs` uses it to check that roles actually reach real colors.
 [
     (8,8,8),
     (12,34,56),

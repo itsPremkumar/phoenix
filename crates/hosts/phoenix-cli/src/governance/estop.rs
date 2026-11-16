@@ -1,9 +1,3 @@
-//! `phoenix estop` — the global pause sentinel.
-//!
-//! Cancelling a run stops the work in flight. The sentinel stops the work that has not
-//! started: while one is holding, no new run begins. It is a stored row, so it survives
-//! the restart it is most likely needed for.
-
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 pub use phoenix_config::DatabaseEngine;
@@ -18,7 +12,6 @@ async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
     Ok(repositories.estops)
 }
 
-/// Who the operator is, for the record.
 fn operator() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
@@ -27,7 +20,6 @@ fn operator() -> String {
         .unwrap_or_else(|| "operator".to_string())
 }
 
-/// Show the sentinel that is holding, and the ones that were released.
 pub async fn status(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let repository = repository(&config).await?;
@@ -69,7 +61,6 @@ pub async fn status(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Raise the sentinel.
 pub async fn raise(reason: &str, scope: &str) -> Result<()> {
     if reason.trim().is_empty() {
         bail!(
@@ -92,7 +83,6 @@ pub async fn raise(reason: &str, scope: &str) -> Result<()> {
     Ok(())
 }
 
-/// Release the sentinel.
 pub async fn clear(id: Option<&str>, note: Option<&str>) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let repository = repository(&config).await?;

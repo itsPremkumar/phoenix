@@ -1,10 +1,7 @@
-//! `phoenix mcp` — inspect and call Model Context Protocol servers.
-
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 use phoenix_mcp::{McpRegistry, McpServerConfig};
 
-/// Run `phoenix mcp list`.
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let servers = config.tools.mcp_servers;
@@ -43,11 +40,6 @@ pub async fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix mcp serve`.
-///
-/// Phoenix acts as an MCP *server*: another agent (or an editor) can call Phoenix's own
-/// tools over stdio JSON-RPC. The calls go through the same tool registry the agent uses,
-/// so the policy, the approvals and the output bounds still apply.
 pub async fn serve() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
@@ -72,9 +64,6 @@ pub async fn serve() -> Result<()> {
     phoenix_mcp::server::serve_stdio(server).await
 }
 
-/// Run `phoenix mcp resources SERVER`.
-///
-/// A server may expose resources next to its tools; this lists them.
 pub async fn resources(server_id: &str, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let registry = McpRegistry::new();
@@ -119,10 +108,6 @@ pub async fn resources(server_id: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix mcp refresh`.
-///
-/// The refresh re-lists every server's tools and reports what changed, so an operator can
-/// see that a server added or removed a tool without restarting the process.
 pub async fn refresh(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let registry = McpRegistry::new();
@@ -165,7 +150,6 @@ pub async fn refresh(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix mcp call SERVER TOOL [JSON]`.
 pub async fn call(server_id: &str, tool: &str, arguments: &str) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let server: McpServerConfig = config

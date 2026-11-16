@@ -1,5 +1,3 @@
-//! HTTP surface owned by the canonical goals plugin.
-
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -19,7 +17,6 @@ struct GoalsApiState {
     service: Arc<dyn GoalsService>,
 }
 
-/// Create a plugin-relative router; the API host nests it under this plugin's namespace.
 pub fn create_router(service: Arc<RepositoryGoalsService>) -> Router {
     let service: Arc<dyn GoalsService> = service;
     Router::new()

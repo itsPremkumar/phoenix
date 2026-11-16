@@ -43,7 +43,6 @@ impl JsonRepairParser {
             self.output = self.strip_last_occurrence(",");
         }
 
-        // repair redundant end quotes
         while matches!(self.current_char(), Some('}' | ']')) {
             self.i += 1;
             self.parse_whitespace_and_skip_comments(true);
@@ -117,7 +116,6 @@ impl JsonRepairParser {
     }
 
     fn parse_comment(&mut self) -> bool {
-        // block comment /* ... */
         if self.current_char() == Some('/') && self.chars.get(self.i + 1) == Some(&'*') {
             while self.i < self.chars.len() && !self.at_end_of_block_comment() {
                 self.i += 1;
@@ -126,7 +124,6 @@ impl JsonRepairParser {
             return true;
         }
 
-        // line comment // ...
         if self.current_char() == Some('/') && self.chars.get(self.i + 1) == Some(&'/') {
             while self.i < self.chars.len() && self.current_char() != Some('\n') {
                 self.i += 1;
@@ -207,7 +204,6 @@ impl JsonRepairParser {
         self.i += 1;
         self.parse_whitespace_and_skip_comments(true);
 
-        // repair: skip leading comma like in {, message: "hi"}
         if self.skip_character(',') {
             self.parse_whitespace_and_skip_comments(true);
         }
@@ -217,7 +213,6 @@ impl JsonRepairParser {
             let _processed_comma = if !initial {
                 let comma = self.parse_character(',');
                 if !comma {
-                    // repair missing comma
                     self.output = self.insert_before_last_whitespace(",");
                 }
                 self.parse_whitespace_and_skip_comments(true);
@@ -233,7 +228,6 @@ impl JsonRepairParser {
                 self.parse_string(false, None)? || self.parse_unquoted_string(true)?;
             if !processed_key {
                 if matches!(self.current_char(), Some('}' | '{' | ']' | '[') | None) {
-                    // repair trailing comma
                     self.output = self.strip_last_occurrence(",");
                 } else {
                     return Err(JsonRepairError::ObjectKeyExpected { position: self.i });
@@ -247,7 +241,6 @@ impl JsonRepairParser {
 
             if !processed_colon {
                 if self.is_start_of_value(self.current_char()) || truncated_text {
-                    // repair missing colon
                     self.output = self.insert_before_last_whitespace(":");
                 } else {
                     return Err(JsonRepairError::ColonExpected { position: self.i });
@@ -257,7 +250,6 @@ impl JsonRepairParser {
             let processed_value = self.parse_value()?;
             if !processed_value {
                 if processed_colon || truncated_text {
-                    // repair missing object value
                     self.output.push_str("null");
                 } else {
                     return Err(JsonRepairError::ColonExpected { position: self.i });
@@ -269,7 +261,6 @@ impl JsonRepairParser {
             self.output.push('}');
             self.i += 1;
         } else {
-            // repair missing end bracket
             self.output = self.insert_before_last_whitespace("}");
         }
 
@@ -285,7 +276,6 @@ impl JsonRepairParser {
         self.i += 1;
         self.parse_whitespace_and_skip_comments(true);
 
-        // repair: skip leading comma like in [,1,2,3]
         if self.skip_character(',') {
             self.parse_whitespace_and_skip_comments(true);
         }
@@ -295,7 +285,6 @@ impl JsonRepairParser {
             if !initial {
                 let processed_comma = self.parse_character(',');
                 if !processed_comma {
-                    // repair missing comma
                     self.output = self.insert_before_last_whitespace(",");
                 }
             } else {
@@ -306,7 +295,6 @@ impl JsonRepairParser {
 
             let processed_value = self.parse_value()?;
             if !processed_value {
-                // repair trailing comma
                 self.output = self.strip_last_occurrence(",");
                 break;
             }
@@ -316,7 +304,6 @@ impl JsonRepairParser {
             self.output.push(']');
             self.i += 1;
         } else {
-            // repair missing closing array bracket
             self.output = self.insert_before_last_whitespace("]");
         }
 
@@ -331,7 +318,6 @@ impl JsonRepairParser {
             if !initial {
                 let processed_comma = self.parse_character(',');
                 if !processed_comma {
-                    // repair: add missing comma
                     self.output = self.insert_before_last_whitespace(",");
                 }
             } else {
@@ -342,11 +328,9 @@ impl JsonRepairParser {
         }
 
         if !processed_value {
-            // repair: remove trailing comma
             self.output = self.strip_last_occurrence(",");
         }
 
-        // repair: wrap the output inside array brackets
         self.output = format!("[\n{}\n]", self.output);
         Ok(())
     }
@@ -358,7 +342,6 @@ impl JsonRepairParser {
     ) -> Result<bool> {
         let skip_escape_chars = self.current_char() == Some('\\');
         if skip_escape_chars {
-            // repair: remove the first escape character
             self.i += 1;
         }
 
@@ -377,17 +360,13 @@ impl JsonRepairParser {
 
         loop {
             if self.i >= self.chars.len() {
-                // end of text, missing end quote
                 let i_prev = self.prev_non_whitespace_index(self.i - 1);
                 if !stop_at_delimiter && self.is_delimiter(self.chars.get(i_prev).copied()) {
-                    // retry parsing the string, stopping at the first next
-                    // delimiter
                     self.i = i_before;
                     self.output.truncate(o_before);
                     return self.parse_string(true, None);
                 }
 
-                // repair missing quote
                 str_content = self.insert_before_last_whitespace_str(&str_content, "\"");
                 self.output.push_str(&str_content);
                 return Ok(true);
@@ -404,7 +383,6 @@ impl JsonRepairParser {
             let ch = self.current_char().unwrap();
 
             if is_end_quote(ch) {
-                // end quote - verify if it's legit
                 let i_quote = self.i;
                 let o_quote = str_content.len();
                 str_content.push('"');
@@ -419,7 +397,6 @@ impl JsonRepairParser {
                     || self.is_quote(self.current_char())
                     || self.is_digit(self.current_char())
                 {
-                    // legitimate end quote
                     self.parse_concatenated_string()?;
                     return Ok(true);
                 }
@@ -428,28 +405,23 @@ impl JsonRepairParser {
                 let prev_char = self.chars.get(i_prev_char).copied();
 
                 if prev_char == Some(',') {
-                    // comma followed by quote - missing end quote before comma
                     self.i = i_before;
                     self.output.truncate(o_before);
                     return self.parse_string(false, Some(i_prev_char));
                 }
 
                 if self.is_delimiter(prev_char) {
-                    // not the right end quote - retry with stop at delimiter
                     self.i = i_before;
                     self.output.truncate(o_before);
                     return self.parse_string(true, None);
                 }
 
-                // revert and continue - unescaped quote
                 self.output.truncate(o_before);
                 self.i = i_quote + 1;
                 let prefix = str_content.get(..o_quote).unwrap_or("");
                 str_content = format!("{}\\\"", prefix);
             } else if stop_at_delimiter && self.is_unquoted_string_delimiter(ch) {
-                // stop at delimiter mode
 
-                // test for URL like "https://..."
                 let url_candidate = if self.chars.get(self.i - 1) == Some(&':')
                     && i_before + 1 < self.chars.len()
                     && self.i + 2 <= self.chars.len()
@@ -467,13 +439,11 @@ impl JsonRepairParser {
                     }
                 }
 
-                // repair missing quote
                 str_content = self.insert_before_last_whitespace_str(&str_content, "\"");
                 self.output.push_str(&str_content);
                 self.parse_concatenated_string()?;
                 return Ok(true);
             } else if ch == '\\' {
-                // handle escaped content
                 if let Some(next_ch) = self.chars.get(self.i + 1) {
                     match next_ch {
                         '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => {
@@ -486,14 +456,11 @@ impl JsonRepairParser {
                             self.i += 2;
                         }
                         ',' if skip_escape_chars => {
-                            // Special case: escaped comma in escaped string
-                            // should be treated as
-                            // delimiter This creates a new array element
                             str_content =
                                 self.insert_before_last_whitespace_str(&str_content, "\"");
                             self.output.push_str(&str_content);
                             self.output.push(',');
-                            self.i += 2; // skip \,
+                            self.i += 2;
                             self.parse_whitespace_and_skip_comments(true);
                             return Ok(true);
                         }
@@ -516,12 +483,8 @@ impl JsonRepairParser {
                                 str_content.push_str(&unicode_seq);
                                 self.i += 6;
                             } else if self.i + j >= self.chars.len() {
-                                // repair invalid unicode at end
                                 self.i = self.chars.len();
                             } else {
-                                // SAFETY: j <= 6 and self.i + j <
-                                // self.chars.len() (else branch
-                                // above handles >=)
                                 let invalid_chars: String = self
                                     .chars
                                     .get(self.i..self.i + j.min(6))
@@ -534,7 +497,6 @@ impl JsonRepairParser {
                             }
                         }
                         _ => {
-                            // repair invalid escape character
                             str_content.push(*next_ch);
                             self.i += 2;
                         }
@@ -543,13 +505,10 @@ impl JsonRepairParser {
                     self.i += 1;
                 }
             } else {
-                // handle regular characters
                 if ch == '"' && self.chars.get(self.i - 1) != Some(&'\\') {
-                    // repair unescaped double quote
                     str_content.push_str("\\\"");
                     self.i += 1;
                 } else if self.is_control_character(ch) {
-                    // unescaped control character
                     str_content.push_str(&self.get_control_character_escape(ch));
                     self.i += 1;
                 } else {
@@ -565,7 +524,6 @@ impl JsonRepairParser {
             }
 
             if skip_escape_chars {
-                // repair: skip escape character
                 if self.current_char() == Some('\\') {
                     self.i += 1;
                 }
@@ -582,15 +540,12 @@ impl JsonRepairParser {
             self.i += 1;
             self.parse_whitespace_and_skip_comments(true);
 
-            // repair: remove the end quote of the first string
             self.output = self.strip_last_occurrence_with_remaining("\"", true);
             let start = self.output.len();
             let parsed_str = self.parse_string(false, None)?;
             if parsed_str {
-                // repair: remove the start quote of the second string
                 self.output = self.remove_at_index(start, 1);
             } else {
-                // repair: remove the + because it's not followed by a string
                 self.output = self.insert_before_last_whitespace("\"");
             }
         }
@@ -717,7 +672,6 @@ impl JsonRepairParser {
             if j < self.chars.len() {
                 let ch_at_j = self.chars.get(j).copied().unwrap_or('\0');
                 if ch_at_j == '(' {
-                    // function call
                     self.i = j + 1;
                     self.parse_value()?;
                     if self.current_char() == Some(')') {
@@ -731,7 +685,6 @@ impl JsonRepairParser {
             }
         }
 
-        // reset for URL/unquoted string parsing
         self.i = start;
 
         while self.i < self.chars.len() {
@@ -745,7 +698,6 @@ impl JsonRepairParser {
             self.i += 1;
         }
 
-        // test for URL
         if self.i > 0
             && self.chars.get(self.i - 1) == Some(&':')
             && start < self.chars.len()
@@ -758,7 +710,6 @@ impl JsonRepairParser {
         }
 
         if self.i > start {
-            // remove trailing whitespace
             while self.i > start
                 && self.is_whitespace(self.chars.get(self.i - 1).copied().unwrap_or('\0'), true)
             {
@@ -774,23 +725,18 @@ impl JsonRepairParser {
             if symbol == "undefined" {
                 self.output.push_str("null");
             } else if is_key {
-                // Keys must always be strings in JSON
                 self.output
                     .push_str(&serde_json::to_string(&symbol).unwrap());
             } else {
-                // Try to parse as number first, if that fails, treat as string
                 if symbol.parse::<f64>().is_ok() {
-                    // It's a valid number, output as-is
                     self.output.push_str(&symbol);
                 } else {
-                    // It's a string, so quote it using serde_json
                     self.output
                         .push_str(&serde_json::to_string(&symbol).unwrap());
                 }
             }
 
             if self.current_char() == Some('"') {
-                // missing start quote, skip end quote
                 self.i += 1;
             }
 
@@ -812,7 +758,6 @@ impl JsonRepairParser {
                 self.i += 1;
             }
 
-            // Only increment if we found the closing slash
             if self.i < self.chars.len() {
                 self.i += 1;
             }
@@ -829,7 +774,6 @@ impl JsonRepairParser {
         Ok(false)
     }
 
-    // Helper methods
     fn is_whitespace(&self, ch: char, skip_newline: bool) -> bool {
         if skip_newline {
             ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r'
@@ -1023,8 +967,6 @@ impl JsonRepairParser {
             index -= 1;
         }
 
-        // Convert the char-based index back to a byte offset for string
-        // slicing.
         let byte_index = self
             .output
             .char_indices()
@@ -1051,8 +993,6 @@ impl JsonRepairParser {
             index -= 1;
         }
 
-        // Convert the char-based index back to a byte offset for string
-        // slicing.
         let byte_index = text
             .char_indices()
             .nth(index)

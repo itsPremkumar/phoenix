@@ -1,10 +1,5 @@
-//! The JSON schema `generate_document` advertises to the model: one
-//! object with the per-format sections (`sheets`, `blocks`, `slides`) and
-//! the optional `style` block.
-
 use serde_json::Value;
 
-/// The `generate_document` input schema.
 pub(super) fn input_schema() -> Value {
     serde_json::json!({
         "type": "object",

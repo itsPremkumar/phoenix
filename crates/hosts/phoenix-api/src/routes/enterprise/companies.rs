@@ -1,28 +1,3 @@
-//! The Company OS routes: Alpha's gateway `companies` router, ported to Rust.
-//!
-//! Tenancy is resolved here and nowhere else: every handler derives the owner
-//! from the authenticated principal, so no request body can assert ownership of
-//! another tenant's company. An ownerless read of a company that exists under a
-//! different owner answers **404**, not 403, so this surface never confirms that
-//! another tenant's company exists.
-//!
-//! Route families mirror the domain: a company has a charter, an org chart, a
-//! workforce, projects, work, groups, schedules, a budget, a loop, and an
-//! approval queue — each nested under `/api/companies/{slug}`, where `{slug}`
-//! accepts either the company id or its slug.
-//!
-//! Subsystem ownership is preserved from Alpha: the organisation lives in the
-//! company document, the *work* lives in Phoenix's own subsystems — cards are
-//! real task rows on a real goal, rooms are real group rows, employees index
-//! real bot profiles, projects index real project rows. A second board model
-//! here would be the duplication the Company OS exists to prevent.
-//!
-//! Documented deviations from Alpha are recorded in `docs/ALPHA_BACKEND_PARITY.md`:
-//! Phoenix task states replace Alpha's Kanban column vocabulary (the scheduler
-//! owns execution states), bot capability grants default to the registry's own
-//! default rather than Alpha's authority vocabulary, and ritual stamps are
-//! computed per call rather than persisted, exactly as Alpha's read path does.
-
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
@@ -46,10 +21,6 @@ use super::company_blueprints::{
 };
 use crate::{api_error, memory_owner_for_principal, AppState, Principal};
 
-/// Mount the implemented Company OS endpoints. The legacy `/api/companies`,
-/// `/{slug}`, and `/{slug}/employees` paths remain owned by `routes::company`
-/// to preserve Phoenix's existing payloads while their storage migration is
-/// completed. This router only adds non-overlapping Company OS operations.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/companies/archetypes", get(list_archetypes))
@@ -126,11 +97,8 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// A refusal carrying the HTTP status Alpha's router would answer with.
 pub(crate) type RouteError = (StatusCode, String);
 
-/// Alpha-compatible company creation input. The owner is always taken from the
-/// authenticated principal; no caller-supplied owner field is accepted.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CreateCompanyRequest {
     pub prompt: String,
@@ -154,7 +122,6 @@ pub(crate) struct CreateCompanyRequest {
     pub currency: String,
     #[serde(default = "default_hire")]
     pub hire: bool,
-    /// Present only when adapting the older Phoenix name/charter request.
     #[serde(default)]
     pub legacy_charter: Option<String>,
 }
@@ -167,7 +134,6 @@ fn respond(error: RouteError) -> Response {
     api_error(error.0, error.1)
 }
 
-/// The server-owned tenant boundary. Never read from a body or query.
 pub(crate) fn owner_of(principal: &Principal) -> String {
     memory_owner_for_principal(principal)
 }
@@ -176,8 +142,6 @@ fn company_json(doc: &CompanyDoc) -> Value {
     serde_json::to_value(doc).expect("a company document serializes to JSON")
 }
 
-/// Legacy Phoenix company-row projection kept in the shared response so
-/// existing clients can continue reading `data.id`, `data.charter`, and state.
 pub(crate) fn legacy_company_json(doc: &CompanyDoc) -> Value {
     json!({
         "id": doc.company_id,
@@ -194,9 +158,6 @@ pub(crate) fn legacy_company_json(doc: &CompanyDoc) -> Value {
     })
 }
 
-/// Read through legacy rows into SurrealDB once, then return one owner's
-/// documents newest first. Rows without an owner are visible only to the local
-/// installation owner, matching the existing local-data compatibility rule.
 pub(crate) async fn list_company_docs(
     state: &AppState,
     owner: &str,
@@ -439,9 +400,6 @@ pub(crate) async fn list_company_docs(
     Ok(docs)
 }
 
-/// Create a Company OS document in the primary SurrealDB repository. Company
-/// blueprints propose workforce roles; bot profiles are created through Bots
-/// and assigned afterward.
 pub(crate) async fn create_company_doc(
     state: &AppState,
     owner: &str,
@@ -524,7 +482,6 @@ fn board_id(doc: &CompanyDoc) -> String {
     format!("company-{}", doc.company_id)
 }
 
-/// Parse a stored timestamp into the Unix-seconds shape the frontend renders.
 fn rfc3339_ts(raw: &str) -> f64 {
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) {
         return parsed.timestamp_millis() as f64 / 1000.0;
@@ -535,15 +492,6 @@ fn rfc3339_ts(raw: &str) -> f64 {
     0.0
 }
 
-// --------------------------------------------------------------------------- #
-// Document load / save
-// --------------------------------------------------------------------------- //
-
-/// Load a company for this owner.
-///
-/// A pre-existing legacy `companies` row with no Company OS document is
-/// materialized on first read, so companies created before this surface existed
-/// stay readable through it rather than 404-ing.
 pub(crate) async fn load_company(
     state: &AppState,
     owner: &str,
@@ -589,7 +537,6 @@ pub(crate) async fn load_company(
             format!("Company '{key}' not found."),
         ));
     };
-    // A row owned by someone else is invisible here: 404, never 403.
     if let Some(row_owner) = row.owner_id.as_deref().filter(|value| !value.is_empty()) {
         if row_owner != owner {
             return Err(fail(
@@ -682,20 +629,10 @@ async fn append_tick(state: &AppState, owner: &str, tick: &TickRecord) -> Result
         })
 }
 
-// --------------------------------------------------------------------------- #
-// Bot profiles
-// --------------------------------------------------------------------------- //
-
 fn parse_json_list(raw: &str) -> Vec<String> {
     serde_json::from_str(raw).unwrap_or_default()
 }
 
-/// A small, honest projection of a real bot profile for the company UI.
-///
-/// Phoenix does not record a reporting line, a reputation score or task stats
-/// on the profile, so those fields report `null`/`{}` rather than invented
-/// numbers. A profile that does not exist has no projection at all — the caller
-/// renders `null` as "not hired", never as "no data".
 fn bot_profile(bot: &BotRow) -> Value {
     json!({
         "handle": bot.name,
@@ -733,7 +670,6 @@ fn hire_outcome(
     })
 }
 
-/// Verify the canonical owner-scoped bot profile exists before assignment.
 async fn existing_bot_profile(
     state: &AppState,
     doc: &CompanyDoc,
@@ -749,9 +685,6 @@ async fn existing_bot_profile(
             false,
         ));
     }
-    // Same roster as `/api/bots` (see `workforce_drift`): scoping by the
-    // company document's owner id hides every profile whose row carries a
-    // different owner tag and makes existing bots unassignable.
     match state.store.get_bot_by_name(&handle).await {
         Ok(Some(bot)) if bot.state != "archived" => Ok(()),
         Ok(Some(_)) => Err(hire_outcome(
@@ -771,7 +704,6 @@ async fn existing_bot_profile(
         Err(error) => Err(hire_outcome(&handle, false, false, &error.to_string(), false)),
     }
 }
-/// A backup holder for a new hire: a peer in the same unit, else none.
 fn first_backup(doc: &CompanyDoc, unit_id: Option<&str>, handle: &str) -> Option<String> {
     doc.employments
         .iter()
@@ -783,10 +715,7 @@ fn first_backup(doc: &CompanyDoc, unit_id: Option<&str>, handle: &str) -> Option
         .map(|peer| peer.agent_handle.clone())
 }
 
-/// Resolve the unit and role an assignment names, link the existing bot profile,
-/// append the employment, and make it the unit lead when the unit has none.
 async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) -> Value {
-    // Unit by name (case-insensitive), created when absent.
     let unit_id = {
         let existing = doc
             .units
@@ -815,7 +744,6 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
             }
         }
     };
-    // Role by title (case-insensitive), created when absent.
     let role_id = {
         let existing = doc
             .roles
@@ -891,20 +819,9 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
     }
 }
 
-/// Reconcile the company roster against the real bot registry.
-///
-/// Reports drift in both directions, because an employment whose profile is
-/// gone and a profile with no employment are different operational problems and
-/// a single boolean would hide the difference.
 async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, RouteError> {
     let mut missing_profiles: Vec<String> = Vec::new();
     let mut status_counts = Map::new();
-    // Resolve profiles against the same store `/api/bots` reads. Scoping the
-    // bot repository by the company document's owner id makes every bot look
-    // missing when the roster rows carry a different owner tag (the company
-    // docs use `local-user`; the shared store answers for the installation's
-    // roster owner) — which rendered every employee as "no profile" and every
-    // bot as assigned. One roster, one answer.
     for employment in &doc.employments {
         match state.store.get_bot_by_name(&employment.agent_handle).await {
             Ok(Some(bot)) => {
@@ -1012,13 +929,6 @@ async fn employee_detail(
     .into_response()
 }
 
-// --------------------------------------------------------------------------- #
-// The work board (real Phoenix task rows)
-// --------------------------------------------------------------------------- //
-
-/// Columns Phoenix's board actually uses. The company never invents a
-/// vocabulary over its cards: `pending`/`ready` are the queue, `blocked` needs a
-/// decision, `verifying` is review, `completed` is done.
 const OPEN_COLUMNS: [&str; 7] = [
     "pending",
     "ready",
@@ -1030,9 +940,6 @@ const OPEN_COLUMNS: [&str; 7] = [
 ];
 const READY_COLUMNS: [&str; 2] = ["pending", "ready"];
 
-/// Translate a caller's column name — Alpha's Kanban vocabulary or Phoenix's
-/// own — into the state the board accepts. Unknown names are refused rather
-/// than coerced.
 fn normalize_column(raw: &str) -> Option<TaskState> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "backlog" | "pending" => Some(TaskState::Pending),
@@ -1045,8 +952,6 @@ fn normalize_column(raw: &str) -> Option<TaskState> {
     }
 }
 
-/// Ensure the company has a board goal to own its cards. A task row always
-/// belongs to a goal, so the company's board starts with exactly one.
 async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<String, RouteError> {
     let tasks = state.tasks().ok_or_else(|| {
         fail(
@@ -1099,14 +1004,6 @@ async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<Str
     Ok(goal_id)
 }
 
-/// A measured snapshot of the company's work, for the loop and the UI.
-///
-/// Every number is a count of rows that actually exist. The board is the
-/// authority: each indexed card's column is re-read from its task row, and
-/// cards the board no longer knows about are excluded from the counts and
-/// disclosed through `stale_items` rather than silently counted as open work.
-/// A failed read reports `reachable: false` so a broken board never renders as
-/// an empty one.
 async fn measure_work(state: &AppState, doc: &mut CompanyDoc) -> Value {
     let Some(tasks) = state.tasks() else {
         return json!({
@@ -1175,14 +1072,6 @@ async fn measure_work(state: &AppState, doc: &mut CompanyDoc) -> Value {
     })
 }
 
-// --------------------------------------------------------------------------- #
-// Derived views: health, cost, metrics, rituals, org
-// --------------------------------------------------------------------------- //
-
-/// A health figure derived only from measured inputs. Returns
-/// `health_percent = null` when nothing could be measured: that is the honest
-/// answer for a fresh company, and fabricating a percentage is exactly what
-/// this field must never do.
 fn company_health(work: &Value) -> Value {
     if !reachable(work) {
         return json!({
@@ -1204,7 +1093,6 @@ fn company_health(work: &Value) -> Value {
     let blocked = work["blocked_items"].as_i64().unwrap_or(0) as f64;
     let undod = work["items_missing_dod"].as_i64().unwrap_or(0) as f64;
 
-    // Three real ratios, each a fraction of the same measured population.
     let completion = done / total;
     let blocked_ratio = blocked / total;
     let quality = 1.0 - (undod / total);
@@ -1221,9 +1109,6 @@ fn company_health(work: &Value) -> Value {
     })
 }
 
-/// The company's spend, honestly: `spent_usd` is `null` until a real reading
-/// exists, and `utilization_percent` is `null` rather than a division by an
-/// undeclared ceiling.
 fn cost_status(doc: &CompanyDoc) -> Value {
     let spent = doc.cost.spent_today_usd;
     let ceiling = doc
@@ -1247,9 +1132,6 @@ fn cost_status(doc: &CompanyDoc) -> Value {
     })
 }
 
-/// A measured snapshot for the dashboard. When the board is unreadable only the
-/// headcount is reported and `measured_at` stays `null` — the failure is not
-/// papered over with zeros.
 fn build_metrics(doc: &CompanyDoc, work: &Value, health: &Value) -> Value {
     if !reachable(work) {
         let partial = CompanyMetrics {
@@ -1286,12 +1168,6 @@ fn build_metrics(doc: &CompanyDoc, work: &Value, health: &Value) -> Value {
     serde_json::to_value(metrics).expect("metrics serialize")
 }
 
-/// The cadenced rituals: standup, review, OKR checkpoint, board.
-///
-/// `due` says what was eligible this call; `ran` says what actually executed, so
-/// a manual cadence is visible as "never". The stamps are computed for this
-/// response exactly as Alpha's read path computes them (Alpha does not persist
-/// them from this endpoint either), so `last_ritual_at` reflects this call.
 fn run_rituals(doc: &CompanyDoc) -> Value {
     let policy = &doc.loop_policy;
     let configured: [(&str, &str); 4] = [
@@ -1356,7 +1232,6 @@ fn run_rituals(doc: &CompanyDoc) -> Value {
     })
 }
 
-/// The reporting tree, built from real employments.
 fn org_chart(doc: &CompanyDoc) -> Value {
     let nodes: Vec<Value> = doc
         .employments
@@ -1384,14 +1259,6 @@ fn org_chart(doc: &CompanyDoc) -> Value {
     })
 }
 
-// --------------------------------------------------------------------------- #
-// The perpetual loop: gates, plan, execution, tick
-// --------------------------------------------------------------------------- #
-
-/// Every breaker, in the cheapest order. Order matters: a disabled loop should
-/// not complain about money, because the operator's first question would be
-/// "why is my paused company complaining about money". Refused before any
-/// action, so a budget checked after the spend is not a budget.
 async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, String)> {
     if !doc.loop_policy.enabled {
         return Some((
@@ -1422,8 +1289,6 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
             ));
         }
         Ok(false) => {}
-        // The kill-switch state is unreadable, so the tick is refused: an
-        // emergency stop must fail closed, never open.
         Err(error) => {
             return Some((
                 "paused".to_string(),
@@ -1438,8 +1303,6 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
         .daily_cost_ceiling_usd
         .or(doc.cost.budget_daily_usd);
     let Some(ceiling) = ceiling else {
-        // An undeclared budget refuses rather than defaulting to an allowance:
-        // an invented ceiling is a ceiling the operator never agreed to.
         return Some((
             "budget_exhausted".to_string(),
             "No daily spend ceiling is set, so the loop refuses to spend. Declare one to allow autonomous operation."
@@ -1487,7 +1350,6 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
     None
 }
 
-/// One planned action, with the evidence that motivated it.
 struct PlannedAction {
     kind: &'static str,
     reason: String,
@@ -1515,8 +1377,6 @@ impl PlannedAction {
     }
 }
 
-/// Which autonomy tier each action requires. Read from the action's own
-/// definition so a self-direct action is refused under T2 with no special case.
 fn action_tier(kind: &str) -> Option<&'static str> {
     match kind {
         "assign_work" | "claim_work" | "submit_for_review" => Some(tier::T2_EXECUTE_ROUTINE),
@@ -1527,7 +1387,6 @@ fn action_tier(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether the company's configured tier permits an action.
 fn autonomy_refusal(doc: &CompanyDoc, required: &str) -> Option<String> {
     let current = doc.charter.autonomy_tier.as_str();
     match (
@@ -1544,10 +1403,6 @@ fn autonomy_refusal(doc: &CompanyDoc, required: &str) -> Option<String> {
     }
 }
 
-/// Active employees with no in-progress card, lowest seniority first.
-///
-/// Ordering by seniority means a senior specialist takes the ambiguous work and
-/// a junior is not handed something the company cannot verify.
 fn idle_agents(doc: &CompanyDoc, in_progress: &[&WorkItemLink]) -> Vec<String> {
     let busy: Vec<String> = in_progress
         .iter()
@@ -1570,16 +1425,9 @@ fn idle_agents(doc: &CompanyDoc, in_progress: &[&WorkItemLink]) -> Vec<String> {
         .collect()
 }
 
-/// Turn observations into a bounded action list. Deliberately deterministic:
-/// two runs over the same company produce the same plan, which is what makes
-/// the loop auditable and replayable — and what lets a test pin its behaviour
-/// without a model. The loop only assigns work that already exists and
-/// *proposes* work that does not; it never invents a task out of nothing.
 fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAction> {
     let mut actions = Vec::new();
     if !reachable(work) {
-        // Acting on an unknown board is how a loop double-assigns, so it
-        // observes and reports instead.
         return actions;
     }
     let select = |column: &str| -> Vec<&WorkItemLink> {
@@ -1609,8 +1457,6 @@ fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAc
     let mut idle = idle_agents(doc, &in_progress);
     for item in ready {
         if !item.definition_of_done.is_empty() {
-            // A card with a Definition of Done can be verified once someone owns
-            // it: dispatch it to its assignee, or to the least busy idle agent.
             let target = item
                 .assignee_agent_handle
                 .clone()
@@ -1647,9 +1493,6 @@ fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAc
                 }
             }
         } else {
-            // The single most important rule in the planner: a card with no
-            // Definition of Done cannot be verified, so it is flagged rather
-            // than dispatched.
             actions.push(PlannedAction {
                 kind: "flag_blocked",
                 reason: format!(
@@ -1698,11 +1541,6 @@ fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAc
     actions
 }
 
-/// Run one planned action through its owning subsystem. A policy refusal is
-/// **not** a failure: recording one would count a correctly-refused action
-/// toward the failure-storm breaker and park the loop for behaving properly,
-/// so refusals route to `deferred` instead. Failures are returned, never
-/// raised, so one bad action cannot abort a tick that has other work to do.
 async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &PlannedAction) -> Value {
     let failed =
         |error: String| json!({"ok": false, "skipped": false, "reason": "", "error": error});
@@ -1745,9 +1583,6 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
                 Ok(None) => return failed(format!("Card '{work_item_id}' is not on the board.")),
                 Ok(Some(task)) => task,
             };
-            // The card enters the queue for the scheduler to claim: the company
-            // hands work over, the scheduler runs it. Phoenix's execution states
-            // are scheduler-owned, so the loop stops at `ready`.
             if task.state != TaskState::Ready.as_str() {
                 match TaskState::parse(&task.state) {
                     None => {
@@ -1863,8 +1698,6 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             ok()
         }
         "submit_for_review" => {
-            // Review acceptance is a human/agent decision with real
-            // consequences, so the loop proposes rather than approves.
             skipped("Review acceptance is not automated.".to_string())
         }
         "propose_project" => {
@@ -1903,7 +1736,6 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
     }
 }
 
-/// Append one action outcome to the bounded rolling window.
 fn record_outcome(doc: &mut CompanyDoc, outcome: &str) {
     let window = doc.loop_policy.failure_storm_window.max(1);
     doc.recent_outcomes.push(outcome.to_string());
@@ -1913,9 +1745,6 @@ fn record_outcome(doc: &mut CompanyDoc, outcome: &str) {
     }
 }
 
-/// Advance or reset the no-progress counter. Any verified outcome resets it; a
-/// tick that merely *ran* does not — the counter exists to catch loops that are
-/// busy and achieving nothing.
 fn record_tick_result(doc: &mut CompanyDoc, verified_outcomes: i64) {
     if verified_outcomes > 0 {
         doc.consecutive_no_progress_ticks = 0;
@@ -1924,9 +1753,6 @@ fn record_tick_result(doc: &mut CompanyDoc, verified_outcomes: i64) {
     }
 }
 
-/// Mark objectives at risk when their measured progress has collapsed. Only
-/// measurable board state feeds this: an objective whose key results have never
-/// been measured is left `active` rather than declared at risk on no evidence.
 fn refresh_objectives(doc: &mut CompanyDoc) {
     let blocked = doc
         .work_items
@@ -1946,9 +1772,6 @@ fn refresh_objectives(doc: &mut CompanyDoc) {
                 }
             }
         } else if blocked > 0 && doc.work_items.is_empty() {
-            // Mirrors Alpha's condition verbatim: with work items present this
-            // branch never fires, which is deliberate — an objective is not at
-            // risk merely because some card is blocked.
             objective.status = "at_risk".to_string();
         }
     }
@@ -1959,10 +1782,6 @@ fn finish_tick(record: &mut TickRecord, started: f64) {
     record.finished_at = Some(now);
     record.duration_ms = Some(((now - started) * 1000.0 * 100.0).round() / 100.0);
 }
-
-// --------------------------------------------------------------------------- #
-// Request bodies
-// --------------------------------------------------------------------------- #
 
 fn default_preview_name() -> String {
     "New Company".to_string()
@@ -2004,8 +1823,6 @@ pub(crate) struct PreviewRequest {
     pub budget_daily_usd: Option<f64>,
 }
 
-/// The Alpha-shaped company creation body, built by `routes::company` when the
-/// caller sends a `prompt`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct PromptCreate {
     pub prompt: String,
@@ -2042,9 +1859,7 @@ struct CharterPatch {
     budget_total_usd: Option<f64>,
     budget_daily_usd: Option<f64>,
     currency: Option<String>,
-    /// The company's display name, when the operator renames it.
     name: Option<String>,
-    /// The company's description, when the operator rewrites it.
     description: Option<String>,
 }
 
@@ -2066,7 +1881,6 @@ struct ObjectiveRequest {
     key_results: Vec<Value>,
 }
 
-/// The Alpha hire body: a handle, a job, and a unit (created when absent).
 #[derive(Debug, Deserialize)]
 pub(crate) struct HireAlphaBody {
     pub handle: String,
@@ -2937,14 +2751,6 @@ async fn loop_rituals(
     .into_response()
 }
 
-/// List a company's rooms.
-///
-/// The aggregate's `groups` field is an index of real room ids, so this reads
-/// the rooms themselves rather than echoing the link back: a room renamed,
-/// archived or deleted in the group store must be reported as such, not as the
-/// name the index last saw. A link whose room no longer exists is returned with
-/// `missing: true` so the operator can see the orphan instead of losing the
-/// company's own record of it.
 async fn list_company_groups(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -3087,8 +2893,6 @@ async fn create_company_group(
         });
     doc.touch();
     if let Err(error) = save_doc(&state, &doc).await {
-        // Retain the real room if the aggregate write fails; it is safer to
-        // leave a recoverable orphan than to delete data after a partial commit.
         tracing::error!(error = ?error, room_id, "company room created but company link save failed");
         return respond(error);
     }
@@ -3473,10 +3277,6 @@ async fn approve_approval(
     }
 }
 
-// --------------------------------------------------------------------------- #
-// Catalogue & blueprint endpoints
-// --------------------------------------------------------------------------- //
-
 async fn list_archetypes(State(_state): State<AppState>) -> Response {
     Json(json!({
         "archetypes": ARCHETYPE_CATALOGUE.iter().map(|(archetype, display_name, description)| json!({
@@ -3488,10 +3288,6 @@ async fn list_archetypes(State(_state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// Build and return a full org blueprint without creating anything.
-///
-/// Previewing first is what makes onboarding safe: the operator sees every
-/// planned hire, unit, role and duty before a single bot profile exists.
 async fn preview_blueprint(
     State(_state): State<AppState>,
     Json(body): Json<PreviewRequest>,
@@ -3549,10 +3345,6 @@ fn preview_payload(blueprint: &Blueprint) -> Value {
     })
 }
 
-// --------------------------------------------------------------------------- #
-// Lifecycle: charter, state, archive, overview, metrics, org
-// --------------------------------------------------------------------------- //
-
 async fn patch_charter(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -3589,8 +3381,6 @@ async fn patch_charter(
         doc.charter.budget_total_usd = Some(budget_total_usd);
     }
     if let Some(budget_daily_usd) = body.budget_daily_usd {
-        // The daily budget IS the loop's daily ceiling: two owners for one
-        // number is how an operator's ceiling stops meaning anything.
         doc.charter.budget_daily_usd = Some(budget_daily_usd);
         doc.cost.budget_daily_usd = Some(budget_daily_usd);
         doc.loop_policy.daily_cost_ceiling_usd = Some(budget_daily_usd);
@@ -3618,11 +3408,6 @@ async fn patch_charter(
     Json(json!({ "company": company_json(&doc) })).into_response()
 }
 
-/// `DELETE /api/companies/{slug}` — remove one company document outright.
-///
-/// Archive keeps the company for history; delete is the operator's "this
-/// company should never come back". Projects, rooms, and boards the company
-/// linked to are facts of their own tables and stay.
 async fn delete_company(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -3689,9 +3474,6 @@ async fn set_state(
     Json(json!({ "company": company_json(&doc) })).into_response()
 }
 
-/// Archive a company and disable its loop. Archiving is the normal removal:
-/// the record stays readable so history survives, and a paused loop cannot act
-/// on an archived company.
 async fn archive_company(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -3712,10 +3494,6 @@ async fn archive_company(
     Json(json!({ "company": company_json(&doc) })).into_response()
 }
 
-/// The full briefing: charter, measured metrics, health, cost, loop state.
-///
-/// Assembled from measured subsystems only. A section whose read failed says so
-/// instead of rendering as zero.
 async fn overview(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -3802,10 +3580,6 @@ async fn org_endpoint(
     Json(org_chart(&doc)).into_response()
 }
 
-// --------------------------------------------------------------------------- #
-// Objectives
-// --------------------------------------------------------------------------- //
-
 async fn add_objective(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -3876,10 +3650,6 @@ async fn delete_objective(
     Json(json!({ "company": company_json(&doc) })).into_response()
 }
 
-// --------------------------------------------------------------------------- #
-// Workforce
-// --------------------------------------------------------------------------- //
-
 fn planned_from_body(body: &HireAlphaBody) -> Planned {
     let handle = body.handle.trim().to_lowercase();
     Planned {
@@ -3901,10 +3671,6 @@ fn planned_from_body(body: &HireAlphaBody) -> Planned {
     }
 }
 
-/// Alpha's `POST /companies/{id}/employees`, called from `routes::company`
-/// (which owns that path for the legacy body). A refused hire is 409; the
-/// document is saved either way, because the refused hire still committed its
-/// unit and role.
 pub(crate) async fn hire_alpha(
     state: &AppState,
     owner: &str,
@@ -3950,17 +3716,12 @@ async fn terminate_employee(
         Err(error) => return respond(error),
     };
     let handle = body.handle.trim().to_lowercase();
-    // Termination changes only this company's employment relationship. The
-    // canonical bot profile, memory and lifecycle remain owned by Bots.
     let backup = doc
         .employment(&handle)
         .and_then(|emp| emp.backup_agent_handle.clone());
     if let Some(employment) = doc.employment_mut(&handle) {
-        // Kept rather than removed, so the org chart still shows who used to
-        // hold the role.
         employment.status = "terminated".to_string();
     }
-    // Hand anything that reported to the departed employee to their backup.
     let mut promoted = 0usize;
     for employment in doc.employments.iter_mut() {
         if employment.reports_to_handle.as_deref() == Some(handle.as_str())
@@ -3970,7 +3731,6 @@ async fn terminate_employee(
             promoted += 1;
         }
     }
-    // A unit whose lead departed gets the next active member of that unit.
     let replacements: Vec<(String, Option<String>)> = doc
         .units
         .iter()
@@ -3993,7 +3753,6 @@ async fn terminate_employee(
             unit.lead_agent_handle = successor;
         }
     }
-    // A duty held by the departed employee fails over to its backup.
     for duty in doc.accountabilities.iter_mut() {
         if duty.active_agent_handle.as_deref() == Some(handle.as_str())
             && duty.backup_agent_handle.is_some()
@@ -4034,10 +3793,6 @@ async fn promote_employee(
             format!("'{handle}' is not an employee of this company."),
         ));
     };
-    // Promotion changes the *company* record. It deliberately does not widen
-    // the bot's authority grant: letting a promotion silently grant
-    // capabilities is exactly the escalation a registry's authority ceiling
-    // exists to refuse.
     let outcome = match employment.employment_type.as_str() {
         "employee" => {
             employment.employment_type = "manager".to_string();

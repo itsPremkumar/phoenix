@@ -1,5 +1,3 @@
-//! Provider inference operation for the unrolled agent loop.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -79,9 +77,6 @@ const MAX_EMPTY_RESPONSE_RETRIES: usize = 3;
 const EMPTY_RESPONSE_NOTE_SCOPE: &str = "inference";
 const EMPTY_RESPONSE_NOTE: &str = "empty_response";
 
-/// The model's response stayed empty after retries. The fallback message is stored
-/// hidden so that operations owning the end of a turn (recipe retries, final output)
-/// can take over; when none does, it is revealed to the user.
 pub fn is_empty_response_marker(message: &Message) -> bool {
     message
         .metadata
@@ -254,8 +249,6 @@ pub struct InferenceRunner<'a, S, E> {
     effect: std::marker::PhantomData<fn() -> E>,
 }
 
-/// The agent-visible conversation as the provider sees it: tool requests left
-/// unanswered by an earlier turn are dropped, since nothing will answer them now.
 fn messages_for_provider(
     conversation: &Conversation,
     turn: &[Message],

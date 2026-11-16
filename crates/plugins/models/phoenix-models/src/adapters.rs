@@ -1,13 +1,3 @@
-//! Provider adapters.
-//!
-//! Each adapter translates Phoenix's normalized [`ChatRequest`]/[`ChatResponse`] to and from a
-//! concrete provider wire format. The agent loop only ever sees the normalized types, so adding
-//! a new provider family never touches the orchestration code.
-//!
-//! Streaming is real end-to-end for OpenAI-compatible, Anthropic and Ollama. Gemini supports
-//! non-streaming completion, embeddings and model listing; its streaming returns an explicit
-//! (non-fabricated) error so callers fall back to completion rather than getting fake chunks.
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -29,12 +19,10 @@ use crate::types::{
     ChatChunk, ChatRequest, ChatResponse, ChatStream, ResponseFormat, ToolChoice, UpstreamModel,
 };
 
-/// Configuration needed to construct an adapter.
 #[derive(Debug, Clone)]
 pub struct AdapterConfig {
     pub id: String,
     pub kind: ProviderKind,
-    /// Wire API shape (chat_completions vs responses). Only used for OpenAiCompatible.
     pub wire_api: phoenix_config::WireApi,
     pub base_url: String,
     pub api_key: SecretType,
@@ -49,7 +37,6 @@ pub struct AdapterConfig {
 }
 
 impl AdapterConfig {
-    /// Build from a resolved provider configuration (api_key already resolved).
     pub fn from_parts(
         id: impl Into<String>,
         kind: ProviderKind,
@@ -86,17 +73,14 @@ struct AdapterInner {
     api_key: SecretType,
     client: reqwest::Client,
     headers: HashMap<String, String>,
-    /// The debug capture sink, when one is attached.
     capture: Option<Arc<CaptureSlot>>,
 }
 
-/// The capture sink and the redactor it applies.
 struct CaptureSlot {
     sink: Arc<dyn crate::capture::CaptureSink>,
     redactor: std::sync::Mutex<phoenix_security::redact::Redactor>,
 }
 
-/// A concrete provider adapter implementing [`ChatProvider`].
 #[derive(Clone)]
 pub struct ProviderAdapter {
     inner: Arc<AdapterInner>,
@@ -107,9 +91,6 @@ impl ProviderAdapter {
         Self::build(cfg, None)
     }
 
-    /// Construct an adapter whose hostname is pinned to addresses already checked by
-    /// Phoenix's egress policy. Redirects are disabled for this request-scoped client so
-    /// the upstream cannot redirect traffic outside the validated destination.
     pub fn new_with_pinned_addresses(
         cfg: AdapterConfig,
         hostname: &str,
@@ -152,10 +133,6 @@ impl ProviderAdapter {
         })
     }
 
-    /// Attach a debug capture sink.
-    ///
-    /// The capture is redacted before it is written, and the capture never changes the
-    /// request: a capture that breaks the call it captured is worse than no capture.
     pub fn with_capture(
         mut self,
         sink: Arc<dyn crate::capture::CaptureSink>,
@@ -177,11 +154,6 @@ impl ProviderAdapter {
         self
     }
 
-    /// Send one request and record the exchange.
-    ///
-    /// The request and the response are read once, so the capture sees exactly what the
-    /// provider saw. The capture is written after the response is read, which means a
-    /// capture always has the status.
     async fn exchange(&self, path: &str, body: &Value) -> PResult<Value> {
         let started = std::time::Instant::now();
         let response = self
@@ -232,7 +204,6 @@ impl ProviderAdapter {
         })
     }
 
-    /// Record one exchange in the capture sink, if there is one.
     fn record_capture(
         &self,
         seam: &str,
@@ -301,9 +272,6 @@ impl ProviderAdapter {
 
     fn endpoint(&self, path: &str) -> String {
         let mut base = self.inner.base_url.trim_end_matches('/');
-        // A base URL that already names the API version is a common way to write it
-        // down, and the version must not be added twice: `/v1` plus `/v1/chat/completions`
-        // is a URL the provider does not know.
         if path.starts_with("/v1/") && base.ends_with("/v1") {
             base = base.trim_end_matches("/v1");
         }
@@ -362,7 +330,7 @@ impl ProviderAdapter {
                     );
                 }
             }
-            ProviderKind::Gemini => { /* key is in the URL */ }
+            ProviderKind::Gemini => {  }
         }
         for (k, v) in &self.inner.headers {
             rb = rb.header(k, v);
@@ -379,12 +347,6 @@ impl ProviderAdapter {
         rb
     }
 
-    /// Normalize the request's tool schemas for this provider.
-    ///
-    /// A tool's schema arrives from an MCP server or a plugin and is written against the
-    /// whole JSON Schema specification. A provider accepts a narrower subset, and the
-    /// rejection is usually a terse "invalid schema" that names nothing. Normalizing here
-    /// turns that into a request that works, and the report says what was lost.
     fn with_normalized_tools(&self, req: &ChatRequest) -> ChatRequest {
         if req.tools.is_empty() {
             return req.clone();
@@ -445,7 +407,6 @@ impl ChatProvider for ProviderAdapter {
             }
             ProviderKind::Gemini => {
                 let body = self.to_gemini_request(req)?;
-                // model name is embedded in the request body; endpoint uses a fixed path.
                 let path = format!("/v1beta/models/{}:generateContent", req.model);
                 let value = self.exchange(&path, &body).await?;
                 self.from_gemini_response(value)
@@ -724,10 +685,6 @@ impl ChatProvider for ProviderAdapter {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Request translation
-// ---------------------------------------------------------------------------
-
 impl ProviderAdapter {
     fn to_openai_request(&self, req: &ChatRequest, stream: bool) -> PResult<Value> {
         let messages = req
@@ -773,10 +730,6 @@ impl ProviderAdapter {
         Ok(body)
     }
 
-    /// Build a Responses-API request body from the normalized chat request.
-    ///
-    /// The Responses API takes `input` items instead of `messages`; system content becomes an
-    /// `instructions` string and tool definitions keep the flat function shape.
     fn to_responses_request(&self, req: &ChatRequest, stream: bool) -> PResult<Value> {
         let mut instructions: Vec<String> = Vec::new();
         let mut input: Vec<Value> = Vec::new();
@@ -922,7 +875,6 @@ impl ProviderAdapter {
                     contents.push(json!({ "role": role, "parts": parts }));
                 }
                 Role::Tool => {
-                    // Gemini expects functionResponse inside a user turn.
                     let parts: Vec<Value> = m
                         .tool_call_id
                         .iter()
@@ -976,11 +928,6 @@ impl ProviderAdapter {
             .iter()
             .map(openai_message)
             .collect::<PResult<Vec<Value>>>()?;
-        // Ollama's own chat API takes a tool call's arguments as an object, where the
-        // OpenAI-compatible shape takes them as a JSON string. The message serializer
-        // speaks the OpenAI shape, so the arguments are unwrapped here: without it the
-        // second turn of a tool call is rejected by Ollama's parser and the run ends
-        // with "Value looks like object, but can't find closing '}' symbol".
         for message in messages.iter_mut() {
             let Some(calls) = message
                 .get_mut("tool_calls")
@@ -1019,10 +966,6 @@ impl ProviderAdapter {
         Ok(body)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Response translation
-// ---------------------------------------------------------------------------
 
 impl ProviderAdapter {
     fn from_openai_response(&self, v: Value) -> PResult<ChatResponse> {
@@ -1077,9 +1020,6 @@ impl ProviderAdapter {
         ))
     }
 
-    /// Parse a non-streaming Responses API payload.
-    ///
-    /// `output` holds typed items: `message` (with `content` parts) and `function_call`.
     fn from_responses_response(&self, v: Value) -> PResult<ChatResponse> {
         if v["status"] == "failed" || !v["error"].is_null() {
             return Err(phoenix_core::PhoenixError::provider(
@@ -1310,12 +1250,7 @@ impl ProviderAdapter {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
-
 impl ProviderAdapter {
-    /// Responses has typed events and a flat function-call schema, not chat choices/deltas.
     async fn stream_responses(&self, req: ChatRequest) -> PResult<ChatStream> {
         let body = self.to_responses_request(&req, true)?;
         let started = std::time::Instant::now();
@@ -1490,8 +1425,6 @@ impl ProviderAdapter {
                 phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
             })?;
         let status = resp.status();
-        // A streamed response is not recorded: the events arrive over time and a capture
-        // would be a partial transcript. The request and the status are.
         self.record_capture(
             "provider-transport-stream",
             self.completion_path(),
@@ -1515,7 +1448,7 @@ impl ProviderAdapter {
                 };
                 let v: Value = match serde_json::from_str(&data) {
                     Ok(v) => v,
-                    Err(_) => continue, // ignore keepalive/parse noise
+                    Err(_) => continue,
                 };
                 if let Some(choices) = v["choices"].as_array() {
                     for ch in choices {
@@ -1609,7 +1542,6 @@ impl ProviderAdapter {
         let provider = self.inner.id.clone();
         let s = sse_event_lines(resp, &provider);
         let st = stream! {
-            // Accumulate partial JSON tool-call arguments across input_json_delta events.
             let mut buf = Box::pin(s);
             let mut partial_args: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
             let mut usage = Usage::default();
@@ -1648,7 +1580,6 @@ impl ProviderAdapter {
                         }
                     }
                     "content_block_start" => {
-                        // Announce a new tool_use block by name.
                         if v["content_block"]["type"].as_str() == Some("tool_use") {
                             let mut chunk = ChatChunk::default();
                             chunk.tool_call_index = v["index"].as_u64().map(|i| i as usize);
@@ -1762,10 +1693,6 @@ impl ProviderAdapter {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
 async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core::PhoenixError {
     let status = resp.status().as_u16();
     let retry_after = resp
@@ -1783,7 +1710,6 @@ async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core
     error
 }
 
-/// Build the provider error for a failed response.
 fn http_error(provider: &str, status: u16, text: &str) -> phoenix_core::PhoenixError {
     let retryable = status == 408 || status == 409 || status == 429 || status >= 500;
     if status == 429 {
@@ -1999,8 +1925,6 @@ fn message_parts_to_gemini(m: &Message) -> Vec<Value> {
     parts
 }
 
-/// Convert Phoenix message roles into Anthropic's shape, extracting a system prompt and
-/// grouping consecutive tool results into a single user turn.
 fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
     let mut system: Option<String> = None;
     let mut out: Vec<Value> = Vec::new();
@@ -2034,7 +1958,6 @@ fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
                     "tool_use_id": m.tool_call_id.clone().unwrap_or_default(),
                     "content": m.text(),
                 });
-                // Merge into a preceding tool_result user turn when possible.
                 if let Some(last) = out.last_mut() {
                     if last["role"].as_str() == Some("user") && last["content"].is_array() {
                         let arr = last["content"].as_array_mut().unwrap();
@@ -2051,12 +1974,6 @@ fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
     (system, out)
 }
 
-/// The full cause chain of a transport error, as one line.
-///
-/// reqwest's own top-level message ("error decoding response body") does not say
-/// why; the useful diagnosis sits in the source chain (an incomplete message, a
-/// closed connection, a timeout). An operator reading a failed run sees one error
-/// line, so the chain is flattened into it.
 fn transport_detail(error: &reqwest::Error) -> String {
     let mut text = error.to_string();
     let mut source = std::error::Error::source(error);
@@ -2067,7 +1984,6 @@ fn transport_detail(error: &reqwest::Error) -> String {
     text
 }
 
-/// Stream SSE `data:` payloads from an HTTP byte stream.
 fn sse_data_lines(
     resp: reqwest::Response,
     provider: &str,
@@ -2097,7 +2013,6 @@ fn sse_data_lines(
     }
 }
 
-/// Stream Anthropic SSE `event:`/`data:` pairs.
 fn sse_event_lines(
     resp: reqwest::Response,
     provider: &str,
@@ -2131,7 +2046,6 @@ fn sse_event_lines(
     }
 }
 
-/// Stream newline-delimited JSON (Ollama) payloads.
 fn ndjson_lines(
     resp: reqwest::Response,
     provider: &str,
@@ -2176,11 +2090,6 @@ mod tests {
         .expect("the adapter builds")
     }
 
-    /// Ollama takes a tool call's arguments as an object.
-    ///
-    /// The OpenAI-compatible shape takes them as a JSON string, and the message
-    /// serializer speaks that shape. Without the unwrapping, Ollama's parser rejects
-    /// the second turn of a tool call and the run ends there.
     #[test]
     fn an_ollama_request_carries_tool_arguments_as_an_object() {
         let adapter = an_ollama_adapter();
@@ -2201,7 +2110,6 @@ mod tests {
         assert_eq!(arguments["content"], json!("hello"));
     }
 
-    /// A message without tool calls is left exactly as it was.
     #[test]
     fn an_ollama_request_without_tool_calls_is_unchanged() {
         let adapter = an_ollama_adapter();
@@ -2214,7 +2122,6 @@ mod tests {
         assert!(body["messages"][0].get("tool_calls").is_none());
     }
 
-    /// A base URL that already names the API version is not doubled.
     #[test]
     fn a_base_url_that_names_the_version_is_not_doubled() {
         let adapter = ProviderAdapter::new(AdapterConfig::from_parts(
@@ -2234,7 +2141,6 @@ mod tests {
         );
     }
 
-    /// A base URL without the version still gets it.
     #[test]
     fn a_base_url_without_the_version_gets_it() {
         let adapter = ProviderAdapter::new(AdapterConfig::from_parts(

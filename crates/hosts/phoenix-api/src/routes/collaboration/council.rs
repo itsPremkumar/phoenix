@@ -1,10 +1,3 @@
-//! The council routes: open review cases and collect reviews.
-//!
-//! A council case is a question the operator wants several specialist eyes on before
-//! it is settled. Opening a case names the subject and the requested reviewers;
-//! submitting a review records one reviewer's verdict with a note. The case is closed
-//! automatically once every requested reviewer has answered.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -18,7 +11,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The council routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/council/cases", get(list_cases).post(open_case))
@@ -161,5 +153,4 @@ async fn submit_review(
     Json(case).into_response()
 }
 
-/// The council case registry carried on the app state.
 pub(crate) type CouncilRegistry = Arc<tokio::sync::RwLock<BTreeMap<String, Value>>>;

@@ -2,13 +2,8 @@ use crate::querying;
 
 use super::{DEFAULT_TOP_K, SearchFilter};
 
-/// A simple, single vector similarity search where it takes the embedding on the current query
-/// and returns `top_k` documents.
-///
-/// Can optionally be used with a filter.
 #[derive(Debug, Clone)]
 pub struct SimilaritySingleEmbedding<FILTER: SearchFilter = ()> {
-    /// Maximum number of documents to return
     top_k: u64,
 
     filter: Option<FILTER>,
@@ -26,7 +21,6 @@ impl<FILTER: SearchFilter> Default for SimilaritySingleEmbedding<FILTER> {
 }
 
 impl SimilaritySingleEmbedding<()> {
-    /// Set an optional filter to be used in the query
     pub fn into_concrete_filter<FILTER: SearchFilter>(&self) -> SimilaritySingleEmbedding<FILTER> {
         SimilaritySingleEmbedding::<FILTER> {
             top_k: self.top_k,
@@ -43,19 +37,16 @@ impl<FILTER: SearchFilter> SimilaritySingleEmbedding<FILTER> {
         }
     }
 
-    /// Set the maximum amount of documents to be returned
     pub fn with_top_k(&mut self, top_k: u64) -> &mut Self {
         self.top_k = top_k;
 
         self
     }
 
-    /// Returns the maximum of documents to be returned
     pub fn top_k(&self) -> u64 {
         self.top_k
     }
 
-    /// Set an optional filter to be used in the query
     pub fn with_filter<NEWFILTER: SearchFilter>(
         self,
         filter: NEWFILTER,

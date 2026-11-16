@@ -1,8 +1,3 @@
-//! SurrealDB 4.0 `DEFINE BUCKET` & File Pointer (`f"phoenix_local_files:/..."`) store.
-//!
-//! Provides transactional local file/blob storage inside SurrealDB for bot
-//! artifacts, uploaded documents, and multimodal snapshots.
-
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
@@ -38,7 +33,6 @@ impl SurrealBucketStore {
         }
     }
 
-    /// Ensure a file bucket exists with the given backend (`"memory"` or `"file://..."`).
     pub async fn ensure_bucket(&self, backend: &str) -> SurrealResult<()> {
         let sql = format!(
             "DEFINE BUCKET IF NOT EXISTS {} BACKEND {};",
@@ -48,7 +42,6 @@ impl SurrealBucketStore {
         self.engine.execute(&sql).await
     }
 
-    /// Store raw bytes at `key` inside the bucket and return the SurrealQL file pointer string.
     pub async fn put_bytes(&self, key: &str, data: &[u8]) -> SurrealResult<String> {
         let clean_key = key.trim_start_matches('/');
         let pointer = format!("{}:/{clean_key}", self.bucket);
@@ -70,7 +63,6 @@ impl SurrealBucketStore {
         Ok(pointer)
     }
 
-    /// Read raw bytes from `key` inside the bucket.
     pub async fn get_bytes(&self, key: &str) -> SurrealResult<Option<Vec<u8>>> {
         let clean_key = key.trim_start_matches('/');
         let rows: Vec<Option<Vec<u8>>> = self
@@ -86,7 +78,6 @@ impl SurrealBucketStore {
         Ok(rows.into_iter().flatten().next())
     }
 
-    /// Attach a bucket file pointer to a `thread_artifact` record.
     pub async fn attach_to_thread_artifact(
         &self,
         artifact_record_id: &str,

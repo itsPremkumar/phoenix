@@ -1,16 +1,6 @@
-//! Memory handoffs between agents.
-//!
-//! A delegation loses the most when the child starts cold: the parent spent a turn
-//! learning the terrain, and the child re-derives it. A handoff is a snapshot of
-//! exactly what the receiver needs — distilled memory blocks, the working set, notes
-//! about the entities involved — addressed to one agent and consumed exactly once,
-//! so "what did the parent know" is a durable record rather than a rumor on the
-//! stack.
-
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{CognitionResult, HandoffRecord, OwnerScope, WorkingEntry};
 
-/// Create a handoff addressed to one agent.
 pub async fn create(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -23,7 +13,6 @@ pub async fn create(
         .await
 }
 
-/// The handoffs waiting for one agent, oldest first.
 pub async fn pending(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -32,11 +21,6 @@ pub async fn pending(
     repo.open_handoffs(owner, to_agent, 32).await
 }
 
-/// Consume a handoff: it is returned once and marked consumed.
-///
-/// Consumption is the receipt. A subagent that reads its handoff twice — once at
-/// boot and once after a retry — must not double-count the parent's claims, and a
-/// consumed handoff is the audit trail of what was actually transferred.
 pub async fn consume(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -45,11 +29,6 @@ pub async fn consume(
     repo.consume_handoff(owner, handoff_id).await
 }
 
-/// Build the canonical handoff payload from the three things a receiver needs.
-///
-/// The shape is deliberately stable — `memory_blocks`, `working_entries`,
-/// `entity_notes` — so a receiver can project it into its own context without
-/// knowing which parent wrote it.
 pub fn build_payload(
     memory_blocks: &[String],
     working_entries: &[WorkingEntry],
@@ -69,7 +48,6 @@ pub fn build_payload(
     })
 }
 
-/// Render handoffs as one line each, for a prompt or a log.
 pub fn render(handoffs: &[HandoffRecord]) -> String {
     handoffs
         .iter()

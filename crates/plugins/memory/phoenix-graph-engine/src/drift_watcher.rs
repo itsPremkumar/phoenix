@@ -1,8 +1,3 @@
-//! Source Drift Watcher & Incremental Graph Reconciler.
-//!
-//! Continuously tracks content hashes across monitored external resources (git repos,
-//! files, web URLs) to detect drift, invalidate outdated claims, and schedule targeted re-ingestions.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -47,7 +42,6 @@ impl SourceDriftWatcher {
         }
     }
 
-    /// Registers a source with its known entities and baseline content hash.
     pub fn track_source(
         &mut self,
         source_id: impl Into<String>,
@@ -68,14 +62,12 @@ impl SourceDriftWatcher {
         );
     }
 
-    /// Checks if a source has drifted by comparing with its latest observed hash.
     pub fn check_drift(&mut self, source_id: &str, current_hash: Option<&str>) -> DriftReport {
         let now = Utc::now();
 
         if let Some(state) = self.sources.get_mut(source_id) {
             match current_hash {
                 None => {
-                    // Source deleted
                     let prev = state.last_content_hash.clone();
                     let inv = state.affected_entity_ids.clone();
                     DriftReport {
@@ -88,7 +80,6 @@ impl SourceDriftWatcher {
                     }
                 }
                 Some(new_h) if new_h == state.last_content_hash => {
-                    // Identical
                     state.last_verified_at = now;
                     DriftReport {
                         source_id: source_id.to_string(),
@@ -100,7 +91,6 @@ impl SourceDriftWatcher {
                     }
                 }
                 Some(new_h) => {
-                    // Diverged
                     let prev = state.last_content_hash.clone();
                     let inv = state.affected_entity_ids.clone();
                     state.last_content_hash = new_h.to_string();

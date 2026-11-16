@@ -1,19 +1,3 @@
-//! Reading a page with a real browser.
-//!
-//! Many pages are now a shell: the server sends a document with almost no text and a
-//! script that fetches the rest. A reader service will render it, but a reader service
-//! is somebody else's computer, and a research tool that reads every page through a
-//! third party is a research tool that cannot read a private page and cannot be sure
-//! what it read.
-//!
-//! This module drives a browser that is already on the machine — Chrome or Edge, both of
-//! which are installed on most machines — over the DevTools protocol. The browser
-//! renders the page and the text is read out of it. Nothing leaves the machine.
-//!
-//! The protocol is spoken over a websocket, so the only dependency is a websocket
-//! client. The browser is launched in headless mode with a throwaway profile, and it is
-//! killed when the read is done.
-
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -26,25 +10,16 @@ use crate::extract;
 use crate::fetch::{FetchedPage, ReadMethod};
 use crate::http::WebClient;
 
-/// How long the browser may take to start.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How long the page may take to load.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// A browser that is already installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserBinary {
-    /// The path of the executable.
     pub path: PathBuf,
-    /// The name of the browser.
     pub name: &'static str,
 }
 
-/// Find a browser on this machine.
-///
-/// Chrome is preferred because it is the browser the web is tested against, and Edge is
-/// the fallback because it is installed on every machine that runs a current Windows.
 pub fn find_browser() -> Option<BrowserBinary> {
     let program_files = std::env::var("ProgramFiles").unwrap_or_default();
     let program_files_x86 = std::env::var("ProgramFiles(x86)").unwrap_or_default();
@@ -81,7 +56,6 @@ pub fn find_browser() -> Option<BrowserBinary> {
         .map(|(path, name)| BrowserBinary { path, name })
 }
 
-/// A running browser, kept alive for the length of one read.
 struct Browser {
     child: Child,
     profile: PathBuf,
@@ -95,7 +69,6 @@ impl Drop for Browser {
     }
 }
 
-/// Launch a headless browser with a debugging port.
 async fn launch(binary: &BrowserBinary, port: u16) -> Result<Browser, String> {
     let profile = std::env::temp_dir().join(format!("phoenix-browser-{}", std::process::id()));
     std::fs::create_dir_all(&profile).map_err(|error| error.to_string())?;
@@ -118,7 +91,6 @@ async fn launch(binary: &BrowserBinary, port: u16) -> Result<Browser, String> {
     Ok(Browser { child, profile })
 }
 
-/// Wait for the browser to publish its debugging endpoint.
 async fn wait_for_target(client: &WebClient, port: u16) -> Result<String, String> {
     let deadline = tokio::time::Instant::now() + LAUNCH_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
@@ -147,7 +119,6 @@ async fn wait_for_target(client: &WebClient, port: u16) -> Result<String, String
     Err("the browser did not publish a debugging target in time".into())
 }
 
-/// A DevTools protocol connection.
 struct Cdp {
     socket: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
@@ -156,7 +127,6 @@ struct Cdp {
 }
 
 impl Cdp {
-    /// Open a connection to a target.
     async fn connect(url: &str) -> Result<Self, String> {
         let (socket, _) = tokio_tungstenite::connect_async(url)
             .await
@@ -164,7 +134,6 @@ impl Cdp {
         Ok(Self { socket, next_id: 0 })
     }
 
-    /// Send a command and wait for its answer.
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.next_id += 1;
         let id = self.next_id;
@@ -203,10 +172,6 @@ impl Cdp {
     }
 }
 
-/// Render a page and read its text.
-///
-/// The result is `None` when the browser is not installed, so a caller that does not
-/// need rendering pays nothing for it.
 pub async fn render(
     client: &WebClient,
     url: &str,
@@ -224,8 +189,6 @@ pub async fn render(
     cdp.call("Page.navigate", json!({ "url": url }))
         .await
         .map_err(|error| format!("the page could not be opened: {error}"))?;
-    // Give the page time to settle. A page that has already loaded answers
-    // immediately, so a short wait is enough for the common case.
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let evaluated = cdp
         .call(
@@ -285,7 +248,6 @@ pub async fn render(
     }))
 }
 
-/// Find a free TCP port.
 fn free_port() -> Option<u16> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
     let port = listener.local_addr().ok()?.port();

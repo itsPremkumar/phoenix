@@ -1,11 +1,3 @@
-//! Axum HTTP Router for `phoenix.proactive.core` Plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.proactive.core/v1/*`.
-//! The inbox endpoints work with or without an engine handle; the v2 surface —
-//! config, attention, feedback, insights, trust, prediction, briefs, the
-//! replay evaluator, the kill switch and manual ticks — requires the engine,
-//! and says so with a 503 rather than pretending.
-
 use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},
@@ -82,12 +74,10 @@ pub struct ApiTickRequest {
     pub source_id: Option<String>,
 }
 
-/// The router the CLI already mounts: inbox endpoints only.
 pub fn create_router(inbox: Arc<SuggestionInbox>) -> Router {
     create_router_with_engine(inbox, None)
 }
 
-/// The full router, with the engine-backed v2 surface.
 pub fn create_router_with_engine(
     inbox: Arc<SuggestionInbox>,
     engine: Option<Arc<ProactiveEngine>>,
@@ -115,9 +105,6 @@ pub fn create_router_with_engine(
         .with_state(state)
 }
 
-/// The engine handle, or a 503 that says the v2 surface is unavailable.
-// The 503 response is the cold path; boxing it would obscure every handler
-// for a size that axum itself carries around freely.
 #[allow(clippy::result_large_err)]
 fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, Response> {
     state.engine.clone().ok_or_else(|| {
@@ -128,10 +115,6 @@ fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, Resp
             .into_response()
     })
 }
-
-// ----------------------------------------------------------------------
-// Inbox endpoints (v1, unchanged behavior)
-// ----------------------------------------------------------------------
 
 async fn list_inbox(State(state): State<ProactiveApiState>) -> Response {
     let cards = state.inbox.list_pending().await;
@@ -221,8 +204,6 @@ async fn snooze_suggestion(
     }
 }
 
-/// Card decisions flow into learning when the engine is attached: this is the
-/// loop closing through the API surface, exactly as the tools do.
 async fn record_card_decision(
     state: &ProactiveApiState,
     card: &crate::inbox::SuggestionCard,
@@ -252,10 +233,6 @@ async fn evaluate_mandate(Json(req): Json<MandateEvalRequest>) -> Response {
             .into_response(),
     }
 }
-
-// ----------------------------------------------------------------------
-// Engine-backed endpoints (v2)
-// ----------------------------------------------------------------------
 
 async fn get_config(State(state): State<ProactiveApiState>) -> Response {
     match engine_or_503(&state) {

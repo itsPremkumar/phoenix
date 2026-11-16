@@ -36,7 +36,6 @@ pub enum SkillValidationError {
     Io(#[from] std::io::Error),
 }
 
-/// Resolve a skill in a trusted root and reject traversal and symlink escapes.
 pub fn resolve_skill_file(
     root: &Path,
     name: &str,

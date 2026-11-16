@@ -1,5 +1,3 @@
-//! `phoenix jobs` — the scheduled jobs that run unattended.
-
 use crate::cli::{JobsArgs, JobsSubcommand};
 use anyhow::{bail, Context, Result};
 use phoenix_config::ConfigError;

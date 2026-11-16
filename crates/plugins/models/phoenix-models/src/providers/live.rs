@@ -1,8 +1,3 @@
-//! Runtime primitives for provider-specific live sessions.
-//!
-//! A single actor owns transport I/O and lifecycle transitions so sends,
-//! shutdown, and incoming events have deterministic ordering.
-
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use serde_json::Value;

@@ -1,24 +1,16 @@
-//! HippoRAG 2 Neurobiologically Inspired Associative Memory.
-//!
-//! Implements artificial hippocampal memory consolidation and recall using
-//! Personalized PageRank (PPR) over bipartite Entity-Passage knowledge graphs.
-//!
-//! Solves multi-hop cross-document reasoning in a single matrix-vector pass
-//! by discovering associative conceptual bridges without chained LLM prompts.
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssociativeHit {
     pub node_id: String,
-    pub node_type: String, // "Entity" | "Passage"
+    pub node_type: String,
     pub ppr_score: f64,
     pub is_direct_seed: bool,
 }
 
 pub struct HippoMemoryGraph {
-    nodes: HashMap<String, String>, // Node ID -> Node Type ("Entity", "Passage")
+    nodes: HashMap<String, String>,
     adjacency: HashMap<String, Vec<String>>,
     reverse_adjacency: HashMap<String, Vec<String>>,
 }
@@ -52,7 +44,6 @@ impl HippoMemoryGraph {
         self.reverse_adjacency.entry(id).or_default();
     }
 
-    /// Links an entity to a passage (bidirectional bipartite association).
     pub fn link_entity_to_passage(&mut self, entity_id: &str, passage_id: &str) {
         if self.nodes.contains_key(entity_id) && self.nodes.contains_key(passage_id) {
             self.adjacency
@@ -75,7 +66,6 @@ impl HippoMemoryGraph {
         }
     }
 
-    /// Links two entities directly (knowledge relation).
     pub fn link_entities(&mut self, entity_a: &str, entity_b: &str) {
         if self.nodes.contains_key(entity_a) && self.nodes.contains_key(entity_b) {
             self.adjacency
@@ -98,8 +88,6 @@ impl HippoMemoryGraph {
         }
     }
 
-    /// Executes Personalized PageRank (PPR) starting with probability mass
-    /// concentrated exclusively on the query seed entities.
     pub fn personalized_pagerank(
         &self,
         seed_entity_ids: &[String],
@@ -112,7 +100,6 @@ impl HippoMemoryGraph {
             return Vec::new();
         }
 
-        // Build personalization teleport vector: uniform probability over seed entities
         let mut p_vector: HashMap<String, f64> = HashMap::new();
         let seed_prob = 1.0 / seed_entity_ids.len() as f64;
         for seed in seed_entity_ids {
@@ -121,13 +108,11 @@ impl HippoMemoryGraph {
             }
         }
 
-        // Initial state equals personalization vector
         let mut ranks: HashMap<String, f64> = HashMap::new();
         for node in self.nodes.keys() {
             ranks.insert(node.clone(), *p_vector.get(node).unwrap_or(&0.0));
         }
 
-        // Power iteration
         for _ in 0..max_iterations {
             let mut new_ranks: HashMap<String, f64> = HashMap::new();
             let mut diff = 0.0;
@@ -174,7 +159,6 @@ impl HippoMemoryGraph {
             })
             .collect();
 
-        // Sort descending by associative score
         hits.sort_by(|a, b| {
             b.ppr_score
                 .partial_cmp(&a.ppr_score)

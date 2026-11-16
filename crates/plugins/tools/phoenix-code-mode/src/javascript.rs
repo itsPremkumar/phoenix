@@ -1,22 +1,3 @@
-//! The sandboxed JavaScript runtime that backs Code Mode.
-//!
-//! The runtime evaluates one script on a dedicated worker thread and gives it exactly two
-//! host capabilities:
-//!
-//! * `tools.call(name, arguments)` — a promise that resolves with the tool's JSON result.
-//! * `console.log(...)` — a bounded capture buffer that becomes part of the tool output.
-//!
-//! There is no filesystem, no shell, no network, no module loader and no timer. Everything
-//! the script can reach, it reaches through `tools.call`, and every one of those calls is
-//! dispatched by the host under the host's own policy, approval and timeout rules.
-//!
-//! The implementation is adapted from the Goose `code_execution` platform extension
-//! (`crates/goose/src/agents/platform_extensions/javascript.rs`), which is Copyright 2026
-//! Block, Inc. and licensed under the Apache License 2.0. The adaptation keeps the sandbox
-//! shape — a fresh Boa context per script, a bounded instruction budget, a separate worker
-//! thread and an explicit drain on cancellation — and replaces the host plumbing with
-//! Phoenix's. See `THIRD_PARTY_NOTICES.md` and `licenses/Apache-2.0-Goose.txt`.
-
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
@@ -40,56 +21,35 @@ use futures_util::{FutureExt, StreamExt};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// The future a host tool dispatch returns.
 pub type ToolFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 
-/// The callback a script uses to reach a host tool.
-///
-/// The callback is the whole trust boundary: it receives the tool name and the arguments
-/// the script chose, and it is the host's job to decide whether that call may run.
 pub type ToolCallback = Arc<dyn Fn(String, Value) -> ToolFuture + Send + Sync>;
 
-/// The number of instructions one script may execute.
-///
-/// The counter is context-wide, so it also bounds the synchronous promise continuations
-/// that a per-loop limit would let run forever.
 pub const INSTRUCTION_LIMIT: usize = 2_000_000;
 
-/// The number of loop iterations one script may run.
 pub const LOOP_ITERATION_LIMIT: u64 = 100_000;
 
-/// The deepest call chain one script may build.
 pub const RECURSION_LIMIT: usize = 128;
 
-/// The largest JSON value that may cross the host boundary, in bytes.
 pub const OUTPUT_LIMIT: usize = 1_000_000;
 
-/// The deepest JSON value that may cross the host boundary.
 pub const JSON_DEPTH_LIMIT: usize = 64;
 
-/// The largest number of JSON items that may cross the host boundary.
 pub const JSON_ITEM_LIMIT: usize = 10_000;
 
-/// The promise budget one script evaluation may consume.
 pub const PROMISE_BUDGET: u32 = 1_024;
 
-/// How long a cancelled script may take to release its in-flight calls.
 pub const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// How long a cancelled or timed-out script may take to release its worker.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The message shown when a script produces more output than the limit allows.
 pub const OUTPUT_LIMIT_ERROR: &str =
     "Output limit exceeded; return or log only information needed for the next step";
 
-/// The marker appended to an error that was cut short by the output limit.
 const ERROR_TRUNCATED: &str = "\n[Error truncated: output limit exceeded]";
 
-/// The path reported in JavaScript stack traces.
 pub const SCRIPT_PATH: &str = "code_mode.js";
 
-/// Cut an error down to the output limit, marking that it was cut.
 pub fn limit_error(mut error: String) -> String {
     if error.len() > OUTPUT_LIMIT {
         let mut end = OUTPUT_LIMIT - ERROR_TRUNCATED.len();
@@ -102,7 +62,6 @@ pub fn limit_error(mut error: String) -> String {
     error
 }
 
-/// A bounded byte buffer. Writes past the limit fail instead of growing.
 #[derive(Default)]
 struct Output {
     bytes: Vec<u8>,
@@ -132,13 +91,11 @@ impl Write for Output {
     }
 }
 
-/// The host state a script reaches through its globals.
 struct HostState {
     callback: ToolCallback,
     output: Output,
 }
 
-/// The microtask queue. Boa hands jobs to the executor; the worker drains them.
 #[derive(Default)]
 struct Jobs(RefCell<VecDeque<Job>>);
 
@@ -154,11 +111,6 @@ impl JobExecutor for Jobs {
     }
 }
 
-/// Convert a JavaScript value into JSON.
-///
-/// Functions, symbols and cyclic objects have no JSON form, and a deep or wide value would
-/// cost the host more context than it is worth, so each of those is an error rather than a
-/// silent truncation.
 fn json_value(value: &JsValue, context: &mut Context) -> JsResult<Option<Value>> {
     fn convert(
         value: &JsValue,
@@ -227,7 +179,6 @@ fn json_value(value: &JsValue, context: &mut Context) -> JsResult<Option<Value>>
     convert(value, context, &mut HashSet::new(), &mut remaining, 0)
 }
 
-/// `tools.call(name, arguments)` — the one way a script reaches a host tool.
 async fn call_tool(
     _: &JsValue,
     args: &[JsValue],
@@ -273,7 +224,6 @@ async fn call_tool(
     JsValue::from_json(&result, &mut context.borrow_mut())
 }
 
-/// `console.log(...)` and friends — captured, bounded, and returned to the model.
 fn console(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let line = args
         .iter()
@@ -302,7 +252,6 @@ fn console(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsV
     Ok(JsValue::undefined())
 }
 
-/// Run one script to completion on the worker thread.
 async fn evaluate(
     code: &str,
     callback: ToolCallback,
@@ -435,11 +384,6 @@ async fn evaluate(
     result
 }
 
-/// Execute one Code Mode script.
-///
-/// The script runs on its own worker thread so that a script which never yields cannot
-/// block the caller's runtime. The worker holds a slot for as long as it runs, so a
-/// runaway script cannot exhaust the machine's threads.
 pub async fn execute(
     code: String,
     callback: ToolCallback,
@@ -470,7 +414,6 @@ pub async fn execute(
     std::thread::Builder::new()
         .name("phoenix-code-mode".into())
         .spawn(move || {
-            // The worker keeps its slot even if the caller stops waiting for it.
             let _permit = permit;
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -495,8 +438,6 @@ pub async fn execute(
                             }
                         };
                         worker_dispatch.cancel();
-                        // Let dispatched tools observe cancellation and clean up before
-                        // their futures are dropped.
                         let _ = tokio::time::timeout(DRAIN_TIMEOUT, &mut execution).await;
                         result
                     })
@@ -510,7 +451,6 @@ pub async fn execute(
         _ = cancellation.cancelled() => {
             dispatch.cancel();
             stop_worker.cancel();
-            // Synchronous Boa work may not yield; do not wait indefinitely for it.
             let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, receiver).await;
             Err("Execution cancelled".into())
         }
@@ -552,9 +492,6 @@ mod tests {
         execute(
             code.into(),
             echo(),
-            // The budget is generous on purpose: these tests are about what a program
-            // does, not about how fast it does it, and a loaded machine must not turn a
-            // semantic assertion into a timing failure.
             Duration::from_secs(10),
             CancellationToken::new(),
             CancellationToken::new(),

@@ -1,61 +1,36 @@
-//! The predictor: when does this usually happen, and when should the agent
-//! speak about it?
-//!
-//! The predictor is deliberately boring: Laplace-smoothed hour-of-day and
-//! weekday histograms per signature and per kind, no learned weights, no model
-//! calls. It exists to answer three questions the policy gate and the brief
-//! scheduler keep asking:
-//!
-//! * is *now* a good moment to deliver a card about `X`?
-//! * when will `X` probably need attention next?
-//! * which hour should the daily brief land on?
-//!
-//! Thin data yields no opinion (`None`), and an opinion always carries its
-//! strength so callers can weigh it against rules.
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Hours in a day, the histogram's bucket count.
 pub const HOURS: usize = 24;
 
-/// Weekdays in a week.
 pub const WEEKDAYS: usize = 7;
 
-/// How many observations of one key are needed before the predictor has an
-/// opinion about it.
 pub const MIN_OBSERVATIONS: u64 = 5;
 
-/// The pseudo-count Laplace smoothing adds to every bucket.
 const SMOOTHING: f64 = 1.0;
 
-/// An hour-of-day histogram with Laplace smoothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct HourHistogram {
     counts: [u32; HOURS],
 }
 
 impl HourHistogram {
-    /// Record one observation at `hour` (0..=23). Anything else is ignored.
     pub fn observe(&mut self, hour: u32) {
         if (hour as usize) < HOURS {
             self.counts[hour as usize] += 1;
         }
     }
 
-    /// The raw observation total.
     pub fn total(&self) -> u64 {
         self.counts.iter().map(|count| u64::from(*count)).sum()
     }
 
-    /// The Laplace-smoothed probability of hour `hour`.
     pub fn probability(&self, hour: u32) -> f64 {
         let raw = self.counts.get(hour as usize).copied().unwrap_or(0) as f64;
         (raw + SMOOTHING) / (self.total() as f64 + f64::from(HOURS as u32))
     }
 
-    /// The hour with the most observations, ties broken by the earlier hour.
     pub fn peak_hour(&self) -> Option<u32> {
         let total = self.total();
         if total == 0 {
@@ -71,49 +46,37 @@ impl HourHistogram {
     }
 }
 
-/// A weekday histogram, indexed Monday = 0 .. Sunday = 6 (chrono's numbering).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct WeekdayHistogram {
     counts: [u32; WEEKDAYS],
 }
 
 impl WeekdayHistogram {
-    /// Record one observation at `weekday` (chrono: Mon = 0 .. Sun = 6).
     pub fn observe(&mut self, weekday: u32) {
         if (weekday as usize) < WEEKDAYS {
             self.counts[weekday as usize] += 1;
         }
     }
 
-    /// The raw observation total.
     pub fn total(&self) -> u64 {
         self.counts.iter().map(|count| u64::from(*count)).sum()
     }
 
-    /// The Laplace-smoothed probability of `weekday`.
     pub fn probability(&self, weekday: u32) -> f64 {
         let raw = self.counts.get(weekday as usize).copied().unwrap_or(0) as f64;
         (raw + SMOOTHING) / (self.total() as f64 + f64::from(WEEKDAYS as u32))
     }
 }
 
-/// The learned temporal habits of an installation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HabitModel {
-    /// Per-signature hour histograms: when this exact thing tends to happen.
     pub by_signature: HashMap<String, HourHistogram>,
-    /// Per-kind hour histograms: when this kind of thing tends to happen.
     pub by_kind: HashMap<String, HourHistogram>,
-    /// Per-kind weekday histograms.
     pub weekday_by_kind: HashMap<String, WeekdayHistogram>,
-    /// Total observations folded in, across all keys.
     pub observations: u64,
 }
 
 impl HabitModel {
-    /// Fold in one occurrence: which signature, which kind, at which local hour
-    /// (0..=23) and weekday (chrono numbering). The engine passes local time so
-    /// the model learns the user's day, not the server's.
     pub fn observe(&mut self, signature: &str, kind: &str, hour: u32, weekday: u32) {
         self.by_signature
             .entry(signature.to_string())
@@ -130,9 +93,6 @@ impl HabitModel {
         self.observations += 1;
     }
 
-    /// The strength of the predictor's opinion about a signature, 0..=1:
-    /// n / (n + 10), so five observations are a third of an opinion and fifty
-    /// are nearly a whole one.
     pub fn strength(&self, signature: &str) -> f64 {
         let n = self
             .by_signature
@@ -145,8 +105,6 @@ impl HabitModel {
         n as f64 / (n as f64 + 10.0)
     }
 
-    /// The hour this signature most often needs attention, with its strength,
-    /// or `None` while the data is too thin to have an opinion.
     pub fn preferred_hour(&self, signature: &str) -> Option<(u32, f64)> {
         let histogram = self.by_signature.get(signature)?;
         if histogram.total() < MIN_OBSERVATIONS {
@@ -156,8 +114,6 @@ impl HabitModel {
         Some((peak, self.strength(signature)))
     }
 
-    /// How good `hour` is for delivering news about `signature`, 0..=1, relative
-    /// to the signature's own best hour. `None` while the data is too thin.
     pub fn moment_score(&self, signature: &str, hour: u32) -> Option<f64> {
         let histogram = self.by_signature.get(signature)?;
         if histogram.total() < MIN_OBSERVATIONS {
@@ -171,12 +127,6 @@ impl HabitModel {
         Some((histogram.probability(hour) / peak_probability).clamp(0.0, 1.0))
     }
 
-    /// The next hour at or after `from_hour` (wrapping past midnight) at which
-    /// this signature plausibly needs attention again: the first hour whose
-    /// probability is at least half the signature's peak probability.
-    ///
-    /// Returns `None` while the data is too thin — the predictor stays out of
-    /// the way until it has seen the rhythm at least `MIN_OBSERVATIONS` times.
     pub fn next_expected_hour(
         &self,
         signature: &str,
@@ -204,16 +154,11 @@ impl HabitModel {
     }
 }
 
-/// One prediction the model is willing to stand behind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prediction {
-    /// The signature the prediction is about.
     pub signature: String,
-    /// The predicted local hour, 0..=23.
     pub hour: u32,
-    /// The smoothed probability of that hour.
     pub probability: f64,
-    /// How much data stands behind the prediction, 0..=1.
     pub strength: f64,
 }
 
@@ -223,7 +168,6 @@ mod tests {
 
     fn learned_model() -> HabitModel {
         let mut model = HabitModel::default();
-        // A signature that always shows up at 9 in the morning, six times.
         for _ in 0..6 {
             model.observe("run-failed:nightly", "run_failed", 9, 0);
         }
@@ -291,7 +235,6 @@ mod tests {
         let mut model = HabitModel::default();
         model.observe("s", "k", 25, 9);
         model.observe("s", "k", 3, 2);
-        // The out-of-range hour contributed nothing; the in-range one did.
         assert_eq!(model.by_signature["s"].total(), 1);
         assert_eq!(model.weekday_by_kind["k"].total(), 1);
         assert_eq!(model.observations, 2);

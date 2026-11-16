@@ -1,16 +1,3 @@
-//! Outbound peer delivery.
-//!
-//! Alpha ships an HTTP-first transport with an optional WebSocket retry. Phoenix does the
-//! same HTTP plane here, and adds two things Alpha does not have:
-//!
-//! * every attempt is *classified* (retryable vs terminal) and reported back, so a caller
-//!   can journal why a delivery failed instead of recording a bare `failed`;
-//! * the outcome is one of `delivered`, `failed`, `not_attempted`. There is no optimistic
-//!   "delivered" - a receipt is only ever written from a real HTTP result.
-//!
-//! The shared bearer is presented as `X-Alpha-Peer-Token` with the Alpha media type, so a
-//! Phoenix installation is a drop-in peer for an Alpha installation (and vice versa).
-
 use futures_util::{SinkExt, StreamExt};
 use phoenix_storage_surrealdb::peers::NETWORK_OWNER;
 use phoenix_storage_surrealdb::PeerRepository;
@@ -20,21 +7,15 @@ use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use url::Url;
 
-/// Alpha's peer media type. Not `application/json`: Alpha rejects the plain one.
 pub(crate) const PEER_MEDIA_TYPE: &str = "application/alpha-a2a+json";
-/// Alpha's per-envelope bound.
 pub(crate) const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
-/// The inbound path every Alpha-compatible peer serves.
 pub(crate) const INBOUND_PATH: &str = "/api/peer-network/inbound/messages";
 
 const MAX_ATTEMPTS: u32 = 3;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
-/// Deterministic backoff; no jitter, because a peer network is small and reproducible
-/// timing makes a delivery failure explainable from the journal alone.
 const BACKOFF_MS: [u64; 2] = [250, 750];
 
-/// Hosts that must never be dialled: they answer with instance credentials.
 const BLOCKED_HOSTS: [&str; 4] = [
     "169.254.169.254",
     "metadata.google.internal",
@@ -49,14 +30,11 @@ struct PeerEndpoints {
     websocket: Option<String>,
 }
 
-/// What happened to one outbound message.
 #[derive(Debug, Clone)]
 pub(crate) struct DeliveryOutcome {
-    /// `delivered`, `failed`, or `not_attempted`.
     pub state: &'static str,
     pub attempts: u32,
     pub latency_ms: u128,
-    /// Secret-free explanation, safe to persist and to return.
     pub detail: String,
 }
 
@@ -79,8 +57,6 @@ impl DeliveryOutcome {
         }
     }
 
-    /// Whether a receipt should be written for this outcome. `not_attempted` writes none:
-    /// there is no delivery event to describe.
     pub(crate) fn receipt_state(&self) -> Option<&'static str> {
         match self.state {
             "delivered" => Some("delivered"),
@@ -90,10 +66,6 @@ impl DeliveryOutcome {
     }
 }
 
-/// Build the inbound URL for a peer base address, keeping any path prefix.
-///
-/// Rejects anything that could be used to smuggle credentials or reach an instance
-/// metadata service, mirroring Alpha's endpoint validation.
 pub(crate) fn peer_inbound_url(base: &str) -> Result<String, String> {
     let trimmed = base.trim();
     if trimmed.is_empty() {
@@ -148,7 +120,6 @@ pub(crate) fn validate_peer_url(parsed: &Url, schemes: &[&str]) -> Result<(), St
     Ok(())
 }
 
-/// Resolve the address this installation should dial for a paired peer.
 async fn peer_addresses(
     repository: &Arc<dyn PeerRepository>,
     peer_id: &str,
@@ -193,12 +164,6 @@ async fn peer_addresses(
     Ok(endpoints)
 }
 
-/// The local installation's published agent id.
-///
-/// A peer authenticates the bearer and then requires the envelope's `sender_id` to equal
-/// the peer id it has on file for us. That id is our installation identity, never a
-/// per-user workspace owner, so it is resolved from the identity row that carries an
-/// `agent_id` (remote rows deliberately leave it unset).
 async fn local_agent_id(repository: &Arc<dyn PeerRepository>) -> Result<String, String> {
     let identities = repository
         .list_peer_identities(500)
@@ -218,10 +183,6 @@ async fn local_agent_id(repository: &Arc<dyn PeerRepository>) -> Result<String, 
         })
 }
 
-/// Build the Alpha wire envelope from a persisted peer message.
-///
-/// Only bounded, already-validated fields are copied. `direction` and `peer_id` stay
-/// local: they describe this side's bookkeeping and mean nothing to the receiver.
 pub(crate) fn wire_envelope(record: &Value, sender_id: &str) -> Value {
     serde_json::json!({
         "id": record.get("message_id").cloned().unwrap_or(Value::Null),
@@ -239,7 +200,6 @@ pub(crate) fn wire_envelope(record: &Value, sender_id: &str) -> Value {
     })
 }
 
-/// Deliver a persisted outbound peer message, resolving the wire envelope and identity.
 pub(crate) async fn deliver_message(
     repository: Option<&Arc<dyn PeerRepository>>,
     peer_id: &str,
@@ -257,12 +217,6 @@ pub(crate) async fn deliver_message(
     deliver_envelope(Some(repository), peer_id, &envelope).await
 }
 
-/// Deliver one envelope to a paired peer over HTTP.
-///
-/// The envelope must already be the Alpha shape (`id`, `protocol`, `protocol_version`,
-/// `kind`, `sender_id`, `recipients`, `conversation_id`, `text`, `payload`,
-/// `created_at`). The sender inside it is never trusted for authentication by the
-/// receiver; the bearer is.
 pub(crate) async fn deliver_envelope(
     repository: Option<&Arc<dyn PeerRepository>>,
     peer_id: &str,
@@ -271,8 +225,6 @@ pub(crate) async fn deliver_envelope(
     let Some(repository) = repository else {
         return DeliveryOutcome::skipped("no peer repository is configured for this installation");
     };
-    // Peer rows are installation-scoped, not principal-scoped: a pairing belongs to the
-    // machine, and `send_message` has already decided which conversation owner may send.
     let repository = repository.scoped_to(NETWORK_OWNER);
     let token = match repository.peer_outbound_token(peer_id).await {
         Ok(Some(token)) if !token.trim().is_empty() => token,
@@ -364,7 +316,6 @@ pub(crate) async fn deliver_envelope(
                     }
                 }
                 Err(error) => {
-                    // Transport errors are summarized without the shared bearer.
                     let retryable = error.is_timeout() || error.is_connect() || error.is_request();
                     let detail = if error.is_timeout() {
                         format!("peer timed out after {}s", ATTEMPT_TIMEOUT.as_secs())

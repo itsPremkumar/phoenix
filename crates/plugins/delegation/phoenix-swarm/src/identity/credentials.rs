@@ -1,11 +1,3 @@
-//! Credential issuance, rotation, revocation, and verification.
-//!
-//! A credential binds one owner + worker + swarm triple and a set of narrow [`CredentialScope`]s.
-//! The raw bearer token is returned to the caller exactly once; on the server we persist only
-//! `token_hash`, the hex HMAC-SHA256 of the credential id keyed by [`IdentityService::secret`].
-//! Verifying a token recomputes that HMAC and compares it in constant time, so we never store
-//! (and never need to compare) the raw token itself.
-
 use std::sync::Arc;
 
 use crate::config::SwarmConfig;
@@ -16,7 +8,6 @@ use crate::types::*;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-/// Compute `hex(HMAC-SHA256(secret, data))`.
 fn hmac_hex(secret: &str, data: &str) -> Result<String> {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
@@ -28,19 +19,13 @@ fn hmac_hex(secret: &str, data: &str) -> Result<String> {
     Ok(hex::encode(mac.finalize().into_bytes()))
 }
 
-/// Worker identity service: credentials plus the shared session operations defined in
-/// [`crate::identity::sessions`].
 pub struct IdentityService {
-    /// Backing durable store.
     pub store: Arc<dyn SwarmStore>,
-    /// Runtime limits and security windows.
     pub config: Arc<SwarmConfig>,
-    /// Server-side HMAC key used to verify bearer tokens. Never shared with workers.
     pub secret: String,
 }
 
 impl IdentityService {
-    /// Build a new identity service. `secret` is the HMAC key; any `Into<String>` works.
     pub fn new(
         store: Arc<dyn SwarmStore>,
         config: Arc<SwarmConfig>,
@@ -53,11 +38,6 @@ impl IdentityService {
         }
     }
 
-    /// Issue a short-lived credential bound to one owner + worker + swarm.
-    ///
-    /// Returns the persisted [`Credential`] and the raw bearer token
-    /// (`"{credential_id}.{hmac_hex}"`). Only `token_hash = hmac_hex` is stored; the raw
-    /// token is the caller's responsibility to deliver to the worker exactly once.
     pub async fn issue_credential(
         &self,
         owner_id: &str,
@@ -105,8 +85,6 @@ impl IdentityService {
         Ok((cred, raw_token))
     }
 
-    /// Rotate a credential: issue a fresh one with the same bindings and scopes, then revoke
-    /// the old one (reason `"rotated"`). The new credential records `rotated_from`.
     pub async fn rotate_credential(
         &self,
         credential_id: &str,
@@ -118,12 +96,10 @@ impl IdentityService {
             .await?
             .ok_or_else(|| SwarmError::NotFound(credential_id.to_string()))?;
 
-        // Revoke the predecessor first.
         self.store
             .revoke_credential(credential_id, now, "rotated")
             .await?;
 
-        // Issue a successor with identical bindings/scopes.
         let (mut new_cred, raw_token) = self
             .issue_credential(
                 &old.owner_id,
@@ -151,7 +127,6 @@ impl IdentityService {
         Ok((new_cred, raw_token))
     }
 
-    /// Revoke a credential by id, recording the human `reason`.
     pub async fn revoke_credential(
         &self,
         credential_id: &str,
@@ -183,12 +158,6 @@ impl IdentityService {
         Ok(())
     }
 
-    /// Verify a raw bearer token.
-    ///
-    /// The token must decode to a known credential id, present an HMAC matching the stored
-    /// `token_hash`, be usable at `now` (not revoked, not expired), and carry `scope`.
-    /// Otherwise returns [`SwarmError::CredentialInvalid`] (unknown/forged/expired/revoked)
-    /// or [`SwarmError::Unauthenticated`] (malformed or missing scope).
     pub async fn verify_token(
         &self,
         raw_token: &str,
@@ -205,7 +174,6 @@ impl IdentityService {
             .await?
             .ok_or_else(|| SwarmError::CredentialInvalid(cred_id.to_string()))?;
 
-        // Constant-time comparison against the stored HMAC.
         let expected = hmac_hex(&self.secret, cred_id)?;
         let matches = bool::from(expected.as_bytes().ct_eq(presented.as_bytes()));
         if !matches {

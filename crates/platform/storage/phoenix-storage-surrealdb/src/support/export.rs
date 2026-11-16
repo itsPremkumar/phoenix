@@ -1,12 +1,9 @@
-//! Bounded transcript export, format rendering, and repository-based import.
-
 use crate::Store;
 use crate::{ConversationRepository, MessageRow, RunRepository, ThreadRow};
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Export through the same repositories the running agent uses.
 pub async fn export_thread(
     store: &Store,
     thread_id: ThreadId,

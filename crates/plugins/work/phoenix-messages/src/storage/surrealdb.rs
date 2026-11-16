@@ -1,16 +1,3 @@
-//! SurrealDB storage adapter for Messages and Group Rooms.
-//!
-//! Rooms are `phoenix_group` rows and messages are `agent_message` rows. The
-//! plugin used to keep rooms, messages, direct messages and activity in four
-//! JSON blobs in the key/value area, beside the tables the rest of the product
-//! reads. The blobs are migrated once into the group graph and the one message
-//! table, and are left in place so a downgrade still sees them.
-//!
-//! A room message carries the whole [`ChatMessage`] in the message payload, so
-//! reactions, edits and forwards live with the message; its addressee is the
-//! room's group. A direct message is the same row without a group and with a
-//! recipient.
-
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use phoenix_core::Result;
@@ -35,10 +22,7 @@ impl SurrealMessagesStore {
     const MESSAGES_KEY: &'static str = "plugin.messages.messages.v1";
     const DM_KEY: &'static str = "plugin.messages.dms.v1";
     const ACTIVITY_KEY: &'static str = "plugin.messages.activity.v1";
-    /// The marker that says the blobs above have been copied into the tables.
     const MIGRATED_KEY: &'static str = "plugin.messages.migrated.v2";
-    /// How many rows a conversation query may scan. The service bounds the
-    /// limits it accepts; this bounds the migration-era transcripts.
     const MAX_MESSAGES: usize = 5_000;
 
     pub fn new(store: Store) -> Self {
@@ -49,10 +33,6 @@ impl SurrealMessagesStore {
         }
     }
 
-    /// Copy the plugin's old key/value blobs into the tables, once.
-    ///
-    /// The writes are upserts keyed by message id, so a failed run is safe to
-    /// repeat, and the marker is written only after every blob has been read.
     async fn migrate_once(&self) -> Result<()> {
         if self.migrated.load(Ordering::Acquire) {
             return Ok(());
@@ -98,12 +78,6 @@ impl SurrealMessagesStore {
         Ok(())
     }
 
-    /// The group a room name resolves to, if the room exists.
-    ///
-    /// A room is a group. The room the operator owns wins; a room no owner
-    /// claims is found by name, the same rule the host's group surface uses.
-    /// One room name is one group, so the conversation and the room it lives
-    /// in can never drift apart.
     async fn room_group(&self, name: &str) -> Result<Option<GroupRow>> {
         if let Some(group) = self
             .store
@@ -115,12 +89,6 @@ impl SurrealMessagesStore {
         Ok(self.store.get_group_by_name(name).await?)
     }
 
-    /// The owner a room's transcript belongs to.
-    ///
-    /// The transcript follows the room: a room that belongs to a principal
-    /// keeps its messages under that principal, and a room that belongs to
-    /// nobody keeps them under the local operator. The group graph resolves
-    /// the same owner, so both writers see one transcript.
     fn room_owner(&self, group: &GroupRow) -> String {
         group
             .owner_id
@@ -128,11 +96,6 @@ impl SurrealMessagesStore {
             .unwrap_or_else(|| self.store.owner_id().to_owned())
     }
 
-    /// The group id a room's messages are addressed to, and the store bound to
-    /// the owner that room belongs to.
-    ///
-    /// A message may have been written before its room row existed; the name
-    /// itself is then the stable address, and the message is not lost.
     async fn room_scope(&self, name: &str) -> Result<(String, Store)> {
         match self.room_group(name).await? {
             Some(group) => {
@@ -172,7 +135,6 @@ impl SurrealMessagesStore {
             .map(str::to_owned)
     }
 
-    /// Keep the group chat's policy keys and add the plugin's own.
     fn policy_document(mode: RoomMode, category: Option<&str>, existing: Option<&str>) -> String {
         let mut policy = existing.map(Self::policy_value).unwrap_or_else(|| json!({}));
         if let Some(object) = policy.as_object_mut() {
@@ -216,11 +178,8 @@ impl SurrealMessagesStore {
         })
     }
 
-    /// Create or update the group behind a room and sync its members.
     async fn write_room(&self, room: &GroupRoom) -> Result<GroupRow> {
         let owner = self.store.owner_id();
-        // The room is found the same way it is read, so a room the host's group
-        // surface created is updated here and never duplicated.
         let existing = self.room_group(&room.name).await?;
         let policy = Self::policy_document(
             room.mode.clone(),
@@ -328,14 +287,6 @@ impl SurrealMessagesStore {
         }
     }
 
-    /// Read a message back as the plugin's vocabulary.
-    ///
-    /// A row written by the group chat tool carries no `ChatMessage` payload;
-    /// its columns are enough to reconstruct the conversation entry, so both
-    /// writers share one transcript without either losing its own view.
-    ///
-    /// The room a message belongs to is the room the reader asked for: the
-    /// group id is an address, not a name.
     fn chat_message(row: &AgentMessageRow, room: Option<&str>) -> ChatMessage {
         if let Ok(mut message) = serde_json::from_str::<ChatMessage>(&row.payload) {
             if message.id.is_empty() {
@@ -392,7 +343,6 @@ impl SurrealMessagesStore {
         self.store.insert_group_activity(&row).await
     }
 
-    /// Seed the standard starter group rooms shown in Alpha (e.g. merge-src, merge-dst, general).
     pub async fn ensure_seed_rooms(&self) -> Result<()> {
         self.migrate_once().await?;
         let groups = self
@@ -458,8 +408,6 @@ impl MessagesPluginRepository for SurrealMessagesStore {
             .store
             .list_groups_for_owner(self.store.owner_id(), 10_000)
             .await?;
-        // A room no owner claims is still a room the operator can see: the
-        // host's group surface creates them that way.
         for group in self.store.list_groups(None, 10_000).await? {
             if group.owner_id.is_none() && !groups.iter().any(|owned| owned.id == group.id) {
                 groups.push(group);
@@ -488,9 +436,6 @@ impl MessagesPluginRepository for SurrealMessagesStore {
 
     async fn delete_room(&self, name: &str) -> Result<bool> {
         self.migrate_once().await?;
-        // The room is the group, and the group's transcript is addressed to it.
-        // Deleting the room therefore deletes the transcript with it, which is
-        // what the group graph has always done to a deleted room.
         match self.room_group(name).await? {
             Some(group) => self.store.delete_group(&group.id).await,
             None => Ok(false),
@@ -557,8 +502,6 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         let mut threads: std::collections::BTreeMap<String, Vec<ChatMessage>> =
             std::collections::BTreeMap::new();
         for row in &rows {
-            // A swarm post is addressed to a swarm, not a person, and must not
-            // become a direct-message thread.
             if row.group_id.is_some() || row.to_bot.is_none() {
                 continue;
             }
@@ -587,7 +530,6 @@ impl MessagesPluginRepository for SurrealMessagesStore {
         self.migrate_once().await?;
         let mut message = message.clone();
         if message.room_name.is_some() {
-            // A direct message has no room; keep the one address a DM can have.
             message.room_name = None;
         }
         self.store

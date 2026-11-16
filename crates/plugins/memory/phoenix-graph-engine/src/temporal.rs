@@ -1,20 +1,6 @@
-//! Bi-temporal validity and contradiction resolution, after Graphiti.
-//!
-//! Every relation carries two time axes:
-//!
-//! * **Domain time** — `valid_at`/`invalid_at`: when the fact became, and
-//!   stopped being, true in the world.
-//! * **System time** — `created_at`/`expired_at`: when Phoenix learned it, and
-//!   when Phoenix invalidated it.
-//!
-//! A new fact that contradicts a stored one (same triple, flipped polarity)
-//! **expires** the stored edge instead of deleting it, so the timeline of a
-//! subject stays queryable forever.
-
 use phoenix_storage_surrealdb::GraphRelationRow;
 use surrealdb::types::Datetime;
 
-/// The first 4-digit year a text mentions, within a sane range.
 pub fn year_hint(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     let mut windows = bytes.windows(4).enumerate();
@@ -34,15 +20,12 @@ pub fn year_hint(text: &str) -> Option<i64> {
     None
 }
 
-/// The datetime for midnight UTC on January 1st of a year, if it parses.
 pub fn datetime_from_year(year: i64) -> Option<Datetime> {
     format!("{year:04}-01-01T00:00:00Z")
         .parse::<Datetime>()
         .ok()
 }
 
-/// Whether a stored relation is the same triple as an incoming one: same
-/// endpoints (either direction) and the same predicate.
 pub fn same_triple(stored: &GraphRelationRow, from: &str, to: &str, predicate: &str) -> bool {
     if stored.predicate != predicate {
         return false;
@@ -51,8 +34,6 @@ pub fn same_triple(stored: &GraphRelationRow, from: &str, to: &str, predicate: &
         || (stored.from_entity == to && stored.to_entity == from)
 }
 
-/// Whether an incoming fact contradicts a stored one: same triple with a
-/// flipped polarity.
 pub fn contradicts(stored: &GraphRelationRow, incoming_polarity: &str) -> bool {
     stored.polarity != incoming_polarity
         && stored.expired_at.is_none()

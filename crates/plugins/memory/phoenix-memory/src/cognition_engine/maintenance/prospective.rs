@@ -1,12 +1,3 @@
-//! The prospective cue engine: memory of the future.
-//!
-//! Prospective memory is remembering to act when the moment comes — "when the
-//! release ships, tell the user" is a memory about an intention, not a fact. The
-//! store side already exists (`memory_prospective`); this module is the firing
-//! side: every turn, each pending intention's trigger is checked against the clock
-//! and the turn's text, and a fire is logged once, with a cooldown, so a keyword
-//! that appears in every step of a long task does not nag the agent on all of them.
-
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
@@ -14,17 +5,12 @@ use crate::cognition_engine::types::{
     CognitionError, CognitionResult, CueHit, CueKind, OwnerScope,
 };
 
-/// A prospective trigger: keywords to watch for, and an optional due time.
 #[derive(Debug, Clone, Default)]
 pub struct Trigger {
-    /// Lowercased keywords; any one of them can fire the intention.
     pub keywords: Vec<String>,
-    /// When the intention is due, RFC 3339.
     pub due_at: Option<String>,
 }
 
-/// Parse a trigger from its stored JSON. Anything unreadable is an empty trigger —
-/// a malformed cue must disable firing, never crash the turn.
 pub fn parse_trigger(json: &str) -> Trigger {
     let value: serde_json::Value = match serde_json::from_str(json) {
         Ok(value) => value,
@@ -49,7 +35,6 @@ pub fn parse_trigger(json: &str) -> Trigger {
     Trigger { keywords, due_at }
 }
 
-/// Whether any keyword appears in the text; returns the keyword and its byte offset.
 fn keyword_matches(text: &str, keywords: &[String]) -> Option<(String, usize)> {
     let lower = text.to_lowercase();
     keywords
@@ -58,20 +43,12 @@ fn keyword_matches(text: &str, keywords: &[String]) -> Option<(String, usize)> {
         .min_by_key(|(_, at)| *at)
 }
 
-/// What the cue engine did this turn.
 #[derive(Debug, Clone, Default)]
 pub struct CueEngineReport {
-    /// How many pending intentions were considered.
     pub scanned: usize,
-    /// The cues that fired.
     pub fired: Vec<CueHit>,
 }
 
-/// Check every pending intention and fire the cues that are due.
-///
-/// Firing logs the hit; it deliberately does not complete the intention. The agent
-/// decides whether the moment really arrived — a cue is a tap on the shoulder, not
-/// an action.
 pub async fn fire_due(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -119,8 +96,6 @@ pub async fn fire_due(
                 _ => continue,
             }
         } else if let Some((keyword, at)) = keyword_matches(turn_text, &trigger.keywords) {
-            // The offset came from the lowercased text, which can shift byte
-            // boundaries for some scripts; `get` yields None instead of panicking.
             let window = turn_text
                 .get(at.saturating_sub(30)..(at + 90).min(turn_text.len()))
                 .unwrap_or("");
@@ -146,7 +121,6 @@ pub async fn fire_due(
     Ok(report)
 }
 
-/// Render fired cues for a prompt.
 pub fn render(hits: &[CueHit]) -> String {
     hits.iter()
         .map(|hit| {

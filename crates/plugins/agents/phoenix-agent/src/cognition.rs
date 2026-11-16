@@ -1,24 +1,14 @@
-//! The cognition LLM adapter: the router as `CognitionLlm`.
-//!
-//! The cognition layer asks for plain completion-shaped answers (fact extraction,
-//! reflection, profile distillation) and must never know a router exists. This
-//! adapter is the whole seam: it builds the two-message request the auxiliary path
-//! already serves, with the same sixty-second ceiling the letta dream uses, so a
-//! cognition call cannot outlive the turn's patience.
-
 use phoenix_memory::cognition_engine::graph::CognitionLlm;
 use phoenix_models::ChatRequest;
 
 use crate::{Message, ModelRouter};
 
-/// A `ModelRouter` dressed as the cognition layer's completion trait.
 pub(super) struct RouterLlm {
     models: ModelRouter,
     model: String,
 }
 
 impl RouterLlm {
-    /// Wrap the runner's router and the model id the configuration resolved.
     pub(super) fn new(models: ModelRouter, model: String) -> Self {
         Self { models, model }
     }

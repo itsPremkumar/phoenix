@@ -1,5 +1,3 @@
-//! Cron job repositories over `brain_cron_job` and `brain_cron_job_run`.
-
 use chrono::{DateTime, Utc};
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
@@ -8,8 +6,6 @@ use crate::shim::db::models::{CronJob, CronJobPatch, CronJobRun};
 use crate::shim::db::repository::{encode_time, parse_time};
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// The engine row for one job (string timestamps; the model carries
-/// `DateTime`s for the call sites).
 #[derive(SurrealValue)]
 struct CronJobRow {
     record_id: String,
@@ -49,7 +45,6 @@ impl CronJobRow {
     }
 }
 
-/// Cron job reads and writes over `brain_cron_job`.
 pub struct CronJobRepository {
     pool: BrainStore,
 }
@@ -59,7 +54,6 @@ impl CronJobRepository {
         Self { pool }
     }
 
-    /// Insert a job row.
     pub async fn create(&self, job: &CronJob) -> Result<(), String> {
         self.pool
             .db()
@@ -93,7 +87,6 @@ impl CronJobRepository {
         Ok(())
     }
 
-    /// Every job, oldest first.
     pub async fn list_all(&self) -> Result<Vec<CronJob>, String> {
         let mut response = self
             .pool
@@ -106,7 +99,6 @@ impl CronJobRepository {
         take_jobs(response)
     }
 
-    /// One job by id, if present.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<CronJob>, String> {
         let mut response = self
             .pool
@@ -120,7 +112,6 @@ impl CronJobRepository {
         Ok(take_jobs(response)?.into_iter().next())
     }
 
-    /// One job by exact name, if present.
     pub async fn find_by_name(&self, name: &str) -> Result<Option<CronJob>, String> {
         let mut response = self
             .pool
@@ -134,8 +125,6 @@ impl CronJobRepository {
         Ok(take_jobs(response)?.into_iter().next())
     }
 
-    /// Apply a patch to a job; `Some(None)` clears a field, `None` leaves
-    /// it untouched. Unprovided fields are not written.
     pub async fn patch(&self, id: Uuid, patch: &CronJobPatch) -> Result<(), String> {
         let mut sets: Vec<String> = Vec::new();
         let mut builder = self.pool.db().query("");
@@ -190,8 +179,6 @@ impl CronJobRepository {
         Ok(())
     }
 
-    /// Enable the job and pull its next run to now: the scheduler picks it
-    /// up within a tick.
     pub async fn trigger_now(&self, id: &str) -> Result<bool, String> {
         let mut response = self
             .pool
@@ -212,7 +199,6 @@ impl CronJobRepository {
         Ok(!rows.is_empty())
     }
 
-    /// Stamp a completed run's bookkeeping on the job.
     pub async fn mark_ran(&self, id: Uuid, last_run_at: DateTime<Utc>) -> Result<(), String> {
         self.pool
             .db()
@@ -228,7 +214,6 @@ impl CronJobRepository {
         Ok(())
     }
 
-    /// Delete a job.
     pub async fn delete(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -242,7 +227,6 @@ impl CronJobRepository {
     }
 }
 
-/// Cron run history over `brain_cron_job_run`.
 pub struct CronJobRunRepository {
     pool: BrainStore,
 }
@@ -252,7 +236,6 @@ impl CronJobRunRepository {
         Self { pool }
     }
 
-    /// Append one run record.
     pub async fn record(
         &self,
         job_id: Uuid,
@@ -276,7 +259,6 @@ impl CronJobRunRepository {
         Ok(())
     }
 
-    /// The most recent runs, newest first.
     pub async fn list_recent(&self, limit: usize) -> Result<Vec<CronJobRun>, String> {
         let mut response = self
             .pool

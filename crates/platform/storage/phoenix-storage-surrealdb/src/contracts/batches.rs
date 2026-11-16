@@ -1,5 +1,3 @@
-//! Subagent batch execution and per-task result record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentBatch {
     pub id: String,
@@ -28,7 +26,6 @@ pub struct SubagentBatchTask {
     pub ended_at: Option<String>,
 }
 
-/// Batch/task updates and aggregate counters must commit together.
 #[async_trait::async_trait]
 pub trait BatchRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn BatchRepository>;

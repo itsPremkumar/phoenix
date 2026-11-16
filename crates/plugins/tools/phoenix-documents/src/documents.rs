@@ -1,15 +1,8 @@
-//! The document tools: parsing a file and generating one.
-//!
-//! The agent reads files of many kinds and produces files of a few. Both are native: the
-//! parsers are Rust libraries, the generators write the format directly, and neither
-//! needs a Python sidecar, an external converter or a network call.
-
 use std::path::{Path, PathBuf};
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
-/// The catalog entry for the document parser.
 pub fn parse_document_spec() -> ToolSpec {
     ToolSpec::new(
         "parse_document",
@@ -38,7 +31,6 @@ pub fn parse_document_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The catalog entry for the document generator.
 pub fn generate_document_spec() -> ToolSpec {
     ToolSpec::new(
         "generate_document",
@@ -90,7 +82,6 @@ pub fn generate_document_spec() -> ToolSpec {
     .with_categories(&["documents"])
 }
 
-/// Read a document from a path.
 pub fn execute_parse(path: &Path) -> ToolOutput {
     match crate::parse_path(path) {
         Ok(document) => {
@@ -127,7 +118,6 @@ pub fn execute_parse(path: &Path) -> ToolOutput {
     }
 }
 
-/// Write a document from a specification.
 pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
     let Some(object) = arguments.as_object() else {
         return ToolOutput::error("arguments must be a JSON object");
@@ -171,7 +161,6 @@ pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
     }
 }
 
-/// The path an argument names, resolved inside the workspace.
 pub fn resolve(root: &Path, arguments: &Value) -> Result<PathBuf, String> {
     let path = arguments
         .get("path")
@@ -181,8 +170,6 @@ pub fn resolve(root: &Path, arguments: &Value) -> Result<PathBuf, String> {
         return Err("`path` must be non-empty and at most 4096 bytes".to_string());
     }
     let candidate = Path::new(path);
-    // An absolute path is refused on every platform, and the check does not rely on
-    // `Path::is_absolute`, which does not recognise a POSIX path on Windows.
     let looks_absolute = candidate.is_absolute()
         || path.starts_with('/')
         || path.starts_with('\\')

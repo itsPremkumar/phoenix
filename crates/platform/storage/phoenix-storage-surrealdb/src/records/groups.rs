@@ -1,5 +1,3 @@
-//! Group directory, membership, claims, goals, messages, and event record types.
-
 #[derive(Debug, Clone, PartialEq, Eq, serde :: Serialize, serde :: Deserialize)]
 pub struct GroupRow {
     pub id: String,

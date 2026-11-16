@@ -1,46 +1,18 @@
-//! The autonomous AI software enterprise.
-//!
-//! A company of agents is still an organization, so the parts that make one work are
-//! the parts any software enterprise needs:
-//!
-//! * **A C-Suite hierarchy.** Decisions travel chief to chief, never sideways. A chief
-//!   who is told who reports to them knows exactly whose instruction outranks theirs.
-//! * **A mission-to-sprint DAG.** A mission becomes sprints, a sprint becomes tasks,
-//!   and the edges say which task blocks which. A cycle in that DAG is refused: two
-//!   tasks that block each other are not work, they are a deadlock.
-//! * **RFC or blackboard consensus.** A change that everybody must accept is an RFC
-//!   with a quorum; a shared working surface is a blackboard with notes attached. A
-//!   consensus is a count of the votes, not a feeling.
-//! * **A token treasury with circuit breakers.** Agents draw on the treasury, the
-//!   treasury has a rate of draw, and a draw that runs too hot trips the breaker: the
-//!   enterprise stops spending before it is broke.
-//! * **Multi-sig release attestations.** A release is attested by more than one
-//!   signer, and the attestation is refused until enough signers have signed.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-// ---- the C-Suite -----------------------------------------------------------
-
-/// The chiefs. Every chief except the CEO has a chain that ends at the CEO.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Chief {
-    /// The head of the enterprise; reports to nobody.
     Ceo,
-    /// The head of engineering.
     Cto,
-    /// The keeper of the treasury.
     Cfo,
-    /// The head of running things.
     Coo,
-    /// The counsel.
     Clo,
 }
 
 impl Chief {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             Chief::Ceo => "ceo",
@@ -51,7 +23,6 @@ impl Chief {
         }
     }
 
-    /// Who the chief reports to. The CEO reports to nobody and needs no approval.
     pub fn reports_to(self) -> Option<Chief> {
         match self {
             Chief::Ceo => None,
@@ -59,14 +30,11 @@ impl Chief {
         }
     }
 
-    /// Whether a decision may be taken without the parent's approval.
     pub fn may_act_alone(self) -> bool {
         self.reports_to().is_none()
     }
 }
 
-/// The hierarchy read from scratch: a chief with a cyclic chain would approve their
-/// own instruction.
 pub fn hierarchy_sane() -> bool {
     for chief in [Chief::Cto, Chief::Cfo, Chief::Coo, Chief::Clo] {
         let mut seen = 0usize;
@@ -82,22 +50,12 @@ pub fn hierarchy_sane() -> bool {
     true
 }
 
-// ---- the mission DAG -------------------------------------------------------
-
-/// An edge of the DAG: `from` must finish before `to` may start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Depends {
-    /// The task that must finish first.
     pub from: String,
-    /// The task that waits for it.
     pub to: String,
 }
 
-/// Whether a DAG of dependencies has a cycle.
-///
-/// A cycle is a deadlock, so it is refused at plan time. The traversal is depth-first
-/// with the classic three-colour marking; a task that is reached while it is still
-/// being walked is inside a cycle.
 pub fn dag_has_cycle(tasks: &[String], edges: &[Depends]) -> bool {
     let ids: std::collections::BTreeSet<&str> = tasks.iter().map(|task| task.as_str()).collect();
     for task in &ids {
@@ -142,36 +100,23 @@ fn walk<'a>(
     false
 }
 
-// ---- consensus -------------------------------------------------------------
-
-/// One vote on an RFC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RfcVote {
-    /// Yes.
     Yes,
-    /// No, with the reason.
     No(String),
-    /// Nobody has answered yet.
     Abstain,
 }
 
-/// One RFC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rfc {
-    /// The RFC's identifier.
     pub id: String,
-    /// What is being proposed.
     pub title: String,
-    /// The body.
     pub body: String,
-    /// The votes, by who cast them.
     pub votes: BTreeMap<String, RfcVote>,
-    /// How many yeses the RFC needs.
     pub quorum: usize,
 }
 
-/// The state of an RFC, decided by counting.
 pub fn rfc_decision(rfc: &Rfc) -> RfcVerdict {
     let yes = rfc
         .votes
@@ -192,67 +137,42 @@ pub fn rfc_decision(rfc: &Rfc) -> RfcVerdict {
     }
 }
 
-/// What the count says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RfcVerdict {
-    /// Enough yeses.
     Accepted {
-        /// How many yeses.
         yes: usize,
-        /// How many noes.
         no: usize,
     },
-    /// Someone said no.
     Rejected {
-        /// How many yeses.
         yes: usize,
-        /// How many noes.
         no: usize,
     },
-    /// Not enough votes either way.
     Open {
-        /// How many yeses.
         yes: usize,
-        /// How many noes.
         no: usize,
     },
 }
 
-/// One note on the blackboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlackboardNote {
-    /// The note's id.
     pub id: String,
-    /// Who wrote it.
     pub author: String,
-    /// What it says.
     pub note: String,
-    /// When it was written, in seconds since the epoch.
     pub at: i64,
 }
 
-/// Blackboard consensus: the notes that agree outnumber the notes that do not, and a
-/// lone voice is not a consensus regardless of how loud it is.
 pub fn blackboard_consensus(notes: &[BlackboardNote], min_distinct_authors: usize) -> bool {
     let authors: std::collections::BTreeSet<&str> =
         notes.iter().map(|note| note.author.as_str()).collect();
     authors.len() >= min_distinct_authors.max(1) && !notes.is_empty()
 }
 
-// ---- the treasury ----------------------------------------------------------
-
-/// The treasury's policy.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TreasuryPolicy {
-    /// The treasury holds this many tokens in total.
     pub capacity: u64,
-    /// The most one draw may take.
     pub max_draw: u64,
-    /// The most that may be drawn in one window.
     pub window_draw: u64,
-    /// How long the window is, in seconds.
     pub window_secs: u64,
-    /// The fraction of the window's draw after which the breaker trips.
     pub breaker_fraction: f64,
 }
 
@@ -268,46 +188,32 @@ impl Default for TreasuryPolicy {
     }
 }
 
-/// The result of a draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DrawOutcome {
-    /// The draw was granted.
     Granted,
-    /// The breaker has already tripped.
     BreakerTripped,
-    /// The draw is larger than the single-draw limit.
     TooLarge,
-    /// The treasury is empty.
     Empty,
 }
 
 impl DrawOutcome {
-    /// Whether the tokens may be spent.
     pub fn granted(self) -> bool {
         self == DrawOutcome::Granted
     }
 }
 
-/// One draw the simulation plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreasuryDraw {
-    /// How many tokens the draw takes.
     pub amount: u64,
-    /// When the draw happened, in milliseconds since the epoch.
     pub at: i64,
 }
 
-/// The treasury itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Treasury {
-    /// The policy.
     pub policy: TreasuryPolicy,
-    /// What remains.
     pub remaining: u64,
-    /// The draws of the current window, newest first.
     pub window: Vec<(i64, u64)>,
-    /// Whether the breaker is tripped and when it resets.
     pub breaker_until: Option<i64>,
 }
 
@@ -324,7 +230,6 @@ impl Default for Treasury {
 }
 
 impl Treasury {
-    /// Try to draw tokens.
     pub fn draw(&mut self, amount: u64, now: i64) -> DrawOutcome {
         if let Some(until) = self.breaker_until {
             if now < until {
@@ -356,21 +261,14 @@ impl Treasury {
     }
 }
 
-// ---- the release attestations ---------------------------------------------
-
-/// A release attestation: signatures over what is being released.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseAttestation {
-    /// What is being released.
     pub subject: String,
-    /// The version being released to.
     pub version: String,
-    /// The signers, with what they signed.
     pub signatures: BTreeMap<String, String>,
 }
 
 impl ReleaseAttestation {
-    /// A fresh attestation with no signatures.
     pub fn begin(subject: impl Into<String>, version: impl Into<String>) -> Self {
         Self {
             subject: subject.into(),
@@ -379,10 +277,6 @@ impl ReleaseAttestation {
         }
     }
 
-    /// A signer signs.
-    ///
-    /// The signer signs the release, and only the release: a signature is recorded once,
-    /// and a signer signing twice rewrites their own signature, not anyone else's.
     pub fn sign(&mut self, signer: &str, digest: &str) {
         self.signatures
             .entry(signer.to_string())
@@ -390,11 +284,6 @@ impl ReleaseAttestation {
             .or_insert_with(|| digest.to_string());
     }
 
-    /// Whether the attestation has enough signatures.
-    ///
-    /// The needed count is the *minimum* n-of-m; the release is attested when at least
-    /// that many distinct signers have signed and every signature matches the digest
-    /// being checked against.
     pub fn is_attested(&self, needed: usize, digest: &str) -> ReleaseCheck {
         let distinct = self.signatures.len();
         if distinct < needed.max(1) {
@@ -418,25 +307,17 @@ impl ReleaseAttestation {
     }
 }
 
-/// The check's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReleaseCheck {
-    /// Enough signers matched.
     Attested {
-        /// Who signed.
         signed_by: Vec<String>,
     },
-    /// Not enough signatures yet.
     NotEnough {
-        /// How many have signed.
         have: usize,
-        /// How many are needed.
         need: usize,
     },
-    /// Someone signed something else.
     Mismatch {
-        /// The signers whose signature does not match.
         mismatched: Vec<String>,
     },
 }
@@ -543,7 +424,6 @@ mod tests {
     fn the_treasury_breaks_before_it_breaks() {
         let mut treasury = Treasury::default();
         assert!(treasury.draw(50_000, 0).granted());
-        // The breaker trips before the window is fully drawn.
         let mut thought = false;
         for second in 1..100 {
             if !treasury.draw(50_000, second).granted() {
@@ -552,9 +432,7 @@ mod tests {
             }
         }
         assert!(thought, "the breaker never tripped");
-        // Nothing may be drawn while the breaker is tripped.
         assert_eq!(treasury.draw(1, 3_000), DrawOutcome::BreakerTripped);
-        // After the window, the breaker resets.
         assert!(treasury.draw(10_000, 10_000_000).granted());
     }
 

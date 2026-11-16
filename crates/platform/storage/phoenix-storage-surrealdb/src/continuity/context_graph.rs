@@ -1,12 +1,6 @@
-//! Canonical Context Graph Model.
-//!
-//! Preserves typed entities, bi-temporal facts, decisions, commitments,
-//! and provenance across heterogeneous platforms.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Type of entity represented in the context graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextEntityKind {
@@ -24,7 +18,6 @@ pub enum ContextEntityKind {
     Commit,
 }
 
-/// Sensitivity classification for security and DLP filtering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextSensitivity {
@@ -34,7 +27,6 @@ pub enum ContextSensitivity {
     RestrictedPrivate,
 }
 
-/// A node in the context graph.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextEntity {
     pub id: String,
@@ -48,7 +40,6 @@ pub struct ContextEntity {
     pub updated_at: DateTime<Utc>,
 }
 
-/// A bi-temporal extracted claim or factual statement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextFact {
     pub fact_id: String,
@@ -59,16 +50,12 @@ pub struct ContextFact {
     pub confidence: f64,
     pub source_uri: String,
     pub sensitivity: ContextSensitivity,
-    /// When the fact became true in reality.
     pub valid_from: DateTime<Utc>,
-    /// When the fact ceased to be true, if superseded.
     pub valid_until: Option<DateTime<Utc>>,
-    /// When Phoenix observed and ingested this fact.
     pub observed_at: DateTime<Utc>,
     pub verified_by_user: bool,
 }
 
-/// An extracted decision made during team discussions or meetings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextDecision {
     pub decision_id: String,
@@ -77,12 +64,11 @@ pub struct ContextDecision {
     pub title: String,
     pub rationale: String,
     pub owner_user_id: Option<String>,
-    pub status: String, // 'proposed' | 'accepted' | 'deprecated' | 'superseded'
+    pub status: String,
     pub source_thread_ref: String,
     pub decided_at: DateTime<Utc>,
 }
 
-/// An extracted action item or commitment made by an agent or person.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextCommitment {
     pub commitment_id: String,
@@ -95,7 +81,6 @@ pub struct ContextCommitment {
     pub created_at: DateTime<Utc>,
 }
 
-/// Directed typed relationship linking context nodes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextLink {
     pub link_id: String,

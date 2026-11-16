@@ -1,13 +1,9 @@
-//! Host/runtime contracts and durable correlation, not an agent implementation.
-
 use serde::{Deserialize, Serialize};
 
 fn local_scope() -> String {
     "local".into()
 }
 
-/// Explicit owner/workspace/project identity. Source-local actors never become
-/// host owners; the authenticated host selects this scope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RuntimeScope {
@@ -50,8 +46,6 @@ impl RuntimeScope {
     }
 }
 
-/// Immutable correlation from an accepted ticket/assignment to an actual
-/// canonical run. The host writes this before model/tool execution.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AssignmentRuntimeBinding {
@@ -92,8 +86,6 @@ impl AssignmentRuntimeBinding {
     }
 }
 
-/// A view over the canonical usage repository. These values are not a second
-/// cost ledger and cannot be supplied by a model report.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TicketUsage {

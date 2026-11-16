@@ -1,5 +1,3 @@
-//! Account, session, and personal-token persistence on SurrealDB.
-
 use crate::{
     IdentityRepository, OwnedResource, Ownership, OwnershipRepository, PersonalAccessTokenRow,
     PersonalAccessTokenSummary, SessionRow, UserRow, LEGACY_OWNER, LOCAL_OWNER_SCOPE,
@@ -521,14 +519,6 @@ impl OwnershipRepository for SurrealIdentityRepository {
             Some(owner) if principal.can_own_resources() && owner == principal.id.to_string() => {
                 Ok(Ownership::Owned)
             }
-            // The local operator (authentication disabled, no accounts) records
-            // ownership under the shared local scope rather than a principal id:
-            // `resolve_owner` writes `owner_scope_for_principal`'s value for a
-            // principal that cannot own resources. Only a local principal ever maps
-            // to that scope, so a resource recorded there belongs to the machine's
-            // operator and to no other account. Without this arm, the default
-            // local-first install answered 403 on its own threads'
-            // ownership-gated routes (browser navigation among them).
             Some(owner) if !principal.can_own_resources() && owner == LOCAL_OWNER_SCOPE => {
                 Ok(Ownership::Owned)
             }
@@ -676,10 +666,7 @@ mod ownership_check_tests {
         Principal::user(UserId::from_uuid(uuid::Uuid::new_v4()), email, roles)
     }
 
-    /// Derive the record id a label maps to, so setup and assertions use one key.
     fn thread_record_id(label: &str) -> String {
-        // The same FNV-1a derivation the automation runtime uses for named threads;
-        // the uuid crate's v5 feature is not enabled here.
         let mut hash: u64 = 1469598103934665603;
         for byte in label.as_bytes() {
             hash ^= u64::from(*byte);
@@ -712,11 +699,6 @@ mod ownership_check_tests {
         assert!(recorded, "the thread row exists, so the owner can be set");
     }
 
-    /// The default local-first install: authentication disabled, no accounts, so the
-    /// operator's resources are recorded under the shared local scope. The operator
-    /// must read that scope back as their own; the ownership-gated routes (browser
-    /// navigation among them) answered 403 on their own threads before this
-    /// equivalence existed.
     #[tokio::test]
     async fn the_local_operator_owns_resources_recorded_in_the_local_scope() {
         let repos = repositories().await;
@@ -734,8 +716,6 @@ mod ownership_check_tests {
         }
     }
 
-    /// Isolation preserved: a signed-in user is foreign to the local operator's
-    /// workspace, owns their own record, and stays foreign to another user.
     #[tokio::test]
     async fn user_accounts_stay_isolated_from_the_local_scope_and_each_other() {
         let repos = repositories().await;

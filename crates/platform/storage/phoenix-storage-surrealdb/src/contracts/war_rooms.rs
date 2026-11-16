@@ -1,5 +1,3 @@
-//! War-room deliberation, contribution records, and transcript repository contract.
-
 use phoenix_core::Result;
 
 #[async_trait::async_trait]

@@ -1,30 +1,9 @@
-//! A bounded JSON Schema validator.
-//!
-//! Phoenix validates a *declared* schema before it asks a model to satisfy it, and validates
-//! the model's *answer* against the same schema afterwards. Both uses need the same
-//! guarantee, and neither needs the whole specification.
-//!
-//! The supported subset is: `type` (including a list), `properties`, `required`,
-//! `additionalProperties`, `items`, `enum`, `const`, `minimum`, `maximum`, `exclusiveMinimum`,
-//! `exclusiveMaximum`, `minLength`, `maxLength`, `pattern`, `minItems`, `maxItems`,
-//! `minProperties`, `maxProperties`, `anyOf`, `oneOf`, `allOf` and `not`.
-//!
-//! Anything a schema says that this validator does not understand is **ignored**, never
-//! treated as a failure. A schema with an unsupported keyword still validates the parts this
-//! validator understands, so adding a keyword upstream cannot silently break a recipe.
-//!
-//! The one thing that is *not* ignored is a malformed schema: `validate_schema` reports the
-//! problem, so a recipe cannot declare a schema that could never be satisfied.
-
 use regex::Regex;
 use serde_json::Value;
 
-/// A schema validation failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaViolation {
-    /// The path to the offending value, e.g. `$.items[0].name`.
     pub path: String,
-    /// What is wrong.
     pub message: String,
 }
 
@@ -34,7 +13,6 @@ impl std::fmt::Display for SchemaViolation {
     }
 }
 
-/// Check that a schema is well-formed, reporting the first problem found.
 pub fn validate_schema(schema: &Value) -> Result<(), String> {
     let mut violations = Vec::new();
     check_schema(schema, "#", &mut violations);
@@ -100,14 +78,12 @@ fn is_known_type(name: &str) -> bool {
     )
 }
 
-/// Validate a value against a schema, collecting every violation.
 pub fn validate(value: &Value, schema: &Value) -> Vec<SchemaViolation> {
     let mut violations = Vec::new();
     check_value(value, schema, "$", &mut violations);
     violations
 }
 
-/// Validate a value against a schema, returning the first violation as an error string.
 pub fn validate_or_error(value: &Value, schema: &Value) -> Result<(), String> {
     let violations = validate(value, schema);
     if violations.is_empty() {
@@ -123,7 +99,6 @@ pub fn validate_or_error(value: &Value, schema: &Value) -> Result<(), String> {
 
 fn check_value(value: &Value, schema: &Value, path: &str, violations: &mut Vec<SchemaViolation>) {
     let Some(object) = schema.as_object() else {
-        // A boolean schema: `true` accepts everything, `false` accepts nothing.
         if schema == &Value::Bool(false) {
             violations.push(SchemaViolation {
                 path: path.to_string(),
@@ -143,7 +118,6 @@ fn check_value(value: &Value, schema: &Value, path: &str, violations: &mut Vec<S
                     json_type(value)
                 ),
             });
-            // A wrong type makes the rest of the checks meaningless.
             return;
         }
     }

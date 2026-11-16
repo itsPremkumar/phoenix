@@ -1,9 +1,3 @@
-//! The war room routes.
-//!
-//! A war room is a staged group deliberation: several perspectives answer a question in
-//! rounds, and a quorum policy decides when the room has agreed. The room is durable and
-//! the agreement is measured from what was recorded.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -21,12 +15,9 @@ fn war_rooms(state: &AppState) -> std::sync::Arc<dyn phoenix_storage_surrealdb::
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
 }
 
-/// The war room routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/war-rooms", get(list_rooms).post(create_room))
-        // The static segments are declared before the identifier route so a room whose
-        // identifier happens to be `analytics` can never shadow the operator surface.
         .route("/api/war-rooms/analytics", get(analytics))
         .route("/api/war-rooms/trigger-policy", get(trigger_policy))
         .route("/api/war-rooms/evaluate", post(evaluate_room))
@@ -35,37 +26,26 @@ pub fn router() -> Router<AppState> {
         .route("/api/war-rooms/{room_id}/transcript", get(transcript))
 }
 
-/// The body of a room.
 #[derive(Debug, Deserialize)]
 pub struct CreateRoomRequest {
-    /// The question the room deliberates.
     pub question: String,
-    /// The quorum policy: `any`, `majority`, `supermajority` or `all`.
     #[serde(default)]
     pub policy: Option<String>,
 }
 
-/// The body of a contribution.
 #[derive(Debug, Deserialize)]
 pub struct ContributionRequest {
-    /// Who contributes.
     pub author: String,
-    /// The stance: `supports`, `opposes` or `unsure`.
     pub stance: String,
-    /// The contribution.
     pub body: String,
 }
 
-/// The query for the room list.
 #[derive(Debug, Deserialize)]
 pub struct RoomQuery {
-    /// Only the rooms in this state.
     state: Option<String>,
-    /// The maximum number of rooms to return.
     limit: Option<usize>,
 }
 
-/// Open a war room.
 async fn create_room(
     State(state): State<AppState>,
     Json(body): Json<CreateRoomRequest>,
@@ -80,7 +60,6 @@ async fn create_room(
     }
 }
 
-/// The war rooms.
 async fn list_rooms(State(state): State<AppState>, Query(query): Query<RoomQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match war_rooms(&state)
@@ -95,7 +74,6 @@ async fn list_rooms(State(state): State<AppState>, Query(query): Query<RoomQuery
     }
 }
 
-/// One room with its contributions and the agreement.
 async fn read_room(State(state): State<AppState>, Path(room_id): Path<String>) -> Response {
     let repository = war_rooms(&state);
     let room = match repository.get_war_room(&room_id).await {
@@ -138,7 +116,6 @@ async fn read_room(State(state): State<AppState>, Path(room_id): Path<String>) -
     .into_response()
 }
 
-/// Add a contribution to a room.
 async fn contribute(
     State(state): State<AppState>,
     Path(room_id): Path<String>,
@@ -158,39 +135,29 @@ async fn contribute(
     }
 }
 
-/// The query shared by the analytics and transcript surfaces.
 #[derive(Debug, Deserialize)]
 pub struct RoomScopeQuery {
-    /// The room scope. Phoenix keys rooms by identifier, so this is accepted and reported
-    /// back rather than used as a directory filter.
     room: Option<String>,
-    /// The maximum number of records to return.
     limit: Option<usize>,
 }
 
-/// The body of a pre-flight evaluation.
 #[derive(Debug, Deserialize)]
 pub struct EvaluateRoomRequest {
-    /// The topic a room would deliberate.
     pub topic: String,
-    /// Evaluate as if auto-triggering were on, so an operator can see what it would decide.
     #[serde(default = "default_simulate")]
     pub simulate_enabled: bool,
 }
 
-/// The default of a pre-flight evaluation.
 fn default_simulate() -> bool {
     true
 }
 
-/// One room's contribution count and the agreement it reached.
 struct RoomTally {
     supports: i64,
     opposes: i64,
     unsure: i64,
 }
 
-/// The tally of one room's contributions.
 async fn tally(state: &AppState, room_id: &str) -> Result<RoomTally, phoenix_core::PhoenixError> {
     let contributions = war_rooms(state)
         .list_war_contributions(room_id, 10_000)
@@ -211,10 +178,6 @@ async fn tally(state: &AppState, room_id: &str) -> Result<RoomTally, phoenix_cor
     })
 }
 
-/// Cross-run totals a dashboard needs.
-///
-/// Every figure is folded from the rooms and contributions that exist. A quantity Phoenix
-/// does not record is reported as absent with the reason, never as a plausible zero.
 async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQuery>) -> Response {
     let repository = war_rooms(&state);
     let rooms = match repository.list_war_rooms(None, 500).await {
@@ -246,7 +209,6 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
         if counters.opposes > 0 {
             dissent_stages += 1;
         }
-        // Only a room that closed has a duration; an open room is still running.
         let closed_at = room.closed_at.as_deref();
         if let (Some(closed_at), Ok(started)) = (
             closed_at,
@@ -270,12 +232,9 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
         "ok": true,
         "room": query.room,
         "runs": rooms.len(),
-        // A Phoenix war room is read from the datastore, not from a JSON file on disk, so
-        // there is no unreadable-record state to count.
         "unreadable": 0,
         "by_status": by_status,
         "by_policy": by_policy,
-        // No Phoenix war room records a deliberation strategy; an empty map says so.
         "by_strategy": serde_json::Map::<String, Value>::new(),
         "tainted_runs": 0,
         "stages_with_dissent": dissent_stages,
@@ -298,11 +257,6 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
     .into_response()
 }
 
-/// The auto-trigger switches.
-///
-/// Phoenix does not open a room on its own: an operator or a tool opens one. The policy is
-/// reported with `enabled: false`, which is the truthful answer to "would this deployment
-/// convene a panel by itself?".
 async fn trigger_policy() -> Response {
     Json(json!({
         "ok": true,
@@ -312,7 +266,6 @@ async fn trigger_policy() -> Response {
     .into_response()
 }
 
-/// The trigger policy as the frontend renders it.
 fn trigger_policy_json(enabled: bool) -> Value {
     json!({
         "enabled": enabled,
@@ -328,7 +281,6 @@ fn trigger_policy_json(enabled: bool) -> Value {
     })
 }
 
-/// Would a room open on this topic? Read-only: no stored policy changes.
 async fn evaluate_room(
     State(state): State<AppState>,
     Json(body): Json<EvaluateRoomRequest>,
@@ -370,7 +322,6 @@ async fn evaluate_room(
     Json(json!({ "ok": true, "decision": decision })).into_response()
 }
 
-/// The durable transcript of one room, plus whether its ordering is intact.
 async fn transcript(
     State(state): State<AppState>,
     Path(room_id): Path<String>,
@@ -393,8 +344,6 @@ async fn transcript(
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
-    // The transcript is gap-free when every contribution carries this room's identifier and
-    // the rounds never move backwards. The check is reported, not assumed.
     let mut gap_free = true;
     let mut last_round = 0i64;
     for contribution in &contributions {
@@ -429,7 +378,6 @@ async fn transcript(
     .into_response()
 }
 
-/// The result of the deliberation router for one prompt.
 struct RouterEvaluation {
     difficulty: &'static str,
     risk: &'static str,
@@ -439,7 +387,6 @@ struct RouterEvaluation {
     worthwhile: bool,
 }
 
-/// Words that make a prompt a contested comparison.
 const DEBATE_PATTERNS: &[&str] = &[
     " vs ",
     " versus ",
@@ -450,7 +397,6 @@ const DEBATE_PATTERNS: &[&str] = &[
     "compare",
 ];
 
-/// Words that make a prompt a high-impact system decision.
 const COUNCIL_PATTERNS: &[&str] = &[
     "architecture",
     "council",
@@ -461,7 +407,6 @@ const COUNCIL_PATTERNS: &[&str] = &[
     "strategy",
 ];
 
-/// Words that make a prompt critical.
 const CRITICAL_PATTERNS: &[&str] = &[
     "drop table",
     "rm -rf",
@@ -470,7 +415,6 @@ const CRITICAL_PATTERNS: &[&str] = &[
     "security breach",
 ];
 
-/// Words that mean "there is a real disagreement to resolve".
 const CONTESTED_MARKERS: &[&str] = &[
     " vs ",
     " versus ",
@@ -487,7 +431,6 @@ const CONTESTED_MARKERS: &[&str] = &[
     "post-mortem",
 ];
 
-/// Classify a prompt the way the deliberation router does.
 fn classify(prompt: &str, roster: &[String]) -> RouterEvaluation {
     let lowered = prompt.trim().to_lowercase();
     let roster_of = |models: &[String], take: usize| -> Vec<String> {
@@ -563,12 +506,10 @@ fn classify(prompt: &str, roster: &[String]) -> RouterEvaluation {
     }
 }
 
-/// Whether any pattern appears in the text.
 fn contains(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
 }
 
-/// The risk ladder, in order.
 fn risk_rank(risk: &str) -> usize {
     match risk {
         "low" => 0,
@@ -578,7 +519,6 @@ fn risk_rank(risk: &str) -> usize {
     }
 }
 
-/// The difficulty ladder, in order.
 fn difficulty_rank(difficulty: &str) -> usize {
     match difficulty {
         "trivial" => 0,
@@ -590,9 +530,6 @@ fn difficulty_rank(difficulty: &str) -> usize {
     }
 }
 
-/// Whether the conversation should open a war room.
-///
-/// The decision is mostly vetoes, and every refusal names the gate that refused it.
 fn decide(
     prompt: &str,
     enabled: bool,
@@ -641,7 +578,6 @@ fn decide(
             &mut blockers,
         );
     }
-    // Cooldown and duplicate reuse, measured against this installation's own rooms.
     let normalised = prompt
         .trim()
         .to_lowercase()
@@ -720,7 +656,6 @@ fn decide(
     })
 }
 
-/// The JSON shape of a room.
 fn room_json(room: &phoenix_storage_surrealdb::war_rooms::WarRoom) -> Value {
     json!({
         "id": room.id,
@@ -733,7 +668,6 @@ fn room_json(room: &phoenix_storage_surrealdb::war_rooms::WarRoom) -> Value {
     })
 }
 
-/// The JSON shape of a contribution.
 fn contribution_json(
     contribution: &phoenix_storage_surrealdb::war_rooms::WarContribution,
 ) -> Value {

@@ -1,9 +1,3 @@
-//! `phoenix effects` — read the side-effect journal and reconcile what it cannot explain.
-//!
-//! A side effect is a call that may have changed something outside the process. When the
-//! runtime stopped while such a call was in flight, the effect stays `unknown`: it may or
-//! may not have taken effect, so a human records a verdict for it.
-
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 use phoenix_storage_surrealdb::effects::EffectVerdict;

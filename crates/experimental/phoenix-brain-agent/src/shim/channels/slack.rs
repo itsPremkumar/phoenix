@@ -1,7 +1,3 @@
-//! Slack helpers.
-
-/// Split a Slack message into chunks of at most `max` characters,
-/// preferring paragraph and line boundaries.
 pub fn split_message(text: &str, max: usize) -> Vec<String> {
     if text.chars().count() <= max {
         return vec![text.to_string()];

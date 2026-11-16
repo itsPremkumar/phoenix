@@ -1,14 +1,3 @@
-//! Fallback Provider
-//!
-//! Wraps a primary provider with an ordered list of fallbacks.
-//! When a provider returns a rate-limit (or other retryable) error, the
-//! next provider in the chain is tried. After a hard failure the chosen
-//! fallback becomes **sticky** — subsequent calls skip the dead primary
-//! entirely until the process exits, so a single 500 doesn't cost 60s of
-//! retries on every following turn. A 429 that declares a wait does not
-//! make the fallback sticky: the primary is parked until the window lapses
-//! and re-enters on its own (see `cooldown.rs`).
-
 use super::cooldown::CooldownRegistry;
 use super::error::{ProviderError, Result};
 use super::r#trait::{Provider, ProviderStream};
@@ -19,8 +8,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-/// Description of a swap that just occurred — consumed once by the
-/// caller (typically the agent service) so it can surface a UI alert.
 #[derive(Debug, Clone)]
 pub struct SwapEvent {
     pub from_name: String,
@@ -30,18 +17,6 @@ pub struct SwapEvent {
     pub reason: String,
 }
 
-/// A provider that tries a chain of providers in order on failure.
-///
-/// `active` indexes into the chain: 0 = primary, 1..=fallbacks.len() = the
-/// (n-1)-th fallback. After a hard failure `active` advances and stays there,
-/// and a success on an earlier entry moves it back. An entry that answered
-/// while the primary was parked by a declared 429 wait does not move `active`.
-///
-/// `served` is the entry that answered the most recent request. It equals
-/// `active` except in that cooldown case, and it is what the per-request
-/// questions (who executes tools, who owns context, which timeout applies)
-/// are answered from, so a non-sticky fallback that answered still owns its
-/// own tool execution (#1100).
 pub struct FallbackProvider {
     primary: Arc<dyn Provider>,
     fallbacks: Vec<Arc<dyn Provider>>,
@@ -63,7 +38,6 @@ impl FallbackProvider {
         }
     }
 
-    /// The chain entry at `idx`: 0 = primary, n = `fallbacks[n - 1]`.
     fn entry_at(&self, idx: usize) -> &dyn Provider {
         if idx == 0 {
             self.primary.as_ref()
@@ -72,10 +46,6 @@ impl FallbackProvider {
         }
     }
 
-    /// Chain indexes to try, in order. The sticky entry and everything after
-    /// it are eligible, plus any earlier entry that has a cooldown record, so
-    /// a lapsed primary is tried again. Cooling entries move to the back: they
-    /// are used only once everything else has failed.
     fn candidate_order(&self, start_idx: usize) -> Vec<usize> {
         let total = 1 + self.fallbacks.len();
         let eligible = (0..total)
@@ -85,8 +55,6 @@ impl FallbackProvider {
         warm.into_iter().chain(cool).collect()
     }
 
-    /// Park an entry that answered with a declared wait until that moment.
-    /// A wait too large to represent as an `Instant` is not parked at all.
     fn park_if_declared(&self, idx: usize, err: &ProviderError) {
         if let Some(window) = err.declared_cooldown()
             && let Some(until) = Instant::now().checked_add(window)
@@ -95,7 +63,6 @@ impl FallbackProvider {
         }
     }
 
-    /// Label for an entry as it appears in logs and the exhausted summary.
     fn label_at(&self, idx: usize) -> String {
         if idx == 0 {
             format!("primary '{}'", self.primary.name())
@@ -104,8 +71,6 @@ impl FallbackProvider {
         }
     }
 
-    /// The `tried` entry for a failed attempt. The sticky entry keeps its
-    /// provenance label; the others are named as before.
     fn attempt_label(&self, idx: usize, start_idx: usize) -> String {
         if idx == start_idx {
             self.label_at(idx)
@@ -114,8 +79,6 @@ impl FallbackProvider {
         }
     }
 
-    /// Reason recorded on a swap: the last failure, or `cooldown` when the
-    /// entry was reached only because earlier ones were parked.
     fn reason_for(last_err: &Option<ProviderError>) -> String {
         last_err
             .as_ref()
@@ -123,8 +86,6 @@ impl FallbackProvider {
             .unwrap_or_else(|| "cooldown".into())
     }
 
-    /// The entry that answered the most recent request (the sticky entry
-    /// before any request has been served).
     fn serving_provider(&self) -> Arc<dyn Provider> {
         let idx = self.served.load(Ordering::Acquire);
         if idx == 0 {
@@ -134,13 +95,6 @@ impl FallbackProvider {
         }
     }
 
-    /// Record which entry answered and decide whether it becomes sticky.
-    ///
-    /// A fallback that answered only because the primary was parked by a
-    /// declared wait is not promoted: the primary re-enters on its own when
-    /// the window lapses. A hard failure keeps the original behaviour, sticky
-    /// on the entry that answered. Answering from an earlier entry always
-    /// moves `active` back, which is how a recovered primary is picked up.
     fn settle_success(
         &self,
         idx: usize,
@@ -156,17 +110,6 @@ impl FallbackProvider {
         }
     }
 
-    /// Promote a fallback to active. Records a swap event for the caller
-    /// to surface in the UI.
-    ///
-    /// `from_model` is the model the failing request actually carried and
-    /// `to_model` the one the succeeding request was actually sent with, after
-    /// any remap. Both are required rather than derived from
-    /// `Provider::default_model()`: a session pinned to a non-default model
-    /// (a `/models` pick) still ran on its own model, and a fallback that
-    /// supports that model is not remapped to its default either. Announcing
-    /// the defaults named two models that were never used, contradicting the
-    /// footer, which reads the session's resolved pair (#918).
     fn promote(&self, new_idx: usize, reason: &str, from_model: &str, to_model: &str) {
         let old_idx = self.active.swap(new_idx, Ordering::AcqRel);
         self.served.store(new_idx, Ordering::Release);
@@ -203,9 +146,6 @@ impl FallbackProvider {
         }
     }
 
-    /// The model `provider` will actually run for `requested`: its own
-    /// default when it does not carry the requested one. An empty
-    /// `supported_models()` means "unknown", so the request passes through.
     fn model_for(provider: &dyn Provider, requested: &str) -> String {
         let supported = provider.supported_models();
         if !supported.is_empty() && !supported.iter().any(|m| m == requested) {
@@ -215,10 +155,6 @@ impl FallbackProvider {
         }
     }
 
-    /// Build a request for the ACTIVE provider, remapping the model only when
-    /// it does not carry it. The active provider runs the model the session
-    /// picked; this is a validity guard, not a policy (#1374 keeps it that
-    /// way: a swap never invents a model).
     fn remap_request_for_fallback(fb: &dyn Provider, request: &LLMRequest) -> LLMRequest {
         let mut fb_request = request.clone();
         let new_model = Self::model_for(fb, &fb_request.model);
@@ -234,26 +170,10 @@ impl FallbackProvider {
         fb_request
     }
 
-    /// Decide whether an error justifies trying the next provider in the
-    /// chain. Beyond transient errors (rate-limit, 5xx, timeout), we also
-    /// fall through on model/parameter mismatches — the fallback provider
-    /// may support the request after model remapping. Auth errors (401/403)
-    /// also trigger fallback: for OAuth providers like Qwen, a 401 after a
-    /// failed refresh means the token is dead and the provider is unusable
-    /// until re-authenticated.
-    ///
-    /// Delegates to the shared policy in `provider::error` (#1247) so this
-    /// chain, the tool loop's walk and compaction cannot disagree about what
-    /// is fatal. Notably it now falls through on hard quota / 402 billing
-    /// errors, which this function used to treat as terminal because it gated
-    /// on `is_retryable` alone.
     fn should_try_next(err: &ProviderError) -> bool {
         super::error::should_try_next_provider(err)
     }
 
-    /// Final error when every chain entry failed: log the ledger and attach
-    /// the chain-exhaustion summary to the last error so the user sees what
-    /// was tried instead of one provider's raw failure (#1007).
     fn exhausted(
         last_err: Option<ProviderError>,
         primary_name: &str,
@@ -282,9 +202,6 @@ impl Provider for FallbackProvider {
 
         for idx in self.candidate_order(start_idx) {
             let entry = self.entry_at(idx);
-            // Always remap for the sticky entry: after a restart the sticky
-            // index resets to 0 but the request may still carry a model from a
-            // previously-active provider (#1374: a swap never invents a model).
             let req = if idx == start_idx {
                 Self::remap_request_for_fallback(entry, &request)
             } else {
@@ -377,37 +294,15 @@ impl Provider for FallbackProvider {
         self.primary.supports_vision()
     }
 
-    /// Reports the entry that answered the last request, not the primary (#1100).
-    ///
-    /// This flag decides who executes tool calls. An agentic CLI provider
-    /// runs the tools itself inside its own subprocess, so the tool loop
-    /// must render its `tool_use` blocks without executing them. Answering
-    /// for the primary meant a chain that started on an API provider and
-    /// failed over to `claude-cli` kept reporting `false`: the CLI ran each
-    /// command and OpenCrabs ran it a second time. Non-idempotent calls
-    /// duplicated (two commits, two `gh issue create`s, a `sed -i` applied
-    /// twice into code that no longer compiled).
-    ///
-    /// The mirror case is just as broken: a chain whose primary is a CLI,
-    /// after failing over to an API provider, kept reporting `true` and no
-    /// one executed the tools at all.
     fn cli_handles_tools(&self) -> bool {
         self.serving_provider().cli_handles_tools()
     }
 
-    /// Reports the entry that answered the last request, for the same reason as
-    /// [`Self::cli_handles_tools`]: whoever owns the conversation history
-    /// owns compaction. Compacting on OpenCrabs' side for a CLI that
-    /// persists its own session (or skipping compaction for an API provider
-    /// that does not) both corrupt the turn.
     fn cli_manages_context(&self) -> bool {
         self.serving_provider().cli_manages_context()
     }
 
     fn name(&self) -> &str {
-        // Persistence and config-display name stays as the originally-configured
-        // primary, even after a sticky swap. Use `active_subprovider_name()` for
-        // the live indicator.
         self.primary.name()
     }
 
@@ -416,9 +311,6 @@ impl Provider for FallbackProvider {
     }
 
     fn base_url(&self) -> Option<&str> {
-        // Forward the primary's base_url so features that identify specific
-        // proxies by URL (e.g. dialagram gaslighting strip) keep working even
-        // when the provider is wrapped in a fallback chain.
         self.primary.base_url()
     }
 
@@ -451,9 +343,6 @@ impl Provider for FallbackProvider {
     }
 
     fn thinking_loop_timeout(&self) -> Option<u64> {
-        // Follows the entry that answered last, not the primary: the guard clocks the
-        // stream that is actually running, and a fallback that is phantom-prone
-        // needs its own ceiling (#1690).
         self.serving_provider().thinking_loop_timeout()
     }
 
@@ -465,7 +354,7 @@ impl Provider for FallbackProvider {
     fn force_next_fallback(&self, reason: &str, current_model: &str) -> bool {
         let current = self.active.load(Ordering::Acquire);
         let next = current + 1;
-        let total = 1 + self.fallbacks.len(); // primary + fallbacks
+        let total = 1 + self.fallbacks.len();
         if next >= total {
             tracing::warn!(
                 "force_next_fallback: no more fallbacks (current={}, total={})",
@@ -474,8 +363,6 @@ impl Provider for FallbackProvider {
             );
             return false;
         }
-        // No request in flight, so the model the next provider will receive is
-        // not yet decided. Its default is what an unremapped request lands on.
         let to_model = self.fallbacks[next - 1].default_model().to_string();
         self.promote(next, reason, current_model, &to_model);
         tracing::info!(
@@ -492,10 +379,6 @@ impl Provider for FallbackProvider {
     }
 
     fn take_retry_notices(&self) -> Vec<(u32, u32, String)> {
-        // Aggregate retries from the primary and every fallback that was
-        // tried this turn, in chain order, so the user sees the full
-        // resilience sequence ("⏳ Retry 2/4 — dialagram …" then the
-        // fallback's own retries).
         let mut out = self.primary.take_retry_notices();
         for fb in &self.fallbacks {
             out.extend(fb.take_retry_notices());
@@ -530,9 +413,6 @@ impl Provider for FallbackProvider {
         }
     }
 
-    /// Mirrors `remap_request_for_fallback`: the primary always runs the
-    /// model as requested (nothing remaps it), a fallback runs its own
-    /// default when it does not carry that model.
     fn served_model(&self, requested: &str) -> String {
         let idx = self.active.load(Ordering::Acquire);
         if idx == 0 {
@@ -543,20 +423,6 @@ impl Provider for FallbackProvider {
     }
 }
 
-/// The model a substitute runs when the chain moves to it after a failure
-/// (#1374): its own configured `default_model`, not the model the failed
-/// request carried.
-///
-/// `models[]` is capability (what the endpoint can serve); `default_model` is
-/// intent (what this provider is configured to run). Carrying the previous
-/// model whenever the substitute happened to list it re-issued a byte-identical
-/// request to the same host three times in a row, and the models actually
-/// configured for those entries were never tried. A chain exists to try
-/// something different. An empty default degrades to the requested model, so
-/// a provider that publishes no default is never sent an empty model id.
-///
-/// Shared by [`FallbackProvider`] and compaction so the two paths cannot
-/// disagree about what a substitute runs.
 pub(crate) fn substitute_model(fb: &dyn Provider, requested: &str) -> String {
     let default = fb.default_model().trim();
     if default.is_empty() {
@@ -566,8 +432,6 @@ pub(crate) fn substitute_model(fb: &dyn Provider, requested: &str) -> String {
     }
 }
 
-/// `request` rebuilt for the substitute provider `fb`: same payload, the
-/// model from [`substitute_model`].
 pub(crate) fn substitute_request(fb: &dyn Provider, request: &LLMRequest) -> LLMRequest {
     let mut fb_request = request.clone();
     let new_model = substitute_model(fb, &fb_request.model);

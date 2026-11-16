@@ -1,44 +1,21 @@
-//! The metacognitive supervisor and the execution modes.
-//!
-//! A run that is going wrong usually says so in its own event stream: it calls the same
-//! tool with the same arguments again and again, it tries and fails over and over, or it
-//! wanders away from what it was asked to do. The supervisor reads the stream and names
-//! those patterns.
-//!
-//! Every finding names the rule that produced it and the evidence it was read from, so an
-//! operator can check it rather than take it on faith. The supervisor never stops a run and
-//! never acts on its own: it reports.
-//!
-//! The **execution modes** are the paradigms the backend declares. A run records the mode
-//! it runs in, and the operator surface lists the modes with what each one means.
-
 use std::collections::BTreeMap;
 
 use phoenix_core::EventKind;
 use serde::{Deserialize, Serialize};
 
-/// The paradigms a Phoenix run can be in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionMode {
-    /// A person is in the loop and answers every prompt.
     Interactive,
-    /// A person gives one prompt and the run finishes on its own.
     NonInteractive,
-    /// The run works towards a goal without a person present.
     Autonomous,
-    /// The run executes a persisted workflow.
     Workflow,
-    /// The run is a swarm of specialists.
     Swarm,
-    /// The run is a scheduled or background job.
     Background,
-    /// The run produces an artifact for someone else to review.
     Review,
 }
 
 impl ExecutionMode {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ExecutionMode::Interactive => "interactive",
@@ -51,7 +28,6 @@ impl ExecutionMode {
         }
     }
 
-    /// What the mode means.
     pub fn meaning(self) -> &'static str {
         match self {
             ExecutionMode::Interactive => "a person is present and answers every prompt",
@@ -64,7 +40,6 @@ impl ExecutionMode {
         }
     }
 
-    /// Parse a mode name.
     pub fn parse(raw: &str) -> Option<ExecutionMode> {
         match raw.trim() {
             "interactive" => Some(ExecutionMode::Interactive),
@@ -78,7 +53,6 @@ impl ExecutionMode {
         }
     }
 
-    /// Every mode.
     pub fn all() -> [ExecutionMode; 7] {
         [
             ExecutionMode::Interactive,
@@ -92,38 +66,24 @@ impl ExecutionMode {
     }
 }
 
-/// A pattern the supervisor found in a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Supervision {
-    /// The kind of pattern: `loop`, `thrash` or `drift`.
     pub kind: &'static str,
-    /// What the supervisor saw.
     pub detail: String,
-    /// The rule that produced the finding.
     pub rule: String,
 }
 
-/// One observed call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedCall {
-    /// The tool that was called.
     pub tool: String,
-    /// A digest of the arguments.
     pub argument_digest: String,
-    /// Whether the call failed.
     pub failed: bool,
-    /// Whether the call was refused.
     pub denied: bool,
 }
 
-/// Read a run's events and name the patterns in them.
-///
-/// The thresholds are fixed: a run is not judged by a model, and the same events always
-/// produce the same findings.
 pub fn supervise(calls: &[ObservedCall], drift: Option<f64>) -> Vec<Supervision> {
     let mut findings = Vec::new();
 
-    // A loop: the same call made again and again.
     let mut repeats: BTreeMap<(String, String), usize> = BTreeMap::new();
     for call in calls {
         *repeats
@@ -141,7 +101,6 @@ pub fn supervise(calls: &[ObservedCall], drift: Option<f64>) -> Vec<Supervision>
         }
     }
 
-    // Thrash: many calls, and most of them failed or were refused.
     if calls.len() >= 5 {
         let unproductive = calls
             .iter()
@@ -159,7 +118,6 @@ pub fn supervise(calls: &[ObservedCall], drift: Option<f64>) -> Vec<Supervision>
         }
     }
 
-    // Drift: the run wandered away from what it was asked to do.
     if let Some(drift) = drift {
         if drift >= 0.6 {
             findings.push(Supervision {
@@ -173,7 +131,6 @@ pub fn supervise(calls: &[ObservedCall], drift: Option<f64>) -> Vec<Supervision>
     findings
 }
 
-/// The tool calls of a run, read from its events.
 pub fn calls_from_events(events: &[phoenix_storage_surrealdb::EventRow]) -> Vec<ObservedCall> {
     let mut calls = Vec::new();
     for event in events {

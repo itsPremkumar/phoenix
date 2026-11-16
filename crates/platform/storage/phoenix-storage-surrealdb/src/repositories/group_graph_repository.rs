@@ -1,5 +1,3 @@
-//! SurrealDB persistence for nested group parent links and message relays.
-
 use crate::{
     groups::{
         GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
@@ -94,7 +92,6 @@ struct GroupDocument {
     payload: String,
 }
 
-/// A room message, as the one `agent_message` table stores it.
 #[derive(Debug, Clone, SurrealValue)]
 struct MessageDocument {
     id: RecordId,
@@ -270,13 +267,6 @@ impl SurrealGroupGraphRepository {
         Ok(!rows.is_empty())
     }
 
-    /// Move the messages the group graph used to keep in `phoenix_group_document`
-    /// into the one `agent_message` table.
-    ///
-    /// The write is keyed by `record_id` and the legacy rows that have already
-    /// moved are excluded, so this is idempotent and runs on every open. The old
-    /// documents are kept: a downgrade can still read the room, and deleting a
-    /// message removes both copies.
     pub async fn migrate_legacy_messages(&self) -> Result<usize> {
         let rows: Vec<GroupDocument> = self
             .engine
@@ -306,7 +296,6 @@ impl SurrealGroupGraphRepository {
         Ok(moved)
     }
 
-    /// The bot name behind a `record<bot>` link.
     fn message_key(id: &RecordId) -> String {        use surrealdb::types::RecordIdKey;
         match &id.key {
             RecordIdKey::String(value) => value.clone(),
@@ -316,10 +305,6 @@ impl SurrealGroupGraphRepository {
         }
     }
 
-    /// The owner of the group a room message belongs to.
-    ///
-    /// The group graph predates owner scoping and a room may have been created
-    /// before an owner existed; the local owner is then the honest fallback.
     async fn message_owner(&self, group_id: &str) -> Result<String> {
         let rows: Vec<GroupRecord> = self
             .engine
@@ -336,7 +321,6 @@ impl SurrealGroupGraphRepository {
             .unwrap_or_else(|| crate::LOCAL_OWNER_SCOPE.to_owned()))
     }
 
-    /// Write one room message to the single `agent_message` table.
     async fn write_message(&self, row: &GroupMessageRow, owner: &str) -> Result<()> {
         let created_at = row
             .created_at
@@ -588,9 +572,6 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             return Ok(false);
         }
         self.engine.execute_with("DELETE phoenix_group_document WHERE group_id = $id; DELETE phoenix_group_parent WHERE group_id = $id OR parent_id = $id; DELETE phoenix_group_relay WHERE from_group_id = $id OR to_group_id = $id;", vec![("id", crate::engine::value(id.to_owned()))]).await.map_err(Self::storage)?;
-        // The room's transcript lives in the one message table, addressed to
-        // the group. A deleted room takes its transcript with it, or the
-        // messages would be left addressed to a room that no longer exists.
         let _: Vec<MessageDocument> = self
             .engine
             .query_with(

@@ -1,15 +1,3 @@
-//! A-MEM style agentic memory: Zettelkasten linking on ingress and neighbor
-//! evolution.
-//!
-//! A Zettelkasten stays useful because each new note is *linked* into the notes it
-//! relates to at the moment it is written, and because writing a note strengthens
-//! the neighbors it touched — retrieval then follows the web of associations
-//! instead of a flat keyword index. A-MEM mechanizes both habits for agent memory:
-//! keywords drive automatic linking of a new note to its closest existing notes,
-//! and the act of writing lifts those neighbors' salience so they surface sooner.
-//! The links are `memory_rel` edges, so the Zettelkasten and the relation graph
-//! are one structure.
-
 use std::collections::HashMap;
 
 use surrealdb::types::{RecordId, SurrealValue};
@@ -20,8 +8,6 @@ use phoenix_storage_surrealdb::schema::{MEMORY_RELATION_TABLE, MEMORY_TABLE};
 use crate::cognition_engine::repo::{now_datetime, CognitionRepo};
 use crate::cognition_engine::types::{CognitionError, CognitionResult, OwnerScope};
 
-/// Words too common to discriminate between notes. Tokens shorter than four
-/// characters are dropped outright, so only the longer stopwords appear here.
 const KEYWORD_STOPWORDS: &[&str] = &[
     "about", "after", "again", "also", "always", "been", "before", "being", "both", "could",
     "does", "done", "each", "every", "from", "have", "here", "into", "just", "like", "made",
@@ -31,12 +17,6 @@ const KEYWORD_STOPWORDS: &[&str] = &[
     "while", "will", "with", "would", "your",
 ];
 
-/// The discriminative keywords of a text, for linking and cueing.
-///
-/// Lowercase alphanumeric tokens only, stopwords and tokens shorter than four
-/// characters dropped — short tokens and function words match too broadly to link
-/// notes meaningfully. Order is frequency first, then first appearance, which makes
-/// the top keywords both the most distinctive and the earliest-introduced.
 pub fn keywords(text: &str, max: usize) -> Vec<String> {
     let lower = text.to_lowercase();
     let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
@@ -71,22 +51,18 @@ pub fn keywords(text: &str, max: usize) -> Vec<String> {
         .collect()
 }
 
-/// One candidate neighbor from the full-text lookup.
 #[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
 struct ItemRow {
     pub record_id: String,
-    /// Kept so the row mirrors the query's projection; linking needs only the id.
     #[allow(dead_code)]
     pub content: String,
 }
 
-/// One linked neighbor projected out of `memory_rel`.
 #[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
 struct NeighborRow {
     pub neighbor: String,
 }
 
-/// One neighbor's current salience, read before the evolution bump is computed.
 #[derive(Debug, Clone, SurrealValue, serde::Serialize, serde::Deserialize)]
 struct SalienceRow {
     pub record_id: String,
@@ -97,17 +73,6 @@ fn storage(error: phoenix_storage_surrealdb::error::SurrealError) -> CognitionEr
     CognitionError::Storage(error.to_string())
 }
 
-/// Link a freshly written note to its closest existing notes (A-MEM ingress).
-///
-/// The note's top two keywords run against the active memory items; notes that
-/// share keywords are the ones a human Zettelkasten keeper would have filed
-/// together. Up to `max_links` distinct neighbors are picked by keyword coverage,
-/// and each link is a `memory_rel` edge with `kind = 'linked'` whose weight grows
-/// with the number of shared keywords — two shared keywords mean more than one.
-///
-/// The full-text match runs against `search_text` (the field the schema's FULLTEXT
-/// index covers, whose value embeds `content`): the pure-text path, no embeddings.
-/// Returns the linked neighbor record ids.
 pub async fn link_new_note(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -122,7 +87,6 @@ pub async fn link_new_note(
     if top.is_empty() {
         return Ok(Vec::new());
     }
-    // record id -> (keyword coverage, first matching keyword's index)
     let mut candidates: HashMap<String, (usize, usize)> = HashMap::new();
     for (keyword_index, keyword) in top.iter().enumerate() {
         let rows: Vec<ItemRow> = repo
@@ -154,8 +118,6 @@ pub async fn link_new_note(
         .into_iter()
         .map(|(record_id, (coverage, first))| (record_id, coverage, first))
         .collect();
-    // Best coverage first, then earlier keywords, then ids: a total order keeps
-    // the pick deterministic when coverage ties.
     picked.sort_by(|left, right| {
         right
             .1
@@ -198,14 +160,6 @@ pub async fn link_new_note(
     Ok(linked)
 }
 
-/// Evolve the note's neighbors after a write (A-MEM evolution).
-///
-/// Writing about a topic is evidence it matters: every neighbor already linked to
-/// this note has its salience lifted by a fixed increment (capped at 1.0) and its
-/// `updated_at` refreshed, so the associations this note participates in surface
-/// earlier in salience-ranked recall. The new salience is computed in Rust from a
-/// read of the current value — the arithmetic stays in one place and honors the
-/// `[0, 1]` ASSERT bound by construction. Returns how many neighbors evolved.
 pub async fn evolve_neighbors(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -283,8 +237,6 @@ mod tests {
     #[test]
     fn keywords_drop_short_and_stopword_tokens() {
         let words = keywords("This is a test of the zen garden", 10);
-        // "this" and "the" are stopwords; "is", "a", "of" and "zen" are shorter
-        // than four characters.
         assert_eq!(words, vec!["test", "garden"]);
     }
 

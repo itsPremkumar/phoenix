@@ -1,11 +1,3 @@
-//! Candidate generation: producing alternative instructions through Phoenix's provider layer.
-//!
-//! The reference implementation delegates this to DSPy and GEPA, which ask a model to
-//! propose a mutated version of the artifact in light of the execution traces. Phoenix has no
-//! DSPy, so the same prompt is issued directly through Phoenix's `ModelRouter` — the universal
-//! provider abstraction, which already handles the configured cloud and local models, the
-//! circuit breaker, the usage sink and the retry path.
-
 use std::sync::Arc;
 
 use phoenix_core::Message;
@@ -16,16 +8,12 @@ use crate::error::{EvolutionError, Result};
 use crate::fitness::FitnessScore;
 use crate::trace::ExecutionTrace;
 
-/// A proposal: the new text and the reason for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
-    /// The proposed text.
     pub body: String,
-    /// Why the model thinks this is an improvement.
     pub rationale: String,
 }
 
-/// Generates candidates through the provider layer.
 #[derive(Clone)]
 pub struct CandidateGenerator {
     router: ModelRouter,
@@ -34,7 +22,6 @@ pub struct CandidateGenerator {
 }
 
 impl CandidateGenerator {
-    /// Build a generator.
     pub fn new(router: ModelRouter, model: impl Into<String>, max_candidates: usize) -> Self {
         Self {
             router,
@@ -43,16 +30,10 @@ impl CandidateGenerator {
         }
     }
 
-    /// The model the generator asks.
     pub fn model(&self) -> &str {
         &self.model
     }
 
-    /// The prompt that asks for one candidate.
-    ///
-    /// The prompt carries the *current* artifact, the *failures* observed and the judge's
-    /// feedback. It deliberately does not carry the evaluation examples, so the candidate is not
-    /// written against the exact questions it will be tested on.
     pub fn candidate_prompt(
         current_text: &str,
         failures: &[ExecutionTrace],
@@ -97,7 +78,6 @@ impl CandidateGenerator {
         prompt
     }
 
-    /// Parse a generated candidate.
     pub fn parse_candidate(text: &str) -> Option<Proposal> {
         let mut rationale = String::new();
         let mut body = String::new();
@@ -127,11 +107,6 @@ impl CandidateGenerator {
         Some(Proposal { body, rationale })
     }
 
-    /// Generate up to `count` candidates.
-    ///
-    /// A provider failure is reported rather than swallowed: a run that cannot generate
-    /// candidates has nothing to evaluate, and silently returning fewer candidates would make
-    /// the run look successful.
     pub async fn generate(
         &self,
         current_text: &str,
@@ -163,17 +138,12 @@ impl CandidateGenerator {
     }
 }
 
-/// A generator that does not call a provider.
-///
-/// It is used by the tests and by a dry run, and it makes the failure mode explicit: without a
-/// provider there is no candidate.
 #[derive(Clone, Default)]
 pub struct OfflineGenerator {
     proposals: Arc<Vec<Proposal>>,
 }
 
 impl OfflineGenerator {
-    /// Build a generator that always returns the same proposals.
     pub fn new(proposals: Vec<Proposal>) -> Self {
         Self {
             proposals: Arc::new(proposals),
@@ -181,13 +151,8 @@ impl OfflineGenerator {
     }
 }
 
-/// The trait the engine uses to obtain candidates.
-///
-/// It exists so the engine can be tested without a provider, and so a future engine may
-/// source candidates from somewhere other than a model.
 #[async_trait::async_trait]
 pub trait CandidateSource: Send + Sync {
-    /// Produce candidate proposals.
     async fn propose(
         &self,
         current_text: &str,

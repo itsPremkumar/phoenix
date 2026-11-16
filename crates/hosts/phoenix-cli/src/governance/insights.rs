@@ -1,10 +1,3 @@
-//! `phoenix insights` — what the provider journal says about the runs.
-//!
-//! This is an offline report over `usage_records`: requests, failures, tokens, cache hits,
-//! cost and latency, grouped by provider and by model. It never guesses a number: a cost of
-//! zero means the provider did not report one, and the report says `n/a` rather than `$0.00`
-//! when no call has a price.
-
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -12,7 +5,6 @@ use phoenix_storage_surrealdb::UsageRecord;
 
 use crate::cli::InsightsArgs;
 
-/// One provider's or model's share of the journal.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Group {
     pub name: String,
@@ -22,9 +14,7 @@ pub struct Group {
     pub output_tokens: i64,
     pub cached_tokens: i64,
     pub cost_micros: i64,
-    /// The mean latency of the successful calls, in milliseconds.
     pub mean_latency_ms: u64,
-    /// The 95th percentile latency of the successful calls, in milliseconds.
     pub p95_latency_ms: u64,
 }
 
@@ -41,7 +31,6 @@ impl Group {
     }
 }
 
-/// The whole report.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InsightsReport {
     pub requests: u64,
@@ -51,18 +40,14 @@ pub struct InsightsReport {
     pub cached_tokens: i64,
     pub reasoning_tokens: i64,
     pub cost_micros: i64,
-    /// The share of input tokens that came from the provider's cache.
     pub cache_hit_rate: f64,
-    /// The share of calls that failed.
     pub failure_rate: f64,
-    /// The 95th percentile latency of the successful calls.
     pub p95_latency_ms: u64,
     pub by_provider: Vec<Group>,
     pub by_model: Vec<Group>,
     pub slowest: Vec<SlowCall>,
 }
 
-/// One slow call, kept for the "where did the time go" question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlowCall {
     pub provider: String,
@@ -71,7 +56,6 @@ pub struct SlowCall {
     pub ts: String,
 }
 
-/// Build a report from the journal records.
 pub fn build(records: &[UsageRecord]) -> InsightsReport {
     let mut report = InsightsReport::default();
     let mut providers: BTreeMap<String, Group> = BTreeMap::new();
@@ -172,7 +156,6 @@ fn mean(values: &[i64]) -> u64 {
     (values.iter().sum::<i64>() as f64 / values.len() as f64).round() as u64
 }
 
-/// Nearest-rank percentile. An empty series has no percentile, which is `0` here.
 pub fn percentile(values: &[i64], percentile: u8) -> u64 {
     if values.is_empty() {
         return 0;
@@ -184,7 +167,6 @@ pub fn percentile(values: &[i64], percentile: u8) -> u64 {
     sorted[index].max(0) as u64
 }
 
-/// Render a report as text.
 pub fn render(report: &InsightsReport) -> String {
     if report.requests == 0 {
         return "No provider usage has been recorded yet.".into();
@@ -249,7 +231,6 @@ pub fn render(report: &InsightsReport) -> String {
     lines.join("\n")
 }
 
-/// Render micro-dollars, saying `n/a` when no call carried a price.
 fn render_cost(micros: i64) -> String {
     if micros <= 0 {
         return "n/a".into();
@@ -257,10 +238,7 @@ fn render_cost(micros: i64) -> String {
     format!("${:.4}", micros as f64 / 1_000_000.0)
 }
 
-/// Run `phoenix insights`.
 pub async fn run(args: InsightsArgs) -> Result<()> {
-    // Keep the default config when no file exists, but never treat a malformed file as
-    // an instruction to select the default SQLite database.
     let config = match phoenix_config::Config::load() {
         Ok(config) => config,
         Err(phoenix_config::ConfigError::NotFound(_)) => phoenix_config::Config::default(),

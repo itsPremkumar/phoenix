@@ -15,8 +15,6 @@ use crate::{
 
 pub type ErasedService = Arc<dyn Any + Send + Sync>;
 
-/// Host implementation boundary. A linked author does not receive the host store.
-/// This is an in-process contract, not a security sandbox or native-library ABI.
 pub trait ContextBackend: Send + Sync {
     fn register_service(
         &self,
@@ -33,11 +31,6 @@ pub trait ContextBackend: Send + Sync {
     fn tool_names(&self) -> Vec<String>;
     fn cancellation(&self) -> CancellationToken;
 
-    /// The host's reversible-effect, event and seam kernel, when the host owns one.
-    ///
-    /// A context assembled by hand for a unit test may have no kernel. A linked plugin must
-    /// treat that as "this host cannot supervise my registrations" rather than as an empty
-    /// kernel it can quietly skip.
     fn kernel(&self) -> Option<PluginKernel> {
         None
     }
@@ -54,10 +47,6 @@ pub trait ContextBackend: Send + Sync {
         ))
     }
 
-    /// Accept one plugin API route contribution (`api.routes` seam).
-    ///
-    /// Hosts without an HTTP surface reject the contribution, exactly like they reject
-    /// unsupervised tasks; a plugin contributes routes only where the host can mount them.
     fn register_route(
         &self,
         _contribution: crate::routes::ApiRouteContribution,
@@ -68,7 +57,6 @@ pub trait ContextBackend: Send + Sync {
     }
 }
 
-/// Typed identity for a linked service. Type erasure stays inside the backend.
 #[derive(Debug)]
 pub struct ServiceKey<T> {
     name: &'static str,
@@ -88,7 +76,6 @@ impl<T> ServiceKey<T> {
     }
 }
 
-/// Owned registration access with explicit operator grants and service visibility.
 #[derive(Clone)]
 pub struct PluginContext {
     owner: String,
@@ -97,7 +84,6 @@ pub struct PluginContext {
 }
 
 impl PluginContext {
-    /// Host/test construction only; no serialized request can construct a context.
     pub fn from_backend(
         owner: impl Into<String>,
         activation: PluginActivation,
@@ -126,12 +112,10 @@ impl PluginContext {
         self.backend.cancellation()
     }
 
-    /// The host kernel, when this context belongs to a host that supervises registrations.
     pub fn kernel(&self) -> Option<PluginKernel> {
         self.backend.kernel()
     }
 
-    /// The kernel, or an error naming why this host cannot supervise the plugin.
     pub fn require_kernel(&self) -> Result<PluginKernel, PluginError> {
         self.kernel().ok_or_else(|| {
             PluginError::Kernel(format!(
@@ -141,10 +125,6 @@ impl PluginContext {
         })
     }
 
-    /// Record one reversible registration.
-    ///
-    /// The host unwinds it on unmount even when the plugin's own `deactivate` does nothing, so
-    /// a registration is never left to the plugin's good behaviour alone.
     pub fn record_effect(
         &self,
         kind: EffectKind,
@@ -191,12 +171,6 @@ impl PluginContext {
         self.backend.register_tool(tool, spec)
     }
 
-    /// Contribute one optional API route surface to the host (`api.routes` seam).
-    ///
-    /// The plugin owns its router; the host keeps mount authority. The contribution is
-    /// attributed to this plugin, validated against the seam's namespace rules, and mounted
-    /// by the API host behind its shared transport policy. A host without an HTTP surface
-    /// rejects the contribution; an optional surface treats that as a warn-and-continue.
     pub fn register_route<T: Any + Send + Sync>(
         &self,
         namespace: impl Into<String>,
@@ -205,10 +179,6 @@ impl PluginContext {
         self.describe_route(namespace, router, false)
     }
 
-    /// Contribute one required API route surface: the surface is part of what this plugin
-    /// is for, so a host that cannot mount it must fail this activation (with rollback)
-    /// rather than report the plugin healthy without its surface. Propagate the error with
-    /// `?` from `activate` to get that behavior.
     pub fn register_required_route<T: Any + Send + Sync>(
         &self,
         namespace: impl Into<String>,
@@ -255,7 +225,6 @@ impl PluginContext {
         self.service(key.name())
     }
 
-    /// Register an awaited disposer. External effects are not automatically reversed.
     pub fn on_shutdown<F>(&self, cleanup: F) -> Result<(), PluginError>
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -263,7 +232,6 @@ impl PluginContext {
         self.backend.on_shutdown(Box::pin(cleanup))
     }
 
-    /// Submit cooperative async work whose lifetime is owned by this plugin host.
     pub fn spawn_task<F>(&self, task: F) -> Result<(), PluginError>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -277,7 +245,6 @@ impl PluginContext {
         self.backend.tool_names()
     }
 
-    /// Compatibility helper for registration-only unit tests. Resource tests use a host.
     #[doc(hidden)]
     pub fn for_test(owner: impl Into<String>, grants: BTreeSet<String>) -> Self {
         let owner = owner.into();

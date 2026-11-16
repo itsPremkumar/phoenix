@@ -1,15 +1,3 @@
-//! `phoenix service` — the always-on service.
-//!
-//! The service is a supervisor: a small process that owns the Phoenix server, keeps it
-//! alive, and repairs the state a crash leaves behind. This module is the operator's
-//! window into it — the commands that start it, stop it, register it with the
-//! operating system, and tell the operator what it is doing.
-//!
-//! The command that matters most is `phoenix service install`. It is the auto-start:
-//! it registers the supervisor with the operating system, so the service comes back
-//! when the machine boots and when the session is restored, without anybody being
-//! there to type a command.
-
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -33,10 +21,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cli::{ServiceArgs, ServiceSubcommand};
 
-/// The Task Scheduler name of the logon task that starts the supervisor.
 const SUPERVISOR_TASK: &str = "com.phoenix.agent";
 
-/// Run the `phoenix service` command.
 pub async fn run(args: ServiceArgs) -> Result<i32> {
     match args.command {
         ServiceSubcommand::Run { no_restart } => run_supervisor(no_restart).await,
@@ -60,7 +46,6 @@ pub async fn run(args: ServiceArgs) -> Result<i32> {
     }
 }
 
-/// The state directory the service uses.
 pub fn service_paths(config: &Config) -> ServicePaths {
     let home = phoenix_supervisor::state::state_home();
     let log_dir = if config.service.log_dir.trim().is_empty() {
@@ -71,7 +56,6 @@ pub fn service_paths(config: &Config) -> ServicePaths {
     ServicePaths::with_log_dir(home, log_dir)
 }
 
-/// Build the configuration the supervisor runs with.
 fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConfig> {
     let environment = config_environment();
     let token = config
@@ -88,9 +72,6 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
         health_base_url: format!("http://{}:{}", config.server.bind, config.server.port),
         api_token: token,
         database_path: if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            // The datastore the recovery pass watches is the one the store server
-            // serves, which is the configured directory even when the client talks to
-            // it over a socket.
             let local = config.database.surreal.path.as_deref().map(str::to_string);
             match local {
                 Some(path) => PathBuf::from(path),
@@ -112,16 +93,6 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
     })
 }
 
-/// Refresh the process's `PATH` from the Windows registry.
-///
-/// A service that starts at logon keeps the environment it was handed. When the
-/// operator installs a tool afterwards — Python, a new Node, a toolchain — the
-/// service is the thing that keeps running, and the agent inside it has to be able
-/// to run what the operator just installed. The registry is where Windows keeps the
-/// environment the operator's shell will see next.
-///
-/// The registry's entries come first, and the ones the process already had are kept
-/// behind them, so nothing that works today stops working.
 fn refresh_windows_path() {
     if !cfg!(windows) {
         return;
@@ -177,10 +148,6 @@ fn refresh_windows_path() {
     std::env::set_var("PATH", refreshed);
 }
 
-/// The path entries in the output of `reg query ... /v Path`.
-///
-/// The value name and the type are not translated, so the line is read by shape: the
-/// name, the type, and then the value — which may contain spaces.
 fn registry_path_entries(text: &str) -> Vec<String> {
     let mut entries = Vec::new();
     for line in text.lines() {
@@ -207,12 +174,8 @@ fn registry_path_entries(text: &str) -> Vec<String> {
     entries
 }
 
-/// Run the supervisor in the foreground.
 async fn run_supervisor(no_restart: bool) -> Result<i32> {
     let config = Config::load()?;
-    // The service is the one process that keeps running, so it is the one process
-    // that has to see the machine as it is now: a toolchain the operator installed
-    // after the last logon belongs to the agent that is still running.
     refresh_windows_path();
     let program = std::env::current_exe().context("the Phoenix program could not be located")?;
     let mut service = config.service.clone();
@@ -245,11 +208,6 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     Ok(outcome.exit_code())
 }
 
-/// The environment handed to the supervisor and the server it starts.
-///
-/// `PHOENIX_CONFIG` is made absolute on purpose. The service starts from whatever working
-/// directory the operating system gives it, and a relative configuration path would resolve
-/// the embedded datastore against that directory instead — a second, empty database.
 fn config_environment() -> Vec<(String, String)> {
     match phoenix_config::Config::discover_path() {
         Ok(path) => {
@@ -260,11 +218,6 @@ fn config_environment() -> Vec<(String, String)> {
     }
 }
 
-/// The stable path the installed service runs from.
-///
-/// A registration that names the build output (`target/debug/phoenix`) stops working the
-/// moment the tree is cleaned, and cannot be rebuilt in place while it is running. The
-/// installed copy lives in the state directory instead, so autostart survives both.
 fn installed_path(paths: &ServicePaths) -> PathBuf {
     paths.home.join("bin").join(if cfg!(windows) {
         "phoenix.exe"
@@ -273,7 +226,6 @@ fn installed_path(paths: &ServicePaths) -> PathBuf {
     })
 }
 
-/// Copy the running program to its stable path and return the file the service runs.
 fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
     let source = std::env::current_exe().context("the Phoenix program could not be located")?;
     let target = installed_path(paths);
@@ -292,8 +244,6 @@ fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
     })?;
     match std::fs::copy(&source, &target) {
         Ok(_) => Ok(target),
-        // A running executable cannot be replaced in place, so the new version is written
-        // beside it and the registration is pointed at that file instead.
         Err(_) if target.exists() => {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -309,7 +259,6 @@ fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
                     alternate.display()
                 )
             })?;
-            // Older copies stay until whatever runs them exits; removal is best effort.
             if let Ok(entries) = std::fs::read_dir(&bin_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
@@ -329,7 +278,6 @@ fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
     }
 }
 
-/// The scope the registration is made in.
 fn scope_of(system: bool) -> ServiceScope {
     if system {
         ServiceScope::System
@@ -338,12 +286,10 @@ fn scope_of(system: bool) -> ServiceScope {
     }
 }
 
-/// Build the registration for this machine.
 fn registration(config: &Config, system: bool) -> Result<Registration> {
     Ok(registration_for(config, system, installed_path(&service_paths(config)))?.1)
 }
 
-/// Build the registration that runs `program`, and the launcher it runs.
 fn registration_for(
     config: &Config,
     system: bool,
@@ -361,7 +307,6 @@ fn registration_for(
     Ok((spec, registration))
 }
 
-/// Build the registration for the periodic watchdog pass, and the launcher it runs.
 fn watchdog_registration_for(config: &Config, program: PathBuf) -> (ServiceSpec, Registration) {
     let spec = service_spec(
         config,
@@ -373,7 +318,6 @@ fn watchdog_registration_for(config: &Config, program: PathBuf) -> (ServiceSpec,
     (spec, registration)
 }
 
-/// The shared description of what the operating system starts.
 fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &str) -> ServiceSpec {
     let paths = service_paths(config);
     let mut spec = ServiceSpec {
@@ -392,13 +336,6 @@ fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &st
     spec
 }
 
-/// The script a Windows task runs.
-///
-/// The script is named after its contents, so a changed installation writes a new
-/// file instead of replacing one that a running `cmd` is still reading. Task
-/// Scheduler parses the action string with its own rules rather than a shell's, so
-/// the action is kept to a single path; the launcher carries the working directory
-/// and the environment into the program.
 fn task_launcher_path(paths: &ServicePaths, label: &str, spec: &ServiceSpec) -> PathBuf {
     let contents = windows_task_launcher(spec);
     let name = label.replace('.', "-");
@@ -407,7 +344,6 @@ fn task_launcher_path(paths: &ServicePaths, label: &str, spec: &ServiceSpec) -> 
         .join(format!("{name}-{}.cmd", content_digest(&contents)))
 }
 
-/// A short, stable digest of the launcher contents.
 fn content_digest(contents: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in contents.as_bytes() {
@@ -417,11 +353,6 @@ fn content_digest(contents: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// Write the script a Windows task runs.
-///
-/// The script is only written when it is not already there with the same contents:
-/// `cmd` reads a batch file while it runs, and rewriting one in place can break the
-/// process that is executing it.
 fn write_task_launcher(spec: &ServiceSpec) -> Result<()> {
     let Some(launcher) = &spec.launcher else {
         return Ok(());
@@ -447,16 +378,11 @@ fn write_task_launcher(spec: &ServiceSpec) -> Result<()> {
     Ok(())
 }
 
-/// The shared datastore the service keeps alive, when the configuration asks for one.
 fn store_server(config: &Config) -> Result<Option<crate::server::store::StoreServer>> {
     let base = configuration_directory();
     crate::server::store::StoreServer::from_config(config, &base)
 }
 
-/// The directory the configuration file lives in.
-///
-/// A relative path in the configuration is resolved against it, the same way the
-/// datastore directory is.
 fn configuration_directory() -> std::path::PathBuf {
     match phoenix_config::Config::discover_path() {
         Ok(path) => path
@@ -467,7 +393,6 @@ fn configuration_directory() -> std::path::PathBuf {
     }
 }
 
-/// Register the service with the operating system.
 fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load()?;
     let paths = service_paths(&config);
@@ -508,12 +433,9 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
             registration.path.display()
         )
     })?;
-    // The launcher has to exist before the task that runs it is registered.
     write_task_launcher(&spec)?;
     println!("installed the program at {}", program.display());
     if registration.path.as_os_str().is_empty() {
-        // The Windows registration is a scheduled task, not a file: there is no path
-        // to name, so the task is.
         println!(
             "registered the {} service as the {SUPERVISOR_TASK} task",
             registration.manager.as_str()
@@ -557,12 +479,6 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
     Ok(0)
 }
 
-/// Remove the launcher scripts the Windows tasks ran.
-///
-/// The scripts are named after their contents, so an upgrade leaves the previous one
-/// behind. They are part of the registration, so removing the registration removes
-/// them. A launcher that a running `cmd` still holds open cannot be deleted; that is
-/// harmless, because the task that ran it has just been removed.
 fn remove_task_launchers(paths: &ServicePaths) {
     let Ok(entries) = std::fs::read_dir(&paths.service_dir) else {
         return;
@@ -576,13 +492,11 @@ fn remove_task_launchers(paths: &ServicePaths) {
     }
 }
 
-/// Register (or repair) the Windows watchdog task.
 fn install_watchdog(config: &Config, program: &std::path::Path) -> Result<()> {
     if !cfg!(windows) {
         return Ok(());
     }
     let (spec, registration) = watchdog_registration_for(config, program.to_path_buf());
-    // The launcher has to exist before the task that runs it is registered.
     write_task_launcher(&spec)?;
     let command = registration
         .command
@@ -607,7 +521,6 @@ fn install_watchdog(config: &Config, program: &std::path::Path) -> Result<()> {
     )
 }
 
-/// Remove the registration.
 fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let registration = registration(&config, system)?;
@@ -649,31 +562,21 @@ fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
     Ok(0)
 }
 
-/// Tell the operating system to start the service.
 async fn start() -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
-    // The registration names the installed copy, so it has to exist before the operating
-    // system is asked to start it. A shorter path than `install` on purpose: a start does
-    // not silently replace an installed program with whatever build was just run.
     let program = if installed_path(&paths).is_file() {
         installed_path(&paths)
     } else {
         install_program(&paths)?
     };
     let (spec, registration) = registration_for(&config, false, program)?;
-    // The launcher has to exist before the task that runs it is registered.
     write_task_launcher(&spec)?;
-    // The datastore comes before the supervisor: the server the supervisor starts
-    // cannot open the store until it is answering.
     if let Some(store) = store_server(&config)? {
         let _ = store.ensure_running().await;
     }
     activate(&registration, true)?;
     if cfg!(windows) {
-        // Repair an installation made by an older Phoenix that had no watchdog. An
-        // existing task is left alone: `start` may have been run from another
-        // directory, and re-creating the task from there would move its workspace.
         if !watchdog_registered() {
             if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path()) {
                 eprintln!("warning: the watchdog task could not be registered: {error}");
@@ -684,13 +587,6 @@ async fn start() -> Result<i32> {
     Ok(0)
 }
 
-/// Stop the running supervisor.
-///
-/// The request is a file the supervisor reads, rather than only a signal, so it works
-/// on every platform and does not need a privilege the operator may not have. The
-/// operating system is asked to stop the unit as well, so a service manager with a
-/// restart policy does not bring the supervisor straight back. The supervisor is given
-/// time to stop the server it owns before it is asked to end by force.
 async fn stop() -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
@@ -700,17 +596,12 @@ async fn stop() -> Result<i32> {
         return Ok(0);
     };
     if !process_is_alive(record.pid) {
-        // The pid is dead, or the operating system reused it for another program.
-        // Writing a stop request for that program would be meaningless, and waiting
-        // for it to exit would only delay the operator.
         println!("the service is not running; the stale pid file was left alone");
         PidRecord::remove(&paths.pid_file);
         return Ok(0);
     }
     phoenix_supervisor::state::request_stop(&paths)
         .context("the stop request could not be written")?;
-    // The operating system is asked too: a unit with `Restart=always` would otherwise
-    // bring the supervisor straight back the moment it stopped.
     let registration = registration(&config, false)?;
     stop_registration(&registration);
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
@@ -726,7 +617,6 @@ async fn stop() -> Result<i32> {
     Ok(1)
 }
 
-/// Report what the service is doing.
 async fn status(json: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
@@ -742,8 +632,6 @@ async fn status(json: bool) -> Result<i32> {
                 .to_string(),
         );
     }
-    // The datastore's health is worth knowing on its own: it is what every other
-    // surface depends on, and a store that is down is a service that cannot start.
     if let Some(store) = store_server(&config)? {
         let healthy = store.is_healthy().await;
         report.notes.push(if healthy {
@@ -758,9 +646,6 @@ async fn status(json: bool) -> Result<i32> {
             ));
         }
     }
-    // The health of the server is worth knowing even when the supervisor is not
-    // running: it is the difference between "the service is down" and "the service is
-    // down and the server is still answering".
     if let Ok(probe) = health_probe(&config) {
         let health = probe.probe().await;
         report.health = Some(health);
@@ -777,7 +662,6 @@ async fn status(json: bool) -> Result<i32> {
     })
 }
 
-/// Print the service logs.
 fn logs(lines: usize) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
@@ -798,17 +682,7 @@ fn logs(lines: usize) -> Result<i32> {
     Ok(0)
 }
 
-/// Run one watchdog pass.
-///
-/// The pass is deliberately one-shot: Task Scheduler owns the repetition, so there is
-/// no long-lived watchdog process that could itself freeze. Everything it repairs is
-/// read from files the supervisor already writes, so the pass works when the supervisor
-/// is down — which is the only time it has anything to do.
 async fn ensure() -> Result<i32> {
-    // A watchdog that starts a supervisor with default settings because the real
-    // configuration is broken would hide the break and point the service at the wrong
-    // installation. Refuse instead; the next pass will try again after the operator
-    // fixes the file.
     let config = match Config::load() {
         Ok(config) => config,
         Err(error) => {
@@ -818,15 +692,11 @@ async fn ensure() -> Result<i32> {
     };
     let paths = service_paths(&config);
 
-    // A sanctioned stop is a decision, not a failure. The supervisor leaves the marker
-    // behind precisely so every repair layer stands down until an operator starts it.
     if stop_requested(&paths) {
         tracing::info!("a stop was requested; the watchdog is standing down");
         return Ok(0);
     }
 
-    // The datastore comes first: the supervisor's server cannot open the store until
-    // it is answering, so a store that is down is a service that cannot start.
     if let Some(store) = store_server(&config)? {
         match store.ensure_running().await {
             Ok(true) => {}
@@ -838,12 +708,6 @@ async fn ensure() -> Result<i32> {
         }
     }
 
-    // A crash loop is also a decision: the supervisor stopped restarting a server that
-    // keeps failing, so the cause stays visible. Repeating the same start every minute
-    // would hide it again. After the cooldown a single new attempt is allowed, and a
-    // healthy probe clears the marker for good. The tray is repaired either way: it is
-    // an independent surface, and a dead icon during a crash loop only makes the
-    // failure harder to see.
     let mut supervisor_repair = true;
     let journal = SupervisorJournal::load(&paths.journal_file).journal;
     if let Some(crash_loop) = &journal.crash_loop {
@@ -863,9 +727,6 @@ async fn ensure() -> Result<i32> {
 
     if supervisor_repair {
         let (record, _) = PidRecord::load(&paths.pid_file);
-        // A supervisor Phoenix cannot identify is still a supervisor: it may be the one
-        // this pass is about to replace, seen from a context that is not allowed to
-        // read it. Treating it as absent would start a second one beside it.
         let running = record.as_ref().filter(|record| {
             !matches!(
                 process_identity(record.pid),
@@ -883,9 +744,6 @@ async fn ensure() -> Result<i32> {
                             );
                         }
                         _ => {
-                            // The supervisor is hung but cannot be confirmed as Phoenix.
-                            // Killing a process Phoenix cannot identify is worse than
-                            // leaving a hung one, so the pass reports it instead.
                             tracing::error!(
                                 pid = record.pid,
                                 "the supervisor stopped refreshing its heartbeat but could not be identified; it was left alone"
@@ -902,10 +760,6 @@ async fn ensure() -> Result<i32> {
                             .saturating_add(10),
                     );
                     if !wait_for_exit(record.pid, grace).await {
-                        // The pid named Phoenix when the pass began, but it may have
-                        // exited while the grace period ran and the number may now
-                        // belong to another program. Never signal a pid that is no
-                        // longer identifiable as Phoenix.
                         if !process_is_phoenix(record.pid) {
                             tracing::info!(
                                 pid = record.pid,
@@ -935,8 +789,6 @@ async fn ensure() -> Result<i32> {
                             }
                         }
                     }
-                    // The pid file is left in place on purpose: it still records the
-                    // server pid, and the next supervisor uses it to stop an orphan.
                     clear_heartbeat(&paths);
                     if let Err(error) = start_supervisor() {
                         tracing::error!(%error, "the supervisor could not be started");
@@ -946,20 +798,11 @@ async fn ensure() -> Result<i32> {
                 }
             }
             None => {
-                // A live lock holder means a supervisor is starting or its pid file
-                // was lost. Starting a second one would only make the race louder.
-                // A holder Phoenix cannot identify still counts: it may be a
-                // supervisor that is on its way up.
                 let lock_holder = std::fs::read_to_string(&paths.lock_file)
                     .ok()
                     .and_then(|raw| raw.trim().parse::<u32>().ok())
                     .filter(|pid| process_is_alive(*pid));
                 if lock_holder.is_none() {
-                    // A server that is answering without a supervisor is not one this
-                    // pass can repair: a new supervisor would only fail to bind the
-                    // port, and its restart loop would hide the real owner. The one
-                    // exception is a server recorded in the pid file, because the new
-                    // supervisor knows how to stop that orphan first.
                     let recorded_server = record
                         .as_ref()
                         .and_then(|record| record.server_pid)
@@ -992,13 +835,6 @@ async fn ensure() -> Result<i32> {
     Ok(0)
 }
 
-/// How long a supervisor may go without a heartbeat before it is treated as hung.
-///
-/// The threshold is derived from the health settings rather than fixed: a supervisor
-/// whose health checks and startup grace are generous must not be killed for doing
-/// exactly what it was configured to do. The floor keeps a tiny configuration from
-/// declaring a supervised restart a hang; the cap keeps a pathological one from
-/// disabling the watchdog.
 fn hung_threshold(config: &Config) -> Duration {
     let interval = config.service.health_check_interval_seconds.max(1);
     let failures = u64::from(config.service.health_check_failure_threshold.max(1));
@@ -1011,12 +847,10 @@ fn hung_threshold(config: &Config) -> Duration {
     )
 }
 
-/// How long a crash loop is left alone before one new attempt is made.
 fn crash_loop_cooldown(config: &Config) -> Duration {
     Duration::from_secs(config.service.restart_window_seconds.clamp(600, 3600))
 }
 
-/// Wait for a process to disappear, up to a bound.
 async fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
     let deadline = std::time::Instant::now() + timeout;
     loop {
@@ -1030,12 +864,6 @@ async fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
     }
 }
 
-/// Start the supervisor without waiting for it.
-///
-/// On Windows the Task Scheduler is asked first: it starts the installed copy as its
-/// own task, so the supervisor outlives this one-shot pass and the scheduler keeps a
-/// handle it can reason about. The detached spawn is the fallback for a manual
-/// installation and for the other platforms.
 fn start_supervisor() -> Result<()> {
     if cfg!(windows) && run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK]).is_ok() {
         return Ok(());
@@ -1054,7 +882,6 @@ fn start_supervisor() -> Result<()> {
     Ok(())
 }
 
-/// Bring the tray back when it was registered and died, without overriding a quit.
 fn ensure_tray() -> Result<()> {
     if !cfg!(windows) {
         return Ok(());
@@ -1063,8 +890,6 @@ fn ensure_tray() -> Result<()> {
         return Ok(());
     }
     if crate::server::tray::stop_marker().is_file() {
-        // The operator quit the icon. A later logon or `phoenix tray` clears the
-        // marker; the watchdog must not undo an explicit decision.
         return Ok(());
     }
     if crate::server::tray::pid_alive() {
@@ -1075,7 +900,6 @@ fn ensure_tray() -> Result<()> {
     Ok(())
 }
 
-/// Whether the Windows watchdog task is registered.
 fn watchdog_registered() -> bool {
     std::process::Command::new("schtasks")
         .args(["/Query", "/TN", WINDOWS_WATCHDOG_TASK])
@@ -1087,7 +911,6 @@ fn watchdog_registered() -> bool {
         .unwrap_or(false)
 }
 
-/// Probe the server and report whether it is healthy.
 async fn health() -> Result<i32> {
     let config = Config::load()?;
     let probe = health_probe(&config)?;
@@ -1102,7 +925,6 @@ async fn health() -> Result<i32> {
     Ok(if report.state.is_healthy() { 0 } else { 1 })
 }
 
-/// Whether something is answering on the configured HTTP surface.
 async fn server_answering(config: &Config) -> bool {
     let Ok(probe) = health_probe(config) else {
         return false;
@@ -1110,7 +932,6 @@ async fn server_answering(config: &Config) -> bool {
     probe.probe().await.state != HealthState::Unreachable
 }
 
-/// Build the health probe for the configured server.
 fn health_probe(config: &Config) -> Result<HealthProbe> {
     let token = config
         .server
@@ -1125,7 +946,6 @@ fn health_probe(config: &Config) -> Result<HealthProbe> {
     .map_err(|error| anyhow::anyhow!(error))
 }
 
-/// Tell the operating system to start the registration.
 fn activate(registration: &Registration, start: bool) -> Result<()> {
     match registration.manager {
         ServiceManager::SystemdUser => {
@@ -1185,11 +1005,6 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
     Ok(())
 }
 
-/// Tell the operating system to stop the registration without removing it.
-///
-/// This is a stop, not a removal: the registration stays, so the service comes back at
-/// the next boot or the next login. That is the difference between an operator
-/// stopping the service and an operator uninstalling it.
 fn stop_registration(registration: &Registration) {
     match registration.manager {
         ServiceManager::SystemdUser => {
@@ -1208,7 +1023,6 @@ fn stop_registration(registration: &Registration) {
     }
 }
 
-/// Tell the operating system to stop the registration.
 fn deactivate(registration: &Registration) {
     match registration.manager {
         ServiceManager::SystemdUser => {
@@ -1230,7 +1044,6 @@ fn deactivate(registration: &Registration) {
     }
 }
 
-/// Run an operating system tool and report what it said when it failed.
 pub(crate) fn run_tool(program: &str, arguments: &[&str]) -> Result<()> {
     let output = std::process::Command::new(program)
         .args(arguments)
@@ -1248,22 +1061,12 @@ pub(crate) fn run_tool(program: &str, arguments: &[&str]) -> Result<()> {
     anyhow::bail!("`{program}` failed: {message}")
 }
 
-/// A writer that writes to the console and to the supervisor's log file.
-///
-/// The supervisor runs where nobody is watching: under a service manager, with its
-/// output going to a journal or a log file the operator never opens. Writing to both
-/// keeps the console useful when the supervisor is run by hand, and keeps the file
-/// useful when it is not.
 #[derive(Clone)]
 pub struct TeeWriter {
     file: Option<std::sync::Arc<parking_lot::Mutex<std::fs::File>>>,
 }
 
 impl TeeWriter {
-    /// Build a writer that also appends to the given file.
-    ///
-    /// A file that cannot be opened is not a reason to refuse to run: the supervisor
-    /// still logs to the console, and the reason is reported once.
     pub fn with_file(path: &std::path::Path) -> Self {
         let file = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent),
@@ -1283,7 +1086,6 @@ impl TeeWriter {
         Self { file }
     }
 
-    /// Build a writer that only writes to the console.
     pub fn console() -> Self {
         Self { file: None }
     }
@@ -1317,7 +1119,6 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TeeWriter {
 mod tests {
     use super::*;
 
-    /// The registry's answer is read by shape, not by its words.
     #[test]
     fn the_registry_path_is_read_by_shape() {
         let output = "\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    C:\\Python312\\;C:\\Tools\\with space\\;C:\\Python312\\\r\n\r\n";

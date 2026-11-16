@@ -1,10 +1,3 @@
-//! The scheduled-job routes.
-//!
-//! A job is a schedule, a prompt and a delivery target. These routes manage the jobs and
-//! report what the scheduler has done with them. They never run a job directly: the
-//! scheduler owns the dispatch, so a job started from here and a job started by the
-//! clock take exactly the same path.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -34,7 +27,6 @@ fn cron_repository(state: &AppState, principal: &Principal) -> std::sync::Arc<dy
         .scoped_to(&memory_owner_for_principal(principal))
 }
 
-/// The scheduled-job routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/cron/jobs", get(list_jobs).post(create_job))
@@ -46,29 +38,23 @@ pub fn router() -> Router<AppState> {
         .route("/api/cron/preview", get(preview))
 }
 
-/// The body of `POST /api/cron/jobs`.
 #[derive(Debug, Deserialize)]
 pub struct CreateJob {
     pub name: String,
-    /// The five-field cron expression.
     pub expression: String,
-    /// The IANA timezone the expression is evaluated in.
     #[serde(default)]
     pub timezone: Option<String>,
     pub prompt: String,
-    /// `new` starts a fresh thread per run; `reuse` continues one thread.
     #[serde(default)]
     pub session_mode: Option<String>,
     #[serde(default)]
     pub model_id: Option<String>,
     #[serde(default)]
     pub deliver_to: Option<String>,
-    /// How many fire times to report back.
     #[serde(default)]
     pub upcoming: Option<usize>,
 }
 
-/// The body of `PATCH /api/cron/jobs/{job_id}`.
 #[derive(Debug, Deserialize)]
 pub struct UpdateJob {
     #[serde(default)]
@@ -89,7 +75,6 @@ pub struct UpdateJob {
     pub enabled: Option<bool>,
 }
 
-/// The query of `GET /api/cron/preview`.
 #[derive(Debug, Deserialize)]
 pub struct PreviewQuery {
     pub expression: String,
@@ -99,7 +84,6 @@ pub struct PreviewQuery {
     pub count: Option<usize>,
 }
 
-/// The JSON view of a job.
 fn job_to_json(job: &CronJobRow) -> serde_json::Value {
     json!({
         "id": job.id,
@@ -122,7 +106,6 @@ fn job_to_json(job: &CronJobRow) -> serde_json::Value {
     })
 }
 
-/// The default timezone. Phoenix schedules in UTC; operators convert on display.
 fn default_timezone(_state: &AppState) -> String {
     "UTC".to_string()
 }
@@ -259,7 +242,6 @@ async fn update_job(
     if let Some(session_mode) = body.session_mode.clone() {
         update.session_mode = Some(session_mode);
     }
-    // A new expression means a new schedule, so the next fire time has to be recomputed.
     if let Some(expression) = body.expression.as_deref() {
         let timezone = body
             .timezone
@@ -312,7 +294,6 @@ async fn delete_job(
     }
 }
 
-/// Mark a job so the scheduler runs it on its next tick.
 async fn run_now(
     State(state): State<AppState>,
     principal: Principal,
@@ -394,7 +375,6 @@ async fn list_runs(
     }
 }
 
-/// Report what the scheduler is doing.
 async fn status(State(state): State<AppState>, principal: Principal) -> Response {
     let jobs = cron_repository(&state, &principal)
         .list_cron_jobs(500)
@@ -418,7 +398,6 @@ async fn status(State(state): State<AppState>, principal: Principal) -> Response
     .into_response()
 }
 
-/// Show when a schedule fires, without creating a job.
 async fn preview(State(state): State<AppState>, Query(query): Query<PreviewQuery>) -> Response {
     let timezone = query
         .timezone

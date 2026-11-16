@@ -1,5 +1,3 @@
-//! Company OS structures and organizational hierarchy.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

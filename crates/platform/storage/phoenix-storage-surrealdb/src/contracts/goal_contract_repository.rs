@@ -1,5 +1,3 @@
-//! Owner-scoped goal acceptance contracts and integrity assessment repository.
-
 use crate::{GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity};
 use async_trait::async_trait;
 use phoenix_core::{GoalId, PhoenixError, Result};

@@ -18,7 +18,6 @@ pub enum ToolCallResult<T> {
     Error { error: String },
 }
 
-/// Custom deserializer for MessageContent that sanitizes Unicode Tags in text content
 fn deserialize_sanitized_content<'de, D>(
     deserializer: D,
 ) -> Result<Vec<MessageContentBlock>, D::Error>
@@ -32,10 +31,7 @@ where
     let mut migrated = Vec::with_capacity(raw.len());
     for item in raw {
         match item.get("type").and_then(|v| v.as_str()) {
-            // Filter out old "conversationCompacted" messages from pre-14.0
             Some("conversationCompacted") => {}
-            // Migrate old "reasoning" content to "thinking". Invalid legacy reasoning
-            // blocks are dropped so they don't fail deserialization.
             Some("reasoning") => {
                 if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
                     migrated.push(serde_json::json!({
@@ -78,8 +74,6 @@ where
     Ok(content)
 }
 
-/// Provider-specific metadata for tool requests/responses.
-/// Allows providers to store custom data without polluting the core model.
 pub type ProviderMetadata = serde_json::Map<String, serde_json::Value>;
 pub type ToolResult<T> = Result<T, rmcp::model::ErrorData>;
 
@@ -146,30 +140,18 @@ pub struct ToolNameParts<'a> {
     pub tool_name: &'a str,
 }
 
-/// A chain summary persisted on the first tool request of a chain.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolChainSummary {
     pub summary: String,
     pub count: usize,
 }
 
-/// Marker key under `ToolRequest.tool_meta` indicating the tool was already
-/// executed externally; the agent loop must skip redispatch.
 pub const TOOL_META_EXTERNAL_DISPATCH_KEY: &str = "goose.external_dispatch";
 
-/// Key under `ToolRequest.tool_meta` storing the LLM-generated short title
-/// for this tool call. Used to make the title survive session reload.
 pub const TOOL_META_TITLE_KEY: &str = "goose.toolSummary.title";
 
-/// Key under `ToolRequest.tool_meta` storing the provider-reported index of the
-/// tool call within the streamed response. Streaming clients need this to
-/// correlate incremental argument fragments with the right call when a model
-/// emits several tool calls in parallel.
 pub const TOOL_META_PROVIDER_INDEX_KEY: &str = "goose.toolCall.providerIndex";
 
-/// Key under `ToolRequest.tool_meta` storing the LLM-generated chain summary
-/// for the chain that starts at this tool request. Shape: `{ "summary": String,
-/// "count": u64 }`. Only attached to the FIRST tool request in a chain.
 pub const TOOL_META_CHAIN_SUMMARY_KEY: &str = "goose.toolChain.summary";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -313,7 +295,6 @@ impl DocumentContent {
 pub type MessageContent = MessageContentBlock;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-/// Content passed inside a message, which can be both simple content and tool content
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum MessageContentBlock {
     Text(TextContent),
@@ -436,8 +417,6 @@ impl MessageContentBlock {
                     .cloned()
                     .collect();
 
-                // Preserve ToolResponse even when content is empty - some providers
-                // (like Google) need to handle empty tool responses specially
                 let mut tool_result = result.clone();
                 tool_result.content = filtered_content;
                 Some(MessageContentBlock::ToolResponse(ToolResponse {
@@ -696,7 +675,6 @@ impl MessageContentBlock {
         None
     }
 
-    /// Get the text content if this is a TextContent variant
     pub fn as_text(&self) -> Option<&str> {
         match self {
             MessageContentBlock::Text(text) => Some(&text.text),
@@ -704,7 +682,6 @@ impl MessageContentBlock {
         }
     }
 
-    /// Get the thinking content if this is a ThinkingContent variant
     pub fn as_thinking(&self) -> Option<&ThinkingContentBlock> {
         match self {
             MessageContentBlock::Thinking(thinking) => Some(thinking),
@@ -712,7 +689,6 @@ impl MessageContentBlock {
         }
     }
 
-    /// Get the redacted thinking content if this is a RedactedThinkingContent variant
     pub fn as_redacted_thinking(&self) -> Option<&RedactedThinkingContentBlock> {
         match self {
             MessageContentBlock::RedactedThinking(redacted) => Some(redacted),
@@ -738,13 +714,11 @@ impl From<ContentBlock> for MessageContentBlock {
 
 impl From<PromptMessage> for Message {
     fn from(prompt_message: PromptMessage) -> Self {
-        // Create a new message with the appropriate role
         let message = match prompt_message.role {
             Role::User => Message::user(),
             Role::Assistant => Message::assistant(),
         };
 
-        // Convert and add the content
         let content = match prompt_message.content {
             ContentBlock::Text(mut text) => {
                 text.text = sanitize_unicode_tags(&text.text);
@@ -817,40 +791,26 @@ impl MessageUsage {
     }
 }
 
-/// Notes an operation left on a message, keyed by operation name. Nested rather
-/// than free-form so metadata that is not shaped like notes fails to load
-/// instead of being silently ignored.
 pub type OperationNotes =
     std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
-/// Metadata for message visibility and model inference details
 #[serde(rename_all = "camelCase")]
 pub struct MessageMetadata {
-    /// Whether the message should be visible to the user in the UI
     pub user_visible: bool,
-    /// Whether the message should be included in the agent's context window
     pub agent_visible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inference: Option<InferenceMetadata>,
-    /// Whether the provider stopped generating because it reached its output token limit
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub output_token_limit_reached: bool,
-    /// Whether this message is a steer injected into an active run. UI-only:
-    /// surfaced as `_meta.goose.steer` so clients can mark the steer boundary
-    /// without matching user-visible text. Never sent to providers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
-    /// Whether this message is a per-turn context event appended by the agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turn_context: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Box<MessageUsage>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operation_logs: Vec<String>,
-    /// What an operation did to this message, keyed by operation name. Read back
-    /// from the persisted conversation so a rebuilt pipeline knows what already
-    /// happened. Never sent to providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operations: Option<Box<OperationNotes>>,
 }
@@ -884,7 +844,6 @@ impl MessageMetadata {
             .insert(key.to_string(), value);
     }
 
-    /// Create metadata for messages visible only to the agent
     pub fn agent_only() -> Self {
         MessageMetadata {
             user_visible: false,
@@ -893,7 +852,6 @@ impl MessageMetadata {
         }
     }
 
-    /// Create metadata for messages visible only to the user
     pub fn user_only() -> Self {
         MessageMetadata {
             user_visible: true,
@@ -902,7 +860,6 @@ impl MessageMetadata {
         }
     }
 
-    /// Create metadata for messages visible to neither user nor agent (archived)
     pub fn invisible() -> Self {
         MessageMetadata {
             user_visible: false,
@@ -911,7 +868,6 @@ impl MessageMetadata {
         }
     }
 
-    /// Return a copy with agent_visible set to false
     pub fn with_agent_invisible(self) -> Self {
         Self {
             agent_visible: false,
@@ -919,7 +875,6 @@ impl MessageMetadata {
         }
     }
 
-    /// Return a copy with user_visible set to false
     pub fn with_user_invisible(self) -> Self {
         Self {
             user_visible: false,
@@ -927,7 +882,6 @@ impl MessageMetadata {
         }
     }
 
-    /// Return a copy with agent_visible set to true
     pub fn with_agent_visible(self) -> Self {
         Self {
             agent_visible: true,
@@ -935,7 +889,6 @@ impl MessageMetadata {
         }
     }
 
-    /// Return a copy with user_visible set to true
     pub fn with_user_visible(self) -> Self {
         Self {
             user_visible: true,
@@ -960,7 +913,6 @@ impl MessageMetadata {
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
-/// A message to or from an LLM
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: Option<String>,
@@ -1030,7 +982,6 @@ impl Message {
         }
     }
 
-    /// Create a new user message with the current timestamp
     pub fn user() -> Self {
         Message {
             id: None,
@@ -1041,7 +992,6 @@ impl Message {
         }
     }
 
-    /// Create a new assistant message with the current timestamp
     pub fn assistant() -> Self {
         Message {
             id: None,
@@ -1069,13 +1019,11 @@ impl Message {
         }
     }
 
-    /// Add any MessageContent to the message
     pub fn with_content(mut self, content: MessageContentBlock) -> Self {
         self.content.push(content);
         self
     }
 
-    /// Add text content to the message
     pub fn with_text<S: Into<String>>(self, text: S) -> Self {
         let raw_text = text.into();
         let sanitized_text = sanitize_unicode_tags(&raw_text);
@@ -1083,7 +1031,6 @@ impl Message {
         self.with_content(MessageContentBlock::Text(TextContent::new(sanitized_text)))
     }
 
-    /// Add image content to the message
     pub fn with_image<S: Into<String>, T: Into<String>>(self, data: S, mime_type: T) -> Self {
         self.with_content(MessageContentBlock::image(data, mime_type))
     }
@@ -1097,7 +1044,6 @@ impl Message {
         self.with_content(MessageContentBlock::document(data, mime_type, name))
     }
 
-    /// Add a tool request to the message
     pub fn with_tool_request<S: Into<String>>(
         self,
         id: S,
@@ -1141,7 +1087,6 @@ impl Message {
             ));
     }
 
-    /// Add an action required message for tool confirmation
     pub fn with_action_required<S: Into<String>>(
         self,
         id: S,
@@ -1154,7 +1099,6 @@ impl Message {
         ))
     }
 
-    /// Add thinking content to the message
     pub fn with_thinking<S1: Into<String>, S2: Into<String>>(
         self,
         thinking: S1,
@@ -1163,12 +1107,10 @@ impl Message {
         self.with_content(MessageContentBlock::thinking(thinking, signature))
     }
 
-    /// Add redacted thinking content to the message
     pub fn with_redacted_thinking<S: Into<String>>(self, data: S) -> Self {
         self.with_content(MessageContentBlock::redacted_thinking(data))
     }
 
-    /// Get the concatenated text content of the message, separated by newlines
     pub fn as_concat_text(&self) -> String {
         self.content
             .iter()
@@ -1177,21 +1119,18 @@ impl Message {
             .join("\n")
     }
 
-    /// Check if the message is a tool call
     pub fn is_tool_call(&self) -> bool {
         self.content
             .iter()
             .any(|c| matches!(c, MessageContentBlock::ToolRequest(_)))
     }
 
-    /// Check if the message is a tool response
     pub fn is_tool_response(&self) -> bool {
         self.content
             .iter()
             .any(|c| matches!(c, MessageContentBlock::ToolResponse(_)))
     }
 
-    /// Retrieves all tool `id` from the message
     pub fn get_tool_ids(&self) -> HashSet<&str> {
         self.content
             .iter()
@@ -1203,7 +1142,6 @@ impl Message {
             .collect()
     }
 
-    /// Retrieves all tool `id` from ToolRequest messages
     pub fn get_tool_request_ids(&self) -> HashSet<&str> {
         self.content
             .iter()
@@ -1217,7 +1155,6 @@ impl Message {
             .collect()
     }
 
-    /// Retrieves all tool `id` from ToolResponse messages
     pub fn get_tool_response_ids(&self) -> HashSet<&str> {
         self.content
             .iter()
@@ -1231,7 +1168,6 @@ impl Message {
             .collect()
     }
 
-    /// Check if the message has only TextContent
     pub fn has_only_text_content(&self) -> bool {
         self.content
             .iter()
@@ -1497,7 +1433,7 @@ mod tests {
 
     #[test]
     fn test_sanitize_with_text() {
-        let malicious = "Hello\u{E0041}\u{E0042}\u{E0043}world"; // Invisible "ABC"
+        let malicious = "Hello\u{E0041}\u{E0042}\u{E0043}world";
         let message = Message::user().with_text(malicious);
         assert_eq!(message.as_concat_text(), "Helloworld");
     }
@@ -1767,26 +1703,20 @@ mod tests {
         let json_str = serde_json::to_string_pretty(&message).unwrap();
         println!("Serialized message: {}", json_str);
 
-        // Parse back to Value to check structure
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        // Check top-level fields
         assert_eq!(value["role"], "assistant");
         assert!(value["created"].is_i64());
         assert!(value["content"].is_array());
 
-        // Check content items
         let content = &value["content"];
 
-        // First item should be text
         assert_eq!(content[0]["type"], "text");
         assert_eq!(content[0]["text"], "Hello, I'll help you with that.");
 
-        // Second item should be toolRequest
         assert_eq!(content[1]["type"], "toolRequest");
         assert_eq!(content[1]["id"], "tool123");
 
-        // Check tool_call serialization
         assert_eq!(content[1]["toolCall"]["status"], "success");
         assert_eq!(content[1]["toolCall"]["value"]["name"], "test_tool");
         assert_eq!(
@@ -1809,10 +1739,8 @@ mod tests {
         let json_str = serde_json::to_string_pretty(&message).unwrap();
         println!("Serialized error: {}", json_str);
 
-        // Parse back to Value to check structure
         let value: Value = serde_json::from_str(&json_str).unwrap();
 
-        // Check tool_call serialization with error
         let tool_call = &value["content"][0]["toolCall"];
         assert_eq!(tool_call["status"], "error");
         assert_eq!(tool_call["error"], "-32603: Something went wrong");
@@ -1820,7 +1748,6 @@ mod tests {
 
     #[test]
     fn test_deserialization() {
-        // Create a JSON string with our new format
         let json_str = r#"{
             "role": "assistant",
             "created": 1740171566,
@@ -1850,14 +1777,12 @@ mod tests {
         assert_eq!(message.created, 1740171566);
         assert_eq!(message.content.len(), 2);
 
-        // Check first content item
         if let MessageContentBlock::Text(text) = &message.content[0] {
             assert_eq!(text.text, "I'll help you with that.");
         } else {
             panic!("Expected Text content");
         }
 
-        // Check second content item
         if let MessageContentBlock::ToolRequest(req) = &message.content[1] {
             assert_eq!(req.id, "tool123");
             if let Ok(tool_call) = &req.tool_call {
@@ -2111,7 +2036,6 @@ mod tests {
 
     #[test]
     fn test_from_prompt_message() {
-        // Test user message conversion
         let prompt_message = PromptMessage::new(Role::User, ContentBlock::text("Hello, world!"));
 
         let message = Message::from(prompt_message);
@@ -2119,7 +2043,6 @@ mod tests {
         assert_eq!(message.content.len(), 1);
         assert_eq!(message.as_concat_text(), "Hello, world!");
 
-        // Test assistant message conversion
         let prompt_message =
             PromptMessage::new(Role::Assistant, ContentBlock::text("I can help with that."));
 
@@ -2150,7 +2073,6 @@ mod tests {
 
     #[test]
     fn test_message_deserialization_sanitizes_text_content() {
-        // Create a test string with Unicode Tags characters
         let malicious_text = "Hello\u{E0041}\u{E0042}\u{E0043}world";
         let malicious_json = format!(
             r#"{{
@@ -2175,10 +2097,8 @@ mod tests {
 
         let message: Message = serde_json::from_str(&malicious_json).unwrap();
 
-        // Text content should be sanitized
         assert_eq!(message.as_concat_text(), "Helloworld");
 
-        // Image content should be unchanged
         if let MessageContentBlock::Image(img) = &message.content[1] {
             assert_eq!(img.data, "base64data");
             assert_eq!(img.mime_type, "image/png");
@@ -2209,24 +2129,20 @@ mod tests {
     fn test_message_metadata_defaults() {
         let message = Message::user().with_text("Test");
 
-        // By default, messages should be both user and agent visible
         assert!(message.is_user_visible());
         assert!(message.is_agent_visible());
     }
 
     #[test]
     fn test_message_visibility_methods() {
-        // Test user_only
         let user_only_msg = Message::user().with_text("User only").user_only();
         assert!(user_only_msg.is_user_visible());
         assert!(!user_only_msg.is_agent_visible());
 
-        // Test agent_only
         let agent_only_msg = Message::assistant().with_text("Agent only").agent_only();
         assert!(!agent_only_msg.is_user_visible());
         assert!(agent_only_msg.is_agent_visible());
 
-        // Test with_visibility
         let custom_msg = Message::user()
             .with_text("Custom visibility")
             .with_visibility(false, true);
@@ -2251,7 +2167,6 @@ mod tests {
 
     #[test]
     fn test_message_metadata_deserialization() {
-        // Test with explicit metadata
         let json_with_metadata = r#"{
             "role": "user",
             "created": 1640995200,
@@ -2273,22 +2188,18 @@ mod tests {
 
     #[test]
     fn test_message_metadata_static_methods() {
-        // Test MessageMetadata::agent_only()
         let agent_only_metadata = MessageMetadata::agent_only();
         assert!(!agent_only_metadata.user_visible);
         assert!(agent_only_metadata.agent_visible);
 
-        // Test MessageMetadata::user_only()
         let user_only_metadata = MessageMetadata::user_only();
         assert!(user_only_metadata.user_visible);
         assert!(!user_only_metadata.agent_visible);
 
-        // Test MessageMetadata::invisible()
         let invisible_metadata = MessageMetadata::invisible();
         assert!(!invisible_metadata.user_visible);
         assert!(!invisible_metadata.agent_visible);
 
-        // Test using them with messages
         let agent_msg = Message::assistant()
             .with_text("Agent only message")
             .with_metadata(MessageMetadata::agent_only());
@@ -2310,27 +2221,22 @@ mod tests {
 
     #[test]
     fn test_message_metadata_builder_methods() {
-        // Test with_agent_invisible
         let metadata = MessageMetadata::default().with_agent_invisible();
         assert!(metadata.user_visible);
         assert!(!metadata.agent_visible);
 
-        // Test with_user_invisible
         let metadata = MessageMetadata::default().with_user_invisible();
         assert!(!metadata.user_visible);
         assert!(metadata.agent_visible);
 
-        // Test with_agent_visible
         let metadata = MessageMetadata::invisible().with_agent_visible();
         assert!(!metadata.user_visible);
         assert!(metadata.agent_visible);
 
-        // Test with_user_visible
         let metadata = MessageMetadata::invisible().with_user_visible();
         assert!(metadata.user_visible);
         assert!(!metadata.agent_visible);
 
-        // Test chaining
         let metadata = MessageMetadata::invisible()
             .with_user_visible()
             .with_agent_visible();

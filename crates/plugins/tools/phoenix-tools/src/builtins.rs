@@ -1,18 +1,3 @@
-//! The built-in tool families the hosted registry does not own.
-//!
-//! The hosted registry starts from the opt-in web and browser specs. The rest of
-//! the built-in catalogue is built by the filesystem plugin, which keeps the
-//! filesystem surface — nine tools — so the other families were implemented and
-//! policy-gated but never registered: the model never saw them and could not
-//! call them.
-//!
-//! These bundles expose those families, one plugin per family, so each has its
-//! own identity, its own lifecycle and its own configuration boundary. The tool
-//! implementations are not duplicated: the bundle builds the same operator-policy
-//! catalogue the filesystem plugin builds and hands the named tools to the host,
-//! so the policy, the path jail, the approval gates and the audit hooks are the
-//! ones the operator configured.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,11 +7,6 @@ use serde_json::Value;
 
 use crate::{ToolPolicyConfig, ToolRegistry, ToolSpec};
 
-/// A built-in catalogue tool offered to the host as a plugin tool.
-///
-/// The host dispatcher has already enforced the policy, the mode, the schema and
-/// the approval before the call arrives here, so the tool simply runs the
-/// catalogue's own implementation.
 struct DelegatedBuiltinTool {
     plugin_id: String,
     registry: Arc<ToolRegistry>,
@@ -48,7 +28,6 @@ impl PhoenixTool for DelegatedBuiltinTool {
     }
 }
 
-/// A plugin that exposes a named group of the built-in catalogue.
 pub struct BuiltinToolBundlePlugin {
     manifest: PluginManifest,
     registry: Arc<ToolRegistry>,
@@ -56,15 +35,6 @@ pub struct BuiltinToolBundlePlugin {
 }
 
 impl BuiltinToolBundlePlugin {
-    /// Build the bundle over the named tools.
-    ///
-    /// A tool the operator's policy does not offer is not registered: the bundle
-    /// exposes what the policy allows, not what the catalogue contains. The
-    /// catalogue's own gates apply — the code index needs a workspace, the
-    /// mixture needs two models, the desktop control needs the operator's
-    /// opt-in — so when the policy allows none of the named tools there is no
-    /// bundle to register. `None` says the family is off, and the operator's
-    /// configuration says why.
     pub fn new(
         id: impl Into<String>,
         category: impl Into<String>,
@@ -98,7 +68,6 @@ impl BuiltinToolBundlePlugin {
         }))
     }
 
-    /// The names this bundle offers, for the host's inventory.
     pub fn tool_names(&self) -> Vec<String> {
         self.tools.iter().map(|spec| spec.name.clone()).collect()
     }
@@ -125,22 +94,12 @@ impl PhoenixPlugin for BuiltinToolBundlePlugin {
     }
 }
 
-/// The code index and the capability report: the tools that read the workspace.
 pub const CODE_FAMILY: &[&str] = &["code_index", "capability"];
-/// The image viewer.
 pub const VIEW_FAMILY: &[&str] = &["view_image"];
-/// The git shadow checkpoints.
 pub const CHECKPOINT_FAMILY: &[&str] = &["checkpoint"];
-/// The mixture of models and the council.
 pub const MODELS_FAMILY: &[&str] = &["mixture", "council"];
-/// The desktop control.
 pub const COMPUTER_FAMILY: &[&str] = &["computer_observe", "computer_act"];
-/// The staged research pipeline.
 pub const RESEARCH_FAMILY: &[&str] = &["deep_research"];
-/// The workspace verbs and the pure-text helpers.
-///
-/// The filesystem plugin keeps the reading and writing surface; these are the
-/// rest of the workspace toolkit.
 pub const WORKSPACE_FAMILY: &[&str] = &[
     "fs_stat",
     "fs_move",
@@ -153,20 +112,15 @@ pub const WORKSPACE_FAMILY: &[&str] = &[
     "uuid_generate",
     "url_inspect",
 ];
-/// The session search and the plan.
 pub const SESSION_FAMILY: &[&str] = &["session_search", "update_plan"];
-/// The skill library.
 pub const LIBRARY_FAMILY: &[&str] = &["skill"];
-/// The scheduler.
 pub const SCHEDULE_FAMILY: &[&str] = &["cronjob_manage"];
-/// The multi-agent family.
 pub const AGENT_FAMILY: &[&str] = &["list_agents", "send_message"];
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A policy with one workspace root, which is what the workspace tools need.
     fn policy_with_workspace() -> ToolPolicyConfig {
         ToolPolicyConfig {
             roots: vec![std::path::PathBuf::from("C:\\workspace")],
@@ -194,8 +148,6 @@ mod tests {
 
     #[test]
     fn a_family_the_policy_does_not_offer_is_not_registered() {
-        // The desktop control moves the operator's real pointer, so it is opt-in.
-        // With no opt-in the family has nothing to offer, and there is no plugin.
         let bundle = BuiltinToolBundlePlugin::new(
             "phoenix.tools.computer",
             "tools",

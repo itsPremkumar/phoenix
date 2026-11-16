@@ -1,9 +1,3 @@
-//! Model registry: curated capability table plus operator configuration.
-//!
-//! Phoenix never infers a model's capabilities from its name. The curated table records what we
-//! have verified against provider documentation; operator configuration can override it; and
-//! discovery (from `list_models`) can supplement it. Everything else stays `NotVerified`.
-
 use std::collections::HashMap;
 
 use phoenix_core::{
@@ -12,8 +6,6 @@ use phoenix_core::{
 
 use crate::adapters::AdapterConfig;
 
-/// Verified, shipped baseline for well-known models. `None` fields fall back to `NotVerified`.
-/// This is intentionally conservative: only capabilities we are reasonably sure of are marked.
 struct Curated {
     provider: &'static str,
     upstream: &'static str,
@@ -125,16 +117,13 @@ fn curated_table() -> Vec<Curated> {
     ]
 }
 
-/// Resolves model ids to descriptors and tracks which providers are available.
 #[derive(Clone)]
 pub struct ModelRegistry {
     models: HashMap<String, ModelDescriptor>,
-    /// Alias name -> configured model id.
     aliases: HashMap<String, String>,
 }
 
 impl ModelRegistry {
-    /// Build from operator model configs, overlaying curated knowledge by (provider, upstream).
     pub fn build(
         model_configs: &[phoenix_config::ModelConfig],
         provider_configs: &[phoenix_config::ProviderConfig],
@@ -193,10 +182,6 @@ impl ModelRegistry {
                     m.model.clone()
                 },
                 display_name: display,
-                // A context window the operator did not set is filled in from the curated
-                // metadata table, when the model is in it. A model that is not in the table
-                // keeps the operator's value, and an unset value stays unset: the window is
-                // never guessed.
                 context_window: match m.context_window {
                     Some(window) if window > 0 => Some(window),
                     _ => crate::metadata::lookup(&m.provider, &m.model)
@@ -239,7 +224,6 @@ impl ModelRegistry {
         self.models.get(id)
     }
 
-    /// Resolve a model name that may be a configured id or one of its aliases.
     pub fn resolve(&self, name: &str) -> Option<&ModelDescriptor> {
         if let Some(descriptor) = self.models.get(name) {
             return Some(descriptor);
@@ -259,14 +243,11 @@ impl ModelRegistry {
         self.get(id).map(|m| m.provider.clone())
     }
 
-    /// Estimate cost for a given model id using its pricing table.
     pub fn estimate_cost(&self, model_id: &str, usage: &Usage) -> Option<f64> {
         self.get(model_id).and_then(|m| m.pricing.estimate(usage))
     }
 }
 
-/// Build adapter configs from provider configs. Requires resolved secrets (already resolved at
-/// load time by `phoenix-config`).
 pub fn adapter_configs(providers: &[phoenix_config::ProviderConfig]) -> Vec<AdapterConfig> {
     providers
         .iter()
@@ -379,8 +360,6 @@ mod tests {
 
     #[test]
     fn an_unknown_model_keeps_its_context_window_unknown() {
-        // The window is never guessed: a model that is not in the table has an unknown
-        // window, not an assumed one.
         let models = vec![mc("mystery", "nobody", "gpt-9-ultra")];
         let providers = vec![phoenix_config::ProviderConfig {
             id: "nobody".into(),

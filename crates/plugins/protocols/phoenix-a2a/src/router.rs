@@ -1,8 +1,3 @@
-//! Collaboration (A2A / ACP) Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Agent-to-Agent collaboration:
-//! `/api/plugins/phoenix.collaboration.core/v1/*`
-
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};

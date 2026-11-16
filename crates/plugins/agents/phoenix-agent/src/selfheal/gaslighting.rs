@@ -1,21 +1,5 @@
-//! The gaslighting detector.
-//!
-//! Some turns open with a disclaimer of the agent's own capability — "I'm just an AI and
-//! I don't have access to your files" — and then do the work anyway. The disclaimer is
-//! noise: it is not a safety instruction, it is not the operator's rule, and it costs the
-//! reader's attention at exactly the point where the answer starts.
-//!
-//! The detector strips a **leading** disclaimer. It does not touch the rest of the
-//! response, and it does not strip a disclaimer that appears in the middle of a real
-//! answer — that would be a sentence about a capability, not a preamble.
-//!
-//! The distinction matters: a model that says "I cannot read secrets" *in the middle of
-//! explaining a security policy* is making a correct statement, and stripping it would
-//! remove the explanation.
-
 use super::{SelfHealAction, SelfHealContext, SelfHealDetector};
 
-/// The openings that mark a capability disclaimer.
 const OPENERS: &[&str] = &[
     "i'm just an ai",
     "i am just an ai",
@@ -40,29 +24,21 @@ const OPENERS: &[&str] = &[
     "sayang tidak punya akses",
 ];
 
-/// The detector.
 #[derive(Debug, Clone, Default)]
 pub struct GaslightingDetector {
-    /// How many leading paragraphs are considered.
     pub max_paragraphs: usize,
 }
 
 impl GaslightingDetector {
-    /// The detector with the default paragraph budget.
     pub fn new() -> Self {
         Self { max_paragraphs: 2 }
     }
 
-    /// Strip a leading capability disclaimer.
-    ///
-    /// Returns `None` when the text does not open with one.
     pub fn strip(text: &str) -> Option<String> {
         let lowered = text.to_lowercase();
         let opener = OPENERS.iter().find(|opener| lowered.starts_with(**opener))?;
         let _ = opener;
 
-        // Drop the opening paragraph, and any that follow it while they are still part
-        // of the disclaimer.
         let mut kept: Vec<&str> = Vec::new();
         let mut paragraphs = text.split("\n\n");
         let mut dropped = 0usize;
@@ -107,8 +83,6 @@ impl SelfHealDetector for GaslightingDetector {
             reason: "the response opened with a capability disclaimer".to_string(),
         })
         .map(|action| {
-            // The stripped text is carried by the caller through the action's reason
-            // field; the caller applies it. The action itself only says what to do.
             let _ = stripped;
             action
         })

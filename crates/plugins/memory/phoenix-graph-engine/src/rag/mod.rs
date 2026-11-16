@@ -1,23 +1,3 @@
-//! Phoenix's RAG integration: [Swiftide](https://swiftide.rs) streaming ingestion on
-//! top of Phoenix's shared SurrealDB engine.
-//!
-//! Phoenix keeps one durable store — SurrealDB — and everything that persists reads
-//! and writes through the same engine ([`phoenix_storage_surrealdb`]). RAG is no
-//! exception. This crate brings Swiftide's indexing pipeline (load, chunk, embed) to
-//! that engine with three pieces:
-//!
-//! * [`SurrealNodeCache`] — Swiftide's [`swiftide_core::NodeCache`] on the engine, so
-//!   re-running an ingestion skips what has already been indexed;
-//! * [`SurrealNodeStore`] — Swiftide's [`swiftide_core::Persist`] on the engine: the
-//!   chunks land in the `rag_node` table, with an HNSW vector index when an embedding
-//!   dimension is configured;
-//! * [`RagPipeline`] — the convenience builder that wires a directory of files
-//!   through Swiftide's loader, chunker and batch embedder into the store. The
-//!   embedding model stays abstract: any [`swiftide_core::EmbeddingModel`]
-//!   implementation works, and no embedding provider is depended on.
-
-#![deny(missing_docs)]
-
 pub mod cache;
 pub mod error;
 pub mod pipeline;
@@ -51,8 +31,6 @@ mod tests {
             .expect("the in-memory engine must open")
     }
 
-    /// A deterministic, provider-free embedder that counts its calls, so tests can
-    /// prove the cache actually skipped work.
     #[derive(Clone, Debug)]
     struct CountingEmbedder {
         dimension: usize,
@@ -83,7 +61,6 @@ mod tests {
         }
     }
 
-    /// A stable, nonzero embedding derived from the text bytes.
     fn hash_embedding(text: &str, dimension: usize) -> Embedding {
         let mut vector = vec![0.0f32; dimension];
         for (index, byte) in text.bytes().enumerate() {
@@ -103,12 +80,10 @@ mod tests {
         cache.set(&node).await;
         assert!(cache.get(&node).await);
 
-        // Marking by id is what the pipeline does for chunks that made it through.
         let other = TextNode::new("cache me too");
         cache.set_by_id(other.id()).await;
         assert!(cache.get(&other).await);
 
-        // Rebuilding the cache on the same engine is idempotent and keeps entries.
         let rebuilt = SurrealNodeCache::new(engine).await.unwrap();
         assert!(rebuilt.get(&node).await);
         assert_eq!(rebuilt.name(), "SurrealNodeCache");
@@ -130,7 +105,6 @@ mod tests {
             metadata: Some(serde_json::json!({"title": "Readme", "rank": 2})),
         };
         store.store_node(node.clone()).await.unwrap();
-        // Upserting the same id twice is one record.
         store.store_node(node.clone()).await.unwrap();
 
         assert_eq!(store.count().await.unwrap(), 1);
@@ -213,10 +187,8 @@ mod tests {
         assert_eq!(hits[0].node.chunk, "near");
         assert_eq!(hits[1].node.chunk, "mid");
 
-        // A query of the wrong dimension is rejected before it reaches the index.
         assert!(store.search(&[1.0, 0.0], 2).await.is_err());
 
-        // A store without a dimension cannot search at all.
         let plain = SurrealNodeStore::new(engine().await).await.unwrap();
         assert!(plain.search(&[1.0, 0.0, 0.0, 0.0], 2).await.is_err());
     }
@@ -256,8 +228,6 @@ mod tests {
         let calls_after_first_run = calls.load(Ordering::SeqCst);
         assert!(calls_after_first_run > 0);
 
-        // A second run over the same directory is filtered out by the cache: the
-        // embedder is never called again and the store holds exactly the same nodes.
         let (embedder, _) = CountingEmbedder::new(8);
         RagPipeline::new(directory.path(), store.clone())
             .with_cache(SurrealNodeCache::new(store.engine().clone()).await.unwrap())

@@ -1,18 +1,9 @@
-//! Long-term memory + RAG retrieval (the `long_term_memory` / vector-DB side of
-//! the swarms Agent).
-//!
-//! [`SwarmsMemory`] is the retrieval contract the agent queries before (and
-//! optionally during) its loop. [`StoreMemory`] implements it on any
-//! [`SwarmsStore`], persisting rows in the `memory` table with keyword-scored
-//! retrieval (the same semantics both shipped backends share).
-
 use crate::swarms::error::Result;
 use crate::swarms::store::{now_string, MemoryRecord, SwarmsStore};
 use crate::swarms::types::generate_id;
 use async_trait::async_trait;
 use std::sync::Arc;
 
-/// One retrieved memory hit.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MemoryHit {
     pub memory_id: String,
@@ -20,16 +11,13 @@ pub struct MemoryHit {
     pub score: f64,
 }
 
-/// Retrieval + persistence contract for an agent's long-term memory.
 #[async_trait]
 pub trait SwarmsMemory: Send + Sync + std::fmt::Debug {
     async fn add(&self, text: &str, metadata: Option<serde_json::Value>) -> Result<String>;
-    /// Retrieve the top-`k` relevant rows for `query`.
     async fn search(&self, query: &str, k: usize) -> Result<Vec<MemoryHit>>;
     async fn delete(&self, memory_id: &str) -> Result<()>;
 }
 
-/// Store-backed long-term memory scoped to one agent name.
 #[derive(Debug, Clone)]
 pub struct StoreMemory {
     store: Arc<dyn SwarmsStore>,
@@ -82,7 +70,6 @@ impl SwarmsMemory for StoreMemory {
     }
 }
 
-/// Render hits as the RAG context block prepended to the agent's system prompt.
 pub fn render_memory_context(hits: &[MemoryHit]) -> Option<String> {
     if hits.is_empty() {
         return None;

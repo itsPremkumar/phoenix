@@ -1,8 +1,3 @@
-//! Memory Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Memory services:
-//! `/api/plugins/phoenix.memory.core/v1/*`
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;

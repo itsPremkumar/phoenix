@@ -1,5 +1,3 @@
-//! Runnable linked-plugin composition demo. No model, database, or network is used.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,

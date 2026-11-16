@@ -1,11 +1,3 @@
-//! A live probe of the keyless web stack.
-//!
-//! Run it with `cargo run -p phoenix-web --example live_probe -- "a query"`.
-//!
-//! It searches with the whole chain, reads the first result, and prints what it found.
-//! It is a probe, not a test: the answers depend on the network, so it is not part of
-//! the test suite.
-
 use phoenix_web::{LiveWeb, SearchMode, SearchOptions, WebOptions};
 
 #[tokio::main]

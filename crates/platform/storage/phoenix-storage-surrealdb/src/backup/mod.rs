@@ -1,14 +1,3 @@
-//! Backup and restore for the SurrealDB datastore.
-//!
-//! An export is a stream of bytes: SurrealDB's own dump, which carries the schema,
-//! records and index definitions. It is written to a file
-//! beside a manifest that records its SHA-256, and the restore verifies the digest
-//! before it writes anything.
-//!
-//! A restore never writes over a live datastore in place. The caller supplies the
-//! target, and the engine is opened against it, so a failed restore leaves the
-//! original untouched.
-
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -20,55 +9,35 @@ use crate::config::SurrealConfig;
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
 
-/// What a backup directory holds.
 #[derive(Debug, Clone)]
 pub struct Backup {
-    /// The exported data.
     pub snapshot: PathBuf,
-    /// The manifest beside it.
     pub manifest: PathBuf,
-    /// The digest of the snapshot.
     pub digest: String,
-    /// How many bytes the snapshot holds.
     pub bytes: u64,
 }
 
-/// Versioned metadata written beside every SurrealDB export.
-///
-/// Keep this independent of SurrealDB's dump format: it lets Phoenix validate
-/// snapshots before importing them and gives operators enough information to
-/// identify which local database produced a backup.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BackupManifest {
-    /// Manifest format version. A newer version is refused by older binaries.
     pub version: u32,
-    /// Snapshot filename, constrained to the expected file in this directory.
     pub snapshot: String,
-    /// Surreal namespace and database selected when the dump was created.
     pub namespace: String,
     pub database: String,
-    /// Phoenix schema revision at backup time.
     pub schema_revision: u32,
-    /// Snapshot size and SHA-256 digest.
     pub bytes: u64,
     pub checksum: String,
-    /// RFC 3339 UTC timestamp.
     pub created_at: String,
 }
 
-/// Current Phoenix backup-manifest format.
 pub const MANIFEST_VERSION: u32 = 1;
 
-/// The name of the exported data inside a backup directory.
 pub const SNAPSHOT_NAME: &str = "phoenix.surreal.dump";
-/// The name of the manifest inside a backup directory.
 pub const MANIFEST_NAME: &str = "phoenix.surreal.manifest";
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 
-/// Hash the actual file with a fixed memory budget, including a concurrent-edit check.
 fn hash_snapshot(path: &Path) -> SurrealResult<(u64, String)> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| SurrealError::Backup(format!("cannot inspect the snapshot: {error}")))?;
@@ -111,10 +80,6 @@ fn hash_snapshot(path: &Path) -> SurrealResult<(u64, String)> {
     Ok((bytes, format!("{:x}", digest.finalize())))
 }
 
-/// Write a backup of `engine` into `directory`.
-///
-/// The directory must not already exist. Incomplete exports stay isolated and
-/// have no published manifest; existing backups are never overwritten.
 pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealResult<Backup> {
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|error| {
@@ -132,8 +97,6 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     let partial_snapshot = directory.join(format!("{SNAPSHOT_NAME}.partial"));
     let partial_manifest = directory.join(format!("{MANIFEST_NAME}.partial"));
 
-    // The export writes the file itself, so the digest is taken over the file that
-    // was actually written rather than over a stream that might have been cut short.
     engine
         .db()
         .export(&partial_snapshot)
@@ -176,7 +139,6 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     drop(file);
     std::fs::rename(&partial_snapshot, &snapshot)
         .map_err(|error| SurrealError::Backup(format!("cannot publish the snapshot: {error}")))?;
-    // Publish this last: without the manifest the directory is not a valid backup.
     std::fs::rename(&partial_manifest, &manifest)
         .map_err(|error| SurrealError::Backup(format!("cannot publish the manifest: {error}")))?;
 
@@ -188,11 +150,6 @@ pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealRe
     })
 }
 
-/// Read a backup's manifest and check the snapshot against it.
-///
-/// A snapshot whose digest does not match its manifest is refused. The manifest
-/// carries the digest of the snapshot, so a truncated or edited file is caught
-/// before it is imported.
 pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
     let manifest = directory.join(MANIFEST_NAME);
     let snapshot = directory.join(SNAPSHOT_NAME);
@@ -242,8 +199,6 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         }
         (parsed.snapshot, parsed.checksum, parsed.bytes)
     } else {
-        // Read the original alpha manifest format so backups created before the
-        // versioned manifest upgrade remain restorable.
         let mut snapshot_name = None;
         let mut digest = None;
         let mut bytes = None;
@@ -322,10 +277,6 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
     })
 }
 
-/// Restore a backup into a new datastore.
-///
-/// The target must not exist. Neither live nor empty existing datastores may be
-/// overwritten. Validation failures leave the new destination for inspection.
 pub async fn restore_backup(
     directory: &Path,
     target: &SurrealConfig,
@@ -341,8 +292,6 @@ pub async fn restore_backup(
         .import(&backup.snapshot)
         .await
         .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))?;
-    // Keep the same handle: dropping and reopening races SurrealKV's asynchronous
-    // file-lock release on Windows. Validate before returning a restored engine.
     engine.apply_schema().await?;
     engine.write_marker().await?;
     engine.health_check().await?;

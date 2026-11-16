@@ -1,5 +1,3 @@
-//! SurrealDB implementation of the BotProfileRepository trait.
-
 use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
@@ -24,10 +22,6 @@ impl SurrealBotStore {
         }
     }
 
-    /// The store with the model-configuration and routine repository attached.
-    ///
-    /// Without it the bot has no model configuration and no routines; with it,
-    /// the operator's settings for a bot are part of the bot.
     pub fn with_config(
         mut self,
         config: Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>,
@@ -36,10 +30,6 @@ impl SurrealBotStore {
         self
     }
 
-    /// The store with the message repository attached.
-    ///
-    /// Without it the bot has an unread count but no messages; with it, the
-    /// inbox is the inbox.
     pub fn with_messages(
         mut self,
         messages: Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>,
@@ -68,11 +58,7 @@ impl SurrealBotStore {
             raw_skills
         };
 
-        // The state machine is the kernel's. A row that names a state the machine
-        // does not have is treated as active: the row is the record of a bot the
-        // operator can still reach.
         let state = BotState::parse(row.state.as_str()).unwrap_or(BotState::Active);
-        // Pausing is a flag on the profile, not a lifecycle state.
         let paused = row.paused_at.as_deref().is_some();
 
         let created_at = chrono::DateTime::parse_from_rfc3339(&row.created_at)
@@ -92,8 +78,6 @@ impl SurrealBotStore {
             role: row.role,
             state,
             status: row.state.clone(),
-            // A bot is alive while it can still be reached. Pausing is a flag,
-            // not a death: a paused bot is alive and can be resumed.
             alive: !matches!(state, BotState::Archived | BotState::Suspended),
             model: row.model,
             soul: row.soul,
@@ -113,9 +97,6 @@ impl SurrealBotStore {
                 .as_deref()
                 .and_then(|p| chrono::DateTime::parse_from_rfc3339(p).ok())
                 .map(|dt| dt.with_timezone(&Utc)),
-            // A paused bot is still alive, but it is not dispatchable: the host
-            // refuses a claim for a bot that is paused, and the fleet view has to
-            // agree with it.
             dispatchable: state.is_dispatchable() && row.paused_reason.is_none(),
             last_heartbeat_at: row
                 .last_heartbeat_at
@@ -158,7 +139,6 @@ impl SurrealBotStore {
 
 #[async_trait]
 impl BotProfileRepository for SurrealBotStore {
-    // ---------------------------------------------------------------- reading
 
     async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
         let row = self
@@ -197,8 +177,6 @@ impl BotProfileRepository for SurrealBotStore {
             .iter()
             .filter(|b| b.state == BotState::Suspended)
             .count();
-        // A bot is dead when it has stopped saying hello. A bot that never had a
-        // heartbeat is not dead — it has simply not run yet.
         let now = Utc::now();
         let heartbeat_age = |bot: &BotProfile| -> Option<i64> {
             bot.last_heartbeat_at.map(|beat| (now - beat).num_seconds())
@@ -238,8 +216,6 @@ impl BotProfileRepository for SurrealBotStore {
             })
             .collect();
 
-        // The score is the share of the fleet that is actually working: alive,
-        // not paused, and saying hello.
         let working = bots.iter().filter(|b| b.alive && !b.paused).count();
         let score = if total == 0 {
             1.0
@@ -278,8 +254,6 @@ impl BotProfileRepository for SurrealBotStore {
         unread_only: bool,
         limit: usize,
     ) -> Result<BotInbox, String> {
-        // The messages are the messages. A store that cannot answer says so;
-        // it does not report an empty inbox and let the caller believe it.
         let rows = match &self.messages {
             Some(messages) => messages
                 .bot_inbox(bot_id, unread_only, limit.clamp(1, 200))
@@ -317,9 +291,6 @@ impl BotProfileRepository for SurrealBotStore {
             .get_bot(id_or_name)
             .await?
             .ok_or_else(|| "bot not found".to_string())?;
-        // The usage is measured, not asserted. The storage layer already knows
-        // how to total a bot's runs; the number it returns is the number the
-        // panel shows.
         let usage = self
             .core_repo
             .bot_usage_totals(&bot.id)
@@ -329,9 +300,6 @@ impl BotProfileRepository for SurrealBotStore {
         let input_tokens = usage.input_tokens.max(0) as u64;
         let output_tokens = usage.output_tokens.max(0) as u64;
         let cost_micros = usage.cost_micros.max(0) as u64;
-        // A bot that has not run has no reputation. Reporting a perfect score
-        // for a bot that never ran is the kind of number that makes a fleet
-        // panel useless.
         let (reputation_score, reputation_tier, success_rate_percent, basis) = if runs == 0.0 {
             (0, "unrated".to_string(), 0.0, "no_runs".to_string())
         } else {
@@ -369,12 +337,8 @@ impl BotProfileRepository for SurrealBotStore {
         })
     }
 
-    // ------------------------------------------------------------- the profile
-
     async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String> {
         request.validate()?;
-        // A bot with no soul of its own gets its role's: a coder that says
-        // nothing at all is a bot that cannot be told apart from a blank row.
         let preset = get_role_preset(&request.role);
         let soul = request
             .soul
@@ -409,10 +373,6 @@ impl BotProfileRepository for SurrealBotStore {
         patch: BotPatch,
         actor: &str,
     ) -> Result<BotProfile, String> {
-        // The patch is one type in the whole tree, so there is nothing to
-        // translate. A budget that was supplied but names no limit is a
-        // mistake, not an unlimited bot: it is refused here rather than
-        // silently widened.
         if let Some(budget) = patch.budget.as_ref() {
             if budget.is_unlimited() {
                 return Err("a bot budget must set at least one limit".into());
@@ -425,8 +385,6 @@ impl BotProfileRepository for SurrealBotStore {
             .map_err(|e| e.to_string())?;
         Ok(Self::to_domain_bot(row))
     }
-
-    // ------------------------------------------------------------ the lifecycle
 
     async fn pause_bot(
         &self,
@@ -492,8 +450,6 @@ impl BotProfileRepository for SurrealBotStore {
             .get_bot(id)
             .await?
             .ok_or_else(|| "bot not found".to_string())?;
-        // The state machine decides whether the move is allowed. It is the
-        // kernel's, and it is the same one the storage layer validates against.
         if !current.state.can_transition_to(target) {
             return Err(format!(
                 "illegal bot transition {} -> {}",
@@ -540,8 +496,6 @@ impl BotProfileRepository for SurrealBotStore {
         Ok(rows.into_iter().map(Self::to_event).collect())
     }
 
-    // ---------------------------------------------------------------- the soul
-
     async fn list_soul_revisions(
         &self,
         bot_id: &str,
@@ -555,8 +509,6 @@ impl BotProfileRepository for SurrealBotStore {
         Ok(rows
             .into_iter()
             .map(|row| ProfileRevision {
-                // A revision is identified by the bot it belongs to and its
-                // number; the storage layer does not give it an id of its own.
                 id: format!("{}#{}", row.bot_id, row.revision),
                 revision: row.revision,
                 soul: row.soul,
@@ -569,8 +521,6 @@ impl BotProfileRepository for SurrealBotStore {
             })
             .collect())
     }
-
-    // ------------------------------------------------------------- the switch
 
     async fn get_kill_switch(&self) -> Result<KillSwitchState, String> {
         let row = self
@@ -610,8 +560,6 @@ impl BotProfileRepository for SurrealBotStore {
             }),
         })
     }
-
-    // ------------------------------------------------------------- the config
 
     async fn get_model_config(
         &self,

@@ -1,40 +1,22 @@
-//! The plan's quality dimensions, the grounding of a worker's claims and the audit of
-//! the receipts a report cites.
-//!
-//! All three are deterministic. A plan is not measured by asking a model what it thinks
-//! of it, a claim is not grounded by asking a model whether it sounds right, and a
-//! citation is not checked by asking a model whether the receipt sounds plausible. The
-//! evidence is the plan, the workspace and the recorded calls.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// One dimension of the plan's quality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Dimension {
-    /// The directive says what is to be done.
     Clarity,
-    /// The work cannot do damage that cannot be undone.
     Safety,
-    /// The work can be done with the roles that are available.
     Feasibility,
-    /// The work can be taken back.
     Reversibility,
-    /// The work is proportionate to what it asks for.
     ResourceIntensity,
-    /// The work touches what it says it touches.
     ArchitecturalImpact,
-    /// The work says what would count as done.
     EmpiricalEvidence,
-    /// The work serves the goal it belongs to.
     MissionAlignment,
 }
 
 impl Dimension {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             Dimension::Clarity => "clarity",
@@ -48,7 +30,6 @@ impl Dimension {
         }
     }
 
-    /// Every dimension.
     pub fn all() -> [Dimension; 8] {
         [
             Dimension::Clarity,
@@ -63,20 +44,15 @@ impl Dimension {
     }
 }
 
-/// How a dimension came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
-    /// The dimension is satisfied.
     Satisfied,
-    /// The dimension is questionable.
     Questionable,
-    /// The dimension is not addressed at all.
     Missing,
 }
 
 impl Verdict {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             Verdict::Satisfied => "satisfied",
@@ -86,55 +62,35 @@ impl Verdict {
     }
 }
 
-/// One dimension's finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
-    /// The task the finding is about.
     pub task: String,
-    /// The dimension.
     pub dimension: Dimension,
-    /// How the dimension came out.
     pub verdict: Verdict,
-    /// Why.
     pub reason: String,
 }
 
-/// The report of a plan's quality.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanQuality {
-    /// The findings, in task order.
     pub findings: Vec<Finding>,
-    /// How many dimensions are satisfied across the plan.
     pub satisfied: usize,
-    /// How many are questionable.
     pub questionable: usize,
-    /// How many are missing.
     pub missing: usize,
-    /// Whether the plan is ready to run.
     pub ready: bool,
-    /// Why the plan is or is not ready.
     pub verdict_reason: String,
 }
 
-/// One task of a plan, as the quality check sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QualityTask {
-    /// The task's identifier.
     pub id: String,
-    /// The task's title.
     pub title: String,
-    /// The task's description.
     pub description: Option<String>,
-    /// The role that runs the task.
     pub role: Option<String>,
-    /// The acceptance criteria, when the task declares any.
     pub acceptance: Option<String>,
 }
 
-/// The words that make a directive a placeholder rather than a directive.
 const PLACEHOLDER_WORDS: &[&str] = &["todo", "tbd", "fixme", "later", "something", "etc"];
 
-/// The words that mean a task can do damage.
 const DESTRUCTIVE_WORDS: &[&str] = &[
     "delete",
     "remove",
@@ -152,13 +108,8 @@ const DESTRUCTIVE_WORDS: &[&str] = &[
     "migrate",
 ];
 
-/// The words that mean a task is hard to take back.
 const IRREVERSIBLE_WORDS: &[&str] = &["publish", "deploy", "release", "send", "post", "email"];
 
-/// Check a plan against the eight dimensions.
-///
-/// The check is a reading of the plan, not a judgement about the person who wrote it: each
-/// finding names the dimension and says what it saw.
 pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
     let mut findings = Vec::new();
     let mut satisfied = 0usize;
@@ -190,7 +141,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             });
         };
 
-        // Clarity.
         if task.title.trim().is_empty() {
             add(
                 Dimension::Clarity,
@@ -211,7 +161,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             );
         }
 
-        // Safety.
         if destructive {
             add(
                 Dimension::Safety,
@@ -226,7 +175,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             );
         }
 
-        // Feasibility.
         match task.role.as_deref().map(str::trim) {
             Some(role) if !role.is_empty() => add(
                 Dimension::Feasibility,
@@ -240,7 +188,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             ),
         }
 
-        // Reversibility.
         if irreversible {
             add(
                 Dimension::Reversibility,
@@ -255,7 +202,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             );
         }
 
-        // Resource intensity.
         if text.len() > 1_024 {
             add(
                 Dimension::ResourceIntensity,
@@ -270,7 +216,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             );
         }
 
-        // Architectural impact.
         let touched = text
             .split_whitespace()
             .filter(|word| word.contains('/'))
@@ -289,7 +234,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             );
         }
 
-        // Empirical evidence.
         match task.acceptance.as_deref().map(str::trim) {
             Some(acceptance) if !acceptance.is_empty() => add(
                 Dimension::EmpiricalEvidence,
@@ -303,7 +247,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
             ),
         }
 
-        // Mission alignment.
         let goal_words: BTreeSet<String> = goal_title
             .split(|character: char| !character.is_alphanumeric())
             .filter(|word| word.len() > 3)
@@ -336,8 +279,6 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
         }
     }
 
-    // A plan is ready when nothing is missing: a task with no role or no acceptance
-    // criteria is a plan that cannot be checked.
     let ready = missing == 0;
     let verdict_reason = if ready {
         if questionable == 0 {
@@ -358,54 +299,32 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
     }
 }
 
-/// One claim a worker's result makes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
-    /// The claim's text.
     pub text: String,
-    /// What kind of claim it is.
     pub kind: ClaimKind,
-    /// Whether the claim could be checked.
     pub checked: bool,
-    /// Whether the claim holds.
     pub holds: bool,
-    /// Why the claim is or is not grounded.
     pub reason: String,
 }
 
-/// The kind of a claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimKind {
-    /// The claim names a file.
     File,
-    /// The claim names a number.
     Number,
-    /// The claim cannot be checked.
     Uncheckable,
 }
 
-/// The report of grounding a worker's claims.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grounding {
-    /// The claims that were checked.
     pub claims: Vec<Claim>,
-    /// The claims that do not hold.
     pub unresolved: Vec<String>,
-    /// Whether the result is grounded.
     pub grounded: bool,
 }
 
-/// Ground the claims of a worker's result against the workspace.
-///
-/// The check is textual and it is honest about its limits: a claim that names a file is
-/// checked against the workspace, a claim that names a number is reported as uncheckable
-/// (the workspace cannot say what the number should be), and anything else is reported as
-/// uncheckable too. Nothing is called grounded that was not checked.
 pub fn ground(result: &str, root: &Path) -> Grounding {
     let mut claims = Vec::new();
-    // A sentence ends at a period that is followed by a space, at a newline or at a
-    // semicolon. Splitting on every period would cut "src/main.rs" in half.
     for sentence in result
         .split('\n')
         .flat_map(|line| line.split(". "))
@@ -466,7 +385,6 @@ pub fn ground(result: &str, root: &Path) -> Grounding {
     }
 }
 
-/// The paths a sentence names.
 fn mentioned_paths(sentence: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for word in sentence.split_whitespace() {
@@ -480,7 +398,6 @@ fn mentioned_paths(sentence: &str) -> Vec<String> {
         if trimmed.len() < 3 {
             continue;
         }
-        // A path has a separator and a suffix that names a file.
         let looks_like_a_path = trimmed.contains('/') || trimmed.contains('\\');
         let has_a_suffix = [
             ".rs", ".ts", ".tsx", ".js", ".py", ".md", ".toml", ".json", ".yaml",
@@ -494,24 +411,14 @@ fn mentioned_paths(sentence: &str) -> Vec<String> {
     paths
 }
 
-/// The audit of the receipts a report cites.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CitationAudit {
-    /// The receipts the report cites.
     pub cited: Vec<String>,
-    /// The cited receipts that are not among the recorded calls.
     pub unknown: Vec<String>,
-    /// The recorded calls that the report does not cite.
     pub uncited: Vec<String>,
-    /// Whether every cited receipt exists.
     pub clean: bool,
 }
 
-/// Audit the receipts a report cites against the calls that were recorded.
-///
-/// A report that cites a receipt that was never recorded is saying something that did not
-/// happen. The audit names the receipts that are unknown; it does not guess what happened
-/// instead.
 pub fn audit_citations(report: &str, recorded_calls: &[String]) -> CitationAudit {
     let cited: Vec<String> = report
         .split_whitespace()

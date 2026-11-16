@@ -1,13 +1,3 @@
-//! Fitness scoring: how a candidate is measured.
-//!
-//! The reference implementation scores with an LLM judge over three dimensions
-//! (correctness, procedure following, conciseness) plus a length penalty, and combines them
-//! into a weighted composite. It also ships a fast keyword-overlap heuristic used while the
-//! optimiser is searching.
-//!
-//! Both are reproduced here. The heuristic is deterministic, which matters: a reproducible
-//! benchmark cannot depend on a model call for every score.
-
 use async_trait::async_trait;
 use phoenix_core::Message;
 use phoenix_models::{ChatRequest, ModelRouter};
@@ -15,18 +5,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{EvolutionError, Result};
 
-/// A multi-dimensional fitness score.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FitnessScore {
-    /// Did the output address the task? 0..1.
     pub correctness: f64,
-    /// Did it follow the expected procedure? 0..1.
     pub procedure_following: f64,
-    /// Was it appropriately concise? 0..1.
     pub conciseness: f64,
-    /// A penalty for verbosity, 0..1 (0 means no penalty).
     pub length_penalty: f64,
-    /// Textual feedback a reflection can act on.
     #[serde(default)]
     pub feedback: String,
 }
@@ -44,24 +28,15 @@ impl Default for FitnessScore {
 }
 
 impl FitnessScore {
-    /// The weighted composite score.
-    ///
-    /// The weights match the reference: correctness dominates, procedure following is second,
-    /// conciseness is third, and the length penalty is subtracted.
     pub fn composite(&self) -> f64 {
         let raw = 0.5 * self.correctness + 0.3 * self.procedure_following + 0.2 * self.conciseness;
         (raw - self.length_penalty).clamp(0.0, 1.0)
     }
 
-    /// The score with no dimension weighting: the mean of the three dimensions.
     pub fn mean(&self) -> f64 {
         ((self.correctness + self.procedure_following + self.conciseness) / 3.0).clamp(0.0, 1.0)
     }
 
-    /// Apply the length penalty for an artifact of a given size.
-    ///
-    /// The penalty ramps from zero at 90% of the limit to 0.3 at the limit, matching the
-    /// reference implementation.
     pub fn with_length_penalty(
         mut self,
         artifact_size: Option<usize>,
@@ -79,10 +54,8 @@ impl FitnessScore {
     }
 }
 
-/// Scores an agent output against an example.
 #[async_trait]
 pub trait Judge: Send + Sync {
-    /// Score one output.
     async fn score(
         &self,
         task_input: &str,
@@ -92,16 +65,10 @@ pub trait Judge: Send + Sync {
     ) -> Result<FitnessScore>;
 }
 
-/// A deterministic judge based on keyword overlap.
-///
-/// This is the reference implementation's `skill_fitness_metric`. It is used while the
-/// optimiser is searching, because a model call per example per candidate is too expensive to
-/// run for every comparison, and because a deterministic score keeps a benchmark reproducible.
 #[derive(Debug, Clone, Default)]
 pub struct HeuristicJudge;
 
 impl HeuristicJudge {
-    /// Score an output without a provider call.
     pub fn score_static(&self, expected_behavior: &str, agent_output: &str) -> f64 {
         if agent_output.trim().is_empty() {
             return 0.0;
@@ -111,8 +78,6 @@ impl HeuristicJudge {
             .map(|word| word.to_lowercase())
             .collect();
         if expected.is_empty() {
-            // Without a rubric there is nothing to overlap with, so any non-empty output scores
-            // the base value.
             return 0.5;
         }
         let produced: std::collections::BTreeSet<String> = agent_output
@@ -144,11 +109,6 @@ impl Judge for HeuristicJudge {
     }
 }
 
-/// A judge that asks a model to score three dimensions and explain what to improve.
-///
-/// This reproduces the reference implementation's `LLMJudge`. The judge's reply is parsed
-/// leniently: an unparseable score falls back to a neutral 0.5 rather than failing the run,
-/// because a judge that is slightly wrong is better than a run that stops.
 #[derive(Clone)]
 pub struct LlmJudge {
     router: ModelRouter,
@@ -156,7 +116,6 @@ pub struct LlmJudge {
 }
 
 impl LlmJudge {
-    /// Build an LLM judge.
     pub fn new(router: ModelRouter, model: impl Into<String>) -> Self {
         Self {
             router,
@@ -164,7 +123,6 @@ impl LlmJudge {
         }
     }
 
-    /// The prompt used to score one output.
     pub fn rubric_prompt(
         task_input: &str,
         expected_behavior: &str,
@@ -213,11 +171,6 @@ impl Judge for LlmJudge {
     }
 }
 
-/// Parse a judge's reply.
-///
-/// The reply is expected to be three `name: number` lines and a `feedback:` line. Anything
-/// unparseable falls back to a neutral 0.5, and the raw text is kept as the feedback so a
-/// reflection can still act on it.
 pub fn parse_judgement(text: &str) -> FitnessScore {
     let mut score = FitnessScore::default();
     let mut feedback = String::new();
@@ -243,7 +196,6 @@ pub fn parse_judgement(text: &str) -> FitnessScore {
     score
 }
 
-/// Parse one score value, clamping it into 0..1.
 pub fn parse_score(value: &str) -> f64 {
     let cleaned: String = value
         .trim()
@@ -253,10 +205,6 @@ pub fn parse_score(value: &str) -> f64 {
     cleaned.parse::<f64>().unwrap_or(0.5).clamp(0.0, 1.0)
 }
 
-/// Build the messages that ask a model to complete a task under a set of instructions.
-///
-/// This is the reference implementation's `SkillModule.TaskWithSkill` signature, expressed with
-/// Phoenix's message model.
 pub fn task_messages(skill_text: &str, task_input: &str) -> Vec<Message> {
     vec![
         Message::system(format!(

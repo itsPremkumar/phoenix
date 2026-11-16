@@ -1,58 +1,33 @@
-//! The affected-area planner.
-//!
-//! The planner answers one question: *which packages can this change break?* It is the
-//! fast half of CI. Two properties matter more than speed:
-//!
-//! * **An unclassified path fails.** A path the planner does not understand is not
-//!   "probably harmless" — it is unknown, and unknown is where regressions hide.
-//! * **A global path widens to everything.** A change to the workspace manifest or to
-//!   the toolchain can break any package, so the plan becomes the whole workspace.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// Where a change came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// A workspace manifest change. Anything can be affected.
     Global,
-    /// A path inside a package.
     Package,
-    /// A path the planner does not own.
     Unclassified,
 }
 
-/// The plan for one change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AffectedPlan {
-    /// The packages to test.
     pub packages: BTreeSet<String>,
-    /// The paths the planner could not classify.
     pub unclassified: BTreeSet<String>,
-    /// Whether the plan widened to the whole workspace.
     pub exhaustive: bool,
-    /// Why the plan is what it is.
     pub reasons: Vec<String>,
 }
 
 impl AffectedPlan {
-    /// Whether the plan is safe to run as-is.
     pub fn is_actionable(&self) -> bool {
         self.unclassified.is_empty()
     }
 }
 
-/// The classifier.
 #[derive(Debug, Clone)]
 pub struct Planner {
-    /// The package names in the workspace.
     pub packages: BTreeSet<String>,
-    /// The extra packages a change to a package pulls in.
     pub dependents: BTreeMap<String, BTreeSet<String>>,
-    /// The path prefixes that are not code changes.
     pub ignored_prefixes: Vec<String>,
-    /// The path prefixes that map to a package.
     pub package_prefixes: Vec<String>,
 }
 
@@ -77,7 +52,6 @@ impl Default for Planner {
     }
 }
 
-/// Where a path sits.
 pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     let normalized = path.replace('\\', "/");
     let path = normalized.as_str();
@@ -88,7 +62,6 @@ pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     {
         return Origin::Unclassified;
     }
-    // A workspace manifest change affects everything.
     if path == "Cargo.toml" || path == "Cargo.lock" || path == "rust-toolchain.toml" {
         return Origin::Global;
     }
@@ -101,7 +74,6 @@ pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     Origin::Unclassified
 }
 
-/// The package a path belongs to.
 pub fn package_for_path(planner: &Planner, path: &str) -> Option<String> {
     let normalized = path.replace('\\', "/");
     let path = normalized.as_str();
@@ -129,7 +101,6 @@ pub fn package_for_path(planner: &Planner, path: &str) -> Option<String> {
     None
 }
 
-/// Plan a change.
 pub fn plan(planner: &Planner, paths: &[String]) -> AffectedPlan {
     let mut result = AffectedPlan::default();
     for path in paths {
@@ -148,8 +119,6 @@ pub fn plan(planner: &Planner, paths: &[String]) -> AffectedPlan {
                 }
             }
             Origin::Unclassified => {
-                // Ignored documentation and workflow paths are not a failure. A path
-                // that is neither documentation nor understood is.
                 let ignored = planner
                     .ignored_prefixes
                     .iter()
@@ -161,7 +130,6 @@ pub fn plan(planner: &Planner, paths: &[String]) -> AffectedPlan {
         }
     }
 
-    // Pull in the dependents of everything selected.
     let mut expanded = result.packages.clone();
     for package in &result.packages {
         if let Some(dependents) = planner.dependents.get(package) {

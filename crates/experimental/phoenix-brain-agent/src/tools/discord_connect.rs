@@ -1,9 +1,3 @@
-//! Discord Connect Tool
-//!
-//! Agent-callable tool that connects a Discord bot at runtime.
-//! Accepts a bot token, saves it to keys.toml, spawns the bot,
-//! and waits for a successful connection.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::channels::ChannelFactory;
@@ -13,7 +7,6 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Tool that connects a Discord bot by accepting a bot token.
 pub struct DiscordConnectTool {
     channel_factory: Arc<ChannelFactory>,
     discord_state: Arc<DiscordState>,
@@ -71,7 +64,6 @@ impl Tool for DiscordConnectTool {
     }
 
     async fn execute(&self, input: Value, _context: &ToolExecutionContext) -> Result<ToolResult> {
-        // Check if already connected
         if self.discord_state.is_connected().await {
             return Ok(ToolResult::success(
                 "Discord is already connected.".to_string(),
@@ -98,12 +90,10 @@ impl Tool for DiscordConnectTool {
             .map(|id| id.to_string())
             .collect();
 
-        // Save token to keys.toml for persistence
         if let Err(e) = crate::config::write_secret_key("channels.discord", "token", &token) {
             tracing::error!("Failed to save Discord token: {}", e);
         }
 
-        // Persist enabled state + allowed_users to config (read by config_rx)
         if let Err(e) = crate::config::Config::write_key("channels.discord", "enabled", "true") {
             tracing::error!("Failed to enable Discord in config: {}", e);
         }
@@ -117,7 +107,6 @@ impl Tool for DiscordConnectTool {
             tracing::error!("Failed to save Discord allowed_users: {}", e);
         }
 
-        // Create and spawn the Discord agent
         let factory = self.channel_factory.clone();
         let agent = factory.create_agent_service().await;
         let service_context = factory.service_context();
@@ -136,15 +125,12 @@ impl Tool for DiscordConnectTool {
             channel_msg_repo,
         );
 
-        // Detached background task; the bot runs until the process exits.
         dc_agent.start(token);
 
-        // Wait for the bot to connect (ready event sets discord_state)
         let timeout = Duration::from_secs(30);
         let start = std::time::Instant::now();
         loop {
             if discord_state.is_connected().await {
-                // Set owner channel if provided so send tool works immediately
                 if let Some(ch) = input.get("channel_id").and_then(|v| v.as_u64()) {
                     discord_state.set_owner_channel(ch).await;
                 }

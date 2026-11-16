@@ -1,8 +1,3 @@
-//! `phoenix checkpoint` — take, inspect and restore git shadow checkpoints.
-//!
-//! A checkpoint records the working tree on a dedicated ref. It does not move the branch,
-//! it does not stage anything, and it leaves the working tree exactly as it was.
-
 use anyhow::{bail, Context, Result};
 use phoenix_storage_surrealdb::checkpoint::CheckpointStore;
 use std::path::PathBuf;
@@ -77,7 +72,6 @@ pub fn restore(root: &PathBuf, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The repository the checkpoints belong to: the current working directory.
 pub fn current_root() -> Result<PathBuf> {
     let root = std::env::current_dir().context("cannot read the current directory")?;
     if !root.join(".git").exists() {

@@ -1,5 +1,3 @@
-//! Memory search query and ranked result record types.
-
 pub const DEFAULT_CANDIDATES: usize = 40;
 
 pub const DEFAULT_RRF_K: f64 = 60.0;

@@ -1,7 +1,3 @@
-//! The process-owned registry of extensions, tools, task definitions, prompt
-//! sections, and hooks. Nothing here is ever stored — conversations store
-//! extension *names*, and the host reinstalls definitions at startup.
-
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -18,21 +14,12 @@ use crate::taskdef::{TaskCtx, TaskSpec};
 use crate::CommitError;
 use crate::Ctx;
 
-// ---------------------------------------------------------------------------
-// Tools
-// ---------------------------------------------------------------------------
-
-/// The author's contract for crash recovery. Declaring [`ReplayPolicy::Safe`]
-/// means repeating the call after a crash has no external side effect — the
-/// author must justify it. Default is unsafe: the model gets an `interrupted`
-/// error result instead of a rerun.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayPolicy {
     Safe,
     Unsafe,
 }
 
-/// Who may call a tool: the model, scripts/nested tool calls, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Callers {
     pub model: bool,
@@ -68,19 +55,14 @@ impl Default for Callers {
     }
 }
 
-/// The runtime services a tool's execute function and task phases can use.
-/// Implemented by the harness; keeps this module free of a dependency cycle.
 #[async_trait]
 pub trait DurableRuntime: Send + Sync {
-    /// Commit a batch built from the closure; returns the assigned sequence.
     async fn commit_fn(
         &self,
         build: CommitBuild,
         ctx: &Ctx,
     ) -> Result<crate::commit::Seq, HarnessError>;
 
-    /// Run a nested tool call as its own durable task owned by the caller's
-    /// task. Replay-safe callers reattach an interrupted call by `key`.
     async fn execute_nested_tool(
         &self,
         name: &str,
@@ -89,26 +71,18 @@ pub trait DurableRuntime: Send + Sync {
         ctx: &Ctx,
     ) -> Result<Value, HarnessError>;
 
-    /// Stream a progress chunk (deferred commit at the progress interval).
     async fn emit_progress(&self, chunk: Value, ctx: &Ctx);
 
-    /// Emit a coding-agent-style stream event for the bound conversation.
     fn emit_stream_event(&self, kind: crate::watch::StreamEventKind, payload: Value);
 
-    /// UI-only detail channel (never shown to the model).
     async fn emit_details(&self, details: Value, ctx: &Ctx);
 
     fn task_id(&self) -> String;
     fn conversation_id(&self) -> String;
 
-    /// The process registry (for tools like `tool_search` that need to
-    /// enumerate/defer other tools).
     fn registry(&self) -> Option<Arc<Registry>>;
 
-    /// Committed partial output from an interrupted prior attempt, if any.
     fn retained_output(&self) -> Option<Value>;
-
-    // -- reads (conversation-scoped where applicable) --
 
     fn doc(&self, kind: &str) -> Option<Value>;
     fn entries_since_reset(&self) -> Vec<crate::entry::Entry>;
@@ -116,8 +90,6 @@ pub trait DurableRuntime: Send + Sync {
     fn lookup_task(&self, task_id: &str) -> Option<crate::task::TaskRecord>;
     fn lookup_submission(&self, submission_id: &str) -> Option<crate::task::Submission>;
     fn lookup_memo(&self, task_id: &str, key: &str) -> Option<Value>;
-
-    // -- mutations --
 
     async fn spawn_task(
         &self,
@@ -129,8 +101,6 @@ pub trait DurableRuntime: Send + Sync {
         ctx: &Ctx,
     ) -> Result<String, HarnessError>;
 
-    /// Remove queued inbox items of `mode` from the conversation inbox, commit
-    /// their `px.user` entries, and return the submissions (still pending).
     async fn drain_inbox(
         &self,
         mode: &str,
@@ -147,26 +117,20 @@ pub trait DurableRuntime: Send + Sync {
 
 pub type CommitBuild = Box<dyn FnOnce(&mut Tx) -> Result<(), CommitError> + Send>;
 
-/// Environment handed to a tool execute function.
 #[derive(Clone)]
 pub struct ToolEnv {
-    /// The conversation's execution environment, if the host configured one.
-    /// Tools that need the host machine must fail with a clear error when None.
     pub env: Option<Arc<dyn ExecutionEnv>>,
     pub conversation_id: String,
     pub cwd: Option<String>,
 }
 
-/// A durable tool definition.
 #[derive(Clone)]
 pub struct DurableTool {
     pub name: String,
     pub description: String,
-    /// JSON Schema (draft 2020-12 subset) validated before `execute`.
     pub parameters: Value,
     pub replay: ReplayPolicy,
     pub callers: Callers,
-    /// Not advertised in the prompt; loaded via `tool_search`.
     pub deferred: bool,
     pub structured_output_schema: Option<Value>,
     #[allow(clippy::type_complexity)]
@@ -179,8 +143,6 @@ pub type ToolFn = Arc<
         + Sync,
 >;
 
-/// What a tool returns. `output` goes to the model; `structured` goes to
-/// programs (schema-validated); `details` goes to the UI only.
 #[derive(Debug, Clone, Default)]
 pub struct ToolResult {
     pub output: String,
@@ -191,9 +153,7 @@ pub struct ToolResult {
 
 #[derive(Debug, Clone, Default)]
 pub struct ToolControl {
-    /// When every call in a round returns terminate, the run ends.
     pub terminate: bool,
-    /// Writes a reset but lets the run continue — tool-initiated handoff.
     pub handoff: Option<String>,
 }
 
@@ -201,7 +161,6 @@ pub struct ToolControl {
 pub struct ToolFailure {
     pub kind: ToolFailureKind,
     pub message: String,
-    /// Committed partial output preserved across the interruption.
     pub partial_output: Option<Value>,
 }
 
@@ -212,7 +171,6 @@ pub enum ToolFailureKind {
     Error,
 }
 
-/// Handle given to a tool's execute function.
 #[derive(Clone)]
 pub struct ToolApi {
     runtime: Arc<dyn DurableRuntime>,
@@ -272,14 +230,9 @@ impl ToolApi {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Prompt sections
-// ---------------------------------------------------------------------------
-
 #[derive(Clone)]
 pub struct PromptSection {
     pub name: String,
-    /// Lower renders earlier.
     pub position: i32,
     #[allow(clippy::type_complexity)]
     pub render: Arc<dyn Fn(SectionCtx) -> BoxFuture<'static, Result<String, String>> + Send + Sync>,
@@ -293,21 +246,12 @@ pub struct SectionCtx {
     pub now: i64,
 }
 
-// ---------------------------------------------------------------------------
-// Hooks — human/programmatic control points
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Default)]
 pub struct Hooks {
-    /// Block (Err) or rewrite (Some) tool arguments before execution.
     pub before_tool: Option<BeforeToolHook>,
-    /// Replace a tool result after execution.
     pub after_tool: Option<AfterToolHook>,
-    /// Replace the outgoing model messages before a request.
     pub before_request: Option<ValueHook>,
-    /// Observe/adjust state after a tool round completes.
     pub after_tools: Option<ValueHook>,
-    /// Decline compaction or supply a custom summary.
     pub before_compact: Option<ValueHook>,
 }
 
@@ -324,11 +268,6 @@ pub type AfterToolHook = Arc<
 pub type ValueHook =
     Arc<dyn Fn(TaskCtx, Value) -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
 
-// ---------------------------------------------------------------------------
-// Extensions and the registry
-// ---------------------------------------------------------------------------
-
-/// A named bundle of tools, prompt sections, hooks, and task definitions.
 #[derive(Clone, Default)]
 pub struct ExtensionSpec {
     pub name: String,
@@ -338,9 +277,6 @@ pub struct ExtensionSpec {
     pub tasks: Vec<Arc<TaskSpec>>,
 }
 
-/// Process-owned set of installed extensions. Installing under an existing
-/// name replaces the definition in place — running calls keep the old `Arc`,
-/// later lookups see the new one (hot replace, not a migration system).
 #[derive(Default)]
 pub struct Registry {
     inner: RwLock<HashMap<String, Arc<ExtensionSpec>>>,
@@ -382,7 +318,6 @@ impl Registry {
             .collect()
     }
 
-    /// Find a task definition by kind across all installed extensions.
     pub fn task_spec(&self, kind: &str) -> Option<Arc<TaskSpec>> {
         self.inner
             .read()
@@ -392,7 +327,6 @@ impl Registry {
             .find(|spec| spec.name == kind)
     }
 
-    /// Resolve a tool by name. Later-installed extensions win on collisions.
     pub fn tool(&self, name: &str) -> Option<(Arc<DurableTool>, String)> {
         let map = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let mut found = None;
@@ -404,8 +338,6 @@ impl Registry {
         found
     }
 
-    /// All tools, optionally filtered to what the model should see
-    /// (non-deferred, minus removals, plus loaded deferred tools).
     pub fn model_tools(&self, agent: &AgentConfig) -> Vec<Arc<DurableTool>> {
         let map = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let mut tools: Vec<Arc<DurableTool>> = Vec::new();
@@ -427,7 +359,6 @@ impl Registry {
         tools
     }
 
-    /// Sections from the selected extensions, ordered by position.
     pub fn sections(&self, selected: &[String]) -> Vec<PromptSection> {
         let map = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let mut sections: Vec<PromptSection> = Vec::new();
@@ -443,7 +374,6 @@ impl Registry {
         sections
     }
 
-    /// Merged hooks from the selected extensions (later extensions win per hook).
     pub fn hooks(&self, selected: &[String]) -> Hooks {
         let map = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let mut hooks = Hooks::default();
@@ -469,10 +399,6 @@ impl Registry {
         hooks
     }
 }
-
-// ---------------------------------------------------------------------------
-// Typed service map (the host's extension point for model clients, executors…)
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Default)]
 pub struct ServiceMap {

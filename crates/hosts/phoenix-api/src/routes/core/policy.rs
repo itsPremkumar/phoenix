@@ -1,14 +1,3 @@
-//! The policy engine routes.
-//!
-//! Every sensitive action is classified `allow`, `deny` or `approval` before it runs. The
-//! classification is the operator's policy, not the caller's opinion: operator rules are
-//! evaluated first, the built-in fail-closed table second, and anything that matches
-//! neither needs a human decision.
-//!
-//! Operator policies and approval requests are durable records. They live in the primary
-//! datastore's key/value area, scoped to the account that owns them, so one account's
-//! policy can never auto-approve another account's action.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -19,7 +8,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The policy routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/policy/evaluate", post(evaluate_action))
@@ -35,10 +23,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The built-in fail-closed table.
-///
-/// The order is the contract: the first pattern that matches decides the verdict. Every
-/// entry here is a capability class, never a caller's own claim about what it is doing.
 const BASE_RULES: &[(&str, &str, &str)] = &[
     ("read:*", "allow", "read-only observation"),
     ("search:*", "allow", "read-only research"),
@@ -71,48 +55,30 @@ const BASE_RULES: &[(&str, &str, &str)] = &[
     ("shell:*", "approval", "arbitrary execution needs review"),
 ];
 
-/// One operator policy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyRow {
-    /// The policy's identifier, used by delete and by the evaluation result.
     pub policy_id: String,
-    /// The action glob this policy applies to.
     pub action_pattern: String,
-    /// The actor it applies to, or `*` for every actor.
     pub actor: String,
-    /// The project it applies to, or `*` for every project.
     pub project_id: String,
-    /// `allow`, `deny` or `approval`.
     pub auto: String,
-    /// Why the operator wrote it.
     pub note: String,
-    /// When it was written, as an ISO 8601 instant.
     pub created_at: String,
 }
 
-/// One approval request raised against the policy engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyApprovalRow {
-    /// The request identifier.
     pub request_id: String,
-    /// The action awaiting a decision.
     pub action: String,
-    /// Who asked for it.
     pub actor: String,
-    /// The project the action belongs to.
     pub project_id: String,
-    /// Why the action is needed.
     pub reason: String,
-    /// `pending`, `approved` or `rejected`.
     pub status: String,
-    /// Who decided it, once it is decided.
     #[serde(default)]
     pub decided_by: Option<String>,
-    /// When it was raised, as an ISO 8601 instant.
     pub created_at: String,
 }
 
-/// The stored shape of the operator policies.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PolicyDocument {
     #[serde(default)]
@@ -121,7 +87,6 @@ struct PolicyDocument {
     policies: Vec<PolicyRow>,
 }
 
-/// The stored shape of the approval requests.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ApprovalDocument {
     #[serde(default)]
@@ -130,30 +95,18 @@ struct ApprovalDocument {
     approvals: Vec<PolicyApprovalRow>,
 }
 
-/// Serializes the read-modify-write of the policy document inside this process.
-///
-/// Two concurrent `POST /api/policy/policies` requests would otherwise both read the same
-/// list and the second write would silently drop the first policy.
 static POLICY_DOCUMENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Serializes the read-modify-write of the approval document.
 static APPROVAL_DOCUMENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// The key holding one account's operator policies.
 fn policies_key(owner: &str) -> String {
     format!("policy.{owner}.policies.v1")
 }
 
-/// The key holding one account's approval requests.
 fn approvals_key(owner: &str) -> String {
     format!("policy.{owner}.approvals.v1")
 }
 
-/// Classify an action against the operator's policies and the built-in table.
-///
-/// The signature is the contract: the caller names the action, and the engine answers with
-/// a verdict, a reason and the rule that produced it. A policy that matches nothing is not
-/// an allow.
 pub fn classify(action: &str, actor: &str, project_id: &str, policies: &[PolicyRow]) -> Value {
     for policy in policies {
         let applies = glob_match(&policy.action_pattern, action)
@@ -188,9 +141,6 @@ pub fn classify(action: &str, actor: &str, project_id: &str, policies: &[PolicyR
     })
 }
 
-/// The runtime admission verdict for one action: the operator policies first,
-/// then the built-in fail-closed table — the same evaluation the HTTP route
-/// serves, exposed so dispatch sites can enforce it before side effects.
 pub(crate) async fn admission_verdict(
     state: &AppState,
     owner: &str,
@@ -202,14 +152,12 @@ pub(crate) async fn admission_verdict(
     Ok(classify(action, actor, project_id, &policies))
 }
 
-/// Match a shell-style glob (`*`, `?`, `[abc]`, `[!abc]`) against a whole string.
 fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     glob_match_from(&pattern, 0, &text, 0)
 }
 
-/// The bounded glob matcher behind [`glob_match`].
 fn glob_match_from(pattern: &[char], mut at: usize, text: &[char], mut index: usize) -> bool {
     while at < pattern.len() {
         match pattern[at] {
@@ -233,7 +181,6 @@ fn glob_match_from(pattern: &[char], mut at: usize, text: &[char], mut index: us
             '[' => {
                 let Some((matched, consumed)) = match_class(pattern, at, text.get(index).copied())
                 else {
-                    // An unterminated class is a literal `[`.
                     if index >= text.len() || text[index] != '[' {
                         return false;
                     }
@@ -259,7 +206,6 @@ fn glob_match_from(pattern: &[char], mut at: usize, text: &[char], mut index: us
     index == text.len()
 }
 
-/// Match one `[...]` class at `at`, answering the verdict and the index after the class.
 fn match_class(pattern: &[char], at: usize, candidate: Option<char>) -> Option<(bool, usize)> {
     let mut cursor = at + 1;
     let mut negated = false;
@@ -296,25 +242,19 @@ fn match_class(pattern: &[char], at: usize, candidate: Option<char>) -> Option<(
     None
 }
 
-/// The body of an evaluation.
 #[derive(Debug, Deserialize)]
 pub struct EvaluateRequest {
-    /// The action being attempted, for example `git:push`.
     pub action: String,
-    /// The actor. `*` means "the caller did not say".
     #[serde(default = "wildcard")]
     pub actor: String,
-    /// The project. `*` means "the caller did not say".
     #[serde(default = "wildcard")]
     pub project_id: String,
 }
 
-/// The default scope of an evaluation.
 fn wildcard() -> String {
     "*".to_string()
 }
 
-/// Read the operator policies of one account.
 async fn read_policies(state: &AppState, owner: &str) -> Result<Vec<PolicyRow>, String> {
     let raw = crate::routes::kv_read(state, &policies_key(owner))
         .await
@@ -322,14 +262,11 @@ async fn read_policies(state: &AppState, owner: &str) -> Result<Vec<PolicyRow>, 
     let Some(raw) = raw else {
         return Ok(Vec::new());
     };
-    // A document that cannot be parsed is an error, not an empty policy set: silently
-    // treating it as empty would downgrade every operator rule to the base table.
     let document: PolicyDocument = serde_json::from_str(&raw)
         .map_err(|error| format!("the stored policy document is unreadable: {error}"))?;
     Ok(document.policies)
 }
 
-/// Write the operator policies of one account.
 async fn write_policies(
     state: &AppState,
     owner: &str,
@@ -345,7 +282,6 @@ async fn write_policies(
         .map_err(|error| error.public_message())
 }
 
-/// Read the approval requests of one account.
 async fn read_approvals(state: &AppState, owner: &str) -> Result<Vec<PolicyApprovalRow>, String> {
     let raw = crate::routes::kv_read(state, &approvals_key(owner))
         .await
@@ -358,7 +294,6 @@ async fn read_approvals(state: &AppState, owner: &str) -> Result<Vec<PolicyAppro
     Ok(document.approvals)
 }
 
-/// Write the approval requests of one account.
 async fn write_approvals(
     state: &AppState,
     owner: &str,
@@ -374,17 +309,14 @@ async fn write_approvals(
         .map_err(|error| error.public_message())
 }
 
-/// The account a policy record belongs to.
 fn owner_of(principal: &crate::Principal) -> String {
     principal.id.to_string()
 }
 
-/// When a record was written, as an ISO 8601 instant.
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Classify one action.
 async fn evaluate_action(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -406,7 +338,6 @@ async fn evaluate_action(
     .into_response()
 }
 
-/// The operator policies of the calling account.
 async fn list_policies(State(state): State<AppState>, principal: crate::Principal) -> Response {
     match read_policies(&state, &owner_of(&principal)).await {
         Ok(policies) => Json(json!({ "policies": policies })).into_response(),
@@ -414,31 +345,23 @@ async fn list_policies(State(state): State<AppState>, principal: crate::Principa
     }
 }
 
-/// The body of a policy creation.
 #[derive(Debug, Deserialize)]
 pub struct PolicyCreateRequest {
-    /// The action glob the policy covers.
     pub action_pattern: String,
-    /// The actor it covers.
     #[serde(default = "wildcard")]
     pub actor: String,
-    /// The project it covers.
     #[serde(default = "wildcard")]
     pub project_id: String,
-    /// `allow`, `deny` or `approval`.
     #[serde(default = "default_auto")]
     pub auto: String,
-    /// Why the operator wrote it.
     #[serde(default)]
     pub note: String,
 }
 
-/// The default verdict of a new policy.
 fn default_auto() -> String {
     "allow".to_string()
 }
 
-/// Add an operator policy.
 async fn add_policy(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -479,7 +402,6 @@ async fn add_policy(
     (StatusCode::CREATED, Json(policy)).into_response()
 }
 
-/// Remove an operator policy.
 async fn remove_policy(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -502,35 +424,26 @@ async fn remove_policy(
     Json(json!({ "removed": removed })).into_response()
 }
 
-/// The body of an approval request.
 #[derive(Debug, Deserialize)]
 pub struct ApprovalCreateRequest {
-    /// The action awaiting a decision.
     pub action: String,
-    /// Who asked for it.
     #[serde(default = "default_requester")]
     pub actor: String,
-    /// The project the action belongs to.
     #[serde(default = "wildcard")]
     pub project_id: String,
-    /// Why the action is needed.
     #[serde(default)]
     pub reason: String,
 }
 
-/// The default requester of an approval.
 fn default_requester() -> String {
     "agent".to_string()
 }
 
-/// The query for the approval list.
 #[derive(Debug, Deserialize)]
 pub struct ApprovalQuery {
-    /// Only the requests in this state.
     status: Option<String>,
 }
 
-/// Raise an approval request.
 async fn create_approval(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -565,7 +478,6 @@ async fn create_approval(
     (StatusCode::CREATED, Json(request)).into_response()
 }
 
-/// The approval requests of the calling account.
 async fn list_approvals(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -585,28 +497,22 @@ async fn list_approvals(
     Json(json!({ "approvals": rows, "count": rows.len() })).into_response()
 }
 
-/// The body of a decision.
 #[derive(Debug, Deserialize)]
 pub struct ApprovalDecideRequest {
-    /// Whether the action is allowed.
     #[serde(default = "default_approved")]
     pub approved: bool,
-    /// Who decided.
     #[serde(default = "default_decider")]
     pub decided_by: String,
 }
 
-/// The default decision when the caller omits it.
 fn default_approved() -> bool {
     true
 }
 
-/// The default decider.
 fn default_decider() -> String {
     "operator".to_string()
 }
 
-/// Decide a pending approval request.
 async fn decide_approval(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -629,8 +535,6 @@ async fn decide_approval(
         );
     };
     if row.status != "pending" {
-        // A decided request cannot be decided twice: the second answer would silently
-        // rewrite a decision somebody already acted on.
         return crate::api_error(
             StatusCode::NOT_FOUND,
             "Approval request not found or already decided.",
@@ -649,7 +553,6 @@ async fn decide_approval(
     Json(decided).into_response()
 }
 
-/// A short random identifier.
 fn short_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..10].to_string()
 }
@@ -719,7 +622,6 @@ mod tests {
         assert!(glob_match("shell:rm -rf*", "shell:rm -rf /tmp"));
         assert!(glob_match("fs:delete:[ab]*", "fs:delete:a-file"));
         assert!(!glob_match("fs:delete:[!ab]*", "fs:delete:a-file"));
-        // An unterminated class is the literal character.
         assert!(glob_match("[abc", "[abc"));
         assert!(!glob_match("read:", "read:file"));
         assert!(glob_match("*", ""));

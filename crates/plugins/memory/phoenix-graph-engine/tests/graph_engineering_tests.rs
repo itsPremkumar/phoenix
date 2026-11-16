@@ -1,5 +1,3 @@
-//! Comprehensive Integration Test Suite for Phoenix Graph Engineering.
-
 use phoenix_graph_engine::{
     domains::{
         execution::{TaskExecutionState, TaskNode},
@@ -23,12 +21,10 @@ fn test_in_process_graph_cycle_detection_tarjan() {
     graph.add_edge("A", "B", "depends_on", 1.0);
     graph.add_edge("B", "C", "depends_on", 1.0);
 
-    // Currently acyclic A -> B -> C
     let (has_cycle, cycles) = graph.detect_cycles();
     assert!(!has_cycle);
     assert!(cycles.is_empty());
 
-    // Introduce cycle C -> A
     graph.add_edge("C", "A", "depends_on", 1.0);
     let (has_cycle, cycles) = graph.detect_cycles();
     assert!(has_cycle);
@@ -60,11 +56,9 @@ fn test_in_process_graph_shortest_path_dijkstra() {
     graph.add_node("MidB", "Mid B", "point", 1.0, 0);
     graph.add_node("Goal", "Destination", "point", 1.0, 0);
 
-    // Path 1: Start -> MidA -> Goal (cost 1.0 + 4.0 = 5.0)
     graph.add_edge("Start", "MidA", "link", 1.0);
     graph.add_edge("MidA", "Goal", "link", 4.0);
 
-    // Path 2: Start -> MidB -> Goal (cost 2.0 + 1.0 = 3.0)
     graph.add_edge("Start", "MidB", "link", 2.0);
     graph.add_edge("MidB", "Goal", "link", 1.0);
 
@@ -93,8 +87,6 @@ fn test_in_process_graph_pagerank() {
 fn test_in_process_graph_critical_path_method() {
     let mut graph = InProcessGraph::new();
 
-    // Task 1 (10s) -> Task 2 (20s) -> Task 4 (10s) => Total = 40s (Critical)
-    // Task 1 (10s) -> Task 3 (5s)  -> Task 4 (10s) => Total = 25s (Non-critical, slack = 15s)
     graph.add_node("T1", "Task 1", "task", 1.0, 10);
     graph.add_node("T2", "Task 2 (Long)", "task", 1.0, 20);
     graph.add_node("T3", "Task 3 (Short)", "task", 1.0, 5);
@@ -139,17 +131,14 @@ fn test_entity_resolution_staged_matching() {
         Some(vec![1.0, 0.0, 0.0]),
     );
 
-    // 1. Exact deterministic
     let cand1 = engine.resolve("phoenix platform", None);
     assert_eq!(cand1.canonical_id, "ent_phoenix");
     assert_eq!(cand1.tier, MatchTier::ExactDeterministic);
 
-    // 2. Fuzzy surface
-    let cand2 = engine.resolve("phoenix superagnt", None); // typo
+    let cand2 = engine.resolve("phoenix superagnt", None);
     assert_eq!(cand2.canonical_id, "ent_phoenix");
     assert_eq!(cand2.tier, MatchTier::FuzzySurface);
 
-    // 3. Semantic embedding verification
     let cand3 = engine.resolve("completely different label", Some(&[0.98, 0.02, 0.0]));
     assert_eq!(cand3.canonical_id, "ent_phoenix");
     assert_eq!(cand3.tier, MatchTier::SemanticEmbedding);
@@ -208,22 +197,18 @@ fn test_durable_workflow_dag_leases_and_idempotency() {
     };
 
     let tid1 = manager.submit_task(task.clone()).expect("submit task 1");
-    // Duplicate submission with same idempotency key
     let tid2 = manager.submit_task(task).expect("submit duplicate task");
     assert_eq!(tid1, tid2);
 
-    // Acquire lease
     let lease = manager
         .acquire_task_lease(&tid1, "worker-agent-1", 30)
         .expect("acquire lease");
     assert_eq!(lease.worker_id, "worker-agent-1");
 
-    // Checkpoint
     manager
         .checkpoint_task(&tid1, json!({"compiled_objects": 42}))
         .expect("checkpoint");
 
-    // Complete task
     manager.complete_task(&tid1).expect("complete task");
 }
 
@@ -298,10 +283,8 @@ fn test_knowledge_graph_entity_and_claim_domain() {
 fn test_graph_of_thoughts_branching_merging_and_loops() {
     let mut got = ThoughtGraph::new("goal_distributed_kv");
 
-    // 1. Root thought
     let root = got.create_root("Design fault-tolerant KV store");
 
-    // 2. Branching two independent hypotheses
     let branch_raft = got
         .branch_thought(&root, "Hypothesis A: Raft consensus algorithm", 0.85)
         .expect("branch");
@@ -309,7 +292,6 @@ fn test_graph_of_thoughts_branching_merging_and_loops() {
         .branch_thought(&root, "Hypothesis B: Multi-Paxos consensus", 0.78)
         .expect("branch");
 
-    // 3. Merging both hypotheses into a synthesized hybrid approach
     let merged = got
         .merge_thoughts(
             vec![branch_raft.clone(), branch_paxos],
@@ -318,7 +300,6 @@ fn test_graph_of_thoughts_branching_merging_and_loops() {
         )
         .expect("merge");
 
-    // 4. Feedback loop: Self-correction from critique
     let refined = got
         .feedback_loop(
             &merged,
@@ -328,7 +309,6 @@ fn test_graph_of_thoughts_branching_merging_and_loops() {
         )
         .expect("feedback loop");
 
-    // 5. Pruning dead branch
     got.prune_branch(&branch_raft);
     assert_eq!(
         got.nodes.get(&branch_raft).unwrap().state,
@@ -380,12 +360,11 @@ fn test_pcst_subgraph_pruning() {
             source: "n2".into(),
             target: "n3".into(),
             cost: 0.50,
-        }, // High cost, low prize
+        },
     ];
 
     let pruned = PcstPruner::extract_steiner_tree(&nodes, &edges, &["n1".into()], 3);
 
-    // Should include n1, n2, n4 and exclude n3!
     assert_eq!(pruned.nodes.len(), 3);
     assert!(pruned.nodes.iter().any(|n| n.id == "n1"));
     assert!(pruned.nodes.iter().any(|n| n.id == "n2"));
@@ -405,21 +384,16 @@ fn test_hipporag_personalized_pagerank_associative_memory() {
     hippo.add_passage("doc_1905_annus_mirabilis");
     hippo.add_passage("doc_solvay_conference");
 
-    // Einstein linked to 1905 paper and Relativity
     hippo.link_entity_to_passage("Albert Einstein", "doc_1905_annus_mirabilis");
     hippo.link_entity_to_passage("Principle of Relativity", "doc_1905_annus_mirabilis");
 
-    // Einstein linked to Solvay and Quantum Mechanics
     hippo.link_entity_to_passage("Albert Einstein", "doc_solvay_conference");
     hippo.link_entity_to_passage("Quantum Mechanics", "doc_solvay_conference");
 
-    // Seed query focused on "Principle of Relativity"
     let hits = hippo.personalized_pagerank(&["Principle of Relativity".into()], 0.85, 40, 1e-5);
 
     assert!(!hits.is_empty());
-    // Seed has high mass
     assert_eq!(hits[0].node_id, "Principle of Relativity");
-    // Multi-hop associative bridge discovers the passage and Einstein
     assert!(hits.iter().any(|h| h.node_id == "doc_1905_annus_mirabilis"));
     assert!(hits.iter().any(|h| h.node_id == "Albert Einstein"));
 }
@@ -483,12 +457,10 @@ fn test_source_drift_watcher() {
         vec!["ent_kernel".into(), "ent_storage".into()],
     );
 
-    // 1. Identical check
     let rep1 = watcher.check_drift("git-repo-main", Some("hash_commit_1111"));
     assert_eq!(rep1.severity, DriftSeverity::Identical);
     assert!(rep1.invalidated_entity_ids.is_empty());
 
-    // 2. Diverged check
     let rep2 = watcher.check_drift("git-repo-main", Some("hash_commit_2222"));
     assert_eq!(rep2.severity, DriftSeverity::MajorDivergence);
     assert_eq!(
@@ -496,7 +468,6 @@ fn test_source_drift_watcher() {
         vec!["ent_kernel", "ent_storage"]
     );
 
-    // 3. Deleted source
     let rep3 = watcher.check_drift("git-repo-main", None);
     assert_eq!(rep3.severity, DriftSeverity::Deleted);
 }
@@ -509,7 +480,6 @@ async fn test_graph_compute_tool_operations() {
     let tool = GraphComputeTool::new();
     assert_eq!(tool.spec().name, "graph_compute");
 
-    // Test cycle check via tool
     let args = json!({
         "operation": "cycle_check",
         "nodes": [
@@ -524,7 +494,7 @@ async fn test_graph_compute_tool_operations() {
 
     let output = tool.execute(&args).await;
     assert!(!output.is_error);
-    assert!(output.content.contains("true")); // has_cycle is true
+    assert!(output.content.contains("true"));
 }
 
 #[tokio::test]
@@ -535,7 +505,6 @@ async fn test_graph_of_thoughts_tool_operations() {
     let tool = GraphOfThoughtsTool::new("goal_ai_agent");
     assert_eq!(tool.spec().name, "graph_of_thoughts");
 
-    // Create root
     let root_out = tool
         .execute(&json!({
             "action": "create_root",

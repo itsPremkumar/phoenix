@@ -1,8 +1,3 @@
-//! Goal manager — CRUD and post-turn evaluation for session goals.
-//!
-//! Persistence runs on the SurrealDB store (`shim::db`), replacing the
-//! upstream SQLite `goal_state` table with the `brain_goal_state` table.
-
 use crate::goal::judge::judge_goal;
 use crate::goal::types::{GoalDecision, GoalVerdict, MAX_PARSE_FAILURES};
 use crate::provider::Provider;
@@ -10,7 +5,6 @@ use crate::shim::db::models::GoalState;
 use crate::shim::services::ServiceContext;
 use uuid::Uuid;
 
-/// Goal manager: handles goal lifecycle and post-turn evaluation.
 pub struct GoalManager {
     ctx: ServiceContext,
 }
@@ -20,9 +14,6 @@ impl GoalManager {
         Self { ctx }
     }
 
-    /// Set a new goal for a session. Replaces any existing active goal.
-    /// If `max_turns` is None, falls back to `agent.goal_max_turns` from config,
-    /// or the model default (20).
     pub async fn set_goal(
         &self,
         session_id: Uuid,
@@ -31,7 +22,6 @@ impl GoalManager {
         channel_chat_id: Option<String>,
         max_turns: Option<u32>,
     ) -> Result<GoalState, String> {
-        // Clear any existing goal for this session first
         if let Err(e) = self.clear_goal(session_id).await {
             tracing::warn!(error = %e, session_id = %session_id, "failed to clear goal");
         }
@@ -55,7 +45,6 @@ impl GoalManager {
         Ok(goal)
     }
 
-    /// Clear (delete) the goal for a session.
     pub async fn clear_goal(&self, session_id: Uuid) -> Result<(), String> {
         self.ctx
             .pool()
@@ -63,7 +52,6 @@ impl GoalManager {
             .await
     }
 
-    /// Get the active goal for a session, if any.
     pub async fn get_goal(&self, session_id: Uuid) -> Result<Option<GoalState>, String> {
         self.ctx
             .pool()
@@ -71,17 +59,14 @@ impl GoalManager {
             .await
     }
 
-    /// Pause a goal.
     pub async fn pause_goal(&self, session_id: Uuid) -> Result<(), String> {
         self.set_state(session_id, "paused").await
     }
 
-    /// Resume a paused goal.
     pub async fn resume_goal(&self, session_id: Uuid) -> Result<(), String> {
         self.set_state(session_id, "active").await
     }
 
-    /// Update the goal state string.
     async fn set_state(&self, session_id: Uuid, state: &str) -> Result<(), String> {
         self.ctx
             .pool()
@@ -89,7 +74,6 @@ impl GoalManager {
             .await
     }
 
-    /// Record a judge verdict in the DB.
     async fn record_verdict(
         &self,
         session_id: Uuid,
@@ -106,7 +90,6 @@ impl GoalManager {
             .await
     }
 
-    /// Increment the turn counter and parse failure count.
     pub async fn increment_turns(
         &self,
         session_id: Uuid,
@@ -118,10 +101,6 @@ impl GoalManager {
             .await
     }
 
-    /// Evaluate the goal after a turn completes. This is the core hook.
-    ///
-    /// Calls the judge, updates state, returns a `GoalDecision` that tells
-    /// the tool loop whether to continue or stop.
     pub async fn evaluate_after_turn(
         &self,
         provider: &dyn Provider,
@@ -129,7 +108,6 @@ impl GoalManager {
         session_id: Uuid,
         last_response: &str,
     ) -> GoalDecision {
-        // Load current goal
         let goal = match self.get_goal(session_id).await {
             Ok(Some(g)) => g,
             Ok(None) => {
@@ -145,14 +123,12 @@ impl GoalManager {
             }
         };
 
-        // Check if goal is already completed/failed
         if goal.state != "active" {
             return GoalDecision::Done {
                 reason: format!("goal state is '{}'", goal.state),
             };
         }
 
-        // Check turn budget
         if goal.turns_used >= goal.max_turns {
             tracing::info!(
                 "Goal turn budget exhausted ({}/{}) — pausing",
@@ -170,7 +146,6 @@ impl GoalManager {
             };
         }
 
-        // Check consecutive parse failures
         if goal.consecutive_parse_failures >= MAX_PARSE_FAILURES as i64 {
             tracing::warn!(
                 "Goal auto-paused after {} consecutive parse failures",
@@ -187,15 +162,12 @@ impl GoalManager {
             };
         }
 
-        // Call the judge
         let decision = judge_goal(provider, model, &goal.goal_text, last_response).await;
 
-        // Record verdict
         let _ = self
             .record_verdict(session_id, &decision.verdict, &decision.reason)
             .await;
 
-        // Increment turns and track parse failures
         let is_parse_issue = decision.reason.starts_with("judge parse error")
             || decision.reason.starts_with("judge returned empty");
         if let Err(e) = self.increment_turns(session_id, is_parse_issue).await {

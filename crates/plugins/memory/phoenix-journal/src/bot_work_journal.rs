@@ -1,9 +1,3 @@
-//! Owner-scoped bot work journals and the cross-roster blocker roll-up.
-//!
-//! Journal snapshots live in Phoenix's SurrealDB capability ledger. Every append
-//! updates the compact read model and appends an immutable ledger event in the
-//! same storage operation; entries are never edited or deleted in place.
-
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use phoenix_core::{PhoenixError, RiskLevel, ToolOutput, ToolSpec};
@@ -354,8 +348,6 @@ async fn append_entry(
             .cloned()
             .unwrap_or_default();
         apply_blocker_lifecycle(&mut blockers, &entry, &now);
-        // The record is a compact projection of currently open blockers. The
-        // append-only ledger event below retains closures and their evidence.
         let blocker_transition = blockers.clone();
         blockers.retain(|item| item.get("closed_at").is_none_or(Value::is_null));
         let open_count = blockers.len();
@@ -441,8 +433,6 @@ async fn waiting_on_you(
     offset: usize,
     requested_limit: usize,
 ) -> Result<Value, PhoenixError> {
-    // Journal records are the discovery index, so blockers remain visible after a
-    // profile is archived or removed from the current roster.
     let journals = ledger.list(COLLECTION, None, MAX_JOURNALS_SCAN).await?;
     let now = Utc::now();
     let mut rows = Vec::new();

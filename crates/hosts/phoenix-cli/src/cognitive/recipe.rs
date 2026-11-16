@@ -1,9 +1,3 @@
-//! `phoenix recipe` — the recipe library from the terminal.
-//!
-//! A recipe is a declarative, parameterized description of a repeatable agent job. This
-//! command group lists them, validates them, renders them with values, compiles them into a
-//! plan, and runs them.
-
 use crate::cli::{RecipeArgs, RecipeSubcommand};
 use anyhow::{bail, Result};
 pub use phoenix_recipes::RecipePlan;
@@ -11,7 +5,6 @@ use phoenix_recipes::{
     list_recipes, load_recipe_verbatim, read_recipe_file, Recipe, ValidationReport,
 };
 
-/// Run `phoenix recipe`.
 pub async fn run(args: RecipeArgs) -> Result<()> {
     match args.command {
         RecipeSubcommand::List { json } => list(json),
@@ -37,7 +30,6 @@ pub async fn run(args: RecipeArgs) -> Result<()> {
     }
 }
 
-/// List the recipes the search path finds.
 fn list(json: bool) -> Result<()> {
     let recipes = list_recipes();
     if json {
@@ -65,7 +57,6 @@ fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Show one recipe.
 fn show(name: &str, json: bool) -> Result<()> {
     let (recipe, file) = load_recipe_verbatim(name).map_err(|error| anyhow::anyhow!("{error}"))?;
     let report = phoenix_recipes::validate_recipe(&recipe);
@@ -118,7 +109,6 @@ fn show(name: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Validate one recipe.
 fn validate(name: &str) -> Result<()> {
     let path =
         phoenix_recipes::find_recipe_file(name).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -131,7 +121,6 @@ fn validate(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Render a recipe with its parameters resolved.
 fn render(name: &str, params: &[String], json: bool) -> Result<()> {
     let recipe = resolve(name, params)?;
     if json {
@@ -142,7 +131,6 @@ fn render(name: &str, params: &[String], json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Compile a recipe into its plan.
 fn plan(name: &str, params: &[String], json: bool) -> Result<()> {
     let values = parse_params(params)?;
     let plan = phoenix_recipes::loader::load_recipe_plan(name, &values)
@@ -160,7 +148,6 @@ fn plan(name: &str, params: &[String], json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Create a new recipe file.
 fn create(title: &str, description: Option<&str>, directory: Option<&str>) -> Result<()> {
     let directory = match directory {
         Some(directory) => std::path::PathBuf::from(directory),
@@ -176,7 +163,6 @@ fn create(title: &str, description: Option<&str>, directory: Option<&str>) -> Re
     Ok(())
 }
 
-/// Load a recipe and resolve its parameters.
 fn resolve(name: &str, params: &[String]) -> Result<Recipe> {
     let values = parse_params(params)?;
     let recipe = phoenix_recipes::load_recipe(name, &values, None)
@@ -184,7 +170,6 @@ fn resolve(name: &str, params: &[String]) -> Result<Recipe> {
     Ok(recipe)
 }
 
-/// Parse `key=value` parameter arguments.
 pub fn parse_params(params: &[String]) -> Result<Vec<(String, String)>> {
     let mut values = Vec::new();
     for param in params {
@@ -199,7 +184,6 @@ pub fn parse_params(params: &[String]) -> Result<Vec<(String, String)>> {
     Ok(values)
 }
 
-/// Print a validation report.
 fn print_report(report: &ValidationReport) {
     for error in &report.errors {
         eprintln!("error: {error}");
@@ -212,7 +196,6 @@ fn print_report(report: &ValidationReport) {
     }
 }
 
-/// The directories that were searched.
 fn search_summary() -> String {
     phoenix_recipes::search_directories()
         .iter()

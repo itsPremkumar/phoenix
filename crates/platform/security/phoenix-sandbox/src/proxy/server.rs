@@ -1,17 +1,3 @@
-//! A small, default-deny forward proxy for sandboxed children.
-//!
-//! Supported today:
-//!
-//! * `CONNECT host:port` tunnels for TLS (policy-checked, `200` with an empty body).
-//! * Absolute-form `METHOD http://host[:port]/path` requests, rewritten to origin-form upstream.
-//! * SOCKS5 (`0x05`) connections: the greeting, the `CONNECT` command and the reply.
-//! * Default deny with a host allowlist; denials are `403` with an `x-proxy-error` reason header
-//!   and the Codex-shaped JSON or text body.
-//! * A `503 network proxy is disabled` response when the proxy is configured but off.
-//!
-//! Not implemented yet (recorded as divergences): limited-mode method policy, MITM
-//! interception, Unix-socket proxying and DNS-result re-checking.
-
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -22,40 +8,25 @@ use super::matcher::{normalize_host, NetworkHosts};
 
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// The SOCKS5 version byte.
 const SOCKS5_VERSION: u8 = 0x05;
-/// The SOCKS5 "no authentication" method.
 const SOCKS5_NO_AUTH: u8 = 0x00;
-/// The SOCKS5 `CONNECT` command.
 const SOCKS5_CONNECT: u8 = 0x01;
-/// The SOCKS5 address type: a domain name.
 const SOCKS5_DOMAIN: u8 = 0x03;
-/// The SOCKS5 address type: an IPv4 literal.
 const SOCKS5_IPV4: u8 = 0x01;
-/// The SOCKS5 reply code: the request was granted.
 const SOCKS5_GRANTED: u8 = 0x00;
-/// The SOCKS5 reply code: the request was rejected by the policy.
 const SOCKS5_REJECTED: u8 = 0x02;
-/// The SOCKS5 reply code: the host is not allowed.
 const SOCKS5_NOT_ALLOWED: u8 = 0x02;
-/// The SOCKS5 reply code: the command is not supported.
 const SOCKS5_COMMAND_NOT_SUPPORTED: u8 = 0x07;
 
-/// Proxy behavior for one listener.
 #[derive(Debug, Clone)]
 pub struct ProxyConfig {
-    /// When false every request is answered `503`.
     pub enabled: bool,
-    /// Allowlisted destination hosts (default deny when empty).
     pub allowed_hosts: Vec<String>,
-    /// Denied destination hosts. A denial always wins over an allowance.
     pub denied_hosts: Vec<String>,
-    /// Whether loopback/private destinations are reachable directly.
     pub allow_local_binding: bool,
 }
 
 impl ProxyConfig {
-    /// A disabled proxy with no allowlist.
     pub fn disabled() -> Self {
         Self {
             enabled: false,
@@ -66,15 +37,12 @@ impl ProxyConfig {
     }
 }
 
-/// A bound proxy that has not started accepting yet.
 pub struct ProxyServer {
     listener: TcpListener,
     config: ProxyConfig,
     matcher: NetworkHosts,
 }
 
-/// A running proxy. Dropping the handle leaves the listener alive; call [`ProxyHandle::shutdown`]
-/// for a clean stop.
 pub struct ProxyHandle {
     pub http_url: String,
     pub addr: SocketAddr,
@@ -83,7 +51,6 @@ pub struct ProxyHandle {
 }
 
 impl ProxyHandle {
-    /// Stop accepting and wait for the accept loop to end.
     pub async fn shutdown(mut self) {
         if let Some(sender) = self.shutdown.take() {
             let _ = sender.send(());
@@ -93,7 +60,6 @@ impl ProxyHandle {
 }
 
 impl ProxyServer {
-    /// Bind `127.0.0.1:0` and compile the allowlist.
     pub async fn bind(config: ProxyConfig) -> Result<(Self, SocketAddr), std::io::Error> {
         let matcher = NetworkHosts::new(&config.allowed_hosts, &config.denied_hosts)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
@@ -109,7 +75,6 @@ impl ProxyServer {
         ))
     }
 
-    /// Accept connections until the shutdown signal fires.
     pub async fn serve(self, mut shutdown: tokio::sync::oneshot::Receiver<()>) {
         loop {
             tokio::select! {
@@ -129,7 +94,6 @@ impl ProxyServer {
     }
 }
 
-/// Bind and start a proxy on an ephemeral loopback port.
 pub async fn start_proxy(config: ProxyConfig) -> Result<ProxyHandle, std::io::Error> {
     let (server, addr) = ProxyServer::bind(config).await?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -176,7 +140,6 @@ async fn handle_connection(
     config: &ProxyConfig,
     matcher: &NetworkHosts,
 ) -> std::io::Result<()> {
-    // A SOCKS5 client starts with the version byte; an HTTP client starts with a method.
     let mut first = [0u8; 1];
     if stream.read_exact(&mut first).await.is_err() {
         return Ok(());
@@ -259,7 +222,6 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // Absolute-form request (`GET http://host/path HTTP/1.1`).
     let Some(rest) = target
         .strip_prefix("http://")
         .or_else(|| target.strip_prefix("HTTP://"))
@@ -303,7 +265,6 @@ async fn handle_connection(
             return Ok(());
         }
     };
-    // Rewrite the request line to origin-form and forward the raw head plus any leftover bytes.
     let (_, tail) = head_text
         .split_once("\r\n")
         .map(|(first, tail)| (first.to_string(), tail))
@@ -317,7 +278,6 @@ async fn handle_connection(
     Ok(())
 }
 
-/// Decide whether `host` may be reached. `Ok(())` allows, `Err(denied)` denies.
 fn authorize(host: &str, config: &ProxyConfig, matcher: &NetworkHosts) -> Result<(), Denied> {
     let normalized = normalize_host(host);
     if let Ok(address) = normalized.parse::<IpAddr>() {
@@ -403,7 +363,6 @@ async fn deny(
     )
     .await?;
     if json {
-        // The text form already carried the reason; JSON clients get a structured body instead.
         let body = format!(
             "{{\"status\":\"blocked\",\"host\":\"{}\",\"reason\":\"{}\"}}",
             host.replace('"', ""),
@@ -440,7 +399,6 @@ async fn respond_text(
     stream.flush().await
 }
 
-/// Read the HTTP head, starting from the first byte that was already consumed.
 async fn read_head_with_first(
     stream: &mut TcpStream,
     first: u8,
@@ -463,22 +421,15 @@ async fn read_head_with_first(
     }
 }
 
-/// Handle a SOCKS5 connection: the greeting, the `CONNECT` command and the reply.
-///
-/// The policy is the same as for HTTP: the destination host must be allowlisted, and a
-/// loopback or private destination needs `allow_local_binding`.
 async fn handle_socks5(
     mut stream: TcpStream,
     config: &ProxyConfig,
     matcher: &NetworkHosts,
 ) -> std::io::Result<()> {
     if !config.enabled {
-        // A disabled proxy answers the SOCKS5 greeting with "no acceptable methods".
         stream.write_all(&[SOCKS5_VERSION, 0x00]).await?;
         return stream.flush().await;
     }
-    // The greeting: the version byte was already consumed, so the next byte is the method
-    // count and the bytes after it are the offered methods.
     let mut count_byte = [0u8; 1];
     if stream.read_exact(&mut count_byte).await.is_err() {
         eprintln!("socks5: no greeting");
@@ -497,7 +448,6 @@ async fn handle_socks5(
     stream.write_all(&[SOCKS5_VERSION, SOCKS5_NO_AUTH]).await?;
     stream.flush().await?;
 
-    // The request: version, command, reserved, address type, address, port.
     let mut request = [0u8; 4];
     if stream.read_exact(&mut request).await.is_err() {
         return Ok(());
@@ -563,7 +513,6 @@ async fn handle_socks5(
     Ok(())
 }
 
-/// Answer a SOCKS5 request with a reply code.
 async fn socks5_reply(stream: &mut TcpStream, code: u8) -> std::io::Result<()> {
     let reply = [SOCKS5_VERSION, code, 0x00, SOCKS5_IPV4, 0, 0, 0, 0, 0, 0];
     stream.write_all(&reply).await?;
@@ -620,8 +569,6 @@ mod tests {
         })
         .await
         .unwrap();
-        // The allowlisted host passes the policy check and then fails upstream (no listener);
-        // either a 502 or a tunnel attempt is acceptable, as long as it is not a policy denial.
         assert!(!response.contains("403 FORBIDDEN"), "{response}");
         handle.shutdown().await;
     }
@@ -643,13 +590,11 @@ mod tests {
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
-            // Greeting: version 5, one method (no authentication).
             stream.write_all(&[0x05, 0x01, 0x00]).unwrap();
             let mut greeting = [0u8; 2];
             stream.read_exact(&mut greeting).unwrap();
             assert_eq!(greeting, [0x05, 0x00], "the proxy must accept the greeting");
 
-            // Request: CONNECT a host that is not allowlisted.
             let host = b"blocked.example";
             let mut request = vec![0x05, 0x01, 0x00, SOCKS5_DOMAIN, host.len() as u8];
             request.extend_from_slice(host);
@@ -713,7 +658,6 @@ mod tests {
 
     #[tokio::test]
     async fn tunnels_flow_when_allowed() {
-        // A tiny upstream that greets and closes.
         let upstream = StdListener::bind(("127.0.0.1", 0)).unwrap();
         let upstream_addr = upstream.local_addr().unwrap();
         std::thread::spawn(move || {

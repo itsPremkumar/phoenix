@@ -1,21 +1,3 @@
-//! Intelligence surfaces: state, mode, capabilities, inventory, experts, telemetry.
-//!
-//! Alpha's `/api/intelligence/*` is an operator cockpit: what the installation is,
-//! what it can do, which experts exist, and what has been happening. Phoenix had only
-//! `calibration`, `forecast` and `inventory`.
-//!
-//! Everything here is a **projection over data that already exists** - capability
-//! ledger records, their journals, and the expert catalog the `/api/experts` routes
-//! already use. No new store, no duplicated catalog, no fabricated metrics:
-//!
-//! * counts and "recent changes" come from the ledger;
-//! * `replay` reads one record plus its journal;
-//! * `regressions` and `investigations` filter records by their recorded state;
-//! * `experts` reads the same catalog as `/api/experts`.
-//!
-//! Where a number cannot be derived honestly it is reported as `null` with a `reason`,
-//! never as zero.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
@@ -31,7 +13,6 @@ use phoenix_storage_surrealdb::ExpertRepository;
 use super::{bad, ledger_for, limit_from, map_error, not_found, ok, record_json};
 use crate::AppState;
 
-/// Every durable capability collection this installation can populate.
 const COLLECTIONS: [&str; 24] = [
     "completion_scope",
     "project_perpetual",
@@ -63,7 +44,6 @@ const MODE: &str = "intelligence_mode";
 const MODE_ID: &str = "mode";
 const PAGING: &str = "ops_page";
 
-/// The intelligence routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/intelligence/state", get(state_snapshot))

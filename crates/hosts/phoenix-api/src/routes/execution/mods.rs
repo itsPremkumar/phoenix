@@ -1,12 +1,3 @@
-//! The mod kernel console.
-//!
-//! The console reads the ordered policy chain end to end: the chain itself, the commands
-//! the chain contributed, the durable hold queue, the audit ledger and a preview of what
-//! the chain would decide about a command.
-//!
-//! The preview does not apply anything. It reads the chain and reports the trace, so an
-//! operator can see what a command would do before the command is run.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,7 +11,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The mod kernel routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/mods", get(read_chain))
@@ -30,50 +20,36 @@ pub fn router() -> Router<AppState> {
         .route("/api/mods/preview", post(preview))
 }
 
-/// The query for the console.
 #[derive(Debug, Deserialize)]
 pub struct ConsoleQuery {
-    /// The maximum number of entries to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The body of a hold.
 #[derive(Debug, Deserialize)]
 pub struct HoldRequest {
-    /// The command that is being held.
     pub command: String,
-    /// The arguments it was called with.
     #[serde(default)]
     pub arguments: Option<String>,
-    /// The rule that holds it.
     #[serde(default)]
     pub rule_id: Option<String>,
-    /// Why it is held.
     pub reason: String,
 }
 
-/// The body of a resolution.
 #[derive(Debug, Deserialize)]
 pub struct ResolveRequest {
-    /// The decision: `approved` or `released`.
     pub decision: String,
-    /// The note left when the hold was acted on.
     #[serde(default)]
     pub note: Option<String>,
 }
 
-/// The body of a preview.
 #[derive(Debug, Deserialize)]
 pub struct PreviewRequest {
-    /// The command that would be run.
     pub command: String,
-    /// The arguments it would be called with.
     #[serde(default)]
     pub arguments: Option<String>,
 }
 
-/// The JSON shape of one rule.
 fn rule_json(rule: &ModRule) -> serde_json::Value {
     json!({
         "id": rule.id,
@@ -89,7 +65,6 @@ fn rule_json(rule: &ModRule) -> serde_json::Value {
     })
 }
 
-/// The JSON shape of one hold.
 fn hold_json(hold: &ModHold) -> serde_json::Value {
     json!({
         "id": hold.id,
@@ -105,7 +80,6 @@ fn hold_json(hold: &ModHold) -> serde_json::Value {
     })
 }
 
-/// The JSON shape of one ledger entry.
 fn audit_json(entry: &ModAuditEntry) -> serde_json::Value {
     json!({
         "id": entry.id,
@@ -118,7 +92,6 @@ fn audit_json(entry: &ModAuditEntry) -> serde_json::Value {
     })
 }
 
-/// The console: the chain, the hold queue and the ledger, read end to end.
 async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let mods = state.mods();
@@ -150,7 +123,6 @@ async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQu
     .into_response()
 }
 
-/// The audit ledger on its own.
 async fn read_audit(State(state): State<AppState>, Query(query): Query<ConsoleQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match state.mods().list_audit(limit).await {
@@ -162,7 +134,6 @@ async fn read_audit(State(state): State<AppState>, Query(query): Query<ConsoleQu
     }
 }
 
-/// The hold queue.
 async fn read_holds(State(state): State<AppState>, Query(query): Query<ConsoleQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     match state.mods().list_holds(Some(HOLD_HELD), limit).await {
@@ -174,7 +145,6 @@ async fn read_holds(State(state): State<AppState>, Query(query): Query<ConsoleQu
     }
 }
 
-/// Put a command in the durable hold queue.
 async fn create_hold(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -203,10 +173,6 @@ async fn create_hold(
     (StatusCode::CREATED, Json(json!({"data": hold_json(&hold)}))).into_response()
 }
 
-/// Act on a hold.
-///
-/// The act is admin-gated by the ledger rather than by a role: the decision records who
-/// made it, and a hold nobody acts on stays in the queue.
 async fn resolve_hold(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -246,9 +212,6 @@ async fn resolve_hold(
     }
 }
 
-/// Preview what the chain would decide about a command.
-///
-/// The preview applies nothing: it reads the chain and reports the trace.
 async fn preview(State(state): State<AppState>, Json(body): Json<PreviewRequest>) -> Response {
     let rules = match state.mods().list_rules(true).await {
         Ok(rules) => rules,

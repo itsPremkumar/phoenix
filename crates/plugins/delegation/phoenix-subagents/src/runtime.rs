@@ -1,27 +1,3 @@
-//! The subagent runtime: one service that owns the whole lifecycle.
-//!
-//! The runtime is the only component allowed to move a run through the state
-//! machine. Its public surface is the lifecycle, end to end:
-//!
-//! | Phase | Calls |
-//! |---|---|
-//! | Create | [`SubagentRuntime::spawn`], [`SubagentRuntime::spawn_batch`], [`SubagentRuntime::spawn_planned`] |
-//! | Route + authorize | internal, on the spawn path (strategy registry, budget intersection, toolset narrowing) |
-//! | Execute | the configured [`SubagentExecutor`] through the resolved [`DelegationStrategy`] |
-//! | Monitor | [`SubagentRuntime::list_live`], [`SubagentRuntime::list_children`], the event sink |
-//! | Collect | [`SubagentRuntime::collect`], [`SubagentRuntime::collect_timeout`], [`SubagentRuntime::wait_all`] |
-//! | Verify | the configured [`SubagentVerifier`] chain, when enabled |
-//! | Resume | [`SubagentRuntime::resume`], [`SubagentRuntime::recover`] |
-//! | Cancel | [`SubagentRuntime::cancel`], [`SubagentRuntime::cancel_cascade`] |
-//! | Close | [`SubagentRuntime::close`] — drain, cancel, seal history |
-//!
-//! Invariants the runtime enforces, in order, on every spawn: request
-//! well-formed → contributions exist (fail closed) → budget narrows the
-//! defaults and the parent's → lineage depth allows the child → a concurrency
-//! permit is held for the run's whole life. A child a strategy composes
-//! through the [`SpawnGate`] inherits all of it automatically; there is no path
-//! around the checks.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -52,8 +28,6 @@ use crate::strategy::{
 use crate::verifier::{SubagentVerifier, Verdict, VerifierChain, VerifyInput};
 use crate::workflow::WorkflowRegistry;
 
-/// The handle one live spawn returns: the run id, the shared cancel flag, and a
-/// watch over the final outcome.
 #[derive(Clone)]
 pub struct ChildHandle {
     pub run_id: RunId,
@@ -71,12 +45,10 @@ impl std::fmt::Debug for ChildHandle {
 }
 
 impl ChildHandle {
-    /// Whether the run has settled (completed, failed or cancelled).
     pub fn is_settled(&self) -> bool {
         self.done.borrow().is_some()
     }
 
-    /// Await the outcome.
     pub async fn collect(mut self) -> SubagentResult<ChildResult> {
         loop {
             if let Some(outcome) = self.done.borrow().clone() {
@@ -97,7 +69,6 @@ struct TaskEntry {
     join: tokio::task::JoinHandle<()>,
 }
 
-/// A point-in-time view of the runtime's load and inventory.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RuntimeSnapshot {
     pub live_runs: usize,
@@ -106,23 +77,14 @@ pub struct RuntimeSnapshot {
     pub presets: usize,
     pub roles: usize,
     pub strategies: usize,
-    /// How many workflow patterns the `workflow` strategy can dispatch to
-    /// (built-ins plus any advanced modes or contribution plugins active).
     pub workflows: usize,
-    /// Active planner implementation.
     pub planner: String,
-    /// Active executor implementation.
     pub executor: String,
-    /// Active verifier chain in evaluation order.
     pub verifiers: Vec<String>,
-    /// Active recovery implementation.
     pub recovery: String,
-    /// Active durable result collector.
     pub collector: String,
 }
 
-/// Reads a completed result from the durable run store. Live watch collection
-/// remains owned by the runtime; this port controls restart-safe collection.
 #[async_trait::async_trait]
 pub trait SubagentResultCollector: Send + Sync {
     fn collector_name(&self) -> &str;
@@ -133,8 +95,6 @@ pub trait SubagentResultCollector: Send + Sync {
     ) -> SubagentResult<ChildResult>;
 }
 
-/// Default collector that reconstructs the original child result from its
-/// persisted result record.
 pub struct DurableResultCollector;
 
 #[async_trait::async_trait]
@@ -166,7 +126,6 @@ impl SubagentResultCollector for DurableResultCollector {
     }
 }
 
-/// The subagent platform's one service.
 pub struct SubagentRuntime {
     config: SubagentsConfig,
     store: Arc<dyn SubagentRunStore>,
@@ -179,13 +138,8 @@ pub struct SubagentRuntime {
     presets: TypedRegistry<SubagentPresetSpec>,
     roles: TypedRegistry<RoleSpec>,
     strategies: TypedRegistry<Box<dyn DelegationStrategy>>,
-    /// The workflow pattern registry the `workflow` strategy dispatches to. The
-    /// runtime owns it so advanced modes and contribution plugins can extend it
-    /// at runtime without replacing the strategy.
     workflow: Arc<WorkflowRegistry>,
     lineage: SharedLineageTracker,
-    /// Serializes shutdown with the asynchronous portion of run admission so a close cannot miss
-    /// a run between durable creation and insertion into the live task registry.
     lifecycle_gate: tokio::sync::RwLock<()>,
     tasks: RwLock<BTreeMap<String, TaskEntry>>,
     permits: Arc<Semaphore>,
@@ -193,7 +147,6 @@ pub struct SubagentRuntime {
 }
 
 impl SubagentRuntime {
-    /// A runtime with the built-in presets, roles and strategies installed.
     pub fn new(
         config: SubagentsConfig,
         store: Arc<dyn SubagentRunStore>,
@@ -201,9 +154,6 @@ impl SubagentRuntime {
         executor: Arc<dyn SubagentExecutor>,
     ) -> SubagentResult<Arc<Self>> {
         config.validate()?;
-        // The workflow pattern registry is owned by the runtime so advanced
-        // modes (config-selected here) and contribution plugins can extend it
-        // without replacing the `workflow` strategy.
         let workflow = crate::workflow::workflow_registry();
         for pattern in crate::advanced::SubagentMode::patterns(&config.advanced_modes) {
             workflow.register(Arc::from(pattern));
@@ -248,42 +198,26 @@ impl SubagentRuntime {
         Ok(Arc::new(runtime))
     }
 
-    /// The validated configuration this runtime was constructed with.
-    ///
-    /// Plugin adapters use this to reject settings that would otherwise be parsed
-    /// successfully but silently ignored after runtime construction.
     pub fn config(&self) -> &SubagentsConfig {
         &self.config
     }
 
-    // ------------------------------------------------------------------
-    // Contribution surfaces (reusability: every family here is swappable)
-    // ------------------------------------------------------------------
-
-    /// The preset registry.
     pub fn presets(&self) -> &TypedRegistry<SubagentPresetSpec> {
         &self.presets
     }
 
-    /// The role registry.
     pub fn roles(&self) -> &TypedRegistry<RoleSpec> {
         &self.roles
     }
 
-    /// The strategy registry.
     pub fn strategies(&self) -> &TypedRegistry<Box<dyn DelegationStrategy>> {
         &self.strategies
     }
 
-    /// The workflow pattern registry the `workflow` strategy dispatches to.
-    /// Advanced modes selected at construction and any [`crate::advanced`]
-    /// contribution plugin register into this registry; operators may extend it
-    /// directly to add patterns at runtime.
     pub fn workflow_registry(&self) -> &Arc<WorkflowRegistry> {
         &self.workflow
     }
 
-    /// Install every preset a provider contributes (the plugin path).
     pub fn install_presets(
         &self,
         provider: Arc<dyn SubagentPresetProvider>,
@@ -295,7 +229,6 @@ impl SubagentRuntime {
         Ok(installed)
     }
 
-    /// Install every role a provider contributes (the plugin path).
     pub fn install_roles(
         &self,
         provider: Arc<dyn SpecialistRoleProvider>,
@@ -307,7 +240,6 @@ impl SubagentRuntime {
         Ok(installed)
     }
 
-    /// Replace the planner.
     pub fn set_planner(&self, planner: Arc<dyn SubagentPlanner>) {
         *self
             .planner
@@ -315,8 +247,6 @@ impl SubagentRuntime {
             .unwrap_or_else(|error| error.into_inner()) = planner;
     }
 
-    /// Replace the active planner and return the previous instance. Plugins use
-    /// this to compose a planner contribution into the runtime lifecycle.
     pub fn replace_planner(&self, planner: Arc<dyn SubagentPlanner>) -> Arc<dyn SubagentPlanner> {
         std::mem::replace(
             &mut *self
@@ -327,8 +257,6 @@ impl SubagentRuntime {
         )
     }
 
-    /// Restore a planner only when the contribution being removed is still
-    /// active. This prevents an old plugin from clobbering a newer selection.
     pub fn restore_planner_if_current(
         &self,
         expected: &Arc<dyn SubagentPlanner>,
@@ -345,8 +273,6 @@ impl SubagentRuntime {
         true
     }
 
-    /// Replace the recovery policy and retain the prior instance for plugin
-    /// lifecycle rollback.
     pub fn replace_recovery(
         &self,
         recovery: Arc<dyn SubagentRecovery>,
@@ -360,8 +286,6 @@ impl SubagentRuntime {
         )
     }
 
-    /// Restore the previous recovery policy only if the expected plugin
-    /// implementation is still selected.
     pub fn restore_recovery_if_current(
         &self,
         expected: &Arc<dyn SubagentRecovery>,
@@ -378,7 +302,6 @@ impl SubagentRuntime {
         true
     }
 
-    /// The recovery policy in use.
     pub fn recovery(&self) -> Arc<dyn SubagentRecovery> {
         self.recovery
             .read()
@@ -386,7 +309,6 @@ impl SubagentRuntime {
             .clone()
     }
 
-    /// Replace the durable result collector and return the previous one.
     pub fn replace_collector(
         &self,
         collector: Arc<dyn SubagentResultCollector>,
@@ -400,7 +322,6 @@ impl SubagentRuntime {
         )
     }
 
-    /// Restore a collector only while the expected contribution remains active.
     pub fn restore_collector_if_current(
         &self,
         expected: &Arc<dyn SubagentResultCollector>,
@@ -418,7 +339,6 @@ impl SubagentRuntime {
         }
     }
 
-    /// The collector in use.
     pub fn collector(&self) -> Arc<dyn SubagentResultCollector> {
         self.collector
             .read()
@@ -426,7 +346,6 @@ impl SubagentRuntime {
             .clone()
     }
 
-    /// Replace the executor and return the previous implementation.
     pub fn replace_executor(
         &self,
         executor: Arc<dyn SubagentExecutor>,
@@ -440,7 +359,6 @@ impl SubagentRuntime {
         )
     }
 
-    /// Restore an executor only while the expected contribution remains active.
     pub fn restore_executor_if_current(
         &self,
         expected: &Arc<dyn SubagentExecutor>,
@@ -458,7 +376,6 @@ impl SubagentRuntime {
         }
     }
 
-    /// The executor in use.
     pub fn executor(&self) -> Arc<dyn SubagentExecutor> {
         self.executor
             .read()
@@ -466,7 +383,6 @@ impl SubagentRuntime {
             .clone()
     }
 
-    /// The planner in use.
     pub fn planner(&self) -> Arc<dyn SubagentPlanner> {
         self.planner
             .read()
@@ -474,7 +390,6 @@ impl SubagentRuntime {
             .clone()
     }
 
-    /// Replace the verifier chain.
     pub fn set_verifier(&self, verifier: VerifierChain) {
         *self
             .verifier
@@ -482,7 +397,6 @@ impl SubagentRuntime {
             .unwrap_or_else(|error| error.into_inner()) = Arc::new(verifier);
     }
 
-    /// Replace the verifier chain and return the previous chain.
     pub fn replace_verifier(&self, verifier: Arc<VerifierChain>) -> Arc<VerifierChain> {
         std::mem::replace(
             &mut *self
@@ -493,8 +407,6 @@ impl SubagentRuntime {
         )
     }
 
-    /// Restore a verifier chain only while the expected contributed chain is
-    /// still active, protecting later plugin changes.
     pub fn restore_verifier_if_current(
         &self,
         expected: &Arc<VerifierChain>,
@@ -511,7 +423,6 @@ impl SubagentRuntime {
         true
     }
 
-    /// The configured verifier chain.
     pub fn verifier(&self) -> Arc<VerifierChain> {
         self.verifier
             .read()
@@ -519,17 +430,14 @@ impl SubagentRuntime {
             .clone()
     }
 
-    /// The event sink, for API streaming and audit views.
     pub fn sink(&self) -> Arc<dyn EventSink> {
         self.sink.clone()
     }
 
-    /// The run store, for owner-scoped views.
     pub fn store(&self) -> Arc<dyn SubagentRunStore> {
         self.store.clone()
     }
 
-    /// Point-in-time load and inventory.
     pub fn snapshot(&self) -> RuntimeSnapshot {
         RuntimeSnapshot {
             live_runs: self
@@ -556,23 +464,10 @@ impl SubagentRuntime {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Create: spawn
-    // ------------------------------------------------------------------
-
-    /// Spawn one subagent. The request is validated, contributions are resolved
-    /// fail-closed, the budget intersects the defaults and the parent's, and the
-    /// run starts on a task of its own. Nothing blocks on the child's work;
-    /// collect through the returned handle or [`SubagentRuntime::collect`].
     pub async fn spawn(self: &Arc<Self>, request: SpawnRequest) -> SubagentResult<ChildHandle> {
         self.spawn_internal(None, request).await
     }
 
-    /// Spawn several children concurrently under the runtime-wide semaphore.
-    /// Each request is resolved independently, so a valid earlier child may
-    /// start while a later request is still being validated; this operation is
-    /// not an all-or-nothing transaction. Refusals occupy their own ordered
-    /// result slot, and successful slots return handles in request order.
     pub async fn spawn_batch(
         self: &Arc<Self>,
         requests: Vec<SpawnRequest>,
@@ -581,9 +476,6 @@ impl SubagentRuntime {
             .await
     }
 
-    /// Assign tasks to presets with the planner, then spawn. A task the planner
-    /// routes to nobody is refused in its slot with the planner's reason; a
-    /// task with an explicit preset spawns as requested.
     pub async fn spawn_planned(
         self: &Arc<Self>,
         tasks: Vec<PlannedTask>,
@@ -630,8 +522,6 @@ impl SubagentRuntime {
         Ok(out)
     }
 
-    /// The internal spawn path; `parent` is set when a strategy composes a
-    /// child through the gate.
     async fn spawn_internal(
         self: &Arc<Self>,
         parent: Option<&ChildContext>,
@@ -645,8 +535,6 @@ impl SubagentRuntime {
         }
         request.validate()?;
 
-        // Resolve contributions fail-closed: a name the registries do not hold
-        // is a named refusal, never a quiet fallback.
         let preset = match &request.preset {
             Some(name) => Some(self.presets.require(name)?.as_ref().clone()),
             None => None,
@@ -661,8 +549,6 @@ impl SubagentRuntime {
             .unwrap_or_else(|| self.config.default_strategy.clone());
         let strategy = self.strategies.require(&strategy_name)?;
 
-        // The resolved spec: the preset's soul and guidelines, the role focus as
-        // fallback, toolsets narrowed to what the parent allows.
         let parent_toolsets: Vec<String> = parent
             .map(|parent| parent.spec.toolsets.clone())
             .unwrap_or_default();
@@ -688,8 +574,6 @@ impl SubagentRuntime {
             output_schema: request.output_schema.clone(),
         };
 
-        // The budget: operator defaults ∩ preset ∩ request, then narrowed to
-        // the parent's live budget. A widening attempt is a named refusal.
         let mut budget = Budget {
             max_steps: Some(self.config.default_max_steps),
             timeout_secs: Some(self.config.default_timeout_secs),
@@ -705,8 +589,6 @@ impl SubagentRuntime {
             budget = parent.budget.intersect(&budget);
         }
 
-        // The lineage: under the parent when composed, else a root. Depth is
-        // checked against the budget before anything is persisted.
         let run_id = RunId::new();
         let lineage = match parent {
             Some(parent) => {
@@ -717,9 +599,6 @@ impl SubagentRuntime {
             None => Lineage::root(&run_id),
         };
 
-        // Acquire capacity before creating durable state. A queued request is not yet a run; if
-        // shutdown closes the semaphore, it is refused without leaving an orphan Authorized
-        // record outside the live-task registry.
         let permit = self.permits.clone().acquire_owned().await.map_err(|_| {
             SubagentError::Closing("the runtime's concurrency semaphore closed".into())
         })?;
@@ -729,7 +608,6 @@ impl SubagentRuntime {
             ));
         }
 
-        // Persist before anything runs: the record is the durable fact.
         let owner = request
             .owner
             .clone()
@@ -793,7 +671,6 @@ impl SubagentRuntime {
         })
         .await;
 
-        // The completion watch: the task sends exactly one outcome.
         let (done_tx, done_rx) = watch::channel(None::<SubagentResult<ChildResult>>);
         let cancel = CancelFlag::new();
         let ctx = ChildContext {
@@ -825,10 +702,6 @@ impl SubagentRuntime {
         })
     }
 
-    // ------------------------------------------------------------------
-    // Execute: the run task
-    // ------------------------------------------------------------------
-
     fn run_task(
         self: &Arc<Self>,
         ctx: ChildContext,
@@ -850,7 +723,6 @@ impl SubagentRuntime {
                 }
             };
 
-            // Authorized -> Ready -> Running.
             for (from, to) in [
                 (SubagentState::Authorized, SubagentState::Ready),
                 (SubagentState::Ready, SubagentState::Running),
@@ -866,8 +738,6 @@ impl SubagentRuntime {
                 })
                 .await;
 
-            // Execute under the wall-clock budget. A cooperative cancel ends
-            // the same way a timeout does: the run is cancelled.
             let gate = RuntimeGate {
                 runtime: runtime.clone(),
                 parent: ctx.clone(),
@@ -902,13 +772,11 @@ impl SubagentRuntime {
                 }
             };
 
-            // Clamp the summary to the budget before anyone sees it.
             let (clamped, truncated) = ctx.budget.clamp_summary(&result.answer);
             result.answer = clamped;
             result.truncated = truncated;
             result.group = ctx.request.group.clone();
 
-            // Verify when the chain is non-empty (the operator default: off).
             let verdict = {
                 let verifier = runtime.verifier();
                 if verifier.is_empty() {
@@ -956,7 +824,6 @@ impl SubagentRuntime {
                 }
             };
 
-            // Promote: persist the result and the verdict in one write.
             if let Err(error) = runtime
                 .store
                 .complete(&run_id, StoredResult::from_result(&result), verdict)
@@ -981,10 +848,6 @@ impl SubagentRuntime {
             let _ = done.send(Some(Ok(result)));
         })
     }
-
-    // ------------------------------------------------------------------
-    // Terminal helpers
-    // ------------------------------------------------------------------
 
     async fn finish_failed(
         &self,
@@ -1078,13 +941,6 @@ impl SubagentRuntime {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Monitor + collect
-    // ------------------------------------------------------------------
-
-    /// Await one run's outcome by id. A live run is awaited through its watch;
-    /// a finished run is read from the store, so results collected after a
-    /// restart are the same results the run produced.
     pub async fn collect(&self, run_id: &RunId) -> SubagentResult<ChildResult> {
         let key = run_id.to_string();
         let receiver = {
@@ -1108,8 +964,6 @@ impl SubagentRuntime {
         self.collector().collect(self.store.as_ref(), run_id).await
     }
 
-    /// Await one run's outcome with a deadline; `None` means it was still
-    /// running when the deadline passed.
     pub async fn collect_timeout(
         &self,
         run_id: &RunId,
@@ -1121,8 +975,6 @@ impl SubagentRuntime {
         }
     }
 
-    /// Await every handle in order, returning each slot's outcome in the same
-    /// order the handles were given.
     pub async fn wait_all(
         &self,
         handles: Vec<ChildHandle>,
@@ -1135,12 +987,10 @@ impl SubagentRuntime {
         outcomes
     }
 
-    /// Every run currently holding budget slots, newest first.
     pub async fn list_live(&self) -> SubagentResult<Vec<SubagentRunRecord>> {
         self.store.list_live(1_000).await
     }
 
-    /// The direct children of one run, newest first.
     pub async fn list_children(
         &self,
         parent: &RunId,
@@ -1149,7 +999,6 @@ impl SubagentRuntime {
         self.store.list_children(&parent.to_string(), limit).await
     }
 
-    /// The direct children of one run named by its display id.
     pub async fn list_children_of(
         &self,
         parent: &str,
@@ -1158,7 +1007,6 @@ impl SubagentRuntime {
         self.store.list_children(parent, limit).await
     }
 
-    /// Every run of one owner, newest first.
     pub async fn list_by_owner(
         &self,
         owner: &str,
@@ -1167,12 +1015,6 @@ impl SubagentRuntime {
         self.store.list_by_owner(owner, limit).await
     }
 
-    // ------------------------------------------------------------------
-    // Cancel
-    // ------------------------------------------------------------------
-
-    /// Cancel one live run: cooperative flag first, then the task abort, then
-    /// the record moves to `cancelled`. Returns whether a live task was found.
     pub fn cancel(&self, run_id: &str) -> bool {
         let entry = self
             .tasks
@@ -1205,8 +1047,6 @@ impl SubagentRuntime {
         true
     }
 
-    /// Cancel a run and every live descendant. Returns how many live tasks the
-    /// cascade reached — the parent included.
     pub fn cancel_cascade(&self, run_id: &str) -> usize {
         let mut cancelled = usize::from(self.cancel(run_id));
         for descendant in self.lineage.descendants(run_id) {
@@ -1215,13 +1055,6 @@ impl SubagentRuntime {
         cancelled
     }
 
-    // ------------------------------------------------------------------
-    // Resume + recover
-    // ------------------------------------------------------------------
-
-    /// Resume a finished or stopped run: its original request replays as a new
-    /// attempt with a fresh run id under the same owner; the old record's
-    /// attempt count grows. Resuming returns the new attempt's handle.
     pub async fn resume(self: &Arc<Self>, run_id: &RunId) -> SubagentResult<ChildHandle> {
         if self.closing.load(Ordering::SeqCst) {
             return Err(SubagentError::Closing(
@@ -1252,8 +1085,6 @@ impl SubagentRuntime {
         self.spawn(request).await
     }
 
-    /// Survey the store for interrupted runs and requeue the ones whose parents
-    /// are not themselves pending. Returns how many were requeued.
     pub async fn recover(self: &Arc<Self>) -> SubagentResult<usize> {
         let recovery = self.recovery();
         let mut requeued = 0;
@@ -1279,19 +1110,8 @@ impl SubagentRuntime {
         Ok(requeued)
     }
 
-    // ------------------------------------------------------------------
-    // Close
-    // ------------------------------------------------------------------
-
-    /// Close the runtime: optionally drain live runs (waiting up to the
-    /// configured close-drain budget), cancel whatever remains, seal every
-    /// record as history, and refuse further work. Idempotent; returns how
-    /// many records were sealed.
     pub async fn close(&self, drain: bool) -> SubagentResult<usize> {
         self.closing.store(true, Ordering::SeqCst);
-        // Wake queued admissions before waiting for existing admission guards. A start that
-        // already owns a permit finishes registration under its read guard; all others return
-        // without creating a stored run.
         self.permits.close();
         drop(self.lifecycle_gate.write().await);
         let mut sealed = 0;
@@ -1312,7 +1132,6 @@ impl SubagentRuntime {
             }
         }
 
-        // Cancel whatever is still live, then seal every non-closed record.
         let taken = {
             let mut tasks = self
                 .tasks
@@ -1359,7 +1178,6 @@ impl SubagentRuntime {
         Ok(sealed)
     }
 
-    /// Whether the runtime refuses new work.
     pub fn is_closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
     }
@@ -1367,8 +1185,6 @@ impl SubagentRuntime {
 
 impl Drop for SubagentRuntime {
     fn drop(&mut self) {
-        // Tasks hold weak references to the runtime, so they cannot keep it
-        // alive; abort anything still running so no orphan workers remain.
         let taken = self
             .tasks
             .write()
@@ -1381,8 +1197,6 @@ impl Drop for SubagentRuntime {
     }
 }
 
-/// The gate the runtime hands to strategies: executor access plus child
-/// composition under the caller's lineage and budget.
 struct RuntimeGate {
     runtime: Arc<SubagentRuntime>,
     parent: ChildContext,
@@ -1391,9 +1205,6 @@ struct RuntimeGate {
 #[async_trait::async_trait]
 impl SpawnGate for RuntimeGate {
     async fn run_executor(&self, mut ctx: ChildContext) -> SubagentResult<ChildResult> {
-        // Worktree isolation, matching the delegation core: an isolated child
-        // keeps its tools but works in a fresh root. The executor sees the flag
-        // through metadata and creates the worktree when it runs.
         if let Some(value) = self.parent.request.parameters.get("worktree") {
             ctx.request
                 .metadata
@@ -1412,7 +1223,6 @@ impl SpawnGate for RuntimeGate {
     }
 }
 
-/// The names of the strategies a runtime always has.
 pub fn builtin_strategy_names() -> BTreeSet<String> {
     BTreeSet::from([
         "delegate".to_string(),
@@ -1425,7 +1235,6 @@ pub fn builtin_strategy_names() -> BTreeSet<String> {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    //! Executors the runtime tests share.
 
     use std::sync::Mutex;
 
@@ -1436,8 +1245,6 @@ pub(crate) mod test_support {
     use crate::spawn::ChildContext;
     use crate::ChildResult;
 
-    /// An executor that answers every child with a scripted or default answer,
-    /// sleeps a configurable delay, and counts its calls.
     pub struct ScriptedExecutor {
         pub answers: Mutex<Vec<String>>,
         pub calls: Mutex<usize>,
@@ -1528,7 +1335,6 @@ mod tests {
         let result = handle.collect().await.expect("the child completes");
         assert_eq!(result.answer, "done: find the leak");
 
-        // The journal carries the whole lifecycle.
         let journal = runtime.sink().list(&result.run_id).await.unwrap();
         let kinds: Vec<&str> = journal.iter().map(|entry| entry.event.kind()).collect();
         for expected in ["created", "routed", "authorized", "started", "completed"] {
@@ -1560,11 +1366,9 @@ mod tests {
         let result = runtime.collect(&run_id).await.unwrap();
         assert_eq!(result.run_id, run_id.to_string());
 
-        // A run that is already finished still collects, from the store.
         let again = runtime.collect(&run_id).await.unwrap();
         assert_eq!(again.answer, result.answer);
 
-        // An unknown run is a named error, even under a deadline.
         let unknown = runtime
             .collect_timeout(&RunId::new(), Duration::from_millis(50))
             .await;
@@ -1685,7 +1489,6 @@ mod tests {
             .unwrap();
         assert_eq!(record.attempts, 2, "the resume bumped the attempt count");
 
-        // A closed run cannot resume.
         let _ = runtime
             .store()
             .transition(&original.to_string(), SubagentState::Closed, None)
@@ -1767,7 +1570,6 @@ mod tests {
 
     #[tokio::test]
     async fn schema_verification_promotes_valid_structured_output() {
-        // An executor whose structured output satisfies the schema.
         let executor = ClosureExecutor::new("structured", |ctx: ChildContext| {
             Box::pin(async move {
                 let mut result = ChildResult::simple(&ctx.run_id, "see structured");
@@ -1835,8 +1637,6 @@ mod tests {
     #[tokio::test]
     async fn recovery_requeues_interrupted_roots() {
         let store = Arc::new(InMemorySubagentStore::new());
-        // An interrupted run left behind by a stopped process: a live record
-        // with no task entry and its original request recorded.
         let mut record = SubagentRunRecord::new(
             &RunId::new(),
             Lineage::root(&RunId::new()),
@@ -1910,7 +1710,6 @@ mod tests {
         ));
         assert!(runtime.presets().register_plugin(duplicate).is_err());
 
-        // Only the rightful owner removes its entry.
         assert!(runtime.presets().unregister_plugin("extra", &spec));
         assert!(runtime.presets().get("extra").is_none());
     }

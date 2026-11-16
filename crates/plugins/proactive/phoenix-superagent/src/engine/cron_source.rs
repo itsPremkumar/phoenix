@@ -1,11 +1,3 @@
-//! UTC, five-field cron work source. Scheduling produces machine context, not
-//! human authorization. The operator's prompt is carried unchanged on each
-//! trigger; admission and per-rule accept modes still decide whether to act.
-//!
-//! The cursor is `{version, schedule_key, next_run_ms}`. First poll establishes
-//! the next run (no surprise backfill); later polls catch up at most 32 runs and
-//! retain the remaining backlog. Only successful polls advance the cursor.
-
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
@@ -56,9 +48,6 @@ impl Default for CronSourceCfg {
     }
 }
 
-/// Numeric cron syntax: `*`, lists, inclusive ranges, and `/step`. Named
-/// months/days and nicknames are rejected, not silently interpreted. Day of
-/// month and weekday use conventional OR semantics when both are restricted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CronSchedule {
     minutes: BTreeSet<u32>,
@@ -104,8 +93,6 @@ impl CronSchedule {
         }
     }
 
-    /// Strictly after `at`, at second zero. Scan dates rather than millions
-    /// of minutes, with an eight-year bound including leap-day schedules.
     pub fn next_after(&self, at: DateTime<Utc>) -> Result<DateTime<Utc>, String> {
         let start = at.date_naive();
         for offset in 0..=SEARCH_DAYS {
@@ -202,7 +189,6 @@ impl CronSource {
         })
     }
 
-    /// Clock-injected poll for deterministic scheduling and restart tests.
     pub fn poll_at(&self, cx: &PollCtx, now_ms: i64) -> PollResult {
         match self.poll_inner(cx, now_ms) {
             Ok(result) => result,

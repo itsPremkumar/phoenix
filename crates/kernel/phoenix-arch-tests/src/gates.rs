@@ -1,114 +1,34 @@
-//! The architecture gates G2–G6.
-//!
-//! These gates guard the plugin-architecture plan's containment rules. Unlike the
-//! boundary matrix, most of them cannot start from a clean declaration, because the
-//! workspace already contains the history they regulate. So they are **ratchets**: the
-//! first run records current reality into a baseline file, and the gate only fails when
-//! a *new* violation appears. Removing a violation is always allowed, and the update
-//! tool lowers the baseline to match.
-//!
-//! The gates:
-//!
-//! * **G2 engine-dep containment** — a crate may depend on the SurrealDB storage
-//!   provider only trait-only (`default-features = false`). The engine features are
-//!   for hosts and the provider itself.
-//! * **G3 SurrealQL containment** — Surreal-touching source lives in the storage
-//!   provider, not scattered across the workspace. File-level snapshot: a file that
-//!   already touches Surreal may keep doing so; a new one fails.
-//! * **G4 no unused workspace deps** — every declared `phoenix-*` dependency must be
-//!   used in the crate's sources. Dead deps are deleted, not inherited.
-//! * **G5 single SurrealDB version** — one version requirement for `surrealdb` across
-//!   the workspace, pinned in `[workspace.dependencies]`. Ratcheted like the others:
-//!   the known skews are recorded, and a new one fails.
-//! * **G6 compat-shim burn-down** — the `crates/compat` shim count may only decrease.
-//! * **G7 one owner per concern** — a concern may not gain a second owner, and the
-//!   crate that owns it may not stop owning it. The concerns are named by the
-//!   symbols that mark them, so the gate is objective rather than a judgement.
-//! * **G8 no new unreachable crates** — a workspace member that nothing depends on
-//!   may not be added. The ones that exist today are recorded, and each has to be
-//!   wired up or removed.
-//!
-//! The baselines live in the `baselines` directory next to this crate as JSON, so a
-//! tightened gate is a diff a reviewer can read.
-//!
-//! # Baseline file formats
-//!
-//! The binary `phoenix-arch-gates` writes every file below on `--update-baselines` and
-//! reads it in check mode; the same files are asserted by the tests in `tests/gates.rs`.
-//! The shapes are deliberately flat, so a diff shows exactly which crate gained what:
-//!
-//! * `g2-engine-deps.json` — `{"crates": ["phoenix-host", ...]}`: the crates whose
-//!   manifests pull in [`STORAGE_PROVIDER`] without `default-features = false`.
-//! * `g3-surrealql-files.json` — `{"files": {"phoenix-agent": ["src/store.rs"], ...}}`:
-//!   the files per crate that touch Surreal, each path relative to the crate's own
-//!   directory.
-//! * `g4-unused-workspace-deps.json` — `{"unused": {"phoenix-agent": ["phoenix-brain"],
-//!   ...}}`: the declared-but-unused `phoenix-*` dependencies per crate.
-//! * `g5-surrealdb-versions.json` — `{"requirements": {"=4.0.0": ["workspace",
-//!   "phoenix-cli"], ...}}`: every `surrealdb` version requirement in the workspace and
-//!   the crates declaring it; the `[workspace.dependencies]` pin is listed under the
-//!   name `workspace`.
-//! * `g6-compat-shims.json` — `{"count": 49}`: how many shim crates live under
-//!   `crates/compat` today.
-//! * `g7-concern-owners.json` — `{"owners": {"provider wire formats": ["phoenix-agent-ai",
-//!   ...], ...}}`: the crates that define each concern's markers today.
-//! * `g8-unreachable-crates.json` — `{"crates": ["phoenix-agent-runtime", ...]}`: the
-//!   workspace members nothing depends on today.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-/// The storage provider whose engine features the other crates may not pull in (G2),
-/// and the only crate allowed to touch SurrealQL in production code (G3).
 pub const STORAGE_PROVIDER: &str = "phoenix-storage-surrealdb";
 
-/// The directory holding the gate baselines, inside this crate.
 pub fn baselines_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("baselines")
 }
 
-// ---------------------------------------------------------------------------
-// Manifest parsing
-// ---------------------------------------------------------------------------
-
-/// One dependency entry in a member manifest.
-///
-/// Cargo writes the same dependency in several shapes: `dep = "1.0"`,
-/// `dep = { version = "1.0", features = [...] }` and the workspace-inheriting
-/// `dep.workspace = true`. This captures the parts the gates need.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DependencySpec {
-    /// The real package name when the manifest renames the dependency.
     #[serde(default)]
     pub package: Option<String>,
-    /// The dependency's version requirement, when declared locally.
     #[serde(default)]
     pub version: Option<String>,
-    /// The dependency is inherited from `[workspace.dependencies]`.
     #[serde(default)]
     pub workspace: bool,
-    /// Whether the dependency's default features are kept. `None` means the manifest
-    /// does not say, which Cargo treats as "keep them".
     #[serde(default, rename = "default-features")]
     pub default_features: Option<bool>,
-    /// The dependency is only built when a feature enables it.
     #[serde(default)]
     pub optional: bool,
 }
 
 impl DependencySpec {
-    /// The real package name of the dependency.
     pub fn package_name(&self, key: &str) -> String {
         self.package.clone().unwrap_or_else(|| key.to_string())
     }
 
-    /// Whether the dependency pulls in a package's default features.
-    ///
-    /// A workspace-inheriting dependency inherits the workspace entry's choice unless
-    /// it overrides `default-features` itself.
     pub fn keeps_default_features(&self, workspace_default_features: Option<bool>) -> bool {
         self.default_features.unwrap_or_else(|| {
             if self.workspace {
@@ -120,21 +40,15 @@ impl DependencySpec {
     }
 }
 
-/// A parsed member manifest: the parts of a `Cargo.toml` the gates read.
 #[derive(Debug, Clone, Default)]
 pub struct MemberManifest {
-    /// The crate's package name.
     pub package: String,
-    /// The `[dependencies]` entries.
     pub dependencies: BTreeMap<String, DependencySpec>,
-    /// The `[dev-dependencies]` entries.
     pub dev_dependencies: BTreeMap<String, DependencySpec>,
-    /// The `[build-dependencies]` entries.
     pub build_dependencies: BTreeMap<String, DependencySpec>,
 }
 
 impl MemberManifest {
-    /// Every dependency across the three sections, with the section it came from.
     pub fn all_dependencies(&self) -> Vec<(DependencySection, String, DependencySpec)> {
         let mut all = Vec::new();
         for (section, deps) in [
@@ -150,14 +64,10 @@ impl MemberManifest {
     }
 }
 
-/// Which manifest section a dependency was declared in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencySection {
-    /// `[dependencies]`.
     Normal,
-    /// `[dev-dependencies]`.
     Dev,
-    /// `[build-dependencies]`.
     Build,
 }
 
@@ -169,7 +79,6 @@ pub enum GateError {
     Parse(String, String),
 }
 
-/// Parse a member manifest from TOML text.
 pub fn parse_manifest(contents: &str, label: &str) -> Result<MemberManifest, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -218,42 +127,27 @@ pub fn parse_manifest(contents: &str, label: &str) -> Result<MemberManifest, Gat
     })
 }
 
-/// Read and parse one member manifest from disk.
 pub fn load_manifest(path: &Path) -> Result<MemberManifest, GateError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| GateError::Io(path.display().to_string(), error.to_string()))?;
     parse_manifest(&contents, &path.display().to_string())
 }
 
-/// A workspace member: the crate's name, where its manifest lives, and its parsed
-/// manifest.
 #[derive(Debug, Clone)]
 pub struct Member {
-    /// The crate's package name.
     pub package: String,
-    /// The member path from the root manifest, relative to the repository root.
     pub member_path: String,
-    /// The parsed manifest.
     pub manifest: MemberManifest,
 }
 
-/// The `[workspace.dependencies]` entries the gates need to resolve inheritance.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceDependency {
-    /// The version requirement, when the entry declares one.
     #[serde(default)]
     pub version: Option<String>,
-    /// Whether the entry keeps the package's default features.
     #[serde(default)]
     pub default_features: Option<bool>,
 }
 
-/// The crates in the tree, whether or not the workspace lists them.
-///
-/// The workspace members are only part of the tree: the experimental zone holds
-/// crates that are path dependencies but not members, and one of them shares
-/// seventy-six type names with the rest of the tree. A gate that only reads the
-/// members is blind to a quarter of the duplication, so the tree is the scope.
 pub fn tree_crates(repo_root: &Path) -> Vec<Member> {
     let mut crates = Vec::new();
     for path in crates_in_the_tree(repo_root) {
@@ -270,10 +164,6 @@ pub fn tree_crates(repo_root: &Path) -> Vec<Member> {
     crates
 }
 
-/// The member manifests of the workspace, read from disk.
-///
-/// Members whose manifest cannot be parsed are reported as an error: a manifest the
-/// gates cannot read is a manifest nobody can build.
 pub fn workspace_members(workspace_manifest: &Path) -> Result<Vec<Member>, GateError> {
     #[derive(Deserialize, Default)]
     struct Raw {
@@ -311,7 +201,6 @@ pub fn workspace_members(workspace_manifest: &Path) -> Result<Vec<Member>, GateE
     Ok(members)
 }
 
-/// The `[workspace.dependencies]` entries, by dependency key.
 pub fn workspace_dependencies(
     workspace_manifest: &Path,
 ) -> Result<BTreeMap<String, WorkspaceDependency>, GateError> {
@@ -363,19 +252,12 @@ pub fn workspace_dependencies(
     Ok(dependencies)
 }
 
-// ---------------------------------------------------------------------------
-// G2 — engine-dep containment
-// ---------------------------------------------------------------------------
-
-/// The recorded G2 baseline: crates that pull in the storage engine today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineDepBaseline {
-    /// The crates depending on the storage provider without `default-features = false`.
     #[serde(default)]
     pub crates: BTreeSet<String>,
 }
 
-/// A crate pulling in the storage engine that the baseline does not record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineDepViolation {
     pub crate_name: String,
@@ -391,10 +273,6 @@ impl std::fmt::Display for EngineDepViolation {
     }
 }
 
-/// The crates whose manifest pulls in the storage engine's default features.
-///
-/// The engine features are for hosts and the storage provider itself. Every other
-/// crate must take the trait-only build (`default-features = false`).
 pub fn engine_dep_crates(
     members: &[Member],
     workspace: &BTreeMap<String, WorkspaceDependency>,
@@ -417,7 +295,6 @@ pub fn engine_dep_crates(
     crates
 }
 
-/// The G2 violations: engine dependencies the baseline does not record yet.
 pub fn engine_dep_findings(
     baseline: &EngineDepBaseline,
     current: &BTreeSet<String>,
@@ -431,19 +308,12 @@ pub fn engine_dep_findings(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// G3 — SurrealQL containment
-// ---------------------------------------------------------------------------
-
-/// The recorded G3 baseline: the files that touch Surreal today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SurrealFilesBaseline {
-    /// The files per crate that already touch Surreal.
     #[serde(default)]
     pub files: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// A file touching Surreal that the baseline does not record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SurrealFileViolation {
     pub crate_name: String,
@@ -460,18 +330,7 @@ impl std::fmt::Display for SurrealFileViolation {
     }
 }
 
-/// The source patterns that mean a file touches Surreal.
-///
-/// A file counts when it issues a query (`.query(`), names the driver
-/// (`surrealdb::`), or carries a SurrealQL schema or graph statement inline. Plain
-/// query strings are reached through `.query(`, so bare SQL words are not patterns of
-/// their own: they would flag every comment that says "select" in capitals.
 pub fn surreal_patterns() -> Vec<Regex> {
-    // `surrealdb::` means the engine is being used directly. The storage
-    // provider's own path is `phoenix_storage_surrealdb::`, and a crate that
-    // calls the provider is not reaching for the engine — it is asking the
-    // provider, which is the whole point of the provider existing. So the
-    // engine's name only counts when it is not the provider's.
     [
         r"\.query\(",
         r"(?:^|[^_A-Za-z0-9])surrealdb::",
@@ -483,18 +342,12 @@ pub fn surreal_patterns() -> Vec<Regex> {
     .collect()
 }
 
-/// Whether a file's contents touch Surreal.
 pub fn file_touches_surreal(contents: &str, patterns: &[Regex]) -> bool {
     contents
         .lines()
         .any(|line| patterns.iter().any(|pattern| pattern.is_match(line)))
 }
 
-/// The files per crate that touch Surreal, across the workspace members.
-///
-/// The storage provider itself is exempt: it is where Surreal code is *supposed* to
-/// live. Files are recorded relative to the member's own directory. The repository
-/// root is passed explicitly, so the gate works from any working directory.
 pub fn surreal_files(repo_root: &Path, members: &[Member]) -> BTreeMap<String, BTreeSet<String>> {
     let patterns = surreal_patterns();
     let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -536,7 +389,6 @@ pub fn surreal_files(repo_root: &Path, members: &[Member]) -> BTreeMap<String, B
     files
 }
 
-/// The G3 violations: files touching Surreal that the baseline does not record.
 pub fn surreal_file_findings(
     baseline: &SurrealFilesBaseline,
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -560,19 +412,12 @@ pub fn surreal_file_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G4 — no unused workspace deps
-// ---------------------------------------------------------------------------
-
-/// The recorded G4 baseline: the dependencies known to be unused today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnusedDepsBaseline {
-    /// The unused `phoenix-*` dependencies per crate.
     #[serde(default)]
     pub unused: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// A declared-but-unused dependency that the baseline does not record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnusedDepViolation {
     pub crate_name: String,
@@ -589,18 +434,10 @@ impl std::fmt::Display for UnusedDepViolation {
     }
 }
 
-/// The lib name of a workspace crate: `phoenix-events` becomes `phoenix_events`.
 pub fn lib_name(crate_name: &str) -> String {
     crate_name.replace('-', "_")
 }
 
-/// Whether a source file uses a crate by its lib name.
-///
-/// The check mirrors a source grep: a path (`phoenix_x::`), a root re-export
-/// (`use phoenix_x;`) or an alias (`use phoenix_x as ...`). A prose mention with
-/// hyphens in a doc comment does not count, because the hyphenated form never
-/// compiles, and a longer name does not count either: `use phoenix_x_extra::Thing;`
-/// is not a use of `phoenix_x`.
 pub fn source_uses_crate(contents: &str, lib: &str) -> bool {
     let path_use = format!("{lib}::");
     let root_use = format!("use {lib};");
@@ -608,10 +445,6 @@ pub fn source_uses_crate(contents: &str, lib: &str) -> bool {
     contents.contains(&path_use) || contents.contains(&root_use) || contents.contains(&alias_use)
 }
 
-/// Whether a file is part of the search scope for a dependency section.
-///
-/// Normal dependencies are used by `src`; dev dependencies may also be used by
-/// `tests`, `benches` and `examples`; build dependencies by `build.rs`.
 fn file_in_dependency_scope(relative_path: &str, section: DependencySection) -> bool {
     match section {
         DependencySection::Normal => relative_path.starts_with("src/"),
@@ -625,11 +458,6 @@ fn file_in_dependency_scope(relative_path: &str, section: DependencySection) -> 
     }
 }
 
-/// The declared-but-unused `phoenix-*` dependencies per crate.
-///
-/// A dependency counts as used when some source file in its scope mentions the crate
-/// by lib name. Every other declared `phoenix-*` dependency is dead weight. The
-/// repository root is passed explicitly, so the gate works from any working directory.
 pub fn unused_workspace_deps(
     repo_root: &Path,
     members: &[Member],
@@ -638,8 +466,6 @@ pub fn unused_workspace_deps(
     for member in members {
         for (section, key, spec) in member.manifest.all_dependencies() {
             let name = spec.package_name(&key);
-            // Every `phoenix-*` dependency is a workspace crate; the workspace has no
-            // published crates by that prefix from elsewhere.
             if !name.starts_with("phoenix-") {
                 continue;
             }
@@ -694,7 +520,6 @@ pub fn unused_workspace_deps(
     unused
 }
 
-/// The G4 violations: unused dependencies the baseline does not record.
 pub fn unused_dep_findings(
     baseline: &UnusedDepsBaseline,
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -718,19 +543,12 @@ pub fn unused_dep_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G5 — single SurrealDB version
-// ---------------------------------------------------------------------------
-
-/// The recorded G5 baseline: the SurrealDB version requirements known today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SurrealVersionsBaseline {
-    /// The version requirement, and the crates (or `workspace`) declaring it.
     #[serde(default)]
     pub requirements: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// A SurrealDB version requirement that the baseline does not record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SurrealVersionViolation {
     pub requirement: String,
@@ -747,11 +565,6 @@ impl std::fmt::Display for SurrealVersionViolation {
     }
 }
 
-/// The SurrealDB version requirements across the workspace.
-///
-/// A member that inherits `surrealdb` from the workspace records the workspace's
-/// requirement. The workspace pin itself is recorded under the name `workspace`, so
-/// the baseline shows the full picture: exactly one requirement is the goal.
 pub fn surrealdb_requirements(
     members: &[Member],
     workspace: &BTreeMap<String, WorkspaceDependency>,
@@ -786,7 +599,6 @@ pub fn surrealdb_requirements(
     requirements
 }
 
-/// The G5 violations: version requirements the baseline does not record.
 pub fn surreal_version_findings(
     baseline: &SurrealVersionsBaseline,
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -810,23 +622,12 @@ pub fn surreal_version_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G6 — compat-shim burn-down
-// ---------------------------------------------------------------------------
-
-/// The recorded G6 baseline: how many compat shims exist today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompatCountBaseline {
-    /// The number of shim crates under `crates/compat`.
     #[serde(default)]
     pub count: u64,
 }
 
-/// A compat directory: a directory under `crates/compat` holding a crate.
-///
-/// Only directories with a manifest count. The group directories (`desktop`,
-/// `memory/graph`) are structure, not shims, and nested source directories are not
-/// crates of their own.
 pub fn count_compat_shims(compat_dir: &Path) -> u64 {
     walkdir::WalkDir::new(compat_dir)
         .into_iter()
@@ -842,7 +643,6 @@ pub fn count_compat_shims(compat_dir: &Path) -> u64 {
         .count() as u64
 }
 
-/// The G6 violation: more compat shims than the baseline records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompatCountViolation {
     pub baseline: u64,
@@ -859,7 +659,6 @@ impl std::fmt::Display for CompatCountViolation {
     }
 }
 
-/// The G6 violation, if the shim count grew. Shrinking is always allowed.
 pub fn compat_count_finding(
     baseline: &CompatCountBaseline,
     current: u64,
@@ -874,31 +673,13 @@ pub fn compat_count_finding(
     }
 }
 
-// ---------------------------------------------------------------------------
-// G7 — one owner per concern
-// ---------------------------------------------------------------------------
-
-/// A concern whose implementation must have a single owner.
-///
-/// A concern is named by the symbols that mark it. The marker is what makes the
-/// gate objective: the gate looks for the symbols, not for a judgement about the
-/// code. The owner is the crate the concern belongs to; the crates that shadow
-/// it today are recorded in the baseline, and each one has to go.
 #[derive(Debug, Clone, Copy)]
 pub struct Concern {
-    /// The concern's name, as `docs/CRATE_OWNERS.md` names it.
     pub name: &'static str,
-    /// The crate that owns the concern.
     pub owner: &'static str,
-    /// The symbols that mark the concern.
     pub markers: &'static [&'static str],
 }
 
-/// The concerns the gate watches.
-///
-/// Each one is a concern the survey found owned more than once. The owner is
-/// where the concern belongs; the crates that also define the markers today are
-/// in the baseline and are the shadows the consolidation has to remove.
 pub const CONCERNS: &[Concern] = &[
     Concern {
         name: "provider wire formats",
@@ -929,8 +710,6 @@ pub const CONCERNS: &[Concern] = &[
             "ThemeId",
             "ThemeMode",
             "adapt_color_for_theme",
-            // The other terminal stack names its theme differently; both spellings
-            // mark the same concern.
             "ThemeColor",
             "ThemeBg",
         ],
@@ -971,11 +750,6 @@ pub const CONCERNS: &[Concern] = &[
         markers: &["prune_tool_results", "deterministic_summary"],
     },
     Concern {
-        // The bot: what it is, what it may do, what it knows, what it has done.
-        //
-        // The concern is one crate's, and the markers are the words that spell
-        // it. A second crate that declares one of them is not "similar" — it is
-        // a second copy of a thing that has one owner.
         name: "bot profile",
         owner: "phoenix-bot",
         markers: &[
@@ -996,7 +770,6 @@ pub const CONCERNS: &[Concern] = &[
         ],
     },
     Concern {
-        // A card is a card. One board, one card type, one column vocabulary.
         name: "kanban board",
         owner: "phoenix-kanban",
         markers: &[
@@ -1008,29 +781,22 @@ pub const CONCERNS: &[Concern] = &[
         ],
     },
     Concern {
-        // A conversation is a conversation: a room, a message, a thread.
         name: "message thread",
         owner: "phoenix-messages",
         markers: &["ChatMessage", "GroupRoom", "DmThread", "RoomMode"],
     },
 ];
 
-/// The recorded G7 baseline: the files that define each concern's markers today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConcernBaseline {
-    /// The owning files per concern, grouped by the crate that owns them.
     #[serde(default)]
     pub owners: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
 }
 
-/// A concern whose owner changed in a way the baseline does not record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ConcernViolation {
-    /// The concern's name.
     pub concern: String,
-    /// The crate that now owns one of the concern's markers.
     pub crate_name: String,
-    /// Why the baseline does not accept it.
     pub reason: String,
 }
 
@@ -1044,7 +810,6 @@ impl std::fmt::Display for ConcernViolation {
     }
 }
 
-/// The pattern that finds a marker in a source file.
 fn marker_pattern(marker: &str) -> Regex {
     Regex::new(&format!(
         r"\b(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|trait|type|union|const)\s+{}\b",
@@ -1053,12 +818,6 @@ fn marker_pattern(marker: &str) -> Regex {
     .expect("a marker pattern compiles")
 }
 
-/// The files that define each concern's markers, grouped by the owning crate.
-///
-/// The file is the unit, not the crate: a concern duplicated *inside* one crate
-/// — two CDP clients in `phoenix-browser`, two HTML→text converters in
-/// `phoenix-web` — is the same duplication as one spread across two crates,
-/// and a crate-level count would hide it.
 pub fn concern_owners(
     root: &Path,
     members: &[Member],
@@ -1112,12 +871,6 @@ pub fn concern_owners(
     owners
 }
 
-/// The G7 violations: an owner the baseline does not record, or a concern that lost its owner.
-///
-/// A crate that starts owning a concern is a new shadow. A crate that starts
-/// owning it in a *second file* is the same concern duplicated inside one crate.
-/// A concern whose canonical owner no longer owns it is a concern that lost its
-/// home — the failure mode a consolidation is most likely to cause.
 pub fn concern_findings(
     baseline: &ConcernBaseline,
     current: &BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
@@ -1139,10 +892,6 @@ pub fn concern_findings(
                 });
                 continue;
             }
-            // The owner may grow: a concern with thirty types lives in more
-            // than one file, and the owner adding a file is not a second copy.
-            // A *shadow* may not: a shadow that gains a file is a second
-            // implementation of the concern, which is what the concern is for.
             if crate_name == concern.owner {
                 continue;
             }
@@ -1168,22 +917,14 @@ pub fn concern_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G8 — no new unreachable crates
-// ---------------------------------------------------------------------------
-
-/// The recorded G8 baseline: the members nothing depends on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreachableCrateBaseline {
-    /// The crates with no in-workspace consumer.
     #[serde(default)]
     pub crates: BTreeSet<String>,
 }
 
-/// A crate that has no consumer and the baseline does not record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnreachableCrateViolation {
-    /// The crate nothing depends on.
     pub crate_name: String,
 }
 
@@ -1197,11 +938,6 @@ impl std::fmt::Display for UnreachableCrateViolation {
     }
 }
 
-/// The members that no other member depends on.
-///
-/// The check is deliberately static and conservative: a crate that only another
-/// unreachable crate depends on still counts as reachable, because the plugin
-/// host loads a plugin by identity rather than by dependency.
 pub fn unreachable_crates(members: &[Member]) -> BTreeSet<String> {
     let mut depended_on: BTreeSet<String> = BTreeSet::new();
     for member in members {
@@ -1219,7 +955,6 @@ pub fn unreachable_crates(members: &[Member]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The G8 violations: an unreachable crate the baseline does not record.
 pub fn unreachable_crate_findings(
     baseline: &UnreachableCrateBaseline,
     current: &BTreeSet<String>,
@@ -1236,25 +971,15 @@ pub fn unreachable_crate_findings(
     found
 }
 
-/// A crate that is built but mounted by nobody, and why that is acceptable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnwiredDeclaration {
-    /// The crate's package name.
     pub name: String,
-    /// Whether it holds a feature nobody else has, or a copy.
     pub reason: String,
-    /// The explanation a reviewer reads.
     pub detail: String,
 }
 
-/// The manifest that declares the unwired crates.
 pub const UNWIRED_MANIFEST: &str = "unwired-crates.toml";
 
-/// Read the declarations of the unwired crates.
-///
-/// A crate without a consumer is not dead code waiting to be swept up: it is a
-/// feature that was written and never wired in. Deleting one loses that work, so
-/// the list is explicit, with a reason, and a reviewer can read it.
 pub fn declared_unwired(manifest_path: &Path) -> Result<Vec<UnwiredDeclaration>, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1292,7 +1017,6 @@ pub fn declared_unwired(manifest_path: &Path) -> Result<Vec<UnwiredDeclaration>,
         .collect())
 }
 
-/// The G8 findings: an unreachable crate nobody declared.
 pub fn undeclared_unwired_findings(
     current: &BTreeSet<String>,
     declared: &[UnwiredDeclaration],
@@ -1312,32 +1036,16 @@ pub fn undeclared_unwired_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G9 — every compat shim resolves
-// ---------------------------------------------------------------------------
-
-/// A compat shim and the module it re-exports.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ShimTarget {
-    /// The shim's package name.
     pub shim: String,
-    /// The crate the shim re-exports.
     pub target_crate: String,
-    /// The module the shim re-exports.
     pub module: Option<String>,
 }
 
-/// A compat shim whose re-export no longer resolves.
-///
-/// A shim is a name that keeps old code compiling. If the module behind it is
-/// gone, the name resolves to nothing and the shim is a lie — so this is an
-/// absolute check, not a ratchet: a shim that does not resolve is wrong at once,
-/// whether it appeared today or a year ago.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnresolvedShim {
-    /// The shim's package name.
     pub shim: String,
-    /// The crate and module it pointed at.
     pub target: String,
 }
 
@@ -1351,7 +1059,6 @@ impl std::fmt::Display for UnresolvedShim {
     }
 }
 
-/// The re-export every compat shim publishes.
 pub fn compat_shim_targets(
     repo_root: &Path,
     members: &[Member],
@@ -1389,7 +1096,6 @@ pub fn compat_shim_targets(
     targets
 }
 
-/// The package name a manifest declares.
 fn member_package_name(manifest: &Path) -> Option<String> {
     let contents = std::fs::read_to_string(manifest).ok()?;
     Regex::new(r#"(?m)^name\s*=\s*"([^"]+)""#)
@@ -1398,7 +1104,6 @@ fn member_package_name(manifest: &Path) -> Option<String> {
         .and_then(|found| found.get(1).map(|value| value.as_str().to_string()))
 }
 
-/// The G9 findings: shims whose re-export is gone.
 pub fn unresolved_shim_findings(
     repo_root: &Path,
     members: &[Member],
@@ -1409,13 +1114,10 @@ pub fn unresolved_shim_findings(
             .iter()
             .find(|member| member.package == target.target_crate)
         else {
-            // The shim re-exports something outside the workspace; that is not a
-            // crate this gate owns.
             continue;
         };
         let root = repo_root.join(&member.member_path).join("src");
         let Some(module) = target.module.as_deref() else {
-            // The whole crate is re-exported; the crate itself is the check.
             if !root.join("lib.rs").is_file() {
                 found.push(UnresolvedShim {
                     shim: target.shim.clone(),
@@ -1429,7 +1131,6 @@ pub fn unresolved_shim_findings(
         if as_file.is_file() || as_dir.is_file() {
             continue;
         }
-        // The module may be declared inline in the crate root.
         let Ok(root_contents) = std::fs::read_to_string(root.join("lib.rs")) else {
             found.push(UnresolvedShim {
                 shim: target.shim.clone(),
@@ -1453,50 +1154,31 @@ pub fn unresolved_shim_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G10 — every crate says what it is
-// ---------------------------------------------------------------------------
-
-/// The manifest that declares every crate.
 pub const OWNERS_MANIFEST: &str = "crates/OWNERS.toml";
 
-/// The roles a crate may hold.
 pub const CRATE_ROLES: &[&str] = &[
     "contract", "engine", "surface", "bundle", "toolkit", "root", "zone",
 ];
 
-/// The states a crate may be in.
 pub const CRATE_STATUSES: &[&str] = &[
     "live", "wired", "wired-pending", "parked", "planned",
 ];
 
-/// A crate's declaration in the owners manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrateDeclaration {
-    /// The crate's package name.
     pub name: String,
-    /// Where it lives, relative to the repository root.
     pub path: String,
-    /// What it is in the architecture.
     pub role: String,
-    /// Whether anything mounts it.
     pub status: String,
-    /// The concern it serves.
     pub concern: String,
-    /// The crate that owns that concern.
     pub owner: String,
-    /// The crates that serve the same concern.
     pub shadows: Vec<String>,
-    /// Why a crate that nothing mounts is still here.
     pub reason: Option<String>,
 }
 
-/// A crate the manifest does not declare, or declares wrongly.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CrateDeclarationViolation {
-    /// The crate's name, or its path when it has no name yet.
     pub crate_name: String,
-    /// What is wrong with it.
     pub reason: String,
 }
 
@@ -1510,7 +1192,6 @@ impl std::fmt::Display for CrateDeclarationViolation {
     }
 }
 
-/// Read the owners manifest.
 pub fn declared_crates(manifest_path: &Path) -> Result<Vec<CrateDeclaration>, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1564,7 +1245,6 @@ pub fn declared_crates(manifest_path: &Path) -> Result<Vec<CrateDeclaration>, Ga
         .collect())
 }
 
-/// The crates that live in the tree, whether or not anything points at them.
 pub fn crates_in_the_tree(repo_root: &Path) -> Vec<String> {
     let crates = repo_root.join("crates");
     let mut found = Vec::new();
@@ -1599,7 +1279,6 @@ pub fn crates_in_the_tree(repo_root: &Path) -> Vec<String> {
     found
 }
 
-/// The G10 findings: crates the manifest does not declare, or declares wrongly.
 pub fn crate_declaration_findings(
     repo_root: &Path,
     declared: &[CrateDeclaration],
@@ -1646,7 +1325,6 @@ pub fn crate_declaration_findings(
                 reason: "it declares no owner".to_string(),
             });
         }
-        // A crate that nothing mounts has to say why it is still here.
         if entry.status == "parked" && entry.reason.as_deref().is_none_or(str::is_empty) {
             found.push(CrateDeclarationViolation {
                 crate_name: entry.name.clone(),
@@ -1655,7 +1333,6 @@ pub fn crate_declaration_findings(
         }
     }
 
-    // A declaration that points at a crate which is not there is stale.
     for entry in declared {
         if !paths.iter().any(|path| path == &entry.path) {
             found.push(CrateDeclarationViolation {
@@ -1669,18 +1346,12 @@ pub fn crate_declaration_findings(
     found
 }
 
-/// The G11 findings: a crate that shadows another owner without saying so.
-///
-/// A reader who opens a crate has to be able to tell, from its description,
-/// that the implementation lives somewhere else — otherwise the second copy is
-/// invisible and the first one is the only one anybody finds.
 pub fn shadow_description_findings(
     repo_root: &Path,
     declared: &[CrateDeclaration],
 ) -> Vec<CrateDeclarationViolation> {
     let mut found = Vec::new();
     for entry in declared {
-        // The owner of a concern does not shadow it: it *is* it.
         if entry.shadows.is_empty() || entry.owner == entry.name {
             continue;
         }
@@ -1707,34 +1378,20 @@ pub fn shadow_description_findings(
     found
 }
 
-// ---------------------------------------------------------------------------
-// G12 — every shared name has a decision
-// ---------------------------------------------------------------------------
-
-/// The manifest that decides what happens to each shared type name.
 pub const VOCABULARY_MANIFEST: &str = "crates/kernel/phoenix-arch-tests/shared-vocabulary.toml";
 
-/// What to do about a name that more than one crate declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VocabularyDecision {
-    /// The name.
     pub name: String,
-    /// `same`, `boundary` or `different`.
     pub decision: String,
-    /// The crate that owns it, for a `same` decision.
     pub owner: Option<String>,
-    /// The concern it belongs to, for a `same` decision.
     pub concern: Option<String>,
-    /// The crates that declare it.
     pub crates: Vec<String>,
 }
 
-/// A shared name nobody decided about, or a decision the tree does not keep.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VocabularyViolation {
-    /// The name.
     pub name: String,
-    /// What is wrong with it.
     pub reason: String,
 }
 
@@ -1748,7 +1405,6 @@ impl std::fmt::Display for VocabularyViolation {
     }
 }
 
-/// Read the decisions.
 pub fn vocabulary_decisions(manifest_path: &Path) -> Result<Vec<VocabularyDecision>, GateError> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1793,10 +1449,6 @@ pub fn vocabulary_decisions(manifest_path: &Path) -> Result<Vec<VocabularyDecisi
         .collect())
 }
 
-/// The crates that *declare* each public type name.
-///
-/// A crate that says `pub type Usage = phoenix_core::Usage;` is using the type,
-/// not declaring a second one, so only the real declarations count here.
 pub fn declared_type_names(repo_root: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let pattern = Regex::new(
         r"(?m)^\s*pub(?:\([^)]*\))?\s+(?:struct|enum|trait|union)\s+([A-Z][A-Za-z0-9_]*)",
@@ -1836,23 +1488,12 @@ pub fn declared_type_names(repo_root: &Path) -> BTreeMap<String, BTreeSet<String
     declared
 }
 
-/// The recorded G12 baseline: the shared names that break their decision today.
-///
-/// The decision table says what *should* be true; the baseline says what is
-/// still true. A name that starts breaking its decision fails the gate, and a
-/// collapse lowers the baseline.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VocabularyBaseline {
-    /// The names that break their decision.
     #[serde(default)]
     pub names: BTreeSet<String>,
 }
 
-/// The G12 violations: a shared name with no decision, or a decision the tree breaks.
-///
-/// A `same` decision is a promise that only the owner declares the name: every
-/// other crate uses it. That is what makes the collapse checkable — a second
-/// declaration is a second copy, and the gate says so.
 pub fn vocabulary_findings(
     repo_root: &Path,
     decisions: &[VocabularyDecision],
@@ -1894,10 +1535,6 @@ pub fn vocabulary_findings(
                     });
                     continue;
                 };
-                // The crates that agreed to share it are the ones the promise is
-                // about: the owner declares it, and the others use it. A crate
-                // that declares a name of its own is a different concept and
-                // belongs in a `different` decision.
                 let others = decision
                     .crates
                     .iter()
@@ -1928,11 +1565,6 @@ pub fn vocabulary_findings(
     found
 }
 
-/// The G12 violations the baseline does not record.
-///
-/// The ratchet shape: a name that starts breaking its decision fails, and a
-/// collapse lowers the baseline. A name that stops breaking it is always
-/// allowed.
 pub fn vocabulary_new_findings(
     baseline: &VocabularyBaseline,
     current: &[VocabularyViolation],
@@ -1944,18 +1576,6 @@ pub fn vocabulary_new_findings(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// G13 — the bot vocabulary has one owner
-// ---------------------------------------------------------------------------
-
-/// The bot's vocabulary, and the crate that owns each name.
-///
-/// A bot is an identity, a soul, a set of capabilities, a health, an inbox, a
-/// set of routines and a history. Every one of those words has exactly one
-/// owner, and this is the list.
-///
-/// The state machine and the patch live in the kernel, because the storage
-/// layer validates against them. Everything else lives with the bot.
 pub const BOT_VOCABULARY: &[(&str, &str)] = &[
     ("BotState", "phoenix-core"),
     ("BotPatch", "phoenix-core"),
@@ -1990,12 +1610,9 @@ pub const BOT_VOCABULARY: &[(&str, &str)] = &[
     ("ResolvedBotModel", "phoenix-bot"),
 ];
 
-/// A bot name that more than one crate declares.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BotVocabularyViolation {
-    /// The name.
     pub name: String,
-    /// What is wrong with it.
     pub reason: String,
 }
 
@@ -2009,11 +1626,6 @@ impl std::fmt::Display for BotVocabularyViolation {
     }
 }
 
-/// The G13 findings: a bot name declared by a crate that does not own it.
-///
-/// A re-export is not a declaration: a crate that says `pub use
-/// phoenix_bot::BotProfile` is *using* the bot's word, and that is exactly
-/// what it should do.
 pub fn bot_vocabulary_findings(repo_root: &Path) -> Vec<BotVocabularyViolation> {
     let declared = declared_type_names(repo_root);
     let mut found = Vec::new();
@@ -2042,16 +1654,6 @@ pub fn bot_vocabulary_findings(repo_root: &Path) -> Vec<BotVocabularyViolation> 
     found
 }
 
-// ---------------------------------------------------------------------------
-// G14 — a bot fact is a measurement
-// ---------------------------------------------------------------------------
-
-/// The values a bot's own code must never state as a fact.
-///
-/// Each of these was a constant that stood in for a measurement: a perfect
-/// reputation for a bot that had never run, a kill switch that was always
-/// off, an inbox that was always empty. The bot's numbers come from the rows
-/// now, and these are the literals that would mean they had stopped.
 pub const FABRICATED_BOT_FACTS: &[(&str, &str)] = &[
     (r"reputation_score:\s*100", "a perfect reputation for every bot"),
     (r#"reputation_tier:\s*"gold""#, "a gold tier for every bot"),
@@ -2061,7 +1663,6 @@ pub const FABRICATED_BOT_FACTS: &[(&str, &str)] = &[
     (r"dead:\s*0,", "a fleet with no dead bots"),
 ];
 
-/// The bot crate's source files.
 fn bot_crate_files(repo_root: &Path) -> Vec<(String, String)> {
     let root = repo_root.join("crates").join("plugins").join("work").join("phoenix-bot");
     let mut files = Vec::new();
@@ -2086,12 +1687,9 @@ fn bot_crate_files(repo_root: &Path) -> Vec<(String, String)> {
     files
 }
 
-/// A fabricated fact the bot's own code states.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BotFactViolation {
-    /// The file it is in.
     pub file: String,
-    /// What it states.
     pub reason: String,
 }
 
@@ -2105,7 +1703,6 @@ impl std::fmt::Display for BotFactViolation {
     }
 }
 
-/// The G14 findings: a bot fact that is a constant where a measurement exists.
 pub fn bot_fact_findings(repo_root: &Path) -> Vec<BotFactViolation> {
     let mut found = Vec::new();
     for (file, contents) in bot_crate_files(repo_root) {
@@ -2125,16 +1722,9 @@ pub fn bot_fact_findings(repo_root: &Path) -> Vec<BotFactViolation> {
     found
 }
 
-// ---------------------------------------------------------------------------
-// G15 — no unreachable public symbol in the bot crate
-// ---------------------------------------------------------------------------
-
-/// A public symbol in the bot crate that nothing uses.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BotReachabilityViolation {
-    /// The symbol's name.
     pub name: String,
-    /// Where it is declared.
     pub file: String,
 }
 
@@ -2148,10 +1738,6 @@ impl std::fmt::Display for BotReachabilityViolation {
     }
 }
 
-/// The public symbols the bot crate publishes.
-///
-/// A `pub(crate)` item is not published: it is the crate's own business, and
-/// nobody outside can name it.
 pub fn bot_public_symbols(repo_root: &Path) -> Vec<(String, String)> {
     let pattern = Regex::new(
         r"(?m)^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)",
@@ -2171,18 +1757,11 @@ pub fn bot_public_symbols(repo_root: &Path) -> Vec<(String, String)> {
     symbols
 }
 
-/// The G15 findings: a public symbol in the bot crate that nothing reaches.
-///
-/// A symbol is *reached* when a file other than the one that declares it
-/// names it. A symbol only its own file names is either private in all but
-/// name, or a promise to a reader that nobody keeps — so it should not be
-/// public until somebody needs it.
 pub fn bot_reachability_findings(repo_root: &Path) -> Vec<BotReachabilityViolation> {
     let symbols = bot_public_symbols(repo_root);
     if symbols.is_empty() {
         return Vec::new();
     }
-    // Every file in the tree, so a name can be looked for outside its own file.
     let mut files: Vec<(String, String)> = Vec::new();
     for entry in walkdir::WalkDir::new(repo_root.join("crates"))
         .into_iter()
@@ -2210,7 +1789,6 @@ pub fn bot_reachability_findings(repo_root: &Path) -> Vec<BotReachabilityViolati
     }
     let mut found = Vec::new();
     for (name, declaring_file) in symbols {
-        // The declaring file, as the tree spells it.
         let declaring = format!("crates/plugins/work/phoenix-bot/{declaring_file}");
         let reached = files
             .iter()
@@ -2228,19 +1806,12 @@ pub fn bot_reachability_findings(repo_root: &Path) -> Vec<BotReachabilityViolati
     found
 }
 
-/// The recorded G15 baseline: the public symbols the bot crate publishes and
-/// nothing uses.
-///
-/// The bot crate had seventeen of them. Each one is either used by a consumer
-/// or removed, with its feature preserved somewhere the gate can see.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotReachabilityBaseline {
-    /// The names that nothing reaches.
     #[serde(default)]
     pub names: BTreeSet<String>,
 }
 
-/// The G15 violations: a public symbol nothing reaches.
 pub fn bot_reachability_new_findings(
     baseline: &BotReachabilityBaseline,
     current: &[BotReachabilityViolation],
@@ -2252,15 +1823,6 @@ pub fn bot_reachability_new_findings(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// G16 — no advertised capability without a surface
-// ---------------------------------------------------------------------------
-
-/// The capabilities the bot plugin advertises, and the route that serves each.
-///
-/// A capability in a manifest is a promise. A promise with nothing behind it
-/// is the kind of thing an operator discovers by waiting for a button that
-/// never appears.
 pub const BOT_CAPABILITY_ROUTES: &[(&str, &str)] = &[
     ("bot.profile", "/{id}"),
     ("bot.capabilities", "/{id}/capabilities"),
@@ -2272,12 +1834,9 @@ pub const BOT_CAPABILITY_ROUTES: &[(&str, &str)] = &[
     ("bot.audit", "/{id}/events"),
 ];
 
-/// A capability the plugin advertises and nothing serves.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BotCapabilityViolation {
-    /// The capability.
     pub capability: String,
-    /// What is missing.
     pub reason: String,
 }
 
@@ -2291,7 +1850,6 @@ impl std::fmt::Display for BotCapabilityViolation {
     }
 }
 
-/// The G16 findings: an advertised capability with no surface behind it.
 pub fn bot_capability_findings(repo_root: &Path) -> Vec<BotCapabilityViolation> {
     let router = repo_root
         .join("crates")
@@ -2320,25 +1878,9 @@ pub fn bot_capability_findings(repo_root: &Path) -> Vec<BotCapabilityViolation> 
     found
 }
 
-// ---------------------------------------------------------------------------
-// G17 — one owner label
-// ---------------------------------------------------------------------------
-
-/// The G17 findings: a file that writes the local owner label as a literal.
-///
-/// The owner a store is opened under and the owner a request runs as must be
-/// the same label. A scoped turn re-scopes every repository to the request's
-/// owner, so a store opened under a different label makes the row invisible to
-/// the turn that asks for it — and the bot that was just created cannot be
-/// found.
-///
-/// The label is therefore one constant, `LOCAL_OWNER_SCOPE`, and it is written
-/// as a constant. A literal is a second label waiting to drift.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OwnerLabelViolation {
-    /// The file.
     pub file: String,
-    /// What is wrong with it.
     pub reason: String,
 }
 
@@ -2352,7 +1894,6 @@ impl std::fmt::Display for OwnerLabelViolation {
     }
 }
 
-/// The G17 findings: a local owner label written as a literal.
 pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
     let literal = Regex::new(
         r#"(?:open_in_memory|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#,
@@ -2398,29 +1939,16 @@ pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
     found
 }
 
-/// The schema that defines the datastore's tables.
-///
-/// The storage provider owns the schema; the gate reads it rather than
-/// trusting a hand-written list, because a second store would be a table
-/// nobody declared.
 pub const SCHEMA_MANIFEST: &str =
     "crates/platform/storage/phoenix-storage-surrealdb/src/schema/mod.rs";
 
-/// A concern's store, and the fields that only that store can have.
-///
-/// The marker is what makes the gate objective: a table that declares all of
-/// a concern's marker fields holds that concern's data. The canonical table
-/// is where the concern belongs; any other holder is a second store.
 pub const CONCERN_STORES: &[(&str, &str, &[&str])] = &[
-    // A card is a task row pinned to a board scope.
     ("kanban board", "task", &["board_id"]),
-    // A project is a phoenix_project row with a company and a folder.
     (
         "project directory",
         "phoenix_project",
         &["company_id", "folder"],
     ),
-    // A message is an agent_message row addressed to a room or a person.
     (
         "message thread",
         "agent_message",
@@ -2428,20 +1956,11 @@ pub const CONCERN_STORES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// A concern's state names, as one vocabulary.
-///
-/// Two enums that both carry every state of a concern are two vocabularies
-/// for the same thing. `CardStatus` is the column view of `TaskState`, so it
-/// does not carry the terminal and queue states of the state machine and is
-/// not a second vocabulary.
 pub const CONCERN_VOCABULARIES: &[(&str, &[&str])] = &[
-    // The board's columns.
     ("kanban board", &["backlog", "inprogress", "review", "done"]),
-    // A bot's lifecycle.
     ("bot profile", &["active", "sleeping", "archived"]),
 ];
 
-/// One declared field of one table in the schema.
 fn schema_field(line: &str) -> Option<(String, String)> {
     let rest = line.trim().strip_prefix("DEFINE FIELD IF NOT EXISTS ")?;
     let (field, rest) = rest.split_once(" ON TABLE ")?;
@@ -2449,7 +1968,6 @@ fn schema_field(line: &str) -> Option<(String, String)> {
     Some((table.to_string(), field.to_string()))
 }
 
-/// The tables the schema declares, and the fields each of them declares.
 pub fn schema_tables(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut tables: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let Ok(contents) = std::fs::read_to_string(path) else {
@@ -2463,8 +1981,6 @@ pub fn schema_tables(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
     tables
 }
 
-/// Normalize a state name so `InProgress`, `in_progress` and `in-progress`
-/// compare equal.
 fn state_key(raw: &str) -> String {
     raw.chars()
         .filter(|character| character.is_ascii_alphanumeric())
@@ -2472,8 +1988,6 @@ fn state_key(raw: &str) -> String {
         .collect()
 }
 
-/// Remove `#[...]` attributes from an enum variant, so `#[default] Active`
-/// yields `Active` rather than a name that never matches a state.
 fn strip_attributes(part: &str) -> String {
     let mut cleaned = String::new();
     let mut rest = part;
@@ -2489,7 +2003,6 @@ fn strip_attributes(part: &str) -> String {
     cleaned
 }
 
-/// The variants declared inside one enum body.
 fn enum_variants(body: &str) -> BTreeSet<String> {
     let mut variants = BTreeSet::new();
     for part in body.split(',') {
@@ -2506,7 +2019,6 @@ fn enum_variants(body: &str) -> BTreeSet<String> {
     variants
 }
 
-/// The enums in the tree, and the state names each of them declares.
 pub fn enum_vocabulary(root: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut enums: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for member in tree_crates(root) {
@@ -2552,8 +2064,6 @@ pub fn enum_vocabulary(root: &Path) -> BTreeMap<String, BTreeSet<String>> {
     enums
 }
 
-/// The G18 findings: a table other than the concern's own that holds the
-/// concern's data.
 pub fn concern_store_findings(repo_root: &Path) -> Vec<String> {
     let tables = schema_tables(&repo_root.join(SCHEMA_MANIFEST));
     let mut found = Vec::new();
@@ -2573,7 +2083,6 @@ pub fn concern_store_findings(repo_root: &Path) -> Vec<String> {
     found
 }
 
-/// The G19 findings: a concern whose states are declared by more than one enum.
 pub fn concern_vocabulary_findings(repo_root: &Path) -> Vec<String> {
     let enums = enum_vocabulary(repo_root);
     let mut found = Vec::new();
@@ -2595,21 +2104,18 @@ pub fn concern_vocabulary_findings(repo_root: &Path) -> Vec<String> {
     found
 }
 
-/// The recorded G18 baseline: the second stores the tree still has.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreBaseline {
     #[serde(default)]
     pub findings: Vec<String>,
 }
 
-/// The recorded G19 baseline: the second vocabularies the tree still has.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VocabularyOfStoresBaseline {
     #[serde(default)]
     pub findings: Vec<String>,
 }
 
-/// The G18 violations the baseline does not record.
 pub fn concern_store_new_findings(baseline: &StoreBaseline, current: &[String]) -> Vec<String> {
     current
         .iter()
@@ -2618,7 +2124,6 @@ pub fn concern_store_new_findings(baseline: &StoreBaseline, current: &[String]) 
         .collect()
 }
 
-/// The G19 violations the baseline does not record.
 pub fn concern_vocabulary_new_findings(
     baseline: &VocabularyOfStoresBaseline,
     current: &[String],
@@ -2633,8 +2138,6 @@ pub fn concern_vocabulary_new_findings(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // -- manifest parsing ---------------------------------------------------
 
     #[test]
     fn a_manifest_parses_in_every_dependency_shape() {
@@ -2689,22 +2192,17 @@ aliased = { package = \"phoenix-core\", workspace = true }
         };
         let mut inherited = DependencySpec::default();
         inherited.workspace = true;
-        // The workspace entry says `default-features = false`, so inheritance keeps it.
         assert!(!inherited.keeps_default_features(workspace_entry.default_features));
-        // The manifest overriding it back on pulls the default features in.
         let mut overridden = DependencySpec::default();
         overridden.workspace = true;
         overridden.default_features = Some(true);
         assert!(overridden.keeps_default_features(Some(false)));
-        // A direct dependency without `default-features = false` keeps them.
         let direct = DependencySpec {
             version: Some("1".to_string()),
             ..DependencySpec::default()
         };
         assert!(direct.keeps_default_features(None));
     }
-
-    // -- usage detection ----------------------------------------------------
 
     #[test]
     fn a_path_reference_counts_as_usage() {
@@ -2724,7 +2222,6 @@ aliased = { package = \"phoenix-core\", workspace = true }
 
     #[test]
     fn a_prose_mention_does_not_count_as_usage() {
-        // The hyphenated form is documentation, not a dependency on the lib.
         assert!(!source_uses_crate(
             "//! Publishes through `phoenix-events`.",
             "phoenix_events"
@@ -2767,12 +2264,9 @@ aliased = { package = \"phoenix-core\", workspace = true }
         ));
     }
 
-    // -- G18 / G19 --------------------------------------------------------
-
     #[test]
     fn the_marker_fields_name_exactly_one_table_per_concern() {
         let tables = schema_tables(&crate::repo_root().join(SCHEMA_MANIFEST));
-        // The markers are the fields a concern's store cannot do without.
         for (concern, canonical, markers) in CONCERN_STORES {
             let holders = tables
                 .iter()
@@ -2802,8 +2296,6 @@ aliased = { package = \"phoenix-core\", workspace = true }
             );
         }
     }
-
-    // -- G2 -----------------------------------------------------------------
 
     fn workspace_with_storage(
         default_features: Option<bool>,
@@ -2876,8 +2368,6 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
         assert_eq!(found[0].crate_name, "phoenix-new");
     }
 
-    // -- G3 -----------------------------------------------------------------
-
     #[test]
     fn a_file_with_a_surreal_pattern_is_matched() {
         let patterns = surreal_patterns();
@@ -2899,8 +2389,6 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
     #[test]
     fn a_file_without_surreal_patterns_is_not_matched() {
         let patterns = surreal_patterns();
-        // A bare SQL string is reached through `.query(`, so on its own it does not put
-        // a file on the G3 list.
         assert!(!file_touches_surreal("SELECT * FROM user;", &patterns));
         assert!(!file_touches_surreal(
             "fn main() { println!(\"create a table\"); }",
@@ -2942,8 +2430,6 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
         }));
     }
 
-    // -- G4 -----------------------------------------------------------------
-
     #[test]
     fn a_baselined_unused_dep_is_not_a_new_violation() {
         let baseline = UnusedDepsBaseline {
@@ -2978,8 +2464,6 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
         let current = BTreeMap::new();
         assert!(unused_dep_findings(&baseline, &current).is_empty());
     }
-
-    // -- G5 -----------------------------------------------------------------
 
     #[test]
     fn requirements_collect_the_workspace_pin_and_direct_versions() {
@@ -3038,15 +2522,12 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
         assert_eq!(found[0].crate_name, "phoenix-new");
     }
 
-    // -- G6 -----------------------------------------------------------------
-
     #[test]
     fn only_directories_with_a_manifest_count_as_shims() {
         let directory = tempfile::TempDir::new().unwrap();
         let compat = directory.path().join("compat");
         std::fs::create_dir_all(compat.join("group/phoenix-one/src")).unwrap();
         std::fs::write(compat.join("group/phoenix-one/Cargo.toml"), "[package]\n").unwrap();
-        // A group directory without a manifest is structure, not a shim.
         std::fs::create_dir_all(compat.join("group/phoenix-two/src")).unwrap();
         std::fs::write(compat.join("group/phoenix-two/src/lib.rs"), "fn a() {}").unwrap();
         assert_eq!(count_compat_shims(&compat), 1);
@@ -3066,8 +2547,6 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
             })
         );
     }
-
-    // -- baseline file shapes ------------------------------------------------
 
     #[test]
     fn the_baseline_shapes_round_trip_through_json() {
@@ -3091,7 +2570,6 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
             serde_json::from_str(&serde_json::to_string(&versions).unwrap()).unwrap();
         assert_eq!(parsed, versions);
 
-        // The committed shape: files grouped per crate, paths relative to the crate.
         let files: SurrealFilesBaseline =
             serde_json::from_str("{\"files\": {\"phoenix-a\": [\"src/db.rs\"]}}").unwrap();
         assert_eq!(
@@ -3099,7 +2577,6 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
             BTreeSet::from(["src/db.rs".to_string()])
         );
 
-        // An empty baseline is the shape the first run starts from, and it must parse.
         let empty: EngineDepBaseline = serde_json::from_str("{\"crates\": []}").unwrap();
         assert!(empty.crates.is_empty());
         let count: CompatCountBaseline = serde_json::from_str("{\"count\": 48}").unwrap();

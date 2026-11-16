@@ -1,5 +1,3 @@
-//! Declarative Plugin Manifest (`phoenix.plugin.yaml`) Specification & Parser.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,7 +45,7 @@ pub struct ChannelDeclaration {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NetworkPermissions {
-    pub mode: String, // "allowlist" | "deny_all"
+    pub mode: String,
     pub hosts: Vec<String>,
 }
 
@@ -121,12 +119,10 @@ pub struct UniversalPluginManifest {
 }
 
 impl UniversalPluginManifest {
-    /// Parses a JSON plugin manifest string.
     pub fn from_json(json_str: &str) -> Result<Self, String> {
         serde_json::from_str(json_str).map_err(|e| format!("Manifest schema validation error: {e}"))
     }
 
-    /// Validates declared permissions against a requested host capability.
     pub fn allows_network_host(&self, host: &str) -> bool {
         if self.spec.permissions.network.mode == "deny_all" {
             return false;

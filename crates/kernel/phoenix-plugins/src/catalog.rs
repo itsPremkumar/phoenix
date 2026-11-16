@@ -1,13 +1,3 @@
-//! The plugin catalog.
-//!
-//! A catalog is a list of plugins and where to get them, each pinned by the SHA-256 of its
-//! source tree. The pin is what makes a catalog reviewable: a reader can check that the tree
-//! they approved is the tree that runs.
-//!
-//! A catalog entry without a pin is refused. A catalog entry whose pin does not match the
-//! tree it points at is refused. Neither is a warning: a plugin that runs code the operator
-//! did not approve is the exact failure this catalogue exists to prevent.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +9,6 @@ use crate::manifest::{
     ExternalPluginManifest, ManifestError, MANIFEST_FILE,
 };
 
-/// A checked-out catalog entry whose source pin and external manifest were verified together.
 #[derive(Debug, Clone)]
 pub struct VerifiedCatalogPlugin {
     pub entry: CatalogEntry,
@@ -29,16 +18,13 @@ pub struct VerifiedCatalogPlugin {
     pub actual_sha256: String,
 }
 
-/// A catalog file: a list of entries.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
-    /// The catalog's entries, by id.
     #[serde(default)]
     pub plugins: BTreeMap<String, CatalogEntry>,
 }
 
 impl Catalog {
-    /// Read a catalog from a TOML document.
     pub fn from_toml(document: &str) -> Result<Self, CatalogError> {
         #[derive(Deserialize)]
         struct Document {
@@ -58,17 +44,14 @@ impl Catalog {
         Ok(Self { plugins })
     }
 
-    /// The catalog's entries.
     pub fn entries(&self) -> Vec<CatalogEntry> {
         self.plugins.values().cloned().collect()
     }
 
-    /// One entry.
     pub fn entry(&self, id: &str) -> Option<&CatalogEntry> {
         self.plugins.get(id)
     }
 
-    /// Check every entry's pin.
     pub fn validate(&self) -> Result<(), CatalogError> {
         for (key, entry) in &self.plugins {
             validate_catalog_id(key)?;
@@ -83,11 +66,6 @@ impl Catalog {
         Ok(())
     }
 
-    /// Verify one installed source tree against its pinned catalog entry and manifest.
-    ///
-    /// The digest covers the complete checked-out source tree. If `subdir` is declared,
-    /// the manifest is read from that safe relative directory while the pin still covers
-    /// the full source tree.
     pub fn verify_installed(
         &self,
         root: &Path,
@@ -153,9 +131,6 @@ impl Catalog {
         })
     }
 
-    /// The ids of the entries whose tree does not match its pin.
-    ///
-    /// The check is per entry, so one bad entry does not hide the rest.
     pub fn unpinned_or_changed(&self, root: &Path) -> Vec<String> {
         let mut problems = Vec::new();
         for (key, entry) in &self.plugins {
@@ -185,7 +160,6 @@ impl Catalog {
     }
 }
 
-/// A catalog failure.
 #[derive(Debug, Error)]
 pub enum CatalogError {
     #[error("the catalog is not valid TOML: {0}")]
@@ -206,17 +180,14 @@ pub enum CatalogError {
     Unreadable(String),
 }
 
-/// Read a catalog from a file.
 pub fn load_catalog(path: &Path) -> Result<Catalog, CatalogError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| CatalogError::Unreadable(error.to_string()))?;
     Catalog::from_toml(&contents)
 }
 
-/// The catalog file inside a plugin directory.
 pub const CATALOG_FILE: &str = "catalog.toml";
 
-/// The default catalog path inside a plugin root.
 pub fn default_catalog_path(root: &Path) -> PathBuf {
     root.join(CATALOG_FILE)
 }
@@ -413,7 +384,6 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         std::fs::write(tree.join("a.txt"), "one").unwrap();
         let catalog = Catalog::from_toml(SAMPLE).unwrap();
         let problems = catalog.unpinned_or_changed(dir.path());
-        // The "demo" tree does not hash to the pinned value.
         assert!(problems.contains(&"demo".to_string()));
     }
 
@@ -435,7 +405,6 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     fn an_entry_that_is_not_checked_out_is_not_a_problem() {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::from_toml(SAMPLE).unwrap();
-        // Neither tree exists, so there is nothing to compare against.
         assert!(catalog.unpinned_or_changed(dir.path()).is_empty());
     }
 }

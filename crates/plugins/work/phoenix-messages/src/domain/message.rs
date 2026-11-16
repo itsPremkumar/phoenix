@@ -1,5 +1,3 @@
-//! Chat Message domain model.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -66,7 +64,6 @@ pub struct ForwardedFrom {
     pub sender: String,
 }
 
-/// A chat message in a group room or direct message thread.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: String,

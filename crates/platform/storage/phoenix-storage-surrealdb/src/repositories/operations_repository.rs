@@ -1,5 +1,3 @@
-//! Operator benchmark, credential-request, and forecast calibration storage.
-
 use crate::{BenchmarkResultRow, CredentialRequestRow, OperationsRepository, RecordedPrediction};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId};

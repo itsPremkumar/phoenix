@@ -1,11 +1,5 @@
-//! Resolve a session id-or-prefix against a loaded session list.
-
 use crate::shim::db::models::Session;
 
-/// Resolve `prefix` against `sessions`: an exact id wins, otherwise the
-/// single id-prefix match; zero or several matches are errors with the
-/// candidates listed. The Ok value is the session's id string, ready to be
-/// baked into a `session:<id>` target.
 pub fn resolve_one_by_prefix(sessions: &[Session], prefix: &str) -> anyhow::Result<String> {
     if let Some(exact) = sessions.iter().find(|s| s.id.to_string() == prefix) {
         return Ok(exact.id.to_string());

@@ -1,5 +1,3 @@
-//! SurrealDB adapter for goal assessment and hill climbing.
-
 use crate::assessment::{
     evaluate_stop_rule, validate_assessment, Assessment, AssessmentIteration, AssessmentRepository,
 };

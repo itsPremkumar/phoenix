@@ -15,10 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-/// MIME type for MCP Apps (SEP-1865)
 const MCP_APPS_MIME_TYPE: &str = "text/html;profile=mcp-app";
 
-/// Build a Meta object with `_meta.ui.resourceUri` for linking a tool to a UI resource.
 fn ui_resource_meta(uri: &str) -> MetaObject {
     let mut meta = MetaObject::new();
     meta.0
@@ -26,7 +24,6 @@ fn ui_resource_meta(uri: &str) -> MetaObject {
     meta
 }
 
-/// Struct representing the UI resource definitions for autovisualiser chart types.
 struct UIResourceDef {
     uri: &'static str,
     name: &'static str,
@@ -80,8 +77,6 @@ fn validation_err(msg: impl Into<String>) -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, msg.into(), None)
 }
 
-/// Accepts `data` either as a JSON value or as a JSON-encoded string,
-/// since models sometimes emit complex tool parameters double-encoded.
 fn lenient_data<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -99,33 +94,23 @@ where
     T::deserialize(value).map_err(serde::de::Error::custom)
 }
 
-/// Sankey node structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct SankeyNode {
-    /// The name of the node
     pub name: String,
-    /// Optional category for the node
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
 }
 
-/// Sankey link structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct SankeyLink {
-    /// Source node name
     pub source: String,
-    /// Target node name
     pub target: String,
-    /// Flow value
     pub value: f64,
 }
 
-/// Sankey data structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct SankeyData {
-    /// Array of nodes
     pub nodes: Vec<SankeyNode>,
-    /// Array of links between nodes
     pub links: Vec<SankeyLink>,
 }
 
@@ -163,29 +148,21 @@ impl SankeyData {
     }
 }
 
-/// Parameters for render_sankey tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderSankeyParams {
-    /// The data for the Sankey diagram
     #[serde(deserialize_with = "lenient_data")]
     pub data: SankeyData,
 }
 
-/// Radar dataset structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RadarDataset {
-    /// Label for this dataset
     pub label: String,
-    /// Data values for each category
     pub data: Vec<f64>,
 }
 
-/// Radar chart data structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RadarData {
-    /// Category labels
     pub labels: Vec<String>,
-    /// Datasets to compare
     pub datasets: Vec<RadarDataset>,
 }
 
@@ -212,52 +189,37 @@ impl RadarData {
     }
 }
 
-/// Parameters for render_radar tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderRadarParams {
-    /// The data for the radar chart
     #[serde(deserialize_with = "lenient_data")]
     pub data: RadarData,
 }
 
-/// Data item for donut/pie charts - can be a number or labeled value
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum DonutDataItem {
-    /// Simple numeric value
     Number(f64),
-    /// Labeled value with explicit label
     LabeledValue {
-        /// Label for this data point
         label: String,
-        /// Numeric value
         value: f64,
     },
 }
 
-/// Chart type for donut/pie charts
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum DonutChartType {
-    /// Doughnut chart (with hole in center)
     Doughnut,
-    /// Pie chart (no hole)
     Pie,
 }
 
-/// Single donut/pie chart data
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct SingleDonutChart {
-    /// Array of values — numbers (e.g. [10, 20]) or objects (e.g. [{"label": "A", "value": 10}])
     pub values: Vec<DonutDataItem>,
-    /// Optional chart title
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Optional chart type (doughnut or pie)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "type")]
     pub chart_type: Option<DonutChartType>,
-    /// Optional labels array (used when values are just numbers)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
 }
@@ -290,33 +252,25 @@ fn validate_donut_charts(charts: &[SingleDonutChart]) -> Result<(), ErrorData> {
     Ok(())
 }
 
-/// Parameters for render_donut tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderDonutParams {
-    /// The chart data as an array of chart objects. Use a single-element array for one chart.
     #[serde(deserialize_with = "lenient_data")]
     pub data: Vec<SingleDonutChart>,
 }
 
-/// Treemap node structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct TreemapNode {
-    /// Name of the node
     pub name: String,
-    /// Value for leaf nodes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
-    /// Category for coloring
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
-    /// Children nodes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<TreemapNode>>,
 }
 
 impl TreemapNode {
     fn validate(&self) -> Result<(), ErrorData> {
-        // Must have either a value or children
         if self.value.is_none() && self.children.as_ref().is_none_or(|c| c.is_empty()) {
             return Err(validation_err(format!(
                 "node '{}' must have either a value or non-empty children",
@@ -332,20 +286,15 @@ impl TreemapNode {
     }
 }
 
-/// Parameters for render_treemap tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderTreemapParams {
-    /// The hierarchical data for the treemap
     #[serde(deserialize_with = "lenient_data")]
     pub data: TreemapNode,
 }
 
-/// Chord diagram data structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ChordData {
-    /// Labels for each entity
     pub labels: Vec<String>,
-    /// 2D matrix of flows (matrix[i][j] = flow from i to j)
     pub matrix: Vec<Vec<f64>>,
 }
 
@@ -376,79 +325,55 @@ impl ChordData {
     }
 }
 
-/// Parameters for render_chord tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderChordParams {
-    /// The data for the chord diagram
     #[serde(deserialize_with = "lenient_data")]
     pub data: ChordData,
 }
 
-/// Map marker structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct MapMarker {
-    /// Latitude (required)
     pub lat: f64,
-    /// Longitude (required)
     pub lng: f64,
-    /// Location name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Numeric value for sizing/coloring
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
-    /// Description text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Custom popup HTML
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<String>,
-    /// Custom marker color
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Custom marker label
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Use default Leaflet icon
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "useDefaultIcon")]
     pub use_default_icon: Option<bool>,
 }
 
-/// Map center point
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct MapCenter {
-    /// Latitude
     pub lat: f64,
-    /// Longitude
     pub lng: f64,
 }
 
-/// Map data structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct MapData {
-    /// Array of markers
     pub markers: Vec<MapMarker>,
-    /// Optional title for the map
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Optional subtitle
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    /// Optional center point
     #[serde(skip_serializing_if = "Option::is_none")]
     pub center: Option<MapCenter>,
-    /// Optional initial zoom level
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
-    /// Optional boolean to enable/disable clustering
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clustering: Option<bool>,
-    /// Optional cluster radius
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "clusterRadius")]
     pub cluster_radius: Option<f64>,
-    /// Optional boolean to auto-fit map to markers
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "autoFit")]
     pub auto_fit: Option<bool>,
@@ -477,94 +402,66 @@ impl MapData {
     }
 }
 
-/// Parameters for render_map tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderMapParams {
-    /// The data for the map visualization
     #[serde(deserialize_with = "lenient_data")]
     pub data: MapData,
 }
 
-/// Chart data point for scatter charts
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ChartPoint {
-    /// X coordinate
     pub x: f64,
-    /// Y coordinate
     pub y: f64,
 }
 
-/// Chart dataset structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ChartDataset {
-    /// Label for this dataset
     pub label: String,
-    /// Data points - can be numbers or x/y points
     pub data: ChartDataValues,
-    /// Optional background color for the dataset
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "backgroundColor")]
     pub background_color: Option<String>,
-    /// Optional border color for the dataset
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "borderColor")]
     pub border_color: Option<String>,
-    /// Optional border width for the dataset
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "borderWidth")]
     pub border_width: Option<f64>,
-    /// Optional tension for line curves (0 = straight lines, higher = more curved)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tension: Option<f64>,
-    /// Optional fill setting for area under the line
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<bool>,
 }
 
-/// Chart data values - can be simple numbers or x/y points
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum ChartDataValues {
-    /// Simple numeric values (for line/bar charts with labels)
     Numbers(Vec<f64>),
-    /// X/Y points (for scatter charts or line charts without labels)
     Points(Vec<ChartPoint>),
 }
 
-/// Chart type enumeration
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ChartType {
-    /// Line chart
     Line,
-    /// Scatter chart
     Scatter,
-    /// Bar chart
     Bar,
 }
 
-/// Chart data structure
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ChartData {
-    /// Chart type
     #[serde(rename = "type")]
     pub chart_type: ChartType,
-    /// Datasets to display
     pub datasets: Vec<ChartDataset>,
-    /// Optional labels for x-axis (for line/bar charts)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
-    /// Optional chart title
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Optional subtitle
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    /// Optional x-axis label
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "xAxisLabel")]
     pub x_axis_label: Option<String>,
-    /// Optional y-axis label
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "yAxisLabel")]
     pub y_axis_label: Option<String>,
@@ -593,22 +490,17 @@ impl ChartData {
     }
 }
 
-/// Parameters for show_chart tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ShowChartParams {
-    /// The data for the chart
     #[serde(deserialize_with = "lenient_data")]
     pub data: ChartData,
 }
 
-/// Parameters for render_mermaid tool
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenderMermaidParams {
-    /// The Mermaid diagram code to render
     pub mermaid_code: String,
 }
 
-/// An extension for automatic data visualization and UI generation
 #[derive(Clone)]
 pub struct AutoVisualiserRouter {
     tool_router: ToolRouter<Self>,
@@ -687,15 +579,11 @@ impl ServerHandler for AutoVisualiserRouter {
 #[tool_router(router = tool_router)]
 impl AutoVisualiserRouter {
     pub fn new() -> Self {
-        // choose_app_strategy().cache_dir()
-        // - macOS/Linux: ~/.cache/goose/autovisualiser/
-        // - Windows:     ~\AppData\Local\Block\goose\cache\autovisualiser\
         let cache_dir = choose_app_strategy(crate::servers::APP_STRATEGY.clone())
             .unwrap()
             .cache_dir()
             .join("autovisualiser");
 
-        // Create cache directory if it doesn't exist
         let _ = std::fs::create_dir_all(&cache_dir);
 
         let instructions = formatdoc! {r#"
@@ -723,8 +611,6 @@ impl AutoVisualiserRouter {
         }
     }
 
-    /// Get the static HTML template for a given `ui://` resource URI.
-    /// Templates have JS libs inlined but NO data baked in — data arrives via postMessage.
     fn get_template_html(&self, uri: &str) -> Result<String, ErrorData> {
         match uri {
             "ui://autovisualiser/chart" => {
@@ -822,7 +708,6 @@ impl AutoVisualiserRouter {
         }
     }
 
-    /// show a Sankey diagram from flow data
     #[tool(
         name = "render_sankey",
         description = r#"show a Sankey diagram from flow data
@@ -878,7 +763,6 @@ Example:
         Ok(result)
     }
 
-    /// show a radar chart (spider chart) for multi-dimensional data comparison
     #[tool(
         name = "render_radar",
         description = r#"show a radar chart (spider chart) for multi-dimensional data comparison
@@ -934,7 +818,6 @@ Example:
         Ok(result)
     }
 
-    /// show pie or donut charts for categorical data visualization
     #[tool(
         name = "render_donut",
         description = r#"show pie or donut charts for categorical data visualization.
@@ -1007,7 +890,6 @@ Example multiple charts (array of chart objects):
         Ok(result)
     }
 
-    /// show a treemap visualization for hierarchical data
     #[tool(
         name = "render_treemap",
         description = r#"show a treemap visualization for hierarchical data with proportional area representation as boxes
@@ -1061,7 +943,6 @@ Example:
         Ok(result)
     }
 
-    /// Show a chord diagram visualization for relationships and flows
     #[tool(
         name = "render_chord",
         description = r#"Show a chord diagram visualization for showing relationships and flows between entities.
@@ -1105,7 +986,6 @@ Example:
         Ok(result)
     }
 
-    /// show an interactive map visualization with location markers
     #[tool(
         name = "render_map",
         description = r#"show an interactive map visualization with location markers using Leaflet.
@@ -1167,7 +1047,6 @@ Example:
         Ok(result)
     }
 
-    /// show a Mermaid diagram from Mermaid syntax
     #[tool(
         name = "render_mermaid",
         description = r#"show a Mermaid diagram from Mermaid syntax
@@ -1207,7 +1086,6 @@ graph TD;
         Ok(result)
     }
 
-    /// show interactive line, scatter, or bar charts
     #[tool(
         name = "show_chart",
         description = r#"show interactive line, scatter, or bar charts
@@ -1235,7 +1113,6 @@ Example:
         let data = serde_json::to_value(inner.data)
             .map_err(|e| validation_err(format!("Invalid parameters: {e}")))?;
 
-        // Build a text fallback describing the chart for non-UI hosts
         let chart_type = data.get("type").and_then(|v| v.as_str()).unwrap_or("chart");
         let title = data
             .get("title")
@@ -1251,9 +1128,6 @@ Example:
             chart_type, title, dataset_count
         );
 
-        // Return structuredContent (the raw data) + text fallback.
-        // The host fetches the template via read_resource and sends this data
-        // to the template via the MCP Apps postMessage lifecycle.
         let mut result = CallToolResult::structured(data);
         result.content = vec![ContentBlock::text(text_fallback)];
         result = result.with_meta(Some(ui_resource_meta("ui://autovisualiser/chart")));
@@ -1564,7 +1438,6 @@ mod donut_format_tests {
 
     #[test]
     fn labeled_values_single_chart() {
-        // {"data": [{"values": [{"label": "A", "value": 10}, ...]}]}
         let input = json!({
             "data": [{
                 "values": [
@@ -1583,7 +1456,6 @@ mod donut_format_tests {
 
     #[test]
     fn parallel_arrays_single_chart() {
-        // {"data": [{"values": [10, 20], "labels": ["A", "B"]}]}
         let input = json!({
             "data": [{
                 "values": [10, 20],
@@ -1600,7 +1472,6 @@ mod donut_format_tests {
 
     #[test]
     fn multiple_charts_array() {
-        // {"data": [{"values": [10, 20], "labels": ["A", "B"], "title": "Q1"}, ...]}
         let input = json!({
             "data": [
                 {"values": [60, 40], "labels": ["Yes", "No"], "title": "Q1"},
@@ -1643,8 +1514,6 @@ mod donut_regression_tests {
 
     #[test]
     fn old_format_1_label_value_as_data_rejects() {
-        // Old broken format: {"data": [{"label": "A", "value": 10}]}
-        // Items have no "values" field, so this should NOT parse as Multiple
         let input = json!({
             "data": [{"label": "A", "value": 10}, {"label": "B", "value": 20}]
         });
@@ -1657,10 +1526,6 @@ mod donut_regression_tests {
 
     #[test]
     fn old_format_3_array_wrapped_with_data_key_still_works() {
-        // Old working format used "data" key inside chart objects.
-        // Template now reads c.values || c.data, so if an LLM sends the old shape
-        // the Rust types would reject it (items need "values" not "data").
-        // This verifies the schema enforces the new shape.
         let input = json!({
             "data": [{"labels": ["A", "B"], "data": [10, 20]}]
         });
@@ -1734,7 +1599,7 @@ mod validation_tests {
             labels: vec!["A".into(), "B".into(), "C".into()],
             datasets: vec![RadarDataset {
                 label: "Test".into(),
-                data: vec![1.0, 2.0], // 2 values but 3 labels
+                data: vec![1.0, 2.0],
             }],
         };
         let err = data.validate().unwrap_err();
@@ -1768,7 +1633,7 @@ mod validation_tests {
             values: vec![DonutDataItem::Number(10.0), DonutDataItem::Number(20.0)],
             title: None,
             chart_type: None,
-            labels: Some(vec!["A".into()]), // 1 label but 2 values
+            labels: Some(vec!["A".into()]),
         }];
         let err = validate_donut_charts(&data).unwrap_err();
         assert!(err.message.contains("labels"));
@@ -1784,7 +1649,7 @@ mod validation_tests {
     fn chord_rejects_mismatched_matrix() {
         let data = ChordData {
             labels: vec!["A".into(), "B".into()],
-            matrix: vec![vec![0.0, 1.0]], // 1 row but 2 labels
+            matrix: vec![vec![0.0, 1.0]],
         };
         let err = data.validate().unwrap_err();
         assert!(err.message.contains("1 rows"));
@@ -1795,7 +1660,7 @@ mod validation_tests {
     fn chord_rejects_ragged_matrix() {
         let data = ChordData {
             labels: vec!["A".into(), "B".into()],
-            matrix: vec![vec![0.0, 1.0], vec![1.0]], // row 1 has 1 col instead of 2
+            matrix: vec![vec![0.0, 1.0], vec![1.0]],
         };
         let err = data.validate().unwrap_err();
         assert!(err.message.contains("row 1"));
@@ -1856,7 +1721,7 @@ mod validation_tests {
                 tension: None,
                 fill: None,
             }],
-            labels: Some(vec!["A".into(), "B".into(), "C".into()]), // 3 labels but 2 values
+            labels: Some(vec!["A".into(), "B".into(), "C".into()]),
             title: None,
             subtitle: None,
             x_axis_label: None,

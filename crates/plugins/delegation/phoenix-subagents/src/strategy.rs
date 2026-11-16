@@ -1,26 +1,3 @@
-//! Delegation strategies: how one spawn turns into work.
-//!
-//! The platform document names four execution strategies:
-//!
-//! - **delegate** — the child runs the goal and its result returns to the parent.
-//! - **transfer** — a handoff: the child takes over the goal and its outcome is
-//!   the parent's, reported as a transfer so the parent's transcript shows the
-//!   handoff rather than a duplicate run.
-//! - **spawn** — an independent child run the parent collects later; the
-//!   built-in composes `subgoals` before returning.
-//! - **batch** — fan-out over several tasks with a bounded concurrency.
-//!
-//! A strategy runs *inside* the spawned child's task. The runtime hands it a
-//! [`SpawnGate`] — the narrow surface it may use to run its own work
-//! ([`SpawnGate::run_executor`]) and compose further children
-//! ([`SpawnGate::spawn_child`]) — plus the child's [`ChildContext`]. The gate is
-//! a trait so a strategy never sees the runtime's concrete type, which breaks
-//! the composition cycle.
-//!
-//! Strategies are registered in the same typed registry discipline as presets
-//! and roles, so third parties can contribute `swarm`, `goal_dag` or their own —
-//! the built-ins here are the platform floor, not the ceiling.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,26 +7,16 @@ use crate::registry::Named;
 use crate::spawn::{ChildContext, SpawnRequest};
 use crate::ChildResult;
 
-/// The narrow surface a strategy uses to run work and compose children. The
-/// runtime implements it; the strategy never sees the concrete runtime type.
 #[async_trait]
 pub trait SpawnGate: Send + Sync {
-    /// Run the executor for this child — the strategy's own work.
     async fn run_executor(&self, ctx: ChildContext) -> SubagentResult<ChildResult>;
 
-    /// Spawn one child under the caller's lineage and budget, run it to a
-    /// result, and return the result.
     async fn spawn_child(
         &self,
         parent: &ChildContext,
         request: SpawnRequest,
     ) -> SubagentResult<ChildResult>;
 
-    /// Spawn several children under the same parent concurrently.
-    /// Refusals are per-child: a refused child becomes that slot's error and
-    /// its siblings still run — the per-task refusal invariant. Results retain
-    /// request order even when children finish in a different order. The
-    /// runtime gate applies the platform-wide concurrency limit.
     async fn spawn_children(
         &self,
         parent: &ChildContext,
@@ -64,22 +31,16 @@ pub trait SpawnGate: Send + Sync {
     }
 }
 
-/// The strategy port.
 #[async_trait]
 pub trait DelegationStrategy: Send + Sync {
-    /// Run the strategy for one child. The returned result is what the parent
-    /// collects for this run.
     async fn run(&self, gate: &dyn SpawnGate, ctx: ChildContext) -> SubagentResult<ChildResult>;
 
-    /// The strategy's stable short name (registry key).
     fn name(&self) -> &str;
 
-    /// One user-facing line for pickers; never sent to the model.
     fn describe(&self) -> String {
         String::new()
     }
 
-    /// Whether the strategy composes children of its own (inventory metadata).
     fn composes_children(&self) -> bool {
         false
     }
@@ -87,14 +48,10 @@ pub trait DelegationStrategy: Send + Sync {
 
 impl Named for Box<dyn DelegationStrategy> {
     fn name(&self) -> &str {
-        // Deref explicitly: `self.name()` would recurse into this same method
-        // through the Box's own Named impl.
         (**self).name()
     }
 }
 
-/// The strategy descriptor a spawn request may name, for callers that want the
-/// built-ins without registry lookups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StrategyKind {
@@ -105,7 +62,6 @@ pub enum StrategyKind {
 }
 
 impl StrategyKind {
-    /// The registry name of the strategy kind.
     pub fn as_str(&self) -> &'static str {
         match self {
             StrategyKind::Delegate => "delegate",
@@ -116,10 +72,6 @@ impl StrategyKind {
     }
 }
 
-/// The built-in `delegate`: run the goal as given and return the result to the
-/// parent. The summary is whatever the executor produced; the runtime's budget
-/// clamp has already been applied to the context, and the result carries the
-/// route report the executor resolved.
 pub struct DelegateStrategy;
 
 #[async_trait]
@@ -137,9 +89,6 @@ impl DelegationStrategy for DelegateStrategy {
     }
 }
 
-/// The built-in `transfer`: the child takes the goal over and the parent's
-/// outcome is the child's outcome. The report names the handoff so the
-/// parent's transcript shows the transfer, not a duplicate run.
 pub struct TransferStrategy;
 
 #[async_trait]
@@ -162,11 +111,6 @@ impl DelegationStrategy for TransferStrategy {
     }
 }
 
-/// The built-in `spawn`: the child composes independent children through the
-/// gate before returning. The default composition is one sub-goal per value in
-/// the request's `subgoals` parameter; a request without `subgoals` runs the
-/// executor directly. Composition failures are per-sub-goal: one refused or
-/// failed sub-goal is reported, its siblings still run.
 pub struct SpawnStrategy;
 
 #[async_trait]
@@ -233,11 +177,6 @@ impl DelegationStrategy for SpawnStrategy {
     }
 }
 
-/// The built-in `batch`: the request's `tasks` array fans out over the gate
-/// with a per-request concurrency bound. Each task is a full spawn; one refused
-/// or failed task is that slot's error, its siblings still run. The batch
-/// refuses outright only when *every* task failed — then there is no result to
-/// return.
 pub struct BatchStrategy;
 
 #[async_trait]
@@ -301,9 +240,6 @@ impl DelegationStrategy for BatchStrategy {
             .collect();
 
         let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(concurrency));
-        // Borrowed futures joined in place: the gate reference stays inside
-        // this method's lifetime, and the semaphore bounds how many children
-        // run at once.
         let mut futures = Vec::with_capacity(requests.len());
         for request in requests {
             let bounded = BoundedGate {
@@ -355,7 +291,6 @@ impl DelegationStrategy for BatchStrategy {
     }
 }
 
-/// A gate wrapper that bounds one batch's fan-out with a semaphore.
 struct BoundedGate<'a> {
     gate: &'a dyn SpawnGate,
     semaphore: std::sync::Arc<tokio::sync::Semaphore>,
@@ -381,8 +316,6 @@ impl SpawnGate for BoundedGate<'_> {
     }
 }
 
-/// Merge a strategy's report fields into an existing route report without
-/// losing what the executor put there.
 fn merge_report(existing: Option<Value>, extra: Value) -> Value {
     match existing {
         Some(mut report) => {
@@ -398,7 +331,6 @@ fn merge_report(existing: Option<Value>, extra: Value) -> Value {
     }
 }
 
-/// A strategy test double: named, no behavior.
 #[cfg(test)]
 pub struct TestOnlyStrategy {
     pub name: &'static str,
@@ -427,7 +359,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
 
-    /// A gate that answers composed children from a scripted list.
     struct FakeGate {
         answers: Vec<String>,
         calls: Mutex<usize>,
@@ -558,8 +489,6 @@ mod tests {
             ) -> SubagentResult<ChildResult> {
                 let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
                 self.maximum.fetch_max(active, Ordering::SeqCst);
-                // Different completion times prove the result vector is restored to request
-                // order rather than completion order.
                 let delay = match request.goal.as_str() {
                     "first" => 30,
                     "second" => 15,

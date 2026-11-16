@@ -1,4 +1,3 @@
-//! Recursive agent harnessing for Phoenix.
 #![allow(
     unused_imports,
     unused_mut,
@@ -6,62 +5,6 @@
     dead_code,
     private_interfaces
 )]
-//!
-//! This crate is the Rust port of Google's [Harness²](https://github.com/google-research/harness2)
-//! (Apache-2.0): a plug-and-play framework for recursively optimising an agent's **harness** --
-//! the prompts, tools, memory, skills and orchestration that surround a model -- with the model
-//! weights fixed.
-//!
-//! # The two levels of recursion
-//!
-//! 1. **Task-level recursion** refines the harness for the task in front of you through a
-//!    contrastive *Propose -- Probe -- Compose* step: propose edits on two dimensions, probe
-//!    their effect by rolling each candidate out once, and compose a final harness from the
-//!    behavioural contrast between the executions. It needs no ground-truth verifier, because
-//!    the contrast between runs is the evidence.
-//! 2. **Harnessing-level recursion** distils the experience of an adopted harness into a
-//!    persistent, per-domain library that later tasks read before they make their own edits.
-//!
-//! # The pipeline
-//!
-//! ```text
-//! select target -> load current harness -> build evidence -> roll the base out
-//!      -> propose (INV x k, DOM x k) -> roll each candidate out once
-//!      -> compose (k independent compositions) -> roll each final out
-//!      -> blind selection over the finals -> reflect -> store in the domain library
-//! ```
-//!
-//! # Two rules hold throughout
-//!
-//! 1. **A harness is not an improvement because a model said so.** Every candidate is rolled
-//!    out and the executions are compared; an edit whose rollout shows nothing is not adopted.
-//! 2. **The budget identity is checked, not assumed.** Every mode spends exactly `R = 4k`
-//!    rollouts and `P = 3k` improvement stages, and the ledger refuses to close otherwise.
-//!
-//! # What this port adds over the reference skeleton
-//!
-//! - **Selector channel separation.** Selection and reflection can run on their own
-//!   [`Proposer`] -- a smaller or different model often chooses better than the one that
-//!   edits (`HarnessService::with_selector`, `--selector-model`, `harness.selector_model`).
-//! - **Real spend and wall-clock accounting.** Rollouts carry what they cost and how long
-//!   they took, from the usage journal and the process clock, and the ledger sums them.
-//! - **Enforced budgets.** A rollout past `harness.rollout_timeout_secs` is stopped and its
-//!   slot is spent; an improving session past its own deadline reports a clean transport
-//!   error instead of burning its step limit.
-//! - **Rollout memoization** (`runmark`). A finished rollout is marked beside its artefacts
-//!   with the fingerprint of the harness that produced it; a re-run of the same
-//!   configuration serves it instead of paying for it twice.
-//! - **Run identity** (`identity`). A runs directory records the configuration that created
-//!   it and refuses a sweep that would mix two experiments' caches.
-//! - **A model-backed rubric judge** (`rubric_judge`). Tasks may carry their own criteria;
-//!   a model applies them after selection. A judge failure is still never a zero, and
-//!   `judged.json` accumulates: a failed re-judge never erases a grade already paid for.
-//! - **Base judging.** The reference executions are graded alongside the finals, so the
-//!   claim "the adapted harness beat the base one" is checkable.
-//!
-//! The port keeps the reference implementation's algorithm, its prompts, its evidence layout and
-//! its leak guards, and replaces its plumbing with Phoenix's: the model router, the tool
-//! registry, the agent runtime and the SQLite store.
 
 pub mod benchmark;
 pub mod benchmarks;

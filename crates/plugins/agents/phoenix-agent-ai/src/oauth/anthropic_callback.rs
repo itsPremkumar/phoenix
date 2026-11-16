@@ -1,8 +1,3 @@
-//! The Anthropic login's localhost callback server on the registered
-//! redirect port. Only a matching redirect settles the login; error
-//! responses, missing parameters, and unknown routes answer their
-//! page and keep waiting. A bind failure is a hard error.
-
 use std::net::ToSocketAddrs;
 use std::sync::Arc;
 
@@ -10,11 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(crate) const CALLBACK_HOST_ENV: &str = "PI_OAUTH_CALLBACK_HOST";
 
-/// The registered redirect port (the registration's, not a scan
-/// range).
 pub(crate) const CALLBACK_PORT: u16 = 53_692;
 pub(crate) const CALLBACK_PATH: &str = "/callback";
-/// The exchange's `redirect_uri` in every path.
 pub(crate) const REDIRECT_URI: &str = "http://localhost:53692/callback";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,8 +15,6 @@ pub struct CallbackCode {
     pub state: String,
 }
 
-/// Settled once per login; the first settle wins.
-// Two states: outer None = unsettled, inner None = settled-empty (cancelled).
 #[allow(clippy::option_option)]
 #[derive(Default, Debug)]
 struct CallbackShared {
@@ -38,18 +28,11 @@ impl CallbackShared {
         if slot.is_none() {
             *slot = Some(result);
             drop(slot);
-            // `notify_one` stores a permit when no waiter is registered yet, so a wait that checked
-            // the empty slot just before the settle still wakes on its first poll —
-            // `notify_waiters` would miss that window and hang the wait forever.
             self.notify.notify_one();
         }
     }
 }
 
-/// A running callback server.
-///
-/// Dropping aborts the accept loop, releasing the port — a settled or cancelled
-/// login never wedges the registered port.
 #[derive(Debug)]
 pub struct AnthropicCallbackServer {
     shared: Arc<CallbackShared>,
@@ -67,28 +50,12 @@ impl Drop for AnthropicCallbackServer {
 }
 
 impl AnthropicCallbackServer {
-    /// Bind the registered redirect port on the callback host; a bind failure is the login's hard
-    /// error.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the listener cannot be bound.
     pub fn start(state: &str) -> Result<Self, String> {
         let host = std::env::var(CALLBACK_HOST_ENV).unwrap_or_else(|_| "127.0.0.1".to_string());
         Self::bind(&host, CALLBACK_PORT, state)
     }
 
-    /// Bind one exact host and port; the caller owns the failure.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the listener cannot be bound.
     pub fn bind(host: &str, port: u16, state: &str) -> Result<Self, String> {
-        // `SO_REUSEADDR`: lingering TIME_WAIT connections on the
-        // registered port must not fail the next login's bind. Unix
-        // only: on Windows the flag instead lets a second socket bind
-        // over a live listener (the port-sharing hijack class), so the
-        // plain bind keeps the accurate in-use failure.
         let addr: std::net::SocketAddr = (host, port)
             .to_socket_addrs()
             .map_err(|error| format!("port {port}: {error}"))?
@@ -140,14 +107,11 @@ impl AnthropicCallbackServer {
         self.port
     }
 
-    /// Settle the waiter with `None` (the tests drive the cancellation
-    /// path).
     #[cfg(test)]
     pub async fn cancel(&self) {
         self.shared.settle(None).await;
     }
 
-    /// The code and state, or `None` when the wait was cancelled.
     pub async fn wait_for_code(&self) -> Option<CallbackCode> {
         loop {
             if let Some(result) = self.shared.result.lock().await.take() {
@@ -158,8 +122,6 @@ impl AnthropicCallbackServer {
     }
 }
 
-/// One browser request: read it, answer it, settle the login only on
-/// a matching redirect.
 async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShared, state: &str) {
     let Some(request) = read_request_head(&mut stream).await else {
         let _ = write_response(
@@ -188,8 +150,6 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
         return;
     }
     let query = target.split_once('?').map_or("", |(_, query)| query);
-    // The OAuth error response is checked before the parameters: the
-    // provider answered, the login did not complete.
     if let Some(error) = query_param(query, "error") {
         let _ = write_response(
             &mut stream,
@@ -237,8 +197,6 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
     .await;
 }
 
-/// Read one request head, accumulating until the blank line (a
-/// fragmented browser request parses the same as a whole one).
 async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
     let mut head = Vec::with_capacity(1024);
     let mut buffer = [0u8; 8192];
@@ -247,8 +205,6 @@ async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String>
             return Some(String::from_utf8_lossy(&head).to_string());
         }
         if head.len() >= buffer.len() {
-            // An oversized head: parse what arrived; the route checks
-            // reject it.
             return Some(String::from_utf8_lossy(&head).to_string());
         }
         let read = stream.read(&mut buffer).await.ok()?;
@@ -273,7 +229,6 @@ async fn write_response(
     stream.flush().await
 }
 
-/// One decoded query parameter (`+` as space, percent-decoded).
 fn query_param(query: &str, name: &str) -> Option<String> {
     for pair in query.split('&') {
         if pair.is_empty() {
@@ -320,8 +275,6 @@ fn escape_html(value: &str) -> String {
     out
 }
 
-/// The callback pages: a dark minimal page carrying the login's
-/// outcome; the TS flow's wording rides the messages and details.
 fn render_page(title: &str, message: &str, details: Option<&str>) -> String {
     let details_html = details
         .map(|details| {
@@ -430,8 +383,6 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
         assert!(response.contains("Anthropic authentication did not complete"));
         assert!(response.contains("Error: access_denied"));
-        // A non-matching response never settles the login; the cancel
-        // does.
         server.cancel().await;
         assert!(server.wait_for_code().await.is_none());
     }
@@ -454,17 +405,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_bound_port_fails_the_start_clearly() {
-        // The registered port is occupied, so the login fails (TS
-        // rejects the server promise with the bind error). Skip when
-        // the port was already busy before this test — the blocker
-        // cannot stage the bind-failure path on a held port.
         let Ok(blocker) = std::net::TcpListener::bind(("127.0.0.1", CALLBACK_PORT)) else {
             return;
         };
         let error = AnthropicCallbackServer::start("the-state").unwrap_err();
         assert!(error.contains("port 53692"), "{error}");
-        // The in-use failure is OS-phrased (EADDRINUSE on Unix,
-        // WSAEADDRINUSE on Windows).
         #[cfg(unix)]
         assert!(error.contains("Address already in use"), "{error}");
         #[cfg(windows)]
@@ -475,15 +420,11 @@ mod tests {
         drop(blocker);
     }
 
-    /// The missed-notification regression: a settle landing between the wait's empty-slot check and
-    /// its `notified` registration still wakes (the `notify_one` permit). A `notify_waiters` settle
-    /// would hang here.
     #[tokio::test]
     async fn a_settle_in_the_registration_window_still_wakes() {
         let server = AnthropicCallbackServer::bind("127.0.0.1", 0, "the-state")
             .expect("a free loopback port binds");
         let shared = &server.shared;
-        // The settle lands before the wait registers.
         shared
             .settle(Some(CallbackCode {
                 code: "the-code".to_string(),
@@ -504,8 +445,6 @@ mod tests {
             query_param("code=a+b&state=2", "code"),
             Some("a b".to_string())
         );
-        // TS `URLSearchParams` keeps the bare key with an empty value
-        // (`""` is falsy in the flow's missing-params check).
         assert_eq!(query_param("code&state=2", "code"), Some(String::new()));
     }
 }

@@ -1,14 +1,3 @@
-//! The built-in tool handler table.
-//!
-//! Hermes dispatches a model function call through a table of handlers
-//! (`model_tools.py:handle_function_call`). Phoenix does the same: every built-in tool is a
-//! [`ToolHandler`], and the registry looks the handler up by name instead of matching one
-//! long arm per tool.
-//!
-//! A handler is stateless: it receives the registry and the call, and returns the output.
-//! The registry stays the owner of policy, approval, timeouts and output bounds, so a
-//! handler can only decide *what* the tool does, never *whether* it may run.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -21,46 +10,26 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{ApprovalState, InvocationContext, Origin, ToolRegistry};
 
-/// The future a handler returns.
 pub type HandlerFuture<'a> = Pin<Box<dyn Future<Output = ToolOutput> + Send + 'a>>;
 
-/// Everything a handler needs besides the tool arguments.
 pub struct HandlerRequest<'a> {
-    /// The registry that owns the tool. The handler reads its jail, store and services
-    /// from here.
     pub registry: &'a ToolRegistry,
-    /// The name the model asked for. A handler may serve more than one name.
     pub name: &'a str,
-    /// The arguments the model supplied.
     pub arguments: &'a Value,
-    /// The committed patch delta a write handler may fill in.
     pub patch_delta: &'a mut Option<AppliedPatch>,
-    /// The approval state the call carried.
     pub approval: ApprovalState,
-    /// The thread and run the call belongs to.
     pub invocation: InvocationContext,
-    /// Cancelling this token stops the call.
-    ///
-    /// A handler that reaches other tools passes a child of it on, so that cancelling the
-    /// outer call stops the inner ones too.
     pub cancellation: CancellationToken,
-    /// Where the call came from. It decides how the capability is gated.
     pub origin: Origin,
-    /// Trusted request-scoped process variables, kept out of model arguments and transcripts.
     pub environment_overrides: BTreeMap<String, String>,
-    /// Whether this trusted call should return the process ID immediately.
     pub process_start_only: bool,
 }
 
-/// One built-in tool implementation.
 pub trait ToolHandler: Send + Sync {
-    /// The tool names this handler serves.
     fn names(&self) -> &'static [&'static str];
-    /// Run the tool.
     fn call<'a>(&self, request: HandlerRequest<'a>) -> HandlerFuture<'a>;
 }
 
-/// Define a handler for one or more tool names, backed by a body function.
 macro_rules! builtin_handler {
     ($struct_name:ident, [$($tool:expr),+ $(,)?], $body:path) => {
         struct $struct_name;
@@ -718,7 +687,6 @@ builtin_handler!(
 builtin_handler!(ToolCall, [crate::tool_search::TOOL_CALL_NAME], tool_call);
 builtin_handler!(CodeMode, [crate::code_mode::CODE_MODE_TOOL], code_mode);
 
-/// Every built-in handler, in table order.
 fn all() -> Vec<Box<dyn ToolHandler>> {
     vec![
         FsRead::instance(),
@@ -776,14 +744,9 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
     ]
 }
 
-/// The handler for a built-in tool name, if there is one.
-///
-/// The table is built once. A name that is not in it is either a plugin, an MCP tool or
-/// an external plugin tool, which the registry resolves by prefix.
 pub fn builtin_handler(name: &str) -> Option<&'static dyn ToolHandler> {
     static TABLE: OnceLock<Vec<(&'static str, &'static dyn ToolHandler)>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
-        // The handlers are stateless, so the table can live for the life of the process.
         let handlers: &'static [Box<dyn ToolHandler>] = Box::leak(all().into_boxed_slice());
         let mut entries = Vec::new();
         for handler in handlers {
@@ -799,7 +762,6 @@ pub fn builtin_handler(name: &str) -> Option<&'static dyn ToolHandler> {
         .map(|(_, handler)| *handler)
 }
 
-/// Every tool name the built-in table serves, sorted.
 pub fn builtin_names() -> Vec<&'static str> {
     let mut names: Vec<&'static str> = all()
         .iter()
@@ -851,18 +813,12 @@ mod tests {
 
     #[test]
     fn the_catalogue_covers_the_upstream_core_list() {
-        // The upstream core list is `toolsets.py::_HERMES_CORE_TOOLS` at 0b10b9f8: 51
-        // names. Every one of them is served here, except the four that are deliberately
-        // excluded (they need a desktop session, third-party credentials, a
-        // site-credential vault, or arbitrary script in the page) and `clarify`, which the
-        // agent owns because it parks the run for the operator's answer.
         const EXCLUDED: &[&str] = &[
             "computer_use",
             "manage_connections",
             "browser_vault",
             "browser_exec",
         ];
-        // The agent owns these two: they are not tool-registry entries.
         const AGENT_OWNED: &[&str] = &["clarify", "delegate_task"];
         let upstream = [
             "web_search",
@@ -922,7 +878,6 @@ mod tests {
             51,
             "the upstream core list changed; re-audit the exclusions"
         );
-        // The upstream names that Phoenix renames map onto a Phoenix tool.
         let renamed: &[(&str, &str)] = &[
             ("terminal", "shell_exec"),
             ("process_manage", "process_manage"),
@@ -951,8 +906,6 @@ mod tests {
             ("kanban_attach_url", "kanban_attach_url"),
             ("kanban_attachments", "kanban_attachments"),
         ];
-        // The board tools are plugin tools: they need the store, which the built-in table
-        // does not own. They are served by the plugin registry instead.
         let dir = tempfile::tempdir().unwrap();
         let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("audit.db")).unwrap();
         let board: std::collections::BTreeSet<String> = crate::kanban::KanbanTool::all(store)
@@ -979,8 +932,6 @@ mod tests {
             }
             assert!(served(name), "the upstream tool `{name}` has no handler");
         }
-        // `clarify` and `delegate_task` belong to the agent, not to the tool registry: the
-        // first parks the run for the operator's answer, the second dispatches a child run.
         for name in AGENT_OWNED {
             assert!(
                 builtin_handler(name).is_none() && !board.contains(*name),

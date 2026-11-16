@@ -1,20 +1,3 @@
-//! Company operations: org lifecycle, production line, attendance, board sync, groups.
-//!
-//! Alpha's `/api/company/*` is the operating system of a synthetic company: an org that
-//! can be paused, a production line that accepts and advances work, attendance that is
-//! pulsed and healed, a kanban board that can be synchronised, and internal group
-//! channels.
-//!
-//! This module **extends the same durable records** `parity::office` already serves
-//! (`company_board`, `company_attendance`): the board here is the same board the
-//! `/api/company/kanban/tasks` routes read, so a card moved by one surface is visible
-//! in the other. New state (org lifecycle, production line, channels, digest) lives in
-//! its own ledger collections.
-//!
-//! Attendance healing is a real repair: `check-and-heal` re-derives who is present from
-//! the recorded heartbeats, drops entries whose heartbeat is stale, and journals what it
-//! changed. It is not a no-op and it never invents a presence.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
@@ -45,10 +28,8 @@ const CHANNEL_MESSAGE: &str = "company_channel_message";
 const JOURNAL: &str = "company_evolution_journal";
 const RETRO: &str = "company_retrospective";
 
-/// Columns shared with `parity::office`.
 const COLUMNS: [&str; 4] = ["backlog", "in_progress", "review", "done"];
 
-/// The company routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/company/bootstrap", post(bootstrap))
@@ -662,8 +643,6 @@ async fn line_advance(
         Err(response) => return response,
     };
     let mut moved = Value::Null;
-    // Each array is borrowed in its own scope: holding three `&mut` into the same
-    // document at once is what the borrow checker (correctly) refused.
     match mutate(&ledger, LINE, LINE_ID, |current| {
         for key in ["queued", "in_progress", "completed"] {
             if !current.get(key).map(Value::is_array).unwrap_or(false) {
@@ -1189,7 +1168,6 @@ async fn archetypes(State(state): State<AppState>, principal: Principal) -> Resp
     if let Err(response) = ledger_for(&state, &principal) {
         return response;
     }
-    // The archetype taxonomy is code (a fixed vocabulary), not operator configuration.
     let rows = [
         (
             "software",

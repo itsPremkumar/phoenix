@@ -1,5 +1,3 @@
-//! Domain models for the Projects plugin.
-
 pub mod crew;
 pub mod decisions;
 pub mod events;

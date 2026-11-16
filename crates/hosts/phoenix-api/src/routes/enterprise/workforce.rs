@@ -1,10 +1,3 @@
-//! The workforce routes: bot configuration, the organisation chart, swarm execution and the
-//! subagent control plane.
-//!
-//! These complement the core `/api/bots` and `/api/swarms` routes. Two rules hold throughout:
-//! a declared capability may only *narrow* what a bot may do, and a proposal never changes
-//! the active profile.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
@@ -25,10 +18,8 @@ use crate::routes::parity::{conflict, map_error, not_found, ok};
 use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
 use phoenix_security::identity::Principal;
 
-/// The workforce routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Bot configuration.
         .route(
             "/api/bots/{bot_id}/capabilities",
             get(bot_capabilities).put(set_bot_capabilities),
@@ -80,7 +71,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/screen/takeover", post(bot_screen_takeover))
         .route("/api/bots/{bot_id}/screen/handback", post(bot_screen_handback))
         .route("/api/bots/{bot_id}/skills/distill", post(bot_skill_distill))
-        // Organisation-wide views.
         .route("/api/bots/departments", get(bot_departments))
         .route("/api/bots/events", get(bot_events))
         .route("/api/bots/health/overview", get(bot_health_overview))
@@ -106,7 +96,6 @@ pub fn router() -> Router<AppState> {
             "/api/bots/work-discovery/match",
             post(bot_work_discovery_match),
         )
-        // Swarm execution.
         .route("/api/swarms/{swarm_id}/expand", post(swarm_expand))
         .route("/api/swarms/{swarm_id}/replan", post(swarm_replan))
         .route("/api/swarms/{swarm_id}/step", post(swarm_step))
@@ -132,7 +121,6 @@ pub fn router() -> Router<AppState> {
             "/api/swarms/{swarm_id}/tasks/{task_id}/complete",
             post(swarm_task_complete),
         )
-        // The subagent control plane.
         .route("/api/subagents", get(list_subagents).post(create_subagent))
         .route(
             "/api/subagents/{name}",
@@ -168,9 +156,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Company employment lookup used by the bot detail view. Company documents
-/// are read from the owner-scoped Company OS repository; missing SurrealDB
-/// configuration is an explicit service error, never an empty result.
 async fn bot_companies(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -211,8 +196,6 @@ async fn bot_companies(
     })).into_response()
 }
 
-/// Project membership lookup used by the bot detail view. Project and crew
-/// rows are fetched through the authenticated owner's project repository.
 async fn bot_projects(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -270,10 +253,8 @@ async fn bot_projects(
     })).into_response()
 }
 
-/// Body of `PUT /api/bots/{bot_id}/capabilities`.
 #[derive(Debug, Deserialize)]
 pub struct Capabilities {
-    /// The declared capabilities. A declared capability may only narrow the bot's permissions.
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub toolsets: Vec<String>,
@@ -281,17 +262,12 @@ pub struct Capabilities {
     pub skills: Vec<String>,
 }
 
-/// Body of `PUT /api/bots/{bot_id}/subagent-preset`.
-///
-/// `null` clears the selection. A non-null identifier must be contributed by an active
-/// subagent preset plugin; the bot's existing metadata is otherwise preserved.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotSubagentPresetSelection {
     pub preset_id: Value,
 }
 
-/// Body of `PUT /api/bots/{bot_id}/model-config`.
 #[derive(Debug, Deserialize)]
 pub struct ModelConfig {
     pub model: String,
@@ -301,7 +277,6 @@ pub struct ModelConfig {
     pub params: Option<Value>,
 }
 
-/// Body of `POST /api/bots/{bot_id}/routines`.
 #[derive(Debug, Deserialize)]
 pub struct CreateRoutine {
     pub name: String,
@@ -311,7 +286,6 @@ pub struct CreateRoutine {
     pub trigger: Option<Value>,
 }
 
-/// Body of `POST /api/subagents`.
 #[derive(Debug, Deserialize)]
 pub struct CreateSubagent {
     pub name: String,
@@ -323,7 +297,6 @@ pub struct CreateSubagent {
     pub parent_run_id: Option<String>,
 }
 
-/// Body of `PUT /api/subagents/{name}`.
 #[derive(Debug, Deserialize)]
 pub struct UpdateSubagent {
     #[serde(default)]
@@ -334,19 +307,13 @@ pub struct UpdateSubagent {
     pub state: Option<String>,
 }
 
-/// Query for the paged listings.
 #[derive(Debug, Deserialize)]
 pub struct LimitQuery {
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-// ---- bot configuration ----------------------------------------------------
-
 async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    // The capability scope is the bot's business, and it used to be written out
-    // twice: once here and once in the bot crate, with the same hard-coded
-    // capability list and the same hard-coded memory scope. There is one now.
     match state.bot_service().get_capabilities(&bot_id).await {
         Ok(caps) => Json(json!(caps)).into_response(),
         Err(error) => {
@@ -366,8 +333,6 @@ async fn set_bot_capabilities(
     if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
-    // The patch is the bot's own vocabulary now, so the host sends the same
-    // type the bot crate sends.
     let patch = phoenix_core::BotPatch {
         capabilities: Some(body.capabilities.clone()),
         toolsets: Some(body.toolsets.clone()),
@@ -895,12 +860,6 @@ async fn delete_bot_routine(
     }
 }
 
-/// Whether a routine's trigger says it is due now.
-///
-/// Interval triggers (`{"every_seconds": N}`) are due when
-/// `last change + N <= now`. Daily cron triggers are due when they have not
-/// run today. Anything unparseable is reported as not-due with the reason, so
-/// a malformed trigger is visible instead of silently never firing.
 fn routine_is_due(routine: &BotRoutineRow, now: chrono::DateTime<chrono::Utc>) -> (bool, String) {
     let trigger: Value = serde_json::from_str(&routine.trigger).unwrap_or(Value::Null);
     let kind = trigger
@@ -941,8 +900,6 @@ fn routine_is_due(routine: &BotRoutineRow, now: chrono::DateTime<chrono::Utc>) -
     }
 }
 
-/// `GET /api/bots/{bot}/routines/due` — the routines whose triggers say they
-/// should fire now, with the reason each is (or is not) due.
 async fn bot_routines_due(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -976,12 +933,6 @@ async fn bot_routines_due(
     .into_response()
 }
 
-/// `POST /api/bots/{bot}/routines/{name}/run` — fire a routine NOW.
-///
-/// The routine's steps are delivered into the bot's inbox as a structured
-/// `routine` message from the scheduler — the same inbox every other message
-/// uses — and the run counter is recorded. No new execution path, no approval
-/// bypass: the bot's next turn processes it like any other work item.
 async fn run_bot_routine(
     State(state): State<AppState>,
     Path((bot_id, routine_name)): Path<(String, String)>,
@@ -1047,7 +998,6 @@ async fn run_bot_routine(
         "scheduler",
         json!({ "routine": routine.name, "message_id": delivered.id }),
     );
-    // Push routine notification to any IM channels bound to this bot.
     let bound_channels: Vec<String> = state
         .store
         .kv_get(&format!("bot.channels.v1:{}", bot.id))
@@ -1096,11 +1046,6 @@ async fn run_bot_routine(
     .into_response()
 }
 
-/// The bot's state: whether it is running, paused, or finished.
-///
-/// The route used to be called `mode`, which meant three different things in
-/// this tree - the bot's lifecycle state, the focus mode the bot selects, and
-/// the chat-agent switch. It is `state` now, and the old path still answers.
 async fn bot_state(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
@@ -1118,9 +1063,6 @@ async fn bot_state(State(state): State<AppState>, Path(bot_id): Path<String>) ->
     .into_response()
 }
 async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    // The performance is measured, not asserted. It used to report a perfect
-    // score for a bot that had never run, while the query that totals a bot's
-    // real runs sat unused in the storage layer.
     let performance = match state.bot_service().get_performance(&bot_id).await {
         Ok(performance) => performance,
         Err(error) => {
@@ -1200,7 +1142,6 @@ async fn bot_smoke(State(state): State<AppState>, Path(bot_id): Path<String>) ->
     let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
-    // A smoke check reports what the bot is configured to do; it never runs the bot.
     let checks = vec![
         json!({"check": "has_soul", "ok": bot.soul.as_deref().is_some_and(|soul| !soul.trim().is_empty())}),
         json!({"check": "has_model", "ok": bot.model.is_some()}),
@@ -1229,19 +1170,10 @@ async fn bot_escalate(
     if reason.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the reason is required");
     }
-    // An escalation pauses the bot and records the reason; it never grants a capability.
     let _ = state.bots().pause_bot(&bot_id, reason, "operator").await;
     Json(json!({"bot_id": bot_id, "escalated": true, "reason": reason})).into_response()
 }
 
-/// The evolution engine: draft a soul revision proposal from what the bot has
-/// actually been doing.
-///
-/// The draft is deterministic — measured facts, not invented ones — and it
-/// proposes, never applies: the active profile is unchanged until an operator
-/// reviews the proposal through the profile-review route. A caller that
-/// already holds a model-drafted soul supplies it in `soul`; the engine then
-/// attaches the measured evidence rather than inventing text.
 async fn bot_evolve(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -1251,7 +1183,6 @@ async fn bot_evolve(
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
 
-    // ── the measured basis ────────────────────────────────────────────────
     let usage = state
         .store
         .bot_usage_totals(&bot.id)
@@ -1307,7 +1238,6 @@ async fn bot_evolve(
         focus.push("no runs recorded yet — the first evolution lands after the bot has worked".into());
     }
 
-    // ── the draft ─────────────────────────────────────────────────────────
     let mut evidence = json!({
         "runs": usage.runs,
         "input_tokens": usage.input_tokens,
@@ -1459,7 +1389,6 @@ async fn clone_bot_engine(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    // The clone engine reports what a clone would carry, without creating one.
     let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
@@ -1636,8 +1565,6 @@ async fn bot_dm_schema(State(_state): State<AppState>) -> Response {
     .into_response()
 }
 
-// ---- organisation-wide views ----------------------------------------------
-
 async fn bot_departments(State(state): State<AppState>) -> Response {
     let bots = state
         .store
@@ -1667,9 +1594,6 @@ pub struct BotEventsFilterQuery {
     pub target: Option<String>,
 }
 
-/// `GET /api/bots/roster` — the fleet as a roster: one row per bot with its
-/// latest inbox message and unread count, so a client renders previews,
-/// timestamps and badges without N+1 reads from every screen.
 async fn bot_roster(State(state): State<AppState>) -> Response {
     let bots = state
         .store
@@ -1717,7 +1641,6 @@ async fn bot_events(
     Query(query): Query<BotEventsFilterQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    // The organisation-wide view merges the events of every bot, newest first.
     let bots = state
         .store
         .list_bots(None, None, 1000)
@@ -1787,8 +1710,6 @@ async fn bot_events(
 }
 
 async fn bot_health_overview(State(state): State<AppState>) -> Response {
-    // The fleet's health is the bot's business. The host asks for it and keeps
-    // the shape its clients already read.
     let overview = match state.bot_service().get_health_overview().await {
         Ok(overview) => overview,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
@@ -1888,7 +1809,6 @@ async fn bot_organization_chart(State(state): State<AppState>) -> Response {
 }
 
 async fn bot_generate_org(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    // The generator proposes a structure; it does not create bots.
     let departments = body
         .get("departments")
         .and_then(Value::as_array)
@@ -2028,8 +1948,6 @@ async fn bot_work_discovery_match(
             description
         }
         Some(_) => return api_error(StatusCode::BAD_REQUEST, "task_description must be a string"),
-        // Preserve Phoenix's earlier capability-only request while preferring Alpha's
-        // task-description contract whenever it is supplied.
         None => match body.get("capability") {
             Some(Value::String(capability)) => capability.trim(),
             None | Some(Value::Null) => "",
@@ -2231,26 +2149,10 @@ fn work_discovery_tokens(text: &str) -> std::collections::HashSet<String> {
     tokens
 }
 
-// ---- swarm execution -------------------------------------------------------
-//
-// Alpha's `SwarmCoordinator.step` is the supervisor tick: budget gate, watchdog
-// reconciliation, deterministic auto-replan, stranded-task detection,
-// aggregation, and the ready queue. Phoenix implements the same tick against
-// its durable goal/task graph and swarm repository; the work itself stays with
-// the agent task worker, which claims ready tasks through lease-fenced
-// scheduler operations this tick never bypasses.
-
-/// Alpha's disclosed planning default for one node's duration, the straggler
-/// threshold basis before the plan has produced any measured sample.
 const SWARM_DEFAULT_DECLARED_SECONDS: f64 = 15.0;
 
-/// A running node that has outlived this multiple of the duration basis is
-/// reported as straggling. Advisory only: Phoenix has no speculative-backup
-/// execution to race a slow node with, and the response says so.
 const SWARM_STRAGGLER_FACTOR: f64 = 2.5;
 
-/// The plan document of a swarm's goal, or the default shape when none was
-/// persisted.
 fn swarm_plan_doc(goal: &GoalRow) -> Value {
     goal.plan
         .as_deref()
@@ -2267,7 +2169,6 @@ fn swarm_plan_u64(plan: &Value, key: &str, default: u64) -> u64 {
     plan.get(key).and_then(Value::as_u64).unwrap_or(default)
 }
 
-/// Seconds between two RFC-3339 stamps, when both parse.
 fn swarm_duration_seconds(started_at: Option<&str>, ended_at: Option<&str>) -> Option<f64> {
     let start = chrono::DateTime::parse_from_rfc3339(started_at?).ok()?;
     let end = chrono::DateTime::parse_from_rfc3339(ended_at?).ok()?;
@@ -2275,7 +2176,6 @@ fn swarm_duration_seconds(started_at: Option<&str>, ended_at: Option<&str>) -> O
     (seconds > 0.0).then_some(seconds)
 }
 
-/// The task repository, or the 503 every durable goal-graph surface answers.
 fn swarm_task_repo(state: &AppState, owner: &str) -> Result<Arc<dyn TaskRepository>, Response> {
     let repository = state.task_repository.clone().ok_or_else(|| {
         api_error(
@@ -2286,7 +2186,6 @@ fn swarm_task_repo(state: &AppState, owner: &str) -> Result<Arc<dyn TaskReposito
     Ok(repository.scoped_to(owner))
 }
 
-/// One swarm's tasks plus their dependency edges, resolved together.
 async fn swarm_task_graph(
     tasks: &Arc<dyn TaskRepository>,
     goal_id: GoalId,
@@ -2322,12 +2221,6 @@ fn swarm_task_terminal(state_word: &str) -> bool {
     matches!(state_word, "completed" | "failed" | "cancelled" | "skipped")
 }
 
-/// The supervisor tick for one swarm.
-///
-/// This is the Phoenix port of Alpha's `coordinator.step`: the durable
-/// lease-expiry reconciliation, budget gate, watchdog straggler report,
-/// deterministic auto-replan, blocked-dependency detection, aggregation, and
-/// the ready queue — in that order, matching Alpha's precedence.
 async fn swarm_supervisor_tick(
     state: &AppState,
     owner: &str,
@@ -2345,7 +2238,6 @@ async fn swarm_supervisor_tick(
         }
     };
     if swarm.state != SwarmState::Running.as_str() {
-        // Alpha answers a non-running swarm with its status and no dispatch.
         return Ok(json!({
             "status": swarm.state,
             "swarm_id": swarm.id,
@@ -2375,10 +2267,6 @@ async fn swarm_supervisor_tick(
         }
     };
     let plan = swarm_plan_doc(&goal);
-    // Alpha's consensus gate: a swarm that required consensus stays held out
-    // of dispatch until the recorded consensus result is `approved`. The
-    // result lives in the newest `swarm_consensus` ledger record, because the
-    // goal's plan document cannot be rewritten mid-flight.
     if swarm_plan_bool(&plan, "requires_consensus") {
         let consensus = newest_swarm_consensus(state, owner, &swarm.id).await;
         let approved = consensus
@@ -2411,9 +2299,6 @@ async fn swarm_supervisor_tick(
     }
     let (mut rows, mut deps) = swarm_task_graph(&tasks, goal_id).await?;
 
-    // 1. Lease reconciliation. Phoenix's task claims carry real leases; the
-    //    storage layer's recovery requeues exactly the expired ones, which is
-    //    the honest counterpart of Alpha's lease-expiry watchdog branch.
     let lease_recovered = tasks.recover_expired_task_leases().await.unwrap_or(0);
     if lease_recovered > 0 {
         rows = tasks
@@ -2422,7 +2307,6 @@ async fn swarm_supervisor_tick(
             .map_err(phoenix_error)?;
     }
 
-    // 2. Budget gate. Alpha cancels every live task when the budget is gone.
     let max_failures = swarm_plan_u64(&plan, "max_consecutive_failures", 0);
     let failed_count = rows
         .iter()
@@ -2471,9 +2355,6 @@ async fn swarm_supervisor_tick(
         }));
     }
 
-    // 3. Watchdog straggler report. The threshold basis is the larger of what
-    //    completed tasks actually measured and Alpha's declared 15s default,
-    //    so one fast completion cannot redefine the whole plan as fast.
     let measured: Vec<f64> = rows
         .iter()
         .filter(|row| row.state == TaskState::Completed.as_str())
@@ -2509,15 +2390,6 @@ async fn swarm_supervisor_tick(
                 "elapsed_seconds": (elapsed * 1000.0).round() / 1000.0,
                 "attempts": row.attempts,
             }));
-            // Speculative racing, bounded the way Phoenix's lease model
-            // supports: a straggler past 2x the threshold with attempts
-            // remaining and auto_replan enabled is requeued, so the worker
-            // pool can claim a second attempt while the first worker is still
-            // live. The first terminal result wins — the loser's completion is
-            // fenced by its stale lease, which is the storage layer's own
-            // fence. Alpha's backup instead keeps the original lease alive and
-            // runs a second worker under the same task id; Phoenix's fence
-            // makes that a requeue, and the difference is disclosed.
             if elapsed > threshold * 2.0
                 && (row.attempts as u64) < (row.max_attempts as u64)
                 && swarm_plan_bool(&plan, "auto_replan")
@@ -2552,12 +2424,6 @@ async fn swarm_supervisor_tick(
         }
     }
 
-    // 4. Deterministic auto-replan. Alpha's rule: a failed task stays failed as
-    //    an audit record; a fresh repair task carries the objective with the
-    //    failure attached, and dependents are redirected to the repair. The
-    //    durable repair rows are themselves the replan budget: each one is
-    //    titled `Repair: …`, so the count of live repairs is read back from the
-    //    task table instead of a counter nothing could persist mid-flight.
     let mut replanned: Vec<String> = Vec::new();
     let mut repaired_failed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let auto_replan = swarm_plan_bool(&plan, "auto_replan");
@@ -2619,8 +2485,6 @@ async fn swarm_supervisor_tick(
                 tracing::warn!(swarm_id = %swarm.id, %error, "auto-replan repair task could not be inserted");
                 break;
             }
-            // Redirect dependents: every task waiting on the dead attempt now
-            // waits on the repair instead.
             for (child_id, child_deps) in &deps {
                 if !child_deps.iter().any(|dep| dep == &failed_task.id) {
                     continue;
@@ -2662,19 +2526,12 @@ async fn swarm_supervisor_tick(
             replans_used += 1;
         }
         if !replanned.is_empty() {
-            // Repairs changed the graph; reload it so the later stages of this
-            // tick read the post-repair truth.
             let (refreshed_rows, refreshed_deps) = swarm_task_graph(&tasks, goal_id).await?;
             rows = refreshed_rows;
-            // `deps` is rebuilt below for the blocked scan.
             deps = refreshed_deps;
         }
     }
 
-    // 5. Blocked-dependency detection. A pending task whose dependency failed
-    //    (and was not repaired) can never run; Alpha fails unrunnable tasks,
-    //    Phoenix marks them blocked, which is the state its worker vocabulary
-    //    actually has, and the tick reports the list either way.
     let repaired: std::collections::BTreeSet<&str> =
         repaired_failed.iter().map(String::as_str).collect();
     let mut blocked = Vec::new();
@@ -2709,9 +2566,6 @@ async fn swarm_supervisor_tick(
         }
     }
 
-    // 6. Aggregation. Every task terminal means the swarm is finished: the
-    //    goal and the swarm move to their terminal state and the per-task
-    //    results become the swarm result, bounded like Alpha's aggregator.
     let live = rows
         .iter()
         .filter(|row| !swarm_task_terminal(&row.state))
@@ -2783,9 +2637,6 @@ async fn swarm_supervisor_tick(
         }));
     }
 
-    // 7. Ready queue. Phoenix's dispatcher is the agent task worker; the tick
-    //    reports what is claimable instead of pretending it dispatched model
-    //    work.
     let mut ready = Vec::new();
     for row in &rows {
         if !matches!(row.state.as_str(), "pending" | "waiting_dependency") {
@@ -2823,9 +2674,6 @@ async fn swarm_supervisor_tick(
     }))
 }
 
-/// The swarm projection used inside tick results (the full `swarm_json` helper
-/// lives in the crate's workforce module; this is the bounded view the tick
-/// needs).
 fn swarm_json_route(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
     json!({
         "id": row.id,
@@ -2836,7 +2684,6 @@ fn swarm_json_route(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
     })
 }
 
-/// `POST /api/swarms/{swarm_id}/step` — advance one supervisor tick.
 async fn swarm_step(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -2849,12 +2696,6 @@ async fn swarm_step(
     }
 }
 
-/// `POST /api/swarms/supervise` — one bounded supervisor sweep over every
-/// running swarm. There is no internal background loop: wiring this endpoint to
-/// a scheduled job is how an installation makes supervision continuous, and the
-/// response discloses that.
-/// The body of `POST /api/swarms/{id}/consensus` — Alpha's explicit vote
-/// evaluation against the swarm's persisted plan.
 #[derive(Debug, Deserialize)]
 struct SwarmConsensusBody {
     votes: Vec<phoenix_orchestrator::consensus::ConsensusVote>,
@@ -2862,10 +2703,6 @@ struct SwarmConsensusBody {
     policy: Option<phoenix_orchestrator::consensus::ConsensusPolicy>,
 }
 
-/// `POST /api/swarms/{swarm_id}/consensus` — evaluate explicit votes with
-/// quorum, threshold, and evidence disclosure, and persist the result on the
-/// swarm's plan. A swarm created with `requires_consensus` stays held out of
-/// dispatch until this record says `approved`.
 async fn swarm_consensus(
     State(state): State<AppState>,
     principal: Principal,
@@ -2922,10 +2759,6 @@ async fn swarm_consensus(
     let result = phoenix_orchestrator::consensus::evaluate_consensus(&body.votes, &policy);
     plan["consensus"] = serde_json::to_value(&result).unwrap_or(Value::Null);
     plan["consensus_evaluated_at"] = json!(crate::routes::iso_now());
-    // The consensus result travels in the plan document, which is what the
-    // supervisor tick and run-async read. The goal row's plan cannot be
-    // rewritten in place mid-flight, so the result is persisted as an
-    // append-only ledger record and re-read from the newest one.
     let ledger = state.capability_ledger.clone();
     let mut persisted_warning: Option<String> = None;
     if let Some(ledger) = ledger {
@@ -2980,7 +2813,6 @@ async fn swarm_consensus(
     ok(response)
 }
 
-/// The newest consensus record for one swarm, when one exists.
 async fn newest_swarm_consensus(state: &AppState, owner: &str, swarm_id: &str) -> Option<Value> {
     let ledger = state.capability_ledger.clone()?;
     let ledger = ledger.scoped_to(owner);
@@ -2989,8 +2821,6 @@ async fn newest_swarm_consensus(state: &AppState, owner: &str, swarm_id: &str) -
     Some(record.body)
 }
 
-/// The consensus body for an arbitrary caller context (tail.rs's run-async),
-/// returning the stored record body when one exists.
 pub(crate) async fn newest_swarm_consensus_body(
     state: &AppState,
     owner: &str,
@@ -2999,10 +2829,6 @@ pub(crate) async fn newest_swarm_consensus_body(
     newest_swarm_consensus(state, owner, swarm_id).await
 }
 
-/// `GET /api/swarms/recovery` — the inventory of partial swarm creates: goals
-/// left in `planning` with a persisted task graph but no swarm bound to them.
-/// Alpha's recovery story is the same shape: a partial create leaves a
-/// planning goal, and the operator decides whether to finish or drop it.
 async fn swarm_recovery_inventory(State(state): State<AppState>, principal: Principal) -> Response {
     let owner = memory_owner_for_principal(&principal);
     let tasks = match swarm_task_repo(&state, &owner) {
@@ -3048,15 +2874,11 @@ async fn swarm_recovery_inventory(State(state): State<AppState>, principal: Prin
     }))
 }
 
-/// The body of `POST /api/swarms/recovery/{goal_id}`.
 #[derive(Debug, Deserialize)]
 struct SwarmRecoveryBody {
-    /// `register` completes the swarm binding from the persisted task graph;
-    /// `discard` removes the planning goal.
     action: String,
 }
 
-/// `POST /api/swarms/recovery/{goal_id}` — finish or drop one partial create.
 async fn swarm_recover(
     State(state): State<AppState>,
     principal: Principal,
@@ -3140,8 +2962,6 @@ async fn swarm_recover(
             }))
         }
         "discard" => {
-            // Only a planning goal with no bound swarm may be dropped: the
-            // task graph it carries was never dispatched.
             let bound = match swarms.list_swarms(Some(goal_id), None, 1).await {
                 Ok(bound) => bound,
                 Err(error) => return phoenix_error(error),
@@ -3202,40 +3022,25 @@ async fn swarm_supervise(State(state): State<AppState>, principal: crate::Princi
     .into_response()
 }
 
-/// The body of `/api/swarms/{id}/expand` and `/replan` — Alpha's
-/// `SwarmExpandRequest`, with Phoenix's task-count revision fence.
 #[derive(Debug, Deserialize)]
 struct SwarmExpandBody {
     #[serde(default)]
     new_tasks: Option<Vec<Value>>,
     #[serde(default)]
     parent_task_id: Option<String>,
-    /// Alpha fences on the plan revision; Phoenix fences on the task count the
-    /// caller read, which is the quantity a concurrent expansion changes.
     #[serde(default)]
     expected_revision: Option<u64>,
     #[serde(default)]
     reason: Option<String>,
 }
 
-/// One validated task addition.
 struct SwarmExpansion {
     client_key: String,
     task_id: TaskId,
     row: TaskRow,
-    /// Dependency keys as the caller wrote them: either an existing task id or
-    /// the client key of another task in this same expansion.
     dependencies: Vec<String>,
 }
 
-/// `POST /api/swarms/{swarm_id}/expand` — inject validated tasks into the
-/// active DAG. Alpha's `/replan` is an explicit alias of the same transition.
-///
-/// The whole candidate graph is validated in memory before any write, so a
-/// malformed expansion has no partial effect; the durable plan-document
-/// rewrite Alpha performs is not available mid-flight here (Phoenix's atomic
-/// plan application refuses once tasks exist), so the executable truth is the
-/// task table and the audit trail is the swarm checkpoint stream.
 async fn swarm_expand_inner(
     state: AppState,
     principal: crate::Principal,
@@ -3276,8 +3081,6 @@ async fn swarm_expand_inner(
         Err(response) => return response,
     };
 
-    // Alpha raises a validation error for an empty or malformed additions list
-    // before anything else is examined.
     let new_tasks = match body.new_tasks {
         Some(tasks) if !tasks.is_empty() => tasks,
         Some(_) => {
@@ -3299,16 +3102,12 @@ async fn swarm_expand_inner(
             "an expansion may add at most 32 tasks at once",
         );
     }
-    // Phoenix's hard task-graph ceiling; Alpha bounds the same thing through
-    // its max_tasks budget, which is checked below as well.
     if rows.len() + new_tasks.len() > 64 {
         return api_error(
             StatusCode::CONFLICT,
             "dynamic expansion exceeds the 64-task plan limit",
         );
     }
-    // The revision fence: the caller read a task count; if the count moved,
-    // somebody else changed the graph and the caller must reload.
     if let Some(expected) = body.expected_revision {
         if expected != rows.len() as u64 {
             return api_error(
@@ -3321,7 +3120,6 @@ async fn swarm_expand_inner(
             );
         }
     }
-    // Alpha's max_tasks budget, read from the goal's persisted budget.
     let goal = match tasks.get_goal(goal_id).await {
         Ok(Some(goal)) => goal,
         Ok(None) => {
@@ -3458,8 +3256,6 @@ async fn swarm_expand_inner(
             dependencies: dependency_keys,
         });
     }
-    // Parent validation runs after the additions are keyed: Alpha allows the
-    // parent to be a task this same request introduces.
     if let Some(parent) = body
         .parent_task_id
         .as_deref()
@@ -3474,9 +3270,6 @@ async fn swarm_expand_inner(
         }
     }
 
-    // Resolve every dependency to a concrete task id now that the additions
-    // are keyed, and validate the complete candidate graph in memory before
-    // any write: a malformed expansion must have no partial effect.
     let mut candidate = deps.clone();
     let mut new_rows: Vec<TaskRow> = Vec::with_capacity(additions.len());
     let mut resolved: Vec<(TaskId, Vec<TaskId>)> = Vec::with_capacity(additions.len());
@@ -3524,10 +3317,6 @@ async fn swarm_expand_inner(
         );
     }
 
-    // Install. The inserts are individually simple writes; the whole-candidate
-    // validation above is what keeps a malformed expansion from half-landing,
-    // and a failed write leaves the earlier rows recoverable by re-running the
-    // expansion against the surviving graph.
     let mut added_ids = Vec::with_capacity(new_rows.len());
     for row in &new_rows {
         if let Err(error) = tasks.insert_task(row).await {
@@ -3558,8 +3347,6 @@ async fn swarm_expand_inner(
             );
         }
     }
-    // Alpha's aggregator coupling: every new task becomes an input to the
-    // plan's synthesis/gather node, when the topology built one.
     let plan = swarm_plan_doc(&goal);
     let reduce_mode = matches!(
         plan.get("mode").and_then(Value::as_str),
@@ -3631,8 +3418,6 @@ async fn swarm_expand(
     swarm_expand_inner(state, principal, swarm_id, body).await
 }
 
-/// `POST /api/swarms/{swarm_id}/replan` — Alpha's explicit alias for a
-/// validated mid-flight replan.
 async fn swarm_replan(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -3647,9 +3432,6 @@ async fn swarm_incidents(
     principal: crate::Principal,
     Path(swarm_id): Path<String>,
 ) -> Response {
-    // Ownership is proved before the incident page is read. The incident rows
-    // themselves still live in the SQLite compatibility store; that is a storage
-    // migration item, but it must not also be a cross-owner read.
     let swarm = match crate::workforce::swarm_or_404(&state, &swarm_id, &principal).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
@@ -3681,7 +3463,6 @@ async fn swarm_leader(
         Ok(members) => members,
         Err(error) => return phoenix_error(error),
     };
-    // The leader is the first active member; a swarm without members has no leader.
     let leader = members
         .iter()
         .find(|member| member.state == "active")
@@ -3717,18 +3498,13 @@ async fn swarm_memory(
     .into_response()
 }
 
-/// Observation window for the event stream.
 #[derive(Deserialize)]
 struct SwarmEventsStreamQuery {
     timeout_seconds: Option<u64>,
 }
 
-/// How often the stream re-reads the durable journal. Alpha polls its in-process
-/// bus every 250 ms; Phoenix halves that rate because every poll is a datastore
-/// read, and the same change is visible within half a second.
 const SWARM_EVENT_STREAM_POLL_MS: u64 = 500;
 
-/// Alpha's default observation window, used when the caller asks for none.
 const SWARM_EVENT_STREAM_WINDOW_SECONDS: u64 = 60;
 
 async fn swarm_metrics(
@@ -3746,13 +3522,6 @@ async fn swarm_metrics(
     }
 }
 
-/// `GET /api/swarms/{swarm_id}/events/stream` — Alpha's server-sent event log.
-///
-/// Every frame is a change notification: a row in Alpha's event vocabulary
-/// (`event: <event_type>`), followed by a terminal `event: end` once the swarm
-/// reaches a verdict or the observation window closes. A clean close without
-/// `end` means the window expired, never that the swarm finished — the client
-/// re-reads the swarm before deciding otherwise.
 async fn swarm_events_stream(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -3780,9 +3549,6 @@ async fn swarm_events_stream(
                 Ok(mut events) => {
                     events.sort_by_key(|event| event.seq);
                     for event in events.iter() {
-                        // Compare against a copy: the loop body advances `cursor`,
-                        // so a filtering closure holding it would borrow for the
-                        // whole iteration.
                         let sequence = event.seq;
                         if sequence <= cursor {
                             continue;
@@ -3830,15 +3596,11 @@ async fn swarm_events_stream(
                 }
             }
             if tokio::time::Instant::now() + poll >= deadline {
-                // The window closed without a terminal verdict. Closing the
-                // stream is the honest signal; the client re-reads the swarm.
                 return;
             }
             tokio::time::sleep(poll).await;
         }
     };
-    // No keep-alive comments: every frame this stream sends is either a real
-    // event or the terminal `end`, which is the contract the shared UI reads.
     let mut response = Sse::new(body).into_response();
     response.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
@@ -3928,8 +3690,6 @@ async fn swarm_evaluate(
         return Json(json!(decision)).into_response();
     }
 
-    // Preserve Phoenix's former status projection for clients that identify an
-    // existing swarm instead of asking Alpha's goal-feasibility question.
     let owner = crate::memory_owner_for_principal(&principal);
     let swarms = match state
         .swarms()
@@ -3990,8 +3750,6 @@ async fn swarm_task_complete(
     }))
     .into_response()
 }
-
-// ---- the subagent control plane -------------------------------------------
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
     let subagents = state.managed_subagents().list().await.unwrap_or_default();
@@ -4074,7 +3832,6 @@ async fn delete_subagent(State(state): State<AppState>, Path(name): Path<String>
 }
 
 async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>) -> Response {
-    // Planning proposes a decomposition; it does not spawn anything.
     let count = body
         .get("count")
         .and_then(Value::as_i64)
@@ -4119,7 +3876,6 @@ async fn promote_subagent(State(state): State<AppState>, Json(body): Json<Value>
     let Some(mut subagent) = state.managed_subagents().get(name).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
-    // Promotion changes the role; it never grants a tool or a permission.
     subagent.role = body
         .get("role")
         .and_then(Value::as_str)
@@ -4256,9 +4012,6 @@ async fn subagent_result(
     }
 }
 
-// ---- rendering ------------------------------------------------------------
-
-/// Parse a JSON list column.
 fn parse_list(value: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(value).unwrap_or_default()
 }
@@ -4314,17 +4067,9 @@ fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
     })
 }
 
-/// The bot as the fleet sees it.
-///
-/// This used to be a shorter projection than the one the workforce routes
-/// used, so the same bot looked different in two places and one of them was
-/// missing the role's presets. There is one projection now, and it is the
-/// complete one.
 fn bot_json(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
     phoenix_bot::bot_json(bot)
 }
-
-// ── Per-Bot Visual Screen & Human Takeover (Hermes Bot Screens parity) ──────
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 struct BotScreenState {
@@ -4480,8 +4225,6 @@ async fn bot_screen_handback(
     .into_response()
 }
 
-// ── Closed-Loop Procedural Skill Authoring ───────────────────────────────────
-
 #[derive(Debug, Deserialize)]
 struct DistillSkillRequest {
     skill_name: String,
@@ -4492,7 +4235,6 @@ struct DistillSkillRequest {
     evidence: Option<String>,
 }
 
-/// Build a valid `SKILL.md` draft from a completed multi-step run.
 pub(crate) fn format_distilled_skill_md(
     skill_name: &str,
     description: &str,

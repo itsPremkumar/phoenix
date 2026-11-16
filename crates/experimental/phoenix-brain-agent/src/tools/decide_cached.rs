@@ -1,24 +1,3 @@
-//! `decide_cached` — the L1 exact-decision-reuse ring (#1648, PR2).
-//!
-//! One tool, one question shape: the agent asks a decision-shaped question
-//! with its structured input; the tool keys it (tier, policy_version,
-//! normalizer_version, canonical input → sha256), and depending on the
-//! tier's mode either reuses a cached decision (live) or always calls the
-//! model while recording what WOULD have been reused (shadow, the default).
-//!
-//! The shadow path is the release-day evaluation instrument: it changes
-//! nothing the agent experiences (behavior identity, the sentinel test
-//! pins this) while persisting `decision_shadow` counters in
-//! `decision_stats`. Per the kill rule (Adolfo 2026-09-21), numbers or
-//! removal — so every mode decision stays in `[decisions]` config, never
-//! hardcoded, and `mode = "off"` takes zero cache code paths.
-//!
-//! Failure direction, everywhere in this file: miss. A DB error, a bad
-//! parse, a provider hiccup — the answer still comes from the model, and
-//! the worst outcome is a cache that does nothing, never a cache that
-//! lies. The write gate (`margin_floor`) is enforced by the repository,
-//! not here, so no caller can skip it.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::provider::{ContentBlock, LLMRequest, Message, Provider};
@@ -35,10 +14,6 @@ use std::sync::Arc;
 pub struct DecideCachedTool {
     cache: DecisionCacheRepository,
     stats: DecisionStatsRepository,
-    /// Test seams: production registers `None` for both, so config comes
-    /// from the live mirror and the provider from the active chain — hot
-    /// reload works without restarting anything. Tests inject a fixed
-    /// config and a counting stub provider.
     config_override: Option<Arc<Config>>,
     provider_override: Option<Arc<dyn Provider>>,
 }
@@ -66,19 +41,11 @@ impl DecideCachedTool {
 
 #[derive(Debug, Deserialize)]
 struct DecideInput {
-    /// Configured tier name (`[decisions.tiers.<tier>]`).
     tier: String,
-    /// The structured context the decision depends on. This — not `ask` —
-    /// is what gets canonicalized into the cache key: equal objects under
-    /// canonicalization mean the same decision.
     input: Value,
-    /// The question to put to the model when the ring does not answer.
     ask: String,
 }
 
-/// The tiny contract every cached decision answers under. Kept out of the
-/// key (it is part of the tier's `policy_version`: changing this string
-/// changes what a decision means, so the operator bumps the version).
 const ANSWER_CONTRACT: &str = "Answer with JSON only, no prose, matching: {\"decision\": <concise answer>, \"p\": <confidence 0..1 or null>, \"margin\": <distance to runner-up 0..1 or null>}.";
 
 fn text_of(blocks: &[ContentBlock]) -> String {
@@ -92,8 +59,6 @@ fn text_of(blocks: &[ContentBlock]) -> String {
         .join("")
 }
 
-/// Pull the `{...}` decision object out of a model reply; `None` when the
-/// reply does not honor the contract. A miss, never a guess.
 fn parse_decision(text: &str) -> Option<Value> {
     let start = text.find('{')?;
     let end = text.rfind('}')?;
@@ -147,9 +112,6 @@ impl Tool for DecideCachedTool {
     }
 
     fn requires_approval(&self) -> bool {
-        // A shadow ring costs exactly what the agent would spend anyway
-        // (one model call); live reuse only ever spends LESS. Approval
-        // would add friction to the instrument the evaluation needs.
         false
     }
 
@@ -168,9 +130,6 @@ impl Tool for DecideCachedTool {
             )));
         };
 
-        // Kill switch: mode=off touches no cache, no counters, no shadow
-        // logs — a plain model call, the same path as before this tool
-        // existed. Removal must stay this cheap.
         if tier_cfg.mode == DecisionMode::Off {
             let answer = self
                 .ask_model(&config, context, &parsed.ask)
@@ -197,7 +156,6 @@ impl Tool for DecideCachedTool {
 
         let existing = match self.cache.get(&key).await {
             Ok(row) => row.filter(|row| fresh_enough(row, tier_cfg)),
-            // A DB read error is a miss, not a failure of the decision.
             Err(e) => {
                 tracing::warn!("decide_cached: get failed (treating as miss): {e:#}");
                 None
@@ -226,9 +184,6 @@ impl Tool for DecideCachedTool {
             ));
         }
 
-        // Shadow (default) and live-miss share this path: the model is
-        // always asked. Shadow additionally records would_hit before the
-        // call so the counter cannot be poisoned by the call's outcome.
         let would_hit = existing.is_some();
         if tier_cfg.mode == DecisionMode::Shadow {
             tracing::info!(
@@ -251,8 +206,6 @@ impl Tool for DecideCachedTool {
         let decision = match parse_decision(&answer) {
             Some(d) => d,
             None => {
-                // Contract not honored: return the raw text, store nothing.
-                // A ring that caches what it cannot parse is a ring that lies.
                 return Ok(ToolResult::success(
                     json!({
                         "cached": false,
@@ -299,10 +252,6 @@ impl Tool for DecideCachedTool {
 }
 
 impl DecideCachedTool {
-    /// One-shot model call on the active provider chain (or the injected
-    /// test stub). Deliberately temperature 0 + a small budget: this is a
-    /// decision, not a conversation; the session's own model does the
-    /// talking when the agent wants prose.
     async fn ask_model(
         &self,
         config: &Config,
@@ -342,8 +291,6 @@ fn tier_name(mode: DecisionMode) -> &'static str {
     }
 }
 
-/// TTL gate on reads: `ttl_hours` unset means the row never expires here
-/// (the PR3 sweeper bounds it); set means an older row is a miss.
 fn fresh_enough(
     row: &crate::db::repository::decision_cache::DecisionCacheRow,
     tier: &DecisionTierConfig,

@@ -1,15 +1,3 @@
-//! One-engine composition for Phoenix's SurrealDB repositories.
-//!
-//! Opening each adapter independently is easy to get wrong: callers can end up with
-//! different namespaces, databases, or even different local paths in one process.
-//! This composition opens the schema exactly once and builds every currently
-//! available adapter over that same engine. Owner-aware repositories are bound to
-//! the supplied owner at construction time.
-//!
-//! A shared composition is not proof of complete application parity. Required
-//! operations, ownership, concurrency, migration, and recovery behavior must pass
-//! their release gates; incomplete operations remain explicit failures.
-
 use std::sync::Arc;
 
 use crate::{
@@ -52,142 +40,76 @@ use crate::{
     SurrealWorktreeRepository,
 };
 
-/// Repository adapters that share one opened SurrealDB engine.
 #[derive(Clone)]
 pub struct SurrealRepositories {
     pub autopilot: Arc<dyn crate::autopilot::AutopilotRepository>,
     pub batches: Arc<dyn crate::batches::BatchRepository>,
-    /// Inter-agent coordination-board messages.
     pub board: Arc<dyn BoardRepository>,
     pub effects: Arc<dyn crate::effects::EffectsRepository>,
     pub jobs: Arc<dyn crate::contracts::JobRepository>,
-    /// The common database engine, useful for native SurrealQL and database features.
     pub engine: SurrealEngine,
-    /// Database liveness/readiness checks on the same engine.
     pub health: Arc<dyn StorageHealthRepository>,
-    /// Installation-level expert routing catalog.
     pub experts: Arc<dyn ExpertRepository>,
-    /// The transactional storage facade used by the typed repositories.
     pub core: SurrealCoreStore,
-    /// Native memory and graph API, including SurrealDB-specific hybrid retrieval.
     pub memory_store: SurrealMemoryStore,
-    /// Backend-neutral, owner-bound memory repository for existing Phoenix services.
     pub memory: Arc<dyn MemoryRepository>,
-    /// Owner-bound conversation persistence.
     pub conversations: Arc<dyn ConversationRepository>,
-    /// Cross-session presence registry and durable message plane.
     pub cross_session: Arc<dyn CrossSessionRepository>,
-    /// Owner-bound FULLTEXT/BM25 search over the conversation transcript.
     pub session_search: Arc<dyn SessionSearchRepository>,
-    /// Context-window persistence.
     pub context_windows: Arc<dyn ContextWindowRepository>,
-    /// Owner-bound run persistence.
     pub runs: Arc<dyn RunRepository>,
-    /// Owner-bound workforce bot profiles, revisions, events, and usage views.
     pub bots: Arc<dyn BotRepository>,
-    /// Owner-bound swarm lifecycle, membership, assigned-task, and event persistence.
     pub swarms: Arc<dyn SwarmRepository>,
-    /// Owner-bound direct and swarm messages for the workforce control plane.
     pub agent_messages: Arc<dyn AgentMessageRepository>,
-    /// Owner-bound bot model settings and routines.
     pub bot_config: Arc<dyn BotConfigRepository>,
-    /// Owner-bound adopted-subagent checkpoints and results.
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
-    /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
-    /// Owner-bound durable handles for remote ordinary-MCP tasks.
     pub mcp_tasks: Arc<dyn McpTaskRepository>,
-    /// Installation-local war-room deliberation and transcript storage.
     pub war_rooms: Arc<dyn WarRoomRepository>,
-    /// Durable capability ledger used by the Alpha-parity route modules.
     pub capability_ledger: Arc<dyn CapabilityLedger>,
-    /// Owner-bound routing decision persistence.
     pub routing: Arc<dyn RoutingRepository>,
-    /// Owner-bound goal loop persistence.
     pub goals: Arc<dyn GoalRepository>,
-    /// Owner-bound turn scorecards: the self-review verdict and efficacy scores
-    /// the review fork files after each reviewed turn.
     pub scorecards: Arc<dyn ScorecardRepository>,
-    /// Owner-bound goal-integrity persistence.
     pub goal_contracts: Arc<dyn GoalContractRepository>,
-    /// Owner-bound tool invocation ledger.
     pub tool_ledger: Arc<dyn ToolLedgerRepository>,
-    /// Unified SurrealDB 4.0 repository for skills, souls, prompt history, preferences, and cursors.
     pub unification: Arc<crate::SurrealUnificationRepository>,
-    /// Owner-bound approval persistence.
     pub approvals: Arc<dyn ApprovalRepository>,
-    /// Cursor-addressable audit event reads from the same engine.
     pub audit: Arc<dyn AuditReadRepository>,
-    /// Owner-bound artifact lineage and content-digest history.
     pub artifacts: Arc<dyn ArtifactRepository>,
-    /// SurrealDB-only file write reservations and conflict history.
     pub file_intents: Arc<dyn FileIntentRepository>,
-    /// Scheduled jobs and their at-most-once occurrence ledger.
     pub scheduled_jobs: Arc<dyn ScheduledJobRepository>,
-    /// Owner-bound cron API jobs and execution history.
     pub cron: Arc<dyn CronRepository>,
-    /// Owner-bound provider usage journal and run accounting.
     pub usage: Arc<dyn UsageRepository>,
-    /// Identity and ownership use the same database and schema.
     pub identity: Arc<dyn IdentityRepository>,
-    /// Feedback evidence, deterministic decisions, and installation-level beliefs.
     pub learning: Arc<dyn LearningRepository>,
-    /// Ownership view from the same identity adapter.
     pub ownership: Arc<dyn OwnershipRepository>,
-    /// Automation persistence over the same engine. The repository's contract accepts
-    /// owner ids per row/query rather than binding one owner at construction.
     pub automations: Arc<dyn AutomationRepository>,
-    /// Owner-bound operator notifications and preferences.
     pub notifications: Arc<dyn NotificationRepository>,
-    /// Installation-level benchmark, credential-request, and RSI calibration records.
     pub operations: Arc<dyn OperationsRepository>,
-    /// Durable operator repair attempts and handoffs.
     pub repair: Arc<dyn RepairRepository>,
-    /// Global and owner-scope emergency-stop history.
     pub estops: Arc<dyn EstopRepository>,
-    /// Owner-bound peer identity, invite, pairing and delivery-receipt persistence.
     pub peers: Arc<dyn PeerRepository>,
-    /// Owner-scoped project CRUD persistence.
     pub projects: Arc<dyn ProjectRepository>,
-    /// Owner-scoped proactive candidate agenda.
     pub proactive_candidates: Arc<dyn ProactiveCandidateRepository>,
-    /// Ordered mod policy rules, the durable hold queue, and its audit ledger.
     pub mods: Arc<dyn ModRepository>,
-    /// Installed skill metadata and its curation, version, usage and graph records.
     pub skills: Arc<dyn SkillRepository>,
-    /// Self-evolution experiments, evidence, candidate lifecycle, and promotion history.
     pub evolution: Arc<dyn EvolutionRepository>,
-    /// OpenAI-compatible assistant/thread/run mappings over native Phoenix records.
     pub assistants: Arc<dyn AssistantRepository>,
-    /// Installation-level capability profiles, observations and compositions.
     pub capabilities: Arc<dyn CapabilityRepository>,
-    /// Owner-scoped Company OS aggregate and append-only tick ledger.
     pub company_os: Arc<dyn CompanyOsRepository>,
-    /// Installation-level durable workflow plans, runs, events and triggers.
     pub workflows: Arc<dyn WorkflowRepository>,
-    /// Nested-group parent links and relay provenance.
     pub group_graph: Arc<dyn GroupGraphRepository>,
-    /// Owner-bound versioned plan evolution during execution.
     pub plan_evolution: Arc<dyn PlanEvolutionRepository>,
-    /// Owner-bound goal assessment and hill-climbing ledger.
     pub assessments: Arc<dyn AssessmentRepository>,
-    /// Owner-bound declared file/artifact scope registry and enforcement.
     pub scopes: Arc<dyn ScopeRepository>,
-    /// Owner-bound isolated worktree tracking and integration.
     pub worktrees: Arc<dyn WorktreeRepository>,
-    /// Owner-bound durable session snapshots and import adapters.
     pub session_snapshots: Arc<dyn SessionSnapshotRepository>,
-    /// Owner-bound provider diagnostics and routing.
     pub provider_diagnostics: Arc<dyn ProviderDiagnosticsRepository>,
-    /// Owner-bound persistent run recovery and reconciliation.
     pub run_recovery: Arc<dyn RunRecoveryRepository>,
-    /// Owner-bound background/overnight run control.
     pub overnight_runs: Arc<dyn OvernightRunRepository>,
 }
 
 impl SurrealRepositories {
-    /// Compatibility callers use the same engine-backed adapters as typed services.
-    /// This does not open a second connection or create a fallback datastore.
     pub fn storage_contracts(&self) -> crate::Repositories {
         crate::Repositories {
             autopilot: self.autopilot.clone(),
@@ -255,25 +177,21 @@ impl SurrealRepositories {
         }
     }
 
-    /// Rebind every owner-aware adapter before constructing a facade.
     pub fn store_for_owner(&self, owner_id: &str) -> crate::Store {
         let repositories = self.scoped_to(owner_id);
         crate::Store::from_repositories_for_owner(repositories.storage_contracts(), owner_id)
     }
 
-    /// Open the configured database, apply its schema, and bind owner-aware adapters.
     pub async fn open(config: &SurrealConfig, owner_id: impl Into<String>) -> SurrealResult<Self> {
         let engine = SurrealEngine::open(config).await?;
         Ok(Self::from_engine(engine, owner_id))
     }
 
-    /// Open a fresh in-memory database for tests and ephemeral local operation.
     pub async fn open_in_memory(owner_id: impl Into<String>) -> SurrealResult<Self> {
         let engine = SurrealEngine::open_in_memory().await?;
         Ok(Self::from_engine(engine, owner_id))
     }
 
-    /// Compose all currently implemented adapters over an already-open engine.
     pub fn from_engine(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
         let owner_id = owner_id.into();
         let core = SurrealCoreStore::new(engine.clone());
@@ -387,8 +305,6 @@ impl SurrealRepositories {
             operations: Arc::new(SurrealOperationsRepository::new(engine.clone())),
             repair: Arc::new(SurrealRepairRepository::new(engine.clone())),
             estops: Arc::new(SurrealEstopRepository::new(engine.clone())),
-            // The legacy peer tables describe the local installation, not a signed-in
-            // account. Keep one stable owner across account-scoped API compositions.
             peers: Arc::new(SurrealPeerRepository::new(
                 core.clone(),
                 crate::peers::NETWORK_OWNER,
@@ -453,12 +369,6 @@ impl SurrealRepositories {
         }
     }
 
-    /// Bind a fresh set of owner-aware adapters to an authenticated Phoenix owner.
-    ///
-    /// Identity, ownership, automations, audit and the shared engine are installation
-    /// scoped and therefore remain shared. Data repositories are rebuilt over the same
-    /// engine and schema with the supplied owner, so callers do not have to reopen the
-    /// local SurrealKV directory or accidentally create a second database connection.
     pub fn scoped_to(&self, owner_id: &str) -> Self {
         let owner_id = owner_id.to_owned();
         let core = self.core.clone();
@@ -467,7 +377,6 @@ impl SurrealRepositories {
         Self {
             autopilot: self.autopilot.scoped_to(&owner_id),
             batches: self.batches.scoped_to(&owner_id),
-            // The board is installation scoped: agents coordinate across owners.
             board: self.board.clone(),
             effects: self.effects.scoped_to(&owner_id),
             jobs: self.jobs.scoped_to(&owner_id),
@@ -734,7 +643,6 @@ mod tests {
             .expect("owner-bound memory repository can query its schema");
         assert!(records.is_empty());
 
-        // The native and generic memory interfaces intentionally share the same engine.
         let native = repositories
             .memory_store
             .list("owner-a", "default", 10)
@@ -742,7 +650,6 @@ mod tests {
             .expect("native memory interface can query the same schema");
         assert!(native.is_empty());
 
-        // Assert the adapters remain usable through their backend-neutral contracts.
         let _runs: Arc<dyn RunRepository> = repositories.runs.clone();
         let _bots: Arc<dyn BotRepository> = repositories.bots.clone();
         let _tasks: Arc<dyn TaskRepository> = repositories.tasks.clone();

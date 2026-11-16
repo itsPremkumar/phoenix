@@ -1,16 +1,6 @@
-//! Weighted swarm consensus: a deterministic port of Alpha's
-//! `swarm/consensus.py::evaluate_consensus`.
-//!
-//! Explicit votes with quorum, threshold, and evidence disclosure. The
-//! invariant Alpha's evaluation protects: a single voter cannot manufacture
-//! quorum by repeating itself — a duplicate submission is preserved for audit
-//! but neutralized to an unknown stance, and any unknown stance leaves the
-//! result unresolved.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Alpha's vote stances, with the alias spellings its coercion accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoteStance {
@@ -21,8 +11,6 @@ pub enum VoteStance {
 }
 
 impl VoteStance {
-    /// Coerce one of Alpha's accepted alias spellings; anything else is
-    /// `Unknown`, which is an unusable vote rather than an error.
     pub fn coerce(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
             "approve" | "accept" | "accepted" | "pass" | "passed" | "true" | "yes" | "+1"
@@ -45,8 +33,6 @@ impl VoteStance {
     }
 }
 
-/// One vote. Alpha's `ConsensusVote`: a voter, a stance, an optional weight
-/// (defaulting to 1.0) and optional supporting evidence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConsensusVote {
     pub voter: String,
@@ -58,7 +44,6 @@ pub struct ConsensusVote {
     pub evidence: Option<String>,
 }
 
-/// The evaluation policy. Alpha's `ConsensusPolicy` defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConsensusPolicy {
     #[serde(default = "default_min_voters")]
@@ -93,7 +78,6 @@ impl Default for ConsensusPolicy {
 }
 
 impl ConsensusPolicy {
-    /// Alpha's `__post_init__` validation.
     pub fn validate(&self) -> Result<(), String> {
         if self.min_voters < 1 {
             return Err("min_voters must be at least 1".into());
@@ -108,8 +92,6 @@ impl ConsensusPolicy {
     }
 }
 
-/// The evaluation outcome: status, weights, agreement, and the reason a
-/// reader can act on.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConsensusResult {
     pub status: &'static str,
@@ -128,8 +110,6 @@ pub struct ConsensusResult {
     pub duplicate_voters: Vec<String>,
 }
 
-/// Evaluate explicit votes with quorum, threshold, and evidence disclosure —
-/// Alpha's `evaluate_consensus`, row for row.
 pub fn evaluate_consensus(votes: &[ConsensusVote], policy: &ConsensusPolicy) -> ConsensusResult {
     let mut normalized: Vec<(ConsensusVote, VoteStance)> = Vec::with_capacity(votes.len());
     let mut seen_voters: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -139,8 +119,6 @@ pub fn evaluate_consensus(votes: &[ConsensusVote], policy: &ConsensusPolicy) -> 
         let mut stance = VoteStance::coerce(&raw_vote.stance);
         if !seen_voters.insert(voter.clone()) {
             duplicate_voters.push(voter.clone());
-            // Preserve the submitted row for audit, but make it unusable so a
-            // single voter cannot manufacture quorum by repeating itself.
             stance = VoteStance::Unknown;
         }
         let weight = raw_vote.weight.unwrap_or(1.0);
@@ -294,7 +272,6 @@ mod tests {
             ],
             &policy,
         );
-        // 2/3 counted quorum ≥ 0.5; agreement 2/3 = 0.667 < 0.75 threshold.
         assert_eq!(result.status, "rejected");
         assert_eq!(result.reason, "approval threshold was not met");
         let result = evaluate_consensus(
@@ -322,9 +299,6 @@ mod tests {
             ],
             &policy,
         );
-        // Two of the three rows are neutralized to unknown, so only one usable
-        // voter remains — below min_voters, and unresolved with an unknown
-        // weight in the mix.
         assert_eq!(result.status, "unresolved");
         assert!(result.duplicate_voters.contains(&"a".to_string()));
         assert!(!result.approved);

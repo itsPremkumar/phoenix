@@ -1,5 +1,3 @@
-//! Browser WebSocket sessions: short-lived, one-use, Origin-bound capabilities.
-
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};

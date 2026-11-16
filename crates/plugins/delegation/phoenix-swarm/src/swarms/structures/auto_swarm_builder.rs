@@ -1,9 +1,3 @@
-//! `AutoSwarmBuilder` (`swarms/structs/auto_swarm_builder.py` port): an LLM
-//! designs the swarm — agent roster, prompts, roles, and architecture — as a
-//! validated [`crate::swarms::types::SwarmRouterConfig`]; it either returns the spec
-//! (`swarm_type = "return-agents"`) or builds and runs it through
-//! [`crate::swarms::structures::swarm_router::SwarmRouter`].
-
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::llm::{request_json, LlmRequest};
@@ -13,8 +7,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Boss design rubric (BOSS_SYSTEM_PROMPT, condensed): names the architecture
-/// catalogue and the agent-design principles.
 pub const BOSS_SYSTEM_PROMPT: &str = "You are an elite swarm architect. Design a multi-agent swarm for the task. \
 Choose one architecture: AgentRearrange (flow DAG, e.g. 'planner -> researcher, analyst -> writer'), \
 MixtureOfAgents, SequentialWorkflow, ConcurrentWorkflow, GroupChat, MultiAgentRouter, HierarchicalSwarm, \
@@ -23,15 +15,12 @@ Design each agent with a crisp role, a self-sufficient system prompt, and a work
 Agents must be non-overlapping in responsibility and jointly sufficient for the task. \
 Respond only through the design_swarm function.";
 
-/// Design-then-(optionally)-execute swarm factory.
 pub struct AutoSwarmBuilder {
     ctx: SwarmContext,
     name: String,
     model_name: String,
     max_loops: usize,
-    /// When true (or `swarm_type != "return-agents"`), the generated swarm runs.
     auto_execute: bool,
-    /// `return-agents` mode returns only the generated spec.
     return_agents_only: bool,
     conversation: RwLock<Arc<Conversation>>,
 }
@@ -56,9 +45,6 @@ impl AutoSwarmBuilder {
         }
     }
 
-    /// Generate one validated swarm configuration (`create_agents` /
-    /// `build_and_run_swarm`'s spec stage), with the JSON-repair retry inside
-    /// [`request_json`].
     pub async fn create_swarm_config(&self, task: &str) -> Result<SwarmRouterConfig> {
         let schema = json!({
             "type": "object",
@@ -112,7 +98,6 @@ impl AutoSwarmBuilder {
         let mut config: SwarmRouterConfig = serde_json::from_value(value)
             .map_err(|e| SwarmsError::Parse(format!("invalid swarm spec: {e}")))?;
         config.task = Some(task.to_owned());
-        // Deduplicate agent names (create_agents_from_specs dedup).
         let mut seen = std::collections::BTreeSet::new();
         for agent in config.agents.iter_mut() {
             let mut name = agent.agent_name.clone();
@@ -153,7 +138,6 @@ impl AutoSwarmBuilder {
                 json!({ "agents": spec_json.get("agents").cloned().unwrap_or(Value::Null) }),
             );
         }
-        // Build and run through SwarmRouter.
         let router = crate::swarms::structures::swarm_router::SwarmRouter::from_config(
             self.ctx.clone(),
             &config,
@@ -202,7 +186,6 @@ mod tests {
         let out = builder.run("organize a project").await.unwrap();
         let agents = out["agents"].as_array().unwrap();
         assert_eq!(agents.len(), 3);
-        // Duplicate names deduplicated.
         assert_eq!(agents[1]["agent_name"], "planner-2");
         assert!(builder.run("again").await.is_ok());
     }

@@ -1,10 +1,3 @@
-//! The goal-integrity route: audit a goal's task plan for drift.
-//!
-//! Decomposition is where goals quietly rot: a task graph accrets work that no longer
-//! serves the objective, chains grow past any reasonable depth, and leaves sit in
-//! states nothing depends on. The audit measures the plan against the goal it claims
-//! to serve and reports what bends — without changing anything.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,7 +13,6 @@ struct AuditRequest {
     goal_id: String,
 }
 
-/// The goal-integrity routes.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/goal-integrity/audit", post(audit))
 }
@@ -33,7 +25,6 @@ fn error_response(message: String) -> Response {
         .into_response()
 }
 
-/// Audit a goal's task plan for drift and over-engineering.
 async fn audit(State(state): State<AppState>, Json(request): Json<AuditRequest>) -> Response {
     let goal_id: Result<phoenix_core::GoalId, _> = request.goal_id.parse();
     let Ok(goal_id) = goal_id else {
@@ -56,9 +47,6 @@ async fn audit(State(state): State<AppState>, Json(request): Json<AuditRequest>)
         Err(error) => return error_response(error.to_string()),
     };
 
-    // Vocabulary overlap between the objective and each task title. A task that
-    // shares no word with the objective is not evidence of drift by itself, but a
-    // plan where many do is a plan that decomposed into something else.
     let objective_words: std::collections::HashSet<String> = goal
         .title
         .split_whitespace()

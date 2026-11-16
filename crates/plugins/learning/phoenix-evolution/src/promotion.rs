@@ -1,51 +1,30 @@
-//! Promotion and rollback: the only path from a candidate to production.
-//!
-//! Three rules hold here, and they are the reason this module is separate from the engine:
-//!
-//! 1. **A candidate is never promoted because it looks better.** It must beat the baseline on
-//!    the same dataset, it must pass every constraint, and it must not regress.
-//! 2. **Promotion needs an explicit decision** unless the operator has explicitly opted out for
-//!    a narrowly scoped, low-risk target.
-//! 3. **The previous version is always kept**, so a promotion can be undone.
-
 use serde::{Deserialize, Serialize};
 
 use crate::candidate::Candidate;
 use crate::config::EvolutionConfig;
 use crate::error::{EvolutionError, Result};
 
-/// The outcome of a promotion attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromotionDecision {
-    /// Whether the candidate may be promoted.
     pub approved: bool,
-    /// The reason for the decision.
     pub reason: String,
-    /// Whether an explicit approval is still required.
     pub requires_approval: bool,
 }
 
-/// Decides whether a candidate may be promoted.
 #[derive(Debug, Clone)]
 pub struct PromotionGate {
     config: EvolutionConfig,
 }
 
 impl PromotionGate {
-    /// Build a gate.
     pub fn new(config: EvolutionConfig) -> Self {
         Self { config }
     }
 
-    /// The configuration in force.
     pub fn config(&self) -> &EvolutionConfig {
         &self.config
     }
 
-    /// Compare a candidate with the baseline and decide.
-    ///
-    /// `baseline_score` is the score the current implementation earned on the same dataset.
-    /// `candidate_score` is the candidate's score on that dataset.
     pub fn evaluate(
         &self,
         candidate: &Candidate,
@@ -80,8 +59,6 @@ impl PromotionGate {
         }
 
         let improvement = candidate_score - baseline_score;
-        // A candidate must show a *strict* improvement. A tie is not an improvement, so a
-        // candidate that merely matches the baseline is never promoted.
         if improvement <= self.config.min_improvement {
             return PromotionDecision {
                 approved: false,
@@ -103,18 +80,12 @@ impl PromotionGate {
         }
     }
 
-    /// Decide whether a candidate may be promoted without an explicit approval.
-    ///
-    /// Automatic promotion is only allowed when the operator has turned approval off *and* the
-    /// target is one of the narrowly scoped, low-risk kinds. A skill or a prompt changes what
-    /// the agent does, so it always needs a decision.
     pub fn allows_automatic_promotion(&self, candidate: &Candidate) -> Result<bool> {
         if self.config.require_approval {
             return Ok(false);
         }
         match candidate.target_kind {
             crate::config::TargetKind::ToolDescription => Ok(true),
-            // A skill or a prompt changes the agent's behaviour, so it always needs a decision.
             _ => Err(EvolutionError::PolicyViolation(format!(
                 "automatic promotion is not permitted for a {} target; enable it only for narrowly \
                  scoped, low-risk changes",
@@ -124,41 +95,28 @@ impl PromotionGate {
     }
 }
 
-/// A version of an artifact that was live at some point.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionRecord {
-    /// The version number.
     pub version: i64,
-    /// The artifact's text.
     pub body: String,
-    /// When the version was created.
     pub created_at: String,
-    /// Whether the version is the live one.
     pub live: bool,
 }
 
-/// Restores a previous known-good version.
-///
-/// The rollback manager holds the version history. A rollback never deletes a version: the
-/// restored version becomes live again and the version it replaced is kept, so the history
-/// stays immutable.
 #[derive(Debug, Clone, Default)]
 pub struct RollbackManager {
     versions: Vec<VersionRecord>,
 }
 
 impl RollbackManager {
-    /// Build an empty manager.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Build a manager from a stored history.
     pub fn with_versions(versions: Vec<VersionRecord>) -> Self {
         Self { versions }
     }
 
-    /// Record a new version.
     pub fn record(&mut self, body: impl Into<String>, created_at: impl Into<String>) -> i64 {
         let next = self.versions.iter().map(|v| v.version).max().unwrap_or(0) + 1;
         self.versions.push(VersionRecord {
@@ -170,22 +128,18 @@ impl RollbackManager {
         next
     }
 
-    /// The live version.
     pub fn live(&self) -> Option<&VersionRecord> {
         self.versions.iter().find(|version| version.live)
     }
 
-    /// The most recent version.
     pub fn latest(&self) -> Option<&VersionRecord> {
         self.versions.iter().max_by_key(|version| version.version)
     }
 
-    /// Every version, oldest first.
     pub fn versions(&self) -> &[VersionRecord] {
         &self.versions
     }
 
-    /// Mark a version live, and the previously live one superseded.
     pub fn promote(&mut self, version: i64) -> Result<()> {
         if !self.versions.iter().any(|entry| entry.version == version) {
             return Err(EvolutionError::InvalidCandidate(format!(
@@ -198,10 +152,6 @@ impl RollbackManager {
         Ok(())
     }
 
-    /// Restore a previous version.
-    ///
-    /// The restored version becomes live again; the version it replaced is kept, marked
-    /// superseded. The history is never rewritten.
     pub fn rollback(&mut self, version: i64) -> Result<VersionRecord> {
         self.promote(version)?;
         self.versions
@@ -314,7 +264,6 @@ mod tests {
         let restored = manager.rollback(1).unwrap();
         assert_eq!(restored.body, "v1");
         assert_eq!(manager.live().unwrap().body, "v1");
-        // The history is intact.
         assert_eq!(manager.versions().len(), 2);
     }
 

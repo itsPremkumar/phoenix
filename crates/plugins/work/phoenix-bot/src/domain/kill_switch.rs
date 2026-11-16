@@ -1,5 +1,3 @@
-//! Global and per-bot kill switch states.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

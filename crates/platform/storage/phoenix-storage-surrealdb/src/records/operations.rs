@@ -1,5 +1,3 @@
-//! Notification preferences, benchmark results, and credential request records.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationRow {
     pub id: String,

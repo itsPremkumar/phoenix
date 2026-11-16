@@ -1,10 +1,3 @@
-//! The evidence routes: the action ledger.
-//!
-//! Alpha separates "what did you do" (evidence records) from "what are you about to
-//! do" (candidates) and pairs intents with receipts. Phoenix already writes all three
-//! planes durably — tool invocations, pending approvals and side effects — so these
-//! routes project them into the evidence shape without a second store.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -21,7 +14,6 @@ struct RunQuery {
     limit: Option<usize>,
 }
 
-/// The evidence routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/evidence/records", get(records))
@@ -42,7 +34,6 @@ fn error_response(message: String) -> Response {
         .into_response()
 }
 
-/// Completed tool invocations: the durable record of what ran.
 async fn records(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
     let limit = clamp_limit(query.limit);
     let Some(run_id) = query.run_id.as_deref() else {
@@ -83,7 +74,6 @@ async fn records(State(state): State<AppState>, Query(query): Query<RunQuery>) -
     }
 }
 
-/// Pending approvals: the actions awaiting a human decision.
 async fn candidates(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
     let limit = clamp_limit(query.limit);
     match state.store.list_pending_approvals(limit).await {
@@ -115,7 +105,6 @@ async fn candidates(State(state): State<AppState>, Query(query): Query<RunQuery>
     }
 }
 
-/// Side effects that have not been reconciled: the intent plane.
 async fn intents(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
     let limit = clamp_limit(query.limit);
     match state.store.list_unaccounted_side_effects(limit).await {
@@ -140,7 +129,6 @@ async fn intents(State(state): State<AppState>, Query(query): Query<RunQuery>) -
     }
 }
 
-/// Reconciled side effects: the receipt plane.
 async fn receipts(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
     let limit = clamp_limit(query.limit);
     let effects = match state.store.list_unaccounted_side_effects(limit).await {

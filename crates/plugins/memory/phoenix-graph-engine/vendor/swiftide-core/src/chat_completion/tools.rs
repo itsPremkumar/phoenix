@@ -9,23 +9,17 @@ use thiserror::Error;
 
 pub use super::tool_schema::{StrictToolParametersSchema, ToolSchemaError};
 
-/// Output of a `ToolCall` which will be added as a message for the agent to use.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, strum_macros::EnumIs)]
 #[non_exhaustive]
 pub enum ToolOutput {
-    /// Adds the result of the toolcall to messages
     Text(String),
 
-    /// Indicates that the toolcall requires feedback, i.e. in a human-in-the-loop
     FeedbackRequired(Option<serde_json::Value>),
 
-    /// Indicates that the toolcall failed, but can be handled by the llm
     Fail(String),
 
-    /// Stops an agent with an optional message
     Stop(Option<serde_json::Value>),
 
-    /// Indicates that the agent failed and should stop
     AgentFailed(Option<serde_json::Value>),
 }
 
@@ -61,7 +55,6 @@ impl ToolOutput {
         }
     }
 
-    /// Get the inner text if the output is a `Text` variant.
     pub fn as_text(&self) -> Option<&str> {
         match self {
             ToolOutput::Text(s) => Some(s),
@@ -69,7 +62,6 @@ impl ToolOutput {
         }
     }
 
-    /// Get the inner text if the output is a `Fail` variant.
     pub fn as_fail(&self) -> Option<&str> {
         match self {
             ToolOutput::Fail(s) => Some(s),
@@ -77,7 +69,6 @@ impl ToolOutput {
         }
     }
 
-    /// Get the inner text if the output is a `Stop` variant.
     pub fn as_stop(&self) -> Option<&serde_json::Value> {
         match self {
             ToolOutput::Stop(args) => args.as_ref(),
@@ -85,7 +76,6 @@ impl ToolOutput {
         }
     }
 
-    /// Get the inner text if the output is an `AgentFailed` variant.
     pub fn as_agent_failed(&self) -> Option<&serde_json::Value> {
         match self {
             ToolOutput::AgentFailed(args) => args.as_ref(),
@@ -93,7 +83,6 @@ impl ToolOutput {
         }
     }
 
-    /// Get the inner feedback if the output is a `FeedbackRequired` variant.
     pub fn as_feedback_required(&self) -> Option<&serde_json::Value> {
         match self {
             ToolOutput::FeedbackRequired(args) => args.as_ref(),
@@ -137,7 +126,6 @@ impl std::fmt::Display for ToolOutput {
     }
 }
 
-/// A tool call that can be executed by the executor
 #[derive(Clone, Debug, Builder, PartialEq, Serialize, Deserialize, Eq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[builder(setter(into, strip_option))]
@@ -148,7 +136,6 @@ pub struct ToolCall {
     args: Option<String>,
 }
 
-/// Hash is used for finding tool calls that have been retried by agents
 impl std::hash::Hash for ToolCall {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.name.hash(state);
@@ -207,22 +194,16 @@ impl ToolCallBuilder {
     }
 }
 
-/// A typed tool specification intended to be usable for multiple LLMs
-///
-/// i.e. the json spec `OpenAI` uses to define their tools
 #[derive(Clone, Debug, Serialize, Deserialize, Builder, Default)]
 #[builder(setter(into), derive(Debug, Serialize, Deserialize), build_fn(skip))]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToolSpec {
-    /// Name of the tool
     pub name: String,
-    /// Description passed to the LLM for the tool
     pub description: String,
 
     #[builder(default, setter(strip_option))]
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Optional JSON schema describing the tool arguments
     pub parameters_schema: Option<Schema>,
 }
 
@@ -245,24 +226,12 @@ impl ToolSpec {
         ToolSpecBuilder::default()
     }
 
-    /// Returns the provider-neutral strict parameters schema for this tool.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the configured parameters schema is not compatible
-    /// with Swiftide's strict tool-schema contract.
     pub fn strict_parameters_schema(&self) -> Result<StrictToolParametersSchema, ToolSpecError> {
         Ok(StrictToolParametersSchema::try_from_raw(
             self.parameters_schema.as_ref(),
         )?)
     }
 
-    /// Returns the provider-neutral strict parameters schema with deterministic JSON key ordering.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the configured parameters schema is not compatible
-    /// with Swiftide's strict tool-schema contract.
     pub fn canonical_parameters_schema_json(&self) -> Result<JsonValue, ToolSpecError> {
         Ok(canonicalize_json(
             self.strict_parameters_schema()?.into_json(),
@@ -271,13 +240,6 @@ impl ToolSpec {
 }
 
 impl ToolSpecBuilder {
-    /// Builds a tool specification and validates its parameters schema.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a required field is missing or when the provided
-    /// parameters schema is not compatible with Swiftide's strict tool-schema
-    /// contract.
     pub fn build(&self) -> Result<ToolSpec, ToolSpecBuildError> {
         let name = self
             .name

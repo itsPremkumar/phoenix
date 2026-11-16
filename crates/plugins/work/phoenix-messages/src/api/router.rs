@@ -1,5 +1,3 @@
-//! Router builder for Messages plugin API.
-
 use axum::{
     routing::{get, patch, post},
     Router,
@@ -13,7 +11,6 @@ use super::handlers::{
 };
 use crate::services::MessagesService;
 
-/// Builds the axum router for `phoenix.messages.core`.
 pub fn create_messages_router(service: Arc<MessagesService>) -> Router {
     let state = MessagesApiState { service };
 

@@ -1,11 +1,4 @@
-//! Execution environments for Phoenix Durable.
 #![allow(unused_imports, unused_variables, dead_code)]
-//!
-//! Tools never touch the host directly — they go through the conversation's
-//! execution environment. `ProcessEnv` is the local implementation (the
-//! `NodeExecutionEnv` analog): direct child processes (argv only, no shell),
-//! bounded output capture, gitignore-aware directory listing, and a path jail
-//! so `cwd` changes are never a security boundary.
 
 pub mod process;
 
@@ -15,10 +8,6 @@ use std::sync::Arc;
 
 use phoenix_durable_core::{EnvFactory, EnvSpec, ExecutionEnv};
 
-/// Factory that builds one [`ProcessEnv`] per conversation rooted at
-/// `root_root/<conversation_id>` when the directory exists, falling back to
-/// the shared root. Compose with `phoenix-sandbox`/`phoenix-execpolicy` for
-/// real isolation policy.
 pub struct ProcessEnvFactory {
     root: std::path::PathBuf,
     max_output_bytes: usize,

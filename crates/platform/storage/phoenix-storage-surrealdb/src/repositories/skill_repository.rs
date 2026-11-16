@@ -1,8 +1,3 @@
-//! SurrealDB persistence for installed-skill metadata and its curation surface.
-//!
-//! Discovery and authoritative skill files remain filesystem-backed. This adapter stores
-//! catalogue metadata, tiers, proposals, usage, pins, revision snapshots and graph edges.
-
 use crate::{
     skills::{
         SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
@@ -203,7 +198,6 @@ impl SkillRepository for SurrealSkillRepository {
         if name.is_empty() {
             return Err(PhoenixError::Invalid("a skill needs a name".into()));
         }
-        // The name is the stable record key, so concurrent reloads converge on one skill.
         let existing: Vec<SkillRecord> = self
             .engine
             .query_with(

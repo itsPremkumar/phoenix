@@ -1,8 +1,3 @@
-//! Distributed Task Leases with Periodic Heartbeat.
-//!
-//! Provides 30-second heartbeated worker leases. If a worker crashes or stalls,
-//! its lease expires automatically and the task can be safely reclaimed.
-
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -38,7 +33,6 @@ impl LeaseManager {
         }
     }
 
-    /// Attempts to acquire a lease for the given task.
     pub async fn try_acquire(&self, task_id: &str, worker_id: &str) -> Result<WorkerLease, String> {
         let mut map = self.leases.write().await;
         let now = Utc::now();
@@ -64,7 +58,6 @@ impl LeaseManager {
         Ok(lease)
     }
 
-    /// Extends lease expiration upon worker heartbeat.
     pub async fn heartbeat(&self, task_id: &str, worker_id: &str) -> Result<DateTime<Utc>, String> {
         let mut map = self.leases.write().await;
         let now = Utc::now();
@@ -84,7 +77,6 @@ impl LeaseManager {
         Ok(lease.expires_at)
     }
 
-    /// Releases a completed or aborted task lease.
     pub async fn release(&self, task_id: &str, worker_id: &str) -> bool {
         let mut map = self.leases.write().await;
         if let Some(l) = map.get(task_id) {
@@ -96,7 +88,6 @@ impl LeaseManager {
         false
     }
 
-    /// Finds expired leases that can be re-queued.
     pub async fn find_expired_leases(&self) -> Vec<WorkerLease> {
         let map = self.leases.read().await;
         let now = Utc::now();

@@ -1,5 +1,3 @@
-//! Universal Plugin Architecture subsystem.
-
 pub mod catalog;
 pub mod manifest;
 

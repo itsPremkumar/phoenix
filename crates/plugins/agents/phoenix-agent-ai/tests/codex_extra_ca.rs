@@ -1,5 +1,3 @@
-//! Dedicated binary: Codex WSS is the first process-default TLS client.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,9 +26,6 @@ impl Drop for FixtureEnvironment {
 }
 
 #[tokio::test]
-// Keep the fixture, first-use precondition and public-path assertions in one
-// test so no other test/client can initialize the process-default TLS provider.
-// tungstenite dictates the upgrade callback's Response-sized error type.
 #[allow(clippy::too_many_lines, clippy::result_large_err)]
 async fn the_first_codex_websocket_trusts_node_extra_ca_certs() {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("CA params");
@@ -42,8 +37,6 @@ async fn the_first_codex_websocket_trusts_node_extra_ca_certs() {
     let leaf_cert = leaf_params
         .signed_by(&leaf_key, &Issuer::from_params(&ca_params, &ca_key))
         .expect("leaf cert");
-    // Explicit provider only for the server: do not install a process default
-    // before the production client's first call to ClientConfig::builder().
     let mut config = ServerConfig::builder_with_provider(Arc::new(
         tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
     ))
@@ -65,7 +58,6 @@ async fn the_first_codex_websocket_trusts_node_extra_ca_certs() {
             .accept(socket)
             .await
             .expect("custom-CA TLS handshake");
-        // The old default tungstenite connector also advertises no ALPN.
         assert_eq!(tls.get_ref().1.alpn_protocol(), None);
         let mut websocket = tokio_tungstenite::accept_hdr_async(
             tls,
@@ -105,7 +97,6 @@ async fn the_first_codex_websocket_trusts_node_extra_ca_certs() {
     });
 
     let bundle = tempfile::NamedTempFile::new().expect("CA bundle");
-    // Node retains the trusted prefix when a later PEM certificate has invalid DER.
     let pem = format!(
         "{}-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n",
         ca_cert.pem()
@@ -128,7 +119,6 @@ async fn the_first_codex_websocket_trusts_node_extra_ca_certs() {
         .collect(),
     );
     std::env::set_var("NODE_EXTRA_CA_CERTS", bundle.path());
-    // Even an unexpected HTTP fallback must remain local to this fixture.
     for name in [
         "HTTP_PROXY",
         "http_proxy",

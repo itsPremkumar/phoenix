@@ -1,20 +1,3 @@
-//! Debug capture of provider traffic.
-//!
-//! When a provider answers with something unexpected, the only useful question is "what did
-//! Phoenix actually send?". This module records that exchange so an operator can see it.
-//!
-//! Two properties matter more than the convenience:
-//!
-//! * **It is off by default.** Capturing writes provider payloads to disk, so it is opt-in.
-//! * **It is always redacted.** A capture never contains a credential: header names that are
-//!   credential-shaped are replaced wholesale, and every other value — in a header, a URL, a
-//!   request body or a response body — goes through the value redactor. The redaction policy
-//!   lives in [`phoenix_security::capture`] so every writer shares it.
-//!
-//! The **coverage report** says which transport seams are captured. An operator who reads a
-//! capture for a streaming turn and finds nothing must be able to tell that the streaming
-//! seam is not captured rather than guess.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,72 +5,46 @@ use phoenix_security::redact::Redactor;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The placeholder used in place of a captured credential.
 pub const CAPTURE_REDACTED: &str = "[REDACTED]";
 
-/// The largest a captured body may be, in bytes.
 pub const MAX_CAPTURE_BODY_BYTES: usize = 64 * 1024;
 
-/// One captured provider exchange.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaptureEvent {
-    /// The stable identifier of the capture.
     pub id: String,
-    /// When the exchange happened, as an RFC 3339 timestamp.
     pub at: String,
-    /// The provider that served the request.
     pub provider: String,
-    /// The transport seam that made the request.
     pub seam: String,
-    /// The HTTP method.
     pub method: String,
-    /// The URL, with any credential in the query string removed.
     pub url: String,
-    /// The request headers, redacted.
     pub request_headers: std::collections::BTreeMap<String, String>,
-    /// The request body, redacted and bounded.
     pub request_body: Option<String>,
-    /// The HTTP status of the response.
     pub status: Option<u16>,
-    /// The response body, redacted and bounded.
     pub response_body: Option<String>,
-    /// How long the exchange took, in milliseconds.
     pub duration_ms: u64,
-    /// The transport error, when the request never completed.
     pub error: Option<String>,
 }
 
-/// Where a capture is written.
-///
-/// The sink is deliberately narrow: a writer records an event and nothing else. The
-/// redaction happens before the event reaches the sink, so a sink cannot leak a credential
-/// it was not given.
 pub trait CaptureSink: Send + Sync {
-    /// Record one exchange.
     fn record(&self, event: &CaptureEvent);
 
-    /// The captured exchanges, newest first.
     fn events(&self) -> Vec<CaptureEvent> {
         Vec::new()
     }
 
-    /// One captured exchange.
     fn event(&self, id: &str) -> Option<CaptureEvent> {
         self.events().into_iter().find(|event| event.id == id)
     }
 
-    /// Forget the captured exchanges, returning how many were removed.
     fn clear(&self) -> usize {
         0
     }
 
-    /// How well the capture covers the transport seams.
     fn coverage(&self) -> CoverageSummary {
         coverage_report()
     }
 }
 
-/// A sink that records nothing.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopCaptureSink;
 
@@ -95,24 +52,18 @@ impl CaptureSink for NoopCaptureSink {
     fn record(&self, _event: &CaptureEvent) {}
 }
 
-/// A sink that keeps the captures in memory.
-///
-/// The web UI and the API read the captures through this sink, so an installation that does
-/// not write anything to disk still gets the diagnostic surface.
 #[derive(Debug, Default)]
 pub struct MemoryCaptureSink {
     events: std::sync::Mutex<std::collections::VecDeque<CaptureEvent>>,
 }
 
 impl MemoryCaptureSink {
-    /// Build an empty sink.
     pub fn new() -> Self {
         Self {
             events: std::sync::Mutex::new(std::collections::VecDeque::new()),
         }
     }
 
-    /// The captured exchanges, newest first.
     pub fn stored_events(&self) -> Vec<CaptureEvent> {
         let events = self
             .events
@@ -121,14 +72,12 @@ impl MemoryCaptureSink {
         events.iter().rev().cloned().collect()
     }
 
-    /// One captured exchange.
     pub fn stored_event(&self, id: &str) -> Option<CaptureEvent> {
         self.stored_events()
             .into_iter()
             .find(|event| event.id == id)
     }
 
-    /// Forget every captured exchange.
     pub fn clear_events(&self) -> usize {
         self.events
             .lock()
@@ -144,7 +93,6 @@ impl CaptureSink for MemoryCaptureSink {
             .events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // The buffer is bounded so a long-running server cannot grow without limit.
         if events.len() >= 500 {
             events.pop_front();
         }
@@ -166,14 +114,12 @@ impl CaptureSink for MemoryCaptureSink {
     }
 }
 
-/// A sink that writes the captures to a directory as JSON lines.
 pub struct FileCaptureSink {
     directory: PathBuf,
     redactor: Redactor,
 }
 
 impl FileCaptureSink {
-    /// Build a sink writing into `directory`.
     pub fn new(directory: impl Into<PathBuf>, redactor: Redactor) -> Self {
         Self {
             directory: directory.into(),
@@ -181,17 +127,14 @@ impl FileCaptureSink {
         }
     }
 
-    /// The directory the captures are written to.
     pub fn directory(&self) -> &Path {
         &self.directory
     }
 
-    /// The redactor the sink applies to a body it is about to write.
     pub fn redactor(&self) -> &Redactor {
         &self.redactor
     }
 
-    /// The captures already on disk, newest first.
     pub fn stored(&self) -> Vec<CaptureEvent> {
         let mut events = Vec::new();
         let Ok(entries) = std::fs::read_dir(&self.directory) else {
@@ -218,7 +161,6 @@ impl FileCaptureSink {
         events
     }
 
-    /// Delete every capture on disk.
     pub fn clear_stored(&self) -> usize {
         let mut removed = 0;
         let Ok(entries) = std::fs::read_dir(&self.directory) else {
@@ -241,14 +183,12 @@ impl CaptureSink for FileCaptureSink {
         if std::fs::create_dir_all(&self.directory).is_err() {
             return;
         }
-        // One file per day keeps the directory small and the capture order readable.
         let day = event.at.chars().take(10).collect::<String>();
         let path = self.directory.join(format!("capture-{day}.jsonl"));
         let Ok(mut line) = serde_json::to_string(event) else {
             return;
         };
         line.push('\n');
-        // The write is best-effort: a capture must never break the request it captured.
         let _ = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -265,14 +205,12 @@ impl CaptureSink for FileCaptureSink {
     }
 }
 
-/// A sink that writes to disk and keeps the events in memory.
 pub struct TeeCaptureSink {
     file: FileCaptureSink,
     memory: Arc<MemoryCaptureSink>,
 }
 
 impl TeeCaptureSink {
-    /// Build a sink that writes to `directory` and keeps the events in memory.
     pub fn new(directory: impl Into<PathBuf>, redactor: Redactor) -> Self {
         Self {
             file: FileCaptureSink::new(directory, redactor),
@@ -280,12 +218,10 @@ impl TeeCaptureSink {
         }
     }
 
-    /// The in-memory half of the sink.
     pub fn memory(&self) -> Arc<MemoryCaptureSink> {
         self.memory.clone()
     }
 
-    /// The file half of the sink.
     pub fn file(&self) -> &FileCaptureSink {
         &self.file
     }
@@ -298,8 +234,6 @@ impl CaptureSink for TeeCaptureSink {
     }
 
     fn events(&self) -> Vec<CaptureEvent> {
-        // The file half is the durable record; the memory half is the fast one. Merging them
-        // by id keeps one entry per exchange.
         let mut events = self.file.events();
         for event in self.memory.events() {
             if !events.iter().any(|stored| stored.id == event.id) {
@@ -316,11 +250,6 @@ impl CaptureSink for TeeCaptureSink {
     }
 }
 
-/// Build the capture sink for a configuration.
-///
-/// Returns `None` when the capture is off, which is the default: a capture writes provider
-/// payloads to disk, so it is opt-in. The redactor is built from the configured
-/// credentials, so a capture never holds one even when the provider put one in a header.
 pub fn build_capture(
     config: &phoenix_config::Config,
 ) -> Option<(Arc<dyn CaptureSink>, phoenix_security::redact::Redactor)> {
@@ -341,15 +270,11 @@ pub fn build_capture(
     Some((sink, redactor))
 }
 
-/// How well a transport seam is covered by the capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoverageStatus {
-    /// The seam is captured.
     Captured,
-    /// The seam is routed through a proxy but its payload is not recorded.
     ProxyOnly,
-    /// The seam is not observed at all.
     Uncovered,
 }
 
@@ -363,37 +288,22 @@ impl CoverageStatus {
     }
 }
 
-/// One seam in the coverage report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoverageEntry {
-    /// The seam identifier.
     pub id: String,
-    /// A human-readable label.
     pub label: String,
-    /// How well the seam is covered.
     pub status: CoverageStatus,
-    /// A note about the seam.
     pub notes: String,
 }
 
-/// The coverage report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoverageSummary {
-    /// The seams.
     pub entries: Vec<CoverageEntry>,
-    /// How many seams are captured.
     pub captured: usize,
-    /// How many seams are only proxied.
     pub proxy_only: usize,
-    /// How many seams are uncovered.
     pub uncovered: usize,
 }
 
-/// Build the coverage report.
-///
-/// The report is honest about what is *not* recorded. A streaming turn, for example, is not
-/// captured, and an operator who reads an empty capture must be able to tell that from a
-/// request that never happened.
 pub fn coverage_report() -> CoverageSummary {
     let entries = vec![
         CoverageEntry {
@@ -443,10 +353,6 @@ pub fn coverage_report() -> CoverageSummary {
     }
 }
 
-/// Build a capture event from a request and a response.
-///
-/// The bodies are redacted and bounded before they reach the caller, so an event that is
-/// written to disk can never hold a credential.
 pub fn build_event(
     provider: &str,
     seam: &str,
@@ -479,7 +385,6 @@ pub fn build_event(
     }
 }
 
-/// Bound a captured body.
 fn bounded(body: &str) -> String {
     if body.len() <= MAX_CAPTURE_BODY_BYTES {
         return body.to_string();
@@ -561,7 +466,6 @@ mod tests {
         }
         let events = sink.events();
         assert_eq!(events.len(), 500);
-        // The newest event is first.
         assert_eq!(events[0].id, "cap_599");
     }
 
@@ -570,14 +474,12 @@ mod tests {
         let report = coverage_report();
         assert_eq!(report.captured, 2);
         assert!(report.uncovered >= 1);
-        // The streaming seam records the request but not the streamed body.
         let streaming = report
             .entries
             .iter()
             .find(|entry| entry.id == "provider-transport-stream")
             .unwrap();
         assert_eq!(streaming.status, CoverageStatus::Captured);
-        // The model listing is not an inference call and is not recorded.
         let listing = report
             .entries
             .iter()

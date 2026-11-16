@@ -1,5 +1,3 @@
-//! Transcript search modes, bounded query options, and result provenance types.
-
 use serde::{Deserialize, Serialize};
 
 pub const HIDDEN_SOURCES: &[&str] = &["kanban", "subagent", "tool"];

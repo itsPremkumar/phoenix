@@ -1,38 +1,3 @@
-//! Durable effect queue for the Phoenix superagent (plan §5.C C1).
-//!
-//! All post-decision work (relays, launches, deliveries, notices, replies,
-//! polls) is **stored first, executed after commit**: a decision writes an
-//! effect row into `superagent_effect` and a worker executes it later by
-//! claiming due rows. Because every retriable write lands on a deterministic
-//! id (the caller derives `key` from the work's content — see
-//! `crate::ids::key`/`crate::ids::effect_key`), re-enqueueing the same logical
-//! work coalesces onto the existing queue row instead of duplicating it, and
-//! the queue survives restarts untouched.
-//!
-//! Semantics (ported from the dsh paradigm per the plan):
-//!
-//! * **upsert coalescing** per `(kind, key)` — re-enqueueing a pending row
-//!   replaces its payload and makes it due immediately *without* changing its
-//!   queue position (`seq` is assigned at first insert and preserved). Rows
-//!   that are `running` keep their worker's lease; `done` rows are never
-//!   resurrected by a late duplicate write — that is what makes retried
-//!   writes idempotent by construction;
-//! * **atomic at-most-once claims** — claiming flips `state` to `running` and
-//!   bumps the row's `generation` under a WHERE guard, so two workers can
-//!   never both claim one row and a slow worker cannot write over work that
-//!   was re-claimed (its stale generation is rejected);
-//! * **exponential backoff** `2 s * 2^attempts`, capped at 60 s, with the
-//!   [`EffectError::Later`] marker deferring work that is not possible *yet*
-//!   without counting a failure;
-//! * **ordered kinds** — the kinds in [`ORDERED_KINDS`] process strictly in
-//!   `seq` order: only the head row of the kind is claimable, so a backing-off
-//!   head holds back every later row of its kind;
-//! * **health** — a kind reports unhealthy once any of its rows reached
-//!   [`EFFECT_UNHEALTHY_FAILURES`] consecutive failures.
-//!
-//! Time convention: `due`, `now`, and `seq` are epoch **milliseconds** in
-//! `i64` (see [`crate::durable_store`]).
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -40,26 +5,15 @@ use std::collections::HashMap;
 
 use crate::durable_store::{DurableResult, DurableStore, EffectHealthSample};
 
-/// Consecutive failures after which a kind reports as unhealthy (plan C1:
-/// "health error after 3 consecutive failures").
 pub const EFFECT_UNHEALTHY_FAILURES: u32 = 3;
 
-/// The kinds whose rows process strictly in `seq` order. A row of an ordered
-/// kind is claimable only while it is the kind's oldest pending row, so a
-/// failed (backing-off) head holds back its kind until it completes.
 pub const ORDERED_KINDS: &[&str] = &["relay", "notice", "reply"];
 
-/// Queue states of a durable effect row, stored as lowercase strings
-/// (`"pending"`, `"running"`, `"done"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectState {
-    /// Waiting for a worker to claim it.
     Pending,
-    /// Claimed by a worker holding the generation lease.
     Running,
-    /// Completed successfully. Terminal: a late duplicate write never
-    /// resurrects it.
     Done,
 }
 
@@ -69,38 +23,24 @@ impl Default for EffectState {
     }
 }
 
-/// The error a worker reports for a failed effect attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectError {
-    /// A retryable failure: the attempt counts toward `attempts` /
-    /// `consecutive_failures`, and the row comes back with exponential
-    /// backoff.
     Retry(String),
-    /// The `Later` marker: the work is not possible *yet* (rate limit,
-    /// dependency not ready). The row is deferred by `retry_ms` milliseconds
-    /// without counting a failure.
     Later(i64),
 }
 
-/// The retry schedule for failed attempts: `base_ms * 2^attempts`, capped at
-/// `cap_ms`. The plan's C1 schedule is [`DEFAULT_BACKOFF`] (`2 s -> 60 s`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Backoff {
-    /// Delay for the first failed attempt.
     pub base_ms: i64,
-    /// Ceiling on any delay.
     pub cap_ms: i64,
 }
 
-/// The plan C1 schedule: `min(60_000, 2_000 * 2^attempts) ms`.
 pub const DEFAULT_BACKOFF: Backoff = Backoff {
     base_ms: 2_000,
     cap_ms: 60_000,
 };
 
 impl Backoff {
-    /// Delay in milliseconds after the Nth failed attempt (N counted *after*
-    /// the increment), i.e. `min(cap_ms, base_ms * 2^attempts)`.
     pub fn delay_ms(&self, attempts_after_increment: u32) -> i64 {
         let shift = attempts_after_increment.min(31);
         (self.base_ms << shift).min(self.cap_ms).max(1)
@@ -113,90 +53,44 @@ impl Default for Backoff {
     }
 }
 
-/// One row of the durable effect queue (`superagent_effect`). The record id
-/// is the deterministic `key`, so `(kind, key)` coalescing is an id-level
-/// upsert and retried writes are idempotent by construction.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EffectRow {
-    /// Effect kind (e.g. `reply`, `launch`, `notice`, `poll`, `relay`).
     #[serde(default)]
     pub kind: String,
-    /// Deterministic content-hash key for the logical work. Callers derive it
-    /// from the content (e.g. `crate::ids::effect_key(kind, native_key)`), so
-    /// the same work always maps to the same row.
     #[serde(default)]
     pub key: String,
-    /// Opaque JSON payload the worker executes. Must be a JSON object
-    /// (`TYPE object` in the schema).
     #[serde(default)]
     pub payload: JsonValue,
-    /// Queue position: epoch milliseconds at first insert, preserved by
-    /// coalescing, so queue order never changes.
     #[serde(default)]
     pub seq: i64,
-    /// Claim lease generation; bumped on every claim, so a slow previous
-    /// worker cannot overwrite the row after a re-claim.
     #[serde(default)]
     pub generation: i64,
-    /// Completed execution attempts (failure counter; `Later` never advances
-    /// it and a success never resets it).
     #[serde(default)]
     pub attempts: u32,
-    /// Consecutive failures without an intervening success (health signal;
-    /// reset by a successful completion).
     #[serde(default)]
     pub consecutive_failures: u32,
-    /// Earliest time the row may be claimed again, in epoch milliseconds.
     #[serde(default)]
     pub due: i64,
-    /// Current queue state.
     #[serde(default)]
     pub state: EffectState,
-    /// Last failure message, if any. Skipped when absent: the SCHEMAFULL
-    /// column is `option<string>`, and SurrealDB rejects an explicit JSON
-    /// `null` for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// What an [`Effects::enqueue`] call did to the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnqueueOutcome {
-    /// `true` when an existing pending row was coalesced (payload replaced,
-    /// due reset) instead of inserted.
     pub coalesced: bool,
-    /// The queue position of the row (preserved on coalescing).
     pub seq: i64,
 }
 
-/// Whether a row in `state` may be coalesced onto by a re-enqueue: only
-/// `pending` rows. A `running` row keeps its worker's lease (the payload it
-/// already read must not change under it), and a `done` row stays done — a
-/// late duplicate write of already-completed work must not resurrect it.
 pub fn coalesce_decision(state: EffectState) -> bool {
     state == EffectState::Pending
 }
 
-/// Whether a kind with this highest consecutive-failure count reports as
-/// unhealthy on the overview.
 pub fn kind_is_unhealthy(max_consecutive_failures: u32) -> bool {
     max_consecutive_failures >= EFFECT_UNHEALTHY_FAILURES
 }
 
-/// Pick the claimable head of an ordered kind.
-///
-/// `pending_rows_seq_order` MUST be the kind's pending rows ordered by `seq`
-/// (`DurableStore::select_pending_effects` orders by `seq ASC, key ASC`, and
-/// ordered-claim callers limit to 1 row), so the first row — if any — is the
-/// kind's minimum pending `seq`. The head is claimable only when
-/// `head.due <= now`; otherwise nothing is returned, which is exactly the
-/// ordered-claim rule: later rows are never considered, so a not-yet-due
-/// (backing-off) head blocks the whole kind and no follower ever skips it.
-///
-/// Between this read and the store's guarded claim the head may change (a
-/// concurrent worker claims it, or it coalesces/completes); the conditional
-/// claim re-validates `state`/`generation`/`due` and reports no row then,
-/// which the caller surfaces as an empty claim for this pass cycle.
 pub fn ordered_claim_head<'a>(
     pending_rows_seq_order: &'a [EffectRow],
     now: i64,
@@ -209,62 +103,40 @@ pub fn ordered_claim_head<'a>(
     }
 }
 
-/// Per-kind health snapshot for the overview surface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectKindHealth {
-    /// The effect kind.
     #[serde(default)]
     pub kind: String,
-    /// Rows waiting to be claimed.
     #[serde(default)]
     pub pending: u64,
-    /// Rows currently claimed by workers.
     #[serde(default)]
     pub running: u64,
-    /// Pending rows whose `due` has passed `now` (queue is backing off).
     #[serde(default)]
     pub overdue: u64,
-    /// Highest consecutive-failure count on any non-done row of the kind.
     #[serde(default)]
     pub max_consecutive_failures: u32,
-    /// Set once the kind reached [`EFFECT_UNHEALTHY_FAILURES`] consecutive
-    /// failures on some row.
     #[serde(default)]
     pub unhealthy: bool,
 }
 
-/// Handle on the durable effect queue. Cheap to clone.
 #[derive(Clone)]
 pub struct Effects {
     store: DurableStore,
 }
 
 impl Effects {
-    /// Build an effect queue on the shared durable store.
     pub fn new(store: DurableStore) -> Self {
         Self { store }
     }
 
-    /// The underlying store (for schema wiring and composition, e.g. the
-    /// outbox).
     pub fn store(&self) -> &DurableStore {
         &self.store
     }
 
-    /// Whether `kind` processes strictly in queue order (see
-    /// [`ORDERED_KINDS`]).
     pub fn is_ordered(&self, kind: &str) -> bool {
         ORDERED_KINDS.contains(&kind)
     }
 
-    /// Enqueue work: insert a fresh row keyed by the deterministic `key`, or
-    /// — if one already exists for this kind — coalesce onto it while it is
-    /// pending (replace the payload, make it due immediately, preserve the
-    /// queue position). A row queued for a *different* kind under the same
-    /// key is rejected: keys are content hashes of `(kind, native_key)` and a
-    /// collision would silently merge unrelated work.
-    ///
-    /// `payload` must be a JSON object.
     pub async fn enqueue(
         &self,
         kind: &str,
@@ -294,15 +166,8 @@ impl Effects {
                 seq: row.seq,
             }),
             Err(insert_error) => {
-                // A concurrent writer inserted the same deterministic key
-                // between our read and our insert; coalesce onto the winner.
-                // If the row really is missing, the insert failed for its own
-                // reasons (schema rejection, ...) — surface that error instead
-                // of reporting the race-path message and hiding the truth.
                 match self.store.get_effect(key).await {
                     Ok(Some(existing)) => {
-                        // `payload` moved into `row` above; the coalesced
-                        // winner keeps the caller's payload either way.
                         self.coalesce(kind, existing, row.payload, now).await
                     }
                     Ok(None) => Err(format!(
@@ -316,8 +181,6 @@ impl Effects {
         }
     }
 
-    /// Coalesce onto an existing row (see [`coalesce_decision`]) or report the
-    /// row's unchanged position.
     async fn coalesce(
         &self,
         kind: &str,
@@ -340,27 +203,10 @@ impl Effects {
         Ok(EnqueueOutcome { coalesced, seq })
     }
 
-    /// Atomically claim due effects of one kind, oldest queue position first.
-    ///
-    /// Claimed rows come back as `running` with a fresh `generation` lease:
-    /// the caller must pass that generation to [`Effects::complete`] or
-    /// [`Effects::fail`], and a worker that dawdles past a re-claim loses its
-    /// write (at-most-once execution, at-least-once delivery of the *work*).
-    ///
-    /// For ordered kinds ([`ORDERED_KINDS`]) at most one row — the kind's
-    /// head — is ever claimed per call, and only while the head is due; see
-    /// [`ordered_claim_head`].
     pub async fn claim(&self, kind: &str, limit: usize, now: i64) -> DurableResult<Vec<EffectRow>> {
         if self.is_ordered(kind) {
-            // Single-flight: only the kind's head is claimable. The head scan
-            // looks at the oldest row that has not cleared (pending **or**
-            // running): a running head holds its kind back just like a
-            // backing-off one, because a follower claimed while the head is in
-            // flight could run before a head that later fails back into the
-            // queue — that would break strict `seq` order.
             let candidates = match self.store.select_oldest_open_effect(kind).await? {
                 Some(row) if row.state == EffectState::Pending => vec![row],
-                // A running head (or, vacuously, no open row) claims nothing.
                 _ => Vec::new(),
             };
             let head = match ordered_claim_head(&candidates, now) {
@@ -394,24 +240,10 @@ impl Effects {
         }
     }
 
-    /// Mark a claimed effect successfully done under its lease generation.
-    /// Returns `true` when this worker still owned the row; `false` means the
-    /// generation was stale (the row was re-claimed or finished elsewhere)
-    /// and the write was rejected.
     pub async fn complete(&self, key: &str, generation: i64) -> DurableResult<bool> {
         self.store.complete_effect(key, generation).await
     }
 
-    /// Report the outcome of an attempt.
-    ///
-    /// * [`EffectError::Retry`] counts the failure: `attempts += 1`,
-    ///   `consecutive_failures += 1`, and the row comes back due at
-    ///   `now + backoff.delay_ms(attempts)`.
-    /// * [`EffectError::Later`] defers the row to `now + retry_ms` without
-    ///   counting a failure.
-    ///
-    /// Returns `true` when this worker's generation still owned the row and
-    /// the write landed.
     pub async fn fail(
         &self,
         key: &str,
@@ -426,10 +258,6 @@ impl Effects {
                 self.store.defer_effect(key, generation, due).await
             }
             EffectError::Retry(message) => {
-                // Read-modify-write is safe under the lease: while the row is
-                // `running` under this generation no other writer can move it
-                // (claims and coalescing are guarded on `state = 'pending'`),
-                // and a stale generation is rejected by the conditional write.
                 let current = self
                     .store
                     .get_effect(key)
@@ -455,10 +283,6 @@ impl Effects {
         }
     }
 
-    /// Per-kind health snapshot. A kind reports `unhealthy` once any of its
-    /// rows reached [`EFFECT_UNHEALTHY_FAILURES`] consecutive failures;
-    /// `overdue` counts pending rows whose backoff window has already passed
-    /// `now` (a queue that cannot make progress).
     pub async fn health(&self, now: i64) -> DurableResult<Vec<EffectKindHealth>> {
         let samples: Vec<EffectHealthSample> = self.store.select_effect_health_samples().await?;
         let mut by_kind: HashMap<String, EffectKindHealth> = HashMap::new();
@@ -499,7 +323,6 @@ impl Effects {
     }
 }
 
-/// The crate's clock, in the spine's epoch-millisecond convention.
 fn epoch_ms_now() -> i64 {
     Utc::now().timestamp_millis()
 }
@@ -526,10 +349,6 @@ mod tests {
         store.apply_schema().await.expect("schema apply failed");
         Effects::new(store)
     }
-
-    // ------------------------------------------------------------------
-    // Pure logic (no database)
-    // ------------------------------------------------------------------
 
     #[test]
     fn backoff_is_exponential_and_capped() {
@@ -578,7 +397,7 @@ mod tests {
             kind: "reply".into(),
             key: key.into(),
             payload: json!({}),
-            seq: 100 + due, // distinct seqs; ordering comes from the query
+            seq: 100 + due,
             generation: 0,
             attempts: 0,
             consecutive_failures: 0,
@@ -588,18 +407,13 @@ mod tests {
         };
         let candidates = [row("head", 500), row("follower", 600)];
 
-        // The head is due: it is claimable, and it is the only candidate ever
-        // returned (followers are never considered).
         assert_eq!(
             ordered_claim_head(&candidates, 500).map(|r| r.key.as_str()),
             Some("head")
         );
 
-        // The head is NOT yet due: nothing is claimable, even though the
-        // follower is due — a backing-off head holds back its kind.
         assert!(ordered_claim_head(&candidates, 499).is_none());
 
-        // No rows at all: nothing to claim.
         assert!(ordered_claim_head(&[], 500).is_none());
     }
 
@@ -613,10 +427,6 @@ mod tests {
         }
         assert!(!effects.is_ordered("poll"));
     }
-
-    // ------------------------------------------------------------------
-    // Database path (in-memory SurrealDB engine)
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn enqueue_coalesces_onto_pending_rows_preserving_seq() {
@@ -675,8 +485,6 @@ mod tests {
         let effects = test_effects().await;
         effects.enqueue("poll", "a", json!({})).await.unwrap();
         effects.enqueue("poll", "b", json!({})).await.unwrap();
-        // Claim with a clock at or after the enqueues: `due` is set to the
-        // enqueue-time clock, so claiming uses a now captured after them.
         let now = now_ms();
 
         let claimed = effects.claim("poll", 10, now).await.unwrap();
@@ -687,11 +495,9 @@ mod tests {
             "claim bumps generation"
         );
 
-        // Nothing is pending anymore: a second claimer gets nothing.
         let again = effects.claim("poll", 10, now_ms()).await.unwrap();
         assert!(again.is_empty(), "claims must be at-most-once");
 
-        // Claims are per kind.
         assert!(effects
             .claim("notice", 10, now_ms())
             .await
@@ -712,8 +518,6 @@ mod tests {
             .unwrap()
             .remove(0);
 
-        // A stale generation (as a slow worker would hold after a re-claim)
-        // must be rejected by complete and fail alike.
         assert!(!effects
             .complete(&first.key, first.generation + 5)
             .await
@@ -740,7 +544,6 @@ mod tests {
             "stale writes must not land"
         );
 
-        // The rightful owner still succeeds.
         assert!(effects
             .complete(&first.key, first.generation)
             .await
@@ -785,7 +588,6 @@ mod tests {
             "due follows the backoff schedule"
         );
 
-        // Re-claim after the backoff window and defer with the Later marker.
         let row = effects
             .claim("reply", 1, failed.due)
             .await
@@ -818,15 +620,12 @@ mod tests {
         effects.enqueue("reply", "b", json!({})).await.unwrap();
         let now = now_ms();
 
-        // Only the head of an ordered kind is claimable, even with a large limit.
         let head = effects.claim("reply", 10, now).await.unwrap();
         assert_eq!(head.len(), 1, "ordered kinds are single-flight");
         assert_eq!(head[0].key, "a", "oldest seq first");
 
-        // The running head still blocks the follower.
         assert!(effects.claim("reply", 10, now).await.unwrap().is_empty());
 
-        // A failed (backing-off) head holds the whole kind back.
         effects
             .fail(
                 &head[0].key,
@@ -842,7 +641,6 @@ mod tests {
             "a not-yet-due head must block its kind: no follower may skip it"
         );
 
-        // Once the head clears, the follower becomes the claimable head.
         let retried = effects
             .claim("reply", 10, now + DEFAULT_BACKOFF.delay_ms(1))
             .await
@@ -877,7 +675,6 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            // Advance past the backoff window before the next round.
             now += DEFAULT_BACKOFF.delay_ms(round) + 1;
         }
 

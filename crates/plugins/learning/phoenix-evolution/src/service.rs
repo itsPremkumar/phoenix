@@ -1,12 +1,3 @@
-//! The evolution service: the operations the API and the CLI both call.
-//!
-//! The HTTP layer and the command line are two front ends to the same operations, so the
-//! operations live here. That is what makes the two front ends agree: the same gate, the
-//! same approval requirement and the same rollback path, whichever one is used.
-//!
-//! The service never promotes anything on its own. Promotion is a separate, explicit call
-//! that requires an approved candidate and re-checks it against the baseline.
-
 use std::sync::Arc;
 
 use phoenix_models::ModelRouter;
@@ -20,57 +11,37 @@ use crate::promotion::PromotionGate;
 use crate::registry::CandidateRegistry;
 use crate::skill;
 
-/// The result of promoting a candidate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PromotionResult {
-    /// The candidate that was promoted.
     pub candidate_id: String,
-    /// The target that was changed.
     pub target: EvolutionTarget,
-    /// The version that was written.
     pub version: i64,
-    /// Who authorised the promotion.
     pub decided_by: String,
 }
 
-/// The result of approving a candidate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApprovalResult {
-    /// The candidate that was approved.
     pub candidate_id: String,
-    /// Who made the decision.
     pub decided_by: String,
 }
 
-/// The result of a rollback.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RollbackResult {
-    /// The target that was restored.
     pub target: EvolutionTarget,
-    /// The version that is live again.
     pub version: i64,
-    /// Who authorised the rollback.
     pub decided_by: String,
 }
 
-/// The operations the front ends share.
 #[derive(Clone)]
 pub struct EvolutionService {
     registry: CandidateRegistry,
     config: EvolutionConfig,
     router: Option<ModelRouter>,
-    /// The candidate source. When it is set, it replaces the provider-backed generator, which
-    /// is how a dry run or a test supplies candidates without a model.
     generator: Option<Arc<dyn crate::generator::CandidateSource>>,
-    /// The bundle the run starts from, when it does not start from the live target.
-    ///
-    /// A run normally starts from the target's current body. A bundle names an exact
-    /// starting point, so a run can be repeated against the same content.
     base_bundle: Option<crate::bundles::Bundle>,
 }
 
 impl EvolutionService {
-    /// Build a service.
     pub fn new(
         registry: CandidateRegistry,
         config: EvolutionConfig,
@@ -85,49 +56,38 @@ impl EvolutionService {
         }
     }
 
-    /// Start the run from a bundle instead of the target's current body.
     pub fn with_base_bundle(mut self, bundle: crate::bundles::Bundle) -> Self {
         self.base_bundle = Some(bundle);
         self
     }
 
-    /// The bundle the run starts from, when one was named.
     pub fn base_bundle(&self) -> Option<&crate::bundles::Bundle> {
         self.base_bundle.as_ref()
     }
 
-    /// Replace the candidate source.
     pub fn with_generator(mut self, generator: Arc<dyn crate::generator::CandidateSource>) -> Self {
         self.generator = Some(generator);
         self
     }
 
-    /// The configuration in force.
     pub fn config(&self) -> &EvolutionConfig {
         &self.config
     }
 
-    /// The registry the service writes through.
     pub fn registry(&self) -> &CandidateRegistry {
         &self.registry
     }
 
-    /// Replace the iteration limit.
     pub fn with_iterations(mut self, iterations: usize) -> Self {
         self.config.iterations = iterations.clamp(1, 1_000);
         self
     }
 
-    /// Replace the population size.
     pub fn with_population_size(mut self, population_size: usize) -> Self {
         self.config.population_size = population_size.clamp(1, 64);
         self
     }
 
-    /// Start a run.
-    ///
-    /// The dataset is built from the requested source, the run is executed, and the whole
-    /// history — candidates, evaluations, examples, traces — is written to the registry.
     pub async fn start(
         &self,
         target: &EvolutionTarget,
@@ -140,7 +100,6 @@ impl EvolutionService {
         self.config
             .validate()
             .map_err(|error| EvolutionError::Config(error.to_string()))?;
-        // A named bundle overrides the baseline: the run starts from that exact content.
         let baseline: String = match &self.base_bundle {
             Some(bundle) => bundle
                 .files
@@ -194,7 +153,6 @@ impl EvolutionService {
         Ok(outcome)
     }
 
-    /// Write a run's history to the registry.
     async fn persist(
         &self,
         experiment_id: &str,
@@ -205,7 +163,6 @@ impl EvolutionService {
             self.registry.store_candidate(candidate).await?;
         }
 
-        // The evaluation records carry the metrics, so a comparison can be inspected later.
         if let Some(report) = &outcome.baseline_report {
             let metrics =
                 serde_json::to_string(&report.metrics).unwrap_or_else(|_| "{}".to_string());
@@ -225,7 +182,6 @@ impl EvolutionService {
                 .await?;
         }
 
-        // The examples are stored so the benchmark can be reproduced.
         let examples: Vec<(String, String, String, String, String)> = dataset
             .examples
             .iter()
@@ -251,8 +207,6 @@ impl EvolutionService {
             .store_examples(experiment_id, "default", &examples)
             .await?;
 
-        // The traces are the evidence a reflection acts on; they are kept so a later run can
-        // reuse the diagnosis.
         if let Some(report) = &outcome.baseline_report {
             let traces: Vec<(String, Option<String>, bool, f64, u64, String)> = report
                 .traces
@@ -286,10 +240,6 @@ impl EvolutionService {
         Ok(())
     }
 
-    /// Approve a candidate.
-    ///
-    /// The best candidate is approved when no candidate is named. A rejected candidate is
-    /// never approved.
     pub async fn approve(
         &self,
         experiment_id: &str,
@@ -341,11 +291,6 @@ impl EvolutionService {
         })
     }
 
-    /// Promote an approved candidate.
-    ///
-    /// The candidate is re-checked against the baseline at promotion time, so a candidate
-    /// that regressed between approval and promotion is refused. The previous version is
-    /// kept, so the promotion can be undone.
     pub async fn promote(
         &self,
         experiment_id: &str,
@@ -400,7 +345,6 @@ impl EvolutionService {
             return Err(EvolutionError::InvalidCandidate(decision.reason));
         }
 
-        // The live text is the candidate's text, with a skill's frontmatter preserved.
         let body = match chosen.target_kind {
             TargetKind::Skill => {
                 let document = skill::find_skill(&chosen.target_name, None)?;
@@ -447,7 +391,6 @@ impl EvolutionService {
         })
     }
 
-    /// Restore a previous version of a target.
     pub async fn rollback(
         &self,
         experiment_id: &str,
@@ -501,7 +444,6 @@ impl EvolutionService {
         })
     }
 
-    /// The stage an experiment reached, for a status readout.
     pub async fn stage(&self, experiment_id: &str) -> Result<Option<EvolutionStage>> {
         Ok(self
             .registry
@@ -523,7 +465,6 @@ impl EvolutionService {
     }
 }
 
-/// A convenience constructor: a service over a store.
 pub fn service_for(
     store: Arc<phoenix_storage_surrealdb::Store>,
     config: EvolutionConfig,

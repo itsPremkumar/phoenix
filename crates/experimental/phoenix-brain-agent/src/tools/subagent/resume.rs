@@ -1,5 +1,3 @@
-//! resume_agent tool — resumes a completed/failed child agent with new input.
-
 use super::manager::{SubAgentManager, SubAgentState};
 use crate::tools::error::{Result, ToolError};
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -9,7 +7,6 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// Tool that resumes a previously completed or failed sub-agent.
 pub struct ResumeAgentTool {
     manager: Arc<SubAgentManager>,
     parent_registry: Arc<crate::tools::ToolRegistry>,
@@ -88,15 +85,11 @@ impl Tool for ResumeAgentTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidInput("'prompt' is required".into()))?
             .to_string();
-        // #129: a resumed child is still a headless session — re-assert the
-        // final-message law on every resume (the original spawn's preamble
-        // was consumed by the first run's context).
         let prompt = format!(
             "{}\n\n{prompt}",
             crate::cli::tool_setup::HEADLESS_PREAMBLE.trim_start_matches('\n')
         );
 
-        // Check agent exists and is in a resumable state
         match self.manager.get_state(agent_id) {
             None => {
                 return Ok(ToolResult::error(format!(
@@ -129,11 +122,9 @@ impl Tool for ResumeAgentTool {
             .ok_or_else(|| ToolError::Execution("No service context available".into()))?
             .clone();
 
-        // Create new cancel token and input channel
         let cancel_token = CancellationToken::new();
         let (input_tx, input_rx) = mpsc::unbounded_channel::<String>();
 
-        // Prepare the agent for resumption
         let agent_id_str = agent_id.to_string();
         if !self
             .manager
@@ -145,8 +136,6 @@ impl Tool for ResumeAgentTool {
             )));
         }
 
-        // Per-call provider / model overrides (issue #152). Same
-        // precedence as spawn_agent: per-call > config > parent.
         let call_provider = input
             .get("provider")
             .and_then(|v| v.as_str())
@@ -160,10 +149,8 @@ impl Tool for ResumeAgentTool {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        // Build a new AgentService for the resumed run
         let config = crate::config::Config::load()
             .map_err(|e| ToolError::Execution(format!("Config load failed: {}", e)))?;
-        // Per-call > config, normalised the same way spawn resolves it (#1316).
         let child = super::provider_pair::child_pair(
             &config,
             call_provider.as_deref(),
@@ -206,12 +193,6 @@ impl Tool for ResumeAgentTool {
                     })?
             };
 
-            // Rebuild the child's registry from its FROZEN grant (#1173,
-            // fixes F2): resume used to hand back a full General registry
-            // regardless of how the child was originally spawned, silently
-            // widening an explore-style child into full write access. The
-            // stored read_only flag is the single source of truth for the
-            // agent's whole life.
             let child_registry = super::build_child_registry(&self.parent_registry);
             if self.manager.get_read_only(agent_id).unwrap_or(false) {
                 crate::tools::plan_gate::restrict_registry_to_read_only(&child_registry);
@@ -236,9 +217,7 @@ impl Tool for ResumeAgentTool {
                     .with_tool_registry(child_registry)
                     .with_auto_approve_tools(true)
                     .with_working_directory(context.working_dir())
-                    // #129: a resumed child is still headless (owner ruling C).
                     .with_headless(true)
-                    // The parent already planned this work (see spawn.rs).
                     .with_plan_gate_exempt(true);
 
             if let Some(brain) = system_brain {
@@ -248,13 +227,10 @@ impl Tool for ResumeAgentTool {
             Arc::new(builder)
         };
 
-        // Spawn resumed task with input loop
         let cancel_clone = cancel_token.clone();
         let manager = self.manager.clone();
         let agent_id_clone = agent_id_str.clone();
         let prompt_clone = prompt.clone();
-        // Delivery identity (#1197): on natural completion the parent must
-        // be woken even though nobody registered a waiter for this resume.
         let parent_of_child = self.manager.get_parent_session_id(agent_id);
         let child_label = self.manager.get_label(agent_id);
         let model_override = subagent_model;
@@ -265,7 +241,6 @@ impl Tool for ResumeAgentTool {
 
             let mut current_prompt = prompt_clone;
 
-            // Run prompt → wait for input → run again loop
             let final_output = loop {
                 let result = child_service
                     .send_message_with_tools_and_mode(
@@ -279,10 +254,6 @@ impl Tool for ResumeAgentTool {
                 match result {
                     Ok(response) => {
                         manager.update_output(&agent_id_clone, response.content.clone());
-                        // Natural completion (#1184), same rule as spawn.rs:
-                        // only a genuinely gated round keeps waiting; a
-                        // finished answer completes the resumed run instead of
-                        // re-parking it forever.
                         if response.stop_reason
                             != Some(crate::provider::types::StopReason::ToolUse)
                         {
@@ -292,7 +263,6 @@ impl Tool for ResumeAgentTool {
                             );
                             break response.content;
                         }
-                        // Genuinely gated: park for the next input round.
                         manager.mark_awaiting_input(&agent_id_clone);
                         tracing::info!(
                             "Sub-agent {} round complete, waiting for input",
@@ -312,9 +282,6 @@ impl Tool for ResumeAgentTool {
 
                         match next {
                             Some(text) => {
-                                // Flip back to Running so the in-memory state
-                                // matches the round now in flight — same as
-                                // spawn.rs / team-create.rs (#1183).
                                 manager.mark_running_again(&agent_id_clone);
                                 tracing::info!(
                                     "Sub-agent {} received follow-up input",
@@ -338,8 +305,6 @@ impl Tool for ResumeAgentTool {
                     manager.complete_and_deliver(&agent_id_clone, final_output, parent, &label);
                 }
                 _ => {
-                    // Legacy entry with no recorded parent: mark completed,
-                    // nowhere to deliver.
                     manager.mark_completed(&agent_id_clone, final_output);
                 }
             }

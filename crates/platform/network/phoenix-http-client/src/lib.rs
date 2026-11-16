@@ -29,11 +29,6 @@ pub use crate::client::HttpError;
 pub use crate::client_builder::HttpClientBuilder;
 pub use crate::client_tls::HttpClientTlsConfig;
 pub use crate::custom_ca::BuildCustomCaTransportError;
-/// Test-only subprocess hook for custom CA coverage.
-///
-/// This stays public only so the `custom_ca_probe` binary target can reuse the shared helper. It
-/// is hidden from normal docs because ordinary callers should use
-/// [`build_reqwest_client_with_custom_ca`] instead.
 #[doc(hidden)]
 pub use crate::custom_ca::build_reqwest_client_for_subprocess_tests;
 pub use crate::custom_ca::build_reqwest_client_with_custom_ca;
@@ -91,8 +86,6 @@ pub use crate::windows_proxy_auth::connect_windows_proxy;
 #[cfg(windows)]
 pub use crate::windows_tls::build_windows_platform_tls_config;
 
-/// Validates HTTPS or loopback HTTP endpoints, rejecting userinfo and fragments.
-/// Errors identify the caller-supplied field without including the URL.
 pub fn validate_endpoint_url(value: &str, field: &str) -> Result<Url, String> {
     let url = Url::parse(value).map_err(|_| format!("invalid {field} URL"))?;
     let loopback = match url.host() {

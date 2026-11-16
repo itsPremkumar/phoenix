@@ -1,8 +1,3 @@
-//! Dynamic Plugin Scaffolding Engine.
-//!
-//! Generates ready-to-compile Phoenix Plugin structures, `phoenix.plugin.yaml` manifests,
-//! and Rust/WASM boilerplate for newly required capabilities.
-
 use crate::plugins::manifest::{
     CapabilityDeclaration, NetworkPermissions, PluginMetadata, PluginPermissions,
     PluginRuntimeType, PluginSpec, ResourceQuotas, RiskLevel, UniversalPluginManifest,
@@ -11,7 +6,6 @@ use crate::plugins::manifest::{
 pub struct PluginScaffolder;
 
 impl PluginScaffolder {
-    /// Generates a valid `UniversalPluginManifest` for a new capability suite.
     pub fn scaffold_manifest(
         plugin_id: &str,
         name: &str,
@@ -65,7 +59,6 @@ impl PluginScaffolder {
         }
     }
 
-    /// Emits minimal Rust WASM plugin starter code.
     pub fn scaffold_rust_wasm_template(plugin_name: &str) -> String {
         format!(
             r#"//! Synthesized Rust WASM Plugin: {plugin_name}

@@ -119,8 +119,6 @@ impl ContextBackend for ScopedContext {
                 .write()
                 .unwrap_or_else(|error| error.into_inner());
             let contribution = contribution.take().expect("route contribution taken once");
-            // One route surface per plugin identity and per namespace keeps the mount plan
-            // unambiguous: the API host can never pick between two owners for one surface.
             if let Some(existing) = routes
                 .iter()
                 .find(|existing| existing.plugin_id() == contribution.plugin_id())
@@ -160,8 +158,6 @@ impl ContextBackend for ScopedContext {
     }
 }
 
-/// If mount is cancelled, prevent further registration and remove its partial view.
-/// The host retains the pending instance for explicit awaited shutdown.
 pub(crate) struct ActivationGuard {
     pub context: Arc<ScopedContext>,
     pub armed: bool,
@@ -213,8 +209,6 @@ pub(crate) fn remove_registrations(
             .collect::<Vec<_>>()
     };
     drop(removed_tools);
-    // Route contributions are reversed with the same ownership rule as services and tools:
-    // a plugin that did not finish activating leaves no surface behind.
     let mut surfaces = routes.write().unwrap_or_else(|error| error.into_inner());
     surfaces.retain(|contribution| contribution.plugin_id() != owner);
 }

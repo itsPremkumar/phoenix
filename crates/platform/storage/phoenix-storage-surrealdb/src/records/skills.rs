@@ -1,5 +1,3 @@
-//! Installed skill tiers, proposals, revisions, usage, and graph record types.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SkillTier {
     Observed,

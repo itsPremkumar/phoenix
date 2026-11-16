@@ -133,8 +133,6 @@ impl ChatCompletion for MockChatCompletion {
         }
     }
 
-    /// Fakes a stream, first it checks the expectations, then it streams the response
-    /// instantly in small chunks
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
         let response = match self.complete(request).await {
             Ok(response) => response,
@@ -166,7 +164,6 @@ impl ChatCompletion for MockChatCompletion {
 
 impl Drop for MockChatCompletion {
     fn drop(&mut self) {
-        // We are still cloned, so do not check assertions yet
         if Arc::strong_count(&self.received_expectations) > 1 {
             return;
         }

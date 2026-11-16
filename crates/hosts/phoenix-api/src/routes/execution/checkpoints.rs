@@ -1,5 +1,3 @@
-//! The git shadow checkpoint routes, delegated to `phoenix-continuity`.
-
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -20,7 +18,6 @@ fn to_checkpoint_state(state: &AppState) -> CheckpointRouteState {
     CheckpointRouteState { workspace_root }
 }
 
-/// The checkpoint routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(

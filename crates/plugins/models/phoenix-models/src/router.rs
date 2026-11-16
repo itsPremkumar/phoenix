@@ -1,8 +1,3 @@
-//! Model router: resolves model ids to providers, enforces capability metadata, applies
-//! circuit breakers, retries with a configurable bounded backoff, and moves to an alternate
-//! model only when the operator explicitly configured one. Every attempt is recorded in a
-//! [`RouterTrace`] so callers can surface a retry or a fallback instead of hiding it.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,22 +26,17 @@ struct ProviderEntry {
     retry: RetryPolicy,
 }
 
-/// One provider attempt, including attempts that were refused before dispatch.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RouterAttempt {
     pub model_id: String,
     pub provider: String,
-    /// 1-based provider attempt for this model.
     pub attempt: u32,
     pub ok: bool,
     pub error: Option<String>,
-    /// The wait Phoenix applied before the next attempt, when it retried.
     pub retry_after_ms: Option<u64>,
-    /// Whether this attempt used a configured fallback model.
     pub fallback: bool,
 }
 
-/// A secret-free record of how the router selected and retried models for one call.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RouterTrace {
     pub requested_model: String,
@@ -64,7 +54,6 @@ impl RouterTrace {
     }
 }
 
-/// Routes normalized requests to the correct provider with resilience and explicit fallback.
 #[derive(Clone)]
 pub struct ModelRouter {
     providers: Arc<HashMap<String, ProviderEntry>>,
@@ -73,24 +62,16 @@ pub struct ModelRouter {
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
     default_model: Option<String>,
-    /// Which model each complexity tier uses.
-    ///
-    /// Optional: without it the router uses the default model for everything, which is
-    /// the behaviour Phoenix has always had.
     tier_selection: Option<crate::smart_routing::TierSelection>,
     strict_capabilities: bool,
     scoped_budget: Option<scoped_budget::ScopedModelBudget>,
-    /// The chain an auxiliary request walks.
     auxiliary: AuxiliaryRouter,
-    /// Capture is retained so request-scoped provider configuration can use the same
-    /// redaction and capture policy as adapters created during startup.
     capture: Option<(
         Arc<dyn crate::capture::CaptureSink>,
         phoenix_security::redact::Redactor,
     )>,
 }
 
-/// The result of querying one configured provider's live model catalog.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProviderModelDiscovery {
     pub provider: String,
@@ -100,17 +81,10 @@ pub struct ProviderModelDiscovery {
 }
 
 impl ModelRouter {
-    /// The auxiliary router.
     pub fn auxiliary(&self) -> &AuxiliaryRouter {
         &self.auxiliary
     }
 
-    /// Ask an auxiliary model, walking the chain in order.
-    ///
-    /// A side task — compaction, the approval reviewer, the goal judge — is not the
-    /// conversation. It gets its own route, so a cheap model can answer it, and a route
-    /// that fails does not fail the turn: the chain simply moves on. The main model is
-    /// the last resort, so a side task is answered even when nothing cheaper works.
     pub async fn complete_auxiliary(
         &self,
         request: &crate::types::ChatRequest,
@@ -127,8 +101,6 @@ impl ModelRouter {
         }
         let mut failed: Vec<String> = Vec::new();
         for route in self.auxiliary.chain_without(primary_model, &failed) {
-            // The model this hop asks. A named provider route names its own model; the
-            // `main` pseudo-route asks for the model the caller wanted.
             let asked_model = if route.model.is_empty() {
                 request.model.clone()
             } else {
@@ -137,7 +109,6 @@ impl ModelRouter {
             let adapter = match self.providers.get(&route.provider) {
                 Some(entry) => entry.adapter.clone(),
                 None if route.provider == "main" || route.provider == "fallback" => {
-                    // The pseudo-provider means "the provider that serves this model".
                     match self.provider_for(&asked_model) {
                         Some(adapter) => adapter,
                         None => {
@@ -147,8 +118,6 @@ impl ModelRouter {
                     }
                 }
                 None => {
-                    // A route whose provider is not configured is skipped, not failed: the
-                    // operator's route may name a provider they have not set up yet.
                     failed.push(route.provider.clone());
                     continue;
                 }
@@ -169,10 +138,6 @@ impl ModelRouter {
         ))
     }
 
-    /// The provider that serves a model.
-    ///
-    /// The model is looked up in the registry, so the provider that answers a model is the
-    /// one the operator configured for it.
     fn provider_for(&self, model: &str) -> Option<Arc<dyn ChatProvider>> {
         if model.is_empty() {
             return None;
@@ -185,7 +150,6 @@ impl ModelRouter {
 }
 
 impl ModelRouter {
-    /// Construct from configuration. `usage_sink`/`metrics` may be supplied by the runtime.
     pub fn build(
         config: &phoenix_config::Config,
         usage_sink: Option<Arc<dyn UsageSink>>,
@@ -194,11 +158,6 @@ impl ModelRouter {
         Self::build_with_capture(config, usage_sink, metrics, None)
     }
 
-    /// Build a router that also records the provider traffic.
-    ///
-    /// The capture sink is optional and the redactor is built from the configured
-    /// credentials, so a capture never holds a credential even when the provider put one in
-    /// a header, a URL or a body.
     pub fn build_with_capture(
         config: &phoenix_config::Config,
         usage_sink: Option<Arc<dyn UsageSink>>,
@@ -209,16 +168,11 @@ impl ModelRouter {
         )>,
     ) -> PResult<Self> {
         let retained_capture = capture.clone();
-        // The provider profiles are resolved first: a provider that names a profile takes
-        // its base URL and wire protocol from it.
         let resolved = config
             .resolve_providers()
             .map_err(|error| PhoenixError::Config(error))?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
-        // The resolved providers are the ones that run: a provider that names a profile
-        // takes its base URL, wire protocol and credentials from it, and a disabled
-        // provider is never registered.
         for provider in resolved.iter().filter(|provider| provider.enabled) {
             let adapter_config = AdapterConfig::from_parts(
                 provider.id.clone(),
@@ -273,18 +227,10 @@ impl ModelRouter {
         })
     }
 
-    /// Create a request-scoped router view using an updated configuration.
-    ///
-    /// Existing adapters, usage accounting, metrics, captures, breakers and auxiliary
-    /// routing are retained. Enabled adapters are rebuilt from the supplied configuration,
-    /// allowing an authenticated request to use an owner-resolved credential without
-    /// mutating the process-wide router.
     pub fn with_runtime_config(&self, config: &phoenix_config::Config) -> PResult<Self> {
         self.with_runtime_config_and_pin(config, None)
     }
 
-    /// Build a request-scoped router and pin one dynamic provider to egress-validated DNS
-    /// answers. The pinned client disables redirects so the request cannot escape that host.
     pub fn with_runtime_config_pinned(
         &self,
         config: &phoenix_config::Config,
@@ -361,7 +307,6 @@ impl ModelRouter {
         })
     }
 
-    /// Construct directly from components (used by tests and the runtime builder).
     pub fn new(
         providers: Vec<Arc<dyn ChatProvider>>,
         registry: ModelRegistry,
@@ -403,7 +348,6 @@ impl ModelRouter {
         }
     }
 
-    /// Refuse `NotVerified` capabilities in addition to explicitly unsupported ones.
     pub fn with_strict_capabilities(mut self, strict: bool) -> Self {
         self.strict_capabilities = strict;
         self
@@ -413,21 +357,11 @@ impl ModelRouter {
         &self.registry
     }
 
-    /// Use a tier selection when a request names no model.
-    ///
-    /// The tier is chosen by how hard the request is, so a simple request goes to a
-    /// cheap model and a reasoning request goes to the strongest one. A request that
-    /// names its model is never overridden: an explicit choice is an explicit choice.
     pub fn with_tier_selection(mut self, selection: crate::smart_routing::TierSelection) -> Self {
         self.tier_selection = Some(selection);
         self
     }
 
-    /// The model a request would use, and why.
-    ///
-    /// The reason is returned so the choice can be explained. A routing decision that
-    /// cannot be explained is a routing decision nobody can debug when the bill
-    /// arrives.
     pub fn resolve_model(
         &self,
         req: &ChatRequest,
@@ -458,10 +392,6 @@ impl ModelRouter {
         self.strict_capabilities
     }
 
-    /// Generate images with the provider that serves `model_id`.
-    ///
-    /// The request goes through the same registry and circuit breaker as a chat completion,
-    /// so an unknown model or an open breaker fails the same way.
     pub async fn generate_images(
         &self,
         model_id: &str,
@@ -509,12 +439,10 @@ impl ModelRouter {
         }
     }
 
-    /// One non-streaming completion, with retry, backoff, breaker and explicit fallback.
     pub async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
         self.complete_with(req, None).await
     }
 
-    /// One completion with the routing decisions attached.
     pub async fn complete_traced(
         &self,
         req: &ChatRequest,
@@ -597,8 +525,6 @@ impl ModelRouter {
     }
 
     fn resolve_requested_model(&self, req: &ChatRequest) -> PResult<String> {
-        // The tier selection picks the model when the request names none, so a request
-        // that names a model is still answered by exactly that model.
         let (model_id, _tier) = self.resolve_model(req);
         if model_id.is_empty() {
             return Err(PhoenixError::Invalid(
@@ -642,7 +568,6 @@ impl ModelRouter {
                 )));
             }
         }
-        // Translate request to upstream model name.
         let mut attempts_made = 0u32;
         loop {
             let (mut upstream, reservations) = self.reserve_scoped_request(&desc, req)?;
@@ -709,7 +634,6 @@ impl ModelRouter {
                         fallback,
                     });
                     if let Some(b) = breaker {
-                        // A malformed request does not say the provider is unhealthy.
                         if error.is_client_error() {
                             b.record_success();
                         } else if !retryable {
@@ -752,8 +676,6 @@ impl ModelRouter {
         }
     }
 
-    /// Streaming completion. Returns a stream whose items are deltas; final usage is recorded at
-    /// stream end when the provider emits it.
     pub async fn stream(&self, req: ChatRequest) -> PResult<ChatStream> {
         self.stream_with(req, None).await
     }
@@ -774,11 +696,6 @@ impl ModelRouter {
             .map(|(stream, _)| stream)
     }
 
-    /// Open a streaming completion and return the routing decisions alongside it.
-    ///
-    /// Retries cover the open handshake only: after the provider has started producing
-    /// chunks, retrying would duplicate a partial answer. A configured fallback is attempted
-    /// only when opening the primary stream failed.
     pub async fn stream_traced(
         &self,
         req: ChatRequest,
@@ -932,7 +849,6 @@ impl ModelRouter {
             }
         };
 
-        // Wrap to record usage from the final chunk.
         let sink = self.usage_sink.clone();
         let provider = desc.provider.clone();
         let upstream_model = desc.upstream_model.clone();
@@ -957,8 +873,6 @@ impl ModelRouter {
                 yield item;
             }
             if let Some(mut u) = last_usage {
-                // Mirror the non-streaming path: attach the pricing-table estimate when the
-                // provider did not report its own cost.
                 if u.estimated_cost_usd.is_none() {
                     if let Some(est) = registry.estimate_cost(&requested_model, &u) {
                         u.estimated_cost_usd = Some(est);
@@ -1005,13 +919,10 @@ impl ModelRouter {
                 error_kind,
                 usage: *usage,
             };
-            // Await the sink: a fire-and-forget task per call is an unbounded background
-            // workload, and accounting is part of the request's contract.
             sink.record(rec).await;
         }
     }
 
-    /// Discover models across all configured providers.
     pub async fn list_models(&self) -> Vec<UpstreamModel> {
         let mut out = Vec::new();
         for entry in self.providers.values() {
@@ -1022,9 +933,6 @@ impl ModelRouter {
         out
     }
 
-    /// Discover models independently for every configured provider and retain
-    /// failures as data so callers can distinguish an empty catalog from an
-    /// unreachable provider.
     pub async fn discover_provider_models(&self) -> Vec<ProviderModelDiscovery> {
         let results =
             futures_util::future::join_all(self.providers.iter().map(|(provider, entry)| {
@@ -1036,9 +944,6 @@ impl ModelRouter {
         results
     }
 
-    /// Discover one configured provider without probing unrelated providers. This is used by
-    /// permission-scoped diagnostics and avoids turning a single-provider request into an
-    /// outbound fan-out across every configured endpoint.
     pub async fn discover_provider_models_for(
         &self,
         provider: &str,
@@ -1047,7 +952,6 @@ impl ModelRouter {
         Some(discover_provider_catalog(provider.to_owned(), Arc::clone(&entry.adapter)).await)
     }
 
-    /// Embedding vectors for the given texts using the named model id.
     pub async fn embeddings(&self, model_id: &str, texts: &[String]) -> PResult<Vec<Vec<f32>>> {
         if self.scoped_budget.is_some() {
             return Err(PhoenixError::PermissionDenied(
@@ -1072,13 +976,10 @@ impl ModelRouter {
         entry.adapter.embeddings(&desc.upstream_model, texts).await
     }
 
-    /// Whether the given model id supports tool calling (per the registry, not inference).
     pub fn supports_tools(&self, model_id: &str) -> bool {
         self.registry.supports_tools(model_id)
     }
 
-    /// The classified client-error path used by callers that need to distinguish a request
-    /// problem from a provider problem without string matching.
     pub fn classify(error: &PhoenixError) -> ErrorClass {
         error.class()
     }
@@ -1107,7 +1008,6 @@ async fn discover_provider_catalog(
     }
 }
 
-// Allow tests to construct a router against a mock provider implementing ChatProvider.
 #[async_trait]
 pub trait RouterProvider: ChatProvider + 'static {}
 #[async_trait]
@@ -1274,7 +1174,6 @@ mod tests {
             capabilities: Some(Capabilities::default()),
             ..Default::default()
         });
-        // The first model has a fallback list and the historical inference makes it configured.
         cfg.models[0].fallbacks = vec!["m2".into()];
         let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
         let primary = Arc::new(EchoProvider::new("echo"));
@@ -1314,8 +1213,6 @@ mod tests {
         assert_eq!(backup.complete_calls.load(Ordering::SeqCst), 0);
     }
 
-    /// A provider whose stream can be made to fail, so the streaming fallback path can
-    /// be exercised without a network.
     struct StreamProvider {
         id: String,
         stream_calls: AtomicU32,
@@ -1406,7 +1303,6 @@ mod tests {
     #[tokio::test]
     async fn strict_mode_refuses_an_unverified_capability_before_dispatch() {
         let mut cfg = test_config();
-        // The default capability table leaves tool calling unverified.
         cfg.models[0].capabilities = Some(Capabilities::default());
         let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
         let provider = Arc::new(EchoProvider::new("echo"));
@@ -1424,8 +1320,6 @@ mod tests {
         assert!(matches!(error, PhoenixError::UnsupportedCapability { .. }));
         assert_eq!(provider.complete_calls.load(Ordering::SeqCst), 0);
 
-        // The same request is allowed when the capability is only unverified and the
-        // operator did not ask for strict mode.
         let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
         let provider = Arc::new(EchoProvider::new("echo"));
         let permissive = ModelRouter::new(vec![provider.clone()], reg, None, None);

@@ -1,10 +1,3 @@
-//! `phoenix-sandbox-run` — helper that launches one command inside the Phoenix process sandbox.
-//!
-//! On Windows the launcher re-creates the command with a restricted token (see
-//! [`phoenix_sandbox::windows`]) and forwards its exit code. On other platforms the helper is a
-//! passthrough: containment there is applied by the launcher itself (`bwrap`,
-//! `/usr/bin/sandbox-exec`), so the helper exists only to keep one spawn contract everywhere.
-
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--") {

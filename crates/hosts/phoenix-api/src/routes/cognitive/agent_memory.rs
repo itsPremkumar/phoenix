@@ -1,12 +1,3 @@
-//! The typed agent-memory routes.
-//!
-//! These routes expose the whole memory system over HTTP: the taxonomy, the typed
-//! records, hybrid recall, the knowledge graph, the preferences and their privacy
-//! controls, the summaries, the detected conflicts and the consolidation pipeline.
-//!
-//! Everything a caller can read here is untrusted data. Nothing in this surface can
-//! authorize an action, and a retrieved record is never a truth-confidence score.
-
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -22,7 +13,6 @@ use phoenix_memory::{
 
 use crate::{AppState, ScopedAppState};
 
-/// The typed agent-memory routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/memory/types", get(types))
@@ -100,7 +90,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/memory/repair", post(repair))
 }
 
-/// The query of `GET /api/memory/records`.
 #[derive(Debug, Default, Deserialize)]
 pub struct RecordQuery {
     pub scope: Option<String>,
@@ -109,7 +98,6 @@ pub struct RecordQuery {
     pub limit: Option<usize>,
 }
 
-/// The body of `POST /api/memory/records`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRecord {
@@ -118,8 +106,6 @@ pub struct CreateRecord {
     pub memory_type: Option<String>,
     pub scope: Option<String>,
     pub key: Option<String>,
-    /// The agent that wrote the record. The shared scope uses it to tell the agents
-    /// apart when it reports where they disagree.
     pub agent_id: Option<String>,
     pub summary: Option<String>,
     pub tags: Option<Vec<String>>,
@@ -131,7 +117,6 @@ pub struct CreateRecord {
     pub valid_to: Option<String>,
 }
 
-/// The body of `POST /api/memory/recall`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecallRequest {
@@ -143,7 +128,6 @@ pub struct RecallRequest {
     pub context_budget_bytes: Option<usize>,
 }
 
-/// The body of `POST /api/memory/preferences`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetPreference {
@@ -156,25 +140,20 @@ pub struct SetPreference {
     pub category: Option<String>,
 }
 
-/// The body of `POST /api/memory/conflicts/{id}/resolve`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveConflict {
-    /// The record that survives.
     pub keep: String,
-    /// The record that is refuted.
     pub refute: String,
     pub resolution: Option<String>,
 }
 
-/// The body of `POST /api/memory/consolidate`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConsolidateRequest {
     pub scope: Option<String>,
 }
 
-/// The body of `POST /api/memory/benchmark`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BenchmarkRequest {
@@ -208,27 +187,21 @@ fn default_true() -> bool {
     true
 }
 
-/// The body of `POST /api/memory/restore`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreRequest {
-    /// The backup document, as JSON.
     pub backup: Value,
 }
 
-/// The body of `POST /api/memory/records/{id}/outcome`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeRequest {
-    /// Whether the procedure worked.
     pub success: bool,
 }
 
-/// The body of `POST /api/memory/summarize`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SummarizeRequest {
-    /// The thread to summarize.
     pub thread_id: String,
     pub scope: Option<String>,
     #[serde(default = "default_summarize_turns")]
@@ -239,17 +212,12 @@ fn default_summarize_turns() -> usize {
     40
 }
 
-/// The body of `POST /api/memory/records/{id}/invalidate`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InvalidateRecord {
-    /// `superseded`, `refuted`, `expired` or `forgotten`. The legacy
-    /// `deleted` spelling of the same withdrawal act is accepted as an
-    /// alias and lands in the canonical `forgotten` state.
     pub state: String,
 }
 
-/// The taxonomy: every memory type Phoenix supports.
 async fn types(ScopedAppState(_state): ScopedAppState) -> Response {
     let types: Vec<Value> = MemoryType::ALL
         .iter()
@@ -271,7 +239,6 @@ async fn types(ScopedAppState(_state): ScopedAppState) -> Response {
     Json(json!({"data": types})).into_response()
 }
 
-/// The live record counts per memory type.
 async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = state.config.memory.scope_name();
     match state.memory.overview(&scope).await {
@@ -286,7 +253,6 @@ async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
     }
 }
 
-/// The typed records of a scope.
 async fn list_records(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -318,7 +284,6 @@ async fn list_records(
         }
     }
     if types.is_empty() {
-        // No type filter: list every category the active retrieval policy permits.
         match state.memory.list_all(&scope, limit).await {
             Ok(records) => {
                 items.extend(records);
@@ -336,7 +301,6 @@ async fn list_records(
     Json(json!({"data": data, "scope": scope})).into_response()
 }
 
-/// Write one typed record.
 async fn create_record(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateRecord>,
@@ -389,7 +353,6 @@ async fn create_record(
     }
 }
 
-/// Read one record.
 async fn get_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -404,7 +367,6 @@ async fn get_record(
     }
 }
 
-/// Withdraw one record.
 async fn forget_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -422,11 +384,6 @@ async fn forget_record(
     }
 }
 
-/// Mark one record as superseded, refuted, expired or forgotten.
-///
-/// The legacy `deleted` request value is an alias for the same withdrawal act;
-/// the canonical `memory_item` schema has no `deleted` state, so it lands as
-/// `forgotten` and the response reports that effective state.
 async fn invalidate_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -441,8 +398,6 @@ async fn invalidate_record(
             );
         }
     };
-    // Withdrawal is one canonical act: the legacy `deleted` spelling writes the
-    // schema-valid `forgotten` state, and the response reports what was stored.
     let effective = match target {
         phoenix_memory::MemoryState::Deleted => phoenix_memory::MemoryState::Forgotten,
         other => other,
@@ -458,7 +413,6 @@ async fn invalidate_record(
     }
 }
 
-/// Hybrid recall: the lexical index and the vector index, fused.
 async fn recall(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<RecallRequest>,
@@ -551,7 +505,6 @@ async fn recall(
     .into_response()
 }
 
-/// The preferences of a scope.
 async fn list_preferences(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -577,7 +530,6 @@ async fn list_preferences(
     }
 }
 
-/// The JSON shape of one preference, including the two derived privacy answers.
 fn preference_json(preference: &phoenix_memory::MemoryPreference) -> Value {
     json!({
         "id": preference.id,
@@ -596,7 +548,6 @@ fn preference_json(preference: &phoenix_memory::MemoryPreference) -> Value {
     })
 }
 
-/// Record one preference.
 async fn set_preference(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<SetPreference>,
@@ -661,7 +612,6 @@ async fn set_preference(
     }
 }
 
-/// Withdraw one preference.
 async fn delete_preference(
     ScopedAppState(state): ScopedAppState,
     Path(preference_id): Path<String>,
@@ -684,19 +634,15 @@ async fn delete_preference(
     }
 }
 
-/// The body of `POST /api/memory/relations`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRelation {
     pub from_id: String,
     pub to_id: String,
-    /// `derived_from`, `supports`, `contradicts`, `supersedes`, `relates_to`, `part_of`
-    /// or `causes`.
     pub relation: String,
     pub weight: Option<f64>,
 }
 
-/// The knowledge-graph edges of a record.
 async fn relations(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -725,7 +671,6 @@ async fn relations(
     }
 }
 
-/// Link two records in the memory knowledge graph.
 async fn create_relation(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateRelation>,
@@ -757,7 +702,6 @@ async fn create_relation(
     }
 }
 
-/// The compressed-context summaries of a scope.
 async fn summaries(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -791,7 +735,6 @@ async fn summaries(
     }
 }
 
-/// The detected contradictions.
 async fn conflicts(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -828,7 +771,6 @@ async fn conflicts(
     }
 }
 
-/// Resolve a contradiction: one record survives, the other is refuted.
 async fn resolve_conflict(
     ScopedAppState(state): ScopedAppState,
     Path(conflict_id): Path<String>,
@@ -858,7 +800,6 @@ async fn resolve_conflict(
     }
 }
 
-/// Run one consolidation pass.
 async fn consolidate(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
@@ -885,7 +826,6 @@ async fn consolidate(
     }
 }
 
-/// The consolidation service, with a model conflict detector when one is configured.
 pub(crate) fn consolidation_service(
     state: &AppState,
 ) -> Result<phoenix_memory::ConsolidationService, Response> {
@@ -910,7 +850,6 @@ pub(crate) fn consolidation_service(
     }
 }
 
-/// The model that confirms a conflict candidate.
 fn model_detector(
     state: &AppState,
 ) -> Option<std::sync::Arc<phoenix_memory::ModelConflictDetector>> {
@@ -923,9 +862,6 @@ fn model_detector(
     ))
 }
 
-/// Resolve a specialist through the mounted plugin service registry. Compatibility construction
-/// is limited to legacy API entry points with no plugin inventory at all. In a composed host, an
-/// absent plugin is unavailable too; it must not silently become an untracked duplicate service.
 fn memory_plugin_service<T>(
     state: &AppState,
     plugin_id: &'static str,
@@ -964,10 +900,6 @@ where
     ))
 }
 
-/// The summary service, with a model summarizer when one is configured.
-///
-/// The extractive summarizer is the fallback: it needs no model, is deterministic and
-/// always available, so a summary is never blocked on a provider.
 fn summary_service(state: &AppState) -> Result<phoenix_memory::SummaryService, Response> {
     let service = memory_plugin_service(state, "phoenix.memory.summarization", || {
         phoenix_memory::SummaryService::new(state.memory.clone())
@@ -991,7 +923,6 @@ fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
 }
 
-/// Record that a memory was used, which resets its decay.
 async fn reinforce_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -1006,7 +937,6 @@ async fn reinforce_record(
     }
 }
 
-/// Record the outcome of following a procedure.
 async fn record_outcome(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -1026,7 +956,6 @@ async fn record_outcome(
     }
 }
 
-/// Measure the retrieval quality, latency and storage cost of the memory store.
 async fn benchmark(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<BenchmarkRequest>,
@@ -1062,7 +991,6 @@ async fn benchmark(
     }
 }
 
-/// Write a checksummed backup of a scope.
 async fn backup(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
@@ -1083,7 +1011,6 @@ async fn backup(
     }
 }
 
-/// Restore a scope from a checksummed backup.
 async fn restore(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<RestoreRequest>,
@@ -1111,7 +1038,6 @@ async fn restore(
     }
 }
 
-/// Compress a thread's turns into a summary memory.
 async fn summarize(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<SummarizeRequest>,
@@ -1162,14 +1088,11 @@ async fn summarize(
     }
 }
 
-/// The body of `POST /api/memory/consolidation/proposals/{id}`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApplyProposalRequest {
-    /// `apply` carries the plan out; `reject` refuses it.
     #[serde(default = "default_apply_action")]
     pub action: String,
-    /// Why the operator accepted or refused it.
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -1178,7 +1101,6 @@ fn default_apply_action() -> String {
     "apply".to_string()
 }
 
-/// The proposed consolidations of a scope.
 async fn proposals(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -1203,10 +1125,6 @@ async fn proposals(
     }
 }
 
-/// Plan a consolidation pass without applying it.
-///
-/// The plan is the honest part: the operator reads what the pass *would* do before
-/// anything is removed or rewritten.
 async fn plan(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
@@ -1225,7 +1143,6 @@ async fn plan(
     }
 }
 
-/// Apply or refuse a proposed consolidation.
 async fn apply_proposal(
     ScopedAppState(state): ScopedAppState,
     Path(proposal_id): Path<String>,
@@ -1265,10 +1182,6 @@ async fn apply_proposal(
     }
 }
 
-/// The dreaming pass: discover the relations the memory already implies.
-///
-/// Dreaming never removes or rewrites a record. It only links, so it can run
-/// unattended without the operator having to read anything first.
 async fn dream(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
@@ -1287,9 +1200,6 @@ async fn dream(
     }
 }
 
-/// What the agents in a shared scope agree on, and where they differ.
-///
-/// A subject only one agent wrote about is not a consensus and is not reported.
 async fn consensus(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -1326,8 +1236,6 @@ async fn consensus(
     }
 }
 
-/// Record the multi-agent divergences as conflicts, so the operator resolves them the
-/// same way they resolve a single agent's contradiction.
 async fn record_divergences(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
@@ -1348,59 +1256,42 @@ async fn record_divergences(
     }
 }
 
-/// The body of `POST /api/memory/beliefs`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimBeliefRequest {
-    /// The proposition the agent holds.
     pub proposition: String,
-    /// What the proposition is about, so beliefs about the same subject group together.
     pub subject: Option<String>,
-    /// How sure the agent is, from 0 to 1.
     pub confidence: Option<f64>,
-    /// Why the agent holds it.
     pub reason: Option<String>,
     pub scope: Option<String>,
 }
 
-/// The body of `POST /api/memory/experiences`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordExperienceRequest {
-    /// The situation the experience applies to.
     pub situation: String,
-    /// What was done.
     pub action: String,
-    /// What happened.
     pub outcome: String,
-    /// Whether it worked.
     #[serde(default = "default_true")]
     pub success: bool,
-    /// The evidence the experience needs before it may be applied.
     pub min_evidence: Option<i64>,
     pub scope: Option<String>,
 }
 
-/// The body of `POST /api/memory/experiences/{id}/outcome`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperienceOutcomeRequest {
-    /// Whether applying the experience worked.
     pub success: bool,
-    /// The run that is the evidence.
     pub evidence: Option<String>,
 }
 
-/// The body of `POST /api/memory/consequence`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConsequenceRequest {
-    /// What the agent is about to do.
     pub action: String,
     pub scope: Option<String>,
 }
 
-/// The beliefs of a scope.
 async fn beliefs(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -1427,7 +1318,6 @@ async fn beliefs(
     }
 }
 
-/// Record a belief.
 async fn claim_belief(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ClaimBeliefRequest>,
@@ -1460,7 +1350,6 @@ async fn claim_belief(
     }
 }
 
-/// Withdraw a belief.
 async fn retract_belief(
     ScopedAppState(state): ScopedAppState,
     Path(belief_id): Path<String>,
@@ -1478,7 +1367,6 @@ async fn retract_belief(
     }
 }
 
-/// The experiences of a scope.
 async fn experiences(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -1511,7 +1399,6 @@ async fn experiences(
     }
 }
 
-/// Record an experience.
 async fn record_experience(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<RecordExperienceRequest>,
@@ -1544,7 +1431,6 @@ async fn record_experience(
     }
 }
 
-/// Record the outcome of applying an experience.
 async fn record_experience_outcome(
     ScopedAppState(state): ScopedAppState,
     Path(experience_id): Path<String>,
@@ -1568,7 +1454,6 @@ async fn record_experience_outcome(
     }
 }
 
-/// What would this action touch?
 async fn simulate_consequence(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsequenceRequest>,
@@ -1595,7 +1480,6 @@ async fn simulate_consequence(
     }
 }
 
-/// The failed runs, grouped by their classification.
 async fn failure_counts(ScopedAppState(state): ScopedAppState) -> Response {
     match state.memory.store().failure_counts().await {
         Ok(counts) => {
@@ -1609,28 +1493,21 @@ async fn failure_counts(ScopedAppState(state): ScopedAppState) -> Response {
     }
 }
 
-/// The body of `POST /api/memory/ground`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroundClaimRequest {
-    /// The claim to check.
     pub claim: String,
-    /// The evidence to check it against.
     #[serde(default)]
     pub evidence: Vec<GroundEvidence>,
 }
 
-/// One piece of evidence in a grounding request.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroundEvidence {
-    /// Where the evidence came from.
     #[serde(default = "default_evidence_kind")]
     pub kind: String,
-    /// The identifier of the evidence.
     #[serde(default)]
     pub id: Option<String>,
-    /// The text of the evidence.
     pub content: String,
 }
 
@@ -1638,7 +1515,6 @@ fn default_evidence_kind() -> String {
     "tool_output".to_string()
 }
 
-/// Check whether a claim is backed by evidence.
 async fn ground_claim(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<GroundClaimRequest>,
@@ -1672,7 +1548,6 @@ async fn ground_claim(
     .into_response()
 }
 
-/// Run a repair pass over the memory store.
 async fn repair(
     ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
@@ -1693,10 +1568,6 @@ async fn repair(
     }
 }
 
-/// The health of the memory subsystem in one scope.
-///
-/// The report names the problems it finds: a record that cannot be found by keyword, a
-/// contradiction nobody has settled, a store that has stopped capturing.
 async fn health(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
@@ -1716,8 +1587,6 @@ async fn health(
             let status = if report.healthy {
                 StatusCode::OK
             } else {
-                // The report is still a success: the caller asked a question and got an
-                // answer. The `healthy` field says what the answer was.
                 StatusCode::OK
             };
             (status, Json(json!({"data": report}))).into_response()
@@ -1726,7 +1595,6 @@ async fn health(
     }
 }
 
-/// How much of each memory's salience has faded.
 async fn decay(
     ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,

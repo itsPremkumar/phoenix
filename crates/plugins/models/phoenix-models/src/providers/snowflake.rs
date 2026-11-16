@@ -21,13 +21,10 @@ use rmcp::model::Tool;
 const SNOWFLAKE_PROVIDER_NAME: &str = "snowflake";
 pub const SNOWFLAKE_DEFAULT_MODEL: &str = "claude-sonnet-4-5";
 pub const SNOWFLAKE_KNOWN_MODELS: &[&str] = &[
-    // Claude 4.5 series
     "claude-sonnet-4-5",
     "claude-haiku-4-5",
-    // Claude 4 series
     "claude-4-sonnet",
     "claude-4-opus",
-    // Claude 3 series
     "claude-3-7-sonnet",
     "claude-3-5-sonnet",
 ];
@@ -62,15 +59,12 @@ impl SnowflakeProvider {
         tls_config: Option<TlsConfig>,
         request_builder: Option<RequestBuilderDecorator>,
     ) -> Result<Self> {
-        // Convert host to lowercase
         host = host.to_lowercase();
 
-        // Ensure host ends with snowflakecomputing.com
         if !host.ends_with("snowflakecomputing.com") {
             host = format!("{}.snowflakecomputing.com", host);
         }
 
-        // Ensure host has https:// prefix
         let base_url = if !host.starts_with("https://") && !host.starts_with("http://") {
             format!("https://{}", host)
         } else {
@@ -183,10 +177,8 @@ impl SnowflakeProvider {
                     }
                 };
 
-                // Track if we found text in content_list to avoid duplication
                 let mut found_text_in_content_list = false;
 
-                // Handle content_list array first
                 if let Some(content_list) = delta.get("content_list").and_then(|cl| cl.as_array()) {
                     for content_item in content_list {
                         match content_item.get("type").and_then(|t| t.as_str()) {
@@ -216,7 +208,6 @@ impl SnowflakeProvider {
                                 }
                             }
                             _ => {
-                                // Handle content items without explicit type but with tool information
                                 if let Some(name) =
                                     content_item.get("name").and_then(|n| n.as_str())
                                 {
@@ -237,7 +228,6 @@ impl SnowflakeProvider {
                     }
                 }
 
-                // Handle direct content field (for text) only if we didn't find text in content_list
                 if !found_text_in_content_list {
                     if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
                         text.push_str(content);
@@ -246,10 +236,8 @@ impl SnowflakeProvider {
             }
         }
 
-        // Build the appropriate response structure
         let mut content_list = Vec::new();
 
-        // Add text content if available
         if !text.is_empty() {
             content_list.push(json!({
                 "type": "text",
@@ -257,9 +245,7 @@ impl SnowflakeProvider {
             }));
         }
 
-        // Add tool use content only if we have complete tool information
         if !tool_use_id.is_empty() && !tool_name.is_empty() {
-            // Parse tool input as JSON if it's not empty
             let parsed_input = if tool_input.is_empty() {
                 json!({})
             } else {
@@ -275,7 +261,6 @@ impl SnowflakeProvider {
             }));
         }
 
-        // Ensure we always have at least some content
         if content_list.is_empty() {
             content_list.push(json!({
                 "type": "text",

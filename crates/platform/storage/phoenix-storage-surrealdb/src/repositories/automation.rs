@@ -1,5 +1,3 @@
-//! Automation scheduler persistence backed by SurrealDB.
-
 use crate::{AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
@@ -62,7 +60,6 @@ struct AutomationReceiptRecord {
     updated_at: Datetime,
 }
 
-/// The scheduler's job rows, run history, and occurrence receipts in SurrealDB.
 #[derive(Clone)]
 pub struct SurrealAutomationRepository {
     engine: SurrealEngine,
@@ -312,13 +309,6 @@ impl AutomationRepository for SurrealAutomationRepository {
     async fn claim_due_automations(&self, now: &str, limit: usize) -> Result<Vec<AutomationRow>> {
         let now = Self::datetime(now).map_err(Self::storage_error)?;
         let limit = limit.clamp(1, 64) as i64;
-        // Claim without an interactive transaction. The embedded SurrealDB engine
-        // serialises writers itself, and holding a transaction open across the
-        // scheduler's own read-modify-write blocked every other query on the
-        // datastore until the process was restarted. The claim is still atomic per
-        // job: the conditional `UPDATE ... RETURN BEFORE` returns a row only to the
-        // caller that actually cleared the due timestamp, so two schedulers cannot
-        // both run the same occurrence.
         let due: Vec<AutomationRecord> = self
             .engine
             .query_with(

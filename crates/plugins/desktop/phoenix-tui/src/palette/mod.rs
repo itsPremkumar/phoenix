@@ -1,22 +1,3 @@
-//! Phoenix color palette and semantic roles.
-//!
-//! This crate defines the color system for the TUI in three layers:
-//!
-//! 1. **RGB tuples** (`*_RGB` constants) — raw color values used by theme
-//!    generation and runtime palette construction.
-//! 2. **Semantic `Color` constants** — pre-computed `ratatui::style::Color`
-//!    values mapped to UI roles (surface, text, accent, status, mode).
-//! 3. **Backward-compatible aliases** (`DEEPSEEK_*`) — legacy names that
-//!    delegate to the current Whale palette constants.
-//!
-//! ## Features
-//!
-//! `ratatui` (default) enables layers 2 and 3, themes, adaptation, contrast
-//! math and terminal background detection. Without it the crate is only the
-//! renderer-free core: the RGB tuples, [`ThemeId`] and theme-name / hex
-//! colour normalizers, so a headless settings layer can validate
-//! `theme = "..."` without linking ratatui.
-
 mod config_shim;
 mod ids;
 mod rgb;

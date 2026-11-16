@@ -1,28 +1,18 @@
-//! Rule decisions, ordered from most permissive to most restrictive.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::execpolicy::error::Error;
 
-/// What a matching rule (or the heuristics fallback) decides for a command.
-///
-/// The derived ordering is significant: `Allow < Prompt < Forbidden`, so the maximum over all
-/// matching rules is the strictest decision (Codex parity).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Decision {
-    /// The command may run without further approval.
     Allow,
-    /// The command requires explicit approval.
     Prompt,
-    /// The command is blocked without further consideration.
     Forbidden,
 }
 
 impl Decision {
-    /// Parse a `.rules` decision literal.
     pub fn parse(raw: &str) -> Result<Self, Error> {
         match raw {
             "allow" => Ok(Self::Allow),

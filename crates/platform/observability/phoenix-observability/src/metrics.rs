@@ -1,8 +1,3 @@
-//! Process metrics with a Prometheus-compatible renderer.
-//!
-//! Metrics are collected with atomics so that hot paths never contend on a lock. Gauges are
-//! write-mostly (task state counters) and are safe to read from an HTTP handler.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -10,7 +5,6 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-/// Counter/gauge registry. Cheap to share behind an `Arc`.
 #[derive(Debug, Default)]
 pub struct Metrics {
     counters: Mutex<HashMap<&'static str, AtomicU64>>,
@@ -68,7 +62,6 @@ impl Metrics {
             .unwrap_or(0)
     }
 
-    /// Snapshot suitable for the `/vitals` API.
     pub fn snapshot(&self) -> MetricsSnapshot {
         let mut counters = self
             .counters
@@ -89,7 +82,6 @@ impl Metrics {
         MetricsSnapshot { counters, gauges }
     }
 
-    /// Prometheus text exposition format.
     pub fn render_prometheus(&self) -> String {
         let mut out = String::new();
         let snap = self.snapshot();
@@ -103,15 +95,12 @@ impl Metrics {
     }
 }
 
-/// Serializable metrics snapshot.
 #[derive(Debug, Clone, Serialize)]
 pub struct MetricsSnapshot {
     pub counters: Vec<(String, u64)>,
     pub gauges: Vec<(String, i64)>,
 }
 
-/// Metric names used by Phoenix. Keeping them in one place avoids typos and gives a stable
-/// contract for dashboards.
 pub mod names {
     pub const MODEL_REQUESTS: &str = "model_requests_total";
     pub const MODEL_FAILURES: &str = "model_failures_total";

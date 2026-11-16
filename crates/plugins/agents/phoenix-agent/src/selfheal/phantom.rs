@@ -1,30 +1,7 @@
-//! The phantom tool-call detector.
-//!
-//! A **phantom** is a turn where the model describes a tool call it never made: "I have
-//! read the file and it contains…", "I ran the tests and they pass". Nothing was
-//! invoked, so the claim is invented, and the turn looks finished when it is not.
-//!
-//! The detector fires when a turn that made **no** tool call contains a claim of having
-//! performed an action. A turn that did make a tool call is never a phantom turn, however
-//! it is worded.
-//!
-//! # The language packs
-//!
-//! The patterns are per language, because the claim is a piece of natural language and
-//! an English-only detector would miss a Spanish or Russian turn entirely. The packs are
-//! deliberately small and literal: they match a phrase the model uses to announce an
-//! action, not a topic. A false positive costs one retry; a false negative costs a
-//! fabricated result.
-
 use super::{SelfHealAction, SelfHealContext, SelfHealDetector};
 
-/// The languages the detector knows.
 pub const LANGUAGES: &[&str] = &["en", "es", "fr", "id", "pt", "ru"];
 
-/// The phrases that announce an action, per language.
-///
-/// The patterns are lower case and are matched case-insensitively against the lower
-/// cased response.
 const PATTERNS: &[(&str, &[&str])] = &[
     (
         "en",
@@ -118,23 +95,16 @@ const PATTERNS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The detector.
 #[derive(Debug, Clone, Default)]
 pub struct PhantomToolDetector {
-    /// How many times the turn may be retried before the detector gives up.
     pub max_retries: usize,
 }
 
 impl PhantomToolDetector {
-    /// The detector with the default retry budget.
     pub fn new() -> Self {
         Self { max_retries: 1 }
     }
 
-    /// The language the text looks like.
-    ///
-    /// The choice only decides which pack is consulted; every pack is consulted, so the
-    /// result does not depend on getting the language exactly right.
     pub fn detect_language(text: &str) -> &'static str {
         let lowered = text.to_lowercase();
         let mut best = "en";
@@ -152,7 +122,6 @@ impl PhantomToolDetector {
         best
     }
 
-    /// Whether the text claims an action.
     pub fn claims_an_action(text: &str) -> bool {
         let lowered = text.to_lowercase();
         PATTERNS
@@ -167,12 +136,9 @@ impl SelfHealDetector for PhantomToolDetector {
     }
 
     fn inspect(&self, context: &SelfHealContext<'_>) -> Option<SelfHealAction> {
-        // A turn that made a tool call is never a phantom turn.
         if !context.tool_calls.is_empty() {
             return None;
         }
-        // The retry budget is finite: a model that keeps claiming it ran a command will
-        // keep claiming it, and retrying forever is worse than reporting it.
         if context.iteration > self.max_retries {
             return None;
         }

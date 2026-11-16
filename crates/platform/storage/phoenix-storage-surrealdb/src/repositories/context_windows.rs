@@ -1,5 +1,3 @@
-//! Durable context-window archives and full-text lookup on SurrealDB.
-
 use crate::{ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};

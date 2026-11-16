@@ -1,18 +1,3 @@
-//! Proactive Plugin Lifecycle Registration.
-//!
-//! The plugin is the seam between the host and the engine. On activation it
-//! validates the operator's settings, builds the engine over shared handles,
-//! registers the inbox and engine as host services, binds the agent-facing
-//! tools, and starts the tick loop **under the host's supervision** — never as
-//! a detached task. On deactivation or host shutdown the loop stops and the
-//! engine pauses; nothing leaks past the host's cancellation token.
-//!
-//! Registration denials are not activation failures: a host that did not grant
-//! `services.register` simply does not expose the handles, and the plugin says
-//! so in its logs rather than pretending nothing happened. What *is* fatal is
-//! the tick loop failing to be supervised — an engine nobody runs is worse
-//! than no engine.
-
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -33,16 +18,11 @@ use crate::judgment::ModelCall;
 use crate::policy::ProactiveConfig;
 use crate::signal::SignalKind;
 
-/// The operator's settings for this plugin. Every field optional; every value
-/// validated before anything is built.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProactivePluginSettings {
-    /// Whether the engine starts enabled.
     pub enabled: bool,
-    /// Seconds between ticks, clamped to 1..=3600 at use.
     pub tick_seconds: u64,
-    /// The daily attention budget.
     pub attention_budget: u32,
 }
 
@@ -56,7 +36,6 @@ impl Default for ProactivePluginSettings {
     }
 }
 
-/// What the plugin owns between activate and deactivate.
 struct ActiveProactive {
     engine: Arc<ProactiveEngine>,
     #[allow(dead_code)]
@@ -92,21 +71,16 @@ impl ProactivePlugin {
         }
     }
 
-    /// Attach a [`CardDispatcher`] (such as the Kanban dispatcher) to be wired
-    /// into the [`ProactiveEngine`] upon plugin activation.
     pub fn with_dispatcher(mut self, dispatcher: Arc<dyn CardDispatcher>) -> Self {
         self.dispatcher = Some(dispatcher);
         self
     }
 
-    /// Attach a [`ModelCall`] judge to be wired into the [`ProactiveEngine`]
-    /// upon plugin activation.
     pub fn with_model_call(mut self, model_call: ModelCall) -> Self {
         self.model_call = Some(model_call);
         self
     }
 
-    /// Returns the active [`ProactiveEngine`] once activated.
     pub async fn engine(&self) -> Option<Arc<ProactiveEngine>> {
         self.active
             .read()
@@ -115,7 +89,6 @@ impl ProactivePlugin {
             .map(|a| Arc::clone(&a.engine))
     }
 
-    /// Returns the active [`SuggestionInbox`] once activated.
     pub async fn inbox(&self) -> Option<Arc<SuggestionInbox>> {
         self.active
             .read()
@@ -124,8 +97,6 @@ impl ProactivePlugin {
             .map(|a| Arc::clone(&a.inbox))
     }
 
-    /// Validate settings without activating — also called by the host before
-    /// activation through [`PhoenixPlugin::validate_settings`].
     pub fn validate(settings: &Value) -> Result<ProactivePluginSettings, String> {
         let settings: ProactivePluginSettings = serde_json::from_value(settings.clone())
             .map_err(|error| format!("invalid proactive plugin settings: {error}"))?;
@@ -199,10 +170,6 @@ impl PhoenixPlugin for ProactivePlugin {
             engine.attach_model_call(Some(Arc::clone(model_call))).await;
         }
 
-        // Unlike the visibility registrations below, the inbox's HTTP surface is plugin-owned
-        // and required: the API host mounts this contribution behind its shared auth and
-        // request-bounds policy, and a host that cannot mount it fails this activation instead
-        // of reporting a surfaceless inbox.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
@@ -213,7 +180,6 @@ impl PhoenixPlugin for ProactivePlugin {
             )
             .map_err(|error| error.to_string())?;
 
-        // Visibility registrations: denied grants are logged, not fatal.
         if let Err(error) = context.register_service("phoenix.proactive.inbox", Arc::clone(&inbox))
         {
             tracing::warn!(plugin = Self::ID, %error, "inbox service not registered (grant denied?)");
@@ -239,8 +205,6 @@ impl PhoenixPlugin for ProactivePlugin {
             }
         }
 
-        // The supervised tick loop. If the host cannot supervise it, the
-        // engine would be an unused object — refuse the activation instead.
         let loop_engine = Arc::clone(&engine);
         let cancellation = context.cancellation();
         let tick_seconds = settings.tick_seconds.clamp(1, 3600);
@@ -263,7 +227,6 @@ impl PhoenixPlugin for ProactivePlugin {
             })
             .map_err(|error| format!("proactive tick loop could not be supervised: {error}"))?;
 
-        // Host shutdown pauses the engine even if deactivate never runs.
         let shutdown_engine = Arc::clone(&engine);
         let _ = context.on_shutdown(async move {
             shutdown_engine.set_running(false);
@@ -318,12 +281,6 @@ impl PhoenixPlugin for ProactivePlugin {
     }
 }
 
-// ----------------------------------------------------------------------
-// Agent-facing tools
-// ----------------------------------------------------------------------
-
-/// List the inbox, or record a decision on one card. The structural form of
-/// "the agent may read its own suggestions and report the user's decisions".
 struct ProactiveInboxTool {
     engine: Arc<ProactiveEngine>,
 }
@@ -411,7 +368,6 @@ impl PhoenixTool for ProactiveInboxTool {
     }
 }
 
-/// Report where the user's attention is. The host's word is final.
 struct ProactiveAttentionTool {
     engine: Arc<ProactiveEngine>,
 }
@@ -461,8 +417,6 @@ impl PhoenixTool for ProactiveAttentionTool {
     }
 }
 
-/// Record a user decision straight into the learning loop, when the decision
-/// arrives outside a card (voice, CLI, another surface).
 struct ProactiveFeedbackTool {
     engine: Arc<ProactiveEngine>,
 }

@@ -1,24 +1,3 @@
-//! SurrealDB adapter for the durable capability ledger.
-//!
-//! Two schemafull tables carry every parity capability:
-//!
-//! * `capability_doc` - one row per (owner, collection, record_id), with a
-//!   monotonic `version` used for optimistic concurrency.
-//! * `capability_doc_event` - the append-only journal, sequenced per record.
-//!
-//! Both are `CHANGEFEED`, so an operator can replay exactly what a capability did
-//! during a run. Normal reads and writes are owner-scoped in every statement: a
-//! record cannot be read or written across owners even if an id is guessed. The one
-//! privileged exception is the internal paginated lifecycle-recovery scan, which
-//! selects only a collection and state and must re-scope each returned row to its
-//! stored owner before performing work; it is never exposed through HTTP.
-//!
-//! The payload is stored as JSON text (`body_json`). The ledger owns *durability and
-//! ordering*, not the shape of each capability's payload; keeping the payload opaque
-//! means a capability can evolve its body without a migration, while the fields that
-//! must be queryable (`state`, `version`, timestamps) stay first-class columns with
-//! indexes.
-
 use crate::capability_ledger::{
     clamp_limit, validate_collection, validate_record_id, CapabilityLedger, LedgerEvent,
     LedgerRecord,
@@ -60,12 +39,9 @@ struct CapabilityEventRow {
 
 #[derive(Debug, Clone, SurrealValue)]
 struct MaxSeqRow {
-    // `math::max` yields a SurrealDB `number`, not an `int`; decoding into i64 fails
-    // with "Expected int, got number", which silently dropped every journal write.
     max_seq: Option<i64>,
 }
 
-/// SurrealDB-backed capability ledger.
 #[derive(Clone)]
 pub struct SurrealCapabilityLedger {
     engine: SurrealEngine,
@@ -73,7 +49,6 @@ pub struct SurrealCapabilityLedger {
 }
 
 impl SurrealCapabilityLedger {
-    /// Build a ledger bound to one owner.
     pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
         Self {
             engine,
@@ -579,11 +554,6 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         }
         let body_json = serde_json::to_string(&body)
             .map_err(|error| PhoenixError::Invalid(format!("body is not serialisable: {error}")))?;
-        // The sequence is allocated by reading the current maximum and writing the next
-        // value. Two concurrent appends can pick the same number; the UNIQUE index on
-        // (owner, collection, record_id, seq) rejects the loser, and we retry with the
-        // freshly observed maximum. Three attempts cover realistic contention without
-        // spinning.
         let mut last_error: Option<PhoenixError> = None;
         for _ in 0..3 {
             let max: Vec<i64> = self

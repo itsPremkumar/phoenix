@@ -1,26 +1,9 @@
-//! Deterministic line-level editing.
-//!
-//! A patch that matches on context drifts: between the moment the context was read and
-//! the moment the patch is applied, the file may have moved on, and a context hunk that
-//! still "matches" may now match somewhere else. A hashline edit is addressed by the
-//! hash of the line it replaces, so it lands on exactly that line or on nothing at all.
-//!
-//! The anchor is explicit. `line:12` is the twelfth line. `hash:3f9a2b71` is the line
-//! whose content hashes to that. A bare anchor that is all digits is a line number and
-//! a bare anchor that is not is a hash, so a hash that happens to be all digits is still
-//! reachable through the `hash:` prefix.
-
 use std::fmt;
 
 use sha2::{Digest, Sha256};
 
-/// The number of hex characters a line hash carries.
 pub const HASH_LENGTH: usize = 8;
 
-/// The hash of one line's content.
-///
-/// The hash is of the line's bytes without its terminator, so the same line has the
-/// same hash on every platform and in every file.
 pub fn hash_line(line: &str) -> String {
     let digest = Sha256::digest(line.as_bytes());
     let mut hash = String::with_capacity(HASH_LENGTH);
@@ -30,18 +13,13 @@ pub fn hash_line(line: &str) -> String {
     hash
 }
 
-/// One line of a file, with its hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashedLine {
-    /// The line's number, starting at one.
     pub number: usize,
-    /// The hash of the line's content.
     pub hash: String,
-    /// The line's content, without its terminator.
     pub text: String,
 }
 
-/// The lines of a file, with their hashes.
 pub fn hash_lines(content: &str) -> Vec<HashedLine> {
     split_lines(content)
         .0
@@ -55,7 +33,6 @@ pub fn hash_lines(content: &str) -> Vec<HashedLine> {
         .collect()
 }
 
-/// Split the content into its lines and say whether it ended with a newline.
 fn split_lines(content: &str) -> (Vec<&str>, bool) {
     let ends_with_newline = content.ends_with('\n');
     let body = if ends_with_newline {
@@ -69,7 +46,6 @@ fn split_lines(content: &str) -> (Vec<&str>, bool) {
     (body.split('\n').collect(), ends_with_newline)
 }
 
-/// Join the lines back, keeping the trailing newline the content had.
 fn join_lines(lines: &[String], ends_with_newline: bool) -> String {
     let mut content = lines.join("\n");
     if ends_with_newline {
@@ -78,17 +54,13 @@ fn join_lines(lines: &[String], ends_with_newline: bool) -> String {
     content
 }
 
-/// One edit: replace the line the anchor names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineEdit {
-    /// The anchor of the line to replace.
     pub anchor: String,
-    /// The text the line becomes.
     pub replacement: String,
 }
 
 impl LineEdit {
-    /// A new edit.
     pub fn new(anchor: impl Into<String>, replacement: impl Into<String>) -> Self {
         Self {
             anchor: anchor.into(),
@@ -97,53 +69,34 @@ impl LineEdit {
     }
 }
 
-/// One committed line change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineChange {
-    /// The line's number.
     pub number: usize,
-    /// The hash of the line before the edit.
     pub before_hash: String,
-    /// The hash of the line after the edit.
     pub after_hash: String,
-    /// The text the line became.
     pub text: String,
 }
 
-/// The result of a set of edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashedEdit {
-    /// The content after the edits.
     pub content: String,
-    /// The changes, in line order.
     pub changes: Vec<LineChange>,
 }
 
-/// Why an edit was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HashlineError {
-    /// The anchor is empty.
     EmptyAnchor,
-    /// The anchor names a line that is not there.
     LineNotFound {
-        /// The anchor that was used.
         anchor: String,
     },
-    /// The anchor's hash is carried by more than one line.
     AmbiguousAnchor {
-        /// The anchor that was used.
         anchor: String,
-        /// How many lines carry the hash.
         count: usize,
     },
-    /// Two edits name the same line.
     DuplicateAnchor {
-        /// The anchor that was used twice.
         anchor: String,
     },
-    /// The anchor is not a form this engine understands.
     MalformedAnchor {
-        /// The anchor that was used.
         anchor: String,
     },
 }
@@ -171,15 +124,11 @@ impl fmt::Display for HashlineError {
 
 impl std::error::Error for HashlineError {}
 
-/// Where an anchor points.
 enum Target {
-    /// The line with this number.
     Number(usize),
-    /// The line with this hash.
     Hash(String),
 }
 
-/// Read an anchor.
 fn read_anchor(anchor: &str) -> Result<Target, HashlineError> {
     let anchor = anchor.trim();
     if anchor.is_empty() {
@@ -208,7 +157,6 @@ fn read_anchor(anchor: &str) -> Result<Target, HashlineError> {
         }
         return Ok(Target::Hash(hash));
     }
-    // A bare anchor that is all digits is a line number; anything else is a hash.
     if anchor.chars().all(|character| character.is_ascii_digit()) {
         let number = anchor
             .parse::<usize>()
@@ -233,11 +181,6 @@ fn read_anchor(anchor: &str) -> Result<Target, HashlineError> {
     Ok(Target::Hash(anchor.to_lowercase()))
 }
 
-/// Apply a set of line edits.
-///
-/// Every edit is resolved against the content as it was before any edit, so the edits
-/// do not chase each other. An edit that cannot be resolved refuses the whole set:
-/// half a change is worse than none.
 pub fn apply_line_edits(content: &str, edits: &[LineEdit]) -> Result<HashedEdit, HashlineError> {
     let (lines, ends_with_newline) = split_lines(content);
     let mut replacements: Vec<Option<String>> = vec![None; lines.len()];

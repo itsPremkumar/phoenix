@@ -1,5 +1,3 @@
-//! Kanban business service.
-
 use chrono::Utc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
@@ -22,7 +20,6 @@ pub struct CardPatch {
     pub progress: Option<Option<f64>>,
     pub deadline: Option<String>,
     pub evidence: Option<String>,
-    /// The effort the card is expected to take, in hours.
     pub estimate_hours: Option<f64>,
 }
 
@@ -31,13 +28,10 @@ pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 pub struct KanbanService {
     repository: Arc<dyn KanbanRepository>,
     broadcaster: Option<EventBroadcaster>,
-    /// Live board events, fan-out to every open subscriber (the SSE stream).
     events_tx: tokio::sync::broadcast::Sender<BoardEvent>,
 }
 
 impl KanbanService {
-    /// The live event channel's capacity: a slow subscriber drops after this
-    /// many events rather than holding the board back.
     const EVENT_CHANNEL_CAPACITY: usize = 256;
 
     pub fn new(repository: Arc<dyn KanbanRepository>) -> Self {
@@ -49,14 +43,10 @@ impl KanbanService {
         }
     }
 
-    /// Subscribe to live board events. Events published before the
-    /// subscription are not replayed; the HTTP events list covers history.
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<BoardEvent> {
         self.events_tx.subscribe()
     }
 
-    /// Fan one event out to live subscribers. A board with nobody watching
-    /// sends into a channel with no receivers, which is not an error.
     fn publish(&self, event: &BoardEvent) {
         let _ = self.events_tx.send(event.clone());
     }
@@ -149,15 +139,10 @@ impl KanbanService {
         actor: &str,
     ) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
-        // A card may only reach the finishing columns when every card it
-        // depends on is done. The move is refused with the open dependency
-        // ids, so the caller can show what is still in the way.
         if matches!(
             new_status,
             CardStatus::Review | CardStatus::Testing | CardStatus::Approval | CardStatus::Done
         ) {
-            // Dependency statuses are fetched up front: a sync closure cannot
-            // await, and a missing dependency card no longer blocks.
             let mut dependency_done: std::collections::HashMap<String, bool> =
                 Default::default();
             for dep_id in &card.dependencies {
@@ -291,10 +276,6 @@ impl KanbanService {
         Ok(count)
     }
 
-    // ------------------------------------------------------------ work time
-
-    /// Open a work session on a card. A second start closes the first: a
-    /// card never runs two live timers.
     pub async fn start_work(
         &self,
         board_id: &str,
@@ -318,7 +299,6 @@ impl KanbanService {
         Ok(card)
     }
 
-    /// Close every open work session on a card and bank the elapsed time.
     pub async fn stop_work(&self, board_id: &str, card_id: &str) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
         let closed = card.stop_work();
@@ -340,7 +320,6 @@ impl KanbanService {
         Ok(card)
     }
 
-    /// Bank one manually logged stretch of work.
     pub async fn log_time(
         &self,
         board_id: &str,
@@ -371,10 +350,6 @@ impl KanbanService {
         Ok(card)
     }
 
-    // --------------------------------------------------------- dependencies
-
-    /// Replace a card's dependency list. A card may depend only on cards of
-    /// the same board, and never on itself.
     pub async fn set_dependencies(
         &self,
         board_id: &str,
@@ -417,9 +392,6 @@ impl KanbanService {
         Ok(card)
     }
 
-    // ------------------------------------------------------------ WIP limits
-
-    /// The board's column WIP limits, when any are set.
     pub async fn wip_limits(
         &self,
         board_id: &str,
@@ -427,7 +399,6 @@ impl KanbanService {
         self.repository.wip_limits(board_id).await
     }
 
-    /// Replace the board's column WIP limits.
     pub async fn set_wip_limits(
         &self,
         board_id: &str,
@@ -452,9 +423,6 @@ impl KanbanService {
         Ok(limits)
     }
 
-    // ------------------------------------------------------- metrics history
-
-    /// The board's metrics history, oldest first.
     pub async fn metrics_history(
         &self,
         board_id: &str,
@@ -463,9 +431,6 @@ impl KanbanService {
         self.repository.metrics_history(board_id, limit).await
     }
 
-    // -------------------------------------------------- recurring cards
-
-    /// The board's recurring card definitions.
     pub async fn recurring_definitions(
         &self,
         board_id: &str,
@@ -473,7 +438,6 @@ impl KanbanService {
         self.repository.list_recurring(board_id).await
     }
 
-    /// Replace the board's recurring definitions.
     pub async fn set_recurring_definitions(
         &self,
         board_id: &str,
@@ -494,9 +458,6 @@ impl KanbanService {
         Ok(defs)
     }
 
-    /// Whether a recurring definition is due now. Interval triggers are due
-    /// when `last instantiation + N <= now`; daily triggers when they have
-    /// not instantiated today.
     pub fn recurring_is_due(
         def: &crate::domain::RecurringCardDef,
         now: chrono::DateTime<chrono::Utc>,
@@ -539,8 +500,6 @@ impl KanbanService {
         }
     }
 
-    /// Instantiate one recurring definition: create the card from its
-    /// template and stamp the definition so it does not fire again early.
     pub async fn instantiate_recurring(
         &self,
         board_id: &str,
@@ -591,8 +550,6 @@ impl KanbanService {
         Ok(card)
     }
 
-    /// Take one metrics snapshot of the board now. Best effort: a failed
-    /// snapshot never turns a board mutation into an error.
     pub async fn record_snapshot(&self, board_id: &str) {
         let counts = match self.repository.get_board(board_id).await {
             Ok(board) => {
@@ -616,7 +573,6 @@ impl KanbanService {
     }
 }
 
-/// A human word for a duration in seconds.
 fn humantime_word(seconds: u64) -> String {
     if seconds >= 3600 {
         format!("{:.1}h", seconds as f64 / 3600.0)

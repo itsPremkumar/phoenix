@@ -1,12 +1,3 @@
-//! `phoenix apply` — apply a task's persisted turn diff to this repository.
-//!
-//! Codex's `apply` fetches the latest diff produced by a cloud task; Phoenix keeps the
-//! equivalent artifact locally: the newest run linked to the task's attempts, and the payload
-//! of that run's most recent `turn.diff` event. The diff is applied with `git apply --3way`
-//! (see [`phoenix_runtime::apply`]). There is deliberately no local-diff mode — Codex's
-//! command always targets a task — and an empty stored diff (nothing changed, or tracking was
-//! invalidated by an inexact patch) fails loudly instead of being treated as "nothing to do".
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::TaskId;
@@ -17,7 +8,6 @@ use std::path::Path;
 use crate::cli::ApplyArgs;
 use crate::exec;
 
-/// Run `phoenix apply`. Returns the process exit code.
 pub async fn run(args: ApplyArgs) -> Result<i32> {
     if let Some(dir) = &args.cd {
         let canonical = std::fs::canonicalize(dir)
@@ -56,7 +46,6 @@ pub async fn run(args: ApplyArgs) -> Result<i32> {
     Ok(0)
 }
 
-/// Resolve the turn diff stored for `task_id` and apply it inside `cwd`.
 async fn apply_task_diff(store: &Store, task_id: TaskId, cwd: &Path) -> Result<()> {
     if store.get_task(task_id).await?.is_none() {
         bail!("task {task_id} was not found in this database");
@@ -134,8 +123,6 @@ mod tests {
         }
     }
 
-    /// Insert a goal and task, optionally running it through the real claim/link flow so a
-    /// linked run carries a `turn.diff` event (`None` leaves the task without a linked run).
     async fn seed_task_with_diff(store: &Store, unified_diff: Option<&str>) -> TaskId {
         let goal_id = GoalId::new();
         store
@@ -218,7 +205,6 @@ mod tests {
         task_id
     }
 
-    /// A rendered turn diff that adds `added.txt` and edits one line of `file.txt`.
     fn sample_turn_diff() -> String {
         let mut tracker = TurnDiffTracker::new();
         tracker.track_delta(&AppliedPatch {
@@ -285,7 +271,6 @@ mod tests {
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let repo = dir.path().join("repo");
         seeded_repo(&repo);
-        // A dirty worktree makes `git apply --3way` refuse the preimage mismatch.
         std::fs::write(repo.join("file.txt"), "one\nDIRTY\nthree\n").unwrap();
 
         let task_id = seed_task_with_diff(&store, Some(&sample_turn_diff())).await;

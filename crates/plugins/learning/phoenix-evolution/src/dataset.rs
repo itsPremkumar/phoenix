@@ -1,32 +1,17 @@
-//! Evaluation datasets: the fixed examples a candidate is measured against.
-//!
-//! The reference implementation supports three sources — synthetic generation, curated golden
-//! sets, and mined session history — and splits every dataset into train, validation and
-//! holdout parts so the final comparison happens on examples the optimiser never saw.
-//!
-//! The same three sources exist here, with one difference: session history is **off** unless
-//! the operator explicitly allows it, because private conversation history must not be used
-//! for optimization without authorization.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{EvolutionError, Result};
 
-/// Where an example came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DatasetSource {
-    /// Generated from the artifact itself.
     Synthetic,
-    /// A curated set the operator supplied.
     Golden,
-    /// Mined from historical sessions. Requires explicit authorization.
     SessionHistory,
 }
 
 impl DatasetSource {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             DatasetSource::Synthetic => "synthetic",
@@ -35,7 +20,6 @@ impl DatasetSource {
         }
     }
 
-    /// Parse a source name.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "synthetic" => Some(DatasetSource::Synthetic),
@@ -46,21 +30,15 @@ impl DatasetSource {
     }
 }
 
-/// One evaluation example.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvalExample {
-    /// A stable identifier within the dataset.
     pub id: String,
-    /// The task the agent is given.
     pub task_input: String,
-    /// The rubric describing a good answer.
     pub expected_behavior: String,
-    /// Where the example came from.
     pub source: DatasetSource,
 }
 
 impl EvalExample {
-    /// Build an example.
     pub fn new(
         id: impl Into<String>,
         task_input: impl Into<String>,
@@ -76,24 +54,15 @@ impl EvalExample {
     }
 }
 
-/// A dataset, split into training, validation and holdout parts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvalDataset {
-    /// Every example.
     pub examples: Vec<EvalExample>,
-    /// The indices of the training examples.
     pub train: Vec<usize>,
-    /// The indices of the validation examples.
     pub val: Vec<usize>,
-    /// The indices of the holdout examples.
     pub holdout: Vec<usize>,
 }
 
 impl EvalDataset {
-    /// Build a dataset and split it.
-    ///
-    /// The split is deterministic: the same dataset always produces the same partition, so a
-    /// benchmark is reproducible.
     pub fn new(examples: Vec<EvalExample>, train_ratio: f64, val_ratio: f64) -> Self {
         let total = examples.len();
         let train_len = (total as f64 * train_ratio).round() as usize;
@@ -116,7 +85,6 @@ impl EvalDataset {
         dataset
     }
 
-    /// The examples in a split.
     pub fn split(&self, split: Split) -> Vec<&EvalExample> {
         let indices = match split {
             Split::Train => &self.train,
@@ -132,39 +100,26 @@ impl EvalDataset {
             .collect()
     }
 
-    /// How many examples the dataset holds.
     pub fn len(&self) -> usize {
         self.examples.len()
     }
 
-    /// Whether the dataset is empty.
     pub fn is_empty(&self) -> bool {
         self.examples.is_empty()
     }
 }
 
-/// A dataset split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Split {
-    /// The examples the optimiser may learn from.
     Train,
-    /// The examples used to choose between candidates.
     Val,
-    /// The examples reserved for the final comparison.
     Holdout,
-    /// Every example.
     All,
 }
 
-/// Builds synthetic examples from an artifact.
-///
-/// The reference implementation asks a model to invent task/rubric pairs that exercise the
-/// artifact. This does the same through Phoenix's provider layer, with a deterministic
-/// fallback so a run can proceed when the provider is unavailable.
 pub struct SyntheticDatasetBuilder;
 
 impl SyntheticDatasetBuilder {
-    /// The prompt used to generate one example.
     pub fn generation_prompt(artifact_text: &str, index: usize) -> String {
         format!(
             "You are building an evaluation set for an AI agent skill.\n\
@@ -178,7 +133,6 @@ impl SyntheticDatasetBuilder {
         )
     }
 
-    /// Parse a generated example.
     pub fn parse_generated(text: &str, index: usize, source: DatasetSource) -> Option<EvalExample> {
         let mut task = String::new();
         let mut expected = String::new();
@@ -201,10 +155,6 @@ impl SyntheticDatasetBuilder {
         ))
     }
 
-    /// Build a deterministic example from an artifact.
-    ///
-    /// This is the fallback used when the provider is unavailable. It exercises the artifact's
-    /// own headings and keywords, so it is a real (if narrow) probe of the artifact.
     pub fn deterministic_example(artifact_text: &str, index: usize) -> EvalExample {
         let heading = artifact_text
             .lines()
@@ -238,18 +188,12 @@ impl SyntheticDatasetBuilder {
     }
 }
 
-/// A curated dataset the operator supplied.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoldenDataset {
-    /// The examples.
     pub examples: Vec<EvalExample>,
 }
 
 impl GoldenDataset {
-    /// Parse a JSON array of examples.
-    ///
-    /// Each entry needs a `task_input` and an `expected_behavior`; the `id` and `source` are
-    /// optional.
     pub fn from_json(text: &str) -> Result<Self> {
         let parsed: serde_json::Value = serde_json::from_str(text).map_err(|error| {
             EvolutionError::InvalidCandidate(format!(
@@ -292,7 +236,6 @@ impl GoldenDataset {
         Ok(Self { examples })
     }
 
-    /// The dataset's examples.
     pub fn into_examples(self) -> Vec<EvalExample> {
         self.examples
     }

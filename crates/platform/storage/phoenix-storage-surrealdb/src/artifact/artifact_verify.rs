@@ -1,52 +1,24 @@
-//! The verification of the generated visual artifacts.
-//!
-//! Phoenix does not render in-process, but *verification* is not rendering. An artifact
-//! that is about to be shown to an operator can be inspected without drawing a pixel:
-//! is it structurally sound, is it within the size bound, does it contain only scripts
-//! the inspect allowlist permits, and does the render report, when one comes back from
-//! the real renderer, match the artifact the code produced.
-//!
-//! The types are the inline surfaces the chat can carry: an HTML widget, an SVG
-//! diagram, KaTeX math, a data table and a React component definition. Each type has
-//! its own structural rules, and an artifact is verified against the rules of *its*
-//! type. A widget with an unclosed tag is not "rendered with issues" — it is refused
-//! with the reason, so the builder sees an error and not a strange picture.
-//!
-//! Every check is deterministic. The same artifact always verifies the same way, so an
-//! artifact that passed yesterday still passes today.
-
 use serde::{Deserialize, Serialize};
 
-/// The artifact types.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactKind {
-    /// An HTML widget: interactive, sandboxed, bounded.
     Widget {
-        /// The widget's title.
         title: String,
     },
-    /// An SVG diagram.
     Svg {
-        /// The diagram's title.
         title: String,
     },
-    /// KaTeX math.
     Math,
-    /// A data table.
     Table {
-        /// The table's column count.
         columns: usize,
     },
-    /// A React component definition, as source.
     ReactComponent {
-        /// The component's name.
         name: String,
     },
 }
 
 impl ArtifactKind {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             ArtifactKind::Widget { .. } => "widget",
@@ -58,53 +30,35 @@ impl ArtifactKind {
     }
 }
 
-/// Why the artifact did not verify.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum VerificationFailure {
-    /// The artifact is too large.
     TooLarge {
-        /// How big it is, in bytes.
         bytes: usize,
-        /// How big it may be.
         limit: usize,
     },
-    /// The artifact is empty.
     Empty,
-    /// The structure is broken, and the reason says where.
     Structure {
-        /// What is broken.
         reason: String,
     },
-    /// The script is not on the allowlist.
     Script {
-        /// The script that is not allowed.
         reason: String,
     },
-    /// The math does not have balanced delimiters.
     Math {
-        /// What is unbalanced.
         reason: String,
     },
-    /// The table's rows and columns disagree.
     Table {
-        /// What disagrees.
         reason: String,
     },
-    /// The component is not sound source.
     Component {
-        /// What is unsound.
         reason: String,
     },
-    /// The real renderer reported something the inspection did not expect.
     Render {
-        /// What the renderer reported.
         detail: String,
     },
 }
 
 impl VerificationFailure {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             VerificationFailure::TooLarge { .. } => "too_large",
@@ -119,14 +73,10 @@ impl VerificationFailure {
     }
 }
 
-/// The inspection limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactLimits {
-    /// The largest an artifact may be, in bytes.
     pub max_bytes: usize,
-    /// The most columns a table may have.
     pub max_table_columns: usize,
-    /// The most rows a table may carry, in its serialized form.
     pub max_table_rows: usize,
 }
 
@@ -140,22 +90,16 @@ impl Default for ArtifactLimits {
     }
 }
 
-/// The verification answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Verification {
-    /// The artifact may be shown.
     Passed {
-        /// How big it is.
         bytes: usize,
-        /// What structural checks said.
         notes: Vec<String>,
     },
-    /// The artifact may not be shown, and why not.
     Failed(VerificationFailure),
 }
 
-/// Verify an artifact.
 pub fn verify(kind: &ArtifactKind, body: &str, limits: &ArtifactLimits) -> Verification {
     let bytes = body.len();
     if bytes == 0 {
@@ -176,10 +120,8 @@ pub fn verify(kind: &ArtifactKind, body: &str, limits: &ArtifactLimits) -> Verif
     }
 }
 
-/// The scripts that may run inside a widget.
 pub const ALLOWED_SCRIPT_HOSTS: &[&str] = &["esm.sh", "cdn.jsdelivr.net", "unpkg.com"];
 
-/// Verify a widget: balanced tags, one root, an allowlisted script.
 fn verify_widget(body: &str) -> Verification {
     let (open, close) = count_tags(body, "div");
     if open != close {
@@ -192,9 +134,7 @@ fn verify_widget(body: &str) -> Verification {
             reason: "the widget embeds an iframe or a javascript: address".into(),
         });
     }
-    // Inline scripts must come from the allowlist.
     for part in body.split("<script") {
-        // The part after `<script` looks like ` src="…"`, when it declares a source.
         if let Some(src) = {
             let trimmed = part.trim_start();
             if trimmed.starts_with("src=\"") {
@@ -224,7 +164,6 @@ fn verify_widget(body: &str) -> Verification {
     }
 }
 
-/// Verify an SVG: one root, the svg tag closed, nothing that executes.
 fn verify_svg(body: &str) -> Verification {
     let trimmed = body.trim();
     if trimmed.starts_with("<svg") {
@@ -250,7 +189,6 @@ fn verify_svg(body: &str) -> Verification {
     }
 }
 
-/// Verify math: the delimiters balance, and the `$` count is even.
 fn verify_math(body: &str) -> Verification {
     let dollars = body.matches('$').count();
     if body.contains("$$") && dollars % 2 != 0 {
@@ -269,7 +207,6 @@ fn verify_math(body: &str) -> Verification {
     }
 }
 
-/// Verify a table: the rows agree with the column count.
 fn verify_table(body: &str, columns: usize, limits: &ArtifactLimits) -> Verification {
     if columns == 0 || columns > limits.max_table_columns {
         return Verification::Failed(VerificationFailure::Table {
@@ -283,7 +220,6 @@ fn verify_table(body: &str, columns: usize, limits: &ArtifactLimits) -> Verifica
         .lines()
         .filter(|line| line.trim().contains('|') && !line.trim().matches('|').count().eq(&1))
         .collect();
-    // A line with only separators is a header divider, not a row.
     let rows: Vec<&str> = rows
         .into_iter()
         .filter(|line| {
@@ -320,7 +256,6 @@ fn verify_table(body: &str, columns: usize, limits: &ArtifactLimits) -> Verifica
     }
 }
 
-/// Verify a React component definition: a function of that name, one export.
 fn verify_component(body: &str, name: &str) -> Verification {
     if name.trim().is_empty() || !name.chars().next().unwrap_or(' ').is_uppercase() {
         return Verification::Failed(VerificationFailure::Component {
@@ -351,7 +286,6 @@ fn verify_component(body: &str, name: &str) -> Verification {
     }
 }
 
-/// Count the open and close tags of a name, outside of text.
 fn count_tags(body: &str, name: &str) -> (usize, usize) {
     let open = body
         .match_indices(&format!("<{name}"))

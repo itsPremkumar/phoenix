@@ -1,5 +1,3 @@
-//! Business service for Messages and Multi-Agent Chat.
-
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

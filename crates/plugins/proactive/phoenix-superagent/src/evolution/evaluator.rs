@@ -1,9 +1,3 @@
-//! Execution Failure & Friction Evaluator.
-//!
-//! Continuously observes tool calls, agent execution passes, retries, and failures
-//! across tickets to identify structural friction points, systemic bottlenecks,
-//! and missing tool capabilities.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -40,7 +34,6 @@ impl EvolutionEvaluator {
         }
     }
 
-    /// Records a detected error or friction pattern during ticket execution.
     pub fn record_friction(
         &mut self,
         pattern: impl Into<String>,
@@ -78,7 +71,6 @@ impl EvolutionEvaluator {
         }
     }
 
-    /// Returns all identified critical friction points requiring skill or plugin synthesis.
     pub fn get_critical_points(&self) -> Vec<&FrictionPoint> {
         self.friction_points
             .values()

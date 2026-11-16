@@ -1,5 +1,3 @@
-//! Domain models for the Company OS plugin.
-
 pub mod apex;
 pub mod archetype;
 pub mod company;

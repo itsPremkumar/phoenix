@@ -11,19 +11,11 @@ use async_trait::async_trait;
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use std::time::Duration;
 
-/// Backoff configuration for api calls.
-/// Each time an api call fails backoff will wait an increasing period of time for each subsequent
-/// retry attempt. see <https://docs.rs/backoff/latest/backoff/> for more details.
 #[derive(Debug, Clone, Copy)]
 pub struct BackoffConfiguration {
-    /// Initial interval in seconds between retries
     pub initial_interval_sec: u64,
-    /// The factor by which the interval is multiplied on each retry attempt
     pub multiplier: f64,
-    /// Introduces randomness to avoid retry storms
     pub randomization_factor: f64,
-    /// Total time all attempts are allowed in seconds. Once a retry must wait longer than this,
-    /// the request is considered to have failed.
     pub max_elapsed_time_sec: u64,
 }
 
@@ -253,7 +245,7 @@ mod tests {
         let call_count = Arc::new(AtomicUsize::new(0));
         let mock_prompt = MockSimplePrompt {
             call_count: call_count.clone(),
-            should_fail_count: 2, // Fail twice, succeed on third attempt
+            should_fail_count: 2,
             error_type: MockErrorType::Transient,
         };
 
@@ -297,7 +289,7 @@ mod tests {
         assert_eq!(call_count.load(Ordering::SeqCst), 1);
 
         match result {
-            Err(LanguageModelError::PermanentError(_)) => {} // Expected
+            Err(LanguageModelError::PermanentError(_)) => {}
             _ => panic!("Expected PermanentError"),
         }
     }
@@ -326,7 +318,7 @@ mod tests {
         assert_eq!(call_count.load(Ordering::SeqCst), 1);
 
         match result {
-            Err(LanguageModelError::ContextLengthExceeded(_)) => {} // Expected
+            Err(LanguageModelError::ContextLengthExceeded(_)) => {}
             _ => panic!("Expected ContextLengthExceeded"),
         }
     }
@@ -336,7 +328,7 @@ mod tests {
         let call_count = Arc::new(AtomicUsize::new(0));
         let mock_chat = MockChatCompletion {
             call_count: call_count.clone(),
-            should_fail_count: 2, // Fail twice, succeed on third attempt
+            should_fail_count: 2,
             error_type: MockErrorType::Transient,
         };
 
@@ -366,7 +358,7 @@ mod tests {
         let call_count = Arc::new(AtomicUsize::new(0));
         let mock_chat = MockChatCompletion {
             call_count: call_count.clone(),
-            should_fail_count: 2, // Would fail twice if retried
+            should_fail_count: 2,
             error_type: MockErrorType::Permanent,
         };
 
@@ -384,10 +376,10 @@ mod tests {
         let result = model_with_backoff.complete(&request).await;
 
         assert!(result.is_err());
-        assert_eq!(call_count.load(Ordering::SeqCst), 1); // Should only be called once
+        assert_eq!(call_count.load(Ordering::SeqCst), 1);
 
         match result {
-            Err(LanguageModelError::PermanentError(_)) => {} // Expected
+            Err(LanguageModelError::PermanentError(_)) => {}
             _ => panic!("Expected PermanentError, got {result:?}"),
         }
     }
@@ -398,7 +390,7 @@ mod tests {
         let call_count = Arc::new(AtomicUsize::new(0));
         let mock_chat = MockChatCompletion {
             call_count: call_count.clone(),
-            should_fail_count: 2, // Would fail twice if retried
+            should_fail_count: 2,
             error_type: MockErrorType::ContextLengthExceeded,
         };
 
@@ -416,10 +408,10 @@ mod tests {
         let result = model_with_backoff.complete(&request).await;
 
         assert!(result.is_err());
-        assert_eq!(call_count.load(Ordering::SeqCst), 1); // Should only be called once
+        assert_eq!(call_count.load(Ordering::SeqCst), 1);
 
         match result {
-            Err(LanguageModelError::ContextLengthExceeded(_)) => {} // Expected
+            Err(LanguageModelError::ContextLengthExceeded(_)) => {}
             _ => panic!("Expected ContextLengthExceeded, got {result:?}"),
         }
     }

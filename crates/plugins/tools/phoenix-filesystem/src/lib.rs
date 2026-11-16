@@ -1,8 +1,4 @@
-//! Phoenix Filesystem Plugin (`phoenix.filesystem`).
 #![allow(dead_code)]
-//!
-//! Provides path-jailed file inspection, modification, directory listing,
-//! and recursive search capabilities as a standalone, reusable plugin.
 
 pub mod search;
 pub mod utility;
@@ -24,7 +20,7 @@ impl Default for FilesystemConfig {
         Self {
             roots: vec![PathBuf::from(".")],
             read_only: false,
-            max_file_size_bytes: 10 * 1024 * 1024, // 10MB
+            max_file_size_bytes: 10 * 1024 * 1024,
         }
     }
 }
@@ -73,7 +69,6 @@ impl FilesystemPlugin {
         })
     }
 
-    /// Validates whether a requested path is inside the allowed workspace roots.
     pub fn is_path_allowed(&self, path: &Path) -> bool {
         let canonical = match path.canonicalize() {
             Ok(p) => p,

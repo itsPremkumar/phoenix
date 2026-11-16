@@ -1,5 +1,3 @@
-//! Context overflow detection: the provider pattern table and the silent-overflow heuristics.
-
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -9,30 +7,30 @@ fn overflow_patterns() -> &'static Vec<Regex> {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         [
-            r"prompt is too long",                             // Anthropic token overflow
-            r"request_too_large", // Anthropic request byte-size overflow (HTTP 413)
-            r"input is too long for requested model", // Amazon Bedrock
-            r"exceeds the context window", // OpenAI (Completions & Responses API)
-            r"(?i)input token count.*exceeds the maximum", // Google (Gemini)
-            r"(?i)maximum prompt length is \d+", // xAI (Grok)
-            r"(?i)reduce the length of the messages", // Groq
-            r"(?i)maximum context length is \d+ tokens", // OpenRouter (all backends)
-            r"(?i)exceeds the model's maximum context length", // LiteLLM
-            r"(?i)exceeds the limit of \d+", // GitHub Copilot
-            r"(?i)exceeds the available context size", // llama.cpp server
-            r"(?i)greater than the context length", // LM Studio
-            r"(?i)context window exceeds limit", // MiniMax
-            r"(?i)exceeded model token limit", // Kimi For Coding
-            r"(?i)too large for model with \d+ maximum context length", // Mistral
-            r"(?i)model_context_window_exceeded", // z.ai non-standard finish_reason surfaced as error text
-            r"(?i)combined input and output tokens", // Prime Inference-style combined ceilings
-            r"(?i)accepts at most \d+ combined",  // "accepts at most 1048576 combined tokens"
-            r"(?i)reduce the input length or requested output length", // combined-limit remedy text
-            r"(?i)prompt too long; exceeded (?:max )?context length", // Ollama explicit overflow error
-            r"(?i)context[_ ]length[_ ]exceeded",                     // Generic fallback
-            r"(?i)too many tokens",                                   // Generic fallback
-            r"(?i)token limit exceeded",                              // Generic fallback
-            r"(?i)^4(?:00|13)\s*(?:status code)?\s*\(no body\)", // Cerebras: 400/413 with no body
+            r"prompt is too long",
+            r"request_too_large",
+            r"input is too long for requested model",
+            r"exceeds the context window",
+            r"(?i)input token count.*exceeds the maximum",
+            r"(?i)maximum prompt length is \d+",
+            r"(?i)reduce the length of the messages",
+            r"(?i)maximum context length is \d+ tokens",
+            r"(?i)exceeds the model's maximum context length",
+            r"(?i)exceeds the limit of \d+",
+            r"(?i)exceeds the available context size",
+            r"(?i)greater than the context length",
+            r"(?i)context window exceeds limit",
+            r"(?i)exceeded model token limit",
+            r"(?i)too large for model with \d+ maximum context length",
+            r"(?i)model_context_window_exceeded",
+            r"(?i)combined input and output tokens",
+            r"(?i)accepts at most \d+ combined",
+            r"(?i)reduce the input length or requested output length",
+            r"(?i)prompt too long; exceeded (?:max )?context length",
+            r"(?i)context[_ ]length[_ ]exceeded",
+            r"(?i)too many tokens",
+            r"(?i)token limit exceeded",
+            r"(?i)^4(?:00|13)\s*(?:status code)?\s*\(no body\)",
         ]
         .iter()
         .map(|pattern| Regex::new(pattern).expect("static regex"))
@@ -44,9 +42,9 @@ fn non_overflow_patterns() -> &'static Vec<Regex> {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         [
-            r"(?i)^(Throttling error|Service unavailable):", // AWS Bedrock non-overflow errors
-            r"(?i)rate limit",                               // Generic rate limiting
-            r"(?i)too many requests",                        // Generic HTTP 429 style
+            r"(?i)^(Throttling error|Service unavailable):",
+            r"(?i)rate limit",
+            r"(?i)too many requests",
         ]
         .iter()
         .map(|pattern| Regex::new(pattern).expect("static regex"))
@@ -54,11 +52,6 @@ fn non_overflow_patterns() -> &'static Vec<Regex> {
     })
 }
 
-/// Check if an assistant message represents a context overflow error.
-///
-/// Handles error-based overflow (`stop_reason` "error" with a pattern-matching message), silent
-/// overflow (usage.input exceeds the context window while the stream reported success), and
-/// length-stop overflow (server truncates input, returns `stop_reason` "length" with zero output).
 #[must_use]
 pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u64>) -> bool {
     if message.stop_reason == StopReason::Error {
@@ -84,11 +77,8 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
             }
         }
 
-        // Length-stop overflow (Xiaomi MiMo style): server truncates oversized input to fit the
-        // context window, leaving no room for output.
         if message.stop_reason == StopReason::Length && message.usage.output == 0 {
             let input_tokens = message.usage.input + message.usage.cache_read;
-            // The 0.99 ratio threshold is the TS port's f64 comparison; token counts sit far below 2^53.
             #[allow(clippy::cast_precision_loss)]
             if (input_tokens as f64) >= context_window as f64 * 0.99 {
                 return true;
@@ -99,7 +89,6 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
     false
 }
 
-/// Convenience used by providers when assembling error messages from a raw body.
 #[must_use]
 pub fn error_message_has_overflow(error_message: &str) -> bool {
     let is_non_overflow = non_overflow_patterns()
@@ -196,8 +185,6 @@ mod tests {
 
     #[test]
     fn detects_combined_input_output_limit_overflow() {
-        // The live Prime Inference 400: input + requested output over a combined ceiling — no
-        // single-part wording matches any older pattern.
         let m = message(
             StopReason::Error,
             Some(
@@ -213,8 +200,6 @@ mod tests {
 
     #[test]
     fn combined_limit_remedy_text_alone_classifies() {
-        // The remedy wording without the leading "combined" phrasing still matches the
-        // combined-limit arm.
         let m = message(
             StopReason::Error,
             Some("400: Please reduce the input length or requested output length and try again."),

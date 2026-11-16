@@ -1,8 +1,3 @@
-//! Boot-Time Crash Recovery Coordinator.
-//!
-//! Scans storage upon startup for stale worker leases, verifies idempotency
-//! records for in-flight tasks, and re-enqueues interrupted jobs without data loss.
-
 use crate::persistence::checkpoint::CheckpointStore;
 use crate::persistence::idempotency::IdempotencyLedger;
 use serde::{Deserialize, Serialize};
@@ -30,7 +25,6 @@ impl RecoveryCoordinator {
         }
     }
 
-    /// Performs recovery evaluation on an interrupted task found in storage.
     pub async fn evaluate_recovery(
         &self,
         task_id: &str,
@@ -41,7 +35,6 @@ impl RecoveryCoordinator {
         let checkpoint = self.checkpoints.get_latest_checkpoint(run_id).await;
 
         if !has_external_side_effect {
-            // Pure computation or read-only: safely re-run from checkpoint
             return StaleTaskReport {
                 task_id: task_id.to_string(),
                 run_id: run_id.to_string(),
@@ -52,7 +45,6 @@ impl RecoveryCoordinator {
             };
         }
 
-        // Side-effect task: must inspect idempotency ledger
         let Some(key) = idempotency_key else {
             return StaleTaskReport {
                 task_id: task_id.to_string(),

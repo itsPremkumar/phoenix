@@ -1,8 +1,3 @@
-//! Episodic Memory & Trajectory Logging.
-//!
-//! Preserves detailed execution episodes, decision points, tool call inputs/outputs,
-//! and outcomes to allow trajectory inspection, retrospective post-mortems, and replay.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

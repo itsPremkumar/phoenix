@@ -1,29 +1,6 @@
-//! Lenient parser for the `apply_patch` patch format.
-//!
-//! Grammar (with leniency: marker lines are trimmed, and Gpt-style heredoc wrappers
-//! (`<<'EOF' … EOF`) around the patch body are unwrapped before parsing):
-//!
-//! ```text
-//! start: begin_patch environment_id? hunk+ end_patch
-//! begin_patch: "*** Begin Patch" LF
-//! environment_id: "*** Environment ID: " filename LF
-//! hunk: add_hunk | delete_hunk | update_hunk
-//! add_hunk: "*** Add File: " filename LF add_line+
-//! delete_hunk: "*** Delete File: " filename LF
-//! update_hunk: "*** Update File: " filename LF change_move? change?
-//! change_move: "*** Move to: " filename LF
-//! change: (change_context | change_line)+ eof_line?
-//! change_context: ("@@" | "@@ " /(.+)/) LF
-//! change_line: ("+" | "-" | " ") /(.+)/ LF
-//! eof_line: "*** End of File" LF
-//! end_patch: "*** End Patch" LF?
-//! ```
-
 use std::fmt;
 
-/// Opening marker of a patch body.
 pub const BEGIN_PATCH_MARKER: &str = "*** Begin Patch";
-/// Closing marker of a patch body.
 pub const END_PATCH_MARKER: &str = "*** End Patch";
 const ADD_FILE_MARKER: &str = "*** Add File: ";
 const DELETE_FILE_MARKER: &str = "*** Delete File: ";
@@ -34,8 +11,6 @@ const CHANGE_CONTEXT_MARKER: &str = "@@ ";
 const EMPTY_CHANGE_CONTEXT_MARKER: &str = "@@";
 const ENVIRONMENT_ID_MARKER: &str = "*** Environment ID:";
 
-/// A malformed patch. `InvalidHunk` carries the 1-based line number inside the trimmed
-/// patch text so callers can point the model at the offending line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     InvalidPatch(String),
@@ -56,7 +31,6 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// One parsed patch file operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hunk {
     AddFile {
@@ -74,7 +48,6 @@ pub enum Hunk {
 }
 
 impl Hunk {
-    /// The patch-spelled source path of this hunk (the update source, not the move target).
     pub fn path(&self) -> &str {
         match self {
             Hunk::AddFile { path, .. } | Hunk::DeleteFile { path } => path,
@@ -83,19 +56,12 @@ impl Hunk {
     }
 }
 
-/// One `@@`-delimited block inside an update hunk.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UpdateFileChunk {
-    /// Context line from the `@@` header, usually a class or function definition.
     pub change_context: Option<String>,
-    /// Lines to remove (also holds context lines for matching).
     pub old_lines: Vec<String>,
-    /// Replacement lines.
     pub new_lines: Vec<String>,
-    /// Pairs of `(old_lines, new_lines)` indices for lines that were literal context
-    /// (` ` prefix) rather than removals/additions; preserved verbatim on apply.
     pub context_line_indices: Vec<(usize, usize)>,
-    /// When set, `old_lines` must match at the end of the file.
     pub is_end_of_file: bool,
 }
 
@@ -112,23 +78,18 @@ impl UpdateFileChunk {
     }
 }
 
-/// A fully parsed patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedPatch {
     pub hunks: Vec<Hunk>,
-    /// `*** Environment ID:` value, when the (optional) marker was present.
     pub environment_id: Option<String>,
 }
 
-/// Parse `patch` (already read from the model tool argument).
 pub fn parse_patch(patch: &str) -> Result<ParsedPatch, ParseError> {
     let lines: Vec<&str> = patch.trim().lines().collect();
     let body = strip_heredoc_wrapper(&lines)?;
     Parser::default().run(body)
 }
 
-/// Validate the first/last lines, unwrapping a `<<EOF`-style heredoc wrapper when the
-/// strict check fails.
 fn strip_heredoc_wrapper<'a>(lines: &'a [&'a str]) -> Result<&'a [&'a str], ParseError> {
     if let Err(original) = check_boundaries(lines) {
         if let [first, .., last] = lines {
@@ -259,8 +220,6 @@ impl Parser {
         }
     }
 
-    /// Handle environment id, hunk headers, and the closing marker. Returns `true` when
-    /// the line was consumed.
     fn handle_headers(&mut self, trimmed: &str) -> Result<bool, ParseError> {
         if self.mode == Mode::StartedPatch {
             if let Some(environment_id) = trimmed.strip_prefix(ENVIRONMENT_ID_MARKER) {
@@ -316,8 +275,6 @@ impl Parser {
         Ok(false)
     }
 
-    /// Reject a new hunk header (or the closing marker) when the previous update hunk is
-    /// empty or its last chunk has no lines yet.
     fn ensure_update_hunk_has_content(&self, line: &str) -> Result<(), ParseError> {
         if let Some(Hunk::UpdateFile { path, chunks, .. }) = self.hunks.last() {
             if chunks.is_empty() {
@@ -347,8 +304,6 @@ impl Parser {
     }
 
     fn process_update_line(&mut self, line: &str) -> Result<(), ParseError> {
-        // Headers are matched against the line with trailing whitespace ignored; content
-        // keeps its exact spelling except for the leading marker character.
         let update_line = line.trim_end();
         if self.handle_headers(update_line)? {
             return Ok(());

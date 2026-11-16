@@ -1,13 +1,3 @@
-//! The bundled office skills.
-//!
-//! These ship inside the binary. They are the floor of what a Phoenix installation can
-//! do, not an optional extra: a workspace with no skills of its own still has a
-//! commitment system, a decision log and a review checklist.
-//!
-//! The skill text is embedded rather than read from disk so that the catalogue cannot
-//! be separated from the binary that advertises it. A missing file is a build error, not
-//! a runtime surprise.
-
 use std::path::PathBuf;
 
 use crate::trust::SkillTrustPolicy;
@@ -15,7 +5,6 @@ use crate::trust::SkillTrustPolicy;
 use crate::SkillError;
 use crate::{Skill, SkillSource};
 
-/// The bundled skill catalogue: `(name, manifest text)`.
 const BUNDLED: &[(&str, &str)] = &[
     ("coding", include_str!("../bundled/coding/SKILL.md")),
     ("commit", include_str!("../bundled/commit/SKILL.md")),
@@ -71,21 +60,14 @@ const BUNDLED: &[(&str, &str)] = &[
     ),
 ];
 
-/// The names of the bundled skills, in catalogue order.
 pub fn bundled_names() -> Vec<&'static str> {
     BUNDLED.iter().map(|(name, _)| *name).collect()
 }
 
-/// The bundled skills, parsed.
-///
-/// A bundled skill that fails to parse is skipped rather than panicking: one broken
-/// manifest must not take the whole catalogue down. The count of skipped skills is
-/// reported by [`bundled_skills_with_rejects`].
 pub fn bundled_skills() -> Vec<Skill> {
     bundled_skills_with_rejects().0
 }
 
-/// The bundled skills, and the manifests that did not parse.
 pub fn bundled_skills_with_rejects() -> (Vec<Skill>, Vec<(String, String)>) {
     let policy = SkillTrustPolicy::standard();
     let mut skills = Vec::with_capacity(BUNDLED.len());
@@ -99,20 +81,14 @@ pub fn bundled_skills_with_rejects() -> (Vec<Skill>, Vec<(String, String)>) {
     (skills, rejects)
 }
 
-/// The virtual path of a bundled skill.
-///
-/// A bundled skill has no file on disk, so it gets a `bundled://` path. Anything that
-/// tries to read a skill from disk must notice that prefix and refuse.
 pub fn bundled_path(name: &str) -> PathBuf {
     PathBuf::from(format!("bundled://{name}/SKILL.md"))
 }
 
-/// Whether a skill path refers to a bundled skill rather than a file.
 pub fn is_bundled_path(path: &std::path::Path) -> bool {
     path.to_string_lossy().starts_with("bundled://")
 }
 
-/// The parse helper used by both the filesystem loader and the bundled catalogue.
 #[cfg(test)]
 pub(crate) fn parse_bundled_manifest(manifest: &str, name: &str) -> Result<Skill, SkillError> {
     crate::parse_skill_contents(
@@ -161,8 +137,6 @@ mod tests {
 
     #[test]
     fn every_bundled_skill_is_trusted_and_first_party() {
-        // The bundled catalogue ships with the binary, so it is first-party by
-        // construction. It is not "installed", which would withhold its body.
         for skill in bundled_skills() {
             assert_eq!(skill.source, SkillSource::Bundled);
             assert!(skill.trust.exposes_body());

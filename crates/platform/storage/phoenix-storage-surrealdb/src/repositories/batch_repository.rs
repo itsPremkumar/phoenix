@@ -1,5 +1,3 @@
-//! Durable subagent batches with transactional progress and terminal-state fencing.
-
 use std::sync::Arc;
 
 use crate::batches::{BatchRepository, SubagentBatch, SubagentBatchTask};
@@ -332,8 +330,6 @@ impl BatchRepository for SurrealBatchRepository {
                 "batch result or error exceeds its size limit".into(),
             ));
         }
-        // Only known write-conflict aborts are replayed. An uncertain transport
-        // error is surfaced; terminal child state makes explicit retries idempotent.
         for attempt in 0..4 {
             match self.finish_once(id, batch_id, result, failed, error).await {
                 Err(error)

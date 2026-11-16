@@ -1,5 +1,3 @@
-//! OpenAI implementation of the live voice provider boundary.
-
 use crate::providers::{
     api_client::TlsConfig,
     live::{LiveSessionEndReason, LiveSessionEvent},

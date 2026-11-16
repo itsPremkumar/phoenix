@@ -1,10 +1,3 @@
-//! The Harness: one open storage backend plus the machinery running agents on
-//! it. Visible state == committed state; a commit is the only write path.
-//!
-//! Recovery is a policy, not blind replay: cut-off tasks resume from their
-//! last committed checkpoint, crash-looped tasks park after `restart_limit`,
-//! and `abandon_on_restart` tasks abort with reason `restart`.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -39,34 +32,20 @@ use crate::{entry, new_id, Ctx};
 const LEASE_TTL_MS: u64 = 30_000;
 const TASK_KIND_GENERATION: &str = "px.generation";
 
-// ---------------------------------------------------------------------------
-// Options, settings, reports, wake
-// ---------------------------------------------------------------------------
-
-/// Hook run in the same commit that creates a conversation.
 pub type ConversationCreatedHook =
     Arc<dyn Fn(&mut Tx, &str) -> Result<(), CommitError> + Send + Sync>;
 
-/// Everything a host needs to provide. Never stored.
 #[derive(Clone)]
 pub struct HarnessOptions {
     pub registry: Arc<Registry>,
-    /// Typed host services (model clients, tool executors…) looked up by type.
     pub services: ServiceMap,
     pub clock: Option<Arc<dyn Clock>>,
-    /// Builds the execution environment per call; tools that need the host
-    /// machine fail with a clear error when absent.
     pub env: Option<Arc<dyn EnvFactory>>,
     pub on_report: Option<Arc<dyn ReportListener>>,
-    /// Host-driven wake mode: when set, hosts arm their own alarms and call
-    /// `resume` when they fire; the harness only reports wake times.
     pub on_wake: Option<Arc<dyn WakeSink>>,
     pub settings: DurableSettings,
-    /// Document kind specifications (built-ins plus host-defined docs).
     pub doc_specs: Vec<DocSpec>,
-    /// Read-only viewers recover nothing, and every write rejects.
     pub read_only: bool,
-    /// Take the ownership lease even if another owner appears to hold it.
     pub takeover: bool,
     pub owner_id: String,
     pub conversation_created: Option<ConversationCreatedHook>,
@@ -97,14 +76,11 @@ impl HarnessOptions {
     }
 }
 
-/// Root conversation options.
 #[derive(Default, Clone)]
 pub struct RootOptions {
     pub agent: Option<AgentConfig>,
 }
 
-/// Live settings. Values are read through `get()` on every use so hosts can
-/// hot-reload; they are never stored in the session.
 #[derive(Clone, Debug)]
 pub struct DurableSettings {
     inner: Arc<RwLock<Settings>>,
@@ -240,10 +216,6 @@ impl From<CommitError> for HarnessError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Harness
-// ---------------------------------------------------------------------------
-
 struct TaskRuntime {
     cancel: CancellationToken,
     abort_kind: Mutex<Option<AbortReason>>,
@@ -281,8 +253,6 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Open a harness over `storage`. Non-read-only opens acquire the
-    /// single-owner lease, load the snapshot, and run recovery.
     pub async fn open(
         storage: Arc<dyn StorageBackend>,
         options: HarnessOptions,
@@ -347,7 +317,6 @@ impl Harness {
             weak: Mutex::new(None),
         });
 
-        // Weak back-reference for the per-task runtime views.
         *harness.weak.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&harness));
 
         if !harness.options.read_only {
@@ -369,7 +338,6 @@ impl Harness {
         Ok(harness)
     }
 
-    /// Cut-off task recovery (§12): a policy, not blind replay.
     async fn recover(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         let settings = self.options.settings.get();
         let cut_off: Vec<TaskRecord> = {
@@ -459,10 +427,6 @@ impl Harness {
         }
     }
 
-    // -- commit machinery ---------------------------------------------------
-
-    /// Fill document versions, history modes, and history rows from current
-    /// state; produce the backend-ready batch.
     pub(crate) fn resolve_batch(&self, mut tx: Tx) -> Result<CommitBatch, CommitError> {
         let pending: Vec<(String, String)> = tx
             .pending_doc_versions()
@@ -508,7 +472,6 @@ impl Harness {
         tx.into_batch()
     }
 
-    /// The one write path: build → resolve → commit → adopt → publish.
     pub async fn commit(&self, build: CommitBuild, ctx: &Ctx) -> Result<Seq, HarnessError> {
         if self.closed.is_cancelled() {
             return Err(HarnessError::Closed);
@@ -640,8 +603,6 @@ impl Harness {
         }
     }
 
-    /// Emit a coding-agent-style stream event (ephemeral broadcast; the
-    /// durable journal is the source of truth for replay).
     pub fn emit_stream_event(&self, conversation_id: &str, kind: StreamEventKind, payload: Value) {
         let seq = self.stream_seq.fetch_add(1, Ordering::Relaxed);
         let _ = self.stream_tx.send(StreamEvent {
@@ -652,9 +613,6 @@ impl Harness {
         });
     }
 
-    // -- conversations ------------------------------------------------------
-
-    /// The root conversation, created on first use.
     pub async fn root(
         self: &Arc<Self>,
         ctx: &Ctx,
@@ -752,8 +710,6 @@ impl Harness {
         Ok(())
     }
 
-    // -- reads ----------------------------------------------------------------
-
     pub fn doc(&self, conversation_id: &str, kind: &str) -> Option<Value> {
         self.state
             .read()
@@ -772,7 +728,6 @@ impl Harness {
             .cloned()
     }
 
-    /// Value of a rewindable document as of a commit sequence.
     pub fn snapshot_doc_as_of(
         &self,
         conversation_id: &str,
@@ -788,7 +743,6 @@ impl Harness {
             .map(|h| h.data.clone())
     }
 
-    /// Entries from the newest `px.reset` onward (compaction summaries stay).
     pub fn entries_since_reset(&self, conversation_id: &str) -> Vec<entry::Entry> {
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
         let rows = state
@@ -873,12 +827,10 @@ impl Harness {
             .unwrap_or_default()
     }
 
-    /// Live task graph: owner edges, statuses, background flags.
     pub fn task_graph(&self) -> Vec<TaskRecord> {
         self.tasks()
     }
 
-    /// The conversation's active run, if any (a non-terminal generation task).
     pub fn active_generation_task(&self, conversation_id: &str) -> Option<TaskRecord> {
         self.state
             .read()
@@ -897,7 +849,6 @@ impl Harness {
         self.active_generation_task(conversation_id).is_some()
     }
 
-    /// All conversation ids (for session-wide reads like usage).
     pub fn conversation_ids(&self) -> Vec<String> {
         self.state
             .read()
@@ -908,10 +859,6 @@ impl Harness {
             .collect()
     }
 
-    // -- submissions / runs -----------------------------------------------------
-
-    /// Spawn the generation task that runs `submission_id` to completion.
-    /// The `px.generation` definition must be installed (agent crate built-ins).
     pub async fn start_run(
         self: &Arc<Self>,
         conversation_id: &str,
@@ -937,7 +884,6 @@ impl Harness {
         Ok(task_id)
     }
 
-    /// Spawn a task of `kind` with the given checkpoint. Returns the task id.
     pub async fn spawn_task_record(
         &self,
         kind: &str,
@@ -981,7 +927,6 @@ impl Harness {
         Ok(id)
     }
 
-    /// Register a notify slot for when a submission settles (cancellable waits).
     pub fn register_submission_waiter(&self, submission_id: &str) -> Arc<Notify> {
         let notify = Arc::new(Notify::new());
         self.submission_waiters
@@ -993,7 +938,6 @@ impl Harness {
         notify
     }
 
-    /// Register a notify slot for when a task reaches a terminal state.
     pub fn register_task_waiter(&self, task_id: &str) -> Arc<Notify> {
         let notify = Arc::new(Notify::new());
         self.task_waiters
@@ -1005,8 +949,6 @@ impl Harness {
         notify
     }
 
-    /// Wait for a task to reach a terminal state. Cancelling the wait never
-    /// cancels the work.
     pub async fn wait_task(&self, task_id: &str, cancel: &CancellationToken) -> Option<TaskRecord> {
         loop {
             if let Some(task) = self.task(task_id) {
@@ -1022,7 +964,6 @@ impl Harness {
         }
     }
 
-    /// Settle a submission with a terminal status (used by run machinery).
     pub async fn settle_submission(
         &self,
         submission_id: &str,
@@ -1042,9 +983,6 @@ impl Harness {
         Ok(())
     }
 
-    /// Remove queued inbox items of `mode` from the conversation's inbox,
-    /// commit their `px.user` entries (joining the transcript), and return the
-    /// submissions — still Pending until their run settles them.
     pub async fn drain_inbox(
         &self,
         conversation_id: &str,
@@ -1095,8 +1033,6 @@ impl Harness {
         Ok(drained)
     }
 
-    /// Settle the run's submission and apply the inbox policy after its
-    /// generation task reaches a terminal state.
     pub(crate) async fn settle_run(
         &self,
         conversation_id: &str,
@@ -1146,8 +1082,6 @@ impl Harness {
                 withdrawn.push(item.submission_id.clone());
             }
         } else if !failed {
-            // Drain follow-ups; the final spawned run drains the rest via this
-            // same path when it settles (One paces one run at a time).
             for item in &inbox.items {
                 if item.submission_id.is_empty() {
                     continue;
@@ -1206,9 +1140,6 @@ impl Harness {
         let _ = self.write_batch(batch, &Ctx::background()).await;
     }
 
-    // -- scheduler ----------------------------------------------------------
-
-    /// Start the task scheduler (no-op when already running or read-only).
     pub fn resume(self: &Arc<Self>) {
         if self.options.read_only {
             return;
@@ -1222,7 +1153,6 @@ impl Harness {
         tokio::spawn(async move { harness.scheduler_loop().await });
     }
 
-    /// Drive the scheduler until the harness closes; returns the close reason.
     pub async fn run_until_closed(self: Arc<Self>) -> CloseReason {
         self.resume();
         self.closed.cancelled().await;
@@ -1243,8 +1173,6 @@ impl Harness {
             .unwrap_or(CloseReason::Settled)
     }
 
-    /// Graceful close: stop the scheduler, flush progress commits, release
-    /// the ownership lease.
     pub async fn close(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         if self
             .close_reason
@@ -1446,8 +1374,6 @@ impl Harness {
 
             match result {
                 Ok(PhaseResult::Continue { checkpoint }) => {
-                    // Cyclic machine: a Continue on the last phase wraps to the
-                    // first; `Terminal` is the only exit.
                     idx = (idx + 1) % spec.phases.len();
                     let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
                     updated.status = TaskStatus::Running;
@@ -1467,7 +1393,6 @@ impl Harness {
                 Ok(PhaseResult::Sleep { until, checkpoint }) => {
                     let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
                     updated.status = TaskStatus::Sleeping { until };
-                    // A sleep pauses the current phase; it resumes in place.
                     updated.current_phase = Some(spec.phases[idx].name.to_string());
                     updated.checkpoint = checkpoint;
                     updated.updated_at = self.clock.now();
@@ -1482,8 +1407,6 @@ impl Harness {
                     break;
                 }
                 Ok(PhaseResult::Wait { on, checkpoint }) => {
-                    // Waiting means this phase is done; the machine resumes at
-                    // the NEXT phase once every awaited task is terminal.
                     let next = (idx + 1) % spec.phases.len();
                     let mut updated = self.task(&task.id).unwrap_or_else(|| task.clone());
                     updated.status = TaskStatus::Waiting { on };
@@ -1592,8 +1515,6 @@ impl Harness {
         self.wake.notify_one();
     }
 
-    /// Abort a task; aborts cascade bottom-up to non-background descendants
-    /// (children cancel first, then the parent's own handler runs).
     pub async fn abort_task(&self, task_id: &str) -> Result<(), HarnessError> {
         let task = self
             .task(task_id)
@@ -1676,7 +1597,6 @@ impl Harness {
         }
     }
 
-    /// Retry a parked task (crash-loop recovery).
     pub async fn retry_task(&self, task_id: &str) -> Result<(), HarnessError> {
         let mut task = self
             .task(task_id)
@@ -1691,10 +1611,6 @@ impl Harness {
         Ok(())
     }
 
-    // -- watches --------------------------------------------------------------
-
-    /// Structural view: the committed snapshot plus a stream of subsequent
-    /// commit events for one conversation.
     pub fn watch(
         &self,
         conversation_id: &str,
@@ -1716,16 +1632,10 @@ impl Harness {
         (snapshot_entries, docs, self.doc_tx.subscribe())
     }
 
-    /// Coding-agent-style event stream.
     pub fn watch_events(&self) -> broadcast::Receiver<StreamEvent> {
         self.stream_tx.subscribe()
     }
 
-    // -- progress (deferred commits) --------------------------------------------
-
-    /// Accumulate a progress chunk for a conversation's live document. Chunks
-    /// are coalesced and flushed at the progress interval — a crash loses at
-    /// most one interval of *progress*, never authoritative state.
     pub async fn emit_progress(&self, conversation_id: &str, chunk: Value) {
         let mut dirty = self
             .progress_dirty
@@ -1785,7 +1695,6 @@ impl Harness {
         }
     }
 
-    /// Journal tail (viewer attach + replay).
     pub async fn journal_tail(
         &self,
         since: Seq,
@@ -1795,8 +1704,6 @@ impl Harness {
         self.storage.tail(since, limit, ctx).await
     }
 }
-
-// CANCEL_SENTINEL now lives in taskdef (shared with phase implementations).
 
 fn is_rewindable_kind(kind: &str) -> bool {
     kind == DOC_AGENT
@@ -1824,12 +1731,6 @@ fn generation_task_record(conversation_id: &str, submission_id: &str, now: i64) 
     }
 }
 
-// ---------------------------------------------------------------------------
-// DurableRuntime adapter — the face tools and task phases see
-// ---------------------------------------------------------------------------
-
-/// Per-call view bound to one running task + conversation. Each running task
-/// gets its own view, so concurrent tasks never share mutable ids.
 pub struct BoundRuntime {
     harness: Weak<Harness>,
     task_id: String,
@@ -1863,8 +1764,6 @@ impl DurableRuntime for BoundRuntime {
             HarnessError::Commit("nested tool call without a conversation".into())
         })?;
 
-        // Reattach by key: an interrupted nested call with the same key is
-        // re-waited instead of re-spawned (idempotent delegation).
         let existing = {
             let state = harness.state.read().unwrap_or_else(|e| e.into_inner());
             if let Some(key) = &key {

@@ -1,9 +1,3 @@
-//! `phoenix recipe run` — execute a recipe's plan.
-//!
-//! The run uses the same agent runtime the chat surface and `phoenix exec` use: the same
-//! tool registry, the same policy, the same persisted run lifecycle. A recipe does not get
-//! a privileged path.
-
 use anyhow::{Context, Result};
 use phoenix_agent::{AgentRunner, RecipeRunner};
 use phoenix_config::Config;
@@ -13,11 +7,8 @@ use phoenix_storage_surrealdb::Store;
 
 use crate::exec::open_store;
 
-/// Run a recipe.
 pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>) -> Result<()> {
     let values = crate::recipe::parse_params(params)?;
-    // The plan carries the recipe's directory, so a sub-recipe's path and an
-    // `{% include %}` resolve against the recipe's own directory.
     let plan = phoenix_recipes::loader::load_recipe_plan(name, &values)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
 
@@ -37,11 +28,6 @@ pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>
     }
 }
 
-/// Resume an interrupted recipe run.
-///
-/// The run's durable record says which steps finished, so the resume starts at the first
-/// step that has not — and a step that failed continues from the attempt it reached, so a
-/// resume cannot turn a bounded retry policy into an unbounded one.
 pub async fn resume(run_id: &str, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = open_store(&config, false).await?;
@@ -56,7 +42,6 @@ pub async fn resume(run_id: &str, json: bool) -> Result<()> {
     }
 }
 
-/// List the recorded recipe runs.
 pub async fn runs(thread: Option<&str>, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = open_store(&config, false).await?;
@@ -96,7 +81,6 @@ pub async fn runs(thread: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Print a run's outcome.
 fn report(outcome: &phoenix_agent::RecipeRunOutcome, json: bool) {
     if json {
         println!(
@@ -140,7 +124,6 @@ fn report(outcome: &phoenix_agent::RecipeRunOutcome, json: bool) {
     }
 }
 
-/// Build the agent a recipe runs on.
 async fn build_agent(config: &Config, store: Store) -> Result<AgentRunner> {
     let usage_sink = std::sync::Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(config, Some(usage_sink), None)
@@ -157,7 +140,6 @@ async fn build_agent(config: &Config, store: Store) -> Result<AgentRunner> {
     Ok(agent)
 }
 
-/// Find or create the thread the recipe runs in.
 async fn resolve_thread(store: &Store, requested: Option<&str>) -> Result<ThreadId> {
     if let Some(requested) = requested {
         let thread_id: ThreadId = requested

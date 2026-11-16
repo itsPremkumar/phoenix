@@ -1,28 +1,19 @@
-//! Policy errors with optional source locations.
-
 use std::fmt;
 
-/// Result alias for the execpolicy engine.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// One-based position inside a `.rules` file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPosition {
     pub line: usize,
     pub column: usize,
 }
 
-/// Where in a `.rules` file an error was found.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ErrorLocation {
     pub path: String,
     pub position: TextPosition,
 }
 
-/// A parser, validation or I/O error from the execpolicy engine.
-///
-/// Errors carry a message and, when known, the file position they were found at; `Display`
-/// renders `path:line:column: message` in that case.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {
     message: String,
@@ -53,7 +44,6 @@ impl Error {
         Self::new(format!("invalid rule: {}", message.into()))
     }
 
-    /// Attach `location` unless one is already recorded.
     pub(crate) fn or_location(self, location: ErrorLocation) -> Self {
         if self.location.is_some() {
             self

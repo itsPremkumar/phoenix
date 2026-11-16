@@ -1,5 +1,3 @@
-//! Unavailable policy rejects requests before a socket is opened.
-
 use super::*;
 use pretty_assertions::assert_eq;
 
@@ -43,7 +41,7 @@ async fn account_change_cancels_redirect_route_selection() {
         reqwest::Url::parse(&format!("http://{address}/start")).unwrap(),
     );
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(/*secs*/ 5),
+        std::time::Duration::from_secs( 5),
         pool.send_with_resolver(request, |url| {
             let policy = policy.clone();
             async move {
@@ -75,7 +73,7 @@ async fn managed_redirect_failure_is_tracked_before_proxy_retry() {
     let controller = crate::NetworkPolicyController::default();
     let policy = controller.policy();
     controller.publish(policy.revision(), crate::DestinationPolicy::Unrestricted);
-    let redirected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(/*v*/ false));
+    let redirected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new( false));
     let pool = RouteAwareClientPool::with_builder(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault)
             .with_network_policy(policy)
@@ -86,7 +84,7 @@ async fn managed_redirect_failure_is_tracked_before_proxy_retry() {
     let result = pool
         .post(format!("http://{address}/token"))
         .body("code=one-time-code")
-        .timeout(std::time::Duration::from_secs(/*secs*/ 5))
+        .timeout(std::time::Duration::from_secs( 5))
         .send()
         .await;
     assert!(result.is_err());

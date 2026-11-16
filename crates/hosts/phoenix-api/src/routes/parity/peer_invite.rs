@@ -1,10 +1,3 @@
-//! Alpha-compatible connection strings and durable invite replay watermarks.
-//!
-//! Invitation epochs live in the owner-scoped capability ledger, which is
-//! already backed by Phoenix's primary SurrealDB database. Optimistic record
-//! versions serialize concurrent mint/consume operations; each accepted change
-//! is written with its audit event in the same SurrealDB transaction.
-
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use serde_json::{json, Value};
@@ -216,7 +209,6 @@ fn optional_positive_u64(
         .transpose()
 }
 
-/// Allocate the next strictly increasing issuer epoch using SurrealDB CAS.
 pub(super) async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
     for _ in 0..MAX_INVITE_ATTEMPTS {
         let current = ledger.get(EPOCHS, EPOCH_RECORD).await?;
@@ -254,8 +246,6 @@ pub(super) async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
     ))
 }
 
-/// Accept only epochs above the durable watermark; same-epoch concurrent
-/// redeemers race through CAS, so exactly one can succeed.
 pub(super) async fn consume_epoch(ledger: &dyn CapabilityLedger, epoch: u64) -> Result<bool> {
     if epoch == 0 {
         return Ok(false);

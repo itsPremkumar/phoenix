@@ -1,5 +1,3 @@
-//! Owner-scoped isolated worktree tracking and integration repository contract.
-
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};

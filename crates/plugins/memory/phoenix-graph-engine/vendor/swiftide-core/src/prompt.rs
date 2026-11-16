@@ -1,35 +1,3 @@
-//! Prompts templating and management
-//!
-//! Prompts are first class citizens in Swiftide and use [tera] under the hood. tera
-//! uses jinja style templates which allows for a lot of flexibility.
-//!
-//! Conceptually, a [Prompt] is something you send to i.e.
-//! [`SimplePrompt`][crate::SimplePrompt]. A prompt can have
-//! added context for substitution and other templating features.
-//!
-//! Transformers in Swiftide come with default prompts, and they can be customized or replaced as
-//! needed.
-//!
-//! [`Template`] can be added with [`Template::try_compiled_from_str`]. Prompts can also be
-//! created on the fly from anything that implements [`Into<String>`]. Compiled prompts are stored
-//! in an internal repository.
-//!
-//! Additionally, `Template::String` and `Template::Static` can be used to create
-//! templates on the fly as well.
-//!
-//! It's recommended to precompile your templates.
-//!
-//! # Example
-//!
-//! ```
-//! #[tokio::main]
-//! # async fn main() {
-//! # use swiftide_core::prompt::Prompt;
-//! let prompt = Prompt::from("hello {{world}}").with_context_value("world", "swiftide");
-//!
-//! assert_eq!(prompt.render().unwrap(), "hello swiftide");
-//! # }
-//! ```
 use std::{
     borrow::Cow,
     sync::{LazyLock, RwLock},
@@ -40,15 +8,12 @@ use tera::Tera;
 
 use crate::node::TextNode;
 
-/// A Prompt can be used with large language models to prompt.
 #[derive(Clone, Debug)]
 pub struct Prompt {
     template_ref: TemplateRef,
     context: Option<tera::Context>,
 }
 
-/// References a to be rendered template
-/// Either a one-off template or a tera template
 #[derive(Clone, Debug)]
 enum TemplateRef {
     OneOff(Cow<'static, str>),
@@ -58,24 +23,12 @@ enum TemplateRef {
 pub static SWIFTIDE_TERA: LazyLock<RwLock<Tera>> = LazyLock::new(|| RwLock::new(Tera::default()));
 
 impl Prompt {
-    /// Extend the swiftide repository with another Tera instance.
-    ///
-    /// You can use this to add your own templates, functions and partials.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `RWLock` is poisoned.
-    ///
-    /// # Errors
-    ///
-    /// Errors if the `Tera` instance cannot be extended.
     pub fn extend(other: &Tera) -> Result<()> {
         let mut swiftide_tera = SWIFTIDE_TERA.write().unwrap();
         swiftide_tera.extend(other)?;
         Ok(())
     }
 
-    /// Create a new prompt from a compiled template that is present in the Tera repository
     pub fn from_compiled_template(name: impl Into<Cow<'static, str>>) -> Prompt {
         Prompt {
             template_ref: TemplateRef::Tera(name.into()),
@@ -83,7 +36,6 @@ impl Prompt {
         }
     }
 
-    /// Adds an `ingestion::Node` to the context of the Prompt
     #[must_use]
     pub fn with_node(mut self, node: &TextNode) -> Self {
         let context = self.context.get_or_insert_with(tera::Context::default);
@@ -91,7 +43,6 @@ impl Prompt {
         self
     }
 
-    /// Adds anything that implements [Into<tera::Context>], like `Serialize` to the Prompt
     #[must_use]
     pub fn with_context(mut self, new_context: impl Into<tera::Context>) -> Self {
         let context = self.context.get_or_insert_with(tera::Context::default);
@@ -100,31 +51,18 @@ impl Prompt {
         self
     }
 
-    /// Adds a key-value pair to the context of the Prompt
     #[must_use]
     pub fn with_context_value(mut self, key: &str, value: impl Into<tera::Value>) -> Self {
         self.insert_context_value(key, value);
         self
     }
 
-    /// Inserts a value into the template context.
     pub fn insert_context_value(&mut self, key: &str, value: impl Into<tera::Value>) -> &mut Self {
         let context = self.context.get_or_insert_with(tera::Context::default);
         context.insert(key, &value.into());
         self
     }
 
-    /// Renders a prompt
-    ///
-    /// If no context is provided, the prompt will be rendered as is.
-    ///
-    /// # Errors
-    ///
-    /// See `Template::render`
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `RWLock` is poisoned.
     pub fn render(&self) -> Result<String> {
         if self.context.is_none()
             && let TemplateRef::OneOff(ref template) = self.template_ref
@@ -224,7 +162,6 @@ mod test {
 
     #[tokio::test]
     async fn test_coercion_to_prompt() {
-        // str
         let raw: &str = "hello {{world}}";
 
         let prompt: Prompt = raw.into();

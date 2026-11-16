@@ -1,5 +1,3 @@
-//! Canonical persisted payload for approval-gated memory proposals.
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PendingMemoryProposal {
     pub id: String,

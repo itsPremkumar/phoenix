@@ -1,7 +1,3 @@
-//! Code Execution Tool
-//!
-//! Execute code in various languages within a sandboxed environment.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -11,22 +7,17 @@ use tokio::fs;
 use tokio::process::Command;
 use tokio::time::{Duration, timeout};
 
-/// Code execution tool
 pub struct CodeExecTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct CodeExecInput {
-    /// Programming language
     language: String,
 
-    /// Code to execute
     code: String,
 
-    /// Optional: Additional arguments to pass to interpreter
     #[serde(default)]
     args: Vec<String>,
 
-    /// Optional: Timeout in seconds (max 60)
     #[serde(default = "default_timeout")]
     timeout_secs: u64,
 }
@@ -87,14 +78,10 @@ impl Tool for CodeExecTool {
     }
 
     fn requires_approval(&self) -> bool {
-        true // Code execution requires approval
+        true
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
-        // Pre-check required fields so the error tells the model exactly which
-        // field is missing (serde's default "missing field `code`" is cryptic
-        // and has historically caused reasoning models to hallucinate that the
-        // whole tool layer is broken). Keep the hint actionable.
         let obj = input.as_object().ok_or_else(|| {
             ToolError::InvalidInput(
                 "execute_code expects a JSON object with `language` and `code` fields".to_string(),
@@ -150,11 +137,6 @@ impl Tool for CodeExecTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: CodeExecInput = serde_json::from_value(input)?;
 
-        // The bash hard blocklist applies here too (OC-06). execute_code writes
-        // and runs code on the host; a bash/sh body, or a destructive command
-        // embedded in any interpreter payload, must not slip past the floor
-        // that bash enforces. Scanned for every language, since os.system /
-        // subprocess can carry the same command from python or node.
         if let Some(reason) = super::bash::assert_command_allowed(&input.code) {
             return Ok(ToolResult::error(format!(
                 "execute_code refused: {reason}. This is on the command blocklist and cannot be \
@@ -162,7 +144,6 @@ impl Tool for CodeExecTool {
             )));
         }
 
-        // Determine interpreter and file extension
         let (interpreter, extension, extra_args) = match input.language.as_str() {
             "python" | "python3" => ("python3", "py", vec![]),
             "javascript" | "js" | "node" => ("node", "js", vec![]),
@@ -180,7 +161,6 @@ impl Tool for CodeExecTool {
             }
         };
 
-        // Check if interpreter exists
         let interpreter_check = which::which(interpreter);
         if interpreter_check.is_err() {
             return Ok(ToolResult::error(format!(
@@ -189,7 +169,6 @@ impl Tool for CodeExecTool {
             )));
         }
 
-        // Create temporary file
         let temp_dir = std::env::temp_dir();
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -197,49 +176,37 @@ impl Tool for CodeExecTool {
             .as_nanos();
         let temp_file = temp_dir.join(format!("opencrabs_exec_{}.{}", timestamp, extension));
 
-        // Write code to temp file
         fs::write(&temp_file, &input.code)
             .await
             .map_err(ToolError::Io)?;
 
-        // Prepare command. Detach stdin from the parent TTY so interpreter
-        // child processes don't consume TUI mouse-capture bytes and surface
-        // them on stdout (same TUI-bleed issue as bash.rs).
         let mut cmd = Command::new(interpreter);
-        // Reap the child if this future is dropped; tokio leaves the process
-        // running otherwise, so a timed-out exec would outlive its turn (#1046).
         cmd.kill_on_drop(true);
         cmd.current_dir(context.working_dir())
             .stdin(std::process::Stdio::null());
 
-        // Add extra args (like rustc --out-dir)
         for arg in extra_args {
             cmd.arg(arg);
         }
 
-        // Add user-provided args
         for arg in &input.args {
             cmd.arg(arg);
         }
 
-        // Add the temp file path
         cmd.arg(&temp_file);
 
-        // Execute with timeout
         let exec_timeout = Duration::from_secs(input.timeout_secs);
         let output_future = cmd.output();
 
         let output = match timeout(exec_timeout, output_future).await {
             Ok(Ok(output)) => output,
             Ok(Err(e)) => {
-                // Clean up temp file
                 if let Err(e) = fs::remove_file(&temp_file).await {
                     tracing::warn!(error = %e, "failed to remove temp file");
                 }
                 return Ok(ToolResult::error(format!("Code execution failed: {}", e)));
             }
             Err(_) => {
-                // Clean up temp file
                 if let Err(e) = fs::remove_file(&temp_file).await {
                     tracing::warn!(error = %e, "failed to remove temp file");
                 }
@@ -247,12 +214,10 @@ impl Tool for CodeExecTool {
             }
         };
 
-        // Clean up temp file
         if let Err(e) = fs::remove_file(&temp_file).await {
             tracing::warn!(error = %e, "failed to remove temp file");
         }
 
-        // For Rust, also clean up the compiled binary
         if input.language == "rust" {
             let binary_name = temp_file.with_extension("");
             if let Err(e) = fs::remove_file(&binary_name).await {
@@ -260,12 +225,10 @@ impl Tool for CodeExecTool {
             }
         }
 
-        // Convert output to strings
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
         let exit_code = output.status.code().unwrap_or(-1);
 
-        // Build output message
         let mut result_text = format!("Language: {}\nExit Code: {}\n\n", input.language, exit_code);
 
         if !stdout.is_empty() {

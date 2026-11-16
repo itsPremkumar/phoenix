@@ -1,10 +1,3 @@
-//! Discord Send Tool
-//!
-//! Agent-callable tool for full Discord control: send, reply, react, edit, delete,
-//! pin/unpin, threads, embeds, message history, channel listing, moderation, and
-//! native polls. Always prefer this tool over http_request — credentials are
-//! handled securely.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use crate::shim::channels::discord::DiscordState;
@@ -12,7 +5,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Tool for comprehensive Discord bot control (20 actions).
 pub struct DiscordSendTool {
     discord_state: Arc<DiscordState>,
 }
@@ -23,7 +15,6 @@ impl DiscordSendTool {
     }
 }
 
-/// Extract a required non-empty string param, returning ToolResult::error on failure.
 #[allow(clippy::result_large_err)]
 fn get_str<'a>(input: &'a Value, key: &str) -> std::result::Result<&'a str, ToolResult> {
     match input.get(key).and_then(|v| v.as_str()) {
@@ -34,7 +25,6 @@ fn get_str<'a>(input: &'a Value, key: &str) -> std::result::Result<&'a str, Tool
     }
 }
 
-/// Parse a required numeric-string param as u64.
 #[allow(clippy::result_large_err)]
 fn get_id(input: &Value, key: &str) -> std::result::Result<u64, ToolResult> {
     match input.get(key).and_then(|v| v.as_str()) {
@@ -47,7 +37,6 @@ fn get_id(input: &Value, key: &str) -> std::result::Result<u64, ToolResult> {
     }
 }
 
-/// Unwrap channel id or return error ToolResult.
 #[allow(clippy::result_large_err)]
 fn channel_or_err(id: Option<u64>) -> std::result::Result<u64, ToolResult> {
     let raw = id.ok_or_else(|| {
@@ -65,7 +54,6 @@ fn channel_or_err(id: Option<u64>) -> std::result::Result<u64, ToolResult> {
     Ok(raw)
 }
 
-/// Unwrap guild id or return error ToolResult.
 #[allow(clippy::result_large_err)]
 fn guild_or_err(id: Option<u64>) -> std::result::Result<u64, ToolResult> {
     id.ok_or_else(|| {
@@ -76,7 +64,6 @@ fn guild_or_err(id: Option<u64>) -> std::result::Result<u64, ToolResult> {
     })
 }
 
-// Macro to early-return Ok(err_result) when a param helper returns Err.
 macro_rules! pget {
     ($expr:expr) => {
         match $expr {
@@ -244,7 +231,6 @@ impl Tool for DiscordSendTool {
             }
         };
 
-        // Resolve target channel: explicit param > ambient origin fallback > owner's last channel
         let channel_id_opt = if let Some(id_str) = input.get("channel_id").and_then(|v| v.as_str())
         {
             match id_str.parse::<u64>() {
@@ -270,16 +256,12 @@ impl Tool for DiscordSendTool {
         use serenity::model::id::{ChannelId, GuildId, MessageId, RoleId, UserId};
 
         match action.as_str() {
-            // ── send ─────────────────────────────────────────────────────────
             "send" => {
                 let text = pget!(get_str(&input, "message")).to_string();
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let channel = ChannelId::new(channel_id);
                 let chunks = crate::channels::discord::handler::split_message(&text, 2000);
                 for chunk in chunks {
-                    // #2196: the tool's sends are real messages, so they go
-                    // through the governor's recorded path like every other
-                    // answer. A probe sent this way used to leave no row.
                     if let Err(e) = crate::channels::discord::governor::say_recorded(
                         self.discord_state.governor(),
                         channel,
@@ -297,7 +279,6 @@ impl Tool for DiscordSendTool {
                 )))
             }
 
-            // ── reply ────────────────────────────────────────────────────────
             "reply" => {
                 use serenity::builder::CreateMessage;
                 use serenity::model::channel::MessageReference;
@@ -326,7 +307,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── react ────────────────────────────────────────────────────────
             "react" => {
                 use serenity::model::channel::ReactionType;
                 let channel_id = pget!(channel_or_err(channel_id_opt));
@@ -348,7 +328,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── unreact ──────────────────────────────────────────────────────
             "unreact" => {
                 use serenity::model::channel::ReactionType;
                 let channel_id = pget!(channel_or_err(channel_id_opt));
@@ -370,7 +349,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── edit ─────────────────────────────────────────────────────────
             "edit" => {
                 use serenity::builder::EditMessage;
                 let channel_id = pget!(channel_or_err(channel_id_opt));
@@ -391,7 +369,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── delete ───────────────────────────────────────────────────────
             "delete" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_id = pget!(get_id(&input, "message_id"));
@@ -406,7 +383,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── pin ──────────────────────────────────────────────────────────
             "pin" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_id = pget!(get_id(&input, "message_id"));
@@ -419,7 +395,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── unpin ────────────────────────────────────────────────────────
             "unpin" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_id = pget!(get_id(&input, "message_id"));
@@ -434,7 +409,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── create_thread ────────────────────────────────────────────────
             "create_thread" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_id = pget!(get_id(&input, "message_id"));
@@ -457,7 +431,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── send_embed ───────────────────────────────────────────────────
             "send_embed" => {
                 use serenity::builder::{CreateEmbed, CreateMessage};
                 let channel_id = pget!(channel_or_err(channel_id_opt));
@@ -474,14 +447,12 @@ impl Tool for DiscordSendTool {
                 let color = input
                     .get("embed_color")
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(0x5865F2) as u32; // Discord blurple default
+                    .unwrap_or(0x5865F2) as u32;
                 let embed = CreateEmbed::new()
                     .title(title.as_str())
                     .description(description.as_str())
                     .color(color);
                 let builder = CreateMessage::new().embed(embed);
-                // The embed's own text is what a reader sees, so that is what
-                // the transcript keeps (#2196).
                 let recorded = format!("{title}\n{description}");
                 match crate::channels::discord::governor::send_content_recorded(
                     self.discord_state.governor(),
@@ -500,7 +471,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── get_messages ─────────────────────────────────────────────────
             "get_messages" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let limit = input
@@ -534,7 +504,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── list_channels ────────────────────────────────────────────────
             "list_channels" => {
                 let gid = pget!(guild_or_err(guild_id_opt));
                 match http.get_channels(GuildId::new(gid)).await {
@@ -552,7 +521,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── add_role ─────────────────────────────────────────────────────
             "add_role" => {
                 let gid = pget!(guild_or_err(guild_id_opt));
                 let user_id = pget!(get_id(&input, "user_id"));
@@ -573,7 +541,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── remove_role ──────────────────────────────────────────────────
             "remove_role" => {
                 let gid = pget!(guild_or_err(guild_id_opt));
                 let user_id = pget!(get_id(&input, "user_id"));
@@ -594,7 +561,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── kick ─────────────────────────────────────────────────────────
             "kick" => {
                 let gid = pget!(guild_or_err(guild_id_opt));
                 let user_id = pget!(get_id(&input, "user_id"));
@@ -607,7 +573,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── ban ──────────────────────────────────────────────────────────
             "ban" => {
                 let gid = pget!(guild_or_err(guild_id_opt));
                 let user_id = pget!(get_id(&input, "user_id"));
@@ -620,7 +585,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── send_select (#382) ──────────────────────────────────────────
             "send_select" => {
                 use serenity::builder::{
                     CreateActionRow, CreateMessage, CreateSelectMenu, CreateSelectMenuKind,
@@ -684,7 +648,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // send_poll (#1848: parity with Telegram and WhatsApp)
             "send_poll" => {
                 use crate::shim::channels::discord::poll::{answer_builders, build_spec};
                 use serenity::builder::{CreateMessage, CreatePoll};
@@ -705,8 +668,6 @@ impl Tool for DiscordSendTool {
                     .get("multi_select")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                // Validation and clamping live in poll.rs so the platform limits
-                // carry tests; the builder chain below is typestate-guarded.
                 let spec = match build_spec(&question, &options, duration, multi_select) {
                     Ok(spec) => spec,
                     Err(e) => return Ok(ToolResult::error(e.message())),
@@ -754,7 +715,6 @@ impl Tool for DiscordSendTool {
                 }
             }
 
-            // ── send_form (#383) ─────────────────────────────────────────────
             "send_form" => {
                 use serenity::builder::{CreateActionRow, CreateButton, CreateMessage};
                 use serenity::model::application::ButtonStyle;

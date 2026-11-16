@@ -1,36 +1,17 @@
-//! Schedule parsing.
-//!
-//! A scheduled job says when it should run in one of four ways:
-//!
-//! - a **duration** — `"30m"`, `"2h"`, `"1d"`, `"45s"`;
-//! - an **every phrase** — `"every 2h"`, `"every monday 9am"`, `"every day at 09:00"`;
-//! - a **cron expression** — `"0 9 * * *"`;
-//! - a **one-shot instant** — `"2026-06-01T09:00:00Z"`.
-//!
-//! The parser is strict. An unrecognised schedule is an error, never a default: a job that
-//! silently runs on the wrong cadence is worse than a job that refuses to be created.
-
 use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// A parsed schedule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Schedule {
-    /// Every `n` units from the last run.
     Every(Duration),
-    /// A five-field cron expression: minute, hour, day-of-month, month, day-of-week.
     Cron(CronExpr),
-    /// Once, at a fixed instant.
     Once(DateTime<Utc>),
 }
 
 impl Schedule {
-    /// The next instant at or after `from` at which this schedule fires.
-    ///
-    /// `None` means the schedule never fires again: a one-shot that has already passed.
     pub fn next_after(&self, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match self {
             Schedule::Every(interval) => {
@@ -51,7 +32,6 @@ impl Schedule {
         }
     }
 
-    /// The kind of schedule, as a stable name.
     pub fn kind(&self) -> &'static str {
         match self {
             Schedule::Every(_) => "every",
@@ -61,35 +41,17 @@ impl Schedule {
     }
 }
 
-/// A five-field cron expression.
-///
-/// The supported subset is the one that matters for a daily report: minute, hour,
-/// day-of-month, month and day-of-week. `*` means "every". A number means "exactly". The
-/// day-of-month and day-of-week fields are OR-ed when both are restricted, which is what
-/// cron has always done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CronExpr {
-    /// The permitted minutes, 0..=59.
     pub minutes: Vec<u32>,
-    /// The permitted hours, 0..=23.
     pub hours: Vec<u32>,
-    /// The permitted days of the month, 1..=31.
     pub days_of_month: Vec<u32>,
-    /// The permitted months, 1..=12.
     pub months: Vec<u32>,
-    /// The permitted days of the week, 0..=6 with 0 = Sunday.
     pub days_of_week: Vec<u32>,
 }
 
 impl CronExpr {
-    /// The next instant at or after `from` that matches.
-    ///
-    /// The search is minute by minute over a bounded window. A window of four years is
-    /// enough for any expression that can ever fire — the longest gap a cron expression can
-    /// have is the four-year leap-year cycle for the 29th of February.
     pub fn next_after(&self, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        // Start at the next whole minute, so a schedule that fires "at 09:00" does not
-        // fire again in the middle of 09:00.
         let mut candidate = (from + Duration::minutes(1))
             .with_second(0)
             .and_then(|value| value.with_nanosecond(0))
@@ -104,13 +66,11 @@ impl CronExpr {
         None
     }
 
-    /// Whether an instant matches the expression.
     pub fn matches(&self, at: DateTime<Utc>) -> bool {
         let minute = at.minute();
         let hour = at.hour();
         let day = at.day();
         let month = at.month();
-        // chrono numbers Monday as 0; cron numbers Sunday as 0.
         let weekday = at.weekday().num_days_from_sunday();
         if !self.minutes.contains(&minute)
             || !self.hours.contains(&hour)
@@ -124,7 +84,6 @@ impl CronExpr {
             (false, false) => true,
             (true, false) => self.days_of_month.contains(&day),
             (false, true) => self.days_of_week.contains(&weekday),
-            // Cron's historical rule: when both are restricted, either may match.
             (true, true) => {
                 self.days_of_month.contains(&day) || self.days_of_week.contains(&weekday)
             }
@@ -132,7 +91,6 @@ impl CronExpr {
     }
 }
 
-/// A schedule that could not be parsed.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ScheduleError {
     #[error("the schedule is empty")]
@@ -147,7 +105,6 @@ pub enum ScheduleError {
     Unknown(String),
 }
 
-/// Parse a schedule.
 pub fn parse(text: &str) -> Result<Schedule, ScheduleError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -172,7 +129,6 @@ pub fn parse(text: &str) -> Result<Schedule, ScheduleError> {
     Err(ScheduleError::Unknown(trimmed.to_string()))
 }
 
-/// Parse a duration such as `30s`, `5m`, `2h` or `1d`.
 pub fn parse_duration(text: &str) -> Option<Duration> {
     let trimmed = text.trim().to_lowercase();
     let (digits, unit) = trimmed.split_at(
@@ -194,17 +150,14 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
     }
 }
 
-/// Parse the rest of an "every ..." phrase.
 fn parse_every(rest: &str, original: &str) -> Result<Schedule, ScheduleError> {
     let rest = rest.trim();
     if rest.is_empty() {
         return Err(ScheduleError::Unknown(original.to_string()));
     }
-    // "every 2h" is a plain interval.
     if let Some(interval) = parse_duration(rest) {
         return Ok(Schedule::Every(interval));
     }
-    // "every day at 09:00" and "every monday 9am" name a weekday and a time.
     let mut weekday = None;
     let mut time = None;
     let mut tokens: Vec<String> = Vec::new();
@@ -278,14 +231,12 @@ fn parse_every(rest: &str, original: &str) -> Result<Schedule, ScheduleError> {
     Ok(Schedule::Cron(expr))
 }
 
-/// A time of day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockTime {
     pub hour: u32,
     pub minute: u32,
 }
 
-/// Parse a clock time: `9am`, `09:00`, `9:30pm`, `21:00`.
 pub fn parse_clock_time(text: &str) -> Option<ClockTime> {
     let lowered = text.trim().to_lowercase();
     let (body, meridiem) = if let Some(body) = lowered.strip_suffix("am") {
@@ -297,7 +248,6 @@ pub fn parse_clock_time(text: &str) -> Option<ClockTime> {
     };
     let (hour_text, minute_text) = match body.split_once(':') {
         Some((hour, minute)) => (hour, minute),
-        // "9am" is nine o'clock, not an invalid time.
         None => (body, "0"),
     };
     let mut hour: u32 = hour_text.trim().parse().ok()?;
@@ -321,7 +271,6 @@ pub fn parse_clock_time(text: &str) -> Option<ClockTime> {
     Some(ClockTime { hour, minute })
 }
 
-/// Parse a five-field cron expression.
 pub fn parse_cron(text: &str) -> Result<CronExpr, ScheduleError> {
     let fields: Vec<&str> = text.split_whitespace().collect();
     if fields.len() != 5 {
@@ -341,7 +290,6 @@ pub fn parse_cron(text: &str) -> Result<CronExpr, ScheduleError> {
     })
 }
 
-/// Parse one cron field: `*`, a number, or a comma-separated list.
 fn parse_cron_field(field: &str, min: u32, max: u32) -> Result<Vec<u32>, ScheduleError> {
     let field = field.trim();
     if field == "*" {
@@ -370,7 +318,6 @@ fn parse_cron_field(field: &str, min: u32, max: u32) -> Result<Vec<u32>, Schedul
     Ok(values)
 }
 
-/// Parse an ISO 8601 instant.
 pub fn parse_instant(text: &str) -> Result<Schedule, ScheduleError> {
     let trimmed = text.trim();
     if let Ok(instant) = DateTime::parse_from_rfc3339(trimmed) {
@@ -387,22 +334,15 @@ pub fn parse_instant(text: &str) -> Result<Schedule, ScheduleError> {
     Err(ScheduleError::NotAnInstant(trimmed.to_string()))
 }
 
-/// A schedule, serialized for storage.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSchedule {
-    /// The original text the operator wrote.
     pub text: String,
-    /// The parsed kind: `every`, `cron` or `once`.
     pub kind: String,
-    /// The interval in seconds, for an `every` schedule.
     pub interval_seconds: Option<i64>,
-    /// The instant, for a `once` schedule.
     pub instant: Option<DateTime<Utc>>,
-    /// The cron fields, for a `cron` schedule.
     pub cron: Option<CronFields>,
 }
 
-/// The stored form of a cron expression.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CronFields {
     pub minutes: Vec<u32>,
@@ -413,7 +353,6 @@ pub struct CronFields {
 }
 
 impl Schedule {
-    /// The stored form of the schedule.
     pub fn to_stored(&self, text: &str) -> StoredSchedule {
         match self {
             Schedule::Every(interval) => StoredSchedule {
@@ -448,7 +387,6 @@ impl Schedule {
 }
 
 impl CronExpr {
-    /// The stored form of the expression.
     pub fn to_fields(&self) -> CronFields {
         CronFields {
             minutes: self.minutes.clone(),
@@ -558,7 +496,6 @@ mod tests {
     #[test]
     fn a_cron_does_not_fire_in_the_same_minute() {
         let schedule = parse("0 9 * * *").unwrap();
-        // 09:00:30 must not fire at 09:00 again.
         let next = schedule.next_after(at("2026-01-01T09:00:30Z")).unwrap();
         assert_eq!(next, at("2026-01-02T09:00:00Z"));
     }
@@ -566,7 +503,6 @@ mod tests {
     #[test]
     fn a_weekly_cron_fires_on_the_named_weekday() {
         let schedule = parse("0 9 * * 1").unwrap();
-        // 2026-01-01 is a Thursday; the next Monday is the 5th.
         let next = schedule.next_after(at("2026-01-01T00:00:00Z")).unwrap();
         assert_eq!(next, at("2026-01-05T09:00:00Z"));
     }

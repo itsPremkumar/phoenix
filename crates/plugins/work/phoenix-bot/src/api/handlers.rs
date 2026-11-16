@@ -1,9 +1,3 @@
-//! Axum HTTP handler implementations for bot routes.
-//!
-//! The bot's surface lives with the bot, so these handlers are the only
-//! implementation of the bot's HTTP contract. The host's routes call the same
-//! service.
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -40,27 +34,23 @@ pub(crate) struct BotLimitQuery {
     pub limit: Option<usize>,
 }
 
-/// A request to move a bot to another state.
 #[derive(Deserialize)]
 pub struct TransitionRequest {
     pub target_state: String,
     pub reason: Option<String>,
 }
 
-/// A request to pause a bot.
 #[derive(Deserialize)]
 pub(crate) struct PauseRequest {
     pub reason: Option<String>,
 }
 
-/// A request to engage or release the fleet's kill switch.
 #[derive(Deserialize)]
 pub(crate) struct BotKillSwitchRequest {
     pub active: bool,
     pub reason: Option<String>,
 }
 
-/// A bot's heartbeat.
 #[derive(Deserialize)]
 pub(crate) struct BotHeartbeatRequest {
     pub task_id: Option<String>,
@@ -71,7 +61,6 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "detail": message, "error": message }))).into_response()
 }
 
-/// Whether an error means "there is no such bot", or something went wrong.
 fn not_found_or_error(status: StatusCode, error: &str) -> Response {
     if error.contains("not found") {
         error_response(StatusCode::NOT_FOUND, error)
@@ -113,9 +102,6 @@ pub(crate) async fn create_bot(State(state): State<ApiState>, Json(request): Jso
 pub(crate) async fn get_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.get_bot(&id).await {
         Ok(Some(bot)) => {
-            // The unread count and the usage are read, not invented. They used
-            // to be written into the response as zeros, which is how a panel
-            // showed "0 unread" for a bot with a full inbox.
             let unread = state
                 .service
                 .get_inbox(&bot.id, true, 1)
@@ -303,11 +289,6 @@ pub(crate) async fn get_model_config(
 }
 
 pub(crate) async fn get_state(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
-    // The bot's state: whether it is running, paused, or finished.
-    //
-    // It used to be called `mode`, which meant three different things in this
-    // tree - the bot's lifecycle state, the focus mode the bot selects, and
-    // the chat-agent switch. It is `state` now.
     match state.service.get_bot(&id).await {
         Ok(Some(bot)) => Json(json!({
             "bot_id": bot.id,

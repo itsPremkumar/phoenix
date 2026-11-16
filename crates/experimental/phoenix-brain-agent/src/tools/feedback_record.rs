@@ -1,8 +1,3 @@
-//! Feedback Record Tool
-//!
-//! Records observations to the feedback ledger for recursive self-improvement.
-//! Called by the agent to log tool outcomes, user corrections, and performance signals.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -51,7 +46,7 @@ impl Tool for FeedbackRecordTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        vec![] // No dangerous capabilities — just DB writes
+        vec![]
     }
 
     fn requires_approval(&self) -> bool {

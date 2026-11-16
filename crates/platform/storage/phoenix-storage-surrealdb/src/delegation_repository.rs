@@ -1,11 +1,3 @@
-//! Owner-scoped delegation route audit backed by SurrealDB.
-//!
-//! One `delegation_route` row per delegated task: the backend that resolved it,
-//! the route the child ran on, and how the task settled. The record links ride
-//! the engine's referential integrity — deleting a run or thread removes its
-//! route rows with it, and a deleted child run unsets the link without losing
-//! the audit row.
-
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use crate::{DelegationRecord, DelegationRepository, DelegationStatus};
@@ -83,7 +75,6 @@ fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
     PhoenixError::Storage(error.to_string())
 }
 
-/// The delegation route audit rows over one SurrealDB engine.
 #[derive(Clone)]
 pub struct SurrealDelegationRepository {
     engine: SurrealEngine,
@@ -123,8 +114,6 @@ impl DelegationRepository for SurrealDelegationRepository {
         let rows: Vec<RecordIdRow> = self
             .engine
             .query_with(
-                // The id is explicit via type::record, so the settle-time
-                // `UPDATE $id` targets exactly the record this CREATE made.
                 "CREATE type::record('delegation_route', $record_id) \
                  SET record_id = $record_id, owner_id = $owner, run_id = $run, \
                  thread_id = $thread, child_run_id = $child, backend = $backend, \
@@ -253,7 +242,6 @@ impl DelegationRepository for SurrealDelegationRepository {
             .into_iter()
             .map(RouteRow::to_record)
             .collect();
-        // Newest-first pages read oldest-first, so the caller sees the run order.
         records.reverse();
         Ok(records)
     }
@@ -271,13 +259,10 @@ fn optional_text(value: Option<&str>) -> Value {
     }
 }
 
-/// The task text is audit evidence, not payload: it is bounded to 8 KiB, the same
-/// cap a delegation task argument carries.
 fn bounded_task(task: &str) -> &str {
     if task.len() <= 8 * 1024 {
         return task;
     }
-    // Cut on a char boundary near the cap.
     let mut end = 8 * 1024;
     while !task.is_char_boundary(end) {
         end -= 1;
@@ -313,8 +298,6 @@ mod tests {
 
     #[tokio::test]
     async fn delegation_routes_round_trip_and_settle() {
-        // The engine's schema uses record links with ON DELETE CASCADE, so the run
-        // and thread rows must exist first.
         let engine = crate::SurrealEngine::open_in_memory().await.expect("engine");
         engine
             .execute(
@@ -361,14 +344,12 @@ mod tests {
         assert_eq!(listed[0].status, DelegationStatus::Completed);
         assert_eq!(listed[0].duration_ms, 12_345);
 
-        // Another owner sees nothing.
         let other = SurrealDelegationRepository::new(
             crate::SurrealEngine::open_in_memory().await.expect("engine"),
             "owner-b",
         );
         assert!(other.list_delegations("run-1").await.unwrap().is_empty());
 
-        // A scoped copy binds to the other owner's view.
         let scoped = repository.scoped_to("owner-a");
         assert_eq!(
             scoped.list_delegations("run-1").await.unwrap().len(),

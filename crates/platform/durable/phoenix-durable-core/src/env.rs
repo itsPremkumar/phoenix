@@ -1,8 +1,3 @@
-//! Execution environment contracts. The trait lives in core so tools and the
-//! harness can depend on it; concrete environments (process, container) live
-//! in `phoenix-durable-env` and beyond. Changing a working directory is *not*
-//! a security boundary — jail/egress policy layers are.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -20,12 +15,8 @@ pub struct EnvSpec {
 
 #[async_trait]
 pub trait ExecutionEnv: Send + Sync {
-    /// Equal ids share file-state bookkeeping; `edit`/`write` serialize per
-    /// (env id, path).
     fn id(&self) -> &str;
 
-    /// Execute a program. No shell: `argv` is passed directly. Output is
-    /// captured per stream and bounded by the environment's limits.
     async fn exec(
         &self,
         argv: Vec<String>,
@@ -37,10 +28,8 @@ pub trait ExecutionEnv: Send + Sync {
 
     async fn write_file(&self, path: &str, bytes: &[u8], ctx: &Ctx) -> Result<(), HarnessError>;
 
-    /// Gitignore-aware, bounded directory listing.
     async fn list_files(&self, root: &str, ctx: &Ctx) -> Result<FileListing, HarnessError>;
 
-    /// Called once on harness shutdown.
     async fn cleanup(&self, ctx: &Ctx) {
         let _ = ctx;
     }
@@ -69,16 +58,11 @@ pub struct FileEntry {
     pub size: Option<u64>,
 }
 
-/// Builds the environment per call/section from the conversation id and cwd —
-/// e.g. one container per conversation. A factory error becomes the call's
-/// error result.
 #[async_trait]
 pub trait EnvFactory: Send + Sync {
     async fn build(&self, spec: EnvSpec, ctx: &Ctx) -> Result<Arc<dyn ExecutionEnv>, HarnessError>;
 }
 
-/// A factory that hands back one shared process environment (the default when
-/// the host does not need isolation).
 pub struct SharedEnvFactory {
     env: Arc<dyn ExecutionEnv>,
 }

@@ -1,41 +1,24 @@
-//! Git-backed review context for `phoenix exec review`.
-//!
-//! Codex points the model at the repository and has it run git itself. Phoenix collects a
-//! bounded diff up front instead, so review works identically under any tool policy — including
-//! read-only runs where shell access is unavailable. The composed prompt is a behavioral
-//! reimplementation; no Codex prompt text is copied.
-
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
 use thiserror::Error;
 
-/// What a review run should inspect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewTarget {
-    /// Staged, unstaged, and untracked changes in the working tree.
     Uncommitted,
-    /// Changes relative to the merge base with the given branch.
     Base { branch: String },
-    /// Changes introduced by one commit.
     Commit { sha: String, title: Option<String> },
-    /// Operator-provided review instructions; no diff is collected.
     Custom { instructions: String },
 }
 
-/// A resolved review prompt plus a short human-facing description of its scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewContext {
-    /// Short description such as `current changes` or `commit abc1234`.
     pub hint: String,
-    /// The full prompt sent to the agent.
     pub prompt: String,
 }
 
-/// Largest diff/context section embedded in a review prompt.
 pub const MAX_REVIEW_CONTEXT_BYTES: usize = 256 * 1024;
-/// Largest excerpt read from a single untracked file.
 const MAX_UNTRACKED_FILE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Error)]
@@ -50,7 +33,6 @@ pub enum ReviewError {
     EmptyPrompt,
 }
 
-/// Resolve a review target into the prompt string for one non-interactive turn.
 pub fn resolve_review(cwd: &Path, target: ReviewTarget) -> Result<ReviewContext, ReviewError> {
     match target {
         ReviewTarget::Custom { instructions } => {
@@ -127,7 +109,6 @@ pub fn resolve_review(cwd: &Path, target: ReviewTarget) -> Result<ReviewContext,
     }
 }
 
-/// Compose the review instruction block. `scope` is `None` for custom instructions.
 fn review_prompt(scope: Option<&str>, mut body: String) -> String {
     let truncated = truncate_utf8(&mut body, MAX_REVIEW_CONTEXT_BYTES);
     if truncated {
@@ -173,7 +154,6 @@ fn has_head(cwd: &Path) -> bool {
     run_git(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok()
 }
 
-/// List untracked paths and append bounded UTF-8 excerpts of their contents.
 fn untracked_section(cwd: &Path) -> Result<String, ReviewError> {
     let listing = run_git(cwd, &["ls-files", "--others", "--exclude-standard"])?;
     let paths = listing
@@ -245,7 +225,6 @@ fn run_git(cwd: &Path, args: &[&str]) -> Result<String, ReviewError> {
     })
 }
 
-/// Truncate `input` in place at a UTF-8 character boundary. Returns whether bytes were removed.
 fn truncate_utf8(input: &mut String, max_bytes: usize) -> bool {
     if input.len() <= max_bytes {
         return false;
@@ -423,7 +402,6 @@ mod tests {
 
         let context = resolve_review(dir.path(), ReviewTarget::Uncommitted).unwrap();
         assert!(context.prompt.contains("review context truncated"));
-        // The prompt stays bounded by the cap plus a fixed instruction envelope.
         assert!(context.prompt.len() < MAX_REVIEW_CONTEXT_BYTES + 4096);
     }
 }

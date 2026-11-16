@@ -1,10 +1,3 @@
-//! OpenCode CLI Provider — direct subprocess integration
-//!
-//! Spawns the `opencode` CLI binary in non-interactive mode and reads
-//! its NDJSON stream output, converting it to standard `StreamEvent`s.
-//! OpenCrabs handles all tools, memory, and context locally — opencode
-//! is used purely as an LLM backend for its model access (including free models).
-
 use super::error::{ProviderError, Result};
 use super::r#trait::{Provider, ProviderStream};
 use super::types::*;
@@ -14,12 +7,6 @@ use serde::Deserialize;
 use std::process::Stdio;
 use tokio::io::AsyncBufReadExt;
 
-/// Canonical model list for OpenCode CLI. Single source of truth read by
-/// `Provider::supported_models` AND by the channel `/models` menu helper
-/// in `utils::providers::cli_supported_models` — adding or removing an
-/// OpenCode-hosted model only requires editing this const, not chasing
-/// duplicated lists across modules. Was the root cause of the
-/// 2026-05-27 "/models shows Claude names for OpenCode CLI" bug.
 pub(crate) const SUPPORTED_MODELS: &[&str] = &[
     "opencode/big-pickle",
     "opencode/gpt-5-nano",
@@ -31,20 +18,16 @@ pub(crate) const SUPPORTED_MODELS: &[&str] = &[
     "opencode/opencode-go",
 ];
 
-/// Default model when no per-session override is set.
 pub(crate) const DEFAULT_MODEL: &str = "opencode/gpt-5-nano";
 
-/// OpenCode CLI provider — talks directly to the `opencode` binary.
 #[derive(Clone)]
 pub struct OpenCodeCliProvider {
     opencode_path: String,
     default_model: String,
-    /// User override from `providers.opencode_cli.context_window` in config.toml.
     configured_context_window: Option<u32>,
 }
 
 impl OpenCodeCliProvider {
-    /// Create a new provider, auto-detecting the opencode binary.
     pub fn new() -> Result<Self> {
         let path = resolve_opencode_path()?;
         Ok(Self {
@@ -54,19 +37,16 @@ impl OpenCodeCliProvider {
         })
     }
 
-    /// Override the context-window budget from `providers.opencode_cli.context_window`.
     pub fn with_context_window(mut self, context_window: u32) -> Self {
         self.configured_context_window = Some(context_window);
         self
     }
 
-    /// Override the default model.
     pub fn with_default_model(mut self, model: String) -> Self {
         self.default_model = model;
         self
     }
 
-    /// Build a plain-text prompt from LLMRequest messages.
     fn build_prompt(request: &LLMRequest) -> String {
         let mut parts = Vec::new();
 
@@ -103,8 +83,6 @@ impl OpenCodeCliProvider {
                         }
                     }
                     ContentBlock::Image { source } => {
-                        // CLI mode cannot process images inline.
-                        // Save to temp file and tell agent to use analyze_image.
                         Some(match source {
                             ImageSource::Base64 { media_type, data } => {
                                 let ext = match media_type.as_str() {
@@ -153,7 +131,6 @@ impl OpenCodeCliProvider {
     }
 }
 
-/// Resolve the opencode CLI binary path.
 fn resolve_opencode_path() -> Result<String> {
     if let Ok(path) = std::env::var("OPENCODE_PATH") {
         if std::path::Path::new(&path).exists() {
@@ -165,7 +142,6 @@ fn resolve_opencode_path() -> Result<String> {
         )));
     }
 
-    // Check common locations
     let home = dirs::home_dir().unwrap_or_default();
     let candidates = [
         home.join(".opencode/bin/opencode"),
@@ -179,7 +155,6 @@ fn resolve_opencode_path() -> Result<String> {
         }
     }
 
-    // Try PATH lookup (cross-platform: `which` on Unix, `where.exe` on Windows)
     if let Some(path) = super::which_binary("opencode") {
         return Ok(path);
     }
@@ -189,9 +164,6 @@ fn resolve_opencode_path() -> Result<String> {
     ))
 }
 
-// ── CLI NDJSON types ──
-
-/// A parsed NDJSON event from opencode CLI stdout.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum CliEvent {
@@ -302,8 +274,6 @@ impl Provider for OpenCodeCliProvider {
             content,
             stop_reason,
             usage,
-            // CLI subprocess output is parsed in one shot, not streamed —
-            // no per-token timing to measure here.
             streaming_active_secs: None,
             tool_text_leak: false,
         })
@@ -313,9 +283,6 @@ impl Provider for OpenCodeCliProvider {
         let prompt = Self::build_prompt(&request);
         let model = request.model.clone();
 
-        // Always spawn at user home — macOS TCC scopes file access based on
-        // the process's working directory context. Spawning at ~/ ensures the
-        // child inherits the terminal's Full Disk Access grant for ~/Downloads/ etc.
         let cwd = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/"));
 
         tracing::info!(
@@ -325,14 +292,7 @@ impl Provider for OpenCodeCliProvider {
             cwd.display()
         );
 
-        // Each `opencode run` creates a fresh session automatically.
-        // We don't pass --session/--continue (that's for continuing existing sessions).
-        // Force --dir to user home so opencode's tool sandbox can access ~/Downloads/ etc.
-        // Without this, opencode may resume an existing session locked to a different dir.
         let mut cmd = tokio::process::Command::new(&self.opencode_path);
-        // Allow all permissions so opencode doesn't auto-reject tool calls
-        // when running non-interactively (no TTY). Without this, permission
-        // rejections cause opencode to exit mid-stream.
         cmd.env(
             "OPENCODE_PERMISSION",
             r#"{"*":"allow","external_directory":"allow"}"#,
@@ -366,7 +326,6 @@ impl Provider for OpenCodeCliProvider {
             .take()
             .ok_or_else(|| ProviderError::Internal("failed to capture stderr".to_string()))?;
 
-        // Log stderr
         tokio::spawn(async move {
             let reader = tokio::io::BufReader::new(stderr);
             let mut lines = reader.lines();
@@ -461,7 +420,6 @@ impl Provider for OpenCodeCliProvider {
                                 .await;
                         }
 
-                        // Emit thinking block: start + delta + stop
                         let _ = tx
                             .send(Ok(StreamEvent::ContentBlockStart {
                                 index: block_index,
@@ -505,7 +463,6 @@ impl Provider for OpenCodeCliProvider {
                                 .await;
                         }
 
-                        // Emit text block: start + delta + stop
                         let _ = tx
                             .send(Ok(StreamEvent::ContentBlockStart {
                                 index: block_index,
@@ -527,11 +484,6 @@ impl Provider for OpenCodeCliProvider {
                     }
 
                     CliEvent::StepFinish { part } => {
-                        // Only "stop"/"end_turn"/"max_tokens" are truly terminal.
-                        // "tool-calls"/"tool_use" → opencode is about to run tools.
-                        // "unknown" or other reasons → empty/intermediate step;
-                        // treat as mid-loop or opencode will drop the response
-                        // before any text gets generated.
                         let is_final = matches!(
                             part.reason.as_deref(),
                             Some("stop") | Some("end_turn") | Some("max_tokens")
@@ -567,13 +519,10 @@ impl Provider for OpenCodeCliProvider {
                             }
                             break;
                         } else {
-                            // Mid-loop step (tool-calls) — opencode will continue
-                            // with tool execution and more steps. Don't break.
                             tracing::debug!(
                                 "opencode CLI mid-loop step_finish (reason={}), continuing",
                                 part.reason.as_deref().unwrap_or("none")
                             );
-                            // Keep the stream alive during tool execution
                             if tx.send(Ok(StreamEvent::Ping)).await.is_err() {
                                 break;
                             }
@@ -597,7 +546,6 @@ impl Provider for OpenCodeCliProvider {
                     }
 
                     CliEvent::ToolUse { part } => {
-                        // Check if tool call was rejected (permission denied)
                         let rejected = part
                             .get("state")
                             .and_then(|s| s.get("status"))
@@ -615,9 +563,6 @@ impl Provider for OpenCodeCliProvider {
                             last_tool_rejected = false;
                         }
 
-                        // Extract tool name and input so helpers.rs can emit
-                        // ToolStarted/ToolCompleted progress events → TUI shows
-                        // expandable tool call groups.
                         let tool_name = part
                             .get("tool")
                             .and_then(|v| v.as_str())
@@ -637,8 +582,6 @@ impl Provider for OpenCodeCliProvider {
 
                         tracing::debug!("opencode CLI tool_use: {} ({})", tool_name, call_id);
 
-                        // Emit as ContentBlock::ToolUse so the stream consumer
-                        // (helpers.rs) sees it and fires TUI progress events.
                         let _ = tx
                             .send(Ok(StreamEvent::ContentBlockStart {
                                 index: block_index,
@@ -658,7 +601,6 @@ impl Provider for OpenCodeCliProvider {
                         tracing::debug!(
                             "opencode CLI tool_result (handled by opencode internally)"
                         );
-                        // Keep the stream alive during tool execution
                         if tx.send(Ok(StreamEvent::Ping)).await.is_err() {
                             break;
                         }
@@ -667,15 +609,12 @@ impl Provider for OpenCodeCliProvider {
                 }
             }
 
-            // If opencode exited after a tool rejection without producing
-            // a final response, send an error so the tool_loop doesn't retry.
             if last_tool_rejected {
                 tracing::warn!(
                     "opencode CLI exited after permission rejection — sending error response"
                 );
                 let err_msg = "OpenCode CLI exited because a tool call was rejected \
                     (permission denied). The request could not be completed.";
-                // Send as text content + proper stop so tool_loop doesn't retry
                 let _ = tx
                     .send(Ok(StreamEvent::ContentBlockStart {
                         index: block_index,
@@ -713,7 +652,6 @@ impl Provider for OpenCodeCliProvider {
                 }
             }
 
-            // Wait for process exit
             let exit_status = child.wait().await;
             match &exit_status {
                 Ok(status) if !status.success() => {
@@ -763,10 +701,6 @@ impl Provider for OpenCodeCliProvider {
     }
 
     fn context_window(&self, _model: &str) -> Option<u32> {
-        // The user's `providers.<name>.context_window` wins (#973). The
-        // README promises this override works on every provider including
-        // the CLI ones, and the field was already stored and exposed here;
-        // only this method ignored it.
         if let Some(cw) = self.configured_context_window {
             return Some(cw);
         }
@@ -780,14 +714,14 @@ impl Provider for OpenCodeCliProvider {
     }
 
     fn supports_tools(&self) -> bool {
-        false // OpenCrabs handles tools — opencode is just the LLM pipe
+        false
     }
 
     fn cli_handles_tools(&self) -> bool {
-        true // opencode executes tools internally — tool_loop must NOT re-execute
+        true
     }
 
     fn supports_vision(&self) -> bool {
-        false // CLI mode cannot process images — use analyze_image fallback
+        false
     }
 }

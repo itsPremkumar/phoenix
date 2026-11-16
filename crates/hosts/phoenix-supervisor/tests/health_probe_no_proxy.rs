@@ -1,15 +1,3 @@
-//! The readiness probe must never be sent through an environment proxy.
-//!
-//! Phoenix binds only to loopback. A default `reqwest` client reads `HTTP_PROXY`
-//! and `ALL_PROXY` from the machine and would hand `GET /api/ready` for
-//! `127.0.0.1:<port>` to that proxy. The proxy cannot reach this host's private
-//! listener, so the probe reports `Unreachable` and the supervisor restarts a
-//! perfectly healthy server. That restart loop was observed in the field on a
-//! machine with a short-lived session proxy configured.
-//!
-//! This lives in its own integration-test binary because proxy settings are
-//! process-wide environment state; it must not race other tests in the crate.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,9 +10,6 @@ const READY_BODY: &str = "{\"status\":\"ready\",\"version\":\"0.1.0\"}";
 
 #[tokio::test]
 async fn the_loopback_probe_bypasses_an_environment_proxy() {
-    // The real Phoenix server, reduced to one HTTP response. The probe may try
-    // /api/ready first and /api/live or /api/health when a route looks wrong,
-    // so this listener answers every request it receives.
     let server_listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind the loopback stand-in server");
@@ -50,8 +35,6 @@ async fn the_loopback_probe_bypasses_an_environment_proxy() {
         }
     });
 
-    // A working proxy that answers 502. If the probe honours the environment we
-    // see both a non-healthy report and a connection recorded here.
     let proxy_listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind the environment-proxy stand-in");
@@ -74,9 +57,6 @@ async fn the_loopback_probe_bypasses_an_environment_proxy() {
         }
     });
 
-    // Both spellings are read on different platforms and by different reqwest
-    // versions. NO_PROXY is cleared so a bypass in the environment cannot make
-    // this test pass for the wrong reason.
     for key in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
         std::env::set_var(key, format!("http://{proxy_addr}"));
     }

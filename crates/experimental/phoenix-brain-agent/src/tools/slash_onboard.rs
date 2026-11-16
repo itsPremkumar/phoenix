@@ -1,23 +1,7 @@
-//! Channel-capable setup command handlers (`/image`, `/voice`, `/channels`).
-//!
-//! The TUI onboarding wizard is an interactive screen, so on channels
-//! (Telegram/Discord/Slack/WhatsApp) its steps were unreachable. These
-//! text-driven handlers expose the same setup over a chat: called with no
-//! args they print a menu; called with args they write the exact same
-//! config/keys the wizard writes. Routed from `slash_command` through
-//! [`setup_step_for`], which also accepts the legacy `/onboard:<step>`
-//! spelling as a back-compat fallback (#1981).
-//!
-//! `provider` is intentionally absent: `/models` already covers it on
-//! channels. `/brain`, `/workspace` and `/daemon` stay TUI-only.
-
 use super::error::Result;
 use super::r#trait::ToolResult;
 use crate::shim::config::Config;
 
-/// The setup step a slash command names, if it is one: the direct commands
-/// (#1981) or the legacy `/onboard:<step>` spelling, still accepted so brain
-/// files and habits that say it keep working. Bare `/onboard` is not a step.
 pub(crate) fn setup_step_for(command: &str) -> Option<&str> {
     match command {
         "/image" | "/voice" | "/channels" | "/brain" | "/workspace" | "/daemon" => {
@@ -27,7 +11,6 @@ pub(crate) fn setup_step_for(command: &str) -> Option<&str> {
     }
 }
 
-/// Route a setup step (`image`, `voice`, `channels`, ...) to its handler.
 pub(crate) fn dispatch(sub: &str, args: &str) -> Result<ToolResult> {
     match sub.trim().to_lowercase().as_str() {
         "image" => onboard_image(args),
@@ -51,9 +34,6 @@ pub(crate) fn dispatch(sub: &str, args: &str) -> Result<ToolResult> {
     }
 }
 
-/// Map the active provider id (`anthropic`, `custom:foo`, …) to its config
-/// section (`providers.anthropic`, `providers.custom.foo`). `None` when no
-/// provider is configured.
 fn active_provider_section(config: &Config) -> Option<String> {
     let (id, _model) = config.providers.active_provider_and_model();
     match id.as_str() {
@@ -65,7 +45,6 @@ fn active_provider_section(config: &Config) -> Option<String> {
     }
 }
 
-/// Split `"first rest of the string"` into (`"first"`, `"rest of the string"`).
 fn split_first(s: &str) -> (&str, &str) {
     let s = s.trim();
     match s.split_once(char::is_whitespace) {
@@ -83,7 +62,6 @@ const IMAGE_MENU: &str = "Image setup — pick one:\n\
     qwen-image`. Non-active providers: `[providers.fallback] generation = [\"name\"]`.\n\
     Ask the user which they want and re-run with the argument.";
 
-/// `/image [gemini <key> | provider <vision_model> | generation <generation_model>]`
 pub(crate) fn onboard_image(args: &str) -> Result<ToolResult> {
     let args = args.trim();
     if args.is_empty() {
@@ -195,7 +173,6 @@ const VOICE_MENU: &str = "Voice setup — STT (speech→text) and TTS (text→sp
     • `/voice tts off`\n\
     Ask the user what they want, then re-run with the argument.";
 
-/// `/voice [stt … | tts …]`
 pub(crate) fn onboard_voice(args: &str) -> Result<ToolResult> {
     let args = args.trim();
     if args.is_empty() {
@@ -211,9 +188,6 @@ pub(crate) fn onboard_voice(args: &str) -> Result<ToolResult> {
     }
 }
 
-/// Put the engine this command just enabled at the head of the on-disk
-/// chain (#1399): enabling a flag while the chain still leads with a
-/// disabled engine leaves voice dead from the next boot.
 fn promote_chain_head(section: &str, head: &str) -> Result<()> {
     let vc = crate::config::Config::current().voice_config();
     let current = if section == "providers.stt" {
@@ -245,8 +219,6 @@ fn onboard_voice_stt(rest: &str) -> Result<ToolResult> {
             if let Err(e) = crate::config::write_secret_key("providers.groq", "api_key", key) {
                 return Ok(ToolResult::error(format!("Failed to save key: {e}")));
             }
-            // Persist the enablement too: keys alone do not flip the runtime
-            // voice gate (#1233). Mirrors the openai-compatible arm below.
             set_flags(&[("providers.stt.groq", "enabled", "true")])?;
             promote_chain_head("providers.stt", "groq")?;
             Ok(ToolResult::success(
@@ -322,7 +294,6 @@ const CHANNELS_MENU: &str = "Channel setup — connect a messenger:\n\
     • `/channels whatsapp` — starts pairing; I'll send you a QR to scan.\n\
     Ask the user which channel + token, then re-run with the argument.";
 
-/// Validate a Telegram bot token format: "numbers:alphanumeric" with key >= 30 chars.
 fn validate_telegram_token(token: &str) -> std::result::Result<(), String> {
     if token.is_empty() {
         return Err("Token is empty.".into());
@@ -345,7 +316,6 @@ fn validate_telegram_token(token: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// `/channels [telegram <token> | discord <token> | whatsapp]`
 pub(crate) fn onboard_channels(args: &str) -> Result<ToolResult> {
     let args = args.trim();
     if args.is_empty() {
@@ -354,11 +324,7 @@ pub(crate) fn onboard_channels(args: &str) -> Result<ToolResult> {
     let (channel, params) = split_first(args);
     match channel.to_lowercase().as_str() {
         "telegram" => {
-            // `<token> [numeric_user_id]` — the token has no spaces, so the
-            // optional second word is the owner's numeric ID.
             let parts: Vec<&str> = params.split_whitespace().collect();
-            // Rich text toggle (#418): `telegram richtext on|off` flips
-            // channels.telegram.rich_messages; hot-reload applies it live.
             if matches!(
                 parts.first().map(|p| p.to_lowercase()).as_deref(),
                 Some("richtext" | "rich_text" | "rich")
@@ -389,7 +355,6 @@ pub(crate) fn onboard_channels(args: &str) -> Result<ToolResult> {
             }
             let token = parts.first().copied().unwrap_or("");
             if token.is_empty() {
-                // No token provided — show BotFather setup instructions
                 return Ok(ToolResult::success(TELEGRAM_NO_TOKEN_HELP.into()));
             }
             if let Err(e) = validate_telegram_token(token) {
@@ -399,9 +364,6 @@ pub(crate) fn onboard_channels(args: &str) -> Result<ToolResult> {
             if let Err(e) = crate::config::write_secret_key("channels.telegram", "token", token) {
                 return Ok(ToolResult::error(format!("Failed to save token: {e}")));
             }
-            // Optional numeric user ID → allowlist. Telegram's Bot API can't
-            // reveal who owns the bot from the token, so the owner's ID has to
-            // be supplied (or the bot learns it when the owner messages it).
             let id_note = match parts.get(1) {
                 Some(id)
                     if id
@@ -456,7 +418,6 @@ pub(crate) fn onboard_channels(args: &str) -> Result<ToolResult> {
     }
 }
 
-/// Write a batch of `config.toml` flags, stopping at the first error.
 fn set_flags(flags: &[(&str, &str, &str)]) -> Result<()> {
     for (section, key, val) in flags {
         if let Err(e) = Config::write_key(section, key, val) {

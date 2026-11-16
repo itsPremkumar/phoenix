@@ -1,7 +1,3 @@
-//! Reasoning agents (`swarms/agents/` port): `ReasoningDuo`, `SelfConsistencyAgent`,
-//! `TreeOfThoughts` (tool-free value-guided search), `ReflexionAgent`, and
-//! `GKPAgent` (Generated Knowledge Prompting).
-
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::llm::{request_json, LlmRequest, SwarmLlm};
@@ -12,12 +8,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-// ---------------------------------------------------------------------------
-// ReasoningDuo
-// ---------------------------------------------------------------------------
-
-/// A reasoning model runs first; the main agent then produces the final answer
-/// over the shared transcript (`ReasoningDuo`).
 pub struct ReasoningDuo {
     ctx: SwarmContext,
     name: String,
@@ -67,7 +57,6 @@ impl ReasoningDuo {
             if loop_count > 0 {
                 conversation.add_user("Continue reasoning and refining your analysis.");
             }
-            // Reasoning pass.
             let reasoning_request = LlmRequest::new(
                 self.reasoning_model.clone(),
                 vec![
@@ -86,7 +75,6 @@ impl ReasoningDuo {
                 .map_err(|e| SwarmsError::llm(&self.reasoning_model, e.to_string()))?
                 .content;
             conversation.add("Reasoning-Agent", reasoning, None, None);
-            // Main pass.
             let main_request =
                 LlmRequest::new(self.main_model.clone(), conversation.to_llm_turns(0));
             let answer = self
@@ -108,12 +96,6 @@ impl ReasoningDuo {
 
 impl_structure!(ReasoningDuo, SwarmType::ReasoningDuo);
 
-// ---------------------------------------------------------------------------
-// SelfConsistencyAgent
-// ---------------------------------------------------------------------------
-
-/// N sampled runs (concurrently), then a majority-voting aggregation agent
-/// reconciles them into one final answer (`SelfConsistencyAgent`).
 pub struct SelfConsistencyAgent {
     ctx: SwarmContext,
     name: String,
@@ -186,7 +168,6 @@ impl SelfConsistencyAgent {
             );
             samples.push(answer);
         }
-        // Majority-voting aggregation.
         let aggregation = LlmRequest::new(
             self.model_name.clone(),
             vec![
@@ -222,14 +203,6 @@ impl SelfConsistencyAgent {
 
 impl_structure!(SelfConsistencyAgent, SwarmType::SelfConsistency);
 
-// ---------------------------------------------------------------------------
-// TreeOfThoughts
-// ---------------------------------------------------------------------------
-
-/// Value-guided thought search (`TreeOfThoughts`): the model proposes
-/// `num_thoughts` candidate thoughts, each is scored, and search proceeds from
-/// the best (BFS by layer or DFS by depth) until `max_depth`, then the final
-/// answer is synthesized from the best path.
 pub struct TreeOfThoughts {
     ctx: SwarmContext,
     name: String,
@@ -242,7 +215,6 @@ pub struct TreeOfThoughts {
     conversation: RwLock<Arc<Conversation>>,
 }
 
-/// Search strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TreeSearchAlgorithm {
     #[default]
@@ -395,8 +367,6 @@ impl TreeOfThoughts {
             let mut scored: Vec<(String, f64)> =
                 results.into_iter().filter_map(|r| r.ok()).collect();
             scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            // Prune below threshold; BFS keeps the best of this layer, DFS descends
-            // on the single best.
             let survivors: Vec<(String, f64)> = scored
                 .into_iter()
                 .filter(|(_, value)| *value >= self.value_threshold)
@@ -404,7 +374,7 @@ impl TreeOfThoughts {
             let Some((thought, value)) = survivors.first().cloned() else {
                 break;
             };
-            let _ = self.search_algorithm; // both strategies pick the layer best here
+            let _ = self.search_algorithm;
             conversation.add(
                 "ToT",
                 format!("depth {depth} (value {value:.2}): {thought}"),
@@ -429,12 +399,6 @@ impl TreeOfThoughts {
 
 impl_structure!(TreeOfThoughts, SwarmType::TreeOfThoughts);
 
-// ---------------------------------------------------------------------------
-// ReflexionAgent
-// ---------------------------------------------------------------------------
-
-/// Act → self-evaluate → reflect → refine loop with a bounded memory pool
-/// (`ReflexionAgent`).
 pub struct ReflexionAgent {
     ctx: SwarmContext,
     name: String,
@@ -570,12 +534,6 @@ impl ReflexionAgent {
 
 impl_structure!(ReflexionAgent, SwarmType::Reflexion);
 
-// ---------------------------------------------------------------------------
-// GKPAgent
-// ---------------------------------------------------------------------------
-
-/// Generate knowledge items for the query, reason over each, then aggregate
-/// (`GKPAgent`).
 pub struct GkpAgent {
     ctx: SwarmContext,
     name: String,
@@ -614,7 +572,6 @@ impl GkpAgent {
         let conversation = Arc::new(Conversation::new(None, None, None, "User", 8192));
         conversation.add_user(task);
         *self.conversation.write() = conversation.clone();
-        // Phase 1: generate knowledge.
         let knowledge_schema = json!({
             "type": "object",
             "properties": {
@@ -650,7 +607,6 @@ impl GkpAgent {
         for item in &knowledge {
             conversation.add("Knowledge", item.clone(), Some("knowledge"), None);
         }
-        // Phase 2: reason over each item, then aggregate.
         let jobs: Vec<_> = knowledge
             .iter()
             .cloned()

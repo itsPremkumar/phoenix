@@ -1,9 +1,3 @@
-//! The side-effect journal routes.
-//!
-//! The journal records what the runtime did that it cannot take back. A call that was in
-//! flight when the process stopped is `unknown`: it may or may not have taken effect, so a
-//! human records a verdict for it. An unknown effect is never retried automatically.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,7 +9,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The side-effect routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/side-effects", get(list_side_effects))
@@ -26,24 +19,18 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The query for the side-effect list.
 #[derive(Debug, Deserialize)]
 pub struct EffectQuery {
-    /// The maximum number of effects to return.
     limit: Option<usize>,
 }
 
-/// The body of a reconciliation.
 #[derive(Debug, Deserialize)]
 pub struct ReconcileRequest {
-    /// The verdict: `ok`, `failed` or `unknown`.
     pub verdict: String,
-    /// The note that explains the verdict.
     #[serde(default)]
     pub note: Option<String>,
 }
 
-/// The JSON shape of one effect.
 fn effect_json(effect: &SideEffect) -> serde_json::Value {
     json!({
         "id": effect.id,
@@ -62,7 +49,6 @@ fn effect_json(effect: &SideEffect) -> serde_json::Value {
     })
 }
 
-/// The effects that are not accounted for.
 async fn list_side_effects(
     State(state): State<AppState>,
     Query(query): Query<EffectQuery>,
@@ -77,8 +63,6 @@ async fn list_side_effects(
     }
 }
 
-/// The summary of the journal: the counts by status and level, and the age of the oldest
-/// effect that is not accounted for.
 async fn side_effect_summary(State(state): State<AppState>) -> Response {
     match state.store.side_effect_summary().await {
         Ok(summary) => Json(json!({
@@ -100,7 +84,6 @@ async fn side_effect_summary(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Record a verdict for an effect.
 async fn reconcile_side_effect(
     State(state): State<AppState>,
     Path(id): Path<String>,

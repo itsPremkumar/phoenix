@@ -1,5 +1,3 @@
-//! The HTTP `retry-after` parsing family: the header lookup, the
-//! seconds-vs-HTTP-date forms, and the civil-date math behind the date form.
 use super::now_ms;
 
 pub(super) fn header_value<S: std::hash::BuildHasher>(
@@ -12,14 +10,12 @@ pub(super) fn header_value<S: std::hash::BuildHasher>(
         .map(|(_, value)| value.clone())
 }
 
-/// Parse Retry-After / Retry-After-Ms headers into a millisecond wait.
 #[must_use]
 pub fn parse_retry_after_ms<S: std::hash::BuildHasher>(
     headers: &std::collections::HashMap<String, String, S>,
 ) -> Option<u64> {
     if let Some(value) = header_value(headers, "retry-after-ms") {
         if let Ok(ms) = value.parse::<f64>() {
-            // The wire's retry-after-ms is a lenient header value (finite, non-negative); u64 ms is the wait's unit.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             if ms.is_finite() && ms >= 0.0 {
                 return Some(ms as u64);
@@ -28,16 +24,13 @@ pub fn parse_retry_after_ms<S: std::hash::BuildHasher>(
     }
     let raw = header_value(headers, "retry-after")?;
     if let Ok(seconds) = raw.parse::<f64>() {
-        // The wire's retry-after is a lenient second count (finite, non-negative); u64 ms is the wait's unit.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         if seconds.is_finite() && seconds >= 0.0 {
             return Some((seconds * 1000.0) as u64);
         }
     }
-    // HTTP-date form: compute the delta against now.
     match parse_http_date(&raw) {
         Some(date_ms) => {
-            // Epoch millis fit i64; the max(0) floor keeps the delta non-negative for the u64 wait.
             #[allow(clippy::cast_possible_wrap)]
             let now = now_ms() as i64;
             #[allow(clippy::cast_sign_loss)]
@@ -49,7 +42,6 @@ pub fn parse_retry_after_ms<S: std::hash::BuildHasher>(
 }
 
 fn parse_http_date(raw: &str) -> Option<i64> {
-    // Minimal IMF-fixdate parser: "Sun, 06 Nov 1994 08:49:37 GMT".
     let parts: Vec<&str> = raw.split_whitespace().collect();
     if parts.len() < 6 {
         return None;

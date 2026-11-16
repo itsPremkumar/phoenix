@@ -1,5 +1,3 @@
-//! Transactional Outbox Queue for Reliable At-Least-Once Delivery.
-
 use chrono::Utc;
 use serde_json::Value;
 
@@ -15,7 +13,6 @@ impl OutboxQueue {
         Self { repo }
     }
 
-    /// Enqueues a message for reliable delivery to an external source or channel.
     pub async fn enqueue(
         &self,
         ticket_id: Option<String>,

@@ -1,5 +1,3 @@
-//! The browser's start/observe/inspect contract. Reconnection never dispatches another turn.
-
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -62,8 +60,6 @@ pub(crate) fn require_permission(
     resource: Resource,
     action: Action,
 ) -> Result<(), Response> {
-    // Preserve the explicit single-operator local mode. Authenticated deployments enforce
-    // both RBAC and ownership; a viewer or scoped read token may not approve/execute calls.
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }
@@ -73,9 +69,7 @@ pub(crate) fn require_permission(
         .map_err(|error| crate::phoenix_error(error))
 }
 
-/// Shared WebSocket Origin gate for transports that can drive browser or user capabilities.
 pub(crate) fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
-    // Native bearer clients may omit Origin; browser upgrades cannot forge it.
     crate::http_security::origin_allowed(&state.config.server, &parts.headers, true)
 }
 
@@ -271,8 +265,6 @@ async fn events(
                     if let Ok(Some(row)) = repository.get_run(run).await {
                         let terminal = matches!(row.state.as_str(), "completed" | "failed" | "cancelled");
                         let parked = row.state == "awaiting_approval";
-                        // The journal receiver may still be flushing after the run goes terminal.
-                        // Do not close before its final text and completion/error have been saved.
                         let closed = if observed_close { true } else {
                             let closed = repository.latest_event_kind(run, "chat.closed").await.ok().flatten();
                             let recovered = repository.latest_event_kind(run, "run.recovered").await.ok().flatten();
@@ -336,7 +328,6 @@ async fn inspect(
     let result: Result<Value, PhoenixError> = async {
         let mut cursor = 0;
         let mut events = Vec::new();
-        // Bounded inspection; reconnection uses the separate cursor stream, not this snapshot.
         for _ in 0..16 {
             let rows = repository.list_events_after(id, cursor, 128).await?;
             if rows.is_empty() { break; }

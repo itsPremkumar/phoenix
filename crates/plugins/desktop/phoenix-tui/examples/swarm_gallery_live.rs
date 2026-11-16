@@ -1,20 +1,3 @@
-//! Interactive, animated demo of the inline swarm gallery.
-//!
-//! This runs as a real full-screen terminal app so you can *see* the inline
-//! gallery the way it looks live in the phoenix TUI, without touching any running
-//! agents. It simulates a handful of mock swarm workers that stream output,
-//! change status, and finish over time, rendering them through the exact same
-//! `render_swarm_gallery` layout the real TUI uses.
-//!
-//! Run with:
-//!   cargo run --profile selfdev -p phoenix-tui-render --example swarm_gallery_live
-//!
-//! Controls:
-//!   q / Esc      quit
-//!   + / -        more / fewer agents
-//!     [ / ]        shrink / grow the gallery band (the max_pct knob)
-//!     space        pause / resume the animation
-
 use std::io::{self, Stdout};
 use std::time::{Duration, Instant};
 
@@ -28,18 +11,13 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use phoenix_tui::render::swarm_gallery::{GalleryMember, humanize_age, render_gallery};
 
-/// A simulated worker, mirroring the fields the real adapter reads from a
-/// `SwarmMemberStatus` (name, role, status, streamed output tail).
 struct MockWorker {
     name: String,
     role: Option<&'static str>,
     status: String,
-    /// Full streamed transcript so far; the tile shows the tail.
     transcript: Vec<String>,
-    /// Scripted lines this worker will "stream" over time.
     script: Vec<String>,
     next_line: usize,
-    /// Ticks until the next line is appended.
     cooldown: u16,
     started: Instant,
 }
@@ -67,7 +45,6 @@ impl MockWorker {
         }
         if self.cooldown > 0 {
             self.cooldown -= 1;
-            // While waiting, alternate running/thinking to show the badge change.
             if self.transcript.is_empty() {
                 self.status = "thinking".to_string();
             }
@@ -226,16 +203,12 @@ fn render_gallery_lines(
     width: usize,
     max_height: usize,
 ) -> Vec<Line<'static>> {
-    // Delegate to the exact same shared renderer the live TUI uses; only the
-    // member data (built from mock workers) differs.
     render_gallery(&workers_to_members(workers), width, max_height)
 }
 
 fn draw(f: &mut Frame, workers: &[MockWorker], max_pct: usize, paused: bool) {
     let area = f.area();
 
-    // Reserve a top band like the real TUI does: a configurable share of the
-    // chat column height, capped, with a >=5 row floor before it shows.
     let budget = ((area.height as usize * max_pct) / 100).clamp(0, 18);
     let lines = if budget >= 5 && area.width >= 24 {
         render_gallery_lines(workers, area.width as usize, budget)
@@ -267,7 +240,6 @@ fn draw(f: &mut Frame, workers: &[MockWorker], max_pct: usize, paused: bool) {
         f.render_widget(Paragraph::new(lines), band);
     }
 
-    // Mock chat / instructions below the band.
     let help = vec![
         Line::from(vec![Span::styled(
             "  inline swarm gallery — live demo (no real agents touched)",
@@ -383,11 +355,9 @@ fn run(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
                 for w in workers.iter_mut() {
                     w.tick();
                 }
-                // When everything is done, loop the demo after a short beat.
                 if workers.iter().all(|w| w.status == "completed")
                     && workers.iter().all(|w| w.age_secs() > 1)
                 {
-                    // restart so the demo keeps streaming
                     workers = make_workers(n_agents);
                 }
             }

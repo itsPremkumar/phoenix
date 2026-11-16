@@ -1,23 +1,3 @@
-//! Running a recipe.
-//!
-//! A recipe is a plan; this module executes it. The rules are deliberately strict:
-//!
-//! * A step runs as a real agent turn, through the same runtime the chat surface uses. The
-//!   recipe does not get a privileged path.
-//! * A step's success is decided by the recipe's *checks*, not by the model saying it is
-//!   done. A check that cannot run is a failure, and the reason is recorded.
-//! * A failed step is retried only as far as the recipe's retry policy allows. The attempt
-//!   counter lives in the durable run record, so a restart cannot reset it into an
-//!   infinite loop.
-//! * A step that declares a structured response must produce output that satisfies the
-//!   declared JSON Schema. Output that does not conform is a failure, not a warning.
-//! * Steps in the same layer may run in parallel; steps in a later layer wait for the
-//!   layer before it.
-//! * A step that names a sub-recipe runs *that recipe*, in its own session, and the
-//!   child's output is the step's output.
-//! * The progress is written down as it happens, so an interrupted run can be resumed from
-//!   the step it reached rather than started over.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -27,69 +7,42 @@ use serde_json::Value;
 
 use crate::AgentRunner;
 
-/// The outcome of one step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeStepOutcome {
-    /// The step's id.
     pub id: String,
-    /// How many attempts it took.
     pub attempts: u32,
-    /// The last output the agent produced.
     pub output: String,
-    /// Whether the step met its criteria.
     pub succeeded: bool,
-    /// Why it failed, when it did.
     pub error: Option<String>,
 }
 
-/// The outcome of a whole recipe run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeRunOutcome {
-    /// The thread the run used.
     pub thread_id: ThreadId,
-    /// Each step's outcome, in execution order.
     pub steps: Vec<RecipeStepOutcome>,
-    /// The final output, when the recipe declared a structured response.
     pub output: Option<String>,
-    /// Whether every step succeeded.
     pub succeeded: bool,
-    /// Why the run failed, when it did.
     pub error: Option<String>,
-    /// The durable record of the run, when one was written.
     pub run_id: Option<String>,
 }
 
-/// The maximum depth of nested sub-recipes.
-///
-/// A recipe that runs a recipe that runs a recipe is already unusual; a cycle would be
-/// infinite, and the depth bound is what stops one.
 pub const MAX_SUB_RECIPE_DEPTH: usize = 4;
 
-/// Runs a recipe's plan against an agent.
 #[derive(Clone)]
 pub struct RecipeRunner {
     agent: AgentRunner,
-    /// How deep the current chain of nested recipes is.
     depth: usize,
 }
 
 impl RecipeRunner {
-    /// Build a runner over an agent.
     pub fn new(agent: AgentRunner) -> Self {
         Self { agent, depth: 0 }
     }
 
-    /// The agent this runner uses.
     pub fn agent(&self) -> &AgentRunner {
         &self.agent
     }
 
-    /// Run a plan to completion, recording the progress durably.
-    ///
-    /// The run is written to the store before the first step, and the progress is updated
-    /// after every step. A run that is interrupted is therefore *resumable*: the durable
-    /// record says which steps finished, and [`RecipeRunner::resume`] picks up from the
-    /// first one that has not.
     pub async fn run_durable(
         &self,
         thread_id: ThreadId,
@@ -119,11 +72,6 @@ impl RecipeRunner {
         Ok(outcome)
     }
 
-    /// Resume a run that was interrupted.
-    ///
-    /// The steps that already succeeded are not repeated, and the attempt counter of a
-    /// step that failed continues from where it left off — a resume cannot turn a bounded
-    /// retry policy into an unbounded one.
     pub async fn resume(&self, run_id: &str) -> Result<RecipeRunOutcome> {
         let record = self
             .agent
@@ -149,8 +97,6 @@ impl RecipeRunner {
         self.run_with_progress(thread_id, &plan, Some(run_id))
             .await
             .map(|mut outcome| {
-                // The prior attempts are carried into the outcome, so a caller sees the whole
-                // history rather than only the resumed part.
                 for step in outcome.steps.iter_mut() {
                     if let Some(previous) = prior.iter().find(|previous| previous.id == step.id) {
                         step.attempts = step.attempts.max(previous.attempts);
@@ -160,7 +106,6 @@ impl RecipeRunner {
             })
     }
 
-    /// Run a plan, optionally recording the progress.
     async fn run_with_progress(
         &self,
         thread_id: ThreadId,
@@ -170,7 +115,6 @@ impl RecipeRunner {
         let mut outcomes: Vec<RecipeStepOutcome> = Vec::new();
         let mut finished: BTreeSet<String> = BTreeSet::new();
         let mut final_output: Option<String> = None;
-        // A resumed run skips the steps that already succeeded.
         if let Some(run_id) = run_id {
             if let Some(record) = self.agent.store().get_recipe_run(run_id).await? {
                 for state in record.step_states() {
@@ -205,7 +149,6 @@ impl RecipeRunner {
                 if outcome.succeeded {
                     finished.insert(step.id.clone());
                 }
-                // The last successful step's output is the run's output.
                 if outcome.succeeded {
                     final_output = Some(outcome.output.clone());
                 }
@@ -252,7 +195,6 @@ impl RecipeRunner {
         })
     }
 
-    /// Write one step's progress into the durable record.
     async fn persist_step(&self, run_id: &str, outcome: &RecipeStepOutcome) {
         let Some(record) = self
             .agent
@@ -287,14 +229,12 @@ impl RecipeRunner {
             .await;
     }
 
-    /// Run one step, applying the recipe's retry policy.
     async fn run_step(
         &self,
         thread_id: ThreadId,
         plan: &RecipePlan,
         step: &PlanStep,
     ) -> Result<RecipeStepOutcome> {
-        // A step that names a child recipe runs *that recipe*, in its own session.
         if let Some(child_name) = &step.sub_recipe {
             return self
                 .run_sub_recipe_step(thread_id, plan, step, child_name)
@@ -315,7 +255,6 @@ impl RecipeRunner {
             let answer = self.agent.execute_turn(thread_id, &prompt).await?;
             last_output = crate::extract_message_text(&answer.parts).unwrap_or_default();
 
-            // A declared structured response is part of the step's contract.
             if let Some(schema) = plan
                 .response
                 .as_ref()
@@ -366,11 +305,6 @@ impl RecipeRunner {
         })
     }
 
-    /// Run a step that delegates to a child recipe.
-    ///
-    /// The child recipe runs in **its own session**, so its turns, its tool calls and its
-    /// output are recorded separately from the parent's. The child's output is the step's
-    /// output, and the child's own success criteria decide whether the step passed.
     async fn run_sub_recipe_step(
         &self,
         thread_id: ThreadId,
@@ -412,7 +346,6 @@ impl RecipeRunner {
                 )),
             });
         };
-        // The child's fixed values come first, and the parent's parameters fill the rest.
         let values: Vec<(String, String)> = child
             .values
             .as_ref()
@@ -439,8 +372,6 @@ impl RecipeRunner {
                 }
             };
 
-        // The child gets its own thread, so its work is a separate session with its own
-        // transcript. The link back to the parent is recorded on the child.
         let child_thread = ThreadId::new();
         let title = format!("Recipe sub-run: {child_name}");
         if let Err(error) = self
@@ -478,7 +409,6 @@ impl RecipeRunner {
             agent: self.agent.clone(),
             depth: self.depth + 1,
         };
-        // The call is boxed because the child's run may itself run a sub-recipe.
         let outcome =
             Box::pin(child_runner.run_durable(child_thread, &child_plan, child_name)).await?;
         Ok(RecipeStepOutcome {
@@ -492,24 +422,15 @@ impl RecipeRunner {
         })
     }
 
-    /// The prompt for one attempt.
-    ///
-    /// A retry tells the model what went wrong, so the second attempt is not a repeat of
-    /// the first.
     fn step_prompt(&self, step: &PlanStep, previous: &str, attempt: u32) -> String {
         step_prompt(step, previous, attempt)
     }
 
-    /// Parse the agent's output as JSON, falling back to a string.
     fn parse_output(&self, text: &str) -> Value {
         let trimmed = phoenix_models::structured::extract_json_text(text);
         serde_json::from_str(trimmed).unwrap_or_else(|_| Value::String(text.to_string()))
     }
 
-    /// Run the recipe's success checks.
-    ///
-    /// A recipe with no checks is accepted on the agent's own word: the recipe did not ask
-    /// for a stronger guarantee, and inventing one would fail steps the author meant to pass.
     async fn run_checks(&self, plan: &RecipePlan) -> std::result::Result<(), String> {
         let Some(retry) = &plan.retry else {
             return Ok(());
@@ -543,13 +464,6 @@ impl RecipeRunner {
         Ok(())
     }
 
-    /// Run one shell check through the tool registry.
-    ///
-    /// The command goes through the same policy as any other shell call: the allowlist, the
-    /// path jail, the sandbox and the output bounds all still apply. A command that the
-    /// policy refuses is a *failed check*, not a skipped one — and the reason says which
-    /// part of the policy refused it, because "shell_exec failed" is not an actionable
-    /// message for whoever wrote the recipe.
     async fn run_check_command(&self, command: &str) -> std::result::Result<(), String> {
         let command = command.trim();
         if command.is_empty() {
@@ -581,7 +495,6 @@ impl RecipeRunner {
         Ok(())
     }
 
-    /// The platform shell a check runs through.
     fn shell_program(&self) -> &'static str {
         if cfg!(windows) {
             "cmd"
@@ -590,11 +503,6 @@ impl RecipeRunner {
         }
     }
 
-    /// Build the arguments for a shell check.
-    ///
-    /// The command is run through the platform's shell, because a check is written as a
-    /// shell command. When the shell is not allowlisted the call is still *made*, so the
-    /// policy decides — and the refusal is reported as a failed check.
     fn shell_arguments(&self, command: &str) -> Value {
         if cfg!(windows) {
             serde_json::json!({
@@ -609,7 +517,6 @@ impl RecipeRunner {
         }
     }
 
-    /// Run the recipe's `on_failure` command, if it has one.
     async fn run_on_failure(&self, plan: &RecipePlan) {
         let Some(command) = plan
             .retry
@@ -633,10 +540,6 @@ impl RecipeRunner {
     }
 }
 
-/// Build the prompt for one attempt of a step.
-///
-/// A retry tells the model what went wrong, so the second attempt is not a repeat of the
-/// first.
 fn step_prompt(step: &PlanStep, previous: &str, attempt: u32) -> String {
     let mut prompt = step.description.clone();
     if attempt > 1 {
@@ -654,7 +557,6 @@ fn step_prompt(step: &PlanStep, previous: &str, attempt: u32) -> String {
     prompt
 }
 
-/// Encode the step outcomes as the durable record's step document.
 fn encode_steps(outcomes: &[RecipeStepOutcome]) -> String {
     let mut states = serde_json::Map::new();
     for outcome in outcomes {
@@ -671,7 +573,6 @@ fn encode_steps(outcomes: &[RecipeStepOutcome]) -> String {
     Value::Object(states).to_string()
 }
 
-/// Build a runner over an agent, wrapped in an [`Arc`] for sharing.
 pub fn shared(agent: AgentRunner) -> Arc<RecipeRunner> {
     Arc::new(RecipeRunner::new(agent))
 }
@@ -698,7 +599,6 @@ mod tests {
         }
     }
 
-    /// A provider that answers every turn with the same text.
     struct CannedProvider {
         id: String,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -748,7 +648,6 @@ mod tests {
         }
     }
 
-    /// A store, an agent over a canned provider, and the call counter.
     async fn harness() -> (
         Store,
         AgentRunner,
@@ -781,7 +680,6 @@ mod tests {
         (store, agent, calls)
     }
 
-    /// A plan with one step.
     fn one_step_plan() -> RecipePlan {
         RecipePlan {
             summary: "test".into(),
@@ -836,7 +734,6 @@ mod tests {
             .unwrap();
         let plan = one_step_plan();
 
-        // A run whose only step already succeeded.
         let run_id = "rr_resume".to_string();
         store
             .create_recipe_run(
@@ -870,7 +767,6 @@ mod tests {
 
         let outcome = runner.resume(&run_id).await.expect("resumes");
         assert!(outcome.succeeded, "{:?}", outcome.error);
-        // The provider was never called: the finished step was not repeated.
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(outcome.steps.len(), 1);
         assert_eq!(outcome.steps[0].output, "already done");
@@ -881,13 +777,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let recipes = directory.path().join("recipes");
         std::fs::create_dir_all(&recipes).expect("mkdir");
-        // A child recipe with one step.
         std::fs::write(
             recipes.join("child.yaml"),
             "title: Child\ndescription: D\nprompt: \"do the child work\"\n",
         )
         .expect("write");
-        // A parent recipe whose single step runs the child.
         std::fs::write(
             recipes.join("parent.yaml"),
             "title: Parent\ndescription: D\nprompt: \"run the child\"\nsteps:\n  - id: delegate\n    sub_recipe: child\nsub_recipes:\n  - name: child\n    path: ./child.yaml\n",
@@ -902,7 +796,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The parent is compiled directly, with the directory the child resolves against.
         let parent = phoenix_recipes::Recipe::from_content(
             &std::fs::read_to_string(recipes.join("parent.yaml")).expect("reads"),
         )
@@ -914,7 +807,6 @@ mod tests {
             .await
             .expect("runs");
         assert!(outcome.succeeded, "{:?}", outcome.error);
-        // The child ran a turn of its own.
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(outcome.steps.len(), 1);
         assert_eq!(outcome.steps[0].id, "delegate");

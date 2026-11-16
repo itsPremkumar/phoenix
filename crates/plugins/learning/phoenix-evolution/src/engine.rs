@@ -1,20 +1,3 @@
-//! The evolution engine: the optimisation workflow, end to end.
-//!
-//! The workflow follows the reference implementation's fourteen steps, adapted to Phoenix:
-//!
-//! 1. select the target and load its current version
-//! 2. build the evaluation dataset
-//! 3. evaluate the baseline on that dataset
-//! 4. collect the baseline's traces and diagnose the weaknesses
-//! 5. generate candidates from the diagnosis
-//! 6. evaluate every candidate on the same dataset
-//! 7. select the best candidate that beat the baseline
-//! 8. record the candidate, the report and the experiment
-//! 9. require approval, and promote only on an explicit decision
-//!
-//! Every step is bounded: iterations, timeouts, retries, tokens and cost all come from the
-//! configuration, and the run stops when any of them is exhausted.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -33,34 +16,22 @@ use crate::promotion::{PromotionDecision, PromotionGate};
 use crate::reflection::{deterministic_reflections, Reflection, ReflectionEngine};
 use crate::skill::SkillDocument;
 
-/// The stage a run has reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvolutionStage {
-    /// Loading the target.
     Starting,
-    /// Building the evaluation dataset.
     BuildingDataset,
-    /// Scoring the current implementation.
     EvaluatingBaseline,
-    /// Diagnosing the weaknesses.
     Reflecting,
-    /// Producing candidates.
     Generating,
-    /// Scoring the candidates.
     Evaluating,
-    /// Choosing the best candidate.
     Selecting,
-    /// Waiting for an approval.
     AwaitingApproval,
-    /// The run is finished.
     Completed,
-    /// The run failed.
     Failed,
 }
 
 impl EvolutionStage {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             EvolutionStage::Starting => "starting",
@@ -77,41 +48,25 @@ impl EvolutionStage {
     }
 }
 
-/// The outcome of a run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvolutionOutcome {
-    /// The experiment's identifier.
     pub experiment_id: String,
-    /// The target that was optimised.
     pub target: EvolutionTarget,
-    /// The stage the run reached.
     pub stage: EvolutionStage,
-    /// How many iterations were run.
     pub iterations: usize,
-    /// The baseline's score.
     pub baseline_score: f64,
-    /// The best candidate's score, if there was one.
     pub best_score: Option<f64>,
-    /// The candidate that was selected, if there was one.
     pub best_candidate: Option<Candidate>,
-    /// Every candidate the run produced.
     pub candidates: Vec<Candidate>,
-    /// The baseline's evaluation report.
     pub baseline_report: Option<EvaluationReport>,
-    /// The selected candidate's evaluation report.
     pub candidate_report: Option<EvaluationReport>,
-    /// The reflections that drove the generation.
     pub reflections: Vec<Reflection>,
-    /// The promotion decision, if one was made.
     pub promotion: Option<PromotionDecision>,
-    /// The error that stopped the run, if it failed.
     pub error: Option<String>,
-    /// How long the run took, in milliseconds.
     pub duration_ms: u64,
 }
 
 impl EvolutionOutcome {
-    /// Whether the run produced an improvement.
     pub fn improved(&self) -> bool {
         self.best_score
             .map(|best| best > self.baseline_score)
@@ -119,7 +74,6 @@ impl EvolutionOutcome {
     }
 }
 
-/// Runs evolution.
 pub struct EvolutionEngine {
     config: EvolutionConfig,
     validator: ConstraintValidator,
@@ -133,10 +87,6 @@ pub struct EvolutionEngine {
 }
 
 impl EvolutionEngine {
-    /// Build an engine for a skill target.
-    ///
-    /// The skill's current body is the baseline. The frontmatter is preserved so a promoted
-    /// candidate keeps the skill's name and description.
     pub fn for_skill(
         config: EvolutionConfig,
         document: SkillDocument,
@@ -177,7 +127,6 @@ impl EvolutionEngine {
         })
     }
 
-    /// Build an engine for a text target, such as a prompt section or a tool description.
     pub fn for_text(
         config: EvolutionConfig,
         target: EvolutionTarget,
@@ -219,30 +168,23 @@ impl EvolutionEngine {
         }
     }
 
-    /// The target the engine optimises.
     pub fn target(&self) -> &EvolutionTarget {
         &self.target
     }
 
-    /// The configuration in force.
     pub fn config(&self) -> &EvolutionConfig {
         &self.config
     }
 
-    /// Replace the candidate source.
-    ///
-    /// This is how a dry run, or a test, supplies candidates without a provider.
     pub fn with_generator(mut self, generator: Arc<dyn CandidateSource>) -> Self {
         self.generator = generator;
         self
     }
 
-    /// The current text of the target.
     pub fn baseline_text(&self) -> &str {
         &self.baseline_text
     }
 
-    /// Run the optimisation.
     pub async fn run(
         &self,
         experiment_id: &str,
@@ -267,8 +209,6 @@ impl EvolutionEngine {
             duration_ms: 0,
         };
 
-        // The baseline is measured on the holdout split, and the candidates are measured on
-        // exactly the same examples.
         let holdout: Vec<&EvalExample> = dataset.split(Split::Holdout);
         let evaluation_set: Vec<&EvalExample> = if holdout.is_empty() {
             dataset.split(Split::All)
@@ -302,7 +242,6 @@ impl EvolutionEngine {
         let baseline_traces = baseline_report.traces.clone();
         outcome.baseline_report = Some(baseline_report);
 
-        // The reflections diagnose the baseline's failures.
         let failures = baseline_traces
             .iter()
             .filter(|trace| !trace.success)
@@ -336,8 +275,6 @@ impl EvolutionEngine {
                 None => deterministic_reflections(&failures),
             };
             if reflections.is_empty() {
-                // Nothing to reflect on: the baseline already passes, so there is nothing to
-                // improve.
                 break;
             }
             outcome.reflections = reflections.clone();
@@ -355,9 +292,6 @@ impl EvolutionEngine {
             {
                 Ok(proposals) => proposals,
                 Err(error) => {
-                    // The generator failed. The run stops here but still reports the baseline
-                    // and the failure, so a provider outage is visible without losing the work
-                    // that was already done.
                     tracing::warn!(
                         experiment = experiment_id,
                         target = %self.target.key(),
@@ -404,7 +338,6 @@ impl EvolutionEngine {
             outcome.iterations = iteration + 1;
         }
 
-        // The best candidate is chosen by score, among the valid ones.
         outcome.stage = EvolutionStage::Selecting;
         let selected = select_best(&outcome.candidates).cloned();
         if let Some(candidate) = &selected {
@@ -433,7 +366,6 @@ impl EvolutionEngine {
         Ok(outcome)
     }
 
-    /// Evaluate one proposal and turn it into a candidate.
     async fn build_candidate(
         &self,
         experiment_id: &str,
@@ -443,8 +375,6 @@ impl EvolutionEngine {
         evaluation_set: &[&EvalExample],
     ) -> Result<Candidate> {
         let mut candidate = Candidate::proposed(
-            // The id carries the proposal's position, so two candidates in the same
-            // iteration never collide in the registry.
             format!("cand_{experiment_id}_{iteration}_{proposal_index}"),
             experiment_id,
             iteration,
@@ -454,8 +384,6 @@ impl EvolutionEngine {
         );
         candidate.rationale = Some(proposal.rationale);
 
-        // The constraints are checked before the candidate is evaluated: a candidate that
-        // violates a constraint is not worth a provider call.
         candidate.constraints = self.validator.validate_all(
             &candidate.body,
             self.target.kind,
@@ -482,8 +410,6 @@ impl EvolutionEngine {
             )
             .await?;
         candidate.composite = Some(report.score());
-        // The candidate keeps the *mean* of each dimension, so the dimensions stay in 0..1
-        // and the Pareto front over them is meaningful.
         candidate.score = Some(FitnessScore {
             correctness: report.metrics.correctness,
             procedure_following: report.metrics.procedure_following,
@@ -507,9 +433,6 @@ impl EvolutionEngine {
         Ok(candidate)
     }
 
-    /// Reassemble a promoted candidate into the artifact's own format.
-    ///
-    /// A skill keeps its original frontmatter; only the body is replaced.
     pub fn reassemble(&self, body: &str) -> String {
         match &self.baseline_frontmatter {
             Some(frontmatter) => format!("---\n{frontmatter}\n---\n\n{}\n", body.trim()),
@@ -518,10 +441,6 @@ impl EvolutionEngine {
     }
 }
 
-/// Build the dataset for a run.
-///
-/// The source decides where the examples come from. A session-history source is refused unless
-/// the operator has explicitly allowed it.
 pub fn build_dataset(
     config: &EvolutionConfig,
     source: DatasetSource,
@@ -583,14 +502,11 @@ mod tests {
         }
     }
 
-    /// A configuration that runs a single iteration, so one candidate is produced.
     fn single_iteration_config() -> EvolutionConfig {
         EvolutionConfig {
             iterations: 1,
             population_size: 2,
             eval_dataset_size: 4,
-            // The growth limit has its own dedicated test; here the candidate only needs to beat
-            // the baseline.
             max_growth: 0.5,
             ..Default::default()
         }
@@ -614,7 +530,6 @@ mod tests {
         engine_with_config(config(), proposals)
     }
 
-    /// Build an engine with an explicit configuration.
     fn engine_with_config(config: EvolutionConfig, proposals: Vec<Proposal>) -> EvolutionEngine {
         let engine = EvolutionEngine::for_text(
             config,
@@ -651,7 +566,6 @@ mod tests {
         assert!(outcome.best_candidate.is_some());
         assert!(outcome.improved());
         assert!(outcome.promotion.as_ref().unwrap().approved);
-        // Approval is still required by default.
         assert!(outcome.promotion.as_ref().unwrap().requires_approval);
     }
 

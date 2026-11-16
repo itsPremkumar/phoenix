@@ -1,9 +1,4 @@
-//! Phoenix Governance & Safety Plugin (`phoenix.governance.core`).
 #![allow(unused_imports, dead_code)]
-//!
-//! Provides tamper-evident audit trails, external side-effects reconciliation,
-//! emergency stop (e-stop) circuit breakers, runtime invariant verification,
-//! and automated failure repair diagnosis.
 
 pub mod audit;
 pub mod contracts;
@@ -110,8 +105,6 @@ impl PhoenixPlugin for GovernancePlugin {
         let _ = context.register_tool(Arc::new(GovernanceEstopTool {
             estop: self.estop.clone(),
         }));
-        // The emergency-stop HTTP surface is plugin-owned, required, and shares this plugin's
-        // own controller; a host that cannot mount it fails this activation.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),

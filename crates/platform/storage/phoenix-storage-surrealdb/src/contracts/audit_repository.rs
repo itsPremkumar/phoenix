@@ -1,5 +1,3 @@
-//! Installation audit append, cursor replay, and operator read contract.
-
 use crate::AuditRow;
 use async_trait::async_trait;
 use phoenix_core::{AuditEvent, AuditKind, Result};

@@ -1,5 +1,3 @@
-//! Same-origin Vite asset serving without disguising missing API/assets as HTML.
-
 use std::path::Path;
 
 use axum::body::Body;
@@ -22,8 +20,6 @@ pub(crate) fn attach<S: Clone + Send + Sync + 'static>(
         async move {
             let path = request.uri().path();
             if path == "/api" || path.starts_with("/api/") || path.starts_with("/.well-known/") {
-                // An empty native 404 is the compatibility relay's missing-route
-                // contract. It is never a successful SPA document.
                 return Ok::<Response, std::convert::Infallible>(
                     StatusCode::NOT_FOUND.into_response(),
                 );

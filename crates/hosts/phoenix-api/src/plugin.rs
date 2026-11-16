@@ -1,5 +1,3 @@
-//! Phoenix HTTP API Plugin (`phoenix.api.core`).
-
 use crate::AppState;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};

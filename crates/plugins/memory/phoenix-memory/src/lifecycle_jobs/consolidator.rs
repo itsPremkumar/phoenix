@@ -1,24 +1,3 @@
-//! The consolidator (Wave-4 job 1): repeated observations become one belief.
-//!
-//! The hippocampal pattern the memory plan describes: when the agent has
-//! observed the same subject often enough, the separate experiences are no
-//! longer the useful unit — the *belief* about the subject is. The consolidator
-//! groups the owner's active experiential records by their subject key
-//! (`about`), and for every group that has reached `min_observations` and does
-//! not already carry a consolidation belief, writes ONE
-//! `pillar = 'consolidation'` record whose confidence grows with the
-//! distinct-agent corroboration the sources have accumulated. The belief links
-//! `derives_from` every source, and the sources are stamped `state = 'derived'`
-//! so later passes know their content has been folded upward.
-//!
-//! The job never deletes: derived sources stay fully queryable tri-temporally;
-//! recall ranks the belief above them because consolidation is the more
-//! distilled stream.
-//!
-//! Decision logic is pure ([`plan_consolidation`],
-//! [`consolidated_confidence`], [`merged_summary`]); the runner
-//! ([`run_consolidation`]) applies the plan through the substrate.
-
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -29,70 +8,44 @@ use super::{
     Substrate, SubstrateCategory, SubstratePillar, JOB_DEFAULT_CONFIDENCE, SCAN_LIMIT,
 };
 
-/// The `source_kind` stamp every consolidation belief carries.
 pub const CONSOLIDATION_SOURCE_KIND: &str = "consolidation";
 
-/// The lifecycle state the consolidator stamps onto folded sources.
 pub const DERIVED_STATE: &str = states::DERIVED;
 
-/// At most this many newest sources feed one belief (bounded work per group).
 pub const MAX_SOURCES_PER_BELIEF: usize = 16;
 
-/// The stream trust a consolidation belief carries: distilled, but still grown
-/// from experience rather than asserted ground truth.
 pub const CONSOLIDATION_TRUST: f64 = 0.6;
 
-/// Confidence gain per corroborated source (a source the substrate counts at
-/// least one distinct-agent corroboration for).
 pub const CORROBORATION_BOOST: f64 = 0.05;
 
-/// What one consolidation pass produced.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConsolidationReport {
-    /// Active experiential records the pass looked at.
     #[serde(default)]
     pub records_seen: usize,
-    /// Distinct `about` groups among them.
     #[serde(default)]
     pub groups_seen: usize,
-    /// Groups that reached `min_observations` and had no belief yet.
     #[serde(default)]
     pub groups_eligible: usize,
-    /// Beliefs written.
     #[serde(default)]
     pub beliefs_written: usize,
-    /// `derives_from` edges written from beliefs to sources.
     #[serde(default)]
     pub sources_linked: usize,
-    /// Sources stamped `state = 'derived'`.
     #[serde(default)]
     pub sources_derived: usize,
-    /// Groups skipped because a consolidation belief already exists.
     #[serde(default)]
     pub already_consolidated: usize,
-    /// The subjects the pass acted on, in deterministic (sorted) order.
     #[serde(default)]
     pub abouts: Vec<String>,
 }
 
-/// One eligible `about` cluster, with the belief parameters already computed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConsolidationCandidate {
-    /// The subject key the sources share.
     pub about: String,
-    /// The newest sources feeding the belief (bounded by
-    /// [`MAX_SOURCES_PER_BELIEF`]).
     pub sources: Vec<MemoryRecord>,
-    /// The belief's calibration confidence (corroboration-boosted).
     pub confidence: f64,
-    /// How many of the sources carry at least one distinct-agent corroboration.
     pub corroborations: u32,
 }
 
-/// The belief's confidence: the mean of the sources' confidence, raised by
-/// [`CORROBORATION_BOOST`] per distinct-agent corroboration, capped at `0.99`
-/// (a belief grown from observations never claims certainty). An empty source
-/// list falls back to [`JOB_DEFAULT_CONFIDENCE`].
 pub fn consolidated_confidence(source_confidences: &[f64], corroborations: u32) -> f64 {
     if source_confidences.is_empty() {
         return JOB_DEFAULT_CONFIDENCE;
@@ -101,10 +54,6 @@ pub fn consolidated_confidence(source_confidences: &[f64], corroborations: u32) 
     (mean + CORROBORATION_BOOST * corroborations as f64).clamp(0.05, 0.99)
 }
 
-/// The belief text: a deterministic merge of the sources' summaries (falling
-/// back to their full content), newest first, bounded so the belief stays a
-/// summary rather than a transcript. The caller's model may rewrite the text
-/// later; the consolidator's own output must never need one to be correct.
 pub fn merged_summary(about: &str, sources: &[MemoryRecord]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for source in sources.iter().take(MAX_SOURCES_PER_BELIEF) {
@@ -121,14 +70,6 @@ pub fn merged_summary(about: &str, sources: &[MemoryRecord]) -> String {
     format!("Consolidated belief about {}: {}", about, parts.join("; "))
 }
 
-/// The pure decision: which `about` groups earn a belief this pass.
-///
-/// A group qualifies when it carries at least `min_observations` records and no
-/// consolidation belief for that subject exists yet (the `already_consolidated`
-/// set is the runner's prior scan of the consolidation pillar, keyed by
-/// `about`). Groups are returned in sorted-`about` order so a pass is
-/// deterministic given the same records. Each candidate is capped at
-/// [`MAX_SOURCES_PER_BELIEF`] newest sources.
 pub fn plan_consolidation(
     groups: &BTreeMap<String, Vec<MemoryRecord>>,
     corroborations: &HashSet<String>,
@@ -144,9 +85,6 @@ pub fn plan_consolidation(
         if already_consolidated.contains(about) {
             continue;
         }
-        // The corroborated set is the runner's per-source scan: a source is in
-        // it when the substrate counts at least one distinct-agent
-        // corroboration for it. The boost counts corroborated sources, not edges.
         let group_corroborations = sources
             .iter()
             .filter(|source| corroborations.contains(&source.id))
@@ -167,13 +105,6 @@ pub fn plan_consolidation(
     candidates
 }
 
-/// Run one consolidation pass over an owner's workspace.
-///
-/// Reads the active experiential records (only records carrying an `about`
-/// participate — the subject key is what makes a cluster), scans the
-/// consolidation pillar for existing beliefs, applies [`plan_consolidation`],
-/// then for each candidate writes the belief, links `derives_from` to every
-/// source, and stamps the sources `state = 'derived'`.
 pub async fn run_consolidation(
     substrate: &Substrate,
     owner: &str,
@@ -191,7 +122,6 @@ pub async fn run_consolidation(
         .await?;
     report.records_seen = experiential.len();
 
-    // Group by subject; only records carrying an `about` can cluster.
     let mut groups: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
     for record in &experiential {
         if let Some(about) = record.about.as_deref() {
@@ -205,7 +135,6 @@ pub async fn run_consolidation(
     }
     report.groups_seen = groups.len();
 
-    // Which subjects already have a belief?
     let existing_beliefs = substrate
         .active_records(
             &RecordSelector::active(owner, workspace)
@@ -222,8 +151,6 @@ pub async fn run_consolidation(
         .filter(|about| already.contains(*about))
         .count();
 
-    // Per-source corroboration, fetched once per source (bounded by the group
-    // caps inside the plan).
     let mut corroborated: HashSet<String> = HashSet::new();
     for sources in groups.values() {
         for source in sources.iter().take(MAX_SOURCES_PER_BELIEF) {
@@ -338,7 +265,6 @@ mod tests {
         assert_eq!(report.abouts, vec!["deploy-pipeline".to_string()]);
 
         let state = mock.lock();
-        // The belief is a consolidation-pillar record with the merged text.
         let belief = state
             .records
             .iter()
@@ -349,7 +275,6 @@ mod tests {
             .contains("Consolidated belief about deploy-pipeline"));
         assert_eq!(belief.category, "knowledge");
         assert_eq!(belief.about.as_deref(), Some("deploy-pipeline"));
-        // Every source got its derives_from edge and its derived stamp.
         assert_eq!(
             state
                 .links
@@ -372,7 +297,6 @@ mod tests {
 
         assert_eq!(report.groups_eligible, 0);
         assert_eq!(report.beliefs_written, 0);
-        // Nothing was stamped or linked.
         let state = mock.lock();
         assert!(state.links.is_empty());
         assert_eq!(state.state_of("rec_1").as_deref(), Some("active"));
@@ -417,7 +341,6 @@ mod tests {
         assert!((base - 0.5).abs() < 1e-9);
         let boosted = consolidated_confidence(&[0.5, 0.5, 0.5], 4);
         assert!((boosted - 0.7).abs() < 1e-9);
-        // Never claims certainty.
         assert!(consolidated_confidence(&[1.0, 1.0], 50) <= 0.99);
         assert!((consolidated_confidence(&[], 0) - JOB_DEFAULT_CONFIDENCE).abs() < 1e-9);
     }
@@ -452,7 +375,6 @@ mod tests {
             .push(record.clone());
 
         let plan = plan_consolidation(&groups, &HashSet::new(), &HashSet::new(), 3);
-        // Sorted about order, only the group at or above the floor.
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].about, "beta");
 

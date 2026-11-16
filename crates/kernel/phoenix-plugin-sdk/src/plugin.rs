@@ -5,9 +5,7 @@ use serde_json::Value;
 
 use crate::{PluginContext, PluginManifest};
 
-/// An explicit asynchronous disposer. The host owns invoking and awaiting it.
 pub type Cleanup = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'static>>;
-/// Owned work submitted to the host, never an untracked detached task.
 pub type PluginTask = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 #[async_trait]
@@ -25,8 +23,6 @@ pub trait PhoenixTool: Send + Sync {
     }
 }
 
-/// A process-local host capability handle. The SDK neither implements its
-/// facilities nor exposes a wire constructor for them.
 #[derive(Clone)]
 pub struct PhoenixToolRuntimeHandle(Arc<dyn Any + Send + Sync>);
 
@@ -53,19 +49,14 @@ impl PartialEq for PhoenixToolRuntimeHandle {
 }
 impl Eq for PhoenixToolRuntimeHandle {}
 
-/// Invocation identity comes from the host, never model-controlled arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PhoenixToolContext {
     pub owner_id: Option<String>,
     pub thread_id: Option<phoenix_core::ThreadId>,
     pub run_id: Option<phoenix_core::RunId>,
     pub call_id: Option<String>,
-    /// Host-selected capability scope, never a model argument or wire field.
     pub scope_id: Option<String>,
-    /// Host-approved roots for this invocation, not model-controlled paths.
-    /// Filesystem providers must preserve their policy while binding to these roots.
     pub workspace_roots: Vec<std::path::PathBuf>,
-    /// Typed execution facilities supplied by the host; never wire data.
     pub runtime: Option<PhoenixToolRuntimeHandle>,
 }
 
@@ -88,8 +79,6 @@ pub trait PhoenixPlugin: Send + Sync {
     }
 }
 
-/// Inspectable construction contract. Creation happens after graph/grant/settings preflight.
-/// Initializers must own resources through the supplied context, not detached globals.
 #[async_trait]
 pub trait PluginFactory: Send + Sync {
     fn manifest(&self) -> PluginManifest;

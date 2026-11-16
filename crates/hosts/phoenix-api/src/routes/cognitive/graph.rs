@@ -1,8 +1,3 @@
-//! The graph-engineering surface over HTTP.
-//!
-//! Fully delegated to `phoenix_graph_engine::routes`. The graph engine crate
-//! owns all business logic, queries, and algorithm dispatches.
-
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -18,7 +13,6 @@ fn to_engine_state(state: &AppState) -> GraphRouteState {
     }
 }
 
-/// The graph-engineering routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(

@@ -4,17 +4,6 @@ use std::time::Duration;
 use super::payload::{NotificationKind, NotificationPayload};
 use super::{DeliveryOutcome, Method, NotificationGate};
 
-/// Resolve `Auto` to a concrete method by inspecting `$TERM_PROGRAM`,
-/// `$LC_TERMINAL`, and `$TERM`.
-///
-/// Resolution table:
-/// - `iTerm.app`, `WezTerm`, `Cmux` → `Osc9`
-/// - `Ghostty` → `Ghostty` (OSC 777)
-/// - `kitty` → `Kitty` (OSC 99)
-/// - `$LC_TERMINAL` matches OSC-9 capable → `Osc9` (Cmux that sets LC_TERMINAL)
-/// - `$TERM` contains `ghostty` → `Osc9` (cmux etc.)
-/// - `$TERM` contains `kitty` → `Kitty`
-/// - Unknown terminal → `Off` (never invent an audible fallback)
 #[must_use]
 pub fn resolve_method() -> Method {
     let term_program = std::env::var("TERM_PROGRAM").unwrap_or_default();
@@ -25,17 +14,12 @@ pub fn resolve_method() -> Method {
         _ => {}
     }
 
-    // LC_TERMINAL fallback for terminals (e.g. Cmux) that set
-    // LC_TERMINAL instead of TERM_PROGRAM.
     let lc_terminal = std::env::var("LC_TERMINAL").unwrap_or_default();
     match lc_terminal.as_str() {
         "iTerm.app" | "Ghostty" | "WezTerm" | "Cmux" => return Method::Osc9,
         _ => {}
     }
 
-    // A banner selection must never invent audio. Windows users who want the
-    // system sound can explicitly select `method = "bel"` or a completion
-    // sound; unknown automatic transports fail closed.
     if cfg!(target_os = "windows") {
         return Method::Off;
     }
@@ -44,8 +28,6 @@ pub fn resolve_method() -> Method {
         return Method::MacOS;
     }
 
-    // Ghostty-based terminals (cmux, etc.) may not set their own
-    // TERM_PROGRAM but do set TERM=xterm-ghostty. Likewise for Kitty.
     let term = std::env::var("TERM").unwrap_or_default();
     if term.contains("ghostty") {
         Method::Osc9
@@ -56,11 +38,6 @@ pub fn resolve_method() -> Method {
     }
 }
 
-/// Wrap an escape sequence for terminal multiplexer passthrough.
-///
-/// tmux intercepts escape sequences; DCS passthrough tunnels them to
-/// the outer terminal unmodified. Every ESC inside the payload is
-/// doubled so tmux does not interpret it as DCS end.
 fn wrap_for_multiplexer(seq: &str, in_tmux: bool) -> String {
     if in_tmux {
         let escaped = seq.replace('\x1b', "\x1b\x1b");
@@ -70,10 +47,6 @@ fn wrap_for_multiplexer(seq: &str, in_tmux: bool) -> String {
     }
 }
 
-/// Build the raw escape bytes for the given method and message.
-///
-/// When `in_tmux` is `true`, OSC sequences are wrapped in DCS passthrough
-/// so tmux forwards them to the outer terminal.
 #[must_use]
 fn build_escape(method: Method, in_tmux: bool, msg: &str) -> Vec<u8> {
     match method {
@@ -88,8 +61,6 @@ fn build_escape(method: Method, in_tmux: bool, msg: &str) -> Vec<u8> {
             }
         }
         Method::Kitty => {
-            // Kitty notification: OSC 99 ; params ST
-            // ST terminator (ESC \) instead of BEL to avoid audible beep.
             let title_seq = "\x1b]99;d=0:p=title\x1b\\";
             let body_seq = format!("\x1b]99;p=body;{msg}\x1b\\");
             let focus_seq = "\x1b]99;d=1:a=focus\x1b\\";
@@ -97,16 +68,13 @@ fn build_escape(method: Method, in_tmux: bool, msg: &str) -> Vec<u8> {
             wrap_for_multiplexer(&combined, in_tmux).into_bytes()
         }
         Method::Ghostty => {
-            // Ghostty notification: OSC 777 ; notify ; title ; message BEL
             let seq = format!("\x1b]777;notify;codewhale;{msg}\x07");
             wrap_for_multiplexer(&seq, in_tmux).into_bytes()
         }
-        // Auto and Off and MacOS should not reach build_escape.
         Method::Auto | Method::Off | Method::MacOS => vec![],
     }
 }
 
-/// All side effects sit behind injected sinks. A disallowed event reaches none.
 #[allow(clippy::too_many_arguments)]
 pub fn notify_with_sinks(
     method: Method,
@@ -166,8 +134,6 @@ pub fn notify_with_sinks(
     ) {
         return banner;
     }
-    // BEL is itself audio: select and emit one cue instead of adding a
-    // transport bell to the chosen sound. Never fall back after suppression.
     match decide_sound(payload.kind(), effective == Method::Bel) {
         SoundDecision::Suppress(_) if effective == Method::Bel => {
             DeliveryOutcome::SuppressedBySound

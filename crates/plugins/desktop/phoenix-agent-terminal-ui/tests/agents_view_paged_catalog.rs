@@ -1,6 +1,3 @@
-//! The paged saved catalog: the first fetch asks for one page, the list says how many older
-//! sessions are not loaded yet, scrolling to the end loads the next page, and a search walks the
-//! rest of the store so the oldest session is still found.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -16,8 +13,6 @@ use serde_json::{json, Value};
 
 const FILES: usize = 600;
 
-/// Serve one view connection: `list_saved_sessions` answers the newest-first slice its
-/// `cursor`/`limit` select (the mock's cursor is the slice start).
 fn serve(listener: &UnixListener, saved_requests: &Mutex<Vec<Value>>) {
     let (stream, _) = listener.accept().expect("accept view connection");
     stream
@@ -77,7 +72,6 @@ fn serve(listener: &UnixListener, saved_requests: &Mutex<Vec<Value>>) {
     }
 }
 
-/// Row `index` 0 is the oldest session; its name is the search target.
 fn saved_row(index: usize) -> Value {
     let name = if index == 0 {
         "oldest drill".to_string()
@@ -116,8 +110,6 @@ fn respond(writer: &mut UnixStream, id: &str, command: &str, data: &Value) {
     );
 }
 
-/// One line with a bounded quiet window (the view connection sits quiet between its inputs); `None`
-/// ends the serve loop on EOF or the quiet cap.
 fn read_line(reader: &mut BufReader<UnixStream>) -> Option<String> {
     const QUIET_WINDOW_MS: u32 = 90;
     let mut quiet_windows: u32 = 0;

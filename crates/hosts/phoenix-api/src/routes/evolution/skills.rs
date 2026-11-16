@@ -1,9 +1,3 @@
-//! The skills routes: the catalogue, custom skills, tiers, proposals and the workshop.
-//!
-//! A skill is a directory containing a `SKILL.md`. The catalogue merges the skills discovered
-//! on disk with the installed records, so an operator can see what is available, what is
-//! curated, and what is proposed.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -19,7 +13,6 @@ use phoenix_storage_surrealdb::{
 
 use crate::AppState;
 
-/// The skills routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/skills", get(list_skills))
@@ -92,10 +85,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/skills/{skill_name}/restore", post(restore_skill))
 }
 
-/// Body of `PUT /api/skills/custom/{skill_name}`.
 #[derive(Debug, Deserialize)]
 pub struct PutCustom {
-    /// The full `SKILL.md` body, front matter included.
     pub body: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -103,7 +94,6 @@ pub struct PutCustom {
     pub version: Option<String>,
 }
 
-/// Body of `POST /api/skills/proposals`.
 #[derive(Debug, Deserialize)]
 pub struct CreateProposal {
     pub skill_name: String,
@@ -120,12 +110,9 @@ pub struct CreateProposal {
     pub author: Option<String>,
 }
 
-/// Body of `POST /api/skills/install`.
 #[derive(Debug, Deserialize)]
 pub struct InstallSkill {
-    /// The skill's name.
     pub name: String,
-    /// The skill's body.
     #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
@@ -134,7 +121,6 @@ pub struct InstallSkill {
     pub path: Option<String>,
 }
 
-/// Query for `GET /api/skills/retrieve`.
 #[derive(Debug, Deserialize)]
 pub struct RetrieveQuery {
     pub q: String,
@@ -142,7 +128,6 @@ pub struct RetrieveQuery {
     pub limit: Option<usize>,
 }
 
-/// Query for `GET /api/skills/proposals`.
 #[derive(Debug, Deserialize)]
 pub struct ProposalsQuery {
     #[serde(default)]
@@ -182,12 +167,9 @@ async fn list_skills(State(state): State<AppState>) -> Response {
             "usage": count,
             "source": format!("{:?}", skill.source),
             "installed": installed.iter().any(|row| row.name == skill.name),
-            // The contract's name for the same fact: a skill is enabled when
-            // it is installed and can be used.
             "enabled": installed.iter().any(|row| row.name == skill.name),
         }));
     }
-    // An installed skill that is not on disk is still listed: it is installed but missing.
     for row in &installed {
         if !discovered.iter().any(|skill| skill.name == row.name) {
             let tier = tiers
@@ -309,15 +291,6 @@ async fn curator_status(State(state): State<AppState>) -> Response {
 }
 
 async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    // The curator observes the catalogue and places unknown skills in the observed tier, and
-    // promotes the skills that have been used. The catalogue is the union of the skills on disk
-    // and the installed records, so a skill that was installed but is not on disk is curated
-    // too.
-    //
-    // A *bundled* skill is excluded. It ships with Phoenix, so it is first-party by
-    // construction and nobody has to earn the right to use it. Curating it would put
-    // sixteen first-party skills into the "observed" tier, which would both be wrong and
-    // make the tier mean nothing.
     let discovered = discover(&state);
     let installed = state.skills().list_skills().await.unwrap_or_default();
     let usage = state.skills().list_skill_usage().await.unwrap_or_default();
@@ -585,7 +558,6 @@ async fn retrieve(
             }
         }
     }
-    // An installed skill that is not on disk is still retrievable.
     if data.len() < limit {
         for row in &installed {
             if data.iter().any(|item| item.get("name").and_then(Value::as_str) == Some(row.name.as_str())) {
@@ -854,7 +826,6 @@ async fn rollback_custom(
     else {
         return api_error(StatusCode::NOT_FOUND, "no earlier revision to roll back to");
     };
-    // A rollback is recorded as a new revision, so the history is append-only.
     let version = state
         .skills()
         .next_skill_version(&skill_name)
@@ -916,7 +887,6 @@ async fn evaluate_evolution(
     else {
         return api_error(StatusCode::NOT_FOUND, "proposal not found");
     };
-    // Evaluation records the verdict as a review note; it never approves on its own.
     let verdict = body
         .get("verdict")
         .and_then(Value::as_str)
@@ -962,7 +932,6 @@ async fn promote_evolution(
     if !approved {
         return api_error(StatusCode::CONFLICT, "the proposal was already reviewed");
     }
-    // Promotion writes the proposed body as a new revision.
     let version = state
         .skills()
         .next_skill_version(&proposal.skill_name)
@@ -995,7 +964,6 @@ async fn rollback_evolution(
     else {
         return api_error(StatusCode::NOT_FOUND, "proposal not found");
     };
-    // Rolling a proposal back rejects it; the skill's revisions are untouched.
     match state
         .skills()
         .review_skill_proposal(&proposal_id, "rejected", "operator", Some("rolled back"))
@@ -1008,7 +976,6 @@ async fn rollback_evolution(
 }
 
 async fn distil(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    // Distilling turns a set of skills into one distilled skill proposal.
     let sources = body
         .get("sources")
         .and_then(Value::as_array)
@@ -1114,7 +1081,6 @@ async fn pin_skill(State(state): State<AppState>, Path(skill_name): Path<String>
 }
 
 async fn restore_skill(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
-    // Restoring a skill lifts a quarantine.
     match state
         .skills()
         .set_skill_tier(&skill_name, SkillTier::Loadable, Some("restored"))
@@ -1125,7 +1091,6 @@ async fn restore_skill(State(state): State<AppState>, Path(skill_name): Path<Str
     }
 }
 
-/// The skills discovered on disk, plus the bundled catalogue.
 fn discover(state: &AppState) -> Vec<phoenix_skills::Skill> {
     let dirs = default_skill_dirs(
         state

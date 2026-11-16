@@ -1,14 +1,3 @@
-//! The per-domain experience library `R`: what earlier tasks in this domain produced.
-//!
-//! ```text
-//! <root>/<mode>/<domain>/INDEX.md
-//! <root>/<mode>/<domain>/harnesses/<task>/harness/<rel>   the full adopted tree
-//! <root>/<mode>/<domain>/harnesses/<task>/EXPERIENCE.md   why it was picked, and the lesson
-//! ```
-//!
-//! Retrieval is by construction: a domain's directory only ever holds same-domain entries.
-//! The whole tree is carried, never a summary.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -16,26 +5,16 @@ use serde::{Deserialize, Serialize};
 use crate::error::{HarnessError, Result};
 use crate::tree::{self, HarnessTree, SurfaceSpec};
 
-/// The one lesson that transfers, plus the record of what each edit did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Experience {
-    /// The shape of situation the lesson applies to.
     pub cue: String,
-    /// The transferable operation, naming the component it concerns.
     pub lesson: String,
-    /// The edit rows the lesson rests on.
     pub evidence: String,
-    /// How sure the lesson is, and why.
     pub confidence: String,
-    /// The per-component record of what each edit did.
     pub edits: String,
 }
 
 impl Experience {
-    /// Whether the experience is complete enough to be stored.
-    ///
-    /// An incomplete record is not a lesson: a cue without evidence is a guess, and a guess
-    /// in the library poisons every later task that reads it.
     pub fn is_complete(&self) -> bool {
         !self.cue.trim().is_empty()
             && !self.lesson.trim().is_empty()
@@ -43,13 +22,10 @@ impl Experience {
     }
 }
 
-/// Whether an experience record is worth storing.
 pub fn has_experience(experience: &Experience) -> bool {
     experience.is_complete()
 }
 
-/// One directory name for a domain, never a path: only the separators and the whitespace
-/// around them collapse, so a domain without one maps to itself.
 pub fn domain_dir(domain: &str) -> String {
     let mut out = String::new();
     let mut last_was_separator = false;
@@ -75,12 +51,10 @@ pub fn domain_dir(domain: &str) -> String {
     }
 }
 
-/// The directory name of a task inside the library.
 pub fn slug(task_id: &str) -> String {
     task_id.replace('/', "__")
 }
 
-/// One `(run, domain)` library: read before each task, appended after.
 #[derive(Debug, Clone)]
 pub struct Library {
     root: PathBuf,
@@ -89,7 +63,6 @@ pub struct Library {
 }
 
 impl Library {
-    /// Build a library rooted at `root` for one domain.
     pub fn new(root: impl Into<PathBuf>, domain: impl Into<String>, surface: SurfaceSpec) -> Self {
         Self {
             root: root.into(),
@@ -98,37 +71,30 @@ impl Library {
         }
     }
 
-    /// The domain this library holds.
     pub fn domain(&self) -> &str {
         &self.domain
     }
 
-    /// The root this library lives under.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The domain directory.
     pub fn dir(&self) -> PathBuf {
         self.root.join(domain_dir(&self.domain))
     }
 
-    /// The index file.
     pub fn index(&self) -> PathBuf {
         self.dir().join("INDEX.md")
     }
 
-    /// The directory of one task's entry.
     pub fn entry_dir(&self, task_id: &str) -> PathBuf {
         self.dir().join("harnesses").join(slug(task_id))
     }
 
-    /// Whether the library has anything in it.
     pub fn exists(&self) -> bool {
         self.index().is_file()
     }
 
-    /// The directory handed to an improving session, or `None` when this domain is empty.
     pub fn context_dir(&self) -> Option<PathBuf> {
         let dir = self.dir();
         if !self.exists() {
@@ -145,7 +111,6 @@ impl Library {
         }
     }
 
-    /// The task ids this library holds.
     pub fn entries(&self) -> Vec<String> {
         let dir = self.dir().join("harnesses");
         let mut names: Vec<String> = match std::fs::read_dir(&dir) {
@@ -160,12 +125,10 @@ impl Library {
         names
     }
 
-    /// The adopted tree of one task.
     pub fn tree_of(&self, task_id: &str) -> HarnessTree {
         tree::read_tree(&self.surface, self.entry_dir(task_id).join("harness"), None)
     }
 
-    /// Drop the entries of these tasks and rebuild the index. Unknown tasks are ignored.
     pub fn forget(&mut self, task_ids: &[String]) {
         let mut removed = false;
         for task_id in task_ids {
@@ -180,7 +143,6 @@ impl Library {
         }
     }
 
-    /// Keep only the entries preceding the current task in this stream.
     pub fn retain(&mut self, task_ids: &[String]) {
         let keep: std::collections::BTreeSet<String> =
             task_ids.iter().map(|task| slug(task)).collect();
@@ -192,10 +154,6 @@ impl Library {
         self.forget(&drop);
     }
 
-    /// Store one adopted harness plus why it was adopted, and rebuild the index from disk.
-    ///
-    /// The tree is checked for grader verdicts before anything is written: a tree that
-    /// carries one could never afterwards be served as evidence to a later task.
     pub fn add(
         &mut self,
         task_id: &str,
@@ -263,11 +221,6 @@ impl Library {
         Ok(Some(dir))
     }
 
-    /// Regenerate `INDEX.md` from what is on disk, strongest lessons first.
-    ///
-    /// Entries are ordered by their lesson's confidence tier (high, then medium and the
-    /// unlabelled, then low), ties broken by task name. Retrieval reads the index first, so
-    /// the strongest lessons should be what it opens with.
     pub fn rebuild_index(&self) -> Result<PathBuf> {
         let mut rows = vec![
             format!("# Library — {}", self.domain),
@@ -318,11 +271,6 @@ impl Library {
         Ok(index)
     }
 
-    /// Retract one adopted entry whose grade later came in below its own base rollouts.
-    ///
-    /// A library that can only grow will keep a measured regression as if it were knowledge.
-    /// The entry is dropped from the domain and the retraction is recorded, so the next task
-    /// neither inherits the lesson nor silently loses the history.
     pub fn retract_regression(
         &mut self,
         task_id: &str,
@@ -355,7 +303,6 @@ impl Library {
     }
 }
 
-/// The confidence tier a lesson's confidence line declares.
 fn confidence_tier(confidence: &str) -> String {
     let lowered = confidence.to_ascii_lowercase();
     for tier in ["high", "medium", "low"] {
@@ -366,7 +313,6 @@ fn confidence_tier(confidence: &str) -> String {
     "unknown".to_string()
 }
 
-/// The sort rank of a confidence tier: high first, then medium and unknown, then low.
 fn tier_rank(tier: &str) -> u8 {
     match tier {
         "high" => 0,
@@ -375,7 +321,6 @@ fn tier_rank(tier: &str) -> u8 {
     }
 }
 
-/// A one-line census of the components actually in a harness.
 fn inventory(surface: &SurfaceSpec, tree: &HarnessTree) -> String {
     let mut skills = 0usize;
     let mut sub_agents = 0usize;
@@ -424,7 +369,6 @@ fn inventory(surface: &SurfaceSpec, tree: &HarnessTree) -> String {
     format!("{}; {} always-on chars", bits.join(", "), always_on)
 }
 
-/// Read one `- **name**:` field out of an experience file.
 fn field(path: &Path, name: &str) -> String {
     let Ok(body) = std::fs::read_to_string(path) else {
         return String::new();
@@ -438,7 +382,6 @@ fn field(path: &Path, name: &str) -> String {
     String::new()
 }
 
-/// The per-run library root: `<base>/<benchmark>/k<k>-<variant>`.
 pub fn root_for(
     base: impl AsRef<Path>,
     benchmark: &str,
@@ -456,7 +399,6 @@ pub fn root_for(
     base.as_ref().join(benchmark).join(parts.join("-"))
 }
 
-/// Refuse a library entry that carries a grader verdict.
 pub fn assert_no_grader_verdicts(harness: &HarnessTree) -> Result<()> {
     crate::context::assert_tree_has_no_grader_verdicts(harness).map_err(HarnessError::from)
 }
@@ -556,7 +498,6 @@ mod tests {
         let regressions = std::fs::read_to_string(library.dir().join("REGRESSIONS.md")).unwrap();
         assert!(regressions.contains("`task-1`"));
         assert!(regressions.contains("25%"));
-        // An unknown task is not a regression; nothing is written for it.
         assert!(!library
             .retract_regression("task-never-run", 0.0, 1.0)
             .unwrap());

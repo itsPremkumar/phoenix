@@ -1,22 +1,3 @@
-//! Authenticated PCM voice transport.
-//!
-//! This is the transport boundary for realtime voice. It reuses Phoenix's configured STT
-//! client and keeps the existing HTTP status response at the same URL. Speech endpointing is
-//! bounded PCM energy detection.
-//!
-//! Wake-word recognition is a durable port of Alpha's `multimodal/wakeword.py`:
-//! `arm` opens a scored-frame session against the operator's wake-word scorer
-//! endpoint (`tools.realtime_voice.wake_word_endpoint`), every audio frame is
-//! scored, a wake latches until the score drops and hands the retained window
-//! to STT exactly once, and a session without a scorer honestly reports
-//! `not_configured` — never a fake armed state.
-//!
-//! Transcription walks Alpha's local fallback chain: the configured endpoint
-//! (T1) → keyless providers (T2: none ship for speech — recorded as an honest
-//! skip row) → a locally hosted gateway (`tools.stt_local_endpoint`, T3). Every
-//! hop is an attempt row `{tier, engine, error, detail, retryable}` carried on
-//! the transcript event.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::extract::{
@@ -41,7 +22,6 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/multimodal/voice", get(voice_route))
 }
 
-/// Preserve the existing HTTP GET response while negotiating a WebSocket on the same path.
 async fn voice_route(State(state): State<AppState>, request: Request) -> Response {
     let (mut parts, _body) = request.into_parts();
     let principal = parts
@@ -121,8 +101,6 @@ struct Conversation {
 
 async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: Principal) {
     let policy = state.config.tools.realtime_voice.clone();
-    // Enforce a time cap independent of a custom sample rate. This preserves the browser's
-    // 60-second capture ceiling and prevents an 8 kHz setting from doubling the allowed time.
     let max_utterance_bytes = policy
         .max_utterance_bytes
         .min(policy.sample_rate as usize * 2 * 60);
@@ -136,10 +114,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
     }
 
     let mut conversation: Option<Conversation> = None;
-    // The wake-word session: created by `arm`, fed by every audio frame, and
-    // dropped by `disarm` or `conversation_stop`. It is independent of the
-    // push-to-talk conversation — Alpha's wake session is always listening
-    // while armed.
     let mut wake_session: Option<WakeWordSession> = None;
     let mut state_name = "idle";
     while let Some(frame) = socket.next().await {
@@ -244,9 +218,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                         continue;
                     }
                 };
-                // The wake session listens independently of the push-to-talk
-                // conversation: an armed session scores every frame, and a
-                // wake hands its retained window to STT exactly once.
                 if let Some(session) = wake_session.as_mut() {
                     match phoenix_tools::wake_word::score_frame(
                         &WakeWordConfig {
@@ -264,10 +235,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                             Ok(event @ FrameEvent::Wake { .. }) => {
                                 state_name = "processing";
                                 if send_json(&mut socket, json!({"type":"status","state":"processing","event":"wake"})).await.is_err() { break; }
-                                // One STT handoff per wake: the retained
-                                // window goes to the fallback chain, and the
-                                // event carries the transcript or the error
-                                // without killing the session.
                                 let (result, attempts) =
                                     transcribe_with_fallback(&state, policy.sample_rate, &event.window_pcm()).await;
                                 session.clear_window();
@@ -308,9 +275,6 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                             }
                         },
                         Err(error) => {
-                            // A scorer failure must not kill the session; the
-                            // frame is counted as an unscored miss exactly
-                            // like Alpha logs a failed STT handoff.
                             if send_json(&mut socket, json!({"type":"score","error":error,"engine":"remote_scorer"})).await.is_err() { break; }
                         }
                     }
@@ -527,7 +491,6 @@ fn pcm_wav(sample_rate: u32, pcm: &[u8]) -> Result<Vec<u8>, String> {
     Ok(wav)
 }
 
-/// One hop of the speech fallback chain, in Alpha's `chain.py` row shape.
 fn stt_attempt_row(
     tier: &str,
     engine: &str,
@@ -544,17 +507,6 @@ fn stt_attempt_row(
     })
 }
 
-/// Transcribe one utterance by walking Alpha's local fallback chain:
-///
-/// * **T1** — the configured OpenAI-compatible STT endpoint;
-/// * **T2** — keyless network providers: none ship for speech, recorded as an
-///   honest skip row (Alpha's exact reason);
-/// * **T3** — a locally hosted gateway (`tools.stt_local_endpoint`), the
-///   Phoenix counterpart of Alpha's in-process faster-whisper tier.
-///
-/// Both retryable and deterministic failures advance, and every hop is an
-/// attempt row. When every tier is spent the error carries the attempt list,
-/// so the caller's failure event shows the whole walk.
 async fn transcribe_with_fallback(
     state: &AppState,
     sample_rate: u32,
@@ -566,7 +518,6 @@ async fn transcribe_with_fallback(
     let mut attempts: Vec<Value> = Vec::new();
     let policy = &state.config.tools.realtime_voice;
 
-    // T1: the configured endpoint.
     if state.config.tools.stt && endpoint_is_http(state.config.tools.stt_endpoint.as_deref()) {
         match transcribe_pcm_at(
             state.config.tools.stt_endpoint.as_deref(),
@@ -612,7 +563,6 @@ async fn transcribe_with_fallback(
         ));
     }
 
-    // T2: no keyless speech provider ships with Phoenix (Alpha's reason).
     attempts.push(stt_attempt_row(
         "T2",
         "(none)",
@@ -621,7 +571,6 @@ async fn transcribe_with_fallback(
         None,
     ));
 
-    // T3: the locally hosted gateway.
     if endpoint_is_http(policy.stt_local_endpoint.as_deref()) {
         match transcribe_pcm_at(
             policy.stt_local_endpoint.as_deref(),
@@ -668,7 +617,6 @@ async fn transcribe_with_fallback(
     )
 }
 
-/// Transcribe PCM16 through one explicit endpoint.
 async fn transcribe_pcm_at(
     endpoint: Option<&str>,
     model: &str,

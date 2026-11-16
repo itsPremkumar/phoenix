@@ -1,15 +1,3 @@
-//! The SurrealDB `StorageBackend`.
-//!
-//! Engine rules inherited from `phoenix-storage-surrealdb`:
-//! 1. A record id is never written into a query string — identifiers are bound
-//!    (UUIDs contain hyphens, which SurrealQL reads as graph arrows).
-//! 2. A per-statement failure is a failure: every result is `check()`ed.
-//!
-//! One commit = one transaction (`begin` → statements → `commit`): bump the
-//! `seq` counter, upsert entity rows, append one `durable_commit_log` record —
-//! all-or-nothing. Payload columns are JSON strings so reads deserialize into
-//! plain Rust row structs with no Surreal value-mapping surprises.
-
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -27,14 +15,10 @@ use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
-/// Where the durable datastore lives.
 #[derive(Debug, Clone)]
 pub enum SurrealEndpoint {
-    /// Embedded in-memory (`mem://`). Tests only — nothing survives the process.
     Memory,
-    /// Embedded SurrealKV datastore directory (pure Rust, the production default).
     Local { path: std::path::PathBuf },
-    /// A SurrealDB server over WebSocket, e.g. `ws://127.0.0.1:8000`.
     Remote { url: String },
 }
 
@@ -50,8 +34,6 @@ impl SurrealEndpoint {
 
 pub type Db = Surreal<Any>;
 
-// Row shapes: scalars as native columns, payloads as JSON strings.
-
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct ConversationBlob {
     id: String,
@@ -64,7 +46,7 @@ struct EntryBlob {
     seq: i64,
     idx: i64,
     conversation_id: String,
-    payload: String, // JSON: EntryRow minus seq
+    payload: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
@@ -88,7 +70,7 @@ struct DocumentHistoryBlob {
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct TaskBlob {
     id: String,
-    payload: String, // JSON: TaskRecord
+    payload: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
@@ -127,8 +109,6 @@ pub struct SurrealStorage {
 }
 
 impl SurrealStorage {
-    /// Open (and migrate) the datastore at `endpoint`, selecting namespace and
-    /// database. The schema applies idempotently on every open.
     pub async fn open(
         endpoint: SurrealEndpoint,
         namespace: &str,
@@ -208,7 +188,6 @@ async fn apply_schema(db: &Db) -> Result<(), StorageError> {
     "#;
     let mut response = db.query(statements).await.map_err(query_err)?;
     response.check().map_err(query_err)?;
-    // Initialize the seq counter if absent.
     let mut response = db
         .query("SELECT seq FROM durable_meta:global;")
         .await
@@ -226,7 +205,6 @@ async fn apply_schema(db: &Db) -> Result<(), StorageError> {
     Ok(())
 }
 
-// One transaction per commit: begin → statements → commit.
 macro_rules! tx_query {
     ($tx:expr, $sql:expr $(, $k:literal => $v:expr)* $(,)?) => {{
         $tx.query($sql)$(.bind(($k, $v)))*.await.map_err(query_err)?.check().map_err(query_err)?;
@@ -332,7 +310,6 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
     }
 
     for memo in &batch.memos {
-        // First committed wins: only create when absent.
         let blob = MemoBlob {
             task_id: memo.task_id.clone(),
             key: memo.key.clone(),
@@ -398,7 +375,6 @@ impl StorageBackend for SurrealStorage {
         if batch.is_empty() {
             return self.next_seq().await;
         }
-        // Submission idempotency pre-check (the UNIQUE index backs this up).
         for submission in &batch.submissions {
             if let Some(request_id) = &submission.request_id {
                 let mut response = self
@@ -556,7 +532,6 @@ impl StorageBackend for SurrealStorage {
             owner: owner.to_string(),
             expires_at: now + ttl_ms as i64,
         };
-        // Acquire only when absent or expired.
         let mut response = self
             .db
             .query(

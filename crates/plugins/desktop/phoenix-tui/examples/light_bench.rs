@@ -1,7 +1,3 @@
-//! Bench harness: score light-background palette candidates with the harmony
-//! analyzer. Run with:
-//!   cargo run -p phoenix-tui-style --example light_bench
-
 use phoenix_tui::palette::{parse_hex, to_hex, Palette, Role, ALL_ROLES};
 use phoenix_tui::style::{analyze_harmony, HarmonyReport, Oklab};
 
@@ -15,8 +11,6 @@ fn build(pairs: &[(Role, &str)]) -> Palette {
     palette
 }
 
-/// The current runtime behavior: hue-preserving HSL luminance flip of the
-/// dark-native defaults (mirrors theme_mode::flip_luminance).
 fn flipped_defaults() -> Palette {
     let mut palette = Palette::default();
     for role in ALL_ROLES.iter().copied() {
@@ -75,12 +69,6 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
     (to_u8(r1), to_u8(g1), to_u8(b1))
 }
 
-/// Hand-tuned light palette candidate.
-///
-/// Designed in Oklab: chromatic roles sit in a 0.11-0.18 chroma band with
-/// lightness 0.40-0.63 (delta-L >= 0.37 against white). CVD-confusable pairs
-/// (warning/error, system/queued, success/error) are separated by lightness,
-/// not hue, since hue is what deuteranopia/protanopia destroy.
 fn hand_tuned() -> Palette {
     build(&[
         (Role::User, "#1467c2"),
@@ -130,8 +118,6 @@ fn report(name: &str, palette: &Palette) -> HarmonyReport {
     report
 }
 
-/// Objective for the tuner: overall score with the summed criterion scores as
-/// a tiebreaker, so plateaus in the rounded overall score still make progress.
 fn objective(palette: &Palette) -> (u8, u32) {
     let report = analyze_harmony(palette, LIGHT_BG);
     let detail: u32 = report
@@ -142,20 +128,11 @@ fn objective(palette: &Palette) -> (u8, u32) {
     (report.score, detail)
 }
 
-/// Roles whose hue is a convention users rely on; the tuner may polish
-/// lightness/chroma freely but only nudge hue inside +/- this many degrees.
 const HUE_SLACK: f32 = 18.0;
 
-/// Deterministic coordinate descent over (L, C, hue) per role in Oklab.
-///
-/// This is "hand-tuned, then let the metric finish the job": the starting
-/// palette fixes each role's identity (hue family, rough emphasis) and the
-/// descent only polishes within those bounds, so the result stays a designed
-/// palette rather than whatever the scorer happens to like.
 fn tune(start: &Palette) -> Palette {
     let mut best = *start;
     let mut best_score = objective(&best);
-    // Fixed role order and step schedule keep this fully deterministic.
     let steps = [0.06f32, 0.03, 0.015, 0.008];
     for &step in &steps {
         let mut improved = true;
@@ -163,7 +140,6 @@ fn tune(start: &Palette) -> Palette {
             improved = false;
             for role in ALL_ROLES.iter().copied() {
                 if matches!(role, Role::UserText | Role::AiText | Role::HeaderSession) {
-                    // Body text stays near-neutral dark by design.
                     continue;
                 }
                 let anchor = Oklab::from_rgb(start.rgb(role));
@@ -190,7 +166,6 @@ fn tune(start: &Palette) -> Palette {
                         a: nc * nh.cos(),
                         b: nc * nh.sin(),
                     };
-                    // Respect hue identity for chromatic roles.
                     if anchor.chroma() > 0.04 && lab.chroma() > 0.04 {
                         let delta = (lab.hue_degrees() - anchor.hue_degrees()).rem_euclid(360.0);
                         let delta = delta.min(360.0 - delta);

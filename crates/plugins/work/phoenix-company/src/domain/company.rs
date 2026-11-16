@@ -1,5 +1,3 @@
-//! Company aggregate and organization domain models.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

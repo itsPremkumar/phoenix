@@ -1,6 +1,3 @@
-//! Loopback TCP forwarding through an HTTP/3 CONNECT proxy.
-//! Bearer credentials and optional proxy-specific metadata enter only via stdin.
-//! The listener survives transport loss; individual TCP streams are never replayed.
 use std::io::BufRead;
 use std::io::Write;
 use std::net::IpAddr;
@@ -46,32 +43,24 @@ use control::read_auth_token;
 use control::read_connect_headers;
 
 const PROXY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-// Bound decoded QPACK fields before h3 constructs its capacity-limited HeaderMap.
 const MAX_FIELD_SECTION_SIZE: u64 = 64 * 1024;
 
 #[derive(Debug, ClapArgs)]
 pub struct Args {
-    /// HTTPS origin of the HTTP/3 proxy.
     #[arg(long)]
     proxy_url: Url,
-    /// File containing one exact approved HTTPS proxy origin per line.
     #[arg(long)]
     proxy_origins_file: PathBuf,
-    /// CONNECT target authority, including a nonzero port.
     #[arg(long)]
     target: String,
     #[arg(long, default_value = "127.0.0.1:0")]
     listen_addr: SocketAddr,
-    /// Read the initial bearer from stdin.
     #[arg(long, default_value_t = false)]
     auth_token_stdin: bool,
-    /// Read replacement bearers from stdin and stop when the controlling pipe closes.
     #[arg(long, requires = "auth_token_stdin")]
     auth_token_updates_stdin: bool,
-    /// Read a JSON list of extension-header name/value pairs before the first bearer.
     #[arg(long, requires = "auth_token_stdin")]
     connect_headers_stdin: bool,
-    /// Emit credential-safe JSON diagnostics on stderr instead of human-readable errors.
     #[arg(long)]
     diagnostics_json: bool,
 }
@@ -223,7 +212,6 @@ pub async fn run(args: Args) -> Result<()> {
         let (ready, readiness) = oneshot::channel();
         let tunnel = async move {
             let connected = ProxyConnection::connect(&target, &config).await?;
-            // The line is the caller readiness contract, including the assigned port.
             writeln!(std::io::stdout(), "LISTENING {}", listener.local_addr()?)?;
             std::io::stdout().flush()?;
             let _ = ready.send(());
@@ -274,7 +262,6 @@ fn control_input(
 ) -> Result<(oneshot::Receiver<Result<HeaderMap>>, TokenStream)> {
     let (metadata, initial_metadata) = oneshot::channel();
     let (send, tokens) = mpsc::channel(1);
-    // Tokio's blocking stdin can prevent runtime shutdown after a proxy startup failure.
     std::thread::Builder::new()
         .name("masque-credentials".to_owned())
         .spawn(move || {
@@ -422,7 +409,6 @@ async fn serve(
                     &Code::Draining.into(),
                     format_args!("MASQUE HTTP/3 proxy is draining; reconnecting"),
                 );
-                // A refused new CONNECT is not replayed. Accepted streams keep their old transport.
                 tokio::spawn(async move {
                     tokio::select! {
                         _ = &mut driver => {},
@@ -433,7 +419,7 @@ async fn serve(
             }
             ProxyClosure::Closed(error) => {
                 driver.abort();
-                quic.close(/*error_code*/ 0_u8.into(), b"reconnecting");
+                quic.close( 0_u8.into(), b"reconnecting");
                 drop(endpoint);
                 diagnostics.report(
                     Phase::Transport,
@@ -454,7 +440,6 @@ async fn serve(
                 loop {
                     tokio::select! {
                         incoming = listener.accept() => {
-                            // Offline local connections fail promptly; their traffic is never queued or replayed.
                             let (socket, _) = incoming?;
                             drop(socket);
                         }

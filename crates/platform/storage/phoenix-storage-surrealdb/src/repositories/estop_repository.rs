@@ -1,5 +1,3 @@
-//! Emergency-stop sentinels persisted in the shared SurrealDB engine.
-
 use crate::{
     estop::{Estop, SCOPE_GLOBAL, SCOPE_OWNER, STATE_ACTIVE, STATE_CLEARED},
     EstopRepository,
@@ -95,8 +93,6 @@ impl EstopRepository for SurrealEstopRepository {
             .content(row.clone())
             .await;
         if let Err(error) = created {
-            // A concurrent raiser may have won the unique active-scope index. Return
-            // that canonical active record rather than failing an idempotent request.
             if let Some(existing) = self.active_estop(scope).await? {
                 return Ok(existing);
             }

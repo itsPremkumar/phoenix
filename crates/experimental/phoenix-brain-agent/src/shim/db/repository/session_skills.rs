@@ -1,18 +1,12 @@
-//! Session skills repository over `brain_session_skill` — which skills a
-//! session has already seen, and at which prompt-structure epoch, so the
-//! seen-skills registry survives restarts.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 use crate::shim::db::store::{value, BrainStore};
-/// One seen-skill row, as hydration returns it.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct SkillRow {
     pub session_id: String,
     pub slug: String,
     pub epoch: i64,
 }
-/// Seen-skill rows over `brain_session_skill`.
 pub struct SessionSkillsRepository {
     pool: BrainStore,
 }
@@ -20,7 +14,6 @@ impl SessionSkillsRepository {
     pub fn new(pool: BrainStore) -> Self {
         Self { pool }
     }
-    /// Record that a session saw a skill at a given prompt epoch.
     pub async fn record(
         &self,
         session_id: Uuid,
@@ -44,7 +37,6 @@ impl SessionSkillsRepository {
             .map_err(|e| format!("session skill record failed: {e}"))?;
         Ok(())
     }
-    /// Every seen-skill row, oldest first.
     pub async fn all(&self) -> Result<Vec<SkillRow>, String> {
         let mut response = self
             .pool

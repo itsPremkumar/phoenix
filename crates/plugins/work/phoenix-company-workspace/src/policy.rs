@@ -1,30 +1,16 @@
-//! Company policy and membership.
-//!
-//! A company carries its own operating envelope - autonomy tier, budget,
-//! approval threshold, allowed tools - and its own member roles. Policy is data
-//! per company, never a global switch, so two companies on one host can run at
-//! different autonomy levels.
-
 use serde::{Deserialize, Serialize};
 
-/// What a member is allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// Full control of the company.
     Owner,
-    /// Everything except deletion and ownership transfer.
     Admin,
-    /// Board and pods, no company settings.
     Manager,
-    /// Works the board and posts in rooms.
     Member,
-    /// Read-only.
     Viewer,
 }
 
 impl Role {
-    /// Parse a label.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "owner" => Self::Owner,
@@ -36,7 +22,6 @@ impl Role {
         })
     }
 
-    /// A stable label.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Owner => "owner",
@@ -47,7 +32,6 @@ impl Role {
         }
     }
 
-    /// Whether this role may perform one capability.
     pub fn allows(self, capability: Capability) -> bool {
         match capability {
             Capability::View => true,
@@ -64,23 +48,16 @@ impl Role {
     }
 }
 
-/// One guarded operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
-    /// Read any surface.
     View,
-    /// Change company settings, policy or membership.
     ManageCompany,
-    /// Create, move or assign cards.
     ManageBoard,
-    /// Post in a room.
     PostMessage,
-    /// Open or conclude a group session.
     RunSession,
 }
 
 impl Capability {
-    /// A stable label used in errors and audit entries.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::View => "view",
@@ -92,30 +69,20 @@ impl Capability {
     }
 }
 
-/// A human member of one company.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
-    /// Stable member id.
     pub id: String,
-    /// Display name.
     pub name: String,
-    /// Role.
     pub role: Role,
 }
 
-/// A company's operating envelope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CompanyPolicy {
-    /// T1_supervised, T2_collaborative or T3_autonomous.
     pub autonomy_tier: String,
-    /// Daily spend ceiling in USD.
     pub daily_budget_usd: f64,
-    /// Spend that needs human approval.
     pub approval_threshold_usd: f64,
-    /// Tools the company may use. Empty means the inherited set.
     pub allowed_tools: Vec<String>,
-    /// Whether a card must pass review before Done.
     pub require_review_before_done: bool,
 }
 
@@ -132,7 +99,6 @@ impl Default for CompanyPolicy {
 }
 
 impl CompanyPolicy {
-    /// Validate the envelope.
     pub fn validate(&self) -> Result<(), String> {
         let tiers = ["T1_supervised", "T2_collaborative", "T3_autonomous"];
         if !tiers.contains(&self.autonomy_tier.as_str()) {

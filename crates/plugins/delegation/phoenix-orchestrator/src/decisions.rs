@@ -1,38 +1,19 @@
-//! The typed decision models.
-//!
-//! A decision is made under a model, and the model decides what an answer is allowed to
-//! look like. A choice names one of a fixed set of options; a score falls inside a fixed
-//! range; a noul is an abstention and carries no answer at all.
-//!
-//! The point of typing the answer is that a decision cannot be read back as if it had
-//! been made under a different model. A score of `0.8` is not a choice of `"0.8"`, and a
-//! choice of `"yes"` is not a noul that happens to have a value. The record carries the
-//! model it was made under, and a reader that asks for a different model is told so.
-
 use serde::{Deserialize, Serialize};
 
-/// The model a decision is made under.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionModel {
-    /// Pick exactly one of the named options.
     Choice {
-        /// The options that may be picked.
         options: Vec<String>,
     },
-    /// Give a score inside the range.
     Score {
-        /// The lowest score the model admits.
         min: f64,
-        /// The highest score the model admits.
         max: f64,
     },
-    /// Abstain. No answer is given.
     Noul,
 }
 
 impl DecisionModel {
-    /// The stable wire name of the model's kind.
     pub fn kind(&self) -> &'static str {
         match self {
             DecisionModel::Choice { .. } => "choice",
@@ -42,20 +23,15 @@ impl DecisionModel {
     }
 }
 
-/// The answer to a decision.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum DecisionAnswer {
-    /// One of the model's options.
     Choice(String),
-    /// A score inside the model's range.
     Score(f64),
-    /// No answer.
     Noul,
 }
 
 impl DecisionAnswer {
-    /// The stable wire name of the answer's kind.
     pub fn kind(&self) -> &'static str {
         match self {
             DecisionAnswer::Choice(_) => "choice",
@@ -65,94 +41,53 @@ impl DecisionAnswer {
     }
 }
 
-/// Why a decision was refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum DecisionRefusal {
-    /// The choice model has no options, so nothing can be picked.
     EmptyChoice,
-    /// The answer is not one of the model's options.
     UnknownOption {
-        /// The option that was named.
         option: String,
     },
-    /// The score is outside the model's range.
     ScoreOutOfRange {
-        /// The score that was given.
         score: f64,
-        /// The lowest score the model admits.
         min: f64,
-        /// The highest score the model admits.
         max: f64,
     },
-    /// The answer does not belong to the model.
     ModelMismatch {
-        /// The kind of answer the model admits.
         expected: String,
-        /// The kind of answer that was given.
         got: String,
     },
-    /// A model that abstains was given an answer.
     AbstainedWithAnswer,
-    /// The confidence is not a number between zero and one.
     InvalidConfidence {
-        /// The confidence that was given.
         confidence: f64,
     },
-    /// The threshold is not a number between zero and one.
     InvalidThreshold {
-        /// The threshold that was given.
         threshold: f64,
     },
 }
 
-/// A decision that was made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRecord {
-    /// The model the decision was made under.
     pub model: DecisionModel,
-    /// The answer that was given.
     pub answer: DecisionAnswer,
-    /// Why the decision is valid.
     pub reason: String,
 }
 
 impl DecisionRecord {
-    /// Whether the decision was made under the given model.
-    ///
-    /// The comparison is on the kind, not on the contents: a choice over a different set
-    /// of options is still a choice, and the reader that wants to know the options gets
-    /// them from the record.
     pub fn is_under(&self, model: &DecisionModel) -> bool {
         self.model.kind() == model.kind()
     }
 }
 
-/// A decision and the confidence it was made with.
-///
-/// A decision that arrived with low confidence is not thrown away and it is not acted on
-/// either: it falls back to a deterministic answer, and the record says which answer was
-/// taken and why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GatedDecision {
-    /// The decision that was made.
     pub record: DecisionRecord,
-    /// The confidence the answer came with.
     pub confidence: f64,
-    /// Whether the confidence was high enough for the decision to stand.
     pub accepted: bool,
-    /// The decision that was actually taken, when the confidence was too low.
     pub fallback: Option<DecisionRecord>,
-    /// Why.
     pub reason: String,
 }
 
-/// Make a decision under a model, gated by the confidence it came with.
-///
-/// `threshold` is the confidence the decision has to reach to stand. Below it the
-/// fallback is taken: the fallback the caller named, if it names one and it fits the
-/// model, and otherwise an abstention. An abstention is the deterministic fallback when
-/// the caller names none, because "not enough confidence to decide" is a decision too.
 pub fn decide_gated(
     model: &DecisionModel,
     answer: &DecisionAnswer,
@@ -195,10 +130,6 @@ pub fn decide_gated(
     })
 }
 
-/// Make a decision under a model.
-///
-/// The answer is checked against the model before the decision is recorded. A decision
-/// that does not fit its model is refused rather than recorded and explained later.
 pub fn decide(
     model: &DecisionModel,
     answer: &DecisionAnswer,
@@ -372,7 +303,6 @@ mod tests {
         assert!(!gated.accepted);
         let fallback = gated.fallback.expect("the fallback was taken");
         assert_eq!(fallback.answer, DecisionAnswer::Noul);
-        // The answer that was refused is still recorded: it is not hidden.
         assert_eq!(gated.record.answer, DecisionAnswer::Choice("ship".into()));
     }
 

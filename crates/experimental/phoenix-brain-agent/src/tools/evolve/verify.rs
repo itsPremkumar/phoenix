@@ -1,68 +1,31 @@
-//! Integrity verification for downloaded release assets (OC-03).
-//!
-//! Every release publishes a `SHA256SUMS` asset (`.github/workflows/release.yml`
-//! runs `sha256sum *.tar.gz *.zip > SHA256SUMS`). The updater must verify the
-//! downloaded archive against it before swapping the running binary, or a
-//! compromised release, a stolen release token, or a hijacked
-//! `browser_download_url` becomes code execution on the next auto-update. The
-//! only prior check was a `--version` health probe, which a hostile binary
-//! passes trivially.
-//!
-//! This fails closed: a missing SHA256SUMS asset, a missing entry for the
-//! asset, a download served from an unexpected host, or a digest mismatch all
-//! refuse the swap.
-
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-/// Hosts a release asset may legitimately be served from. GitHub browser
-/// download URLs live on github.com and redirect to
-/// objects.githubusercontent.com; pinning to these stops a release JSON whose
-/// `browser_download_url` points off-GitHub from being fetched at all.
 const ALLOWED_HOSTS: &[&str] = &["github.com", "objects.githubusercontent.com"];
 
-/// Attempts for one release-asset GET before giving up (#2229).
-///
-/// `/evolve` fetches the platform archive first and the 514 byte `SHA256SUMS`
-/// second. One dropped connection on that second request used to abort an
-/// update whose 46 MB archive had already come down over the same route.
 pub(crate) const FETCH_ATTEMPTS: u32 = 3;
 
-/// Wait between those attempts: long enough for a dropped packet to clear,
-/// short enough that a real retry stays invisible to the user.
 pub(crate) const FETCH_BACKOFF: Duration = Duration::from_millis(400);
 
-/// Why verification refused, split by what the user should do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VerifyFailure {
-    /// The fetch never completed: a transport error, or a 5xx/429 that survived
-    /// the retry budget. The release may be fine, so the advice is to retry.
     Transient(String),
-    /// The bytes are wrong or the release cannot be verified. Retrying cannot
-    /// help and the swap must never happen.
     Integrity(String),
 }
 
 impl VerifyFailure {
-    /// The underlying reason, without the advice wrapper.
     pub(crate) fn message(&self) -> &str {
         match self {
             Self::Transient(m) | Self::Integrity(m) => m,
         }
     }
 
-    /// True when the same request could succeed later.
     pub(crate) fn is_transient(&self) -> bool {
         matches!(self, Self::Transient(_))
     }
 }
 
-/// The user-facing text for a failed verification.
-///
-/// Only a retry-exhausted transport failure points at `/evolve`; an integrity
-/// failure keeps the hard refusal, because re-running cannot fix a bad digest
-/// and a release with no `SHA256SUMS` entry stays unverifiable forever.
 pub(crate) fn failure_message(failure: &VerifyFailure) -> String {
     match failure {
         VerifyFailure::Transient(msg) => format!(
@@ -74,11 +37,6 @@ pub(crate) fn failure_message(failure: &VerifyFailure) -> String {
     }
 }
 
-/// GET a release asset with a bounded retry (#2229).
-///
-/// Retries transport failures and 5xx/429 responses. Any other status comes
-/// back untouched so a 404 fails fast instead of burning the budget on an asset
-/// that is simply not published.
 pub(crate) async fn get_with_retry(
     client: &reqwest::Client,
     url: &str,
@@ -104,15 +62,10 @@ pub(crate) async fn get_with_retry(
     ))
 }
 
-/// True when `url` is an https URL whose host we trust to serve a release asset.
 pub(crate) fn is_allowed_download_host(url: &str) -> bool {
     is_allowed_download_host_with(url, ALLOWED_HOSTS)
 }
 
-/// [`is_allowed_download_host`] with an injectable allowlist, so tests can
-/// point verification at a loopback stub. Production only ever passes
-/// `ALLOWED_HOSTS`, which holds no loopback entry, so the plain-http exemption
-/// below is unreachable outside tests.
 pub(crate) fn is_allowed_download_host_with(url: &str, allowed: &[&str]) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
@@ -129,12 +82,10 @@ pub(crate) fn is_allowed_download_host_with(url: &str, allowed: &[&str]) -> bool
     parsed.scheme() == "https" || is_loopback_host(host)
 }
 
-/// Loopback hosts, reachable only through an injected allowlist (tests).
 fn is_loopback_host(host: &str) -> bool {
     host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
 }
 
-/// The `SHA256SUMS` asset's download URL, if the release publishes one.
 fn sha256sums_url(release: &Value) -> Option<String> {
     release["assets"].as_array()?.iter().find_map(|a| {
         if a["name"].as_str()? == "SHA256SUMS" {
@@ -145,7 +96,6 @@ fn sha256sums_url(release: &Value) -> Option<String> {
     })
 }
 
-/// Lowercase hex SHA-256 of `bytes`.
 fn hex_sha256(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
@@ -156,9 +106,6 @@ fn hex_sha256(bytes: &[u8]) -> String {
     out
 }
 
-/// The expected digest for `asset_name` from a `sha256sum`-format document, or
-/// None when the file has no entry for it. Lines are `<64 hex>  <filename>`;
-/// the filename may carry a leading `*` in binary mode.
 pub(crate) fn expected_digest(sums_text: &str, asset_name: &str) -> Option<String> {
     for line in sums_text.lines() {
         let mut parts = line.split_whitespace();
@@ -171,8 +118,6 @@ pub(crate) fn expected_digest(sums_text: &str, asset_name: &str) -> Option<Strin
     None
 }
 
-/// Verify `archive_bytes` against the release's SHA256SUMS entry for
-/// `asset_name`. Fails closed on every uncertainty.
 pub(super) async fn verify_asset_checksum(
     client: &reqwest::Client,
     release: &Value,
@@ -183,8 +128,6 @@ pub(super) async fn verify_asset_checksum(
         .await
 }
 
-/// [`verify_asset_checksum`] with an injectable host allowlist, so tests can
-/// drive the real fetch and retry path against a loopback stub.
 pub(crate) async fn verify_asset_checksum_with_hosts(
     client: &reqwest::Client,
     release: &Value,
@@ -233,8 +176,6 @@ pub(crate) async fn verify_asset_checksum_with_hosts(
     }
 }
 
-/// The filename portion of a release download URL, used to match its
-/// SHA256SUMS line.
 pub(crate) fn asset_basename(url: &str) -> Option<String> {
     url.rsplit('/')
         .next()
@@ -242,12 +183,9 @@ pub(crate) fn asset_basename(url: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// True when the current process runs as root (euid 0). Unix only; false
-/// elsewhere, where this specific root-swap concern does not arise.
 pub(super) fn running_as_root() -> bool {
     #[cfg(unix)]
     {
-        // SAFETY: geteuid() always succeeds and has no preconditions.
         unsafe { libc::geteuid() == 0 }
     }
     #[cfg(not(unix))]

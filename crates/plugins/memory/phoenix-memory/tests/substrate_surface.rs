@@ -1,6 +1,3 @@
-//! End-to-end integration tests for the Phoenix Agentic Memory surface over the
-//! canonical SurrealDB 4 `MemorySubstrate`.
-
 use std::sync::Arc;
 
 use phoenix_memory::benchmark::run_strategy_benchmark;
@@ -46,7 +43,6 @@ fn surreal_substrate_tools_reconcile_trace_forget_and_isolate_owners() {
 
 async fn surreal_substrate_tools_body() {
     let alice = surreal_service("alice").await;
-    // Share the underlying engine so owner isolation is tested on one DB!
     let bob_shared = alice.for_owner("bob");
 
     let remember = MemoryRememberTool::new(alice.clone());
@@ -57,7 +53,6 @@ async fn surreal_substrate_tools_body() {
     let inspect = MemoryInspectTool::new(alice.clone());
     let forget = MemoryForgetTool::new(alice.clone());
 
-    // 1. First write with `about = "postgres"` commits.
     let out1 = remember
         .execute(&json!({
             "content": "Postgres listens on port 5432 in staging",
@@ -73,7 +68,6 @@ async fn surreal_substrate_tools_body() {
     assert_eq!(s1["reconcile_action"], json!("committed"));
     assert_eq!(s1["deduplicated"], json!(false));
 
-    // 2. Identical write with `about = "postgres"` skips.
     let out_dup = remember
         .execute(&json!({
             "content": "  postgres   listens on port 5432 in staging ",
@@ -88,7 +82,6 @@ async fn surreal_substrate_tools_body() {
     assert_eq!(s_dup["deduplicated"], json!(true));
     assert_eq!(s_dup["record_id"], json!(id1));
 
-    // 3. Same-pillar differing write supersedes `id1`.
     let out2 = remember
         .execute(&json!({
             "content": "Postgres listens on port 5433 in staging after failover",
@@ -103,7 +96,6 @@ async fn surreal_substrate_tools_body() {
     assert_eq!(s2["reconcile_action"], json!("superseded"));
     assert_eq!(s2["superseded_id"], json!(id1));
 
-    // 4. Authoritative upload on same subject conflicts with experiential `id2` -> uncertainty!
     let out_up = upload
         .execute(&json!({
             "title": "postgres",
@@ -115,7 +107,6 @@ async fn surreal_substrate_tools_body() {
     assert_eq!(s_up["reconcile_action"], json!("uncertainty"));
     assert!(s_up["uncertainty_id"].as_str().is_some());
 
-    // 5. Recall records a `recalled` trace edge and inspect reports it.
     let out_rec = recall
         .execute(&json!({
             "query": "Postgres port PgBouncer",
@@ -138,7 +129,6 @@ async fn surreal_substrate_tools_body() {
         "recall must record a trace edge visible in inspect"
     );
 
-    // 6. Working context + memory_context + memory_reflect.
     let out_ctx_write = remember
         .execute(&json!({
             "content": "Investigating PgBouncer connection pool exhaustion",
@@ -164,7 +154,6 @@ async fn surreal_substrate_tools_body() {
         .expect("traced_queries")
         .is_empty());
 
-    // 7. Cross-owner isolation: Bob cannot inspect or forget Alice's record.
     let bob_inspect = MemoryInspectTool::new(bob_shared.clone());
     let bob_forget = MemoryForgetTool::new(bob_shared.clone());
     assert!(
@@ -180,7 +169,6 @@ async fn surreal_substrate_tools_body() {
             .is_error
     );
 
-    // 8. Soft-forget on SurrealDB sets state = "forgotten" and keeps record inspectable.
     let out_forget = forget.execute(&json!({ "record_id": id2 })).await;
     assert!(
         !out_forget.is_error,
@@ -197,7 +185,6 @@ async fn surreal_substrate_tools_body() {
         json!("forgotten")
     );
 
-    // 9. Lifecycle pass and strategy benchmark run cleanly over the same substrate.
     let pass = run_owner_pass(alice.repository(), "alice", TOOL_SCOPE)
         .await
         .expect("lifecycle pass");

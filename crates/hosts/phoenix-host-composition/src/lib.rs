@@ -1,12 +1,3 @@
-//! Phoenix's host composition root: the one place that assembles the linked plugin host,
-//! the tool policy and the bounded tool registry from operator configuration.
-//!
-//! Extracted from the CLI (plan §10.3) so composition is inspectable and testable away from
-//! the process entry points. Tool discovery stays closed unless the operator asked for it:
-//! filesystem tools require a workspace root, writes require `security.read_only = false`,
-//! and the shell requires both `security.allow_shell = true` and a bounded
-//! `[tools] shell_allowlist`.
-
 pub mod usage;
 
 pub use usage::StoreUsageSink;
@@ -16,10 +7,6 @@ use std::sync::Arc;
 use phoenix_config::Config;
 use phoenix_storage_surrealdb::Store;
 
-/// The declarative package registry root.
-///
-/// The registry lives beside the Phoenix home so it survives a workspace change, and falls
-/// back to the working directory when no home is configured.
 pub fn registry_root() -> std::path::PathBuf {
     if let Ok(home) = std::env::var("PHOENIX_HOME") {
         return std::path::PathBuf::from(home).join("plugins");
@@ -38,11 +25,6 @@ pub fn registry_root() -> std::path::PathBuf {
     std::path::PathBuf::from(".phoenix").join("plugins")
 }
 
-/// Load the layered execpolicy `.rules` files that apply to this machine.
-///
-/// `--ignore-rules` skips the user and project layers while the operator (system) layer always
-/// applies. Parse failures degrade to no file rules with a warning, matching Codex; failures to
-/// read a rules file or directory are hard errors.
 pub fn load_exec_policy(
     ignore_user_and_project: bool,
 ) -> Result<(phoenix_security::execpolicy::Policy, Vec<String>), String> {
@@ -59,16 +41,6 @@ pub fn load_exec_policy(
     Ok((loaded.policy, loaded.warnings))
 }
 
-/// Build the trust dispatcher from the configured gate matrix.
-///
-/// The gate is off by default. When it is on, a capability that the matrix does not
-/// classify is **forbidden at every origin**, so the operator has to say what each
-/// capability is allowed to do before anything runs.
-///
-/// A malformed requirement is a configuration error rather than a silent fallback: an
-/// unrecognised word in the gate is far more likely to be a typo than an intention, and
-/// a typo that silently became "ask" would hide a permission the operator meant to
-/// forbid.
 fn build_gate(
     gate: &phoenix_config::GateConfig,
 ) -> Result<Option<Arc<phoenix_security::trust::Dispatcher>>, String> {
@@ -104,7 +76,6 @@ fn build_gate(
     ))))
 }
 
-/// Translate validated configuration into the built-in tool policy.
 pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyConfig, String> {
     let max_auto_risk = match config.security.max_auto_risk.trim() {
         "" => None,
@@ -112,8 +83,6 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             format!("security.max_auto_risk `{value}` is not a valid risk level")
         })?),
     };
-    // The `auto` mode's ceiling is its own. It is not the base policy's ceiling,
-    // because that one applies in every mode.
     let auto_mode_max_risk = match config.permissions.auto_max_risk.as_deref() {
         None => None,
         Some(value) => Some(phoenix_core::RiskLevel::parse(value.trim()).ok_or_else(|| {
@@ -223,10 +192,6 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
     })
 }
 
-/// Build the tool search configuration from `[tools]`.
-///
-/// An unrecognised mode is a configuration error rather than a silent fallback: an operator
-/// who asked for the bridge and did not get it would have no way to tell.
 pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchConfig, String> {
     let mode =
         phoenix_tools::ToolSearchMode::parse(config.tools.tool_search.trim()).ok_or_else(|| {
@@ -244,11 +209,6 @@ pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchCo
     })
 }
 
-/// Build the Code Mode configuration from `[code_mode]`.
-///
-/// An unrecognised mode is a configuration error rather than a silent fallback, for the
-/// same reason as the tool search mode: an operator who asked for `full` and got `off`
-/// would have no way to tell.
 pub fn code_mode_config(config: &Config) -> Result<phoenix_tools::CodeModeConfig, String> {
     let mode =
         phoenix_tools::CodeModeMode::parse(config.code_mode.mode.trim()).ok_or_else(|| {
@@ -266,7 +226,6 @@ pub fn code_mode_config(config: &Config) -> Result<phoenix_tools::CodeModeConfig
     })
 }
 
-/// The scheduler configuration from `[scheduler]`.
 pub fn scheduler_config(config: &Config) -> phoenix_scheduler::SchedulerConfig {
     phoenix_scheduler::SchedulerConfig {
         max_parallel_jobs: config.scheduler.max_parallel_jobs.max(1),
@@ -277,7 +236,6 @@ pub fn scheduler_config(config: &Config) -> phoenix_scheduler::SchedulerConfig {
     }
 }
 
-/// The operator-defined toolsets, in configuration order.
 pub fn custom_toolsets(config: &Config) -> Vec<phoenix_tools::Toolset> {
     config
         .toolsets
@@ -298,12 +256,6 @@ pub fn custom_toolsets(config: &Config) -> Vec<phoenix_tools::Toolset> {
         .collect()
 }
 
-/// Build the containment policy from `[security]` configuration.
-///
-/// Workspace-write roots are the configured `workspace_roots`, the current directory, the system
-/// temp directory (unless `sandbox_exclude_tmpdir`) and any `sandbox_writable_roots`; every entry
-/// is canonicalized so the platform ACLs, binds and profiles target real paths. The allowed-host
-/// list is attached by [`sandbox_policy_with_proxy`] together with the running proxy.
 pub fn sandbox_policy(config: &Config) -> Result<phoenix_sandbox::SandboxPolicy, String> {
     let mut policy = match config.security.sandbox_mode {
         phoenix_sandbox::SandboxScope::ReadOnly => phoenix_sandbox::SandboxPolicy::read_only(),
@@ -351,7 +303,6 @@ pub fn sandbox_policy(config: &Config) -> Result<phoenix_sandbox::SandboxPolicy,
     Ok(policy)
 }
 
-/// A running proxy kept alive for the whole process; the handle owns the accept loop.
 struct ProxyBundle {
     handle: phoenix_sandbox::proxy::ProxyHandle,
     env: Vec<(String, String)>,
@@ -359,17 +310,6 @@ struct ProxyBundle {
 
 static PROXY: tokio::sync::OnceCell<Option<ProxyBundle>> = tokio::sync::OnceCell::const_new();
 
-/// The containment policy plus the environment sandboxed children need.
-///
-/// When `os_enforced` is active and an allowed-host list is configured, the local default-deny
-/// proxy is started (once per process) and children are pointed at it through the proxy
-/// environment.
-///
-/// The proxy's allow and deny lists are the union of the configured hosts and the
-/// `network_rule` entries of the execpolicy, so a rule the operator wrote in
-/// `rules.d` is enforced rather than merely recorded. `ignore_user_and_project` skips
-/// the user and project rule layers, exactly as `--ignore-rules` does for the
-/// per-command rules.
 pub async fn sandbox_policy_with_proxy(
     config: &Config,
     ignore_user_and_project: bool,
@@ -414,17 +354,10 @@ pub async fn sandbox_policy_with_proxy(
     Ok((policy, Vec::new()))
 }
 
-/// The allow and deny lists the network proxy enforces.
-///
-/// The configured hosts and the execpolicy's `network_rule` entries are merged. A
-/// `forbidden` network rule always wins over an allowance, so an operator who wrote
-/// one can be certain it is not overridden by a broader allow.
 fn network_hosts(
     config: &Config,
     ignore_user_and_project: bool,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    // The operator layer always applies; the user and project layers do too, because a
-    // network rule is a rule about the network rather than about one command.
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let dirs = phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
     if dirs.is_empty() {
@@ -441,10 +374,6 @@ fn network_hosts(
     ))
 }
 
-/// Merge the configured hosts with the execpolicy's compiled network domains.
-///
-/// The merge is the whole point of the feature: a `network_rule` the operator wrote
-/// has to reach the proxy, and a denial has to beat an allowance.
 pub(crate) fn merge_network_hosts(
     configured_allowed: &[String],
     policy: &phoenix_security::execpolicy::Policy,
@@ -457,16 +386,10 @@ pub(crate) fn merge_network_hosts(
         }
     }
     let denied = rule_denied;
-    // A host that is denied is removed from the allowlist, so the two lists cannot
-    // contradict each other.
     allowed.retain(|host| !denied.contains(host));
     (allowed, denied)
 }
 
-/// Load the enabled declarative packages from the plugin registry.
-///
-/// A package that the operator enabled is returned with the activation it was given: the
-/// grants recorded when it was enabled, and nothing more.
 fn load_registry_packages() -> Vec<(
     String,
     phoenix_plugins::PackageManifest,
@@ -481,9 +404,6 @@ fn load_registry_packages() -> Vec<(
         if !package.enabled {
             continue;
         }
-        // A package whose permissions are not all granted is refused rather than mounted.
-        // Mounting it would fail the whole host, and one broken package must not keep Phoenix
-        // from starting.
         let granted: std::collections::BTreeSet<&String> =
             package.granted_permissions.iter().collect();
         let missing: Vec<&String> = package
@@ -507,11 +427,6 @@ fn load_registry_packages() -> Vec<(
     loaded
 }
 
-/// Build the guardian's approval reviewer when the operator enabled it.
-///
-/// The reviewer decides approval requests before they reach an operator, exactly like the
-/// upstream guardian: an approved call runs, a rejected call is denied, and a reviewer that
-/// cannot answer denies. The decision is fail-closed.
 pub fn guardian_approval_reviewer(
     config: &Config,
     models: &phoenix_models::ModelRouter,
@@ -544,13 +459,6 @@ pub fn guardian_approval_reviewer(
     Some(reviewer)
 }
 
-/// Build the acceptance verifier plugin from operator configuration.
-///
-/// The operator configures acceptance recipes on `[orchestrator.verification_recipes]`;
-/// when none are configured the mounted verifier is fail-closed (zero evidence, so a
-/// task's acceptance gate never passes on model prose alone). An invalid recipe fails
-/// before the host activates, matching configuration-time failure rather than a runtime
-/// silent fallback.
 fn acceptance_verifier_plugin(
     config: &Config,
 ) -> Result<
@@ -580,10 +488,6 @@ fn acceptance_verifier_plugin(
     )?)
 }
 
-/// Assemble the linked plugin host and the bounded tool registry for one process.
-///
-/// The execpolicy `.rules` layers are loaded here and travel to every registry built from the
-/// same policy, so `shell_exec` decisions honor them in the server and in `exec`.
 pub async fn build_tooling(
     config: &Config,
     store: Store,
@@ -599,8 +503,6 @@ pub async fn build_tooling(
     build_tooling_with(config, store, ignore_rules, Vec::new()).await
 }
 
-/// [`build_tooling`] with host-constructed linked plugins appended (e.g. the
-/// durable harness, which needs the model router built by the caller).
 pub async fn build_tooling_with(
     config: &Config,
     store: Store,
@@ -620,9 +522,6 @@ pub async fn build_tooling_with(
     let (sandbox_policy, sandbox_env) = sandbox_policy_with_proxy(config, ignore_rules).await?;
     tool_policy.sandbox_policy = sandbox_policy;
     tool_policy.sandbox_env = sandbox_env;
-    // Durable memory backs the `memory_read`/`memory_write` tools. The embedder the
-    // configuration names makes the semantic half of hybrid retrieval work; the local
-    // embedder is the fallback when no provider is configured.
     let memory_plugin_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == phoenix_memory::MemoryPlugin::ID);
@@ -687,17 +586,12 @@ pub async fn build_tooling_with(
         );
         tool_policy.memory = Some(memory);
     }
-    // The store records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
-    // The scheduler backs the `cronjob_manage` tool, which manages the jobs that run
-    // unattended.
     let scheduler = std::sync::Arc::new(phoenix_scheduler::Scheduler::new(
         store.clone(),
         scheduler_config(config),
     ));
     tool_policy.scheduler = Some(scheduler.clone());
-    // The shell tools run in the configured environment. With nothing configured, the
-    // environment is the local machine and the local containment still applies.
     if !config.environments.environments.is_empty() {
         match config.environments.default_environment() {
             Ok(environment) => {
@@ -714,8 +608,6 @@ pub async fn build_tooling_with(
             }
         }
     }
-    // The external plugins run as their own processes. A plugin that will not start is
-    // reported and skipped: one broken plugin must not take the whole catalogue down.
     let mut external_plugin_statuses = Vec::new();
     if let Some(directory) = phoenix_plugins::default_plugin_directory() {
         let (manifests, issues) = phoenix_plugins::discover_report(&directory);
@@ -758,12 +650,6 @@ pub async fn build_tooling_with(
             )),
         )?;
     }
-    // Multi-company workspace: companies, bots, projects, board and rooms.
-    // It owns /api/plugins/phoenix.company.workspace/v1 and restores its
-    // snapshots from the primary store's key/value area on activation.
-    //
-    // The bot service is how a company's employees become bot profiles, so the
-    // workspace's roster and the Bots view are the same bots.
     let bot_repository = std::sync::Arc::new(phoenix_bot::SurrealBotStore::new(
         store.repositories().bots.clone(),
     ));
@@ -825,8 +711,6 @@ pub async fn build_tooling_with(
         let was_configured = plugin_config.contains_key(&manifest.id);
         let activation = plugin_config.entry(manifest.id).or_default();
         if !was_configured {
-            // These guards were not installed in the legacy default runner. They are available
-            // through the plugin system without silently changing existing run behavior.
             activation.enabled = false;
         }
         activation
@@ -853,9 +737,6 @@ pub async fn build_tooling_with(
             &mut linked_plugins,
             &mut plugin_config,
             phoenix_agent::delegation::DelegationRegistryPlugin::new(
-                // Each plugin host owns its provider catalog. The global handle remains for
-                // compatibility-only AgentRunner constructors, but must not couple server
-                // instances or let one host's plugin lifecycle mutate another's routes.
                 Arc::new(phoenix_agent::delegation::DelegationRegistry::new()),
             ),
         )?;
@@ -874,8 +755,6 @@ pub async fn build_tooling_with(
         &mut plugin_config,
         phoenix_bot::modes::BotFocusModeRegistryPlugin::new(bot_modes.clone()),
     )?;
-    // Built-in behavior modes contribute bounded prompt focus only. They never alter host tools,
-    // permissions, budgets, or approval requirements, and bot profiles must opt into a mode.
     for (id, instruction) in [
         (
             "planning",
@@ -897,8 +776,6 @@ pub async fn build_tooling_with(
         let mode = Arc::new(phoenix_bot::modes::StaticBotFocusMode::new(id, instruction)?);
         let plugin = phoenix_bot::modes::BotFocusModePlugin::new(mode, bot_modes.clone())?;
         let mode_id = phoenix_plugins::PhoenixPlugin::manifest(&plugin).id;
-        // Built-ins are available by default, while an operator's explicit disable is respected.
-        // Registering this in-process contribution does not require a host-service permission.
         let explicitly_disabled = plugin_config
             .get(&mode_id)
             .is_some_and(|activation| !activation.enabled);
@@ -908,8 +785,6 @@ pub async fn build_tooling_with(
         }
         linked_plugins.register(Arc::new(plugin))?;
     }
-    // Built-in presets remain available by default. Explicit plugin configuration may disable
-    // an individual contribution; every enabled contribution shares the host extension catalog.
     for preset in phoenix_agent::presets::PRESETS {
         let extension: Arc<dyn phoenix_agent::SubagentExtension> =
             Arc::new(phoenix_agent::presets::PresetExtension(*preset));
@@ -938,8 +813,6 @@ pub async fn build_tooling_with(
         linked_plugins.register(Arc::new(phoenix_tools::FilesystemPlugin::with_policy(
             &tool_policy,
         )?))?;
-        // Workspace roots have historically enabled read-only filesystem tools. Preserve that
-        // local behavior while keeping the grant narrowly scoped to registering linked tools.
         plugin_config
             .entry(filesystem_plugin_id.into())
             .or_insert_with(|| {
@@ -948,8 +821,6 @@ pub async fn build_tooling_with(
                 activation
             });
     }
-    // These feature tools remain mounted by default and retain their existing tool policy; each
-    // bundle now has an explicit lifecycle/configuration boundary.
     add_builtin_tool_plugin(
         &mut linked_plugins,
         &mut plugin_config,
@@ -1046,10 +917,6 @@ pub async fn build_tooling_with(
         linked_plugins.register(plugin)?;
     }
     let mut plugin_host = phoenix_plugins::PluginHost::new();
-    // Host-owned capability seams. Definitions are host authority: plugins provide
-    // implementations against them, and a missing provider fails activation or
-    // consumption instead of silently defaulting. The `verifier` seam binds the
-    // acceptance-evidence provider used by agent and Kanban task completion.
     if !plugin_host
         .kernel()
         .seams
@@ -1067,11 +934,8 @@ pub async fn build_tooling_with(
             ))
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     }
-    // Declarative packages from the registry mount next to the linked plugins. A package that
-    // is disabled, or whose permissions were not granted, is never mounted.
     for (id, manifest, activation) in load_registry_packages() {
         if linked_plugins.contains(&id) {
-            // A linked plugin and a registry package may not claim the same id.
             tracing::warn!(plugin = %id, "a linked plugin shadows the registry package");
             continue;
         }
@@ -1080,15 +944,9 @@ pub async fn build_tooling_with(
             phoenix_plugins::DeclarativePlugin::new(manifest),
         ))?;
     }
-    // Host-constructed plugins (e.g. phoenix.durable) join last: their
-    // settings were resolved by the caller with the full config in hand.
     for plugin in extra_plugins {
         let id = plugin.manifest().id;
         if memory_explicitly_disabled && id.starts_with("phoenix.memory.") {
-            // Server composition can supply built-in memory adapters before plugin policy is
-            // evaluated. Do not register the core or its dependents when the operator disabled
-            // the root capability; doing so would make enabled children fail their dependency
-            // checks during host activation.
             tracing::info!(plugin = %id, "memory plugin omitted because the core memory plugin is disabled");
             continue;
         }
@@ -1104,9 +962,6 @@ pub async fn build_tooling_with(
             || id == phoenix_graph_engine::GraphPlugin::ID
             || id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
         {
-            // These feature plugins default on when composed, while an explicit operator
-            // disable remains authoritative. Grant service registration and route
-            // registration only when the manifest declares each capability.
             let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
             if id == phoenix_decisions::DecisionsPlugin::ID {
@@ -1126,9 +981,6 @@ pub async fn build_tooling_with(
             || id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID
         {
             let activation = plugin_config.entry(id).or_default();
-            // These selected runtime services back existing agent functionality. Activate them
-            // by default and grant only host-service registration, not tool execution or data access.
-            // An explicit operator disable is authoritative.
             activation.grants.insert("services.register".into());
             if plugin
                 .manifest()
@@ -1139,14 +991,10 @@ pub async fn build_tooling_with(
             }
             linked_plugins.register(plugin)?;
         } else if id.starts_with("phoenix.memory.") {
-            // Memory specialists are independent plugins over the core memory service.
-            // Respect an explicit disable; otherwise PluginActivation defaults enabled.
             let activation = plugin_config.entry(id).or_default();
             activation.grants.insert("services.register".into());
             linked_plugins.register(plugin)?;
         } else if id.starts_with("phoenix.bots.modes.") {
-            // Built-in and host-supplied modes are opt-in at the bot profile level. Mount the
-            // contribution by default, but honor an explicit plugin disable in operator config.
             plugin_config.entry(id).or_default();
             linked_plugins.register(plugin)?;
         } else if id == phoenix_agent::ExpertPanelPlugin::ID {
@@ -1166,8 +1014,6 @@ pub async fn build_tooling_with(
                     | "collector"
             )
         }) {
-            // Subagent capability contributions are mounted through the shared catalog. They
-            // receive that one named service and no additional execution or data permission.
             let activation = plugin_config.entry(id).or_default();
             activation
                 .accessible_services
@@ -1205,8 +1051,6 @@ pub async fn build_tooling_with(
             .requested_permissions
             .contains("routes.register")
         {
-            // Extra plugins that contribute an API surface are composed through the same
-            // route capability without adding a host-crate dependency on their implementation.
             let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("routes.register".into());
             linked_plugins.register(plugin)?;
@@ -1216,12 +1060,6 @@ pub async fn build_tooling_with(
             tracing::warn!(plugin = %id, "durable-style plugin has no config entry; skipping");
         }
     }
-    // The families the hosted registry does not own. The filesystem plugin keeps the
-    // filesystem surface, so the code index, the image viewer, the checkpoints, the
-    // mixture of models and the desktop control were built and gated but never
-    // registered: the model could not see them and could not call them. Each
-    // family is its own plugin with its own identity and its own configuration
-    // boundary, and it is registered only when the operator's policy offers it.
     for (id, category, subcategory, family) in [
         (
             "phoenix.tools.code",
@@ -1302,17 +1140,13 @@ pub async fn build_tooling_with(
                 add_builtin_family_plugin(&mut linked_plugins, &mut plugin_config, bundle)?;
                 tracing::info!(?tools, "the tool family is available");
             }
-            // The family is off: the catalogue's own gate says why (no workspace,
-            // fewer than two models, no operator opt-in).
             Ok(None) => {}
             Err(error) => {
                 tracing::warn!(%error, "the tool family could not be built");
             }
         }
     }
-    // Keep the mandatory audit capability outside profile-authored disable patches.
     linked_plugins.require(phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)?;
-    // Preserve the existing explicit operator priority, including normalized built-in grants.
     let operator_config = config
         .plugins
         .keys()
@@ -1330,8 +1164,6 @@ pub async fn build_tooling_with(
             &config.plugin_composition,
         )
         .await?;
-    // Resolve memory back from its active plugin registration so tool composition consumes the
-    // same hosted service instance and cannot drift into an unregistered parallel service.
     tool_policy.memory = if memory_explicitly_disabled {
         None
     } else {
@@ -1353,9 +1185,6 @@ pub async fn build_tooling_with(
         phoenix_agent::SubagentExtensionRegistry::SERVICE,
     )?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
-    // Wave-5 surface: the seven canonical substrate memory tools ride the SAME
-    // hosted MemoryService instance the rest of the runtime uses, so there is no
-    // parallel memory service behind them.
     if let Some(memory) = tool_policy.memory.clone() {
         match tools.register_substrate_memory_tools(memory) {
             Ok(registered) => tracing::info!(
@@ -1534,7 +1363,6 @@ pub async fn build_tooling_with(
             tracing::warn!(%error, "expert catalog plugin unavailable; expert routes will report this explicitly");
         }
     }
-    // The image generation and deep research tools need the model router to reach a provider.
     if tool_policy.image_generation_enabled || tool_policy.deep_research_enabled {
         let usage_sink = std::sync::Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
         let models = phoenix_models::build_router(config, Some(usage_sink), None)
@@ -1544,7 +1372,6 @@ pub async fn build_tooling_with(
     for tool in plugin_host.tools() {
         tools.register_plugin_tool(tool)?;
     }
-    // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {
         eprintln!("warning: {warning}");
@@ -1570,13 +1397,6 @@ fn validate_plugin_identities(statuses: &[phoenix_plugins::PluginStatus]) -> Res
     Ok(())
 }
 
-/// Mount one host-constructed plugin after the linked composition is complete and splice its
-/// lifecycle status into the reported inventory.
-///
-/// This is the one place the post-composition mount policy lives: the plugin's activation
-/// starts from the operator's `[plugins."<id>"]` entry, host-required grants are unioned in, and
-/// the resulting status replaces any stale inventory row. Use this for capabilities whose
-/// concrete dependencies are only created by the first phase of host composition.
 pub async fn mount_additional_plugin(
     plugin_host: &mut phoenix_plugins::PluginHost,
     plugin_statuses: &mut Vec<phoenix_plugins::PluginStatus>,
@@ -1608,17 +1428,10 @@ fn add_builtin_tool_plugin(
 ) -> Result<(), phoenix_plugins::PluginError> {
     let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
     let activation = config.entry(manifest.id.clone()).or_default();
-    // An absent config entry defaults to enabled, preserving the pre-plugin tool surface;
-    // respect an operator's explicit disable just like every optional host plugin.
     activation.grants.insert("tools.register".into());
     plugins.register(Arc::new(plugin))
 }
 
-/// Register one of the built-in tool families.
-///
-/// The bundle is registered like every other tool bundle: the grant is the tool
-/// registration permission, and an absent configuration entry leaves the family
-/// enabled, so an operator's explicit disable still wins.
 fn add_builtin_family_plugin(
     plugins: &mut phoenix_plugins::PluginSet,
     config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
@@ -1629,10 +1442,6 @@ fn add_builtin_family_plugin(
     activation.grants.insert("tools.register".into());
     plugins.register(Arc::new(plugin))
 }
-
-// The generic SharedServicePlugin helper was removed once every typed registry plugin
-// replaced its generic wrapper; `add_builtin_plugin` carries the same grant policy for
-// plugins that declare their own manifests.
 
 fn add_builtin_plugin<P>(
     plugins: &mut phoenix_plugins::PluginSet,
@@ -1724,9 +1533,6 @@ mod tests {
 
     #[test]
     fn the_tool_family_bundles_do_not_clash_with_the_other_tool_plugins() {
-        // Two plugins cannot share an identity: the host refuses the second
-        // registration, and the service does not start. The family bundles sit
-        // beside the tool bundles, so the names are checked together.
         let taken = [
             phoenix_tools::FilesystemPlugin::ID,
             phoenix_tools::SkillManageTool::ID,
@@ -1783,7 +1589,6 @@ mod tests {
                 None,
             )
             .unwrap();
-        // The host is also on the configured allowlist: the denial must win.
         let (allowed, denied) = merge_network_hosts(&["blocked.example".to_string()], &policy);
         assert!(!allowed.contains(&"blocked.example".to_string()));
         assert_eq!(denied, vec!["blocked.example".to_string()]);
@@ -1942,7 +1747,6 @@ mod tests {
         let config = phoenix_config::Config::default();
         let (_tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 
-        // The host defines the seam; the linked acceptance-verifier plugin provides it.
         let seam = host
             .kernel()
             .seams
@@ -1957,7 +1761,6 @@ mod tests {
         );
         assert!(seam.resolved);
 
-        // The published verifier service is resolvable from this host.
         host.service::<phoenix_orchestrator::acceptance::AcceptanceTaskVerifier>(
             phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::SERVICE,
         )
@@ -1978,9 +1781,6 @@ mod tests {
         let config = phoenix_config::Config::default();
         let (tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 
-        // The audit recorder is required by the agent runtime and mounted by the composition
-        // itself; the scheduler backs the cron job tool. Both must be live services of this
-        // host, not parallel constructions.
         host.service::<phoenix_storage_surrealdb::AuditRecorder>(
             phoenix_storage_surrealdb::AuditRecorder::SERVICE,
         )

@@ -1,42 +1,6 @@
-//! The usage dashboard.
-//!
-//! The runtime knows how many tokens every request cost and which model served it. What
-//! it did not know was **what the tokens were spent on** — a session that cost a hundred
-//! dollars is either a hard problem or a runaway loop, and the difference is visible in
-//! the *kind* of work the session did.
-//!
-//! # The categorisation
-//!
-//! Every session is classified into one of ten kinds, from the words in its turns:
-//!
-//! | Kind | The words that suggest it |
-//! |------|--------------------------|
-//! | `development` | implement, add, build, write, refactor, fix |
-//! | `bug_fix` | bug, error, crash, fail, regression, broken |
-//! | `feature` | feature, support, implement, add, extend |
-//! | `refactoring` | refactor, clean up, simplify, rename, extract |
-//! | `testing` | test, spec, coverage, assert, fixture |
-//! | `documentation` | document, readme, docstring, comment, explain |
-//! | `ci_deploy` | deploy, release, pipeline, build, docker, publish |
-//! | `performance` | performance, slow, optimise, speed, latency |
-//! | `security` | security, vulnerability, exploit, permission, secret |
-//! | `research` | investigate, compare, find out, explain, which |
-//!
-//! The classification is a **heuristic**, and the dashboard says so: it is a hint for
-//! where to look, not a measurement. A session that did two things is classified by the
-//! strongest signal, and the scores are reported so a reader can see how close the call
-//! was.
-//!
-//! # The cache efficiency
-//!
-//! The dashboard reports the share of each model's tokens that came from the prompt
-//! cache. A model with a high share is cheap; a model with none is paying full price for
-//! a stable prefix.
-
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-/// The kinds a session is classified into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionCategory {
@@ -50,12 +14,10 @@ pub enum SessionCategory {
     Performance,
     Security,
     Research,
-    /// The session did not match any kind.
     Other,
 }
 
 impl SessionCategory {
-    /// The category's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             SessionCategory::Development => "development",
@@ -72,7 +34,6 @@ impl SessionCategory {
         }
     }
 
-    /// Every category, in the order the dashboard shows them.
     pub fn all() -> &'static [SessionCategory] {
         &[
             SessionCategory::Development,
@@ -89,7 +50,6 @@ impl SessionCategory {
         ]
     }
 
-    /// The words that suggest the category.
     fn signals(&self) -> &'static [&'static str] {
         match self {
             SessionCategory::Development => &[
@@ -201,19 +161,14 @@ impl SessionCategory {
     }
 }
 
-/// The classification of one session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionClassification {
     pub category: SessionCategory,
-    /// How strongly the text matched the category, between 0 and 1.
     pub confidence: f64,
-    /// The words that drove the classification.
     pub matched: Vec<String>,
-    /// The runner-up, when the call was close.
     pub alternative: Option<SessionCategory>,
 }
 
-/// The words of one kind, in a lower-cased haystack.
 fn count_signals(haystack: &str, signals: &[&str]) -> (usize, Vec<String>) {
     let mut matched = Vec::new();
     for signal in signals {
@@ -224,14 +179,8 @@ fn count_signals(haystack: &str, signals: &[&str]) -> (usize, Vec<String>) {
     (matched.len(), matched)
 }
 
-/// Classify a session from the text of its turns.
-///
-/// The strongest signal wins. When two categories are equally strong, the tie is broken
-/// by the order the categories are declared in, so the result is deterministic.
 pub fn classify(text: &str) -> SessionClassification {
     let haystack = text.to_lowercase();
-    // The candidates, strongest first. The order the categories are declared in breaks a
-    // tie, so the result is deterministic.
     let mut candidates: Vec<(SessionCategory, usize, f64, Vec<String>)> = Vec::new();
     for category in SessionCategory::all() {
         if *category == SessionCategory::Other {
@@ -241,8 +190,6 @@ pub fn classify(text: &str) -> SessionClassification {
         if hits == 0 {
             continue;
         }
-        // The confidence falls as the text gets longer: a single word in a long session
-        // is weaker evidence than a single word in a short one.
         let confidence = (hits as f64 / (haystack.len() as f64 / 400.0).max(1.0)).min(1.0);
         candidates.push((*category, hits, confidence, matched));
     }
@@ -256,7 +203,6 @@ pub fn classify(text: &str) -> SessionClassification {
             alternative: None,
         };
     };
-    // The alternative is the runner-up, when the call was close.
     let alternative = candidates
         .get(1)
         .filter(|(_, _, alternative_confidence, _)| *alternative_confidence >= confidence * 0.8)
@@ -269,7 +215,6 @@ pub fn classify(text: &str) -> SessionClassification {
     }
 }
 
-/// The period a report covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsagePeriod {
@@ -280,7 +225,6 @@ pub enum UsagePeriod {
 }
 
 impl UsagePeriod {
-    /// The period, from its name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "today" | "day" => UsagePeriod::Today,
@@ -291,7 +235,6 @@ impl UsagePeriod {
         })
     }
 
-    /// The period's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             UsagePeriod::Today => "today",
@@ -301,7 +244,6 @@ impl UsagePeriod {
         }
     }
 
-    /// The start of the period, relative to now.
     pub fn start(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match self {
             UsagePeriod::Today => Some(now - Duration::hours(24)),
@@ -312,7 +254,6 @@ impl UsagePeriod {
     }
 }
 
-/// One row of the dashboard: the usage of one model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelUsage {
     pub model: String,
@@ -322,13 +263,10 @@ pub struct ModelUsage {
     pub output_tokens: i64,
     pub cached_input_tokens: i64,
     pub cost_micros: i64,
-    /// The share of the input tokens that came from the prompt cache, between 0 and 1.
     pub cache_efficiency: f64,
-    /// The average latency of the model's requests, in milliseconds.
     pub average_latency_ms: i64,
 }
 
-/// One row of the dashboard: the usage of one category of work.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CategoryUsage {
     pub category: SessionCategory,
@@ -338,7 +276,6 @@ pub struct CategoryUsage {
     pub cost_micros: i64,
 }
 
-/// The whole dashboard.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageDashboard {
     pub period: String,
@@ -347,20 +284,14 @@ pub struct UsageDashboard {
     pub output_tokens: i64,
     pub cached_input_tokens: i64,
     pub cost_micros: i64,
-    /// The share of the input tokens that came from the prompt cache.
     pub cache_efficiency: f64,
-    /// The usage per model.
     pub models: Vec<ModelUsage>,
-    /// The usage per category of work.
     pub categories: Vec<CategoryUsage>,
-    /// The daily activity, oldest first.
     pub daily: Vec<DailyUsage>,
 }
 
-/// One day of activity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DailyUsage {
-    /// The day, as `YYYY-MM-DD`.
     pub day: String,
     pub requests: i64,
     pub input_tokens: i64,
@@ -368,7 +299,6 @@ pub struct DailyUsage {
     pub cost_micros: i64,
 }
 
-/// The share of the tokens that came from the cache.
 pub fn cache_efficiency(input_tokens: i64, cached_input_tokens: i64) -> f64 {
     if input_tokens <= 0 {
         return 0.0;

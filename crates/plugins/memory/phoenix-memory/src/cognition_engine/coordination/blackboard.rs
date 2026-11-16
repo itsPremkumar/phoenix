@@ -1,13 +1,3 @@
-//! The swarm blackboard: shared memory between cooperating agents.
-//!
-//! A blackboard is the classic architecture for agents that cannot see each other's
-//! context: one shared surface each agent reads from and writes to, where the write
-//! itself carries the coordination. Phoenix's board is a SurrealDB table with keyed
-//! revisioning — a keyed write supersedes the previous entry rather than duplicating
-//! it, so a swarm's "current answer" for a question is always exactly one row — and
-//! every write lands in a changefeed, so an agent that was busy can replay what it
-//! missed by versionstamp rather than by polling the whole board.
-
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
@@ -15,11 +5,6 @@ use crate::cognition_engine::types::{
     BlackboardKind, BlackboardRecord, CognitionError, CognitionResult, OwnerScope,
 };
 
-/// Write one entry to a swarm's board.
-///
-/// A keyed write (`key` non-empty) supersedes the active entry with the same key;
-/// an unkeyed write appends. The revision number the write returns is the board's
-/// happens-before edge: a reader that saw revision 2 knows revision 3 came later.
 pub async fn write(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -36,7 +21,6 @@ pub async fn write(
     .await
 }
 
-/// Read a board's active entries, optionally narrowed to one topic.
 pub async fn read_board(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -48,7 +32,6 @@ pub async fn read_board(
         .await
 }
 
-/// Full-text search over one board's active entries.
 pub async fn search(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -60,11 +43,6 @@ pub async fn search(
         .await
 }
 
-/// The entries that changed on a board since a timestamp.
-///
-/// This is the polling twin of the board's changefeed: a swarm member that slept
-/// through a phase asks for everything newer than the last revision it saw. Agents
-/// that need push delivery subscribe with a `LIVE SELECT` on the same table.
 pub async fn changes_since(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -139,11 +117,6 @@ pub async fn changes_since(
         .collect())
 }
 
-/// Render a board for a prompt: newest first, trimmed to a byte budget.
-///
-/// The board is untrusted reference data like every other memory surface, so the
-/// rendering keeps the author visible — "who claimed this" is context a swarm
-/// member needs before it trusts a claim.
 pub fn render(entries: &[BlackboardRecord], budget_bytes: usize) -> String {
     let mut out = String::new();
     for entry in entries.iter().rev() {
@@ -206,8 +179,6 @@ mod tests {
             entry("plan", "", &"y".repeat(200), "bot-b", 2),
         ];
         let text = render(&entries, 250);
-        // The 200-byte second entry renders first and fits; the older one would
-        // overflow the budget and is dropped.
         assert!(text.contains('y') && !text.contains('x'), "got: {text}");
         assert!(text.len() <= 250);
     }

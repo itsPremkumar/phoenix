@@ -1,22 +1,3 @@
-//! Windows containment: restricted-token spawns with capability-SID ACL grants.
-//!
-//! Mechanism (unprivileged, no service or accounts required):
-//!
-//! 1. A random capability SID is persisted per writable root in `sandbox.json`.
-//! 2. The root gets an inheritable `GRANT` ACE for that SID (write + delete + read-control);
-//!    Windows propagates inheritable ACEs to existing descendants when the DACL is set, so
-//!    pre-existing files inside the root stay writable.
-//! 3. The child is started with `CreateProcessAsUserW` using a restricted version of the caller
-//!    token (`WRITE_RESTRICTED | LUA_TOKEN | DISABLE_MAX_PRIVILEGE`, restricted SIDs = the
-//!    capability SIDs). Write access checks use only the restricted SIDs, so writes are allowed
-//!    exactly where capability ACEs were granted; reads keep using the normal SIDs.
-//! 4. The child is assigned to a kill-on-close job object, so a killed helper takes its tree
-//!    down with it.
-//!
-//! Deny-read lists cannot participate in access checks under `WRITE_RESTRICTED`; they are
-//! refused by [`crate::wrap_command`] instead of being ignored (Codex's unelevated backend makes
-//! the same refusal). Network filtering needs WFP and is out of scope for this backend.
-
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -54,18 +35,13 @@ use windows_sys::Win32::System::Threading::{
 use crate::policy::{SandboxPolicy, SandboxScope};
 use crate::{SandboxError, SANDBOX_HELPER_ENV, SANDBOX_POLICY_ENV};
 
-/// Write-ish access granted to a capability SID on a writable root: generic write (which already
-/// carries synchronize and read-control) plus delete and child-delete.
 const CAPABILITY_WRITE_MASK: u32 = 0x120116 | 0x0001_0000 | 0x0000_0040;
-const INHERIT_BOTH: u8 = 0x01 | 0x02; // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+const INHERIT_BOTH: u8 = 0x01 | 0x02;
 
-/// Persisted sandbox state (`sandbox.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SandboxState {
     pub version: u32,
-    /// Lowercased canonical root path -> capability SID.
     pub roots: BTreeMap<String, String>,
-    /// Capability SID used for read-only runs (grants nothing).
     pub readonly_sid: String,
 }
 
@@ -79,18 +55,15 @@ impl SandboxState {
     }
 }
 
-/// Compact status for `phoenix sandbox status`.
 #[derive(Debug, Clone, Serialize)]
 pub struct WindowsSandboxStatus {
     pub state_path: PathBuf,
     pub state_present: bool,
     pub granted_roots: Vec<String>,
     pub helper: Option<PathBuf>,
-    /// The elevated backend's state.
     pub elevated: ElevatedStatus,
 }
 
-/// Resolve the helper binary: explicit override first, then next to the running executable.
 pub fn helper_path() -> Option<PathBuf> {
     if let Ok(value) = std::env::var(SANDBOX_HELPER_ENV) {
         if !value.trim().is_empty() {
@@ -100,7 +73,6 @@ pub fn helper_path() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let mut directory = exe.parent()?.to_path_buf();
-    // Integration tests live in `target/<profile>/deps`; the helper sits one level up.
     if directory
         .file_name()
         .map(|name| name == "deps")
@@ -112,7 +84,6 @@ pub fn helper_path() -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
-/// Load persisted state, if present.
 pub fn load_state() -> Result<Option<SandboxState>, SandboxError> {
     let path = crate::state::state_path();
     if !path.is_file() {
@@ -130,8 +101,6 @@ pub fn load_state() -> Result<Option<SandboxState>, SandboxError> {
     Ok(Some(state))
 }
 
-/// Create the state file when missing. This is `phoenix sandbox setup`; it needs no elevation
-/// because it only writes under the Phoenix home directory.
 pub fn ensure_state() -> Result<SandboxState, SandboxError> {
     if let Some(state) = load_state()? {
         return Ok(state);
@@ -155,7 +124,6 @@ fn save_state(state: &SandboxState) -> Result<(), SandboxError> {
     })
 }
 
-/// Remove the state file (uninstall after revoking grants).
 pub fn remove_state() -> Result<(), SandboxError> {
     let path = crate::state::state_path();
     if path.exists() {
@@ -166,7 +134,6 @@ pub fn remove_state() -> Result<(), SandboxError> {
     Ok(())
 }
 
-/// Status for the CLI.
 pub fn status() -> WindowsSandboxStatus {
     let state = load_state().ok().flatten();
     WindowsSandboxStatus {
@@ -180,7 +147,6 @@ pub fn status() -> WindowsSandboxStatus {
     }
 }
 
-/// Whether the current process runs with administrative rights.
 #[cfg(windows)]
 pub fn is_elevated() -> bool {
     use windows_sys::Win32::Security::GetTokenInformation;
@@ -211,25 +177,19 @@ pub fn is_elevated() -> bool {
     }
 }
 
-/// Whether the current process runs with administrative rights.
 #[cfg(not(windows))]
 pub fn is_elevated() -> bool {
     false
 }
 
-/// The state of the elevated backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ElevatedStatus {
-    /// Whether the process may provision the elevated backend.
     pub available: bool,
-    /// Why the elevated backend is unavailable.
     pub reason: Option<String>,
-    /// What the elevated backend would add.
     pub capabilities: Vec<String>,
 }
 
 impl ElevatedStatus {
-    /// The elevated backend's status on this host.
     pub fn detect() -> Self {
         let capabilities = vec![
             "deny-read enforcement through dedicated sandbox accounts".to_string(),
@@ -255,17 +215,10 @@ impl ElevatedStatus {
     }
 }
 
-/// The elevated backend's status.
 pub fn elevated_status() -> ElevatedStatus {
     ElevatedStatus::detect()
 }
 
-/// Prepare the elevated backend.
-///
-/// The elevated backend provisions dedicated sandbox accounts and registers a Windows
-/// service; both need administrative rights. Without them the request is refused with the
-/// exact command to run, and the unprivileged backend stays in charge — the request never
-/// silently degrades to a weaker sandbox.
 pub fn setup_elevated() -> Result<String, SandboxError> {
     let status = elevated_status();
     if !status.available {
@@ -273,8 +226,6 @@ pub fn setup_elevated() -> Result<String, SandboxError> {
             "the elevated sandbox is not available".to_string()
         })));
     }
-    // The state file is the part that can be prepared without the service; the service
-    // registration itself is what the operator runs from an elevated prompt.
     let state = ensure_state()?;
     Ok(format!(
         "prepared the elevated sandbox state ({} capability SID(s) recorded). \
@@ -285,8 +236,6 @@ pub fn setup_elevated() -> Result<String, SandboxError> {
     ))
 }
 
-/// Revoke every capability ACE recorded in the state file, then delete it. Best-effort per root:
-/// the first failure is reported after every root has been attempted.
 pub fn revoke_all_grants() -> Result<usize, SandboxError> {
     let Some(state) = load_state()? else {
         return Ok(0);
@@ -310,10 +259,6 @@ pub fn revoke_all_grants() -> Result<usize, SandboxError> {
     }
 }
 
-/// Resolve the program the way the operating system would.
-///
-/// A bare name is looked up on `PATH`; a path with a separator is used as given. The result
-/// is the file the child would actually run.
 pub fn resolve_executable(program: &str) -> Result<std::path::PathBuf, SandboxError> {
     let candidate = std::path::Path::new(program);
     if candidate.components().count() > 1 {
@@ -327,7 +272,6 @@ pub fn resolve_executable(program: &str) -> Result<std::path::PathBuf, SandboxEr
         if full.is_file() {
             return Ok(full);
         }
-        // Windows also resolves the executable extensions.
         for extension in ["exe", "cmd", "bat"] {
             let with_extension = directory.join(format!("{program}.{extension}"));
             if with_extension.is_file() {
@@ -340,12 +284,6 @@ pub fn resolve_executable(program: &str) -> Result<std::path::PathBuf, SandboxEr
     )))
 }
 
-/// Check that the executable cannot be swapped out before the child runs it.
-///
-/// A read-only executable target does not make its lookup path trustworthy: the child can
-/// replace a binary that lives inside one of its own writable roots. The check therefore
-/// refuses an executable whose file (or any of its ancestors) is inside a writable root,
-/// and refuses a symlinked executable outright.
 pub fn ensure_trusted_executable(
     path: &std::path::Path,
     writable_roots: &[std::path::PathBuf],
@@ -381,7 +319,6 @@ pub fn ensure_trusted_executable(
     Ok(())
 }
 
-/// Whether `path` lies inside one of `roots`.
 fn is_inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
     roots.iter().any(|root| {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
@@ -390,7 +327,6 @@ fn is_inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool
     })
 }
 
-/// Run a restricted `cmd.exe /c echo ...` and verify both the spawn and the output path.
 pub fn selftest() -> Result<String, SandboxError> {
     let policy = SandboxPolicy::read_only();
     let command = vec![
@@ -414,7 +350,6 @@ pub fn selftest() -> Result<String, SandboxError> {
     Ok("restricted-token sandbox self-test passed".into())
 }
 
-/// Helper entry point: run `command` under the policy delivered through the environment.
 pub fn run_sandboxed(command: &[String]) -> Result<i32, SandboxError> {
     if command.is_empty() {
         return Err(SandboxError::Backend(
@@ -456,7 +391,6 @@ fn run_sandboxed_with_policy(
         ));
     }
 
-    // Resolve the restricted SIDs, granting write access where the policy allows it.
     let mut restricting_sids: Vec<String> = Vec::new();
     match policy.scope {
         SandboxScope::ReadOnly => {
@@ -509,14 +443,10 @@ unsafe fn spawn_restricted(
     capture_stdout: bool,
     writable_roots: &[std::path::PathBuf],
 ) -> Result<RunOutcome, SandboxError> {
-    // A read-only executable target does not make its lookup path trustworthy: a symlink or
-    // a replaceable ancestor directory could still redirect the execution to another
-    // binary. The program is therefore resolved and checked before the token is built.
     if let Some(program) = command.first() {
         let resolved = resolve_executable(program)?;
         ensure_trusted_executable(&resolved, writable_roots)?;
     }
-    // SID string -> SID, kept alive for the whole spawn.
     let mut sid_pointers: Vec<*mut c_void> = Vec::new();
     for value in restricting_sids {
         let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
@@ -580,7 +510,6 @@ unsafe fn spawn_restricted_inner(
         )));
     }
 
-    // Stdio: inherit the helper's handles (pipes or a ConPTY); fall back to the console.
     let mut startup: STARTUPINFOW = std::mem::zeroed();
     startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     let mut pipe_handles: Vec<HANDLE> = Vec::new();
@@ -677,7 +606,6 @@ unsafe fn spawn_restricted_inner(
     ResumeThread(process_info.hThread);
     CloseHandle(process_info.hThread);
 
-    // Read the captured pipe while the child runs so it can never block on a full pipe.
     let reader = if capture_stdout && !pipe_read.is_null() {
         for handle in &pipe_handles {
             CloseHandle(*handle);
@@ -715,8 +643,6 @@ unsafe fn spawn_restricted_inner(
     })
 }
 
-/// Grant a capability SID write access on `root` (inheritable, so existing descendants are
-/// updated and future children inherit it).
 pub fn ensure_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
     unsafe {
         let sid_pointer = sid_to_pointer(sid)?;
@@ -726,7 +652,6 @@ pub fn ensure_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> 
     }
 }
 
-/// Remove every ACE for `sid` from `root`'s DACL (descendants follow through propagation).
 pub fn revoke_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
     if !root.exists() {
         return Ok(());
@@ -792,7 +717,6 @@ unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError
         )));
     }
 
-    // Already granted?
     for index in 0..size_info.AceCount {
         let mut ace: *mut c_void = std::ptr::null_mut();
         if GetAce(dacl, index as u32, &mut ace) == 0 {
@@ -801,7 +725,6 @@ unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError
         let header = ace as *const u8;
         let ace_type = *header;
         if ace_type == 0
-        /* ACCESS_ALLOWED_ACE_TYPE */
         {
             let ace_sid = header.add(8) as *const c_void;
             if windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
@@ -831,7 +754,7 @@ unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError
     (*new_dacl).AclSize = new_size as u16;
 
     let mut ace_bytes = vec![0u8; ace_size];
-    ace_bytes[0] = 0; // ACCESS_ALLOWED_ACE_TYPE
+    ace_bytes[0] = 0;
     ace_bytes[1] = INHERIT_BOTH;
     ace_bytes[2..4].copy_from_slice(&(ace_size as u16).to_le_bytes());
     ace_bytes[4..8].copy_from_slice(&CAPABILITY_WRITE_MASK.to_le_bytes());
@@ -934,7 +857,7 @@ unsafe fn remove_aces(sid: *const c_void, root: &Path) -> Result<(), SandboxErro
         let ace_type = *header;
         let ace_size = u16::from_le_bytes([*header.add(2), *header.add(3)]) as u32;
         let mut keep = true;
-        if matches!(ace_type, 0 | 1 /* ALLOWED | DENIED */) {
+        if matches!(ace_type, 0 | 1 ) {
             let ace_sid = header.add(8) as *const c_void;
             if windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
                 != 0
@@ -976,7 +899,6 @@ unsafe fn remove_aces(sid: *const c_void, root: &Path) -> Result<(), SandboxErro
     Ok(())
 }
 
-/// MSVC command-line quoting (the same algorithm Rust's `std` uses for `cmd.exe`-style parsing).
 pub fn quote_windows_arg(argument: &str) -> String {
     if !argument.is_empty()
         && !argument
@@ -1017,7 +939,6 @@ fn quote_command_line(command: &[String]) -> String {
         .join(" ")
 }
 
-/// Canonical key for a writable root (lowercased, `\\?\` prefix removed).
 pub fn root_key(root: &Path) -> String {
     let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let text = canonical.to_string_lossy();
@@ -1073,10 +994,7 @@ mod tests {
         let root = dir.path().to_path_buf();
         let program = root.join("tool.exe");
         std::fs::write(&program, b"MZ").unwrap();
-        // The program lives inside a root the sandboxed child can write, so it could be
-        // replaced between the check and the spawn.
         assert!(ensure_trusted_executable(&program, &[root.clone()]).is_err());
-        // With no writable roots the same program is trusted.
         assert!(ensure_trusted_executable(&program, &[]).is_ok());
     }
 
@@ -1089,7 +1007,6 @@ mod tests {
         let mut entries: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
         entries.push(dir.path().to_path_buf());
         let with_program = std::env::join_paths(entries).unwrap();
-        // SAFETY: the test sets the process-wide PATH for its own duration.
         unsafe { std::env::set_var("PATH", &with_program) };
         let resolved = resolve_executable("phoenix-test-tool").unwrap();
         assert_eq!(

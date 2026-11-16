@@ -1,20 +1,3 @@
-//! Autonomy: the sentinel pass, its signals, reports and escalations.
-//!
-//! Alpha's `/api/autonomy/*` is the installation's self-watch: a sentinel runs, emits
-//! signals, writes a report, and escalates what needs a human. Phoenix had no surface
-//! for any of it.
-//!
-//! The sentinel here is **not** a mock. Each run reads durable state that already
-//! exists and derives signals from it:
-//!
-//! * scheduled jobs past their `next_run_at` (queue starvation);
-//! * capability records in a failed, blocked or regressed state;
-//! * multimodal / job / probe records queued with no executor.
-//!
-//! Signals are persisted individually, high-severity ones create an escalation, and the
-//! report records exactly what was inspected. A run over an empty installation reports
-//! zero signals - truthfully, not as a placeholder.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
@@ -33,7 +16,6 @@ const REPORT: &str = "sentinel_report";
 const SIGNAL: &str = "sentinel_signal";
 const ESCALATION: &str = "sentinel_escalation";
 
-/// The signal taxonomy the sentinel can emit.
 const KINDS: [(&str, &str); 6] = [
     (
         "queue_starvation",
@@ -61,7 +43,6 @@ const KINDS: [(&str, &str); 6] = [
     ),
 ];
 
-/// The autonomy routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/autonomy/status", get(status))
@@ -168,7 +149,6 @@ async fn list_escalations(State(state): State<AppState>, principal: Principal) -
     }
 }
 
-/// One derived signal, before it is persisted.
 struct Signal {
     kind: &'static str,
     severity: &'static str,

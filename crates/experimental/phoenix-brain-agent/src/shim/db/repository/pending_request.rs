@@ -1,13 +1,9 @@
-//! Pending request repository over `brain_pending_request` — the durable
-//! record of requests parked waiting on a long-running action.
-
 use surrealdb::types::SurrealValue;
 
 use uuid::Uuid;
 
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// One pending-request row.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct PendingRequestRow {
     pub record_id: String,
@@ -17,7 +13,6 @@ pub struct PendingRequestRow {
     pub created_at: String,
 }
 
-/// Pending request reads and writes.
 pub struct PendingRequestRepository {
     pool: BrainStore,
 }
@@ -27,7 +22,6 @@ impl PendingRequestRepository {
         Self { pool }
     }
 
-    /// Record a parked request.
     pub async fn insert(
         &self,
         request_id: Uuid,
@@ -56,7 +50,6 @@ impl PendingRequestRepository {
         Ok(())
     }
 
-    /// One pending request by id, if present.
     pub async fn get(&self, id: Uuid) -> Result<Option<PendingRequestRow>, String> {
         let mut response = self
             .pool
@@ -76,7 +69,6 @@ impl PendingRequestRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// Remove one delivered request.
     pub async fn delete(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()

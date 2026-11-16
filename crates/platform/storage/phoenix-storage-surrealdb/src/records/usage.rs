@@ -1,5 +1,3 @@
-//! Provider/model, daily, and per-session measured usage record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelUsageRow {
     pub provider: String,

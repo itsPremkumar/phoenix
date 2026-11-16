@@ -1,9 +1,3 @@
-//! HTTP surface for the workspace.
-//!
-//! The router is contributed through the host's route seam; it owns no listener
-//! and no authentication policy of its own. Path segments keep the company in
-//! every URL so a handler can never read across tenants by omission.
-
 use std::sync::Arc;
 
 use axum::{
@@ -22,7 +16,6 @@ use crate::{
     NewProject, ProvisionRequest, WorkspaceError,
 };
 
-/// Why an HTTP call failed.
 pub struct ApiError(pub WorkspaceError);
 
 impl From<WorkspaceError> for ApiError {
@@ -77,7 +70,6 @@ struct MessageRequest {
     content: String,
 }
 
-/// Build the workspace router. Mount it under a plugin namespace.
 pub fn create_router(workspace: Arc<CompanyWorkspace>) -> Router {
     let state = ApiState { workspace };
     Router::new()

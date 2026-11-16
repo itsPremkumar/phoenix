@@ -1,5 +1,3 @@
-//! Resolve the packaged release version, compiled commit, and target of the current runtime.
-
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -12,11 +10,6 @@ use sha2::Sha256;
 
 static BUILD_INFO: OnceLock<BuildInfo> = OnceLock::new();
 
-/// Initialize build information from the commit stamped into the calling executable.
-///
-/// The environment lookup intentionally expands at the macro call site so Git
-/// changes invalidate only final binary actions, not this shared library.
-/// Cargo builds must supply STABLE_GIT_COMMIT in the build environment.
 #[macro_export]
 macro_rules! initialize {
     () => {
@@ -26,7 +19,6 @@ macro_rules! initialize {
     };
 }
 
-/// The packaged release version and build provenance for the current runtime.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BuildInfo {
     version: Version,
@@ -36,23 +28,17 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
-    /// Return build information for the current Codex runtime.
     pub fn get() -> Self {
         BUILD_INFO
             .get_or_init(|| Self::resolve(InstallContext::current(), "dev"))
             .clone()
     }
 
-    /// Initialize build information using the final executable's stamped commit.
-    ///
-    /// Keeping the stamp in the executable prevents Git operations from
-    /// invalidating the shared Rust library graph.
     #[doc(hidden)]
     pub fn initialize(build_commit: &'static str) {
         let _ = BUILD_INFO.get_or_init(|| Self::resolve(InstallContext::current(), build_commit));
     }
 
-    /// Recover structured release information from a persisted version string.
     pub fn from_version(version: impl Into<String>) -> Self {
         let version = version.into();
         match Version::parse(&version) {
@@ -76,12 +62,10 @@ impl BuildInfo {
         }
     }
 
-    /// Return the parsed package version, or `0.0.0` for a source build.
     pub fn version(&self) -> &Version {
         &self.version
     }
 
-    /// Format the version for a user-facing Codex header.
     pub fn display_version(&self) -> String {
         if self.build_commit == "dev" {
             "dev".to_string()
@@ -92,17 +76,14 @@ impl BuildInfo {
         }
     }
 
-    /// Identify source builds without parsing their displayed Git commit.
     pub fn is_source_build(&self) -> bool {
         self.version.major == 0 && self.version.minor == 0 && self.version.patch == 0
     }
 
-    /// Return the Git commit stamped into the final executable.
     pub fn build_commit(&self) -> &str {
         &self.build_commit
     }
 
-    /// Return the compiler target triple, or `None` for historical metadata without a target.
     pub fn target(&self) -> Option<&str> {
         self.target.as_deref()
     }
@@ -125,12 +106,6 @@ impl BuildInfo {
     }
 }
 
-/// Derive a standard build's opaque ID from its stamped commit and compiler target.
-///
-/// Explicit inputs let CI identify cross-compiled builds without running them.
-/// Runtime callers must use the running executable's stamp and target. The stable
-/// encoding is SHA-256 of `git:<full lowercase commit>:<target>`, excluding version.
-/// This identifies a standard build configuration, not exact executable bytes.
 pub fn build_id(build_commit: &str, target: &str) -> Option<String> {
     if build_commit.len() != 40
         || !build_commit.bytes().all(|byte| byte.is_ascii_hexdigit())

@@ -1,5 +1,3 @@
-//! Group Room domain model.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -73,7 +71,6 @@ impl Default for RoomMode {
     }
 }
 
-/// A multi-agent Group Chat Room.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroupRoom {
     pub name: String,

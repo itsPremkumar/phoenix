@@ -1,32 +1,11 @@
-//! The browser URL policy.
-//!
-//! Ported from Hermes Agent's `tools/browser_url_policy.py` (MIT, © 2026 Nous
-//! Research). Every navigation is checked against ordered floors before the
-//! browser touches it:
-//!
-//! 1. **Cloud metadata endpoints are unconditionally blocked** — the IMDS
-//!    addresses answer with host credentials to anyone who asks, so reaching
-//!    one through any browser is an exfiltration path, not a feature.
-//! 2. **Private and internal addresses are blocked** unless the operator
-//!    explicitly allows them (`[tools] browser_allow_private_urls`).
-//! 3. **Secrets must not ride in URLs** — a credential-looking `token=`/
-//!    `key=` query parameter is refused, including percent-encoded forms.
-//!
-//! Phoenix checks the host by its literal spelling (the same posture as the
-//! `web_extract` guard); a DNS-resolution oracle is deliberately not part of
-//! this layer.
-
-/// Host suffixes that name an operator's own network, not the public web.
 const PRIVATE_HOST_SUFFIXES: [&str; 4] = [".localhost", ".local", ".lan", ".internal"];
 
-/// The cloud metadata endpoints: an unconditional floor.
 const METADATA_HOSTS: [&str; 3] = [
     "169.254.169.254",
     "metadata.google.internal",
     "metadata.goog",
 ];
 
-/// The credential-bearing query parameter names that must never ride a URL.
 const SECRET_PARAM_NAMES: [&str; 10] = [
     "token",
     "api_key",
@@ -40,11 +19,9 @@ const SECRET_PARAM_NAMES: [&str; 10] = [
     "credential",
 ];
 
-/// Why a URL was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UrlPolicyError {
     pub message: String,
-    /// The floor that refused the URL, for audits.
     pub rule: &'static str,
 }
 
@@ -57,9 +34,6 @@ impl UrlPolicyError {
     }
 }
 
-/// Whether a host literal is a private or internal address: loopback, the
-/// RFC1918/ULA/link-local ranges, the CGNAT block, the `localhost` names, and
-/// the operator's own network suffixes.
 pub fn host_is_private(host: &str) -> bool {
     let host = host.trim().trim_end_matches('.');
     let lower = host.to_ascii_lowercase();
@@ -73,14 +47,12 @@ pub fn host_is_private(host: &str) -> bool {
         return true;
     }
     let address = lower.trim_start_matches('[').trim_end_matches(']');
-    // IPv6 literals: loopback and unique-local prefixes.
     if address.contains(':') {
         if address == "::1" || address.starts_with("fc") || address.starts_with("fd") {
             return true;
         }
         if let Some(head) = address.split(':').next() {
             if head.parse::<u16>().is_ok() {
-                // An embedded IPv4 form such as ::ffff:10.0.0.1.
                 if let Some(tail) = address.rsplit(':').next() {
                     if ipv4_is_private(tail) {
                         return true;
@@ -102,28 +74,22 @@ fn ipv4_is_private(host: &str) -> bool {
     if octets.len() == 4 {
         let [a, b, _, _] = [octets[0], octets[1], octets[2], octets[3]];
         return matches!(a, 0 | 10 | 127)
-            || (a == 100 && (64..=127).contains(&b)) // CGNAT 100.64.0.0/10
-            || (a == 169 && b == 254) // link-local, including the metadata IP
+            || (a == 100 && (64..=127).contains(&b))
+            || (a == 169 && b == 254)
             || (a == 172 && (16..=31).contains(&b))
             || (a == 192 && b == 168);
     }
     false
 }
 
-/// Whether a URL targets a cloud metadata endpoint. This floor is
-/// unconditional: no operator override turns it off.
 pub fn url_targets_metadata(url: &str) -> bool {
     host_of(url).is_some_and(|host| {
         let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
         METADATA_HOSTS.contains(&host.as_str())
-            // The metadata IP in any octet-zero form.
             || host.starts_with("169.254.169.254")
     })
 }
 
-/// Whether the URL carries what looks like a credential in its query string.
-/// Both the raw and the percent-decoded spellings are scanned, so a `%2D`
-/// cannot smuggle a key past the check.
 pub fn url_carries_secret(url: &str) -> bool {
     let query = url.split_once('?').map(|(_, query)| query).unwrap_or("");
     if query.is_empty() {
@@ -140,9 +106,6 @@ pub fn url_carries_secret(url: &str) -> bool {
     false
 }
 
-/// The ordered floors. `None` means the URL is safe to open; `Some` carries the
-/// refusal the caller shows. `allow_private` lifts only the private-address
-/// floor — never the metadata floor.
 pub fn evaluate_url_safety(url: &str, allow_private: bool) -> Option<UrlPolicyError> {
     if url_targets_metadata(url) {
         return Some(UrlPolicyError::new(
@@ -179,11 +142,6 @@ pub fn evaluate_url_safety(url: &str, allow_private: bool) -> Option<UrlPolicyEr
     None
 }
 
-/// Extract the canonical host from an http(s) URL.
-///
-/// Use the URL parser instead of splitting the authority ourselves: WHATWG URL
-/// parsing canonicalizes legacy IPv4 spellings (for example `127.1` and
-/// `0x7f000001`) to their dotted form before private-address policy is applied.
 fn host_of(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -196,8 +154,6 @@ fn host_of(url: &str) -> Option<String> {
     })
 }
 
-/// A minimal percent-decoder, enough to see through `%2D`-style smuggling in
-/// parameter names.
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -320,8 +276,6 @@ mod tests {
             let error = evaluate_url_safety(url, false).expect("a secret in the URL is refused");
             assert_eq!(error.rule, "secret");
         }
-        // A credential-named empty parameter is still a secret riding a URL;
-        // ordinary parameters are not.
         assert!(evaluate_url_safety("https://example.com/fetch?token=", false).is_some());
         assert!(evaluate_url_safety("https://example.com/fetch?q=hello", false).is_none());
     }

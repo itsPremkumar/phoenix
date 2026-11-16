@@ -1,13 +1,3 @@
-//! RSI (Recursive Self-Improvement) background engine.
-//!
-//! Runs as a background task after startup:
-//! 1. Writes a digest of feedback_ledger stats to `~/.opencrabs/rsi/digest.md`
-//! 2. Periodically analyzes feedback and applies improvements autonomously
-//! 3. Emits TUI notifications when improvements are applied
-//!
-//! Uses the provider/model configured in `[agent].self_improvement_provider`
-//! and `[agent].self_improvement_model`, falling back to the active provider.
-
 use crate::shim::config::Config;
 use crate::shim::db::repository::FeedbackLedgerRepository;
 use std::io::Write;
@@ -16,26 +6,10 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
-/// Base interval between RSI cycles (analyze + improve) — the first rung
-/// of the backoff ladder (#977).
-const RSI_CYCLE_INTERVAL_SECS: u64 = 3600; // 1 hour
+const RSI_CYCLE_INTERVAL_SECS: u64 = 3600;
 
-/// Backoff ladder for the cycle interval (#977): each consecutive agent
-/// run that applied nothing pushes the next cycle one rung out —
-/// 1h -> 4h -> 12h -> 24h. The moment an improvement actually applies,
-/// the streak resets to the first rung (see the loop below). The fixed
-/// hourly interval was part of the burn: an install with zero
-/// improvements since 2026-07-30 still got polled every hour.
 const RSI_BACKOFF_LADDER_SECS: &[u64] = &[RSI_CYCLE_INTERVAL_SECS, 4 * 3600, 12 * 3600, 24 * 3600];
 
-/// Cycle interval for a given zero-improvement streak (#977). Streak 0 =
-/// base 1h; each consecutive agent run that applies nothing climbs one
-/// rung; capped at the last rung (24h).
-/// Effective RSI enablement, the #1063 master gate. An explicit
-/// `rsi_enabled` in config.toml always wins. When the key is absent the
-/// default is by run mode: ON for the interactive TUI (the feature users see
-/// and expect), OFF for headless daemons, where unattended hourly cycles
-/// with auto-approved tools burned provider quota and were read as hangs.
 pub(crate) fn rsi_effectively_enabled(config: &Config, headless: bool) -> bool {
     config.agent.rsi_enabled.unwrap_or(!headless)
 }
@@ -45,33 +19,21 @@ pub(crate) fn rsi_interval_for_streak(streak: u64) -> u64 {
     RSI_BACKOFF_LADDER_SECS[idx]
 }
 
-/// Minimum feedback entries before RSI attempts improvements.
 const RSI_MIN_ENTRIES: i64 = 50;
 
-/// Max tool iterations for the RSI agent (keep it focused).
 const RSI_MAX_TOOL_ITERATIONS: usize = 10;
 
-/// Consecutive converged agent cycles after which agent runs pause (#977).
-/// Two in a row, not one: a single oddly-phrased summary must not pause
-/// the engine, but the live transcript showed the model saying "nothing
-/// new" 46 times in 9 days, so real convergence always repeats.
 const RSI_CONVERGENCE_PAUSE_AFTER: u64 = 2;
 
-/// Sentinel dimensions that fire as "failures" by design (self-heal
-/// detectors, regression probes). Excluded from opportunity surfacing so
-/// they don't show up as noise like "phantom_intent_loop has 100% failure".
-/// Shared by the digest Metrics block and the cycle opportunity filter so
-/// the two stay in sync.
 const SENTINEL_DIMENSIONS: &[&str] = &[
     "phantom_intent_loop",
     "phantom_tool_call",
     "self_improve_exact_match_fail",
     "sticky_fallback_regression",
     "thinking_persistence_qwen36",
-    "", // empty tool name (internal bookkeeping)
+    "",
 ];
 
-/// Ensure `~/.opencrabs/rsi/` and `~/.opencrabs/rsi/history/` exist.
 fn ensure_rsi_dirs() -> std::io::Result<PathBuf> {
     let home = crate::config::opencrabs_home();
     let rsi_dir = home.join("rsi");
@@ -80,29 +42,6 @@ fn ensure_rsi_dirs() -> std::io::Result<PathBuf> {
     Ok(rsi_dir)
 }
 
-/// SHA-256 hex digest of the cycle's FINDING IDENTITIES (#977). Used to
-/// detect cycle-over-cycle telemetry stability so we don't re-emit the
-/// same corrections / errors / tool-failure blocks when nothing
-/// meaningful has changed.
-///
-/// v1 hashed the description bodies. #804 stripped the `- session=...`
-/// example lines, but the bodies still carry churning counts ("34%
-/// (12 of 35)", "17 successful invocations", "typed 6 times"), sample
-/// invocations and severity-ordered top-N slices, so the hash still
-/// moved on essentially every busy cycle and the gate never fired.
-///
-/// v2 hashes one stable identity key per finding instead: dimension,
-/// subsystem, request signature, tool sequence. Counts, samples and
-/// ordering are illustration for the agent once it runs — they are not
-/// part of whether the finding is new. Keys are sorted before joining
-/// (top-N reordering is not a change) and flattened to single lines so
-/// no key can contain the join sentinel; joining with `\n---\n` then
-/// keeps two adjacent keys from collapsing into the same hash as one
-/// merged key.
-///
-/// The persisted `rsi/last_opportunities_hash` needs no migration: it
-/// holds an opaque hex string, so the first cycle after upgrade simply
-/// sees a mismatch, runs once, and rewrites it in the new scheme.
 pub(crate) fn hash_opportunities(keys: &[String]) -> String {
     use sha2::{Digest, Sha256};
     let mut keys: Vec<String> = keys.iter().map(|k| k.replace('\n', " ")).collect();
@@ -112,21 +51,9 @@ pub(crate) fn hash_opportunities(keys: &[String]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Whether an RSI agent summary reports "nothing new to do" or echoes a
-/// user stop instruction (#977). Both mean the next cycle would burn a
-/// paid turn to say the same thing. Consecutive occurrences pause agent
-/// runs until the finding set actually changes (see the loop below); the
-/// engine and digest keep running.
-///
-/// Markers come from the live transcript: "Same data. Stopping." and
-/// "Converged. No improvements applied." alternated with "Retired. No
-/// further RSI action taken" 46 times over 9 days, each a full paid
-/// turn. Matching is lowercase-contains, deliberately loose — the model
-/// rephrases, the meaning doesn't change.
 pub(crate) fn summary_signals_convergence(summary: &str) -> bool {
     let s = summary.to_lowercase();
     const MARKERS: &[&str] = &[
-        // Model self-reports of "nothing to do".
         "same data",
         "no improvements applied",
         "no improvements were applied",
@@ -135,7 +62,6 @@ pub(crate) fn summary_signals_convergence(summary: &str) -> bool {
         "converged",
         "retired",
         "no further rsi action",
-        // User stop instructions echoed back by the agent.
         "stop rsi",
         "stopping rsi",
         "stopped rsi",
@@ -144,8 +70,6 @@ pub(crate) fn summary_signals_convergence(summary: &str) -> bool {
     MARKERS.iter().any(|m| s.contains(m))
 }
 
-/// Write the startup digest to `~/.opencrabs/rsi/digest.md`.
-/// Called once at boot after DB is ready.
 pub async fn write_startup_digest(pool: crate::db::Pool) {
     let repo = FeedbackLedgerRepository::new(pool);
     let total = match repo.total_count().await {
@@ -174,11 +98,6 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
         chrono::Utc::now().format("%Y-%m-%d %H:%M UTC"),
     );
 
-    // RSI Metrics — surface raw failure totals vs surfaced opportunities on
-    // the same 7-day window the opportunity filter uses. Without this, a
-    // reader sees `tool_failure: N` and `K opportunities` with no bridge
-    // between them, which produced a false "RSI underreports failures ~25x"
-    // report (raw count vs noise-filtered surface). #888
     {
         let window_since = (chrono::Utc::now() - chrono::Duration::days(7))
             .format("%Y-%m-%dT%H:%M:%SZ")
@@ -219,7 +138,6 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
         }
     }
 
-    // Event type breakdown
     if let Ok(summary) = repo.summary().await {
         out.push_str("## Event Breakdown\n\n");
         for (event_type, count) in &summary {
@@ -229,7 +147,6 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
         out.push('\n');
     }
 
-    // Tool stats with failure rates
     if let Ok(stats) = repo.stats_by_dimension("tool_").await {
         let failing: Vec<_> = stats.iter().filter(|s| s.failures > 0).collect();
         if !failing.is_empty() {
@@ -250,7 +167,6 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
         }
     }
 
-    // Recent failures
     if let Ok(entries) = repo.by_event_type("tool_failure", 10).await
         && !entries.is_empty()
     {
@@ -268,7 +184,6 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
         out.push('\n');
     }
 
-    // User corrections
     if let Ok(corrections) = repo.by_event_type("user_correction", 10).await
         && !corrections.is_empty()
     {
@@ -286,7 +201,6 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
         out.push('\n');
     }
 
-    // Applied improvements
     if let Ok(improvements) = repo.by_event_type("improvement_applied", 10).await
         && !improvements.is_empty()
     {
@@ -317,35 +231,17 @@ pub async fn write_startup_digest(pool: crate::db::Pool) {
     }
 }
 
-/// Notification message from the RSI engine to TUI/channels.
 #[derive(Debug, Clone)]
 pub enum RsiNotification {
-    /// RSI cycle started
     CycleStarted,
-    /// Digest written at startup
     DigestWritten { total_events: i64 },
-    /// Template sync completed (upstream brain files updated)
     TemplateSyncComplete { summary: String },
-    /// Template sync failed
     TemplateSyncFailed { error: String },
-    /// An improvement was identified and needs agent execution
     ImprovementOpportunity { description: String },
-    /// Autonomous agent completed an improvement cycle
     AgentCycleComplete { summary: String },
-    /// Autonomous agent failed
     AgentCycleFailed { error: String },
 }
 
-/// Format an RSI notification into its TUI display line, with secrets
-/// redacted.
-///
-/// The `error`, `summary`, and `description` fields are free text sourced
-/// from provider errors, feedback records, and tool output — any of which
-/// can contain an API key, Bearer token, or credentialed URL. Without
-/// redaction these surfaced on screen (2026-06-07). `redact_secrets` masks
-/// key prefixes, long opaque tokens, inline "Bearer <token>", and
-/// env-style secret assignments. Redaction happens here, at the single
-/// formatting point, so every variant and every caller is covered.
 pub(crate) fn format_rsi_notification(notification: &RsiNotification) -> String {
     let msg = match notification {
         RsiNotification::DigestWritten { total_events } => {
@@ -368,26 +264,10 @@ pub(crate) fn format_rsi_notification(notification: &RsiNotification) -> String 
             format!("RSI: template sync failed — {error}")
         }
     };
-    // Compose both redactors: redact_command catches command/URL patterns
-    // (api_key= query params, --header secrets, https://user:pass@ URLs)
-    // that RSI provider errors commonly carry; redact_secrets then masks
-    // key prefixes, long opaque tokens, and inline Bearer values. Each is
-    // a no-op on text the other already masked.
     let command_safe = crate::utils::sanitize::redact_command(&msg);
     crate::utils::sanitize::redact_secrets(&command_safe)
 }
 
-/// Build a minimal tool registry containing only the RSI tools.
-/// Does the RSI session's stored pair disagree with what config selects (#805)?
-///
-/// The session outlives the config, and `ensure_session_provider_restored`
-/// (#704) restores the SESSION's saved provider at turn start. Right for a user
-/// session; wrong for this one, where config is the authority. Without this
-/// check a session created months ago re-pins its original provider on every
-/// cycle and `self_improvement_provider` has no effect at all.
-///
-/// An unset `self_improvement_model` is not a disagreement: the provider's own
-/// default is intended, so the stored model is left alone rather than cleared.
 pub(crate) fn rsi_pair_is_stale(
     session_provider: Option<&str>,
     session_model: Option<&str>,
@@ -411,13 +291,10 @@ fn build_rsi_tool_registry() -> Arc<crate::tools::ToolRegistry> {
     registry.register(Arc::new(FeedbackRecordTool));
     registry.register(Arc::new(FeedbackAnalyzeTool));
     registry.register(Arc::new(SelfImproveTool));
-    // rsi_propose lets the loop file tool/command proposals to the inbox.
-    // Apply path goes through rsi_proposals (user-facing), not RSI.
     registry.register(Arc::new(RsiProposeTool));
     Arc::new(registry)
 }
 
-/// The system prompt for the RSI agent.
 pub(crate) const RSI_AGENT_PROMPT: &str = "\
 You are the RSI (Recursive Self-Improvement) engine for OpenCrabs. \
 Your job is to analyze system feedback and autonomously apply improvements to brain files.
@@ -648,27 +525,6 @@ fallback to `tool_search` on failure, never assume a tool is unavailable without
 brain rule only names the tool without the search reminder, the agent will guess parameters or skip \
 the tool entirely. Always include the search-then-call pattern.";
 
-/// Resolve the provider (and model) RSI cycles run on (#977), in preference order:
-///
-/// 1. `[agent] self_improvement_provider` — explicit override, normalised
-///    (#1314) then trusted (a dead one is caught and demoted at runtime by
-///    the #469 fallback).
-/// 2. `[agent] default_provider` — the pair the user declared for their own
-///    sessions, when it is healthy.
-/// 3. The first healthy entry of the `[providers.fallback]` chain, in the
-///    user's configured order.
-/// 4. `active_provider_and_model()` registry walk — last resort.
-///
-/// The old code jumped straight to (4), and that walk starts with xiaomi, so
-/// any install with an enabled keyed xiaomi section ran RSI on that expensive
-/// 1M-window pair regardless of what the user actually chatted on. No
-/// hardcoded provider preference survives this ladder.
-///
-/// The explicit override is normalised first: a `custom:` table-path prefix
-/// is dropped and a `<provider>/<model>` spelling is split, because a value
-/// taken verbatim fails to build a provider and every cycle dies before it
-/// starts (#1314). The returned `note` names what was corrected; the cycle
-/// logs it once.
 pub(crate) fn resolve_rsi_pair(config: &Config) -> crate::provider_spec::ProviderPair {
     let model_key = config.agent.self_improvement_model.as_deref();
     match config.agent.self_improvement_provider.as_deref() {
@@ -689,8 +545,6 @@ pub(crate) fn resolve_rsi_pair(config: &Config) -> crate::provider_spec::Provide
     }
 }
 
-/// The ladder without the explicit self-improvement override — where a dead
-/// override lands at runtime (#469).
 fn resolve_rsi_provider_default(config: &Config) -> String {
     if let Some(default) = config.agent.default_provider.as_deref()
         && config.providers.is_healthy(default)
@@ -710,11 +564,6 @@ fn resolve_rsi_provider_default(config: &Config) -> String {
     config.providers.active_provider_and_model().0
 }
 
-/// Run a single autonomous RSI agent cycle.
-///
-/// Creates a lightweight AgentService with only RSI tools, sends the improvement
-/// prompt, and returns the agent's summary of what it did.
-/// Pending proposals across every kind, for the before/after cycle audit.
 fn pending_proposal_count() -> usize {
     let store = crate::rsi_proposals::ProposalsStore::new();
     store.list_tool_proposals().len()
@@ -722,58 +571,14 @@ fn pending_proposal_count() -> usize {
         + store.list_skill_proposals().len()
 }
 
-// ------------------------------------------------- #1240 stale-claim scan
-
-/// Structured stale-scan input for the improvement step (#1240 RFC step 5).
-///
-/// The RFC's whole point in one struct: `self_improve action='update'`
-/// exists and is the correct verb for sharpening a rule whose wording is
-/// wrong about the world, but nothing ever PRODUCED that input — so stale
-/// prescriptions sat in brain files forever while the verifier checked
-/// structure only. This is that input, built by the gated scan ahead of
-/// the improvement step and partitioned exactly along the RFC's action
-/// matrix (`rsi_stale_scan::decide_action`):
-///
-/// - `reword_via_update` — the actionable set. Anchor-verified stale
-///   prescriptions (dead binary / unconfigured provider / unknown config
-///   key) where the RULE stays and only its claim about the world is
-///   wrong. The cycle agent sharpens each in place via
-///   `self_improve action='update'`, which rewords and never deletes, so
-///   append-only protected brains stay append-only (RFC design decision
-///   2).
-/// - `owner_signoff` — stale anchors (vanished paths) whose natural fix
-///   is a REMOVAL. Proposed removals never execute autonomously: they are
-///   quoted to the owner via the cycle summary for explicit sign-off.
-/// - `cleared` — previously-stale anchors positively re-verified healthy
-///   again. Informational; a flag going quiet is news the cycle agent
-///   should see, never a silent drop (ledger semantics).
-///
-/// An EMPTY input is the common case by construction: the cadence gate
-/// skips most cycles (daily, forced on binary-version change), and the
-/// ledger's dedup suppresses same-verdict repeats, so each finding reaches
-/// a cycle prompt at most once. Empty input renders as an empty prompt
-/// block and the cycle is byte-identical to the pre-#1240 baseline.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StaleScanInput {
-    /// Stale prescriptions the agent may reword via
-    /// `self_improve action='update'`.
     pub(crate) reword_via_update: Vec<crate::rsi_stale_scan::StaleFinding>,
-    /// Stale anchors whose fix is a removal — owner sign-off required,
-    /// never edited by the agent.
     pub(crate) owner_signoff: Vec<crate::rsi_stale_scan::StaleFinding>,
-    /// Previously-stale anchors now verified healthy (informational).
     pub(crate) cleared: Vec<crate::rsi_stale_scan::StaleFinding>,
 }
 
 impl StaleScanInput {
-    /// Partition one gated scan outcome into the improvement-step input.
-    ///
-    /// [`crate::rsi_stale_ledger::ScanRunOutcome::Skipped`] — the
-    /// cadence gate said not now, which is most cycles — maps to the empty
-    /// input: zero prompt impact, one ledger-file read of cost. A run that
-    /// surfaced nothing new (every anchor healthy, or same-verdict repeats
-    /// suppressed by the ledger) also maps to empty — findings reach the
-    /// prompt exactly once each, which is the no-spam guarantee.
     pub(crate) fn from_outcome(outcome: &crate::rsi_stale_ledger::ScanRunOutcome) -> Self {
         let crate::rsi_stale_ledger::ScanRunOutcome::Ran { report, .. } = outcome else {
             return Self::default();
@@ -798,8 +603,6 @@ impl StaleScanInput {
         }
     }
 
-    /// True when the scan has nothing to say this cycle (the byte-identical
-    /// fast path).
     pub(crate) fn is_empty(&self) -> bool {
         self.reword_via_update.is_empty()
             && self.owner_signoff.is_empty()
@@ -807,7 +610,6 @@ impl StaleScanInput {
     }
 }
 
-/// Human label for one anchor kind, for the prompt block.
 fn anchor_kind_label(kind: crate::rsi_stale_scan::AnchorKind) -> &'static str {
     match kind {
         crate::rsi_stale_scan::AnchorKind::Binary => "binary",
@@ -817,16 +619,6 @@ fn anchor_kind_label(kind: crate::rsi_stale_scan::AnchorKind) -> &'static str {
     }
 }
 
-/// Render the structured scan input as the prompt block fed to the
-/// improvement step (#1240). Empty input → empty string, so the cycle
-/// prompt keeps its exact pre-#1240 bytes on the fast path.
-///
-/// Ordering inside the block mirrors the RFC's action matrix: the
-/// actionable reword set first (each item carrying file, line, the dead
-/// anchor, and the evidence, plus the explicit `self_improve
-/// action='update'` recommendation), then the owner-sign-off set with an
-/// explicit do-not-edit instruction (removals are the owner's call), then
-/// cleared anchors as a one-line informational note.
 pub(crate) fn stale_scan_prompt_block(input: &StaleScanInput) -> String {
     if input.is_empty() {
         return String::new();
@@ -896,28 +688,12 @@ pub(crate) fn stale_scan_prompt_block(input: &StaleScanInput) -> String {
     block
 }
 
-/// Run the gated stale-claim scan for one improvement step (#1240): daily
-/// cadence with a binary-version force trigger, plus ledger dedup — both
-/// inside `rsi_stale_ledger`, so most cycles cost one ledger-file read and
-/// map to an empty [`StaleScanInput`]. The scan lives HERE, inside the
-/// cycle, deliberately: it never spawns a cycle of its own, never emits an
-/// `ImprovementOpportunity` notification, and never touches the
-/// finding-set hash or the convergence pause — the existing inbox-noise
-/// gates stay exactly as they were, and findings ride along only in cycles
-/// that were already going to run, at most once each.
-///
-/// A failed ledger persist is logged loudly but is never fatal: findings
-/// still feed this cycle; the only cost is that the next successful run
-/// may re-flag them.
 fn stale_scan_cycle_input(config: &Config) -> StaleScanInput {
     let home = crate::config::opencrabs_home();
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // Best-effort cycle stamp: the engine increments rsi/cycle_number after
-    // each loop pass, so this is the count of completed cycles — good
-    // enough for the ledger's `last_verified_cycle` bookkeeping.
     let cycle = std::fs::read_to_string(home.join("rsi/cycle_number"))
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -952,16 +728,6 @@ fn stale_scan_cycle_input(config: &Config) -> StaleScanInput {
     input
 }
 
-/// Build the improvement-step user prompt.
-///
-/// The construction is the pre-#1240 body lifted verbatim out of
-/// `run_rsi_agent_cycle` (extracted so the empty-scan path is testable
-/// byte-for-byte against the baseline), plus one addition: a non-empty
-/// `stale_block` is inserted BETWEEN the analyze line and the
-/// capability-gap actions, so the #842 rule that capability gaps close the
-/// prompt still holds. An empty `stale_block` is a no-op push — the prompt
-/// is byte-identical to what the cycle built before the stale scan
-/// existed.
 pub(crate) fn build_cycle_prompt(opportunities: &[String], stale_block: &str) -> String {
     let mut prompt = "Run an autonomous self-improvement cycle.\n\n".to_string();
     if !opportunities.is_empty() {
@@ -977,9 +743,6 @@ pub(crate) fn build_cycle_prompt(opportunities: &[String], stale_block: &str) ->
     if !stale_block.is_empty() {
         prompt.push_str(stale_block);
     }
-    // Capability gaps last, so the closing instruction is not "apply
-    // improvements" — which reads as `self_improve` and was answered that way
-    // on every cycle while the proposal path went unused (#842).
     prompt.push_str(&crate::rsi_disposition::required_actions_block(
         opportunities,
     ));
@@ -994,16 +757,9 @@ async fn run_rsi_agent_cycle(
     use crate::agent::AgentService;
     use crate::shim::services::{MessageService, ServiceContext, SessionService};
 
-    // Resolve RSI provider (#977): explicit self_improvement_provider, then
-    // the user's declared session default, then the first healthy
-    // fallback-chain provider, then the registry walk as last resort. The
-    // old code started from the registry walk, which prefers xiaomi by
-    // hardcoded order and put RSI on the expensive 1M-window pair.
     let active_provider = resolve_rsi_provider_default(config);
     let pair = resolve_rsi_pair(config);
     if let Some(note) = pair.note.as_deref() {
-        // Once per cycle, so a config that keeps the wrong spelling keeps
-        // being told the canonical one (#1314).
         tracing::warn!(
             "RSI: self_improvement_provider corrected to '{}': {note}",
             pair.provider
@@ -1012,10 +768,6 @@ async fn run_rsi_agent_cycle(
     let provider_name = pair.provider.as_str();
     let configured_model = pair.model.clone();
 
-    // #469 part A: a dead self_improvement_provider (missing key, typo,
-    // removed section) must not kill the cycle — fall back to the user's
-    // active provider before the chain wrap below. Errors are loud, never
-    // swallowed.
     let provider =
         match crate::provider::factory::create_provider_by_name(config, provider_name).await
         {
@@ -1031,26 +783,9 @@ async fn run_rsi_agent_cycle(
             Err(e) => return Err(e),
         };
 
-    // Apply the [providers.fallback] chain (if any) to the RSI provider
-    // — same wrapping the main session path gets via
-    // `create_provider_with_warning`. Before this call, the autonomous
-    // loop bypassed the chain entirely: an RSI rate limit killed the
-    // cycle instead of cascading to the configured fallback.
     let provider =
         crate::provider::factory::wrap_with_fallback_chain(config, provider).await?;
 
-    // A CLI provider cannot run OpenCrabs tools: `cli_handles_tools()` makes the
-    // tool loop skip local execution entirely, on the understanding that the CLI
-    // runs tools internally. RSI exists ONLY to call `feedback_analyze`,
-    // `self_improve` and `rsi_propose`, so on such a provider every cycle is a
-    // guaranteed no-op that still pays for a full turn.
-    //
-    // It also fails silently, which is why this is a hard refusal rather than a
-    // warning: the same flag disables phantom detection, so the model narrates
-    // tool calls that never execute and nothing corrects it. Observed on a live
-    // install as hourly cycles reporting "I described actions but did not
-    // actually execute any tool this turn" and "Same data. Stopping." for
-    // months, because nothing could ever be applied (#805).
     if provider.cli_handles_tools() {
         return Err(anyhow::anyhow!(
             "RSI cannot run on '{}': it is a CLI provider, so OpenCrabs tools \
@@ -1072,13 +807,6 @@ async fn run_rsi_agent_cycle(
         .with_system_brain(RSI_AGENT_PROMPT.to_string())
         .with_brain_path(brain_path);
 
-    // Reuse one persistent RSI session ROW (keeps the session list clean and the
-    // #805 pair-repinning logic working), but seal its history before each cycle
-    // with a compaction marker (#977): the context loader then picks up only the
-    // marker + the fresh prompt instead of every cycle since creation. Cross-cycle
-    // continuity lives in rsi/improvements.md, rsi/digest.md and the feedback
-    // ledger, not in session history, which the agent cannot act on anyway: each
-    // cycle starts from feedback_analyze.
     let session_service = SessionService::new(service_ctx.clone());
     let mut session = match session_service
         .find_session_by_title("RSI autonomous cycle")
@@ -1097,15 +825,6 @@ async fn run_rsi_agent_cycle(
         }
     };
 
-    // The session outlives the config, so its stored pair must follow config
-    // rather than override it (#805). `ensure_session_provider_restored` (#704)
-    // restores the SESSION's saved provider at turn start, which is right for a
-    // user session and wrong here: this session was created in April on
-    // whatever was active then, and re-pinned that provider on every cycle
-    // since, so changing `self_improvement_provider` had no effect at all.
-    //
-    // Re-checked every cycle, not just at creation, or a later config change
-    // silently keeps the old pair, which is exactly the bug.
     {
         let configured_model = configured_model.clone();
         let pair_is_stale = rsi_pair_is_stale(
@@ -1134,32 +853,14 @@ async fn run_rsi_agent_cycle(
         }
     }
 
-    // #1240 stale-claim scan, ahead of the improvement step: cadence +
-    // ledger dedup make most cycles cost one ledger-file read and nothing
-    // else (a Skip — or a run with nothing new — yields an empty block and
-    // the prompt below is byte-identical to the pre-#1240 baseline). The
-    // scan rides inside this cycle deliberately: it cannot spawn agent
-    // runs, add notifications, or move the finding-set hash / convergence
-    // pause, so the existing inbox-noise gates are untouched.
     let stale_input = stale_scan_cycle_input(config);
-    // Build the user prompt with detected opportunities (+ stale-scan
-    // findings when the gated scan produced any).
     let prompt = build_cycle_prompt(opportunities, &stale_scan_prompt_block(&stale_input));
 
     let model = configured_model;
 
-    // Counted before and after so a cycle that ignores its capability gaps is
-    // visible in the log instead of closing as a success (#842).
     let gaps = crate::rsi_disposition::capability_count(opportunities);
     let proposals_before = pending_proposal_count();
 
-    // Fresh context per cycle (#977): seal all prior cycles behind a compaction
-    // marker so `messages_from_last_compaction` loads only the marker + this
-    // cycle's prompt. The old behavior re-fed the entire history every cycle:
-    // one session had grown to 1,985 messages (~313M tokens, $50) inside a 1M
-    // context window, with every cycle paying for all of it while adding
-    // nothing. The banner line is stripped before the model sees it
-    // (strip_compaction_banner), so only the short note below reaches it.
     let message_service = MessageService::new(service_ctx.clone());
     message_service
         .create_message(
@@ -1195,22 +896,6 @@ async fn run_rsi_agent_cycle(
     Ok(response.content)
 }
 
-/// Spawn the background RSI engine.
-///
-/// - Writes startup digest immediately
-/// - Checks for actionable patterns on the backoff-ladder interval
-///   (`rsi_interval_for_streak`: 1h base, out to 24h on consecutive
-///   zero-improvement agent runs, reset by an applied improvement)
-/// - When opportunities are found, spawns an autonomous agent to apply improvements
-/// - Emits notifications to TUI via the provided channel
-///
-/// Takes no `Config` argument on purpose (#1696). It used to accept one and
-/// clone it for the life of the task, which froze everything the cycle builds
-/// from it (the RSI provider, its `[providers.fallback]` chain, the session
-/// pair) at process start, while the enable gate a few lines below already
-/// read the live mirror. Every config touch in this task now goes through
-/// [`Config::current()`], read once per cycle boundary so a save landing
-/// mid-cycle cannot tear the provider against the chain.
 pub fn spawn_rsi_engine(
     pool: crate::db::Pool,
     notification_tx: mpsc::UnboundedSender<RsiNotification>,
@@ -1218,27 +903,14 @@ pub fn spawn_rsi_engine(
 ) {
     let pool_clone = pool.clone();
     tokio::spawn(async move {
-        // Delay to let the app fully start
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
-        // #1063 master gate. Absent key defaults by run mode: ON for the
-        // interactive TUI, OFF for headless daemons (an unattended daemon
-        // burning provider quota and appending to brain files hourly is the
-        // bug this fixes). Re-read from the live config mirror every cycle,
-        // so flipping `rsi_enabled` in config.toml takes effect on the next
-        // boundary without a restart, in both directions. The engine task
-        // itself always spawns so an enable can hot-reload in.
         if !rsi_effectively_enabled(&Config::current(), headless) {
             tracing::info!(
                 "RSI engine disabled (rsi_enabled unset or false, headless={headless}); \
                  skipping template sync + startup digest"
             );
         } else {
-            // 1. Upstream template sync. No version gate (#820): whether the app
-            // was upgraded says nothing about whether a template changed, and
-            // gating on it left #816/#817 undeliverable for as long as the release
-            // took. sync_templates decides per file by content, and one whose
-            // upstream is unchanged writes nothing.
             {
                 let results = crate::rsi_sync::sync_templates().await;
                 if results.is_empty() {
@@ -1255,9 +927,6 @@ pub fn spawn_rsi_engine(
                         crate::VERSION
                     );
                     if failed > 0 {
-                        // One line per distinct cause, not one per file: a
-                        // single DNS flap used to render eleven near-identical
-                        // sentences that named each file twice (#2169).
                         if let Some(error) =
                             crate::rsi_sync::summarize_sync_failures(&results)
                         {
@@ -1273,7 +942,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // 2. Write startup digest
             write_startup_digest(pool_clone.clone()).await;
             let repo = FeedbackLedgerRepository::new(pool_clone.clone());
             if let Ok(total) = repo.total_count().await {
@@ -1284,25 +952,9 @@ pub fn spawn_rsi_engine(
         }
         let repo = FeedbackLedgerRepository::new(pool_clone.clone());
 
-        // 2. Periodic analysis + autonomous improvement cycle
-        //
-        // On startup, check how long ago the last cycle ran. If the app was
-        // restarted before the interval elapsed (e.g. dev recompile every
-        // ~20 min), only sleep the remaining time instead of a full hour.
-        // Without this, frequent restarts prevent RSI from ever firing.
         let last_cycle_path = crate::config::opencrabs_home().join("rsi/last_cycle");
-        // Hash of the previous cycle's `opportunities` Vec. When the new
-        // cycle's hash matches, the RSI engine skips re-emitting the same
-        // top-N corrections / errors / tool-failure descriptions to the
-        // TUI and channels, and skips the autonomous agent run (the LLM
-        // would just write "Converged. No improvements applied." again).
         let opportunities_hash_path =
             crate::config::opencrabs_home().join("rsi/last_opportunities_hash");
-        // Zero-improvement backoff state (#977): consecutive agent runs that
-        // applied nothing push the cycle interval out along
-        // RSI_BACKOFF_LADDER_SECS. Persisted across restarts — without the
-        // file, every restart reset the ladder and a converged install went
-        // back to hourly polling.
         let zero_improvement_streak_path =
             crate::config::opencrabs_home().join("rsi/zero_improvement_streak");
         let mut zero_improvement_streak: u64 =
@@ -1310,9 +962,6 @@ pub fn spawn_rsi_engine(
                 .ok()
                 .and_then(|s| s.trim().parse().ok())
                 .unwrap_or(0);
-        // Append-only ledger of applied improvements; growth across an agent
-        // run is the mechanical "a real improvement happened" signal that
-        // resets the ladder (no text matching on summaries).
         let improvements_ledger_path = crate::config::opencrabs_home().join("rsi/improvements.md");
         let current_interval = rsi_interval_for_streak(zero_improvement_streak);
         let initial_delay = if let Ok(meta) = std::fs::metadata(&last_cycle_path) {
@@ -1323,13 +972,11 @@ pub fn spawn_rsi_engine(
                 .map(|d| d.as_secs())
                 .unwrap_or(current_interval);
             if elapsed >= current_interval {
-                // Overdue — run soon (30s grace for app to stabilize)
                 30
             } else {
                 current_interval - elapsed
             }
         } else {
-            // First run ever — use full interval
             current_interval
         };
         tracing::info!(
@@ -1341,32 +988,17 @@ pub fn spawn_rsi_engine(
         let cycle_number_path = crate::config::opencrabs_home().join("rsi/cycle_number");
 
         let mut first_iteration = true;
-        // #1063: gate state for transition logging. The engine spawns in both
-        // modes; when disabled it just sleeps through cycles, so an enable in
-        // config.toml hot-reloads without a restart.
         let mut gate_announced_state = rsi_effectively_enabled(&Config::current(), headless);
-        // Baseline of ACTIONABLE ledger events (tool_failure + user_correction
-        // + provider_error) seen at the last cycle, persisted across restarts
-        // (#977): without the file, every restart reset the baseline to 0 and
-        // the first cycle after it re-analyzed stale data.
         let last_actionable_path =
             crate::config::opencrabs_home().join("rsi/last_actionable_count");
         let mut last_seen_actionable: i64 = std::fs::read_to_string(&last_actionable_path)
             .ok()
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
-        // Persist cycle_number across restarts. Without this, frequent
-        // restarts reset the counter.
         let mut cycle_number: u64 = std::fs::read_to_string(&cycle_number_path)
             .ok()
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
-        // Convergence-pause state (#977): consecutive "nothing new" agent
-        // summaries increment the streak; at RSI_CONVERGENCE_PAUSE_AFTER
-        // the `rsi/paused` marker stops agent runs until the finding set
-        // changes. Both persist across restarts — without that, every
-        // restart re-paid for the same converged cycles. Delete
-        // `rsi/paused` to unpause manually.
         let convergence_streak_path =
             crate::config::opencrabs_home().join("rsi/convergence_streak");
         let paused_path = crate::config::opencrabs_home().join("rsi/paused");
@@ -1383,8 +1015,6 @@ pub fn spawn_rsi_engine(
             };
             tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
 
-            // #1063: master gate, re-read from the live config mirror every
-            // cycle so `rsi_enabled` edits apply without a restart.
             let gate_now = rsi_effectively_enabled(&Config::current(), headless);
             if gate_now != gate_announced_state {
                 tracing::info!(
@@ -1409,13 +1039,6 @@ pub fn spawn_rsi_engine(
                 continue;
             }
 
-            // Skip if no new ACTIONABLE feedback since last cycle (#977). The
-            // old gate compared `total`, which includes `tool_success`
-            // (recorded on every tool call anywhere), so it climbed on any
-            // busy install and the skip never fired: every cycle paid for a
-            // full analysis even when nothing had failed. Deltas of real
-            // failures, user corrections and provider errors are the only
-            // signal that new improvements are possible.
             let actionable = match repo.count_actionable().await {
                 Ok(c) => c,
                 Err(_) => continue,
@@ -1424,7 +1047,6 @@ pub fn spawn_rsi_engine(
                 tracing::debug!(
                     "RSI cycle: actionable feedback unchanged ({actionable} failures/corrections/provider errors), skipping"
                 );
-                // Still stamp the file so restart timer stays accurate
                 let _ = std::fs::write(&last_cycle_path, "");
                 continue;
             }
@@ -1434,53 +1056,24 @@ pub fn spawn_rsi_engine(
             let _ = notification_tx.send(RsiNotification::CycleStarted);
             tracing::info!("RSI cycle: analyzing {total} feedback entries");
 
-            // Refresh digest file
             write_startup_digest(repo.pool().clone()).await;
 
-            // Collect actionable opportunities
             let mut opportunities = Vec::new();
-            // Stable finding-identity keys, one per opportunity, hashed by
-            // the dedup gate below (#977). Descriptions carry counts and
-            // samples that churn every busy cycle; the keys don't.
             let mut opportunity_keys: Vec<String> = Vec::new();
 
-            // Tools with >20% failure rate and >5 executions over the
-            // last 7 days. Without the window, a tool that broke once
-            // and was fixed shows "100% failure" forever — the
-            // 2026-04-25 RSI logs were full of stale alerts about
-            // exa_search and wait_agent long after both bugs landed.
             let window_since = (chrono::Utc::now() - chrono::Duration::days(7))
                 .format("%Y-%m-%dT%H:%M:%SZ")
                 .to_string();
-            // Resolve the opencrabs source repo once per cycle so we
-            // can ask `git log` whether a given tool's failures already
-            // have a fix commit between them and now. Returns None when
-            // we can't find a checkout (installed binary launched from
-            // an unrelated cwd, no OPENCRABS_SRC env var) — we then
-            // skip the git-context check, falling back to the
-            // window-only behaviour.
             let source_repo = crate::rsi_git_history::resolve_source_repo();
             if let Ok(stats) = repo
                 .stats_by_dimension_since("tool_", Some(&window_since))
                 .await
             {
-                // Sentinel dimensions that fire as "failures" by design
-                // (self-heal detectors, regression probes) — excluded via
-                // the module-level SENTINEL_DIMENSIONS above so the digest
-                // Metrics block and this filter stay in sync.
                 for s in stats
                     .iter()
                     .filter(|s| s.total_events >= 5 && s.success_rate < 0.8)
                     .filter(|s| !SENTINEL_DIMENSIONS.contains(&s.dimension.as_str()))
                 {
-                    // Suppress the alert when the source repo has a
-                    // commit since the window opened whose subject
-                    // mentions this dimension (= tool name). Convention
-                    // here: nearly every fix commit names the tool in
-                    // its subject ("fix(provider): unwrap proxy",
-                    // "fix(browser): name the actual browser"), so a
-                    // grep on `dimension` against `--since=window_start`
-                    // catches "we already fixed that".
                     if let Some(ref repo_path) = source_repo {
                         let commits = crate::rsi_git_history::commits_matching_since(
                             repo_path,
@@ -1498,7 +1091,6 @@ pub fn spawn_rsi_engine(
                             continue;
                         }
                     }
-                    // Pull recent failures for this tool to give agent context
                     let mut detail = format!(
                         "Tool '{}' has {:.0}% failure rate ({} failures out of {}). \
                          Review failure patterns via feedback_analyze and record \
@@ -1532,7 +1124,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // Repeated user corrections — include recent examples with session/model
             if let Ok(corrections) = repo.by_event_type("user_correction", 50).await
                 && corrections.len() >= 3
             {
@@ -1555,8 +1146,6 @@ pub fn spawn_rsi_engine(
                 opportunity_keys.push("user_corrections".to_string());
             }
 
-            // Provider errors — surface model/provider info so agent knows which
-            // provider is failing and can adjust brain files accordingly
             if let Ok(errors) = repo.by_event_type("provider_error", 20).await
                 && errors.len() >= 3
             {
@@ -1576,22 +1165,6 @@ pub fn spawn_rsi_engine(
                 opportunity_keys.push("provider_errors".to_string());
             }
 
-            // Successful bash patterns — high-frequency subsystems
-            // (gh, git, docker, …) flag tool-extraction candidates.
-            // RSI's previous passes only walked failures, which meant
-            // a workflow the agent ran 50 times successfully (e.g.
-            // `gh issue comment`) never surfaced as an improvement
-            // opportunity. This pass closes that gap: cmd= metadata
-            // (now recorded on both success + failure events) is
-            // classified by `rsi_subsystem` and grouped — subsystems
-            // above PROMOTE_BASH_THRESHOLD bubble up so the RSI
-            // agent can decide whether to file a tool / skill
-            // proposal via rsi_propose.
-            //
-            // The threshold is deliberately high (~15 in a 24h
-            // window) so we don't propose tools for trivial
-            // one-offs. If the agent ran the same subsystem 15+
-            // times in a day, it's a real pattern worth codifying.
             const PROMOTE_BASH_THRESHOLD: usize = 15;
             if let Ok(successes) = repo.by_event_type("tool_success", 2000).await {
                 use std::collections::HashMap;
@@ -1600,8 +1173,6 @@ pub fn spawn_rsi_engine(
                     if e.dimension != "bash" {
                         continue;
                     }
-                    // Stay inside the analysis window so old data
-                    // doesn't dominate the count.
                     if e.created_at.to_rfc3339() < window_since {
                         continue;
                     }
@@ -1616,8 +1187,6 @@ pub fn spawn_rsi_engine(
                         by_subsystem.entry(subsystem).or_default().push(cmd);
                     }
                 }
-                // Stable order so the dedup hash below doesn't churn
-                // on equivalent state.
                 let mut subsystems: Vec<(&'static str, Vec<&str>)> =
                     by_subsystem.into_iter().collect();
                 subsystems.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
@@ -1646,14 +1215,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // Repeated USER REQUESTS — slash-command candidates (#504).
-            // The bash pass above codifies what the AGENT runs; this codifies
-            // what the USER keeps typing (the /standup case). Group recent
-            // user-message texts by normalized signature; a signature seen
-            // COMMAND_PATTERN_THRESHOLD+ times is a promotion candidate the
-            // agent files via rsi_propose kind=command. Already-applied /
-            // rejected names never re-surface (#502), so this is safe to
-            // suggest freely.
             {
                 let cm_repo = crate::db::ChannelMessageRepository::new(repo.pool().clone());
                 if let Ok(requests) = cm_repo.recent_user_requests(1000).await {
@@ -1677,11 +1238,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // Recurring tool SEQUENCES — skill candidates (#504). Where the
-            // command pass codifies what the user types, this codifies what
-            // the agent DOES: an ordered tool run recurring across many
-            // sessions is a workflow worth a skill. Cross-session recurrence
-            // is the signal, so a within-session loop cannot inflate it.
             {
                 let te_repo =
                     crate::db::repository::ToolExecutionRepository::new(repo.pool().clone());
@@ -1708,15 +1264,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // 2b. An available upgrade is the most actionable finding there
-            // is, and RSI was the one component running on a schedule that
-            // never mentioned it (#821). Proposed, never applied: replacing
-            // the running binary is the user's call.
-            //
-            // Recorded once. RSI runs hourly, and a proposal per hour for the
-            // same version trains the user to ignore the inbox. check_for_update
-            // already returns None when no asset exists for this platform or
-            // the network failed, so neither produces a finding.
             if let Some(latest) = crate::tools::evolve::check_for_update().await {
                 let marker = crate::config::opencrabs_home().join("rsi/last_proposed_version");
                 let already = std::fs::read_to_string(&marker)
@@ -1738,24 +1285,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // 3. Dedup: hash the cycle's stable finding-identity keys and
-            // compare against the previous cycle's hash. When identical,
-            // the autonomous agent would have nothing new to act on — its
-            // own summary on those cycles was literally "Converged. No
-            // improvements applied." (seen in the 2026-05-18 transcript
-            // where #426 just re-printed the top-5 corrections / errors
-            // from #425). Skip emission of every `ImprovementOpportunity`
-            // notification AND the agent run, keeping only a compact
-            // `AgentCycleComplete` so the user sees the cycle happened.
-            //
-            // The hash covers ONLY the identity keys (#977): which tools
-            // fail, which subsystems/prompts/sequences recur, whether an
-            // upgrade is out. Counts, sample events and top-N ordering
-            // churn on every busy cycle and are deliberately NOT part of
-            // the hash — a finding whose numbers moved is the same
-            // finding. A new or disappeared finding changes the key set
-            // and re-enables the full path. `tracing::info!` logs above
-            // stay regardless.
             let current_hash = hash_opportunities(&opportunity_keys);
             let previous_hash = std::fs::read_to_string(&opportunities_hash_path)
                 .ok()
@@ -1771,9 +1300,6 @@ pub fn spawn_rsi_engine(
                         opportunities.len(),
                         &current_hash[..12.min(current_hash.len())]
                     );
-                    // While paused (#977), stay fully silent: the hourly
-                    // "Converged" notification is itself the noise the
-                    // pause exists to stop.
                     if !paused_path.exists() {
                         let _ = notification_tx.send(RsiNotification::AgentCycleComplete {
                             summary: format!(
@@ -1784,20 +1310,13 @@ pub fn spawn_rsi_engine(
                         });
                     }
                 }
-                // empty + duplicate = baseline match, stay silent
             } else {
-                // Finding set changed — a new finding appeared or one
-                // cleared. This is also the unpause trigger (#977):
-                // convergence pause releases on genuinely new findings,
-                // never on a timer.
                 if paused_path.exists() {
                     let _ = std::fs::remove_file(&paused_path);
                     convergence_streak = 0;
                     let _ = std::fs::write(&convergence_streak_path, "0");
                     tracing::info!("RSI: finding set changed — unpausing autonomous agent");
                 }
-                // Surface every opportunity to the TUI / channels, then
-                // spawn the autonomous improvement agent.
                 for opp in &opportunities {
                     let _ = notification_tx.send(RsiNotification::ImprovementOpportunity {
                         description: opp.clone(),
@@ -1813,14 +1332,6 @@ pub fn spawn_rsi_engine(
                     let ledger_before = std::fs::metadata(&improvements_ledger_path)
                         .map(|m| m.len())
                         .unwrap_or(0);
-                    // #1696: one live read per cycle. The engine used to carry
-                    // a `Config` cloned at spawn, so the provider and the
-                    // fallback chain this cycle builds were the ones from
-                    // process start, and a rotated key or a provider deleted
-                    // from `[providers.fallback].providers` never reached RSI.
-                    // Read once here rather than per call inside, so a save
-                    // landing mid-cycle cannot tear the provider against the
-                    // chain across two config versions.
                     let cycle_config = Config::current();
                     match run_rsi_agent_cycle(
                         repo.pool().clone(),
@@ -1836,10 +1347,6 @@ pub fn spawn_rsi_engine(
                                 summary: summary.clone(),
                             });
 
-                            // Convergence pause (#977): summaries that say
-                            // "nothing new" (or echo a user stop) repeat
-                            // until the finding set changes. Count them;
-                            // at threshold, stop paying for agent runs.
                             if summary_signals_convergence(&summary) {
                                 convergence_streak += 1;
                                 let _ = std::fs::write(
@@ -1871,12 +1378,6 @@ pub fn spawn_rsi_engine(
                                 let _ = std::fs::write(&convergence_streak_path, "0");
                             }
 
-                            // Zero-improvement backoff (#977): the ledger grows
-                            // iff this run APPLIED an improvement. No growth →
-                            // one rung out; growth → back to the base hour.
-                            // Provider failures (the Err arm) don't move the
-                            // ladder — they are transient, not a verdict on the
-                            // data.
                             let ledger_after = std::fs::metadata(&improvements_ledger_path)
                                 .map(|m| m.len())
                                 .unwrap_or(0);
@@ -1910,7 +1411,6 @@ pub fn spawn_rsi_engine(
                 }
             }
 
-            // Stamp last_cycle so restarts resume from here, not from scratch
             let _ = std::fs::write(&last_cycle_path, "");
             cycle_number += 1;
             let _ = std::fs::write(&cycle_number_path, cycle_number.to_string());

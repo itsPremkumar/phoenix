@@ -1,22 +1,13 @@
-//! Headless e2e for the slash-menu panel's top border (operator directive
-//! 2026-09-26): the dropdown opens with the full-width muted rule every
-//! inline menu panel opens with (TS `MenuPanel.render`), drawn directly
-//! above the menu rows.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -90,8 +81,6 @@ impl MockSupervisor {
                     );
                 }
                 "get_commands" => {
-                    // No skill commands: the dropdown lists the builtin
-                    // registry alone, the plain slash menu.
                     write_json(
                         &mut writer,
                         &json!({
@@ -156,7 +145,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -256,8 +244,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
 #[test]
 fn slash_menu_opens_with_the_top_border_rule() {
     let steps = vec![
-        // The command-catalog fetch lands in the background (the attach
-        // spawns it); give the fold a beat before typing.
         HeadlessStep::WaitMs(300),
         HeadlessStep::Type("/".to_string()),
         HeadlessStep::SettleIdle,

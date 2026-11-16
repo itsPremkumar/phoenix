@@ -1,36 +1,3 @@
-//! Message search: finding a past conversation.
-//!
-//! Phoenix already searches the agent's *memory* — the records it decided were
-//! worth keeping. This module searches the other thing: the **transcript**. Every
-//! message an agent ever sent or received, across every thread and every agent,
-//! findable by what was said.
-//!
-//! # Three ways to search
-//!
-//! | Mode | What it uses | What it finds |
-//! |---|---|---|
-//! | `lexical` | A full-text index with BM25 | The exact identifier, the exact error message, the exact name. |
-//! | `vector` | An HNSW index over the embedding | The same thing said in different words. |
-//! | `hybrid` | Both, fused by reciprocal rank fusion | Everything, ranked. |
-//!
-//! The hybrid mode is the default because the two halves fail in different places.
-//! A keyword search misses "the place where we retry the upload" when the
-//! transcript said "the endpoint that stutters"; a vector search misses an
-//! identifier nobody would ever paraphrase, like `ERR_UPLOAD_4093`. Fusing them
-//! keeps both.
-//!
-//! The fusion happens **inside the database**, with `search::rrf()`, so only the
-//! fused result crosses the wire. The same algorithm, the same constant (`60`),
-//! as the memory store uses — two searches that rank differently for no reason are
-//! worse than one search that is slightly worse.
-//!
-//! # The index is derived
-//!
-//! The search table is a projection of the transcript, not the transcript itself.
-//! It can be rebuilt at any time from the messages, and the embedding can be
-//! replaced without touching a message. That is the same rule the memory store
-//! follows: the record is authoritative and the index is derived.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -39,28 +6,17 @@ use crate::letta::error::LettaResult;
 use crate::letta::schema::{MESSAGE_SEARCH_TABLE, MESSAGE_SEARCH_VECTOR_TABLE};
 use crate::letta::store::LettaStore;
 
-/// The reciprocal-rank-fusion constant.
-///
-/// Sixty is the value the reference implementation uses and the value the memory
-/// store uses. It is the point at which a rank's contribution has decayed enough
-/// that a much better result below it can still overtake a much worse result above
-/// it.
 pub const RRF_K: f64 = 60.0;
 
-/// How a search should run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchMode {
-    /// The keyword half only.
     Lexical,
-    /// The semantic half only.
     Vector,
-    /// Both halves, fused.
     Hybrid,
 }
 
 impl SearchMode {
-    /// The mode's name.
     pub fn as_str(self) -> &'static str {
         match self {
             SearchMode::Lexical => "lexical",
@@ -69,7 +25,6 @@ impl SearchMode {
         }
     }
 
-    /// Parse a mode name.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "lexical" => Some(SearchMode::Lexical),
@@ -80,75 +35,45 @@ impl SearchMode {
     }
 }
 
-/// A message, as the search index holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageEntry {
-    /// The message's own identifier.
     pub message_id: String,
-    /// The thread it belongs to.
     pub thread_id: String,
-    /// The run it belongs to.
     pub run_id: Option<String>,
-    /// The agent that produced it.
     pub agent_id: Option<String>,
-    /// Who said it: `user`, `assistant`, `tool` or `system`.
     pub role: String,
-    /// What was said.
     pub content: String,
-    /// The owner.
     pub owner_id: String,
-    /// The scope.
     pub scope: String,
-    /// When it was said.
     pub created_at: String,
 }
 
-/// A search result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessageHit {
-    /// The message.
     pub message_id: String,
-    /// The thread it belongs to.
     pub thread_id: String,
-    /// The run it belongs to.
     pub run_id: Option<String>,
-    /// The agent that produced it.
     pub agent_id: Option<String>,
-    /// Who said it.
     pub role: String,
-    /// What was said.
     pub content: String,
-    /// When it was said.
     pub created_at: String,
-    /// The fused score, when the search was hybrid.
     pub rrf_score: Option<f64>,
-    /// The keyword score, when the keyword half found it.
     pub bm25: Option<f64>,
-    /// The vector distance, when the semantic half found it.
     pub distance: Option<f64>,
 }
 
-/// How a search should run.
 #[derive(Debug, Clone)]
 pub struct SearchQuery {
-    /// What to search for.
     pub text: String,
-    /// The owner whose messages may be returned.
     pub owner_id: String,
-    /// The scope to search within.
     pub scope: String,
-    /// The embedding of the query, when the semantic half should run.
     pub vector: Option<Vec<f32>>,
-    /// How many results to return.
     pub limit: usize,
-    /// How many candidates each half may consider.
     pub candidate_pool: usize,
-    /// Which halves to run.
     pub mode: SearchMode,
 }
 
 impl SearchQuery {
-    /// A lexical search.
     pub fn lexical(text: &str, owner_id: &str, scope: &str, limit: usize) -> Self {
         Self {
             text: text.to_string(),
@@ -161,7 +86,6 @@ impl SearchQuery {
         }
     }
 
-    /// A hybrid search.
     pub fn hybrid(text: &str, owner_id: &str, scope: &str, vector: Vec<f32>, limit: usize) -> Self {
         Self {
             text: text.to_string(),
@@ -175,20 +99,14 @@ impl SearchQuery {
     }
 }
 
-/// The outcome of a search.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchOutcome {
-    /// The hits, best first.
     pub hits: Vec<MessageHit>,
-    /// Which strategy produced the result.
     pub strategy: String,
-    /// How long the search took, in microseconds.
     pub duration_us: f64,
-    /// How many candidates each half considered.
     pub candidates: usize,
 }
 
-/// The lexical search: BM25 over the full-text index.
 const LEXICAL_SEARCH: &str = r#"
 SELECT id, message_id, thread_id, run_id, agent_id, role, content, created_at,
        search::score(0) AS bm25,
@@ -200,8 +118,6 @@ ORDER BY bm25 DESC
 LIMIT $pool;
 "#;
 
-/// The hybrid search: BM25 and an HNSW nearest-neighbour search, fused inside the
-/// database.
 const HYBRID_SEARCH: &str = r#"
 LET $lexical = (
     SELECT id, message_id, thread_id, run_id, agent_id, role, content, created_at,
@@ -225,7 +141,6 @@ LET $vector = (
 RETURN search::rrf([$lexical, $vector], $limit, 60);
 "#;
 
-/// A row of the search result, as the engine returns it.
 #[derive(Debug, Clone, Deserialize)]
 struct SearchRow {
     #[serde(default)]
@@ -250,24 +165,20 @@ struct SearchRow {
     distance: Option<f64>,
 }
 
-/// The store of the searchable transcript.
 #[derive(Clone)]
 pub struct MessageSearchStore {
     store: LettaStore,
 }
 
 impl MessageSearchStore {
-    /// Open the store.
     pub fn new(store: LettaStore) -> Self {
         Self { store }
     }
 
-    /// The store underneath.
     pub fn store(&self) -> &LettaStore {
         &self.store
     }
 
-    /// Index a message.
     pub async fn index(&self, entry: &MessageEntry) -> LettaResult<()> {
         let key = crate::letta::blocks::block_key(&entry.owner_id, &entry.scope, &entry.message_id);
         let body = serde_json::json!({
@@ -287,7 +198,6 @@ impl MessageSearchStore {
             .await
     }
 
-    /// Index a batch of messages.
     pub async fn index_batch(&self, entries: &[MessageEntry]) -> LettaResult<()> {
         for entry in entries {
             self.index(entry).await?;
@@ -295,7 +205,6 @@ impl MessageSearchStore {
         Ok(())
     }
 
-    /// Store the embedding of a message.
     pub async fn set_embedding(
         &self,
         message_id: &str,
@@ -320,13 +229,11 @@ impl MessageSearchStore {
             .await
     }
 
-    /// Remove a message from the index.
     pub async fn remove(&self, owner_id: &str, scope: &str, message_id: &str) -> LettaResult<()> {
         let key = crate::letta::blocks::block_key(owner_id, scope, message_id);
         self.store.engine().delete(MESSAGE_SEARCH_TABLE, &key).await
     }
 
-    /// Run a search.
     pub async fn search(&self, query: &SearchQuery) -> LettaResult<SearchOutcome> {
         let started = std::time::Instant::now();
         let limit = query.limit.clamp(1, 256);
@@ -393,7 +300,6 @@ impl MessageSearchStore {
         })
     }
 
-    /// How many messages are indexed for an owner.
     pub async fn count(&self, owner_id: &str, scope: &str) -> LettaResult<BTreeMap<String, i64>> {
         #[derive(Deserialize)]
         struct Row {

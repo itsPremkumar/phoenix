@@ -1,5 +1,3 @@
-// show feature flags in the generated documentation
-// https://doc.rust-lang.org/rustdoc/unstable-features.html#extensions-to-the-doc-attribute
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(docsrs, doc(auto_cfg))]
 #![doc(html_logo_url = "https://github.com/bosun-ai/swiftide/raw/master/images/logo.png")]
@@ -29,7 +27,6 @@ pub use type_aliases::*;
 mod metadata;
 mod query_evaluation;
 
-/// All traits are available from the root
 pub use crate::agent_traits::{AgentContext, MessageHistory, ToolFeedback};
 pub use crate::chat_completion::traits::*;
 pub use crate::command_output::*;
@@ -38,7 +35,6 @@ pub use crate::query_traits::*;
 pub use crate::token_estimation::*;
 pub use crate::tool_executor::*;
 
-// Decorators are available from the root
 pub use crate::indexing_decorators::*;
 
 pub mod indexing {
@@ -61,7 +57,6 @@ pub mod querying {
     }
 }
 
-/// Re-export of commonly used dependencies.
 pub mod prelude;
 
 #[cfg(feature = "test-utils")]
@@ -72,5 +67,4 @@ pub mod util;
 #[cfg(feature = "metrics")]
 pub mod metrics;
 
-/// Pipeline statistics collection for monitoring and observability
 pub mod statistics;

@@ -1,11 +1,3 @@
-//! Crawling a site.
-//!
-//! The crawler is deliberately small and deliberately polite. It reads `robots.txt`
-//! first, it stays on one host unless it is told otherwise, it waits between requests to
-//! the same host, and it stops at a page budget the caller sets. It discovers pages the
-//! way a reader would: the site's own sitemap first, then the links in the pages it
-//! reads, then the feed the site declares.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
@@ -16,30 +8,18 @@ use crate::http::WebClient;
 use crate::robots::{self, Robots};
 use crate::sitemap::{self, DiscoveredFeed, FeedSource};
 
-/// How a crawl is set up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrawlOptions {
-    /// The most pages the crawl may read.
     pub max_pages: usize,
-    /// The most links followed from one page.
     pub depth: usize,
-    /// Whether the crawl may leave the seed's host.
     pub follow_subdomains: bool,
-    /// The paths the crawl must not visit.
     pub exclude: Vec<String>,
-    /// The paths the crawl must visit.
     pub include: Vec<String>,
-    /// The delay between two requests to the same host.
     pub delay: Duration,
-    /// Whether the site's sitemap is read.
     pub use_sitemaps: bool,
-    /// Whether the site's feed is read.
     pub use_feeds: bool,
-    /// Whether `robots.txt` is obeyed.
     pub respect_robots: bool,
-    /// The user agent the crawl identifies itself as.
     pub user_agent: String,
-    /// How the pages are read.
     pub fetch: FetchOptions,
 }
 
@@ -61,41 +41,24 @@ impl Default for CrawlOptions {
     }
 }
 
-/// One page the crawl read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrawledPage {
-    /// The page's URL.
     pub url: String,
-    /// The page's title.
     pub title: String,
-    /// The page's main content.
     pub text: String,
-    /// The page's main content as Markdown.
     pub markdown: String,
-    /// The links the page carried.
     pub links: Vec<String>,
 }
 
-/// The result of a crawl.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CrawlResult {
-    /// The pages the crawl read.
     pub pages: Vec<CrawledPage>,
-    /// The sitemaps the site declares.
     pub sitemaps: Vec<String>,
-    /// The feeds the site declares.
     pub feeds: Vec<DiscoveredFeed>,
-    /// The URLs the crawl refused to visit, and why.
     pub skipped: Vec<(String, String)>,
-    /// The number of pages the crawl asked for.
     pub budget: usize,
 }
 
-/// Crawl a site.
-///
-/// The crawl starts at the seed URL and reads the pages it links to, up to the depth and
-/// the page budget the caller set. The result names the sitemaps and feeds it found,
-/// because a caller that wants to crawl more later needs to know they exist.
 pub async fn crawl(
     client: &WebClient,
     seed: &str,
@@ -119,7 +82,6 @@ pub async fn crawl(
         ..CrawlResult::default()
     };
 
-    // The site's own sitemaps are the best list of pages it has.
     let mut queue: Vec<(String, usize)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -156,7 +118,6 @@ pub async fn crawl(
         }
     }
 
-    // The seed is always read, whatever the sitemap said.
     queue.insert(0, (seed.to_string(), 0));
 
     let mut read = 0usize;
@@ -231,7 +192,6 @@ pub async fn crawl(
     Ok(result)
 }
 
-/// The sitemaps a site might publish.
 async fn sitemap_candidates(seed: &str) -> Vec<String> {
     let Ok(base) = url::Url::parse(seed) else {
         return Vec::new();
@@ -246,7 +206,6 @@ async fn sitemap_candidates(seed: &str) -> Vec<String> {
         .collect()
 }
 
-/// The feeds a page declares or links to.
 pub fn discover_feeds(page_html: &str, page_url: &str) -> Vec<DiscoveredFeed> {
     let root = html::parse(page_html);
     let mut out: Vec<DiscoveredFeed> = Vec::new();
@@ -286,7 +245,6 @@ pub fn discover_feeds(page_html: &str, page_url: &str) -> Vec<DiscoveredFeed> {
     out
 }
 
-/// Resolve a relative URL against a page's URL.
 pub fn resolve(page_url: &str, href: &str) -> String {
     if href.starts_with("http://") || href.starts_with("https://") {
         return href.to_string();
@@ -299,7 +257,6 @@ pub fn resolve(page_url: &str, href: &str) -> String {
     String::new()
 }
 
-/// Whether a URL may be visited.
 fn allowed(url: &str, host: &str, options: &CrawlOptions, rules: &Robots) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
@@ -329,7 +286,6 @@ fn allowed(url: &str, host: &str, options: &CrawlOptions, rules: &Robots) -> boo
     true
 }
 
-/// Normalize a URL for the visited set.
 fn normalize(url: &str) -> String {
     let trimmed = url.trim();
     let Ok(mut parsed) = url::Url::parse(trimmed) else {
@@ -343,7 +299,6 @@ fn normalize(url: &str) -> String {
     parsed.to_string()
 }
 
-/// Collect the unique hosts of a set of URLs.
 pub fn hosts_of(urls: &[String]) -> Vec<String> {
     let mut hosts: BTreeSet<String> = BTreeSet::new();
     for url in urls {
@@ -356,7 +311,6 @@ pub fn hosts_of(urls: &[String]) -> Vec<String> {
     hosts.into_iter().collect()
 }
 
-/// The pages of a crawl, grouped by host.
 pub fn group_by_host(pages: &[CrawledPage]) -> HashMap<String, Vec<&CrawledPage>> {
     let mut out: HashMap<String, Vec<&CrawledPage>> = HashMap::new();
     for page in pages {

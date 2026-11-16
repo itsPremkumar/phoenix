@@ -2,7 +2,6 @@ use super::*;
 use http::HeaderValue;
 use pretty_assertions::assert_eq;
 
-/// Delta seconds start at receipt and remain present once their deadline expires.
 #[tokio::test(start_paused = true)]
 async fn delta_seconds_count_down_to_zero() {
     let mut headers = HeaderMap::new();
@@ -17,7 +16,6 @@ async fn delta_seconds_count_down_to_zero() {
     assert_eq!(advice.remaining_delay(), Duration::ZERO);
 }
 
-/// HTTP dates share the monotonic clock; expired dates and explicit zero are still advice.
 #[tokio::test(start_paused = true)]
 async fn http_dates_and_invalid_advice() {
     let value = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(60));

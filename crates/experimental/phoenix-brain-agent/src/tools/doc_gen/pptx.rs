@@ -1,17 +1,7 @@
-//! PPTX backend for `generate_document` (#357).
-//!
-//! No mature Rust crate exists for PowerPoint generation, so this backend
-//! dispatches to `python-pptx` when the host has it and returns a clear
-//! "not available on this host" error otherwise. Slide data travels to the
-//! fixed Python script via stdin as JSON and the output path via argv, so
-//! user content is never interpolated into code.
-
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
-/// One slide: a title, optional bullet lines, optional speaker notes, and
-/// an optional slide-layout index (into the template's layout list).
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SlideSpec {
     pub title: String,
@@ -23,23 +13,13 @@ pub(crate) struct SlideSpec {
     pub layout: Option<usize>,
 }
 
-/// Optional deck styling (#366). Defaults keep the plain look.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct PptxStyle {
-    /// Existing .pptx used as the template: slides inherit its master
-    /// (logos, fonts, backgrounds). The highest-leverage branding lever.
     pub template_path: Option<String>,
-    /// Hex color ("#0A84FF") applied to slide titles when no template
-    /// carries brand styling.
     pub accent_color: Option<String>,
-    /// Slide dimensions (#441): a preset string ("16:9", "4:3", "square")
-    /// or an object {width_inches, height_inches}. Ignored when
-    /// template_path is set (template dims inherited).
     pub slide_size: Option<serde_json::Value>,
 }
 
-/// Validate "#RRGGBB"; invalid colors are dropped (with a log) so a typo
-/// degrades to the plain look instead of failing deck generation.
 fn valid_hex(hex: &str) -> Option<String> {
     let h = hex.trim().trim_start_matches('#');
     if h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -50,9 +30,6 @@ fn valid_hex(hex: &str) -> Option<String> {
     }
 }
 
-/// Fixed generator script. Reads `{"slides": [...]}` JSON from stdin,
-/// writes the deck to the path in argv[1]. Only ever edited here; content
-/// never gets formatted into it.
 const PPTX_SCRIPT: &str = r##"
 import json, sys
 from pptx import Presentation
@@ -115,12 +92,9 @@ prs.save(sys.argv[1])
 print(f"{len(spec['slides'])} slide(s)")
 "##;
 
-/// Guidance appended to every unavailability error so channel users get an
-/// actionable message instead of a bare failure.
 const INSTALL_HINT: &str = "PPTX generation needs python3 with the python-pptx package on this host \
      (install with: pip3 install python-pptx). XLSX, DOCX, and PDF work without it.";
 
-/// Write `slides` to a .pptx at `path` via the host's python-pptx.
 pub(crate) async fn write_deck(
     path: &Path,
     slides: &[SlideSpec],

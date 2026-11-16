@@ -1,18 +1,3 @@
-//! Harness surfaces: bundles, candidates, promotions, the active pointer, experiences.
-//!
-//! The harness is Phoenix's self-improvement staging area: a *bundle* is a candidate
-//! configuration, a *candidate* is a proposal that may promote one, and the *active*
-//! pointer says which bundle is live. Alpha's frontend drives that flow through
-//! `/api/harness/*`; Phoenix served only `runs`, `config` and `lessons`.
-//!
-//! Promotion is guarded rather than free-form: approving a candidate that names a
-//! bundle marks that bundle promoted and moves the active pointer, and the previous
-//! pointer is kept in `history` so `rollback` is a real reversal and not a guess.
-//!
-//! Run control (`cancel`/`resume`) records the operator's intent durably with a
-//! journal entry. It does not fabricate a run outcome: the run's own lifecycle still
-//! decides its terminal state, and the intent is what the harness supervisor reads.
-
 use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::{Path, Query, State};
@@ -58,7 +43,6 @@ struct ExperienceMaintenanceRequest {
     apply: bool,
 }
 
-/// The harness routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/harness/status", get(status))
@@ -83,7 +67,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/harness/runs/{run_id}/resume", post(resume_run))
         .route("/api/harness/active/{bundle_id}/activate", post(activate))
         .route("/api/harness/active/{bundle_id}/rollback", post(rollback))
-        // GET /api/harness/runs is already served by routes/harness.rs; only POST is new.
         .route("/api/harness/runs", post(create_run))
         .route("/api/harness/runs/{run_id}/events", get(run_events))
         .route("/api/harness/bundles/{bundle_id}", get(get_bundle))
@@ -627,7 +610,6 @@ async fn create_run(
         Some(bundle_id) => bundle_id.to_owned(),
         None => return bad("`bundle_id` is required"),
     };
-    // The bundle must exist: a run against a phantom bundle is not a run.
     if let Err(response) = load(&ledger, BUNDLES, &bundle_id).await {
         return response;
     }
@@ -702,7 +684,6 @@ async fn get_bundle(
     }
 }
 
-/// A structural diff of two bundles' `contents` objects.
 fn diff_contents(left: &Value, right: &Value) -> Value {
     let left = left.as_object().cloned().unwrap_or_default();
     let right = right.as_object().cloned().unwrap_or_default();
@@ -807,8 +788,6 @@ fn experience_expired(expires_at: &str, now: &str) -> bool {
         chrono::DateTime::parse_from_rfc3339(now),
     ) {
         (Ok(expires_at), Ok(now)) => expires_at <= now,
-        // An invalid expiry must not be used to mutate a record. The API can still
-        // expose the original value for operator review without guessing its meaning.
         _ => false,
     }
 }

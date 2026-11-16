@@ -1,9 +1,3 @@
-//! Visual Debug Infrastructure
-//!
-//! Captures TUI frame state for autonomous debugging by AI agents.
-//! When enabled, writes detailed render information to a debug file
-//! that can be read to understand visual bugs without seeing the terminal.
-
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Write;
@@ -15,84 +9,51 @@ use ratatui::layout::Rect;
 use serde::Serialize;
 use serde_json::Value;
 
-/// Global flag to enable visual debugging (set via /debug-visual command)
 static VISUAL_DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
-/// Global flag to enable overlay drawing
 static VISUAL_DEBUG_OVERLAY: AtomicBool = AtomicBool::new(false);
 
-/// Maximum number of frames to keep in the ring buffer
 const MAX_FRAMES: usize = 100;
 
-/// Global frame buffer
 static FRAME_BUFFER: OnceLock<Mutex<FrameBuffer>> = OnceLock::new();
 
 fn get_frame_buffer() -> &'static Mutex<FrameBuffer> {
     FRAME_BUFFER.get_or_init(|| Mutex::new(FrameBuffer::new()))
 }
 
-/// A captured frame with all render context
 #[derive(Debug, Clone, Serialize)]
 pub struct FrameCapture {
-    /// Frame number (monotonically increasing)
     pub frame_id: u64,
-    /// Timestamp when frame was rendered
     pub timestamp: std::time::SystemTime,
-    /// Terminal dimensions
     pub terminal_size: (u16, u16),
-    /// Layout areas computed for this frame
     pub layout: LayoutCapture,
-    /// State snapshot at render time
     pub state: StateSnapshot,
-    /// Any anomalies detected during rendering
     pub anomalies: Vec<String>,
-    /// The actual text content rendered to each area (stripped of ANSI)
     pub rendered_text: RenderedText,
-    /// Mermaid image regions detected in wrapped content
     pub image_regions: Vec<ImageRegionCapture>,
-    /// Render timing information (milliseconds)
     pub render_timing: Option<RenderTimingCapture>,
-    /// Info widget placements and summary data
     pub info_widgets: Option<InfoWidgetCapture>,
-    /// Render order for major phases
     pub render_order: Vec<String>,
-    /// Mermaid debug stats snapshot (if available)
     pub mermaid: Option<Value>,
-    /// Side-panel debug snapshot, including live Mermaid utilization when available
     pub side_panel: Option<Value>,
-    /// Markdown debug stats snapshot (if available)
     pub markdown: Option<Value>,
-    /// Theme/palette snapshot (if available)
     pub theme: Option<Value>,
 }
 
-/// Captured layout computation
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LayoutCapture {
-    /// Whether packed layout was used (vs scrolling)
     pub use_packed: bool,
-    /// Estimated content height
     pub estimated_content_height: usize,
-    /// Messages area
     pub messages_area: Option<RectCapture>,
-    /// Diagram area (pinned diagram pane)
     pub diagram_area: Option<RectCapture>,
-    /// Status line area
     pub status_area: Option<RectCapture>,
-    /// Queued messages area
     pub queued_area: Option<RectCapture>,
-    /// Input area
     pub input_area: Option<RectCapture>,
-    /// Input line count (before wrapping)
     pub input_lines_raw: usize,
-    /// Input line count (after wrapping)
     pub input_lines_wrapped: usize,
-    /// Margin widths for info widgets (per visible row)
     pub margins: Option<MarginsCapture>,
-    /// Info widget placements
     pub widget_placements: Vec<WidgetPlacementCapture>,
 }
 
-/// Rect capture (serializable)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct RectCapture {
     pub x: u16,
@@ -101,7 +62,6 @@ pub struct RectCapture {
     pub height: u16,
 }
 
-/// Margin widths captured for debug
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct MarginsCapture {
     pub left_widths: Vec<u16>,
@@ -109,7 +69,6 @@ pub struct MarginsCapture {
     pub centered: bool,
 }
 
-/// Info widget placement capture
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct WidgetPlacementCapture {
     pub kind: String,
@@ -117,7 +76,6 @@ pub struct WidgetPlacementCapture {
     pub rect: RectCapture,
 }
 
-/// Render timing capture (milliseconds)
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct RenderTimingCapture {
     pub prepare_ms: f32,
@@ -127,7 +85,6 @@ pub struct RenderTimingCapture {
     pub widgets_ms: Option<f32>,
 }
 
-/// Info widget summary capture
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct InfoWidgetSummary {
     pub context_total_chars: Option<usize>,
@@ -153,7 +110,6 @@ pub struct InfoWidgetSummary {
     pub upstream_provider: Option<String>,
 }
 
-/// Info widget capture (summary + placements)
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct InfoWidgetCapture {
     pub summary: InfoWidgetSummary,
@@ -171,7 +127,6 @@ impl From<Rect> for RectCapture {
     }
 }
 
-/// State snapshot at render time
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct StateSnapshot {
     pub is_processing: bool,
@@ -196,24 +151,16 @@ pub struct StateSnapshot {
     pub diagram_zoom: u8,
 }
 
-/// Actual rendered text content
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct RenderedText {
-    /// Status line text (spinner, tokens, elapsed, etc.)
     pub status_line: String,
-    /// Input area text (what the user is typing)
     pub input_area: String,
-    /// Hint text shown above input (if any)
     pub input_hint: Option<String>,
-    /// Queued messages (messages waiting to be sent)
     pub queued_messages: Vec<String>,
-    /// Recent messages displayed (last few for context)
     pub recent_messages: Vec<MessageCapture>,
-    /// Streaming text (if currently streaming)
     pub streaming_text_preview: String,
 }
 
-/// Mermaid image region capture
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ImageRegionCapture {
     pub hash: String,
@@ -221,7 +168,6 @@ pub struct ImageRegionCapture {
     pub height: u16,
 }
 
-/// Captured message for debugging
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct MessageCapture {
     pub role: String,
@@ -229,7 +175,6 @@ pub struct MessageCapture {
     pub content_len: usize,
 }
 
-/// Ring buffer of recent frames
 struct FrameBuffer {
     frames: VecDeque<FrameCapture>,
     next_frame_id: u64,
@@ -276,33 +221,27 @@ impl FrameBuffer {
     }
 }
 
-/// Enable visual debugging
 pub fn enable() {
     VISUAL_DEBUG_ENABLED.store(true, Ordering::SeqCst);
     tracing::info!("Visual debugging enabled");
 }
 
-/// Disable visual debugging
 pub fn disable() {
     VISUAL_DEBUG_ENABLED.store(false, Ordering::SeqCst);
 }
 
-/// Enable or disable overlay drawing
 pub fn set_overlay(enabled: bool) {
     VISUAL_DEBUG_OVERLAY.store(enabled, Ordering::SeqCst);
 }
 
-/// Check if overlay drawing is enabled
 pub fn overlay_enabled() -> bool {
     VISUAL_DEBUG_OVERLAY.load(Ordering::SeqCst)
 }
 
-/// Check if visual debugging is enabled
 pub fn is_enabled() -> bool {
     VISUAL_DEBUG_ENABLED.load(Ordering::SeqCst)
 }
 
-/// Record a frame capture (skips if identical to previous frame)
 pub fn record_frame(frame: FrameCapture) {
     if !is_enabled() {
         return;
@@ -312,8 +251,6 @@ pub fn record_frame(frame: FrameCapture) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    // Skip duplicate frames - only capture when something changes
-    // Always capture frames with anomalies
     if let Some(last) = buffer.frames.back() {
         let dominated = frame.state == last.state
             && frame.rendered_text == last.rendered_text
@@ -329,7 +266,6 @@ pub fn record_frame(frame: FrameCapture) {
     buffer.push(frame);
 }
 
-/// Get the debug output path
 fn debug_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -337,11 +273,9 @@ fn debug_path() -> PathBuf {
         .join("visual-debug.txt")
 }
 
-/// Dump recent frames to the debug file
 pub fn dump_to_file() -> std::io::Result<PathBuf> {
     let path = debug_path();
 
-    // Ensure parent directory exists
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -357,7 +291,6 @@ pub fn dump_to_file() -> std::io::Result<PathBuf> {
     writeln!(file, "Frames in buffer: {}", buffer.frames.len())?;
     writeln!(file)?;
 
-    // First, show frames with anomalies
     let anomaly_frames = buffer.frames_with_anomalies();
     if !anomaly_frames.is_empty() {
         writeln!(
@@ -371,7 +304,6 @@ pub fn dump_to_file() -> std::io::Result<PathBuf> {
         writeln!(file)?;
     }
 
-    // Then show recent frames
     writeln!(file, "=== RECENT FRAMES (last 20) ===")?;
     for frame in buffer.recent(20) {
         write_frame(&mut file, frame)?;
@@ -380,20 +312,16 @@ pub fn dump_to_file() -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Return the most recent frame capture.
 pub fn latest_frame() -> Option<FrameCapture> {
     let buffer = get_frame_buffer().lock().ok()?;
     buffer.frames.back().cloned()
 }
 
-/// Return the most recent frame as a JSON string.
 pub fn latest_frame_json() -> Option<String> {
     let frame = latest_frame()?;
     serde_json::to_string_pretty(&frame).ok()
 }
 
-/// Return the most recent frame as a normalized JSON string (for stable diffs).
-/// Strips timestamps, UUIDs, session IDs, and other non-deterministic values.
 pub fn latest_frame_json_normalized() -> Option<String> {
     let frame = latest_frame()?;
     let normalized = normalize_frame(&frame);
@@ -431,14 +359,11 @@ pub fn debug_memory_profile() -> VisualDebugMemoryProfile {
     }
 }
 
-/// Normalize a frame capture for stable comparisons.
-/// Replaces timestamps, UUIDs, session IDs, and other volatile values with placeholders.
 pub fn normalize_frame(frame: &FrameCapture) -> serde_json::Value {
     let json = serde_json::to_value(frame).unwrap_or(serde_json::Value::Null);
     normalize_json_value(json)
 }
 
-/// Recursively normalize JSON values, replacing volatile content.
 fn normalize_json_value(value: serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
 
@@ -448,11 +373,9 @@ fn normalize_json_value(value: serde_json::Value) -> serde_json::Value {
         Value::Object(map) => {
             let mut new_map = serde_json::Map::new();
             for (k, v) in map {
-                // Skip timestamp fields entirely or normalize them
                 if k == "timestamp" || k == "created_at" || k == "updated_at" {
                     new_map.insert(k, Value::String("<TIMESTAMP>".to_string()));
                 } else if k == "frame_id" {
-                    // Keep frame_id but note it's sequential
                     new_map.insert(k, v);
                 } else {
                     new_map.insert(k, normalize_json_value(v));
@@ -464,7 +387,6 @@ fn normalize_json_value(value: serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// Normalize a string by replacing volatile patterns with placeholders.
 fn normalize_string(s: &str) -> String {
     use regex::Regex;
     use std::sync::OnceLock;
@@ -482,7 +404,6 @@ fn normalize_string(s: &str) -> String {
         }
     }
 
-    // Cached regex patterns for performance
     static UUID_RE: OnceLock<Option<Regex>> = OnceLock::new();
     static SESSION_ID_RE: OnceLock<Option<Regex>> = OnceLock::new();
     static TIMESTAMP_RE: OnceLock<Option<Regex>> = OnceLock::new();
@@ -547,7 +468,6 @@ fn normalize_string(s: &str) -> String {
 
     let mut result = s.to_string();
 
-    // Replace in order of specificity (most specific first)
     result = uuid_re.replace_all(&result, "<UUID>").to_string();
     result = session_id_re
         .replace_all(&result, "<SESSION_ID>")
@@ -558,7 +478,6 @@ fn normalize_string(s: &str) -> String {
     result = duration_re.replace_all(&result, "<DURATION>").to_string();
     result = path_re.replace_all(&result, "<HOME>").to_string();
 
-    // Only replace long timestamps that aren't part of other patterns
     if result.len() < 20 {
         result = timestamp_re.replace_all(&result, "<TIMESTAMP>").to_string();
     }
@@ -566,7 +485,6 @@ fn normalize_string(s: &str) -> String {
     result
 }
 
-/// Compare two frames for semantic equality (ignoring volatile fields).
 pub fn frames_equal_normalized(a: &FrameCapture, b: &FrameCapture) -> bool {
     let norm_a = normalize_frame(a);
     let norm_b = normalize_frame(b);
@@ -582,7 +500,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
         frame.terminal_size.0, frame.terminal_size.1
     )?;
 
-    // State
     writeln!(file, "State:")?;
     writeln!(file, "  is_processing: {}", frame.state.is_processing)?;
     writeln!(file, "  input_len: {}", frame.state.input_len)?;
@@ -599,7 +516,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
     writeln!(file, "  has_suggestions: {}", frame.state.has_suggestions)?;
     writeln!(file, "  status: {}", frame.state.status)?;
 
-    // Layout
     writeln!(file, "Layout:")?;
     writeln!(file, "  use_packed: {}", frame.layout.use_packed)?;
     writeln!(
@@ -661,7 +577,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
         }
     }
 
-    // Rendered text
     writeln!(file, "Rendered:")?;
     writeln!(file, "  status_line: {:?}", frame.rendered_text.status_line)?;
     if let Some(hint) = &frame.rendered_text.input_hint {
@@ -702,7 +617,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
         }
     }
 
-    // Render timing
     if let Some(timing) = &frame.render_timing {
         writeln!(
             file,
@@ -715,7 +629,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
         )?;
     }
 
-    // Info widget summary
     if let Some(info) = &frame.info_widgets {
         writeln!(file, "InfoWidgets:")?;
         writeln!(
@@ -750,7 +663,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
         writeln!(file, "Theme: {}", theme)?;
     }
 
-    // Anomalies
     if !frame.anomalies.is_empty() {
         writeln!(file, "ANOMALIES:")?;
         for anomaly in &frame.anomalies {
@@ -762,7 +674,6 @@ fn write_frame(file: &mut File, frame: &FrameCapture) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Builder for constructing frame captures during rendering
 #[derive(Default)]
 pub struct FrameCaptureBuilder {
     pub layout: LayoutCapture,
@@ -788,22 +699,19 @@ impl FrameCaptureBuilder {
         }
     }
 
-    /// Record an anomaly detected during rendering
     pub fn anomaly(&mut self, msg: impl Into<String>) {
         self.anomalies.push(msg.into());
     }
 
-    /// Check a condition and record anomaly if false
     pub fn check(&mut self, condition: bool, msg: impl Into<String>) {
         if !condition {
             self.anomalies.push(msg.into());
         }
     }
 
-    /// Build the final frame capture
     pub fn build(self) -> FrameCapture {
         FrameCapture {
-            frame_id: 0, // Will be set by buffer
+            frame_id: 0,
             timestamp: std::time::SystemTime::now(),
             terminal_size: self.terminal_size,
             layout: self.layout,
@@ -822,14 +730,12 @@ impl FrameCaptureBuilder {
     }
 }
 
-/// Check for the specific alternate-send hint anomaly.
 pub fn check_shift_enter_anomaly(
     builder: &mut FrameCaptureBuilder,
     is_processing: bool,
     input_text: &str,
     hint_shown: bool,
 ) {
-    // The hint should ONLY show when processing AND input is non-empty
     let should_show = is_processing && !input_text.is_empty();
 
     if hint_shown != should_show {
@@ -842,7 +748,6 @@ pub fn check_shift_enter_anomaly(
         ));
     }
 
-    // Also check if the hint text appears in the input itself (the bug!)
     if input_text.to_lowercase().contains("shift") && input_text.to_lowercase().contains("enter") {
         builder.anomaly(format!(
             "INPUT CONTAINS 'shift'+'enter' - possible hint leak: {:?}",

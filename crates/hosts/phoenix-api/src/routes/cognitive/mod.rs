@@ -1,5 +1,3 @@
-//! Cognitive planning, memory, and state routes.
-
 pub mod agent_memory;
 pub mod autopilot;
 pub mod brain;
@@ -16,7 +14,6 @@ use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-/// Phoenix Cognitive API Plugin (`phoenix.api.cognitive`).
 #[derive(Default)]
 pub struct CognitiveApiPlugin;
 

@@ -1,18 +1,3 @@
-//! Office and evaluation surfaces: company board, attendance, KPIs, multimodal, arena.
-//!
-//! Three groups live here because they share one property: the frontend treats them as
-//! live operator views, and Phoenix had no route for any of them.
-//!
-//! * **Company** - one durable board record per installation (columns and cards) plus an
-//!   attendance record. Cards move through a guarded column set; every move is journalled,
-//!   so `/kanban/events` is the board's real history rather than a re-derived guess.
-//! * **Multimodal** - configured OpenAI-compatible TTS and STT execute through the shared
-//!   bounded Phoenix audio client. OCR uses the existing guarded vision-model client when it
-//!   is enabled and configured; image generation uses the configured Phoenix image model.
-//!   Realtime voice remains explicitly unconfigured until its streaming provider is wired.
-//! * **Arena** - profiles and runs for comparative evaluation. Starting a run snapshots
-//!   the profiles it compares, so later profile edits cannot rewrite a historical result.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
@@ -46,10 +31,8 @@ const ARENA_CONFIG_ID: &str = "config";
 const ARENA_PROFILE: &str = "arena_profile";
 const ARENA_RUN: &str = "arena_run";
 
-/// Columns a card may occupy.
 const COLUMNS: [&str; 4] = ["backlog", "in_progress", "review", "done"];
 
-/// The office routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/company/status", get(company_status))
@@ -875,7 +858,6 @@ async fn queue_ocr(
     };
     let mut attempts: Vec<Value> = Vec::new();
 
-    // T1: the configured vision model.
     if configured_ocr(&state) {
         let Some(model) = vision_model_id(&state) else {
             return multimodal_unavailable("ocr", "no vision model is configured");
@@ -918,10 +900,6 @@ async fn queue_ocr(
                     "detail": "the configured vision provider did not return extracted text",
                     "retryable": true,
                 }));
-                // A failed T1 attempt is recorded but does not end the walk or
-                // the execution record: Alpha's chain advances across tiers on
-                // both retryable and deterministic failures, and the execution
-                // takes its final state from the tier that answered last.
                 ocr_local_tier(&state, &principal, &execution, &bytes, attempts).await
             }
         }
@@ -935,11 +913,6 @@ async fn queue_ocr(
     }
 }
 
-/// The T2/T3 tail of the OCR chain: no keyless OCR provider ships (an honest
-/// skip row, Alpha's reason), then the local engines — RapidOCR recorded as
-/// the in-process skip it is, and the system tesseract binary as the real
-/// transport. Success or exhaustion both finish the execution record with the
-/// attempt walk.
 async fn ocr_local_tier(
     state: &AppState,
     principal: &Principal,
@@ -947,13 +920,11 @@ async fn ocr_local_tier(
     bytes: &[u8],
     mut attempts: Vec<Value>,
 ) -> Response {
-    // T2: no keyless OCR provider ships with Phoenix (Alpha's reason).
     attempts.push(json!({
         "tier": "T2", "engine": "(none)", "error": "skipped_no_provider",
         "detail": "no keyless OCR provider ships with Phoenix",
         "retryable": null,
     }));
-    // T3: the local engines.
     let config = phoenix_tools::ocr::LocalOcrConfig {
         tesseract_binary: state.config.tools.ocr_tesseract_binary.clone(),
     };

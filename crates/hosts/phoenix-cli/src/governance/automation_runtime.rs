@@ -1,14 +1,3 @@
-//! The runtime executor: the part of the scheduler that actually does the work.
-//!
-//! The three payload kinds map onto the machinery Phoenix already has:
-//!
-//! * `system_event` — a system message is enqueued into the job's thread. No model call.
-//! * `agent_message` — a real agent turn through the same [`phoenix_agent::AgentRunner`] the
-//!   chat surface uses, so the turn is persisted, budgeted and auditable.
-//! * `command` — an explicit argv that goes through the `exec_command` *tool*, so the shell
-//!   allowlist, the path jail, the process sandbox and the output bounds all apply exactly as
-//!   they do for a model-driven call. A scheduled command is never a way around the policy.
-
 use phoenix_scheduler::automations::{
     AutomationExecutor, AutomationJob, ExecutionOutcome, Payload, SessionTarget,
 };
@@ -18,10 +7,8 @@ use phoenix_tools::ToolRegistry;
 use serde_json::json;
 use std::sync::Arc;
 
-/// The token a command payload prints when its result should not be shown.
 pub const NO_REPLY: &str = "NO_REPLY";
 
-/// Executes automations against the live runtime.
 pub struct RuntimeExecutor {
     store: Store,
     conversation_repository: Option<Arc<dyn ConversationRepository>>,
@@ -31,7 +18,6 @@ pub struct RuntimeExecutor {
 }
 
 impl RuntimeExecutor {
-    /// Build the executor.
     pub fn new(
         store: Store,
         agent: phoenix_agent::AgentRunner,
@@ -47,9 +33,6 @@ impl RuntimeExecutor {
         }
     }
 
-    /// Use an injected conversation backend for automation thread and message persistence.
-    ///
-    /// Keeping the repository optional preserves the existing Store-backed SQLite path.
     pub fn with_conversation_repository(
         mut self,
         repository: Arc<dyn ConversationRepository>,
@@ -62,11 +45,6 @@ impl RuntimeExecutor {
         self
     }
 
-    /// Resolve the thread a job's work happens in.
-    ///
-    /// A `main` job uses its bound thread, a `custom` job uses its named thread, and an
-    /// `isolated` job gets a thread derived from its id so runs never contaminate each other
-    /// but the history still accumulates.
     async fn resolve_thread(&self, job: &AutomationJob) -> Result<ThreadId, String> {
         let id = match &job.session_target {
             SessionTarget::Main => job
@@ -112,7 +90,6 @@ impl RuntimeExecutor {
         Ok(id)
     }
 
-    /// Enqueue a system event into a thread.
     async fn enqueue_system_event(&self, thread_id: ThreadId, text: &str) -> Result<(), String> {
         let row = MessageRow {
             id: MessageId::new().to_string(),
@@ -132,7 +109,6 @@ impl RuntimeExecutor {
         .map_err(|error| error.to_string())
     }
 
-    /// Run a command through the `exec_command` tool.
     async fn run_command(&self, argv: &[String], cwd: Option<&str>) -> ExecutionOutcome {
         if argv.is_empty() {
             return ExecutionOutcome::error("the command payload has no argv");
@@ -147,13 +123,10 @@ impl RuntimeExecutor {
         if let Some(cwd) = cwd {
             arguments["cwd"] = json!(cwd);
         }
-        // The tool applies the shell allowlist, the path jail, the sandbox and the output
-        // bounds. A scheduled command is never a way around them.
         let output = self.tools.execute("exec_command", &arguments).await;
         if output.is_error {
             return ExecutionOutcome::error(output.content);
         }
-        // A command that prints only the silent token produced a result nobody should see.
         if output.content.trim() == NO_REPLY {
             return ExecutionOutcome::silent();
         }
@@ -179,8 +152,6 @@ impl AutomationExecutor for RuntimeExecutor {
             }
             Payload::AgentMessage { message, .. } => {
                 let timeout = std::time::Duration::from_secs(1800);
-                // The turn runs with the current automation bound, so a next-check proposal
-                // the model makes applies to this job and to no other.
                 let turn = phoenix_scheduler::automations::scope_current_automation(
                     Some(job.id.clone()),
                     self.agent.execute_turn(thread_id, message),
@@ -212,7 +183,6 @@ impl AutomationExecutor for RuntimeExecutor {
     }
 }
 
-/// A thread identifier derived from a name, so the same automation always finds its thread.
 pub(crate) fn deterministic_thread_id(name: &str) -> ThreadId {
     let mut hash: u64 = 1469598103934665603;
     for byte in name.as_bytes() {
@@ -281,7 +251,6 @@ mod tests {
             .parts
             .contains("persist through the injected repository"));
 
-        // A SQLite row here would prove the injected adapter was bypassed.
         assert!(sqlite.get_thread(thread_id).await.unwrap().is_none());
         assert!(sqlite
             .list_messages(thread_id, 10)

@@ -1,5 +1,3 @@
-//! The Four Connected Graph Domains of Phoenix.
-
 pub mod capability;
 pub mod event;
 pub mod execution;

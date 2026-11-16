@@ -1,17 +1,3 @@
-//! Redirect semantics for requests whose proxy route is selected from the complete URL.
-//!
-//! Reqwest normally follows redirects inside one `Client::execute` call. That is safe for
-//! `ReqwestDefault`, where reqwest owns proxy selection, but not for `RespectSystemProxy`: Codex
-//! resolves PAC and operating-system proxy settings before building a client pinned to the
-//! resulting direct or concrete-proxy route. An internal reqwest redirect would reuse that client
-//! for the new URL without giving [`crate::RouteAwareClientPool`] an opportunity to resolve the
-//! redirect destination.
-//!
-//! The pool therefore disables reqwest redirects for `RespectSystemProxy`, observes each redirect
-//! response, and uses these helpers to construct the next request before resolving its route. The
-//! helpers preserve the relevant reqwest method/body behavior while applying stricter
-//! origin-sensitive credential and `Referer` rules at the boundary between requests.
-
 use std::time::Duration;
 
 use http::HeaderMap;

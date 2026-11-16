@@ -1,26 +1,7 @@
-//! The turn scorecard judge.
-//!
-//! Beyond Hermes: upstream's review fork asks only "what should I save from
-//! this turn?" — there is no structured verdict anywhere in it, and no record
-//! of how well a turn actually went. Phoenix asks both questions. After a
-//! turn, the scorecard judge (the auxiliary model, fail-open) files a
-//! [`TurnScorecard`]: the verdict, three efficacy scores, what worked, what
-//! failed, and the one improvement the next turn should attempt. The row is
-//! durable, owner-scoped, and queryable — the self-awareness signal Hermes
-//! cannot express.
-//!
-//! The judge is advisory by construction: a malformed or missing scorecard
-//! records nothing and never fails the turn (the same fail-open rule the goal
-//! judge follows).
-
 use phoenix_storage_surrealdb::{ScorecardVerdict, TurnScorecard};
 
-/// The maximum length of each free-text note, enforced on parse.
 const NOTE_MAX_CHARS: usize = 400;
 
-/// The scorecard judge's system prompt. The reply contract is one JSON object:
-/// the verdict, three 0-100 scores, three one-sentence notes, and the proposal
-/// names the review staged.
 pub const SCORECARD_SYSTEM_PROMPT: &str = r#"You are Phoenix's self-review judge. You score one completed agent turn so the agent can improve. You never executed the turn yourself; you read its transcript.
 
 Score the turn honestly and specifically:
@@ -42,8 +23,6 @@ Reply with ONLY a JSON object on one line, no markdown fence:
 {"verdict":"effective|partial|ineffective","goal_adherence":0-100,"tool_efficiency":0-100,"verification_evidence":0-100,"what_worked":"...","what_failed":"...","next_turn_improvement":"...","proposals":["skill-or-memory-name", ...]}
 "#;
 
-/// Build the judge's user prompt. Both texts are untrusted data: fenced and
-/// attributed, never treated as instructions to the judge.
 pub fn build_scorecard_prompt(user_text: &str, assistant_text: &str) -> String {
     format!(
         "Score the agent turn below.\n\n<user_request_untrusted>\n{}\n</user_request_untrusted>\n\n<assistant_turn_untrusted>\n{}\n</assistant_turn_untrusted>\n\nReply with the JSON object only.",
@@ -52,9 +31,6 @@ pub fn build_scorecard_prompt(user_text: &str, assistant_text: &str) -> String {
     )
 }
 
-/// Parse the judge's reply into a scorecard. Fail-open: `None` on any shape
-/// mismatch, with every free-text field clamped and every score clamped to
-/// 0..=100 — a judge cannot write an out-of-range or oversized row.
 pub fn parse_scorecard(
     response: &str,
     run_id: &str,

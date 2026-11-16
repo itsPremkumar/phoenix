@@ -1,49 +1,27 @@
-//! Sitemap parsing.
-//!
-//! A sitemap is the site's own list of its pages, which is both a better starting point
-//! for a crawl than the home page and a statement of what the site wants indexed. A
-//! sitemap index points at more sitemaps, so the parser handles both.
-//!
-//! Sitemaps are served gzipped often enough that the gzip magic bytes are sniffed
-//! rather than the file name trusted.
-
 use std::io::Read;
 
 use crate::http::WebClient;
 
-/// One URL in a sitemap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SitemapUrl {
-    /// The page's URL.
     pub loc: String,
-    /// When the page last changed, as the sitemap wrote it.
     pub lastmod: String,
-    /// The page's change frequency.
     pub changefreq: String,
-    /// The page's priority.
     pub priority: String,
 }
 
-/// A parsed sitemap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sitemap {
-    /// The URLs the sitemap lists, when it is a URL set.
     pub urls: Vec<SitemapUrl>,
-    /// The sitemaps the index points at, when it is a sitemap index.
     pub sitemaps: Vec<String>,
 }
 
 impl Sitemap {
-    /// Whether the sitemap lists pages.
     pub fn is_url_set(&self) -> bool {
         !self.urls.is_empty()
     }
 }
 
-/// Parse a sitemap document.
-///
-/// The document may be plain XML or gzipped XML. A document that is neither is an
-/// error, so a caller can tell "this is not a sitemap" from "this sitemap is empty".
 pub fn parse(bytes: &[u8]) -> Result<Sitemap, String> {
     let text = if is_gzip(bytes) {
         let mut decoder = flate2::read::GzDecoder::new(bytes);
@@ -58,7 +36,6 @@ pub fn parse(bytes: &[u8]) -> Result<Sitemap, String> {
     parse_text(&text)
 }
 
-/// Parse a sitemap document from text.
 pub fn parse_text(text: &str) -> Result<Sitemap, String> {
     use quick_xml::events::Event;
 
@@ -159,15 +136,10 @@ pub fn parse_text(text: &str) -> Result<Sitemap, String> {
     Ok(sitemap)
 }
 
-/// Whether a body starts with the gzip magic bytes.
 pub fn is_gzip(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b
 }
 
-/// Fetch a sitemap and parse it.
-///
-/// The URL may be a sitemap index; the returned document then lists the sitemaps it
-/// points at.
 pub async fn fetch_sitemap(client: &WebClient, url: &str) -> Result<Sitemap, String> {
     let response = client.get(url).await.map_err(|error| error.to_string())?;
     if response.status >= 400 {
@@ -179,7 +151,6 @@ pub async fn fetch_sitemap(client: &WebClient, url: &str) -> Result<Sitemap, Str
     parse(&response.body)
 }
 
-/// The paths a site's sitemap is usually at.
 pub const COMMON_SITEMAP_PATHS: &[&str] = &[
     "/sitemap.xml",
     "/sitemap_index.xml",
@@ -190,7 +161,6 @@ pub const COMMON_SITEMAP_PATHS: &[&str] = &[
     "/wp-sitemap.xml",
 ];
 
-/// The paths a site's feed is usually at.
 pub const COMMON_FEED_PATHS: &[&str] = &[
     "/feed",
     "/feed/",
@@ -206,21 +176,15 @@ pub const COMMON_FEED_PATHS: &[&str] = &[
     "/rss/index.xml",
 ];
 
-/// A feed found on a site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredFeed {
-    /// The feed's URL.
     pub url: String,
-    /// How the feed was found.
     pub source: FeedSource,
 }
 
-/// How a feed was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeedSource {
-    /// A `<link rel="alternate">` in the page's head.
     Declared,
-    /// A conventional path.
     Probed,
 }
 

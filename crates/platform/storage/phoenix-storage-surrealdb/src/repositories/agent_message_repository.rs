@@ -1,5 +1,3 @@
-//! Workforce direct messages and swarm blackboard posts on SurrealDB.
-
 use crate::{AgentMessageRepository, AgentMessageRow};
 use async_trait::async_trait;
 use phoenix_core::{AgentMessageId, AgentMessageKind, PhoenixError, Result};

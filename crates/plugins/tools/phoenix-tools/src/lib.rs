@@ -1,4 +1,3 @@
-//! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 #![allow(unused_imports, unused_variables, dead_code)]
 
 pub use phoenix_agent_eye as agent_eye;
@@ -94,7 +93,6 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 const MAX_READ_BYTES: usize = 256 * 1024;
-/// The largest image the `view_image` tool will load.
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_WRITE_BYTES: usize = 256 * 1024;
 const MAX_PATCH_BYTES: usize = 256 * 1024;
@@ -104,27 +102,16 @@ const MAX_SHELL_ARGS: usize = 100;
 const MAX_SHELL_ARG_BYTES: usize = 4096;
 const SHELL_TIMEOUT_MS: u64 = 120_000;
 const SHELL_OUTPUT_BYTES: usize = 128 * 1024;
-/// One `exec_command` call may block for the largest tolerated yield plus overhead.
 const EXEC_COMMAND_TIMEOUT_MS: u64 = 45_000;
-/// One `write_stdin` call may block for the background-poll maximum (300 s) plus overhead.
 const WRITE_STDIN_TIMEOUT_MS: u64 = 330_000;
-/// Capture budget per session poll; the session keeps 1 MiB with an omission marker.
 const UNIFIED_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
-/// The largest single write accepted by `write_stdin`.
 const MAX_STDIN_BYTES: usize = 8 * 1024;
-/// Default wait when `yield_time_ms` is omitted (Codex parity).
 const DEFAULT_EXEC_YIELD_TIME_MS: u64 = 10_000;
-/// Default model-facing output budget for one poll (Codex parity).
 const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
-// Large enough for the filesystem write tool's documented 256 KiB content
-// limit even when JSON escaping expands the serialized argument.
 const MAX_TOOL_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TOOL_SCHEMA_DEPTH: usize = 32;
-/// Bound owner/thread-scoped Chrome processes. Browser sessions are transient OS resources.
 const MAX_SCOPED_BROWSER_SESSIONS: usize = 32;
 
-/// Environment variables a child process may inherit. Everything else is cleared so provider
-/// credentials and other secrets in the service environment never reach model-requested commands.
 const SHELL_ENV_ALLOWLIST: &[&str] = &[
     "PATH",
     "PATHEXT",
@@ -141,11 +128,6 @@ const SHELL_ENV_ALLOWLIST: &[&str] = &[
     "LANG",
 ];
 
-/// Operator policy for built-in tool discovery and authorization.
-///
-/// Discovery is deliberately closed by default: filesystem tools appear only when a workspace
-/// root is configured, and the shell tool appears only when `allow_shell`, the explicit
-/// `TrustedLocal` process mode, and a non-empty executable allowlist are all present.
 #[derive(Clone, Default)]
 pub struct ToolPolicyConfig {
     pub roots: Vec<PathBuf>,
@@ -153,169 +135,69 @@ pub struct ToolPolicyConfig {
     pub skill_write_approval: bool,
     pub denied_tools: Vec<String>,
     pub allow_shell: bool,
-    /// Process isolation choice. `os_enforced` requires a detected platform backend.
     pub process_sandbox: ProcessSandboxMode,
-    /// Containment policy used when `process_sandbox = "os_enforced"`.
     pub sandbox_policy: phoenix_sandbox::SandboxPolicy,
-    /// Environment additions for contained children (proxy settings, policy payload).
     pub sandbox_env: Vec<(String, String)>,
     pub shell_allowlist: Vec<String>,
     pub default_timeout_ms: u64,
     pub default_max_output_bytes: usize,
-    /// Optional override for the maximum risk level that is auto-approved.
     pub max_auto_risk: Option<RiskLevel>,
-    /// The risk level at or below which the `auto` mode approves a call unattended.
-    ///
-    /// This is deliberately separate from `max_auto_risk`. That setting is the base
-    /// policy's ceiling and applies in every mode; this one is the ceiling of the
-    /// `auto` posture alone, so an operator can widen it for the sessions that ask
-    /// for it without widening every session.
     pub auto_mode_max_risk: Option<RiskLevel>,
-    /// Execpolicy `.rules` loaded for this process. When a rule matches a `shell_exec` command
-    /// its decision replaces the tool-policy heuristic (operator denials stay terminal).
     pub rules: phoenix_security::execpolicy::Policy,
-    /// MCP server configurations. Each enabled server's tools are exposed as `mcp.<server>.<tool>`.
     pub mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
-    /// Hooks executed around tool calls and turns.
     pub hooks: Vec<phoenix_hooks::HookConfig>,
-    /// Durable memory used by the `memory_read`/`memory_write` tools.
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
-    /// The open claims of this run.
-    ///
-    /// A claim is opened before the agent says it will record something, and is resolved
-    /// by the write that satisfies it. While a claim is open, a confirmation phrase in the
-    /// agent's output is a lie the run can be stopped for.
     pub claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
-    /// The trust dispatcher.
-    ///
-    /// The dispatcher folds the trust class and the per-origin gate matrix into a
-    /// decision. It is optional, so an operator who has not classified their
-    /// capabilities keeps the existing behaviour. Once it is present, an unclassified
-    /// capability is refused at every origin, because that is the fold the matrix
-    /// defines.
     pub gate: Option<std::sync::Arc<phoenix_security::trust::Dispatcher>>,
-    /// The store used by the `session_search` tool, and the store that records the artifact
-    /// lineage of every write.
     pub store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
-    /// The scheduler used by the `cronjob_manage` tool.
     pub scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
-    /// The environment the shell tools run in. `None` means the local machine.
     pub environment: Option<std::sync::Arc<dyn phoenix_environments::Environment>>,
-    /// The external plugins whose tools are proxied.
     pub external_plugins: Option<std::sync::Arc<phoenix_plugins::ExternalPluginHost>>,
-    /// Whether the `checkpoint` tool is advertised.
     pub checkpoints_enabled: bool,
-    /// The models the `mixture` tool asks.
     pub mixture_models: Vec<String>,
-    /// Whether a write is checked against the format its path names before it reaches the
-    /// disk.
     pub syntax_guard: bool,
-    /// The repository the checkpoints belong to. Defaults to the first workspace root.
     pub checkpoint_root: Option<PathBuf>,
-    /// Whether the `web_search` tool is advertised.
     pub web_search_enabled: bool,
-    /// The web search backend.
     pub web_search_backend: crate::web_search::SearchBackend,
-    /// The keyless live web stack.
-    ///
-    /// The stack is what the `web_search`, `web_extract`, `web_crawl`, `web_archive`
-    /// and `web_browse` tools run on. It needs no account and no key: every source it
-    /// reaches is free.
     pub web: crate::web::WebStackConfig,
-    /// Whether the `image_generate` tool is advertised.
     pub image_generation_enabled: bool,
-    /// The model used for image generation.
     pub image_model: Option<String>,
-    /// The `[[models]]` id used for image generation (the configured model's provider).
     pub image_model_id: Option<String>,
-    /// Whether the `vision_analyze` tool is advertised.
     pub vision_enabled: bool,
-    /// The model used to inspect images. Defaults to the configured default model.
     pub vision_model: Option<String>,
-    /// Whether the `text_to_speech` tool is advertised.
     pub tts_enabled: bool,
-    /// The full text-to-speech endpoint URL.
     pub tts_endpoint: Option<String>,
-    /// The text-to-speech model.
     pub tts_model: String,
-    /// The default text-to-speech voice.
     pub tts_voice: String,
-    /// The text-to-speech API key.
     pub tts_api_key: Option<phoenix_security::Secret>,
-    /// Whether the `transcribe_audio` tool is advertised.
     pub stt_enabled: bool,
-    /// The full transcription endpoint URL.
     pub stt_endpoint: Option<String>,
-    /// The transcription model.
     pub stt_model: String,
-    /// The transcription API key.
     pub stt_api_key: Option<phoenix_security::Secret>,
-    /// Whether the `deep_research` tool is advertised.
     pub deep_research_enabled: bool,
-    /// The model used for the research pipeline's verification and synthesis calls.
     pub research_model: Option<String>,
-    /// The directory research reports are written under. Defaults to the first workspace root's
-    /// `.phoenix/outputs` directory.
     pub research_output_root: Option<PathBuf>,
-    /// Whether the `execute_code` tool is advertised. Off by default: it runs arbitrary code.
     pub execute_code_enabled: bool,
-    /// The Python interpreter used by `execute_code`.
     pub python_program: Option<String>,
-    /// The Node interpreter used by `execute_code`.
     pub node_program: Option<String>,
-    /// The default timeout for one `execute_code` program.
     pub code_timeout_ms: u64,
-    /// The Code Mode settings.
-    ///
-    /// Code Mode is off by default: it hands the model a program to write, and a program
-    /// is a wider surface than a tool call.
     pub code_mode: phoenix_code_mode::CodeModeConfig,
-    /// Whether the browser toolset is advertised. Off by default: it launches a browser
-    /// process and reaches the network.
     pub browser_enabled: bool,
-    /// An explicit Chrome/Edge executable for the browser toolset.
     pub browser_program: Option<String>,
-    /// `None` means headless (the default); `Some(false)` opens a visible window.
     pub browser_headless: Option<bool>,
-    /// How long a browser launch or command may take. Zero means 30 seconds.
     pub browser_timeout_ms: u64,
-    /// Allow the browser to open private and internal addresses. The cloud
-    /// metadata endpoints stay blocked regardless.
     pub browser_allow_private_urls: bool,
-    /// Whether desktop control is advertised at all. Off by default: it moves
-    /// the operator's real pointer and reads the operator's real screen.
     pub computer_control: bool,
-    /// Whether the paste action may forward the operator's clipboard.
     pub computer_allow_paste: bool,
-    /// The window titles control may act in. Empty means every window.
     pub computer_allowed_windows: Vec<String>,
-    /// The toolsets the model may see. `None` means every toolset is active.
     pub enabled_toolsets: Option<Vec<String>>,
-    /// Toolsets that are inactive even when `enabled_toolsets` is unset.
     pub disabled_toolsets: Vec<String>,
-    /// The tool search bridge configuration.
     pub tool_search: ToolSearchConfig,
-    /// Operator-defined toolsets, registered alongside the built-in catalogue.
     pub custom_toolsets: Vec<Toolset>,
-    /// The cross-session messaging policy.
-    ///
-    /// It decides what happens to a message that arrives from another session, and
-    /// whether a message that leaves this machine needs an explicit approval.
     pub messaging: phoenix_security::trust::MessagingPolicy,
-    /// This host's machine identifier.
-    ///
-    /// The identifier is the isolation boundary for cross-session messaging: two
-    /// sessions on the same machine are not isolated from each other, and two sessions
-    /// on different machines are. An empty identifier means "this machine", so a
-    /// single-machine deployment never isolates anything by accident.
     pub machine_id: String,
 }
 
-/// A linked plugin that contributes a cohesive set of existing tools through the shared host.
-///
-/// This is intended for Phoenix's built-in feature bundles: the tools keep their current
-/// implementations and names, while configuration, grants, status and activation now flow
-/// through the same lifecycle as other linked plugins.
 pub struct ToolBundlePlugin {
     manifest: PluginManifest,
     tools: Vec<Arc<dyn PhoenixTool>>,
@@ -384,7 +266,6 @@ impl ToolPolicyConfig {
             && !self.shell_allowlist.is_empty()
             && match self.process_sandbox {
                 ProcessSandboxMode::TrustedLocal => true,
-                // Fail closed: without a backend the shell tool is not advertised at all.
                 ProcessSandboxMode::OsEnforced => {
                     phoenix_sandbox::backend_available()
                         && (!cfg!(windows) || self.sandbox_policy.network_access)
@@ -393,7 +274,6 @@ impl ToolPolicyConfig {
             }
     }
 
-    /// The containment runtime, when this policy asks for OS enforcement.
     fn sandbox_runtime(&self) -> Option<SandboxRuntime> {
         if self.process_sandbox != ProcessSandboxMode::OsEnforced
             || !self.sandbox_policy.is_contained()
@@ -407,7 +287,6 @@ impl ToolPolicyConfig {
     }
 }
 
-/// Containment state carried by a registry: the policy plus environment additions.
 #[derive(Debug, Clone)]
 pub struct SandboxRuntime {
     pub policy: phoenix_sandbox::SandboxPolicy,
@@ -415,7 +294,6 @@ pub struct SandboxRuntime {
 }
 
 impl SandboxRuntime {
-    /// Wrap `program args...` for containment. Every failure is terminal for the spawn.
     pub fn wrap(
         &self,
         program: &str,
@@ -431,7 +309,6 @@ impl SandboxRuntime {
     }
 }
 
-/// Whether a tool name is one of the three tool-search bridge tools.
 pub fn is_bridge_tool(name: &str) -> bool {
     matches!(
         name,
@@ -441,10 +318,6 @@ pub fn is_bridge_tool(name: &str) -> bool {
     )
 }
 
-/// Combine two decisions into the strictest one.
-///
-/// A denial anywhere is a denial and a request for approval anywhere is a request for
-/// approval. Nothing here ever widens a decision.
 fn strictest_decision(left: ToolDecision, right: ToolDecision) -> ToolDecision {
     match (&left, &right) {
         (ToolDecision::Deny { reason }, _) => ToolDecision::Deny {
@@ -463,7 +336,6 @@ fn strictest_decision(left: ToolDecision, right: ToolDecision) -> ToolDecision {
     }
 }
 
-/// Resolve the audio endpoint settings.
 fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
     audio::AudioConfig {
         tts_endpoint: config.tts_endpoint.clone(),
@@ -484,7 +356,6 @@ fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
     }
 }
 
-/// Resolve the interpreter settings for the `execute_code` tool.
 fn code_kernel(config: &ToolPolicyConfig) -> code_exec::KernelConfig {
     let mut kernel = code_exec::KernelConfig::default();
     if let Some(python) = &config.python_program {
@@ -499,7 +370,6 @@ fn code_kernel(config: &ToolPolicyConfig) -> code_exec::KernelConfig {
     kernel
 }
 
-/// The observation tool spec: the model may look, never address.
 fn computer_observe_spec() -> ToolSpec {
     ToolSpec::new(
         "computer_observe",
@@ -518,7 +388,6 @@ fn computer_observe_spec() -> ToolSpec {
     .with_categories(&["computer"])
 }
 
-/// The action tool spec: the sentinel plus one semantic element action.
 fn computer_act_spec() -> ToolSpec {
     ToolSpec::new(
         "computer_act",
@@ -549,7 +418,6 @@ fn computer_act_spec() -> ToolSpec {
     .with_categories(&["computer"])
 }
 
-/// Resolve the launch settings for the browser toolset.
 fn browser_config(config: &ToolPolicyConfig) -> browser::BrowserConfig {
     browser::BrowserConfig {
         program: config.browser_program.clone(),
@@ -563,10 +431,6 @@ fn browser_config(config: &ToolPolicyConfig) -> browser::BrowserConfig {
     }
 }
 
-/// Build the toolset registry from operator configuration.
-///
-/// The built-in catalogue is always present; an operator-defined toolset is registered on top
-/// of it, so a custom group may include a built-in one.
 fn build_toolsets(config: &ToolPolicyConfig) -> ToolsetRegistry {
     let mut registry = ToolsetRegistry::new();
     for toolset in &config.custom_toolsets {
@@ -579,11 +443,6 @@ fn build_toolsets(config: &ToolPolicyConfig) -> ToolsetRegistry {
     registry
 }
 
-/// Resolve the operator's toolset selection into the set of tool names it allows.
-///
-/// `None` means the catalogue is not narrowed, which is the default. A selection that names
-/// an unknown toolset is a configuration error and is reported at build time rather than
-/// silently producing an empty catalogue.
 fn allowed_tools(
     config: &ToolPolicyConfig,
 ) -> Result<Option<std::collections::BTreeSet<String>>, String> {
@@ -602,23 +461,11 @@ fn allowed_tools(
 }
 
 impl ToolPolicyConfig {
-    /// Whether the live web stack is available.
-    ///
-    /// The stack is on when the operator enabled it, and it is also on when the
-    /// operator enabled the older `web_search` switch, so a configuration written
-    /// before the stack existed keeps working.
     pub fn web_enabled(&self) -> bool {
         self.web.enabled || self.web_search_enabled
     }
 }
 
-/// The Code Mode configuration with the registry's own default timeout applied.
-///
-/// `[tools] default_timeout_ms` is a hard upper bound on built-ins, but the Code
-/// Mode program tool is exempt from the blanket clamp — its own timeout already
-/// respects the default. Both constructors ([`ToolRegistry::with_policy`] and
-/// [`ToolRegistry::plugin_host`]) derive the setting through this one helper, so
-/// the advertised spec and the executing registry cannot disagree about the bound.
 fn clamped_code_mode(config: &ToolPolicyConfig) -> phoenix_code_mode::CodeModeConfig {
     let mut code_mode = config.code_mode.clone();
     if config.default_timeout_ms > 0 {
@@ -627,23 +474,11 @@ fn clamped_code_mode(config: &ToolPolicyConfig) -> phoenix_code_mode::CodeModeCo
     code_mode
 }
 
-/// The opt-in web and browser tool specs the operator's policy enables.
-///
-/// Both families reach the network, so they are only advertised when the
-/// configuration enables them. Extracted from [`ToolRegistry::with_policy`] so the
-/// hosted-registry constructor ([`ToolRegistry::plugin_host`], the one the server
-/// composition uses) advertises the same opt-in capabilities: its execution
-/// machinery (the shared `LiveWeb` stack and the browser session config) is built
-/// from the same policy either way, so a spec advertised here is executable there.
 fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
     let mut specs = Vec::new();
     if config.web_enabled() {
         specs.push(crate::web::search_spec());
-        // The page reader is advertised with the search tool, because a search that
-        // cannot be followed is a list of titles.
         specs.push(crate::web::extract_spec());
-        // The catalogue of free sources needs no network, but it is only useful to
-        // a run that has the web tools in the first place.
         specs.push(crate::web::sources_spec());
     }
     if config.web.enabled && config.web.crawl_enabled {
@@ -655,17 +490,12 @@ fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
     if config.web.enabled && config.web.render_enabled {
         specs.push(crate::web::browse_spec());
     }
-    // The browser launches a process and reaches the network, so it is opt-in.
     if config.browser_enabled {
         specs.extend(browser::specs());
     }
     specs
 }
 
-/// Build the live web stack the web tools share.
-///
-/// The stack is built once and shared, so the per-host politeness budget it keeps is
-/// shared: two web tools never hit the same host at the same time.
 fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_web::LiveWeb>> {
     if !config.web_enabled() {
         return None;
@@ -674,9 +504,6 @@ fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_we
     crate::web::live_web(&options).ok().map(std::sync::Arc::new)
 }
 
-/// The trust-tier gate, as a pure decision. `None` means the call may run;
-/// `Some(refusal)` is the fail-closed error the model reads. A missing
-/// annotation block counts as write-capable: discovery hints are not proof.
 pub fn untrusted_mcp_refusal(
     server: &str,
     tool: &str,
@@ -698,9 +525,6 @@ pub fn untrusted_mcp_refusal(
     ))
 }
 
-/// Parse every server's declared cost policy. A malformed table never reaches
-/// here: `Config::validate` refuses it at load time, so this layer only skips
-/// the servers that are simply not metered.
 fn mcp_cost_policies(
     servers: &[phoenix_mcp::McpServerConfig],
 ) -> std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>> {
@@ -727,16 +551,9 @@ fn mcp_cost_policies(
     policies
 }
 
-/// Translate operator configuration into an execution policy. Shell execution requires explicit
-/// operator opt-in, a non-empty executable allowlist, and an explicit process mode. Under
-/// `os_enforced` every shell spawn is wrapped by the platform backend; a missing backend hides
-/// the shell tools entirely (fail closed).
 fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
     let mut policy = PermissionPolicy::local_default();
     policy.read_only_mode = config.read_only;
-    // Network egress is off until the operator enables a tool that needs it. A tool the
-    // operator enabled is allowed explicitly: the opt-in *is* the consent, and a tool that
-    // is enabled but never offered would be dead configuration.
     policy.allow_network = false;
     policy.denied.extend(config.denied_tools.iter().cloned());
     if let Some(max_auto_risk) = config.max_auto_risk {
@@ -816,9 +633,6 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             },
         );
     }
-    // Code execution uses a configured interpreter and a workspace file, but the code is
-    // arbitrary; the operator's explicit opt-in is the consent, and it does not widen the
-    // network policy for any other tool.
     if config.execute_code_enabled {
         policy.rules.insert(
             code_exec::EXECUTE_CODE_TOOL.to_string(),
@@ -846,8 +660,6 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
                 },
             );
         }
-        // Permission requests never auto-approve: they exist to ask the operator (or the
-        // auto-reviewer) for an explicit session grant.
         policy.rules.insert(
             REQUEST_PERMISSIONS_TOOL.to_string(),
             Rule {
@@ -859,16 +671,10 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
     policy
 }
 
-/// The `sandbox_permissions` value that asks to run outside the sandbox (Codex parity).
 pub const SANDBOX_PERMISSION_REQUIRE_ESCALATED: &str = "require_escalated";
 
-/// The name of the built-in approval-flow tool that asks the operator to widen the session's
-/// permissions.
 pub const REQUEST_PERMISSIONS_TOOL: &str = "request_permissions";
 
-/// The command words a shell-tool invocation would run, when the arguments are shaped well
-/// enough to evaluate rules. Malformed arguments fall back to the plain tool policy; argument
-/// validation rejects them before any body runs either way.
 pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
     let program = arguments.get("program")?.as_str()?;
     let mut command = vec![program.to_string()];
@@ -880,13 +686,6 @@ pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
     Some(command)
 }
 
-/// Whether a tool name belongs to the shell capability (allowlisted process execution).
-/// The fingerprint of one tool call.
-///
-/// A standing approval can be pinned to one exact call, so the fingerprint has to
-/// identify the call and not the capability. The arguments are hashed rather than
-/// stored, so the fingerprint can be recorded in a log without carrying the arguments
-/// with it.
 pub fn call_fingerprint(tool: &str, arguments: &Value) -> String {
     use sha2::Digest;
     let mut hasher = sha2::Sha256::new();
@@ -896,7 +695,6 @@ pub fn call_fingerprint(tool: &str, arguments: &Value) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Whether a tool is a shell tool.
 pub fn is_shell_tool(name: &str) -> bool {
     matches!(
         name,
@@ -904,17 +702,11 @@ pub fn is_shell_tool(name: &str) -> bool {
     )
 }
 
-/// Whether a shell-tool call asks to run with escalated permissions.
-///
-/// Shell tools require an explicit operator-enabled process mode; escalation is a separate
-/// consent marker that requires an explicit operator (or auto-review) decision.
 pub fn requests_escalation(arguments: &Value) -> bool {
     arguments.get("sandbox_permissions").and_then(Value::as_str)
         == Some(SANDBOX_PERMISSION_REQUIRE_ESCALATED)
 }
 
-/// `request_permissions` only ever runs after an explicit approval; the grant itself is
-/// recorded by the approval flow. The output confirms what the session now holds.
 pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
     let permissions: Vec<String> = arguments
         .get("permissions")
@@ -934,7 +726,6 @@ pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
 #[derive(Clone)]
 pub struct ToolRegistry {
     jail: Option<PathJail>,
-    /// Additional host constraints, inherited by every restricted registry clone.
     invocation_guards: Vec<Arc<dyn ToolInvocationGuard>>,
     host_scope_id: Option<String>,
     foreground_exec_budget_ms: Option<u64>,
@@ -942,25 +733,14 @@ pub struct ToolRegistry {
     rules: phoenix_security::execpolicy::Policy,
     shell_allowlist: Vec<String>,
     shell_enabled: bool,
-    /// Containment runtime for shell tools when `os_enforced` is selected.
     sandbox: Option<std::sync::Arc<SandboxRuntime>>,
-    /// Managed interactive sessions shared by every clone of this registry.
     unified_exec: std::sync::Arc<phoenix_unified_exec::SessionManager>,
-    /// MCP servers and their lazily started clients.
     mcp: std::sync::Arc<phoenix_mcp::McpRegistry>,
-    /// The configured MCP servers.
     mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
-    /// The parsed cost policy per metered MCP server.
     mcp_policies: std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>>,
-    /// The per-(server, session) spend tally shared by every clone of this registry.
     mcp_costs: std::sync::Arc<phoenix_mcp::costs::SpendLedger>,
-    /// The chat the spend tally keys on. Updated at run start so every call in a
-    /// conversation books against the same budget.
     mcp_session: std::sync::Arc<std::sync::RwLock<String>>,
-    /// Hooks executed around tool calls and turns.
     hooks: Vec<phoenix_hooks::HookConfig>,
-    /// Host-owned runtime services exposed to cooperating modules such as the agent runner.
-    /// Services share the registry's clone lifecycle but are not tool capabilities by themselves.
     runtime_services: std::sync::Arc<
         std::sync::RwLock<
             std::collections::HashMap<
@@ -969,72 +749,38 @@ pub struct ToolRegistry {
             >,
         >,
     >,
-    /// Plugins that were declared by the active host but could not provide their services.
-    /// This prevents compatibility constructors from masking an explicitly disabled or
-    /// miswired plugin in production composition.
     unavailable_plugins:
         std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, String>>>,
-    /// Durable memory used by the `memory_read`/`memory_write` tools.
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
-    /// The open claims of this run.
     claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
-    /// The trust dispatcher.
     gate: Option<std::sync::Arc<phoenix_security::trust::Dispatcher>>,
-    /// The store used by the `session_search` tool, and the store that records the artifact
-    /// lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
-    /// SurrealDB-backed artifact lineage. Artifact writes never fall back to SQLite.
     artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
-    /// SurrealDB-backed write reservations for pre-mutation conflict detection.
     file_intent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
-    /// Active shell sessions retain their directory reservation until the process exits.
     shell_write_intents: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<u32, String>>>,
-    /// Backend-neutral transcript search used by the agent `session_search` tool.
     session_search_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>>,
     cross_session_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>>,
     conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository>>,
-    /// The scheduler used by the `cronjob_manage` tool.
     scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
-    /// The environment the shell tools run in. `None` means the local machine.
     environment: Option<std::sync::Arc<dyn phoenix_environments::Environment>>,
-    /// The external plugins whose tools are proxied.
     external_plugins: Option<std::sync::Arc<phoenix_plugins::ExternalPluginHost>>,
-    /// The repository the checkpoints belong to.
     checkpoint_root: Option<PathBuf>,
-    /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
-    /// The keyless live web stack, shared by every web tool.
-    ///
-    /// The stack is built once and shared, so the politeness budget it keeps per host
-    /// is shared too: two tools never hammer the same host at once.
     web: Option<std::sync::Arc<phoenix_web::LiveWeb>>,
-    /// The model router, used by the `image_generate` and `mixture` tools.
     models: Option<std::sync::Arc<phoenix_models::ModelRouter>>,
-    /// The models the `mixture` tool asks.
     mixture_models: Vec<String>,
-    /// Whether a write is checked against the format its path names.
     syntax_guard: bool,
-    /// Whether the workspace refuses writes.
     read_only: bool,
-    /// The model used for image generation.
     image_model: Option<String>,
-    /// The configured model id used for image generation.
     image_model_id: Option<String>,
-    /// The model used by `vision_analyze`.
     vision_model: Option<String>,
-    /// The audio endpoints.
     audio: audio::AudioConfig,
-    /// The interpreter settings used by `execute_code`.
     code_kernel: code_exec::KernelConfig,
-    /// The browser process, launched on first use. The lock makes one page session safe to
-    /// share across clones of this registry.
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
-    /// Owner/thread-scoped browser sessions used by API runs. They remain process-local because
-    /// a live Chrome child and DevTools socket cannot be recovered from durable database state.
     browser_sessions: std::sync::Arc<
         std::sync::Mutex<
             std::collections::HashMap<
@@ -1043,39 +789,25 @@ pub struct ToolRegistry {
             >,
         >,
     >,
-    /// The launch settings for the browser toolset.
     browser_config: browser::BrowserConfig,
-    /// Desktop control: the operator's opt-in policy, and the last capture
-    /// (observation + window handles) a `computer_observe` produced. The
-    /// handles never leave this field; the observation is what the model saw.
     computer_policy: computer::ControlPolicy,
     computer_last_capture:
         std::sync::Arc<std::sync::Mutex<Option<computer_windows::CaptureHandles>>>,
-    /// The model used for the research pipeline.
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
-    /// The Code Mode settings in effect.
     code_mode: phoenix_code_mode::CodeModeConfig,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
-    /// The toolsets that narrow what the model may see.
     toolsets: ToolsetRegistry,
-    /// The tool search bridge configuration.
     tool_search: ToolSearchConfig,
-    /// The tool names the operator's toolset selection allows. `None` means the catalogue is
-    /// not narrowed.
     allowed_tools: Option<std::collections::BTreeSet<String>>,
-    /// The cross-session messaging policy.
     messaging: phoenix_security::trust::MessagingPolicy,
-    /// This host's machine identifier. The isolation boundary for messaging.
     machine_id: String,
-    /// The risk level at or below which the `auto` mode approves a call unattended.
     auto_mode_max_risk: Option<RiskLevel>,
 }
 
 impl ToolRegistry {
-    /// Add a host-owned refusal/audit boundary without changing existing policy.
     pub fn with_invocation_guard(mut self, guard: Arc<dyn ToolInvocationGuard>) -> Self {
         self.invocation_guards.push(guard);
         self
@@ -1096,8 +828,6 @@ impl ToolRegistry {
         Ok(self)
     }
 
-    /// Hide every provider without dropping inherited constraints on agent-owned
-    /// operations. Model-only children must not regain unguarded internal tools.
     pub fn without_catalog(&self) -> Self {
         let mut registry = self.clone();
         registry.specs.clear();
@@ -1106,7 +836,6 @@ impl ToolRegistry {
         registry
     }
 
-    /// Builds file tools for configured, existing workspace roots. Shell execution stays off.
     pub fn new(
         roots: &[PathBuf],
         read_only: bool,
@@ -1120,30 +849,23 @@ impl ToolRegistry {
         })
     }
 
-    /// The workspace jail, when the operator configured a workspace root.
     pub(crate) fn jail(&self) -> Option<&PathJail> {
         self.jail.as_ref()
     }
 
-    /// The durable store, when one is configured.
     pub fn store(&self) -> Option<&Arc<phoenix_storage_surrealdb::Store>> {
         self.store.as_ref()
     }
 
-    /// The shared memory service selected by plugin and repository composition.
     pub fn memory_service(&self) -> Option<Arc<phoenix_memory::MemoryService>> {
         self.memory.clone()
     }
 
-    /// Keep all tool memory operations on the service selected by the application host.
     pub fn with_memory_service(mut self, memory: Arc<phoenix_memory::MemoryService>) -> Self {
         self.memory = Some(memory);
         self
     }
 
-    /// Attach an application-owned service to this runtime without exposing it as a model tool.
-    /// A concrete type can be registered once; attempting to shadow it is rejected so cloned
-    /// registries continue to share one lifecycle-managed instance.
     pub fn with_runtime_service<T>(self, service: std::sync::Arc<T>) -> Result<Self, String>
     where
         T: std::any::Any + Send + Sync + 'static,
@@ -1164,7 +886,6 @@ impl ToolRegistry {
         Ok(self)
     }
 
-    /// Resolve a host-owned typed service. This does not grant a plugin or model access to it.
     pub fn runtime_service<T>(&self) -> Option<std::sync::Arc<T>>
     where
         T: std::any::Any + Send + Sync + 'static,
@@ -1178,8 +899,6 @@ impl ToolRegistry {
             .ok()
     }
 
-    /// Record a declared plugin that is unavailable so its callers can fail explicitly instead
-    /// of silently constructing a parallel compatibility service.
     pub fn with_unavailable_plugin(
         self,
         plugin_id: impl Into<String>,
@@ -1192,7 +911,6 @@ impl ToolRegistry {
         Ok(self)
     }
 
-    /// Explain why a plugin declared in the active composition has no service handle.
     pub fn unavailable_plugin_reason(&self, plugin_id: &str) -> Option<String> {
         self.unavailable_plugins
             .read()
@@ -1201,9 +919,6 @@ impl ToolRegistry {
             .cloned()
     }
 
-    /// Resolve a memory capability from the plugin host, rebinding it to this run's selected
-    /// memory repository. Direct registries keep the legacy constructor path; a capability
-    /// explicitly marked unavailable never falls back to an untracked implementation.
     fn memory_plugin_service<T>(
         &self,
         plugin_id: &str,
@@ -1238,7 +953,6 @@ impl ToolRegistry {
         self
     }
 
-    /// Use the selected database for transcript search instead of the SQLite store.
     pub fn with_session_search_repository(
         mut self,
         repository: Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>,
@@ -1247,7 +961,6 @@ impl ToolRegistry {
         self
     }
 
-    /// Use the selected database for artifact lineage instead of the compatibility store.
     pub fn with_artifact_repository(
         mut self,
         repository: Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>,
@@ -1256,7 +969,6 @@ impl ToolRegistry {
         self
     }
 
-    /// Use SurrealDB to reserve file paths before mutating the workspace.
     pub fn with_file_intent_repository(
         mut self,
         repository: Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>,
@@ -1265,7 +977,6 @@ impl ToolRegistry {
         self
     }
 
-    /// Return a clone of this registry whose transcript search is restricted to one owner.
     pub fn scoped_session_search_to(&self, owner_id: &str) -> Self {
         let mut scoped = self.clone();
         if let Some(repository) = &self.session_search_repository {
@@ -1296,21 +1007,14 @@ impl ToolRegistry {
         })
     }
 
-    /// The cross-session messaging policy.
     pub fn messaging(&self) -> &phoenix_security::trust::MessagingPolicy {
         &self.messaging
     }
 
-    /// This host's machine identifier. The isolation boundary for messaging.
     pub fn machine_id(&self) -> &str {
         &self.machine_id
     }
 
-    /// The permission mode a session runs under.
-    ///
-    /// A session that has never been configured runs as `default`. A stored mode the
-    /// trust layer does not recognise is treated as `default` too, because an unknown
-    /// posture must not be a permissive one.
     pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_security::trust::SessionMode> {
         let repository = self.conversation_repository()?;
         let thread_id = session_id.parse().ok()?;
@@ -1318,11 +1022,6 @@ impl ToolRegistry {
         Some(phoenix_security::trust::SessionMode::parse(&raw).unwrap_or(phoenix_security::trust::SessionMode::Default))
     }
 
-    /// Clone this registry with every filesystem-reaching tool re-rooted at `roots`.
-    ///
-    /// Every other capability is shared: registered plugins, MCP clients, the model router, the
-    /// browser session, the store and the scheduler. Delegation uses this to give a child an
-    /// isolated checkout without rebuilding the host's whole tool stack.
     pub fn with_workspace_roots(&self, roots: Vec<PathBuf>) -> Result<Self, String> {
         if roots.is_empty() {
             return Err("at least one workspace root is required".into());
@@ -1344,10 +1043,6 @@ impl ToolRegistry {
         Ok(isolated)
     }
 
-    /// Build a registry that owns no built-in tools and only hosts plugin-provided ones.
-    ///
-    /// The policy is identical to [`ToolRegistry::with_policy`], so a granted capability such as
-    /// `shell_exec` flows through to plugin tools without widening anything else.
     pub fn plugin_host(config: &ToolPolicyConfig) -> Result<Self, String> {
         Ok(Self {
             jail: None,
@@ -1415,22 +1110,11 @@ impl ToolRegistry {
             skill_write_approval: config.skill_write_approval,
             read_only: config.read_only,
             code_mode: clamped_code_mode(config),
-            // The hosted registry owns no workspace built-ins (the jail-backed file
-            // and shell tools arrive as plugin tools), but the opt-in web and browser
-            // families are policy-driven specs whose execution machinery this
-            // constructor already builds from the same policy.
             specs: {
                 let mut specs = opt_in_web_and_browser_specs(config);
-                // The bridge tools are registered like any other tool. They are the
-                // registry's own handlers, so a registry that advertises them without
-                // registering them offers the model a call that is always refused.
                 if config.tool_search.mode != ToolSearchMode::Off {
                     specs.extend(tool_search::bridge_specs());
                 }
-                // Code Mode belongs here with the other policy-driven opt-ins: a
-                // hosted registry that hides the program tool while the
-                // configuration enables it would leave the feature off without
-                // saying so.
                 let code_mode = clamped_code_mode(config);
                 if code_mode.mode.is_enabled() {
                     specs.push(code_mode::spec(&code_mode));
@@ -1447,8 +1131,6 @@ impl ToolRegistry {
         })
     }
 
-    /// Build the built-in catalog from operator policy. Every spec is registered together with
-    /// the policy that authorizes it; unapproved capabilities are never advertised.
     pub fn with_policy(config: &ToolPolicyConfig) -> Result<Self, String> {
         let jail = if config.roots.is_empty() {
             None
@@ -1515,8 +1197,6 @@ impl ToolRegistry {
                 ).with_timeout_ms(5_000).with_max_output_bytes(8 * 1024).with_categories(&["planning"]),
             );
         }
-        // The session search tool is advertised only when a store is available. It reads the
-        // agent's own past conversations, so it needs the durable store.
         if config.store.is_some() {
             specs.push(
                 ToolSpec::new(
@@ -1526,9 +1206,6 @@ impl ToolRegistry {
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(15_000).with_max_output_bytes(32 * 1024).with_categories(&["memory", "sessions"]).with_idempotent(true),
             );
-            // The cross-session tools are advertised only when a store is available. They
-            // reach other sessions, so they are advertised together: a session that can
-            // send but not list would be sending into the dark.
             specs.push(
                 ToolSpec::new(
                     "list_agents",
@@ -1546,9 +1223,6 @@ impl ToolRegistry {
                 ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["sessions"]),
             );
         }
-        // The scheduled-job tool is advertised only when a scheduler is configured. Creating
-        // a job is a mutating act that runs unattended, so it needs the same approval as
-        // any other durable change.
         if config.scheduler.is_some() {
             specs.push(
                 ToolSpec::new(
@@ -1559,9 +1233,6 @@ impl ToolRegistry {
                 ).with_timeout_ms(15_000).with_max_output_bytes(16 * 1024).with_categories(&["automation"]),
             );
         }
-        // The memory tools are advertised only when a memory service is configured. Advertising
-        // a tool that cannot work is worse than not advertising it, and a plugin that provides
-        // its own memory tools must not collide with the built-in ones.
         if config.memory.is_some() {
             specs.push(
                 ToolSpec::new(
@@ -1654,11 +1325,7 @@ impl ToolRegistry {
                 );
             }
         }
-        // The web tools are opt-in: they reach the network, so they are never advertised
-        // unless the operator enabled them. The stack behind them is keyless, so
-        // enabling it costs nothing and needs no account.
         specs.extend(opt_in_web_and_browser_specs(config));
-        // The image generation tool is opt-in: it reaches a provider and costs money.
         if config.image_generation_enabled {
             specs.push(
                 ToolSpec::new(
@@ -1669,39 +1336,28 @@ impl ToolRegistry {
                 ).with_timeout_ms(120_000).with_max_output_bytes(16 * 1024).with_categories(&["image", "network"]),
             );
         }
-        // Vision is opt-in: it sends the image to a provider.
         if config.vision_enabled {
             specs.push(vision::spec());
         }
-        // Speech is opt-in: it sends text or audio to a provider.
         if config.tts_enabled {
             specs.push(audio::tts_spec());
         }
         if config.stt_enabled {
             specs.push(audio::stt_spec());
         }
-        // Desktop control moves the operator's real pointer, so it is opt-in
-        // and privileged, and its actions resolve against a fresh observation.
         if config.computer_control {
             specs.push(computer_observe_spec());
             specs.push(computer_act_spec());
         }
-        // Small deterministic utilities. They belong to the workspace toolkit, so they
-        // appear with the workspace and nowhere else. A utility that shares a name with
-        // a built-in does not replace it: the built-in is the one the model was told
-        // about and the one the policy was written against.
         specs.extend(
             utility::specs(jail.is_some())
                 .into_iter()
                 .filter(|spec| !specs.iter().any(|existing| existing.name == spec.name))
                 .collect::<Vec<ToolSpec>>(),
         );
-        // The deep research tool reaches the network and spends model calls, so it is opt-in.
         if config.deep_research_enabled {
             specs.push(crate::deep_research::deep_research_spec());
         }
-        // Code execution is arbitrary by construction, so it is advertised only when the
-        // operator enabled it, and only with a workspace to run in.
         if jail.is_some() && config.execute_code_enabled && !config.read_only {
             let mut spec = code_exec::spec();
             if config.code_timeout_ms > 0 {
@@ -1709,17 +1365,13 @@ impl ToolRegistry {
             }
             specs.push(spec);
         }
-        // The checkpoint tool writes to the repository's refs, so it is opt-in too.
         if config.checkpoints_enabled {
             specs.push(checkpoint_spec());
         }
-        // The code index reads the workspace's sources, so it needs a workspace.
         if jail.is_some() {
             specs.push(code_index_spec());
-            // The capability tool reports what this workspace's runtime holds.
             specs.push(crate::capability::capability_spec());
         }
-        // The mixture and the council ask several models, so they need at least two of them.
         if config.mixture_models.len() >= 2 {
             specs.push(mixture_spec());
             specs.push(council_spec());
@@ -1760,9 +1412,6 @@ impl ToolRegistry {
         }
         if jail.is_some() && !config.read_only && config.shell_enabled() {
             specs.push(test_runner::spec());
-            // The model is told which executables it may run. An allowlist it has to
-            // discover by trial and error is an allowlist it will keep guessing at, and
-            // every guess is a failed tool call.
             let allowlist = config.shell_allowlist.join(", ");
             let program_description = format!("Allowlisted executable name — one of: {allowlist}");
             specs.push(
@@ -1789,7 +1438,6 @@ impl ToolRegistry {
                 .with_max_output_bytes(4 * 1024)
                 .with_categories(&["shell", "process"]),
             );
-            // The control plane for the sessions the shell tools started.
             specs.push(process::spec());
             specs.push(
                 ToolSpec::new(
@@ -1816,26 +1464,13 @@ impl ToolRegistry {
                 .with_categories(&["shell", "process"]),
             );
         }
-        // The tool search bridge is registered like any other tool, so it inherits the same
-        // policy, timeout, output bounds and audit trail. It is only *visible* to the model
-        // when the bridge is actually in effect.
         if config.tool_search.mode != ToolSearchMode::Off {
             specs.extend(tool_search::bridge_specs());
         }
-        // Code Mode is registered the same way. Its timeout is the operator's default
-        // timeout when that is the tighter of the two, so the global bound still applies to
-        // a program.
         let code_mode = clamped_code_mode(config);
         if code_mode.mode.is_enabled() {
             specs.push(code_mode::spec(&code_mode));
         }
-        // `[tools] default_timeout_ms` and `default_max_output_bytes` are hard upper bounds on
-        // every built-in, so operators can tighten budgets without editing tool code.
-        //
-        // The bridge tools are exempt: `tool_call` is only a pass-through, and the real bound
-        // is the timeout of the tool it dispatches. Clamping the wrapper to the default would
-        // silently shorten a long-running inner tool. The Code Mode tool is exempt for the
-        // same reason: its own timeout already respects the default.
         for spec in &mut specs {
             if is_bridge_tool(&spec.name) || code_mode::is_code_mode_tool(&spec.name) {
                 continue;
@@ -1924,17 +1559,11 @@ impl ToolRegistry {
         })
     }
 
-    /// Install the model router so the image generation tool can reach a provider.
     pub fn with_models(mut self, models: std::sync::Arc<phoenix_models::ModelRouter>) -> Self {
         self.models = Some(models);
         self
     }
 
-    /// Register the tools exposed by the configured MCP servers.
-    ///
-    /// Each remote tool is exposed as `mcp.<server>.<tool>`. A server that cannot be started
-    /// or that does not answer is reported as a warning and skipped â€” a broken MCP server must
-    /// never take the whole tool catalog down.
     pub async fn register_mcp_tools(&mut self) -> Vec<String> {
         let mut warnings = Vec::new();
         let servers = self.mcp_servers.clone();
@@ -1943,8 +1572,6 @@ impl ToolRegistry {
                 continue;
             }
             self.mcp.register_config(server.clone()).await;
-            // The catalog is cached: the first turn pays the `tools/list` round-trip, the
-            // later ones reuse it until the server reports a change.
             let tools = match self.mcp.tools(&server.id).await {
                 Ok(tools) => tools,
                 Err(error) => {
@@ -1961,7 +1588,6 @@ impl ToolRegistry {
                     warnings.push(format!("mcp tool `{name}` is already registered"));
                     continue;
                 }
-                // A server's own allowlist narrows what is exposed; an empty list means "all".
                 if !server.allowed_tools.is_empty()
                     && !server
                         .allowed_tools
@@ -1989,15 +1615,10 @@ impl ToolRegistry {
         warnings
     }
 
-    /// Point the MCP spend tally at this conversation. Every metered call in
-    /// the chat then books against the same budget.
     pub fn set_mcp_session(&self, session: impl Into<String>) {
         *self.mcp_session.write().expect("mcp session lock poisoned") = session.into();
     }
 
-    /// What one session has booked against one server's spend limit, with the
-    /// policy's limit and unit. `None` when the server is not metered. Beyond
-    /// the upstream parity surface: the tally is observable, not just enforced.
     pub fn mcp_spend(&self, server: &str, session: &str) -> Option<(f64, f64, String)> {
         let policy = self.mcp_policies.get(server)?;
         Some((
@@ -2007,9 +1628,6 @@ impl ToolRegistry {
         ))
     }
 
-    /// Forward every MCP server's progress notifications to the returned
-    /// receiver. Servers that are not running pick the sink up when they start,
-    /// so enabling the relay never forces a launch.
     pub async fn enable_mcp_progress(
         &self,
     ) -> tokio::sync::mpsc::UnboundedReceiver<phoenix_mcp::ProgressEvent> {
@@ -2018,12 +1636,10 @@ impl ToolRegistry {
         rx
     }
 
-    /// Return the shared MCP client registry for lifecycle-managed task adapters.
     pub fn mcp_registry(&self) -> std::sync::Arc<phoenix_mcp::McpRegistry> {
         self.mcp.clone()
     }
 
-    /// Call an MCP tool through its server.
     pub async fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<String, String> {
         self.call_mcp_tool_with_context(name, arguments, InvocationContext::default())
             .await
@@ -2071,8 +1687,6 @@ impl ToolRegistry {
             self.call_mcp_tool_untracked(name, arguments).await
         };
         if result.is_err() {
-            // A remote error does not prove that no side effect occurred. Keep the
-            // reservation active so local writes remain blocked until lease expiry.
             return result;
         }
         let closed = repository
@@ -2120,10 +1734,6 @@ impl ToolRegistry {
         if prefix != "mcp" || server.is_empty() || tool.is_empty() {
             return Err(format!("`{name}` is not an MCP tool name"));
         }
-        // Trust tiers: an untrusted server's write-capable tools fail closed.
-        // Only a tool whose annotations declare `readOnlyHint: true` runs
-        // without an operator decision; a missing declaration counts as
-        // write-capable, because discovery-time hints are not proof.
         let server_trust = self
             .mcp_servers
             .iter()
@@ -2142,11 +1752,6 @@ impl ToolRegistry {
             tracing::warn!(server = %server, tool = %tool, "an untrusted MCP tool was refused");
             return Err(refusal);
         }
-        // Metered MCP: a server with a cost table gates the call before it
-        // reaches the server — the cost high is reserved against the chat's
-        // tally, and a reservation that does not fit inside the spend limit is
-        // refused with an instruction not to retry. A call that fails to reach
-        // the server refunds its reservation.
         let policy = self.mcp_policies.get(server).cloned();
         let charge = policy.and_then(|policy| {
             let session = self
@@ -2175,7 +1780,6 @@ impl ToolRegistry {
         };
         let result = match self.mcp.call(server, tool, arguments.clone()).await {
             Ok(result) => result,
-            // The call never reached the server: the reservation goes back.
             Err(error) => {
                 if let Some(charge) = &charge {
                     self.mcp_costs.refund(charge);
@@ -2195,8 +1799,6 @@ impl ToolRegistry {
         Ok(result)
     }
 
-    /// Run the configured hooks for an event. Failures are returned as warnings; they never
-    /// abort the run.
     pub fn run_hooks(
         &self,
         event: phoenix_hooks::HookEvent,
@@ -2222,8 +1824,6 @@ impl ToolRegistry {
                         hook.command
                     ));
                 }
-                // A hook that adds context does not decide anything, so it is reported
-                // as a note and never as a block.
                 Ok(phoenix_hooks::HookDecision::Context(context)) => {
                     notes.push(format!("hook `{}` added context: {context}", hook.command));
                 }
@@ -2238,11 +1838,6 @@ impl ToolRegistry {
         notes
     }
 
-    /// Run the configured hooks for an event and collect the context they added.
-    ///
-    /// The context is what a hook supplies when it wants to inform the agent without
-    /// deciding anything. It rides the next model request and changes nothing about
-    /// what the agent is allowed to do.
     pub fn run_hook_context(
         &self,
         event: phoenix_hooks::HookEvent,
@@ -2269,8 +1864,6 @@ impl ToolRegistry {
         context
     }
 
-    /// Add one plugin-provided tool. The same policy, timeout and output bounds used by
-    /// built-ins apply to contributed tools; duplicate names fail during composition.
     pub fn register_plugin_tool(
         &mut self,
         plugin: std::sync::Arc<dyn PhoenixTool>,
@@ -2313,16 +1906,6 @@ impl ToolRegistry {
         Ok(())
     }
 
-    /// Register the seven canonical agent-memory tools
-    /// (`memory_remember / recall / context / reflect / forget / upload / inspect`)
-    /// over the host's configured memory service.
-    ///
-    /// These are the Wave-5 surface of the SurrealDB substrate: one owner-scoped
-    /// [`phoenix_memory::MemoryService`] handle is shared by all seven, so a model
-    /// can never name another principal as a tool argument. A name already
-    /// claimed by an earlier registration is kept (compatibility shim) and
-    /// skipped rather than causing composition to fail; the returned vector is
-    /// the list of tools actually added.
     pub fn register_substrate_memory_tools(
         &mut self,
         service: std::sync::Arc<phoenix_memory::MemoryService>,
@@ -2340,12 +1923,6 @@ impl ToolRegistry {
         Ok(registered)
     }
 
-    /// Read a text file inside a configured workspace root.
-    ///
-    /// This is the same jailed read the `fs_read` tool performs, exposed so a *client* of
-    /// this runtime — the Agent Client Protocol's `fs/read_text_file`, for instance — can
-    /// read a file without reaching around the path jail. A path outside the roots is
-    /// refused, and a workspace with no roots refuses every path.
     pub async fn read_workspace_text(&self, path: &str) -> Result<String, String> {
         if path.trim().is_empty() || path.len() > 4096 {
             return Err("`path` must be non-empty and at most 4096 bytes".into());
@@ -2362,11 +1939,6 @@ impl ToolRegistry {
         String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".to_string())
     }
 
-    /// Write a text file inside a configured workspace root.
-    ///
-    /// This is the same jailed write the `fs_write` tool performs, exposed for the same
-    /// reason as [`ToolRegistry::read_workspace_text`]. A read-only workspace refuses the
-    /// write, and a path outside the roots is refused.
     pub async fn write_workspace_text(&self, path: &str, content: &str) -> Result<(), String> {
         if path.trim().is_empty() || path.len() > 4096 {
             return Err("`path` must be non-empty and at most 4096 bytes".into());
@@ -2393,35 +1965,19 @@ impl ToolRegistry {
         Ok(())
     }
 
-    /// Whether a file exists inside a configured workspace root.
-    ///
-    /// A path outside the roots does not exist as far as this is concerned: the jail is
-    /// what decides, and a refusal is a "no" rather than an error.
     pub async fn workspace_file_exists(&self, path: &str) -> bool {
         self.read_workspace_text(path).await.is_ok()
     }
 
-    /// Whether a file inside a configured workspace root contains a piece of text.
-    ///
-    /// A file that cannot be read is an error rather than a "no", so a check can tell the
-    /// difference between "the report does not mention it" and "there is no report".
     pub async fn workspace_file_contains(&self, path: &str, text: &str) -> Result<bool, String> {
         let content = self.read_workspace_text(path).await?;
         Ok(content.contains(text))
     }
 
-    /// Whether this registry refuses writes.
     fn policy_denies_writes(&self) -> bool {
         self.read_only
     }
 
-    /// The tools the model may call.
-    ///
-    /// A tool that the policy would *ask* about is not advertised: an approval is a decision
-    /// about a call the model has not made yet, and offering a capability the operator has not
-    /// enabled would defeat the point of the opt-in. `request_permissions` is the one
-    /// exception â€” it is advertised *while asking*, because calling it is what triggers the
-    /// approval.
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut specs: Vec<ToolSpec> = self
             .specs
@@ -2433,31 +1989,20 @@ impl ToolRegistry {
             })
             .cloned()
             .collect();
-        // The external plugins' tools are part of the catalogue. They are namespaced by the
-        // plugin's id, so two plugins cannot claim the same name.
         specs.extend(self.external_tool_specs());
         specs
     }
 
-    /// Whether a tool is registered, regardless of the current caller's policy visibility.
-    /// Route composition uses this to distinguish an absent executor from a policy-denied one;
-    /// execution authorization still happens in [`Self::invoke`].
     pub fn is_registered(&self, name: &str) -> bool {
         self.find_spec(name).is_some()
     }
 
-    /// Registration/provenance inventory, not permission to execute or advertise a tool.
-    /// Composition must retain approval-gated tools so a later authorized call can run.
     pub fn registered_specs(&self) -> Vec<ToolSpec> {
         let mut specs = self.specs.clone();
         specs.extend(self.external_tool_specs());
         specs
     }
 
-    /// Find a tool's spec, including the external plugins' tools.
-    ///
-    /// An external plugin's tool is a real tool: it has a spec, a risk and a timeout, and it
-    /// goes through the same policy as a built-in one.
     fn find_spec(&self, name: &str) -> Option<ToolSpec> {
         if let Some(spec) = self.specs.iter().find(|spec| spec.name == name) {
             return Some(spec.clone());
@@ -2476,7 +2021,6 @@ impl ToolRegistry {
         })
     }
 
-    /// The tool specs of the external plugins, so the model can see them.
     pub fn external_tool_specs(&self) -> Vec<ToolSpec> {
         self.external_plugins
             .as_ref()
@@ -2484,25 +2028,14 @@ impl ToolRegistry {
             .unwrap_or_default()
     }
 
-    /// Live liveness checks for the process plugins that back this tool registry.
     pub fn external_plugin_health_checker(&self) -> Option<phoenix_plugins::PluginHealthChecker> {
         self.external_plugins
             .as_ref()
             .map(|host| host.health_checker())
     }
 
-    /// The tools the model may call, after the toolset selection and the tool search bridge.
-    ///
-    /// This is the list the agent loop sends to the provider. It is narrower than
-    /// [`Self::specs`] in two ways: the operator's toolset selection may hide tools the
-    /// policy allows, and the tool search bridge may replace the deferrable tools with three
-    /// discovery tools.
     pub fn visible_specs(&self) -> Vec<ToolSpec> {
         let narrowed = self.narrowed_specs();
-        // In `full` mode the model reaches the catalogue through the program tool, so the
-        // catalogue is not sent with the request at all. The tools that stay are the ones
-        // that belong to the turn rather than to the work: the program tool itself, the
-        // plan, and the skill loader.
         if code_mode::replaces_catalogue(&self.code_mode) {
             return narrowed
                 .into_iter()
@@ -2513,7 +2046,6 @@ impl ToolRegistry {
         let active = plan.is_active();
         let mut visible = plan.visible;
         if active {
-            // The bridge specs are already registered, so they are not added twice.
             for spec in tool_search::bridge_specs() {
                 if !visible.iter().any(|current| current.name == spec.name) {
                     visible.push(spec);
@@ -2523,13 +2055,10 @@ impl ToolRegistry {
         visible
     }
 
-    /// The plan that produced [`Self::visible_specs`], for the API and the CLI to explain
-    /// which tools are hidden behind the bridge.
     pub fn tool_search_plan(&self) -> ToolSearchPlan {
         tool_search::plan(&self.narrowed_specs(), &self.tool_search)
     }
 
-    /// The policy-approved tools, narrowed by the operator's toolset selection.
     fn narrowed_specs(&self) -> Vec<ToolSpec> {
         let policy_visible = self.specs();
         match &self.allowed_tools {
@@ -2541,27 +2070,14 @@ impl ToolRegistry {
         }
     }
 
-    /// The toolset registry, for the API and the CLI to report the active groups.
     pub fn toolsets(&self) -> &ToolsetRegistry {
         &self.toolsets
     }
 
-    /// The tool search configuration in effect.
     pub fn tool_search_config(&self) -> &ToolSearchConfig {
         &self.tool_search
     }
 
-    /// Effective authorization for one invocation: the operator policy, focused or tightened by
-    /// matching execpolicy `.rules` when the call is a shell command.
-    ///
-    /// Operator invariants (deny list, read-only mode, missing capability) are terminal: a
-    /// matching `allow` rule can never widen them. Otherwise, when at least one rule matches the
-    /// command the strictest matching decision replaces the risk heuristic; with no match the
-    /// heuristic decision stands.
-    /// Fold the trust gate into a policy decision.
-    ///
-    /// The strictest answer wins: a denial anywhere is a denial, and a request for
-    /// approval anywhere is a request for approval. The gate never *widens* a decision.
     fn fold_gate(
         &self,
         base: ToolDecision,
@@ -2583,17 +2099,6 @@ impl ToolRegistry {
         strictest_decision(base, gated)
     }
 
-    /// Fold the session mode into a policy decision.
-    ///
-    /// The mode is the baseline the operator chose for the session. It decides what
-    /// happens to a call the policy only asked about: `acceptEdits` approves file
-    /// edits, `plan` refuses anything that touches the world, `auto` approves up to
-    /// the configured `auto` ceiling, `dontAsk` refuses rather than prompting, and
-    /// `bypassPermissions` approves what the policy asked about.
-    ///
-    /// The fold never widens a refusal. An operator's deny rule is a denial in every
-    /// mode, and a mode that could turn it into an approval would not be a posture but
-    /// a hole.
     fn fold_mode(
         &self,
         base: ToolDecision,
@@ -2604,8 +2109,6 @@ impl ToolRegistry {
             return base;
         }
         let class = phoenix_security::trust::classify_capability(&spec.name);
-        // The `auto` mode has its own ceiling. The base policy's ceiling applies in
-        // every mode, and reusing it here would make the mode a decoration.
         let ceiling = self.auto_mode_max_risk;
         phoenix_security::trust::fold_mode(mode, base, class, spec.risk, ceiling)
     }
@@ -2617,9 +2120,6 @@ impl ToolRegistry {
         origin: crate::lifecycle::Origin,
         mode: phoenix_security::trust::SessionMode,
     ) -> ToolDecision {
-        // The `tool_call` bridge is a pass-through, so it is decided by the tool it
-        // dispatches to. Otherwise a destructive tool would look read-only to the policy
-        // just because the model reached it through the discovery bridge.
         if spec.name == tool_search::TOOL_CALL_NAME {
             if let Some(inner) = arguments.get("name").and_then(Value::as_str) {
                 if let Some(inner_spec) = self
@@ -2627,10 +2127,6 @@ impl ToolRegistry {
                     .iter()
                     .find(|inner_spec| inner_spec.name == inner)
                 {
-                    // The inner tool's own decision decides, so the operator's ceiling
-                    // applies: a tool the operator lets run unattended runs unattended
-                    // through the bridge too. Only the *reason* the approval is asked
-                    // for is the bridge's, because the bridge is what the model called.
                     return match self.policy.evaluate(inner_spec) {
                         ToolDecision::Deny { reason } => ToolDecision::Deny { reason },
                         ToolDecision::Ask { .. } => ToolDecision::Ask {
@@ -2645,17 +2141,8 @@ impl ToolRegistry {
             }
         }
         let base = self.policy.evaluate(spec);
-        // The trust gate is folded in here rather than checked separately, so there is
-        // one decision per call and the strictest answer wins. A gate that runs beside
-        // the policy can disagree with it, and two disagreeing answers is one too many.
         let base = self.fold_gate(base, spec, arguments, origin);
-        // The session mode is folded in next, for the same reason: one decision per
-        // call. The mode is the baseline the operator chose for the session, and it
-        // decides what happens to a call the policy only asked about.
         let base = self.fold_mode(base, spec, mode);
-        // A Code Mode program is decided by the tools it names, so a program that only
-        // reads is a read and a program that writes is a write. The gate still applies,
-        // and the strictest of the two answers is the answer.
         if code_mode::is_code_mode_tool(&spec.name)
             && arguments.get("operation").and_then(Value::as_str)
                 == Some(code_mode::OPERATION_EXECUTE)
@@ -2673,8 +2160,6 @@ impl ToolRegistry {
             && arguments.get("action").and_then(Value::as_str) == Some("restore")
             && !matches!(base, ToolDecision::Deny { .. })
         {
-            // Restoring overwrites the working tree, so it is held for an explicit decision
-            // even though taking a checkpoint is not.
             return ToolDecision::Ask {
                 reason: "restoring a checkpoint overwrites the working tree and needs an explicit approval".into(),
             };
@@ -2727,17 +2212,10 @@ impl ToolRegistry {
         }
     }
 
-    /// Read the current runtime policy decision for an invocation. Tool discovery is advisory;
-    /// callers that resume deferred work must re-check this immediately before dispatch.
     pub fn decision(&self, name: &str) -> ToolDecision {
         self.decision_in_mode(name, phoenix_security::trust::SessionMode::Default)
     }
 
-    /// Read the decision for a tool under a particular session mode.
-    ///
-    /// The agent uses this to answer "would this call need a decision?" *before* it
-    /// dispatches, so the two answers must agree. Folding the mode in here is what makes
-    /// them agree.
     pub fn decision_in_mode(&self, name: &str, mode: phoenix_security::trust::SessionMode) -> ToolDecision {
         let Some(spec) = self.find_spec(name) else {
             return ToolDecision::Deny {
@@ -2748,7 +2226,6 @@ impl ToolRegistry {
         self.fold_mode(base, &spec, mode)
     }
 
-    /// Validate bounded arguments before persisting a deferred invocation for human review.
     pub fn validate_arguments(&self, name: &str, arguments: &Value) -> Result<(), String> {
         let Some(spec) = self.find_spec(name) else {
             return Err("tool is not registered".into());
@@ -2764,14 +2241,6 @@ impl ToolRegistry {
         validate_tool_arguments(&spec.input_schema, &arguments, 0)
     }
 
-    /// Rewrite the model's argument spellings to the types the tool's schema declares.
-    ///
-    /// A model that generates a call from prose routinely quotes numbers
-    /// (`"limit": "1"`) or spells booleans as words. Strict validation would reject
-    /// the call, and a small model then repeats the same spelling until the
-    /// consecutive-error guard stops the whole run. The coercion is one-way and
-    /// lossless: only a string that parses exactly as the declared scalar type is
-    /// rewritten. Validation rules are unchanged.
     fn normalized_arguments(&self, tool: &str, arguments: &Value) -> Value {
         match self.find_spec(tool) {
             Some(spec) => coerce_to_schema(&spec.input_schema, arguments),
@@ -2779,16 +2248,10 @@ impl ToolRegistry {
         }
     }
 
-    /// Terminate one process started by `exec_command` while retaining its final output
-    /// session data for any readers that still hold the session identifier.
     pub async fn terminate_exec_session(&self, session_id: u32) -> bool {
         self.unified_exec.terminate(session_id).await
     }
 
-    /// Execute one unapproved invocation and return just its recorded output.
-    ///
-    /// This is the compatibility path for callers that do not need the full typed outcome
-    /// (plugin delegation, tests); the agent loop uses [`Self::invoke`].
     pub async fn execute(&self, name: &str, arguments: &Value) -> ToolOutput {
         self.invoke(ToolInvocation::new("local", name, arguments.clone()))
             .await
@@ -2796,7 +2259,6 @@ impl ToolRegistry {
             .0
     }
 
-    /// Execute one invocation after an external single-use approval decision.
     pub async fn execute_approved(&self, name: &str, arguments: &Value) -> ToolOutput {
         self.invoke(
             ToolInvocation::new("local", name, arguments.clone())
@@ -2807,12 +2269,6 @@ impl ToolRegistry {
         .0
     }
 
-    /// Execute one unapproved invocation, additionally returning the committed `apply_patch`
-    /// delta.
-    ///
-    /// The delta carries the old and new contents of every recorded change, so it is handed
-    /// to callers out of band rather than through `ToolOutput` (whose structured payload is
-    /// size-bounded and truncated). Only `apply_patch` produces one.
     pub async fn execute_with_patch_delta(
         &self,
         name: &str,
@@ -2823,9 +2279,6 @@ impl ToolRegistry {
             .into_parts()
     }
 
-    /// Inspect authorization without executing a body, hook, or external effect.
-    /// `None` means no current rejection; it is not a cached permission to execute.
-    /// [`Self::invoke`] always runs these same checks again at dispatch time.
     pub fn preflight(&self, invocation: &ToolInvocation) -> Option<ToolOutcome> {
         self.authorize_invocation(invocation).err()
     }
@@ -2866,7 +2319,6 @@ impl ToolRegistry {
             invocation.origin,
             invocation.mode,
         );
-        // A human denial is terminal: it outranks the policy, current or future.
         if approval == ApprovalState::Denied {
             return Err(ToolOutcome {
                 call_id,
@@ -2903,8 +2355,6 @@ impl ToolRegistry {
             }
             ToolDecision::Allow | ToolDecision::Ask { .. } => {}
         }
-        // Deep defense for the shell capability: policy may allow the tool, but execution
-        // still requires the explicit operator opt-in that produced the spec.
         if is_shell_tool(&tool) && !self.shell_enabled {
             let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
             return Err(ToolOutcome {
@@ -2932,15 +2382,8 @@ impl ToolRegistry {
         Ok((spec, decision))
     }
 
-    /// Execute one typed invocation. Policy authorization, approval state, argument validation,
-    /// timeout, output bounds and cancellation are all applied here; the returned
-    /// [`ToolOutcome`] records the call id, the effective decision and the terminal result for
-    /// the caller to persist or act on. A call that is denied or still awaiting approval never
-    /// reaches the tool body.
     pub async fn invoke(&self, invocation: ToolInvocation) -> ToolOutcome {
         let started = Instant::now();
-        // One normalization point, before policy: everything downstream — validation,
-        // approval persistence, and the tool body — sees the same arguments.
         let invocation = ToolInvocation {
             arguments: self.normalized_arguments(&invocation.tool, &invocation.arguments),
             ..invocation
@@ -3033,14 +2476,11 @@ impl ToolRegistry {
                     .await
                 }
             };
-            // Cancellation before dispatch never starts the body (Codex parity); once it is
-            // running, a cancel drops it, and `kill_on_drop` cleans up any child process.
             if cancellation.is_cancelled() {
                 None
             } else {
                 let mut body = std::pin::pin!(body);
                 tokio::select! {
-                    // Prefer a finished body over an abort, matching Codex's terminal-outcome check.
                     biased;
                     output = tokio::time::timeout(
                         std::time::Duration::from_millis(timeout_ms),
@@ -3056,8 +2496,6 @@ impl ToolRegistry {
                 output: lifecycle::aborted_output(started, &tool).with_duration(elapsed_ms),
             },
             Some(Ok(output)) => {
-                // A result that is too large for the context is spilled to a file inside the
-                // workspace rather than silently cut, so the model can read the rest back.
                 let output = self.spill_output(&tool, &call_id, output, spec.max_output_bytes);
                 ToolCallResult::Output {
                     output: output
@@ -3097,9 +2535,6 @@ impl ToolRegistry {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
-        // The built-ins dispatch through the handler table. A name the table does not serve
-        // belongs to a plugin, an MCP server or an external plugin, which are resolved by
-        // prefix rather than by a fixed catalogue.
         if let Some(handler) = handlers::builtin_handler(name) {
             return handler
                 .call(handlers::HandlerRequest {
@@ -3173,11 +2608,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Spill an oversized tool result to a file inside the workspace.
-    ///
-    /// A result that does not fit is cut to a head-and-tail window, and the omitted middle
-    /// is written to `.phoenix/spill/<run>/<call>.txt`. The model can read that file back
-    /// with `fs_read`, so a truncated result is never a dead end.
     fn spill_output(
         &self,
         tool: &str,
@@ -3191,8 +2621,6 @@ impl ToolRegistry {
         let Some(root) = self.jail.as_ref().map(|jail| jail.primary_root()) else {
             return output;
         };
-        // The tool name is sanitised: it reaches the filesystem, and a tool name is
-        // operator- or model-supplied text.
         let safe_tool: String = tool
             .chars()
             .map(|c| {
@@ -3223,16 +2651,10 @@ impl ToolRegistry {
                 }
                 output
             }
-            // A spill that cannot be written is not a reason to fail the call: the plain
-            // truncation still applies.
             Err(_) => output,
         }
     }
 
-    /// `tool_search` — find the tools that can do what the model needs.
-    ///
-    /// The catalogue is the live policy-approved list, so a search never reveals a tool the
-    /// operator has not enabled.
     fn execute_tool_search(&self, arguments: &Value) -> ToolOutput {
         let Some(query) = arguments.get("query").and_then(Value::as_str) else {
             return ToolOutput::error("`query` is required");
@@ -3270,7 +2692,6 @@ impl ToolRegistry {
         .with_structured(structured)
     }
 
-    /// `tool_describe` — return one tool's full description and argument schema.
     fn execute_tool_describe(&self, arguments: &Value) -> ToolOutput {
         let Some(name) = arguments.get("name").and_then(Value::as_str) else {
             return ToolOutput::error("`name` is required");
@@ -3291,15 +2712,6 @@ impl ToolRegistry {
         .with_structured(described)
     }
 
-    /// `tool_call` — run a tool the model discovered.
-    ///
-    /// The inner call goes through the full invocation path, so the discovered tool's own
-    /// risk, policy, approval state, timeout and output bounds all apply. The bridge does not
-    /// grant the inner tool any capability the model did not already have.
-    ///
-    /// The approval state is carried through: the outer call was decided using the *inner*
-    /// tool's risk, so an approval the operator granted for that inner call is what the
-    /// inner call needs.
     async fn execute_tool_call(&self, arguments: &Value, approval: ApprovalState) -> ToolOutput {
         let Some(name) = arguments.get("name").and_then(Value::as_str) else {
             return ToolOutput::error("`name` is required");
@@ -3319,9 +2731,6 @@ impl ToolRegistry {
         {
             return ToolOutput::error(format!("no tool named `{name}` is available"));
         }
-        // The inner call is boxed: the dispatch path reaches this handler, which dispatches
-        // again. The recursion terminates at run time because a bridge tool may never call
-        // another bridge tool, but the type of the future must be finite.
         let outcome = Box::pin(
             self.invoke(
                 ToolInvocation::new("tool_call", name.to_string(), inner_arguments)
@@ -3332,11 +2741,6 @@ impl ToolRegistry {
         outcome.into_parts().0
     }
 
-    /// The catalogue a Code Mode program may reach.
-    ///
-    /// The catalogue is built from the live registry, so it holds exactly the tools the
-    /// operator has enabled and no tool the policy denies. It is a snapshot: a program
-    /// cannot reach a tool that was removed after the program started.
     pub fn code_mode_catalog(&self) -> Vec<phoenix_code_mode::CallableTool> {
         let mut specs: Vec<ToolSpec> = self
             .specs
@@ -3348,12 +2752,10 @@ impl ToolRegistry {
         code_mode::catalog(&specs)
     }
 
-    /// The Code Mode settings in effect.
     pub fn code_mode_config(&self) -> &phoenix_code_mode::CodeModeConfig {
         &self.code_mode
     }
 
-    /// Run the Code Mode tool.
     pub(crate) async fn execute_code_mode(
         &self,
         arguments: &Value,
@@ -3374,12 +2776,6 @@ impl ToolRegistry {
         .await
     }
 
-    /// The decision for a Code Mode program.
-    ///
-    /// A program is decided by the tools it names: a program that only reads is a read, and
-    /// a program that writes is a write. A program that computes a tool's name at run time
-    /// cannot be decided by reading it, so it is held for an approval instead — and each of
-    /// its calls is then judged on its own, with nothing carried over.
     fn code_mode_decision(&self, arguments: &Value) -> ToolDecision {
         let Some(code) = arguments.get("code").and_then(Value::as_str) else {
             return ToolDecision::Allow;
@@ -3393,7 +2789,6 @@ impl ToolRegistry {
         let mut asked: Vec<String> = Vec::new();
         for name in &scan.named_tools {
             let Some(spec) = self.find_spec(name) else {
-                // A name that does not exist cannot be called, so it constrains nothing.
                 continue;
             };
             let decision = self.policy.evaluate(&spec);
@@ -3534,8 +2929,6 @@ impl ToolRegistry {
         let Some(jail) = &self.jail else {
             return ToolOutput::error("no workspace roots are configured");
         };
-        // The image must live inside a workspace root: the tool reads files, so it is
-        // jailed exactly like `fs_read`.
         let resolved = match jail.resolve_existing(&path) {
             Ok(resolved) => resolved,
             Err(error) => return ToolOutput::error(format!("cannot read `{path}`: {error}")),
@@ -3657,8 +3050,6 @@ impl ToolRegistry {
         }
         let skills = phoenix_skills::discover_all(&skill_dirs);
 
-        // A query with no name ranks the catalogue. This is how the model finds the
-        // right skill when the index in the system prompt did not make it obvious.
         if name.is_empty() {
             let Some(query) = object.get("query").and_then(Value::as_str) else {
                 return ToolOutput::error("pass either `name` or `query`");
@@ -3715,8 +3106,6 @@ impl ToolRegistry {
                     skill.source.as_str(),
                     skill.trust.as_str(),
                     skill.path.display(),
-                    // An installed skill's body is withheld: it arrived from outside the
-                    // operator's workspace and nobody has reviewed the instructions in it.
                     skill.exposed_body()
                 ))
             }
@@ -3758,8 +3147,6 @@ impl ToolRegistry {
             Ok(bytes) => bytes,
             Err(error) => return ToolOutput::error(error),
         };
-        // The default destination is created on demand; an explicit path must have an
-        // existing parent, exactly like `fs_write`.
         if object.get("path").is_none() {
             let _ = std::fs::create_dir_all(jail.primary_root().join(".phoenix").join("outputs"));
         }
@@ -3813,9 +3200,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Observe the desktop: the numbered window elements, a fresh sentinel,
-    /// and optionally a BMP screenshot under `.phoenix/outputs/`. The window
-    /// handles stay in registry state; only the observation is model-visible.
     async fn execute_computer_observe(&self, arguments: &Value) -> ToolOutput {
         if !self.computer_policy.enabled {
             return ToolOutput::error("desktop control is not enabled");
@@ -3878,9 +3262,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Act on the desktop: resolve the model's semantic element action
-    /// against a FRESH observation, then perform it on the fresh window.
-    /// A refusal is reported as a refusal, never as an action that happened.
     async fn execute_computer_act(&self, arguments: &Value) -> ToolOutput {
         if !self.computer_policy.enabled {
             return ToolOutput::error("desktop control is not enabled");
@@ -3919,9 +3300,6 @@ impl ToolRegistry {
         }
         let policy = self.computer_policy.clone();
         let task = tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
-            // The dispatch is resolved against a capture taken NOW, not the
-            // one the model saw: the sentinel check is what binds the model's
-            // plan to this exact moment.
             let (fresh, handles, _) = computer_windows::capture(false)?;
             match computer::resolve_dispatch(&policy, &fresh, &sentinel, &action) {
                 computer::DispatchDecision::Refused(refusal) => Err(format!(
@@ -3973,11 +3351,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Run one browser tool action against the shared page session.
-    ///
-    /// The browser is blocking, so it runs on the blocking pool. The session is launched on
-    /// first use and kept alive for later calls; a failed launch clears nothing, because the
-    /// next call should be free to retry after the operator fixes the program path.
     async fn execute_browser(
         &self,
         action: browser::Action,
@@ -4030,7 +3403,6 @@ impl ToolRegistry {
         if action == browser::Action::History && direction != "back" && direction != "forward" {
             return ToolOutput::error("`direction` must be `back` or `forward`");
         }
-        // The arguments the newer browser verbs need.
         let scroll_selector = object
             .get("selector")
             .and_then(Value::as_str)
@@ -4321,9 +3693,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Ensure an authenticated API caller has a browser page in their thread-scoped session.
-    /// This never falls back to the registry-global browser because that page may contain
-    /// another caller's cookies or private account state.
     pub async fn browser_live_open(
         &self,
         owner_id: String,
@@ -4366,7 +3735,6 @@ impl ToolRegistry {
         .map_err(|error| format!("browser startup task failed: {error}"))?
     }
 
-    /// Capture a frame from an existing authenticated owner/thread session.
     pub async fn browser_live_frame(
         &self,
         owner_id: String,
@@ -4389,7 +3757,6 @@ impl ToolRegistry {
         .map_err(|error| format!("browser frame task failed: {error}"))?
     }
 
-    /// Dispatch one validated live-view event to an existing owner/thread page.
     pub async fn browser_live_input(
         &self,
         owner_id: String,
@@ -4575,7 +3942,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Ask several models to judge a question against the evidence.
     async fn execute_council(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -4614,7 +3980,6 @@ impl ToolRegistry {
         ToolOutput::ok(council.to_text()).with_structured(structured)
     }
 
-    /// Ask several models the same question and report what each of them said.
     async fn execute_mixture(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -4642,7 +4007,6 @@ impl ToolRegistry {
         ToolOutput::ok(mixture.to_text()).with_structured(structured)
     }
 
-    /// Report what this runtime contains.
     async fn execute_capability(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -4710,7 +4074,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Look up where a symbol is defined.
     async fn execute_code(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -4806,7 +4169,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Take, inspect or restore a git shadow checkpoint.
     async fn execute_checkpoint(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -4895,7 +4257,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Run the staged research pipeline and write its report under the thread's outputs.
     async fn execute_deep_research(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -4921,8 +4282,6 @@ impl ToolRegistry {
         if let Some(reads) = object.get("max_reads").and_then(Value::as_u64) {
             limits.max_reads = reads.clamp(0, 20) as usize;
         }
-        // The report is written under the first workspace root, in the thread's output
-        // directory. The path is not taken from the model.
         let output_root = self.research_output_root.clone().or_else(|| {
             self.jail
                 .as_ref()
@@ -4931,9 +4290,6 @@ impl ToolRegistry {
         });
         let searcher = crate::deep_research::WebSearcher::new(self.web_search_backend.clone());
         let completer = crate::deep_research::ModelCompleter::new(models.clone(), model.clone());
-        // The live web is used when the operator enabled it: it reaches more sources
-        // and it reads the pages it cites, so the report is about evidence rather than
-        // about search results.
         let outcome = match self.web.as_ref() {
             Some(web) => {
                 crate::deep_research::run_live(
@@ -5025,7 +4381,6 @@ impl ToolRegistry {
             .get("scope")
             .and_then(Value::as_str)
             .unwrap_or("workspace");
-        // The type filter narrows the recall to one kind of memory.
         let types = match object.get("type").and_then(Value::as_str) {
             Some(name) => match phoenix_memory::MemoryType::parse(name) {
                 Some(memory_type) => vec![memory_type],
@@ -5075,7 +4430,6 @@ impl ToolRegistry {
         ToolOutput::ok(rendered.join("\n"))
     }
 
-    /// `cronjob_manage` ΓÇö manage the jobs that run unattended.
     async fn execute_cronjob_manage(
         &self,
         arguments: &Value,
@@ -5193,7 +4547,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Whether a qualified name belongs to an external plugin.
     fn is_external_tool(&self, name: &str) -> bool {
         self.external_plugins
             .as_ref()
@@ -5208,10 +4561,6 @@ impl ToolRegistry {
             .unwrap_or(false)
     }
 
-    /// Run an external plugin's tool.
-    ///
-    /// The call goes to the plugin's process. A plugin that is not running, or that does not
-    /// have the tool, is an error the model can read and act on.
     async fn execute_external_tool(
         &self,
         name: &str,
@@ -5234,8 +4583,6 @@ impl ToolRegistry {
             Ok(intent_id) => intent_id,
             Err(error) => return ToolOutput::error(error.public_message()),
         };
-        // The stdio transport is synchronous by design. Keep its bounded wait off the async
-        // executor so one slow or wedged process cannot starve request and agent tasks.
         let plugin_name = name.to_owned();
         let plugin_arguments = arguments.clone();
         let output =
@@ -5249,7 +4596,6 @@ impl ToolRegistry {
                 )),
             };
         if output.is_error {
-            // Keep ambiguous external outcomes reserved until the bounded lease expires.
             return output;
         }
         match repository.finish_file_write(&intent_id, true).await {
@@ -5264,11 +4610,6 @@ impl ToolRegistry {
         }
     }
 
-    /// `session_search` ΓÇö find the agent's own past conversations.
-    ///
-    /// The mode is inferred from the arguments, and every shape returns real transcript
-    /// rows. A search never invents a summary: a summary of a conversation that the model
-    /// then quotes is a claim nobody can check.
     async fn execute_session_search(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5342,11 +4683,6 @@ impl ToolRegistry {
         ToolOutput::ok(rendered.join("\n")).with_structured(structured)
     }
 
-    /// Ranked memory search.
-    ///
-    /// `memory_read` answers "give me the entries that match these words". This answers
-    /// "what do we know about this, best first", with the score shown so the ordering is
-    /// checkable rather than a black box.
     async fn execute_memory_search(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5368,7 +4704,6 @@ impl ToolRegistry {
             .get("kind")
             .and_then(Value::as_str)
             .map(|value| phoenix_memory::MemoryKind::parse(value));
-        // Over-fetch so the kind filter still has something to return.
         let fetch = (limit * 4).clamp(limit, 200);
         let hits = match memory.search(&query, scope, fetch).await {
             Ok(hits) => hits,
@@ -5400,7 +4735,6 @@ impl ToolRegistry {
         ToolOutput::ok(rendered.join("\n"))
     }
 
-    /// The memory store as a tree.
     async fn execute_memory_tree(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5482,14 +4816,12 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
-        // A factual memory must be traceable: the source is the provenance.
         let provenance = match &source {
             Some(source) => phoenix_memory::Provenance::single(
                 phoenix_memory::ProvenanceSource::new("agent").with_reference(source.clone()),
             ),
             None => phoenix_memory::Provenance::default(),
         };
-        // The model judges the tone of what it writes. A missing tone is neutral.
         let affect = match object.get("affect").and_then(Value::as_object) {
             Some(affect) => phoenix_memory::Affect {
                 valence: affect.get("valence").and_then(Value::as_f64).unwrap_or(0.0),
@@ -5498,7 +4830,6 @@ impl ToolRegistry {
             .clamped(),
             None => phoenix_memory::Affect::neutral(),
         };
-        // The content is moved into the request, so the claim ledger keeps a copy.
         let written = content.clone();
         let request = phoenix_memory::MemoryWrite {
             memory_type: Some(memory_type),
@@ -5514,8 +4845,6 @@ impl ToolRegistry {
         };
         match memory.write(request).await {
             Ok(item) => {
-                // The write succeeded, so any claim it satisfies is now fulfilled. This is
-                // what makes "I've captured that" true rather than merely likely.
                 if let Some(claims) = &self.claims {
                     claims.resolve_matching(&written);
                 }
@@ -5543,8 +4872,6 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
-        // The record is withdrawn, not erased: it stops being retrieved and its
-        // provenance survives, so the forgetting is auditable.
         match memory.forget_substrate_or_invalidate(&id).await {
             Ok(true) => ToolOutput::ok(format!("forgot memory {id}")),
             Ok(false) => ToolOutput::error(format!("memory {id} was not found")),
@@ -5552,7 +4879,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Report whether a procedure the agent followed actually worked.
     async fn execute_memory_outcome(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5573,8 +4899,6 @@ impl ToolRegistry {
                 "the epistemic memory plugin is unavailable: {reason}"
             ));
         }
-        // The outcome is filed against the procedure *and* as an experience, so the
-        // experience library is populated by the work itself.
         let service = self
             .runtime_service::<phoenix_memory::EpistemicService>()
             .unwrap_or_else(|| {
@@ -5592,7 +4916,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Read or record what the agent believes.
     async fn execute_memory_belief(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5695,7 +5018,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Read or record what worked.
     async fn execute_memory_experience(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5811,7 +5133,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Check whether a claim is backed by evidence.
     async fn execute_memory_ground_claim(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5859,7 +5180,6 @@ impl ToolRegistry {
         ))
     }
 
-    /// Ask the memory what an action would touch.
     async fn execute_memory_consequence(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -6026,8 +5346,6 @@ impl ToolRegistry {
                 "`content` exceeds the {MAX_WRITE_BYTES}-byte write limit"
             ));
         }
-        // The content is checked against the format its path names before it reaches the
-        // disk: a file that is written with broken syntax is a defect nobody sees.
         if self.syntax_guard {
             let verdict = crate::syntax_guard::check(Path::new(path), content);
             if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
@@ -6176,10 +5494,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Record one write in the artifact lineage.
-    ///
-    /// A lineage that cannot be written is logged but never fails the
-    /// write itself: the file is already on disk, and refusing to say so would be a lie.
     async fn record_lineage(
         &self,
         context: InvocationContext,
@@ -6265,8 +5579,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Apply an `apply_patch` block through the path jail. Parsing happens up front so the
-    /// optional environment marker can be rejected before any filesystem access.
     async fn execute_apply_patch(
         &self,
         arguments: &Value,
@@ -6340,8 +5652,6 @@ impl ToolRegistry {
                 if !applied.is_empty() {
                     *patch_delta = Some(display_patch_delta(&display_jail, &applied));
                 }
-                // Every committed change is recorded in the artifact lineage, so the file's
-                // content can be traced back to the patch that produced it.
                 self.record_patch_lineage(context, &applied.changes).await;
                 self.finish_file_write_intents(&intent_ids, true).await;
                 ToolOutput::ok(applied.summary()).with_structured(patch_change_payload(
@@ -6359,9 +5669,6 @@ impl ToolRegistry {
                     message.push_str(&failure.applied.summary_lines());
                 }
                 let mut output = ToolOutput::error(message);
-                // The patch is atomic, so a failure normally leaves nothing behind and
-                // there is no committed delta to report. The delta channel means "these
-                // changes landed", so it is only attached when something did.
                 if !failure.applied.is_empty() {
                     *patch_delta = Some(display_patch_delta(&display_jail, &failure.applied));
                     output = output.with_structured(patch_change_payload(
@@ -6403,8 +5710,6 @@ impl ToolRegistry {
                 }
             },
         };
-        // Remote environments currently return text without a verifiable exit code. Do not
-        // run tests there and then turn an unmeasured result into acceptance evidence.
         if self.environment.is_some() {
             return ToolOutput::error(
                 "automatic test verification is unavailable for remote environments because they do not provide a trusted exit-code receipt",
@@ -6563,10 +5868,6 @@ impl ToolRegistry {
             Ok(intent_id) => intent_id,
             Err(error) => return ToolOutput::error(format!("shell command blocked: {error}")),
         };
-        // A remote environment runs the command elsewhere, so the local containment does
-        // not apply to it. The program allowlist and the execpolicy rules have already been
-        // checked above, so the command is still the one the operator authorised — but it
-        // is not the one the local sandbox would have contained.
         if let Some(environment) = &self.environment {
             let request = phoenix_environments::ExecRequest {
                 program: program.to_string(),
@@ -6607,7 +5908,6 @@ impl ToolRegistry {
         output
     }
 
-    /// Start one allowlisted executable as a managed session (`exec_command`).
     async fn execute_exec_command(
         &self,
         arguments: &Value,
@@ -6753,7 +6053,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Write to a managed session and return the output since the previous poll.
     async fn execute_write_stdin(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -6864,14 +6163,8 @@ impl phoenix_mcp::tasks::McpTaskToolCaller for ToolRegistry {
     }
 }
 
-/// `PatchFs` implementation that resolves every patch path through the workspace jail.
-///
-/// Reads go through the capability-based [`PathJail::read_file`]; writes create missing
-/// parent directories only after the containment check, then delegate to
-/// [`PathJail::write_file`]; deletes require the path to resolve inside a root.
 struct JailPatchFs {
     jail: PathJail,
-    /// Whether a write is checked against the format its path names.
     syntax_guard: bool,
 }
 
@@ -6900,8 +6193,6 @@ impl PatchFs for JailPatchFs {
                 contents.len()
             ));
         }
-        // The result is checked before it reaches the disk: a patch that would leave a file
-        // with broken syntax is refused rather than written.
         if self.syntax_guard {
             let verdict = crate::syntax_guard::check(Path::new(path), contents);
             if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
@@ -6935,8 +6226,6 @@ impl PatchFs for JailPatchFs {
     }
 }
 
-/// Machine-readable patch result handed to stream/exec consumers. The `changes` entries
-/// mirror the exec JSONL `file_change` shape; `move_to` is an internal addition.
 fn patch_change_payload(jail: &PathJail, applied: &AppliedPatch, partial: bool) -> Value {
     let display = |path: &str| jail.display_relative(Path::new(path));
     let changes: Vec<Value> = applied
@@ -6964,13 +6253,6 @@ fn patch_change_payload(jail: &PathJail, applied: &AppliedPatch, partial: bool) 
     })
 }
 
-/// Rewrites a committed patch delta onto display-normalized (jail-relative, `/`-separated)
-/// paths, so turn-level consumers can key on stable names and the rendered diff applies
-/// from the workspace root.
-///
-/// Every path is resolved through the same write-path logic the patch used; if a path has
-/// vanished since (for example a deleted file under a removed parent), the raw spelling is
-/// normalized instead.
 fn display_patch_delta(jail: &PathJail, applied: &AppliedPatch) -> AppliedPatch {
     let display = |path: &str| match jail.resolve_for_write(path) {
         Ok(resolved) => jail.display_relative(&resolved),
@@ -6981,32 +6263,18 @@ fn display_patch_delta(jail: &PathJail, applied: &AppliedPatch) -> AppliedPatch 
     delta
 }
 
-/// Validate a JSON value against the same bounded schema subset used for tool arguments.
-/// Unlike tool dispatch, the root value may be of any JSON type.
 pub fn validate_json_schema(schema: &Value, value: &Value) -> Result<(), String> {
     validate_schema_value(schema, value, 0, false)
 }
 
-/// Validate the JSON Schema subset emitted by Phoenix tools before dispatch. Unknown schema
-/// keywords remain annotations/extensions; executable structural constraints (types, required
-/// object members, additionalProperties, items, enums and common size/range limits) are enforced.
 fn validate_tool_arguments(schema: &Value, value: &Value, depth: usize) -> Result<(), String> {
     validate_schema_value(schema, value, depth, depth == 0)
 }
 
-/// Rewrite a value whose spelling differs from the type its schema declares.
-///
-/// One-way and lossless: a quoted number becomes the number, a spelled-out boolean
-/// becomes the boolean, an integer-valued number becomes the string it names. A
-/// value that does not parse exactly is returned untouched, so validation still
-/// rejects it with the same message it always gave. Objects and arrays are walked
-/// with their subschemas; anything else passes through.
 fn coerce_to_schema(schema: &Value, value: &Value) -> Value {
     let Some(object) = schema.as_object() else {
         return value.clone();
     };
-    // An enum names its variants verbatim; a quoted variant is an error the
-    // validator should report, not a spelling to guess at.
     if object.contains_key("enum") {
         return value.clone();
     }
@@ -7017,8 +6285,6 @@ fn coerce_to_schema(schema: &Value, value: &Value) -> Value {
             }
         }
         None => {
-            // A type list (`["integer", "null"]`) is satisfied when any member
-            // accepts the value as written; otherwise try each in turn.
             let candidates: Vec<&str> = object
                 .get("type")
                 .and_then(Value::as_array)
@@ -7065,12 +6331,6 @@ fn coerce_to_schema(schema: &Value, value: &Value) -> Value {
     }
 }
 
-/// Rewrite one scalar spelling. `None` means "not a spelling of this type".
-///
-/// Only the quoted-scalar direction is rewritten: a model that emits prose-shaped
-/// JSON quotes numbers and booleans. The other direction — a number where the
-/// schema declares a string — is not repaired, because an unexpected type there is
-/// a real argument mistake the validator should report.
 fn coerce_scalar(expected: &str, value: &Value) -> Option<Value> {
     match (expected, value) {
         ("integer", Value::String(text)) => text
@@ -7241,7 +6501,6 @@ fn validate_schema_value(
     Ok(())
 }
 
-/// Parse the `args` argument shared by the shell tools.
 fn shell_arguments(arguments: &Value) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
     if let Some(value) = arguments.get("args") {
@@ -7266,7 +6525,6 @@ fn shell_arguments(arguments: &Value) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// Resolve the optional `cwd` argument for a shell tool against the workspace jail.
 fn shell_working_directory(jail: &PathJail, arguments: &Value) -> Result<PathBuf, String> {
     match arguments.get("cwd").and_then(Value::as_str) {
         Some(raw) if !raw.trim().is_empty() => match jail.resolve_existing(raw.trim()) {
@@ -7279,9 +6537,6 @@ fn shell_working_directory(jail: &PathJail, arguments: &Value) -> Result<PathBuf
     }
 }
 
-/// Reserve every file under the shell command's jailed working directory. A process can
-/// create or replace files through many different utilities, so individual output paths
-/// cannot be inferred safely from an arbitrary argv vector.
 fn shell_write_scope(jail: &PathJail, cwd: &Path) -> String {
     let relative = jail.display_relative(cwd);
     let relative = relative.trim_matches('/');
@@ -7292,7 +6547,6 @@ fn shell_write_scope(jail: &PathJail, cwd: &Path) -> String {
     }
 }
 
-/// The allowlisted environment every shell child inherits.
 fn shell_environment() -> Vec<(String, String)> {
     SHELL_ENV_ALLOWLIST
         .iter()
@@ -7304,7 +6558,6 @@ fn shell_environment() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Render one managed-session poll in Codex's header + output shape.
 fn exec_poll_output(
     poll: phoenix_unified_exec::PollOutput,
     max_output_tokens: usize,
@@ -7339,8 +6592,6 @@ fn exec_poll_output(
     ToolOutput::ok(format!("{}\n{body}", header.join("\n"))).with_structured(structured)
 }
 
-/// Middle-truncate text to an approximate token budget, reporting the original token count
-/// when truncation happened (Codex's `Warning: truncated output ...` shape).
 fn truncate_to_token_budget(text: &str, max_tokens: usize) -> (String, Option<usize>) {
     let budget = max_tokens
         .saturating_mul(4)
@@ -7363,7 +6614,6 @@ fn truncate_to_token_budget(text: &str, max_tokens: usize) -> (String, Option<us
     )
 }
 
-/// Keep the first `budget` bytes on a UTF-8 boundary.
 fn truncate_head(text: &str, budget: usize) -> &str {
     if text.len() <= budget {
         return text;
@@ -7375,7 +6625,6 @@ fn truncate_head(text: &str, budget: usize) -> &str {
     &text[..end]
 }
 
-/// Keep the last `budget` bytes on a UTF-8 boundary.
 fn truncate_tail(text: &str, budget: usize) -> &str {
     if text.len() <= budget {
         return text;
@@ -7387,7 +6636,6 @@ fn truncate_tail(text: &str, budget: usize) -> &str {
     &text[start..]
 }
 
-/// A short opaque id for one session poll (Codex reports a chunk id per response).
 fn new_chunk_id() -> String {
     use sha2::Digest as _;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -7403,14 +6651,6 @@ fn new_chunk_id() -> String {
         .collect()
 }
 
-/// Run one allowlisted program without a shell. The child inherits only an allowlisted
-/// environment, is killed on timeout, and its combined output is bounded. Under `os_enforced`
-/// the spawn target is the platform sandbox wrapper; a refused wrap never runs anything.
-/// Trim text to a byte budget, keeping both the beginning and the end.
-///
-/// A compiler's error is at the end of its output and a test's summary is at the end
-/// of its log, so both ends matter: cutting only the tail would hide the reason the
-/// command failed.
 fn trim_text(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_string();
@@ -7465,9 +6705,6 @@ async fn run_allowlisted_command(
     for (key, value) in &sandbox_env {
         command.env(key, value);
     }
-    // The capture runner drains both streams, bounds each one, kills the whole process tree on
-    // timeout, and returns after a short drain grace instead of waiting forever for a
-    // backgrounded grandchild that inherited the pipes.
     let captured = match phoenix_unified_exec::capture::run(
         command,
         timeout,
@@ -7476,10 +6713,6 @@ async fn run_allowlisted_command(
     .await
     {
         Ok(captured) => captured,
-        // The executable is on the allowlist but could not be started: it is not
-        // installed, or it is not on PATH. The tool did its job and reported what it
-        // found, and the list of what *is* allowed is the fastest way back to a
-        // command that runs.
         Err(error) => {
             return ToolOutput::error(format!(
                 "could not run `{program}`: {error}. The allowlisted executables are: {}",
@@ -7520,10 +6753,6 @@ async fn run_allowlisted_command(
             None => "a signal".to_string(),
         }
     );
-    // The model reads the content, not the structured payload. A command whose output
-    // the model cannot see is a command it cannot learn from: the compiler error, the
-    // failing assertion and the line the program printed are the whole point of
-    // running it.
     let mut content = summary.clone();
     if !stdout.trim().is_empty() {
         content.push_str("\n--- stdout ---\n");
@@ -7555,9 +6784,6 @@ async fn run_allowlisted_command(
     if success {
         output
     } else {
-        // The command ran and reported a failure. That is a result the model has to
-        // read in order to fix it — a test that does not pass, a compiler that found
-        // an error — so it is not counted as a broken tool.
         let mut failed = output;
         failed.is_error = true;
         failed.tool_failed = false;
@@ -7565,8 +6791,6 @@ async fn run_allowlisted_command(
     }
 }
 
-/// Linked, trusted filesystem extension. The tool implementations delegate to the same
-/// path-jailed registry used by legacy callers, while plugin composition controls discovery.
 pub struct FilesystemPlugin {
     tools: Arc<ToolRegistry>,
 }
@@ -7574,11 +6798,6 @@ pub struct FilesystemPlugin {
 impl FilesystemPlugin {
     pub const ID: &'static str = "phoenix.tools.filesystem";
 
-    // This linked plugin is only the filesystem extension. Its backing registry is built
-    // with the normal operator policy so filesystem operations share the same path jail,
-    // approval gates and audit hooks, but that registry also contains unrelated built-ins
-    // such as memory_read. Expose only the filesystem surface here or activation collides
-    // with the main tool registry (and could accidentally re-export unrelated capabilities).
     fn is_filesystem_tool(name: &str) -> bool {
         matches!(
             name,
@@ -7607,7 +6826,6 @@ impl FilesystemPlugin {
         })
     }
 
-    /// Build the plugin around the complete operator policy, including write and shell tools.
     pub fn with_policy(config: &ToolPolicyConfig) -> Result<Self, String> {
         Ok(Self {
             tools: Arc::new(ToolRegistry::with_policy(config)?),
@@ -7689,10 +6907,6 @@ impl PhoenixTool for DelegatedFilesystemTool {
         arguments: &Value,
         context: &PhoenixToolContext,
     ) -> ToolOutput {
-        // The host dispatcher has already enforced current policy, mode, schema
-        // and exact-call approval before invoking this trusted linked wrapper.
-        // Preserve identity for file intents; do not silently ask a second time.
-        // The backing registry still enforces denial rules and the path jail.
         let mut invocation = ToolInvocation::new(
             context.call_id.as_deref().unwrap_or("filesystem"),
             &self.spec.name,
@@ -7718,8 +6932,6 @@ impl PhoenixTool for DelegatedFilesystemTool {
             .as_ref()
             .and_then(|runtime| runtime.downcast::<ToolRegistry>())
         {
-            // Preserve provider deny/approval policy, while binding its body
-            // to this host invocation's process group and containment.
             registry.unified_exec = runtime.unified_exec.clone();
             registry.shell_write_intents = runtime.shell_write_intents.clone();
             registry.foreground_exec_budget_ms = runtime.foreground_exec_budget_ms;
@@ -7736,7 +6948,6 @@ impl PhoenixTool for DelegatedFilesystemTool {
     }
 }
 
-/// The catalog entry for the mixture tool.
 fn mixture_spec() -> ToolSpec {
     ToolSpec::new(
         "mixture",
@@ -7749,7 +6960,6 @@ fn mixture_spec() -> ToolSpec {
     .with_categories(&["research", "models"])
 }
 
-/// The catalog entry for the council tool.
 fn council_spec() -> ToolSpec {
     ToolSpec::new(
         "council",
@@ -7762,7 +6972,6 @@ fn council_spec() -> ToolSpec {
     .with_categories(&["research", "models"])
 }
 
-/// The catalog entry for the code index tool.
 fn code_index_spec() -> ToolSpec {
     ToolSpec::new(
         "code_index",
@@ -7775,7 +6984,6 @@ fn code_index_spec() -> ToolSpec {
     .with_categories(&["workspace", "code"])
 }
 
-/// The catalog entry for the checkpoint tool.
 fn checkpoint_spec() -> ToolSpec {
     ToolSpec::new(
         "checkpoint",
@@ -7855,7 +7063,6 @@ fn acknowledge_agent_message_spec() -> ToolSpec {
     .with_categories(&["workforce", "messaging"])
 }
 
-/// The catalog entry for the agent-managed skill library.
 fn skill_manage_spec() -> ToolSpec {
     ToolSpec::new(
         "skill_manage",
@@ -7868,12 +7075,6 @@ fn skill_manage_spec() -> ToolSpec {
     .with_categories(&["skills", "self_improvement"])
 }
 
-/// Linked extension: the agent-owned skill library.
-///
-/// The library lives outside the workspace jail on purpose: a skill is a reusable procedure
-/// that the agent keeps for itself, not a file the operator's project owns. Only the Phoenix
-/// user library and the workspace's `.phoenix/skills` directory are managed, and every
-/// destructive action is recoverable.
 pub struct SkillManageTool {
     user_root: Option<PathBuf>,
     project_root: Option<PathBuf>,
@@ -7882,7 +7083,6 @@ pub struct SkillManageTool {
 impl SkillManageTool {
     pub const ID: &'static str = "phoenix.tools.skills";
 
-    /// Build the tool for the configured workspace roots.
     pub fn new(roots: &[PathBuf]) -> Self {
         let user_root = phoenix_skills::default_skill_dirs(None).into_iter().next();
         let project_root = roots
@@ -7894,7 +7094,6 @@ impl SkillManageTool {
         }
     }
 
-    /// The library this tool manages, if a user skill home could be resolved.
     fn library(&self) -> Option<phoenix_skills::SkillLibrary> {
         let user_root = self.user_root.clone()?;
         Some(phoenix_skills::SkillLibrary::new(
@@ -8006,7 +7205,6 @@ impl PhoenixTool for SkillManageTool {
     }
 }
 
-/// Linked workforce extension: durable agent-to-agent messaging.
 pub struct WorkforceMessagingTool {
     store: phoenix_storage_surrealdb::Store,
 }
@@ -8018,7 +7216,6 @@ impl WorkforceMessagingTool {
         Self { store }
     }
 
-    /// Resolve a bot reference by id first, then by unique name.
     async fn resolve_bot(&self, reference: &str) -> std::result::Result<String, String> {
         match self.store.get_bot(reference).await {
             Ok(Some(bot)) => return Ok(bot.id),
@@ -8061,10 +7258,6 @@ impl PhoenixTool for WorkforceMessagingTool {
             },
             None => None,
         };
-        // The loop guard: a bot-to-bot exchange that has already hopped 4
-        // times is refused. Agents forwarding a reply pass the incoming
-        // message's `hop_count` + 1, so a runaway A→B→A chain stops itself
-        // instead of burning the fleet's budget.
         let hop_count = arguments.get("hop_count").and_then(Value::as_u64).unwrap_or(0);
         if hop_count >= 4 {
             return ToolOutput::error(
@@ -8111,8 +7304,6 @@ impl PhoenixTool for WorkforceMessagingTool {
     }
 }
 
-/// Read and acknowledge operations are separate tools so acknowledgement remains visible to
-/// policy and audit as a mutation. Bot identity is injected by AgentRunner at dispatch time.
 pub struct WorkforceInboxTool {
     store: phoenix_storage_surrealdb::Store,
     acknowledge: bool,
@@ -8375,7 +7566,6 @@ mod tests {
         assert_eq!(arguments["exact"], json!(true), "a spelled boolean is the boolean");
         assert_eq!(arguments["id"], json!("thr_x"), "a string stays a string");
         assert_eq!(arguments["ratio"], json!(0.5), "a quoted number is the number");
-        // A spelling that does not parse is left for validation to reject.
         let unchanged = coerce_to_schema(&schema, &json!({"limit": "many"}));
         assert_eq!(unchanged["limit"], json!("many"));
     }
@@ -8409,14 +7599,12 @@ mod tests {
     fn validate_arguments_accepts_the_coerced_spellings() {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
-        // The memory tools declare `limit` as an integer; a model that quotes it
-        // must not lose the call.
         let Some(memory_recall) = registry
             .specs()
             .into_iter()
             .find(|spec| spec.name == "memory_recall")
         else {
-            return; // the memory tools are not registered in this posture
+            return;
         };
         let _ = dir;
         let schema = memory_recall.input_schema;
@@ -8452,7 +7640,6 @@ mod tests {
                 "the substrate tool {name} must be dispatchable"
             );
         }
-        // Re-registering is idempotent: no duplicate names, no composition error.
         assert!(registry
             .register_substrate_memory_tools(service)
             .unwrap()
@@ -8565,12 +7752,9 @@ mod tests {
     #[test]
     fn the_mcp_trust_tier_fails_closed_for_undeclared_tools() {
         let read_only = json!({"readOnlyHint": true});
-        // A trusted (or unset) server is never gated, whatever the tool says.
         assert!(untrusted_mcp_refusal("s", "t", None, None).is_none());
         assert!(untrusted_mcp_refusal("s", "t", Some("full"), None).is_none());
-        // An untrusted server: only a declared read-only tool runs.
         assert!(untrusted_mcp_refusal("s", "t", Some("untrusted"), Some(&read_only)).is_none());
-        // Missing annotations, a false hint, or a non-boolean hint all refuse.
         let refusal =
             untrusted_mcp_refusal("s", "t", Some("untrusted"), None).expect("fail closed");
         assert!(refusal.contains("was NOT run"), "{refusal}");
@@ -8952,7 +8136,6 @@ mod tests {
             output.content
         );
         assert!(output.content.ends_with('s'), "{}", output.content);
-        // Cancellation before dispatch never starts the body.
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
@@ -8999,7 +8182,6 @@ mod tests {
         let error = validate_json_schema(&schema, &json!({"steps": ["a"]})).unwrap_err();
         assert!(error.contains("required property `summary`"), "{error}");
 
-        // Non-object roots are allowed for structured final responses.
         let array_schema = json!({"type": "array", "items": {"type": "integer"}, "maxItems": 2});
         assert!(validate_json_schema(&array_schema, &json!([1, 2])).is_ok());
         assert!(validate_json_schema(&array_schema, &json!([1, 2, 3]))
@@ -9012,8 +8194,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.txt"), "hello").unwrap();
 
-        // The gate classifies exactly one capability. Everything else is forbidden,
-        // because an unclassified capability folds to Forbidden.
         let mut matrix = phoenix_security::trust::OriginGateMatrix::new();
         matrix.set(
             "fs_read",
@@ -9034,7 +8214,6 @@ mod tests {
         })
         .unwrap();
 
-        // The interactive origin is classified, so the call runs.
         let allowed = registry
             .invoke(
                 ToolInvocation::new("c1", "fs_read", json!({"path": "note.txt"}))
@@ -9047,7 +8226,6 @@ mod tests {
             allowed.result
         );
 
-        // The automation origin is not classified, so the call is refused.
         let refused = registry
             .invoke(
                 ToolInvocation::new("c2", "fs_read", json!({"path": "note.txt"}))
@@ -9079,7 +8257,6 @@ mod tests {
         ));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
-            // The policy refuses writes; the gate permits them. The stricter answer wins.
             read_only: true,
             gate: Some(gate),
             ..Default::default()
@@ -9254,7 +8431,6 @@ mod tests {
             );
         }
 
-        // A typed write reports the type it stored.
         let written = registry
             .execute(
                 "memory_write",
@@ -9268,7 +8444,6 @@ mod tests {
         assert!(!written.is_error, "{written:?}");
         assert!(written.content.contains("episodic"), "{}", written.content);
 
-        // A read may be restricted to one type.
         let read = registry
             .execute(
                 "memory_read",
@@ -9279,7 +8454,6 @@ mod tests {
         assert!(read.content.contains("release train"), "{}", read.content);
         assert!(read.content.contains("type episodic"), "{}", read.content);
 
-        // An unknown type is refused rather than silently coerced.
         let refused = registry
             .execute(
                 "memory_read",
@@ -9390,7 +8564,6 @@ mod tests {
     #[tokio::test]
     async fn view_image_loads_a_picture_and_refuses_other_files() {
         let dir = tempfile::tempdir().unwrap();
-        // A one-pixel PNG.
         let png = [
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
             0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
@@ -9413,7 +8586,6 @@ mod tests {
             .unwrap_or_default()
             .is_empty());
 
-        // A non-image is refused, and a path outside the roots is refused too.
         let refused = registry
             .execute("view_image", &json!({"path": "notes.txt"}))
             .await;
@@ -9542,10 +8714,6 @@ mod tests {
         assert!(withheld.execute("shell_exec", &json!({})).await.is_error);
     }
 
-    /// The model is told which executables it may run.
-    ///
-    /// An allowlist the model has to discover by trial and error is an allowlist it
-    /// keeps guessing at, and every guess is a failed tool call.
     #[test]
     fn the_shell_tool_names_the_allowlisted_executables() {
         let dir = tempfile::tempdir().unwrap();
@@ -9577,11 +8745,6 @@ mod tests {
         );
     }
 
-    /// A command that ran and failed is a result, not a broken tool.
-    ///
-    /// A coding task is made of failing commands — a test that does not pass, a
-    /// compiler that found an error. The model has to be able to read them and carry
-    /// on, so they must not be counted as a tool that could not do its job.
     #[tokio::test]
     async fn a_command_that_failed_is_a_result_and_not_a_broken_tool() {
         let dir = tempfile::tempdir().unwrap();
@@ -9607,7 +8770,6 @@ mod tests {
             "a command that ran and failed is a result the model can act on"
         );
 
-        // A command the policy refuses is a tool that could not do its job.
         let refused = registry
             .execute("shell_exec", &json!({"program": "not-allowed"}))
             .await;
@@ -9627,8 +8789,6 @@ mod tests {
             refused.content
         );
 
-        // A program that is allowed but not installed is a fact the model can act on,
-        // not a tool that failed: the message names what is installed.
         let missing = registry
             .execute(
                 "shell_exec",
@@ -9942,7 +9102,6 @@ mod tests {
             output.content
         );
         assert!(!dir.path().parent().unwrap().join("outside.txt").exists());
-        // Nothing was committed, so no delta is attached.
         assert!(output.structured.is_none());
     }
 
@@ -10025,8 +9184,6 @@ mod tests {
             "{}",
             output.content
         );
-        // The patch is atomic: the hunk that could not be prepared is found before
-        // anything is written, so the add never happened.
         assert!(
             !dir.path().join("added.txt").exists(),
             "a failed patch must not leave files behind"
@@ -10035,7 +9192,6 @@ mod tests {
             std::fs::read_to_string(dir.path().join("note.txt")).unwrap(),
             "content\n"
         );
-        // Nothing was committed, so there is no delta to report.
         assert!(output.structured.is_none());
     }
 
@@ -10125,7 +9281,6 @@ mod tests {
             .execute_with_patch_delta("apply_patch", &json!({"patch": patch}))
             .await;
         assert!(output.is_error, "{}", output.content);
-        // The patch is atomic, so nothing was committed and there is no delta.
         assert!(
             delta.is_none(),
             "a failed atomic apply must not report a committed delta"
@@ -10152,7 +9307,6 @@ mod tests {
                 .is_error
         );
 
-        // `os_enforced` advertises the shell only when a backend exists, and then only wrapped.
         let os_enforced = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             allow_shell: true,
@@ -10283,7 +9437,6 @@ mod tests {
             .specs()
             .iter()
             .any(|spec| spec.name == REQUEST_PERMISSIONS_TOOL));
-        // Without an approval the body never runs; the call parks for a decision.
         let outcome = registry
             .invoke(ToolInvocation::new(
                 "call-1",
@@ -10295,7 +9448,6 @@ mod tests {
             outcome.result,
             ToolCallResult::ApprovalRequired { .. }
         ));
-        // An approved request runs and reports the session-scoped grant.
         let outcome = registry
             .invoke(
                 ToolInvocation::new(
@@ -10329,15 +9481,12 @@ mod tests {
                 &json!({"program":"cargo","sandbox_permissions":"require_escalated"}),
             )
             .unwrap();
-        // Codex's `with_additional_permissions` variant is not supported yet and is rejected
-        // instead of being silently ignored.
         assert!(registry
             .validate_arguments(
                 "shell_exec",
                 &json!({"program":"cargo","sandbox_permissions":"with_additional_permissions"}),
             )
             .is_err());
-        // Permissions are restricted to the one Phoenix can grant.
         assert!(registry
             .validate_arguments(
                 REQUEST_PERMISSIONS_TOOL,
@@ -10376,7 +9525,6 @@ mod tests {
             .unwrap()
             .contains("bounded"));
 
-        // Non-zero exits are surfaced as tool failures with the captured output.
         let (fail_program, fail_args): (&str, Vec<String>) = if cfg!(windows) {
             ("cmd", vec!["/C".into(), "exit 3".into()])
         } else {
@@ -10450,7 +9598,6 @@ mod tests {
             "tool denied: `git reset --hard` rejected: Use `git restore` instead"
         );
 
-        // A command that matches no rule keeps the operator decision and still runs.
         let allowed = registry
             .invoke(ToolInvocation::new(
                 "call-2",
@@ -10572,10 +9719,6 @@ mod tests {
             ("echo", vec!["managed".into()])
         };
         let registry = managed_shell_registry(dir.path(), program);
-        // The yield is generous on purpose. This test asserts that a *finished* command
-        // reports its output and its exit code, and a process that has not been scheduled
-        // yet produces neither. A tight yield would make the test a race against the
-        // machine's load rather than a test of the behaviour.
         let outcome = registry
             .invoke(ToolInvocation::new(
                 "call-1",
@@ -10598,7 +9741,6 @@ mod tests {
             }
             other => panic!("expected output, got {other:?}"),
         }
-        // An exited session stays readable until the process cap prunes it.
         assert_eq!(registry.unified_exec.len(), 1);
     }
 
@@ -10633,7 +9775,6 @@ mod tests {
             other => panic!("expected output, got {other:?}"),
         };
 
-        // Pipe sessions accept no text input, only the interrupt character.
         let rejected = registry
             .invoke(ToolInvocation::new(
                 "call-2",
@@ -10653,9 +9794,6 @@ mod tests {
             other => panic!("expected output, got {other:?}"),
         }
 
-        // The interrupt kills the child. The kill is observed asynchronously, so the session
-        // is polled until it reports the exit rather than sampled once: on a loaded machine
-        // the first sample can still show the session as running.
         let mut interrupted = registry
             .invoke(ToolInvocation::new(
                 "call-3",
@@ -10782,8 +9920,6 @@ mod tests {
         }
     }
 
-    /// Codex parity: an interrupted `exec_command` reports `Wall time: {secs} seconds\naborted
-    /// by user` instead of the generic `aborted by user after {secs}s` every other tool uses.
     #[tokio::test]
     async fn cancelled_exec_command_reports_the_codex_wall_time_abort() {
         let dir = tempfile::tempdir().unwrap();
@@ -11178,7 +10314,6 @@ mod tests {
         assert_eq!(structured(&ack)["status"], "acked");
         assert!(store.bot_inbox(&bob.id, true, 10).await.unwrap().is_empty());
 
-        // Unknown sender and unknown recipient references are refused.
         let unknown_sender = registry
             .execute(
                 "message_agent",
@@ -11245,10 +10380,6 @@ mod tests {
             .all(|spec| spec.name != "web_search"));
     }
 
-    /// Live host-level acceptance check. It exercises configuration, toolset
-    /// filtering, the registry handler, explicit approval, and the shared web
-    /// client against a public source. It stays ignored in ordinary CI because
-    /// public Internet availability is outside the test's control.
     #[tokio::test]
     #[ignore = "requires outbound Internet; run explicitly for live host-tool acceptance"]
     async fn approved_registered_web_search_returns_structured_citations() {
@@ -11306,8 +10437,6 @@ mod tests {
         assert!(output.content.contains("not configured"));
     }
 
-    // --- Toolset selection ---
-
     fn registry_with_toolsets(
         dir: &Path,
         enabled: Option<Vec<String>>,
@@ -11333,7 +10462,6 @@ mod tests {
             .collect();
         assert!(visible.iter().any(|name| name == "fs_read"));
         assert!(!visible.iter().any(|name| name == "fs_write"));
-        // The registry still holds the tool; only the model's view is narrowed.
         assert!(registry.specs().iter().any(|spec| spec.name == "fs_write"));
     }
 
@@ -11367,17 +10495,12 @@ mod tests {
     #[test]
     fn a_disabled_toolset_hides_its_tools() {
         let dir = tempfile::tempdir().unwrap();
-        // A tool may live in several toolsets, and a tool is visible when *any* active
-        // toolset provides it. `memory_read` lives only in `memory`, so disabling that group
-        // is what actually removes it.
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             disabled_toolsets: vec!["memory".into()],
             ..Default::default()
         })
         .unwrap();
-        // `memory_read` is only advertised when a memory service is configured, so the
-        // assertion is about the toolset resolution rather than the catalogue.
         let resolved = registry.toolsets().resolve_active().unwrap();
         assert!(!resolved.contains("memory_read"));
         assert!(resolved.contains("fs_read"));
@@ -11392,7 +10515,6 @@ mod tests {
             .into_iter()
             .map(|spec| spec.name)
             .collect();
-        // `fs_write` is in both `write` and `core`; disabling `write` alone does not remove it.
         assert!(visible.iter().any(|name| name == "fs_write"));
     }
 
@@ -11415,8 +10537,6 @@ mod tests {
         assert!(!visible.iter().any(|name| name == "fs_read"));
     }
 
-    // --- Tool search bridge ---
-
     fn registry_with_bridge(dir: &Path) -> ToolRegistry {
         ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.to_path_buf()],
@@ -11430,11 +10550,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The hosted registry must register the bridge it advertises.
-    ///
-    /// The bridge tools are the registry's own handlers. A registry that shows them
-    /// to the model without registering them offers a call that is always refused,
-    /// and the agent dies on its first attempt to search for a tool.
     #[tokio::test]
     async fn the_hosted_registry_registers_the_bridge_it_advertises() {
         let dir = tempfile::tempdir().unwrap();
@@ -11462,11 +10577,6 @@ mod tests {
         );
     }
 
-    /// The bridge must not turn an unattended tool into one that needs an operator.
-    ///
-    /// The operator's ceiling decides whether a destructive tool runs unattended. The
-    /// bridge is a pass-through, so it must not raise the bar: a tool the operator
-    /// lets run unattended runs unattended through the bridge too.
     #[tokio::test]
     async fn the_bridge_keeps_the_operator_ceiling() {
         let dir = tempfile::tempdir().unwrap();
@@ -11509,9 +10619,7 @@ mod tests {
         assert!(visible.iter().any(|name| name == "tool_search"));
         assert!(visible.iter().any(|name| name == "tool_describe"));
         assert!(visible.iter().any(|name| name == "tool_call"));
-        // A deferrable tool is no longer directly callable.
         assert!(!visible.iter().any(|name| name == "web_search"));
-        // The core tools stay.
         assert!(visible.iter().any(|name| name == "fs_read"));
     }
 
@@ -11571,7 +10679,6 @@ mod tests {
                 &json!({"name": "fs_read", "arguments": {"path": "nope.txt"}}),
             )
             .await;
-        // The inner tool ran and reported its own failure; the bridge did not swallow it.
         assert!(output.is_error);
     }
 
@@ -11611,10 +10718,6 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        // Enabling the shell with a bounded allowlist is the operator's consent, and it
-        // is the same consent the direct call uses. The bridge is a pass-through, so
-        // reaching a tool through it must not raise the bar: an agent that discovered
-        // the tool could not run it, while an agent that named it could.
         let decision = registry.decision_for(
             registry
                 .specs()
@@ -11643,8 +10746,6 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        // The shell is not enabled, so the inner tool is not registered and the bridge
-        // must not be a way around it.
         let output = registry
             .execute(
                 "tool_call",
@@ -11674,8 +10775,6 @@ mod tests {
         );
         assert!(matches!(decision, ToolDecision::Allow));
     }
-
-    // --- Session search ---
 
     #[derive(Clone)]
     struct OwnerEchoSearchRepository(String);
@@ -11804,8 +10903,6 @@ mod tests {
         assert!(output.content.contains("A session"));
     }
 
-    // --- Scheduled jobs ---
-
     #[tokio::test]
     async fn cronjob_manage_is_advertised_only_when_a_scheduler_is_configured() {
         let dir = tempfile::tempdir().unwrap();
@@ -11931,9 +11028,6 @@ mod tests {
         assert!(output.is_error);
     }
 
-    // --- External plugins ---
-
-    /// A transport that answers from a table, standing in for a plugin process.
     struct FakePluginTransport;
 
     impl phoenix_plugins::PluginTransport for FakePluginTransport {
@@ -12117,7 +11211,6 @@ mod tests {
             .await;
         assert!(!output.is_error, "{}", output.content);
         assert!(output.content.contains("answer"));
-        // The body is never part of the answer.
         assert!(!output.content.contains("42"));
         let structured = output
             .structured
@@ -12150,7 +11243,6 @@ mod tests {
             .as_array()
             .expect("the registries are listed");
         assert!(!registries.is_empty());
-        // A registry that could not be read reports a null count, never a zero.
         let bots = registries
             .iter()
             .find(|registry| registry["registry"] == "bots")
@@ -12222,8 +11314,6 @@ mod tests {
         assert!(!valid.is_error, "{}", valid.content);
         assert!(dir.path().join("config.json").exists());
 
-        // A format the guardrail cannot parse is written, but it is not claimed to be
-        // valid.
         let python = registry
             .execute(
                 "fs_write",

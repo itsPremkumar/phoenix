@@ -1,41 +1,18 @@
-//! Registering the service with the operating system.
-//!
-//! An always-on service has to come back by itself. The mechanism differs per
-//! platform, and the differences are not cosmetic: a systemd unit is not a launchd
-//! property list, and neither of them is a Windows scheduled task. What they have in
-//! common is the contract, and this module keeps the contract in one place:
-//!
-//! * the service starts the supervisor, not the server;
-//! * the supervisor is restarted when it fails, by the operating system;
-//! * the supervisor is told to stop cleanly, so it can stop the server cleanly too;
-//! * the registration is removed as cleanly as it was created.
-//!
-//! Nothing here is executed automatically. The rendered unit is a file an operator can
-//! read before it is installed, and the installer reports exactly what it did.
-
 use std::path::{Path, PathBuf};
 
 use phoenix_config::{RestartPolicy, ServiceScope};
 
-/// The operating system the service is registered with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceManager {
-    /// A systemd user unit.
     SystemdUser,
-    /// A systemd system unit.
     SystemdSystem,
-    /// A launchd property list.
     Launchd,
-    /// A Windows scheduled task.
     WindowsTaskScheduler,
-    /// A container, restarted by the container runtime.
     Container,
-    /// No registration: the operator runs the supervisor themselves.
     Manual,
 }
 
 impl ServiceManager {
-    /// The stable label used in reports.
     pub fn as_str(&self) -> &'static str {
         match self {
             ServiceManager::SystemdUser => "systemd-user",
@@ -47,7 +24,6 @@ impl ServiceManager {
         }
     }
 
-    /// The manager this platform uses for a scope.
     pub fn detect(scope: ServiceScope) -> Self {
         if cfg!(target_os = "windows") {
             return ServiceManager::WindowsTaskScheduler;
@@ -62,60 +38,30 @@ impl ServiceManager {
     }
 }
 
-/// What the registration is made of.
 #[derive(Debug, Clone)]
 pub struct ServiceSpec {
-    /// The program the supervisor is started with.
     pub program: PathBuf,
-    /// The arguments the supervisor is started with.
     pub args: Vec<String>,
-    /// The working directory.
     pub working_dir: Option<PathBuf>,
-    /// The environment the supervisor is given.
     pub environment: Vec<(String, String)>,
-    /// The restart policy the registration should ask for.
     pub restart_policy: RestartPolicy,
-    /// How long the operating system waits before it restarts the supervisor, in seconds.
     pub restart_seconds: u64,
-    /// The user the service runs as, for a machine-wide registration.
     pub user: Option<String>,
-    /// The name of the registration.
     pub label: String,
-    /// The log directory, for the platforms that can be told where to write.
     pub log_dir: Option<PathBuf>,
-    /// The script a Windows task runs, when the manager needs one.
-    ///
-    /// Task Scheduler starts an action in a system directory with none of the
-    /// environment the installer had, and it parses the action string itself: an
-    /// action with several quoted sections is rejected before it is ever stored. The
-    /// launcher is a small script that carries the working directory and the
-    /// environment into the program, so the action the task stores stays a single
-    /// path — the only shape Task Scheduler accepts.
     pub launcher: Option<PathBuf>,
 }
 
-/// A rendered registration.
 #[derive(Debug, Clone)]
 pub struct Registration {
-    /// The manager the registration belongs to.
     pub manager: ServiceManager,
-    /// Where the registration is written.
     pub path: PathBuf,
-    /// The contents of the registration.
     pub contents: String,
-    /// The command that starts the service, when the manager has one.
-    ///
-    /// The command is carried rather than parsed out of the contents: a command line
-    /// that is rebuilt by reading a text file is a command line that breaks when the
-    /// text is reworded.
     pub command: Option<String>,
-    /// What the operator has to do to make it take effect.
     pub activation: String,
-    /// What the operator has to do to remove it.
     pub removal: String,
 }
 
-/// Render the registration for a manager.
 pub fn render(manager: ServiceManager, spec: &ServiceSpec) -> Registration {
     match manager {
         ServiceManager::SystemdUser => render_systemd(spec, false),
@@ -134,7 +80,6 @@ pub fn render(manager: ServiceManager, spec: &ServiceSpec) -> Registration {
     }
 }
 
-/// Render a systemd unit.
 fn render_systemd(spec: &ServiceSpec, machine_wide: bool) -> Registration {
     let mut unit = String::new();
     unit.push_str("[Unit]\n");
@@ -166,8 +111,6 @@ fn render_systemd(spec: &ServiceSpec, machine_wide: bool) -> Registration {
         }
     ));
     unit.push_str(&format!("RestartSec={}\n", spec.restart_seconds.max(1)));
-    // A supervisor that is asked to stop has to be given time to stop the server it
-    // owns, so the stop timeout is longer than the supervisor's own grace period.
     unit.push_str("TimeoutStopSec=60\n");
     unit.push_str("KillSignal=SIGTERM\n");
     unit.push_str("\n[Install]\n");
@@ -204,7 +147,6 @@ fn render_systemd(spec: &ServiceSpec, machine_wide: bool) -> Registration {
     }
 }
 
-/// Render a launchd property list.
 fn render_launchd(spec: &ServiceSpec) -> Registration {
     let mut plist = String::new();
     plist.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -267,7 +209,6 @@ fn render_launchd(spec: &ServiceSpec) -> Registration {
     }
 }
 
-/// Render the Windows scheduled task command.
 fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     let task_command = windows_task_command(spec);
     let mut contents = String::new();
@@ -291,18 +232,6 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     }
 }
 
-/// The command a Windows task runs.
-///
-/// Task Scheduler starts an action in a system working directory with none of the
-/// environment the operator installed from. Phoenix resolves its config, datastore,
-/// plugin paths and workspace-relative state from those two things, so both are
-/// carried into the program by a launcher script rather than by the action itself.
-///
-/// The action is deliberately a single quoted path. Task Scheduler parses the action
-/// string with its own rules and rejects one that carries several quoted sections,
-/// which is what a compound `set`/`cd`/program command looks like to it. The same
-/// text is what `--print-only` shows and what the installer registers: a rendered
-/// task that differs from the installed one is a task the operator cannot review.
 pub fn windows_task_command(spec: &ServiceSpec) -> String {
     match &spec.launcher {
         Some(launcher) => format!("cmd /d /c \"{}\"", launcher.display()),
@@ -318,12 +247,6 @@ pub fn windows_task_command(spec: &ServiceSpec) -> String {
     }
 }
 
-/// The script a Windows task runs.
-///
-/// The script sets the configuration, enters the workspace and runs the program, so
-/// the program sees the same installation the operator set up rather than a second,
-/// empty one. `cmd` reads a batch file while it runs, so a launcher is never
-/// rewritten in place: a changed launcher is a new file, named after its contents.
 pub fn windows_task_launcher(spec: &ServiceSpec) -> String {
     let mut script = String::from("@echo off\r\n");
     for (key, value) in &spec.environment {
@@ -347,24 +270,12 @@ pub fn windows_task_launcher(spec: &ServiceSpec) -> String {
     script
 }
 
-/// Escape the characters `cmd` would interpret inside a quoted value.
-///
-/// A percent sign introduces a variable expansion even inside quotes, so it is
-/// doubled; inside a batch file a doubled percent is a literal one.
 fn cmd_literal(value: &str) -> String {
     value.replace('%', "%%")
 }
 
-/// The Windows task that runs the watchdog pass.
 pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
 
-/// Render the Windows watchdog task.
-///
-/// The logon task starts the supervisor, but nothing restarts a supervisor that dies
-/// mid-session: Task Scheduler has no crash-restart for it. This task runs the one-shot
-/// `service ensure` pass every minute instead. The pass is short-lived by design — a
-/// watchdog loop can freeze, but a scheduled one-shot cannot: the scheduler itself is
-/// the layer that keeps the watchdog alive.
 pub fn render_task_scheduler_watchdog(spec: &ServiceSpec) -> Registration {
     let task_command = windows_task_command(spec);
     let mut contents = String::new();
@@ -393,7 +304,6 @@ pub fn render_task_scheduler_watchdog(spec: &ServiceSpec) -> Registration {
     }
 }
 
-/// Render the container registration.
 fn render_container(spec: &ServiceSpec) -> Registration {
     let mut contents = String::new();
     contents.push_str("services:\n");
@@ -424,7 +334,6 @@ fn render_container(spec: &ServiceSpec) -> Registration {
     }
 }
 
-/// The command line a unit runs.
 fn command_line(spec: &ServiceSpec) -> String {
     let program = spec.program.display().to_string();
     if spec.args.is_empty() {
@@ -434,7 +343,6 @@ fn command_line(spec: &ServiceSpec) -> String {
     }
 }
 
-/// Escape the characters that are not allowed in an XML text node.
 fn xml_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -444,7 +352,6 @@ fn xml_escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// The systemd user configuration directory.
 pub fn systemd_user_dir() -> PathBuf {
     if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
         if !config.trim().is_empty() {
@@ -460,7 +367,6 @@ pub fn systemd_user_dir() -> PathBuf {
     PathBuf::from(".config/systemd/user")
 }
 
-/// The launchd agent directory.
 pub fn launchd_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         return PathBuf::from(home).join("Library").join("LaunchAgents");
@@ -468,7 +374,6 @@ pub fn launchd_dir() -> PathBuf {
     PathBuf::from("Library/LaunchAgents")
 }
 
-/// The Windows startup folder, for a per-user registration.
 pub fn windows_startup_dir() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
         return PathBuf::from(appdata)
@@ -481,7 +386,6 @@ pub fn windows_startup_dir() -> PathBuf {
     PathBuf::from("Startup")
 }
 
-/// Write a registration to disk.
 pub fn write_registration(registration: &Registration) -> std::io::Result<()> {
     if registration.path.as_os_str().is_empty() {
         return Ok(());
@@ -492,7 +396,6 @@ pub fn write_registration(registration: &Registration) -> std::io::Result<()> {
     std::fs::write(&registration.path, &registration.contents)
 }
 
-/// Remove a registration from disk.
 pub fn remove_registration(path: &Path) -> std::io::Result<bool> {
     if !path.exists() {
         return Ok(false);

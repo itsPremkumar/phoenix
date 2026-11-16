@@ -1,31 +1,14 @@
-//! The session-search schema harness.
-//!
-//! The session search is an FTS5 index over the message text. An index that is subtly
-//! wrong is worse than no index: a search that misses what it should find is a memory the
-//! agent does not have.
-//!
-//! This harness checks the *schema* rather than the behaviour: that the index exists, that
-//! the triggers are in place, that a row written after the index was built is findable, and
-//! that a row deleted from the table is gone from the index too. The last one is the
-//! important one: an external-content index whose delete trigger is missing keeps returning
-//! rows that no longer exist.
-
 use phoenix_storage_surrealdb::search::IndexFacts;
 use serde::{Deserialize, Serialize};
 
-/// One check the harness makes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaCheck {
-    /// What was checked.
     pub name: String,
-    /// Whether it held.
     pub ok: bool,
-    /// Why it failed, when it did.
     pub detail: Option<String>,
 }
 
 impl SchemaCheck {
-    /// A check that passed.
     pub fn passed(name: &str) -> Self {
         Self {
             name: name.to_string(),
@@ -34,7 +17,6 @@ impl SchemaCheck {
         }
     }
 
-    /// A check that failed.
     pub fn failed(name: &str, detail: impl Into<String>) -> Self {
         Self {
             name: name.to_string(),
@@ -44,34 +26,27 @@ impl SchemaCheck {
     }
 }
 
-/// The harness's report.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchSchemaReport {
-    /// The checks.
     pub checks: Vec<SchemaCheck>,
 }
 
 impl SearchSchemaReport {
-    /// Whether every check held.
     pub fn ok(&self) -> bool {
         self.checks.iter().all(|check| check.ok)
     }
 
-    /// The checks that failed.
     pub fn failures(&self) -> Vec<&SchemaCheck> {
         self.checks.iter().filter(|check| !check.ok).collect()
     }
 
-    /// Add a check.
     pub fn record(&mut self, check: SchemaCheck) {
         self.checks.push(check);
     }
 }
 
-/// The facts the harness needs about an index.
 pub use phoenix_storage_surrealdb::search::IndexFacts as Facts;
 
-/// Run the schema checks.
 pub fn check(facts: &IndexFacts) -> SearchSchemaReport {
     let mut report = SearchSchemaReport::default();
     report.record(if facts.index_exists {

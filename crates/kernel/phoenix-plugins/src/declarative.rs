@@ -1,19 +1,3 @@
-//! The declarative plugin: a registry package mounted as a real Phoenix plugin.
-//!
-//! A declarative package contributes tools that are described entirely by its manifest. There
-//! is no native code and no install-time execution: the package's behaviour is a bounded HTTP
-//! request, checked against the operator's egress policy on every call.
-//!
-//! The safety properties come from Phoenix's existing machinery:
-//!
-//! * The tool's risk class is the one the manifest declares, so the approval policy sees it.
-//! * The URL is checked by [`phoenix_security::EgressPolicy`] before every request, so a
-//!   package cannot reach a link-local metadata address or a private network the operator did
-//!   not allow.
-//! * The response is bounded, the request is bounded, and the tool's output is bounded.
-//! * The package cannot widen its own permissions: it can only use the grants the operator
-//!   recorded when it was enabled.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -24,29 +8,22 @@ use serde_json::Value;
 use crate::registry::{DeclarativeTool, PackageManifest, ToolKind};
 use crate::{PhoenixPlugin, PhoenixTool, PluginContext};
 
-/// The largest a declarative response may be, in bytes.
 pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
-/// The longest a declarative request may take, in seconds.
 pub const MAX_REQUEST_SECONDS: u64 = 60;
 
-/// The most headers a declarative request may carry.
 pub const MAX_HEADERS: usize = 16;
 
-/// The longest a single header value may be.
 pub const MAX_HEADER_VALUE_BYTES: usize = 4096;
 
-/// The HTTP methods a declarative tool may use.
 const ALLOWED_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
 
-/// A plugin package mounted as a Phoenix plugin.
 pub struct DeclarativePlugin {
     manifest: PackageManifest,
     egress: EgressPolicy,
 }
 
 impl DeclarativePlugin {
-    /// Build the plugin from a validated manifest.
     pub fn new(manifest: PackageManifest) -> Self {
         Self {
             manifest,
@@ -54,7 +31,6 @@ impl DeclarativePlugin {
         }
     }
 
-    /// Build the plugin with a custom egress policy.
     pub fn with_egress(manifest: PackageManifest, egress: EgressPolicy) -> Self {
         Self { manifest, egress }
     }
@@ -98,7 +74,6 @@ impl PhoenixPlugin for DeclarativePlugin {
     }
 }
 
-/// One declarative tool, ready to run.
 struct DeclarativeToolRunner {
     owner: String,
     tool: DeclarativeTool,
@@ -130,10 +105,6 @@ impl DeclarativeToolRunner {
         spec
     }
 
-    /// Perform the tool's request.
-    ///
-    /// The declared behaviour is fixed by the manifest, so the caller's arguments are only
-    /// used for the request body and headers of the `http` kind.
     async fn run(&self, arguments: &Value) -> ToolOutput {
         let ToolKind::Http {
             url,
@@ -235,7 +206,6 @@ impl PhoenixTool for DeclarativeToolRunner {
 }
 
 impl ToolKind {
-    /// The HTTP method of an `http` tool, when it has one.
     fn http_method(&self) -> Option<&str> {
         match self {
             ToolKind::Http { method, .. } => Some(method.as_deref().unwrap_or("GET")),

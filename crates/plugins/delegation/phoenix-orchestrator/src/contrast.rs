@@ -1,44 +1,21 @@
-//! The eight-question contrast.
-//!
-//! Two candidates are compared by asking both of them the same eight questions. The
-//! rules that make the answer worth reading:
-//!
-//! 1. **The deterministic validators come first.** A question that can be settled by
-//!    the facts is settled by the facts. A judge may not decide it, and a judge that
-//!    tries is recorded as not having decided it.
-//! 2. **`CONFOUNDED` outranks every verdict.** If the two candidates differ on
-//!    something that is not one of the questions — a different model, a different tool
-//!    set, a different prompt — then the comparison does not say which candidate is
-//!    better. It says the comparison was not fair, and that is the answer.
-//! 3. **A single run is flagged.** One run of a stochastic system is an anecdote. The
-//!    report says so rather than letting the reader assume otherwise.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// How a question is settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionKind {
-    /// The facts settle it.
     Deterministic,
-    /// A judge settles it.
     Judged,
 }
 
-/// One of the eight questions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContrastQuestion {
-    /// The question's identifier.
     pub id: &'static str,
-    /// The question.
     pub question: &'static str,
-    /// How it is settled.
     pub kind: QuestionKind,
 }
 
-/// The eight questions, in the order they are asked.
 pub const CONTRAST_QUESTIONS: [ContrastQuestion; 8] = [
     ContrastQuestion {
         id: "scope",
@@ -82,41 +59,29 @@ pub const CONTRAST_QUESTIONS: [ContrastQuestion; 8] = [
     },
 ];
 
-/// The answer a candidate gives to one question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// Yes.
     Yes,
-    /// No.
     No,
-    /// Nobody decided.
     Unknown,
 }
 
-/// Where an answer came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerSource {
-    /// The facts.
     Deterministic,
-    /// A judge.
     Judged,
 }
 
-/// One candidate's answer to one question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContrastAnswer {
-    /// The question's identifier.
     pub question: String,
-    /// The answer.
     pub answer: Answer,
-    /// Where the answer came from.
     pub source: AnswerSource,
 }
 
 impl ContrastAnswer {
-    /// A deterministic answer.
     pub fn settled(question: impl Into<String>, answer: Answer) -> Self {
         Self {
             question: question.into(),
@@ -125,7 +90,6 @@ impl ContrastAnswer {
         }
     }
 
-    /// A judged answer.
     pub fn judged(question: impl Into<String>, answer: Answer) -> Self {
         Self {
             question: question.into(),
@@ -135,49 +99,32 @@ impl ContrastAnswer {
     }
 }
 
-/// The comparison the report is made from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContrastInput {
-    /// The left candidate's identifier.
     pub left_id: String,
-    /// The right candidate's identifier.
     pub right_id: String,
-    /// The left candidate's answers.
     pub left: Vec<ContrastAnswer>,
-    /// The right candidate's answers.
     pub right: Vec<ContrastAnswer>,
-    /// The questions the two candidates differ on for a reason that is not the question.
-    ///
-    /// A question named here is confounded: the comparison is not fair on it.
     pub confounders: Vec<String>,
-    /// How many runs the comparison rests on.
     #[serde(default = "one")]
     pub runs: usize,
 }
 
-/// The default number of runs.
 fn one() -> usize {
     1
 }
 
-/// The overall verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContrastVerdict {
-    /// The left candidate wins.
     Left,
-    /// The right candidate wins.
     Right,
-    /// Neither wins: the questions do not separate them.
     Tie,
-    /// The comparison is not fair: the two candidates differ on a confounder.
     Confounded,
-    /// Nothing decided the comparison.
     Undetermined,
 }
 
 impl ContrastVerdict {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ContrastVerdict::Left => "left",
@@ -189,41 +136,26 @@ impl ContrastVerdict {
     }
 }
 
-/// One question's finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContrastResult {
-    /// The question's identifier.
     pub question: String,
-    /// The question.
     pub text: String,
-    /// How the question was settled.
     pub kind: QuestionKind,
-    /// The left candidate's answer.
     pub left: Answer,
-    /// The right candidate's answer.
     pub right: Answer,
-    /// Which side the question favours, if any.
     pub favours: Option<ContrastVerdict>,
-    /// Why.
     pub reason: String,
 }
 
-/// The report of a contrast.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContrastReport {
-    /// The findings, in the order the questions are asked.
     pub results: Vec<ContrastResult>,
-    /// The overall verdict.
     pub overall: ContrastVerdict,
-    /// Whether the comparison rests on a single run.
     pub single_run: bool,
-    /// The confounders that were found.
     pub confounded_by: Vec<String>,
-    /// The notes the report produced.
     pub notes: Vec<String>,
 }
 
-/// Compare two candidates over the eight questions.
 pub fn contrast(input: &ContrastInput) -> ContrastReport {
     let mut notes = Vec::new();
     let single_run = input.runs <= 1;
@@ -260,8 +192,6 @@ pub fn contrast(input: &ContrastInput) -> ContrastReport {
         let left_answer = left.get(question.id);
         let right_answer = right.get(question.id);
 
-        // The deterministic validators come first: a judge may not settle a question
-        // that the facts settle, and a judge that tries is recorded as not deciding it.
         let mut judged_refused = false;
         let mut settle = |answer: Option<&&ContrastAnswer>| -> Answer {
             match answer {
@@ -332,7 +262,6 @@ pub fn contrast(input: &ContrastInput) -> ContrastReport {
         });
     }
 
-    // A confounder outranks every verdict: a comparison that was not fair has no winner.
     let overall = if !confounded_by.is_empty() {
         notes.push(format!(
             "the comparison is confounded on {}; no verdict is reported",

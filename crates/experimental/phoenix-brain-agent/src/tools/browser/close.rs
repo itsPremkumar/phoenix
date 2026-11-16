@@ -1,12 +1,3 @@
-//! browser_close — Close the current session's browser page.
-//!
-//! Without this, pages persisted in the manager's HashMap forever. The
-//! CDP session stayed open, the Chrome tab stayed visible on the user's
-//! desktop, and a fresh agent invocation reused the stale page from a
-//! prior task. The tool exposes `BrowserManager::close_page_for_session`
-//! to the agent so it can clean up explicitly when a browser task is
-//! complete.
-
 use super::manager::BrowserManager;
 use crate::tools::error::Result;
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -62,13 +53,9 @@ impl Tool for BrowserCloseTool {
             CloseOutcome::Closed => Ok(ToolResult::success(
                 "Browser tab closed for this session.".to_string(),
             )),
-            // Idempotent: nothing to close is a clean success, not an error, so
-            // the agent doesn't retry.
             CloseOutcome::NothingOpen => Ok(ToolResult::success(
                 "No browser tab was open for this session — nothing to close.".to_string(),
             )),
-            // The handle was dropped so the next automation gets a fresh tab,
-            // but the CDP close was not confirmed — report it truthfully (#739).
             CloseOutcome::Failed => Ok(ToolResult::success(
                 "Browser tab detached for this session; the OS tab may linger (close not \
                  confirmed). The next browser action will open a fresh tab."

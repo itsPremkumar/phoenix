@@ -1,16 +1,5 @@
-//! The surfaces: the editable shape of one agent framework.
-//!
-//! Phoenix is the first-class substrate here. The OpenCode and Codex surfaces are carried
-//! because the method was defined against them and their prompt fragments are part of the
-//! published method; a deployment that drives one of those frameworks can adopt them unchanged.
-
 use crate::tree::{HookSchema, SkillNameRule, SurfaceSpec};
 
-/// The Phoenix surface.
-///
-/// Phoenix's harness is the text and the components that surround the model: the system
-/// prompt, the standing rules, the durable memory, the tool guidance, the skills, the
-/// sub-agents, the helper scripts and the hooks.
 pub fn phoenix_surface() -> SurfaceSpec {
     SurfaceSpec {
         name: "phoenix".to_string(),
@@ -72,7 +61,6 @@ pub fn phoenix_surface() -> SurfaceSpec {
     }
 }
 
-/// The OpenCode surface: the framework the published method was first written against.
 pub fn opencode_surface() -> SurfaceSpec {
     SurfaceSpec {
         name: "opencode".to_string(),
@@ -131,7 +119,6 @@ pub fn opencode_surface() -> SurfaceSpec {
     }
 }
 
-/// The Codex surface: one always-on file, skills under `.agents/skills`, and a hooks file.
 pub fn codex_surface() -> SurfaceSpec {
     SurfaceSpec {
         name: "codex".to_string(),
@@ -204,7 +191,6 @@ pub fn codex_surface() -> SurfaceSpec {
     }
 }
 
-/// Look a surface up by name.
 pub fn surface_by_name(name: &str) -> Option<SurfaceSpec> {
     match name.trim().to_ascii_lowercase().as_str() {
         "phoenix" => Some(phoenix_surface()),
@@ -214,7 +200,6 @@ pub fn surface_by_name(name: &str) -> Option<SurfaceSpec> {
     }
 }
 
-/// The names of every known surface.
 pub fn surface_names() -> Vec<&'static str> {
     vec!["phoenix", "opencode", "codex"]
 }

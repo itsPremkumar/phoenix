@@ -1,36 +1,3 @@
-//! The seven agent memory tools (plan `docs/MEMORY_TYPES_IMPLEMENTATION_PLAN.md`
-//! Wave 5 #1 / M5 spec: "Agent tools (in-process): `memory_remember / recall /
-//! context / reflect / forget / upload / inspect`").
-//!
-//! Every tool follows the house [`PhoenixTool`] pattern (see
-//! `crates/plugins/proactive/phoenix-superagent/src/tools/router_tools.rs`): a
-//! `pub struct` holding its dependency Arc-style, a [`ToolSpec`] with a JSON
-//! schema, and an async `execute` over `serde_json::Value` arguments parsed into
-//! serde-defaulted argument structs. Argument validation lives in pure,
-//! unit-tested helpers; refusals are explicit
-//! [`ToolOutput::error`] results (`is_error = true`) — a tool never fakes success,
-//! and a missing capability is reported, not improvised.
-//!
-//! # Owner scoping
-//!
-//! Every tool holds a [`MemoryService`] handle and reads and writes only through
-//! it. The host binds the handle to the invoking principal at construction time
-//! (`service.for_owner(owner_id)`) — the owner is never a tool argument, so a
-//! model cannot address another principal's records. The convenience constructor
-//! [`memory_tools`] builds the whole surface over one scoped handle.
-//!
-//! # Where each tool's data goes (the substrate seam)
-//!
-//! Writes go through [`MemoryService::write`] (the typed record path:
-//! dedup, redaction, provenance, retention). Reads go through the
-//! [`crate::strategies::StrategyRecaller`] adapter — the native one-query recall
-//! when the backend has one, the service's keyword search otherwise — so the
-//! per-type presets apply unchanged when the substrate's `recall_hybrid` handle
-//! lands. The three documented drifts are called out on the tools they affect:
-//! [`MemoryForgetTool`] (soft-forget naming), the trace count in
-//! [`MemoryInspectTool`], and the pillar/category stamps in
-//! [`crate::strategies`].
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -48,37 +15,20 @@ use crate::strategies::{
 };
 use crate::types::MemoryType;
 
-/// The plugin id every memory tool reports.
 pub const MEMORY_PLUGIN_ID: &str = "phoenix.memory";
 
-/// The hard cap on `memory_remember` / `memory_upload` content (8 KiB).
 pub const MAX_CONTENT_BYTES: usize = 8 * 1024;
-/// The hard cap on a recall/context/reflect query (the service's own search bound).
 pub const MAX_QUERY_BYTES: usize = 512;
-/// The hard cap on the assembled `memory_context` block.
 pub const CONTEXT_BLOCK_BYTES: usize = 4096;
-/// The default and maximum hit counts a recall-style tool may return.
 pub const DEFAULT_RECALL_LIMIT: usize = 10;
 pub const MAX_RECALL_LIMIT: usize = 50;
-/// The default and maximum record counts the context/reflect tools may consider.
 pub const DEFAULT_CONTEXT_LIMIT: usize = 8;
 pub const MAX_CONTEXT_LIMIT: usize = 20;
-/// The hard cap on a `memory_upload` title.
 pub const MAX_TITLE_BYTES: usize = 256;
-/// The scope the tools write into and read from (the service's default scope).
 pub const TOOL_SCOPE: &str = "workspace";
-/// How much of a hit's text rides in a rendered line.
 const HIT_PREVIEW_CHARS: usize = 240;
-/// How much of a record's text rides in a reflection-input line.
 const REFLECT_PREVIEW_CHARS: usize = 600;
 
-// ---------------------------------------------------------------------------
-// Pure helpers (shared, unit-tested)
-// ---------------------------------------------------------------------------
-
-/// Deserialize `null` (and, via `default`, a missing field) as
-/// `Default::default()`. Model payloads frequently carry explicit `null`s for
-/// optional collections and scalars; the repo serde rule keeps those readable.
 pub fn null_as_default<'de, T, D>(deserializer: D) -> Result<T, D::Error>
 where
     T: serde::Deserialize<'de> + Default,
@@ -88,9 +38,6 @@ where
     Ok(value.unwrap_or_default())
 }
 
-/// Parse tool arguments into a serde-defaulted struct. Absent fields fall back to
-/// their defaults (repo serde rule); a type mismatch is a genuine malformed call
-/// and errors with the serde message.
 pub fn parse_args<T: serde::de::DeserializeOwned + Default>(
     arguments: &Value,
 ) -> Result<T, String> {
@@ -100,7 +47,6 @@ pub fn parse_args<T: serde::de::DeserializeOwned + Default>(
     serde_json::from_value(arguments.clone()).map_err(|error| format!("invalid arguments: {error}"))
 }
 
-/// Enforce a byte budget on a free-text field (pure).
 pub fn validate_byte_budget(text: &str, max_bytes: usize, field: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         Err(format!("{field} is required"))
@@ -114,8 +60,6 @@ pub fn validate_byte_budget(text: &str, max_bytes: usize, field: &str) -> Result
     }
 }
 
-/// A record id is interpolated into id-shaped positions; refuse ids that could
-/// break out of the quoting (the router tools' `safe_record_id` rule).
 pub fn safe_record_id(id: &str) -> Result<&str, String> {
     if id.trim().is_empty() {
         return Err("record_id is required".into());
@@ -126,19 +70,14 @@ pub fn safe_record_id(id: &str) -> Result<&str, String> {
     Ok(id)
 }
 
-/// Clamp a caller-supplied limit into `[1, max]` with a default (pure).
 pub fn clamp_limit(limit: Option<usize>, default: usize, max: usize) -> usize {
     limit.unwrap_or(default).clamp(1, max)
 }
 
-/// Truncate to at most `max` characters on a char boundary, appending an
-/// ellipsis when the text was cut (pure).
 pub fn truncate_chars(text: &str, max: usize) -> String {
     phoenix_utils::text::truncate_chars_ellipsis(text, max)
 }
 
-/// Validate the optional `pillar` argument against the substrate's five trust
-/// streams (pure). Returns the pillar's wire name.
 pub fn validated_pillar(pillar: Option<&str>) -> Result<Option<&'static str>, String> {
     let Some(pillar) = pillar.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -153,7 +92,6 @@ pub fn validated_pillar(pillar: Option<&str>) -> Result<Option<&'static str>, St
     }
 }
 
-/// The `[source: …]` marker a rendered record line carries (pure).
 pub fn source_marker(source: &Option<String>) -> String {
     let source = source
         .as_deref()
@@ -163,11 +101,6 @@ pub fn source_marker(source: &Option<String>) -> String {
     format!("[source: {source}]")
 }
 
-// ---------------------------------------------------------------------------
-// Serde-defaulted argument structs
-// ---------------------------------------------------------------------------
-
-/// Arguments of `memory_remember`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct RememberArgs {
@@ -199,7 +132,6 @@ pub struct RememberArgs {
     pub spatial: Option<crate::storage_backend::memory_substrate::SpatialPayload>,
 }
 
-/// Arguments of `memory_recall`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct RecallArgs {
@@ -207,13 +139,10 @@ pub struct RecallArgs {
     pub query: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub limit: Option<usize>,
-    /// The strategy preset to read with (`working`, `episodic`, …). Absent means
-    /// the documented hybrid default.
     #[serde(default, deserialize_with = "null_as_default")]
     pub strategy: Option<String>,
 }
 
-/// Arguments of `memory_context`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ContextArgs {
@@ -223,7 +152,6 @@ pub struct ContextArgs {
     pub limit: Option<usize>,
 }
 
-/// Arguments of `memory_reflect`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ReflectArgs {
@@ -233,7 +161,6 @@ pub struct ReflectArgs {
     pub limit: Option<usize>,
 }
 
-/// Arguments of `memory_forget`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ForgetArgs {
@@ -241,7 +168,6 @@ pub struct ForgetArgs {
     pub record_id: String,
 }
 
-/// Arguments of `memory_upload`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct UploadArgs {
@@ -251,7 +177,6 @@ pub struct UploadArgs {
     pub content: String,
 }
 
-/// Arguments of `memory_inspect`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct InspectArgs {
@@ -259,24 +184,12 @@ pub struct InspectArgs {
     pub record_id: String,
 }
 
-// ---------------------------------------------------------------------------
-// 1. memory_remember
-// ---------------------------------------------------------------------------
-
-/// `memory_remember` — stores one typed memory record (plan W1 write paths).
-///
-/// The record is written through [`MemoryService::write`], so deduplication,
-/// redaction, provenance, retention and the reconciler's provenance requirement
-/// all apply unchanged. `about` becomes the record's subject key; `pillar`
-/// selects the trust stream (an `authoritative` pillar raises the confidence,
-/// because an asserted document outranks an experiential assertion on conflict).
 #[derive(Clone)]
 pub struct MemoryRememberTool {
     service: MemoryService,
 }
 
 impl MemoryRememberTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryRememberTool { service }
     }
@@ -501,7 +414,6 @@ impl PhoenixTool for MemoryRememberTool {
             tags,
             source_kind: Some(source_kind.clone()),
             provenance: Provenance::single(ProvenanceSource::new(source_kind.clone())),
-            // An authoritative pillar is an asserted ground truth, not a guess.
             confidence: args
                 .confidence
                 .or_else(|| (resolved_pillar == "authoritative").then_some(0.9)),
@@ -531,29 +443,16 @@ impl PhoenixTool for MemoryRememberTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 2. memory_recall
-// ---------------------------------------------------------------------------
-
-/// `memory_recall` — hybrid recall over the owner's records (plan Wave 5 #4).
-///
-/// One recall, best first: id, content, score, pillar and source per hit. The
-/// read runs through the [`crate::strategies::StrategyRecaller`] adapter, so the
-/// documented hybrid weights apply and the per-type presets are one
-/// `strategy` argument away. Finding nothing is a result, not an error.
 #[derive(Clone)]
 pub struct MemoryRecallTool {
     service: MemoryService,
 }
 
 impl MemoryRecallTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryRecallTool { service }
     }
 
-    /// The base query the tool recalls with: the documented hybrid default,
-    /// scoped to the tool's scope.
     fn base_query(query_text: &str, limit: usize, strategy: Option<MemoryStrategy>) -> RecallQuery {
         let mut query = RecallQuery::new("", query_text);
         query.workspace = TOOL_SCOPE.to_string();
@@ -629,10 +528,6 @@ impl PhoenixTool for MemoryRecallTool {
             Err(error) => return ToolOutput::error(format!("memory recall failed: {error}")),
         };
         if hits.is_empty() {
-            // BM25 may return no result when every query term is not present in
-            // the same record (including ordinary inflection differences).
-            // Retry individual terms through the same scoped substrate strategy,
-            // then merge unique records up to the caller's limit.
             let mut seen = std::collections::HashSet::new();
             for term in args
                 .query
@@ -710,25 +605,12 @@ impl PhoenixTool for MemoryRecallTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 3. memory_context
-// ---------------------------------------------------------------------------
-
-/// `memory_context` — the assembled, prompt-ready memory block (plan W1.1's
-/// in-prompt assembly over the substrate).
-///
-/// The block is plain text, hard-capped at [`CONTEXT_BLOCK_BYTES`]: the active
-/// context-category records first (the working read path), then the top hybrid
-/// recall hits for the task, every line carrying a `[source: …]` marker. Memory
-/// content is *data* — the block says so, because relevance is never a truth
-/// confidence.
 #[derive(Clone)]
 pub struct MemoryContextTool {
     service: MemoryService,
 }
 
 impl MemoryContextTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryContextTool { service }
     }
@@ -770,7 +652,6 @@ impl PhoenixTool for MemoryContextTool {
         }
         let limit = clamp_limit(args.limit, DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT);
 
-        // The working read path: the active context-category records.
         let mut working = match self
             .service
             .list_typed(MemoryType::Working, TOOL_SCOPE, limit)
@@ -808,7 +689,6 @@ impl PhoenixTool for MemoryContextTool {
             }
         }
 
-        // The recall hits for the task.
         let mut query = RecallQuery::new("", &args.task);
         query.workspace = TOOL_SCOPE.to_string();
         query.limit = limit;
@@ -868,25 +748,12 @@ impl PhoenixTool for MemoryContextTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 4. memory_reflect
-// ---------------------------------------------------------------------------
-
-/// `memory_reflect` — reflection INPUT, not a synthesizer (plan Wave 4's
-/// Reflector is a separate job over the substrate's trace layer).
-///
-/// **Exactly what runs now:** the tool retrieves the stored records matching the
-/// topic and returns them with the synthesis instruction. No model call, no
-/// synthesis, and no write happens inside this tool — the caller (the model) does
-/// the synthesis in its own turn and persists durable conclusions with
-/// `memory_remember`.
 #[derive(Clone)]
 pub struct MemoryReflectTool {
     service: MemoryService,
 }
 
 impl MemoryReflectTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryReflectTool { service }
     }
@@ -937,9 +804,6 @@ impl PhoenixTool for MemoryReflectTool {
                 Err(error) => return ToolOutput::error(format!("memory reflect failed: {error}")),
             };
             if hits.is_empty() {
-                // Full-text matching can miss inflection differences in a topic.
-                // Retry individual terms through the same owner/workspace-scoped
-                // substrate recall and merge distinct records up to the limit.
                 let mut seen = std::collections::HashSet::new();
                 for term in args
                     .topic
@@ -1061,10 +925,6 @@ impl PhoenixTool for MemoryReflectTool {
             Err(error) => return ToolOutput::error(format!("memory reflect failed: {error}")),
         };
         if hits.is_empty() {
-            // Combined lexical queries can miss an experience when the topic uses
-            // a different inflection (for example, "failure" versus "failed").
-            // Broaden only an empty result to individual topic terms, still bounded
-            // by the requested limit and the tool's workspace scope.
             let mut seen = std::collections::HashSet::new();
             for term in args
                 .topic
@@ -1140,26 +1000,12 @@ impl PhoenixTool for MemoryReflectTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 5. memory_forget
-// ---------------------------------------------------------------------------
-
-/// `memory_forget` — the soft-forget surface (plan Wave 4's Forgetter's act).
-///
-/// The record is *withdrawn*, not erased: its state moves off `active` and its
-/// provenance and existence survive, exactly the substrate's `forget` semantics.
-///
-/// Every backing store reports the same lifecycle state `forgotten`: substrate
-/// hosts forget through the substrate's guarded soft-forget, and compatibility
-/// hosts land on the same state through the service's fallback patch. A missing
-/// or already-withdrawn id is an explicit error — never a faked success.
 #[derive(Clone)]
 pub struct MemoryForgetTool {
     service: MemoryService,
 }
 
 impl MemoryForgetTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryForgetTool { service }
     }
@@ -1217,24 +1063,12 @@ impl PhoenixTool for MemoryForgetTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 6. memory_upload
-// ---------------------------------------------------------------------------
-
-/// `memory_upload` — the authoritative-pillar write (plan W1.3: "pillar =
-/// `authoritative` (from uploaded docs via `memory_upload`)").
-///
-/// The upload lands as a `knowledge` record keyed by its title, stamped
-/// `authoritative` (raised confidence, `pillar:authoritative` tag), so a conflict
-/// reconciliation treats it as asserted ground truth rather than as one more
-/// experiential claim.
 #[derive(Clone)]
 pub struct MemoryUploadTool {
     service: MemoryService,
 }
 
 impl MemoryUploadTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryUploadTool { service }
     }
@@ -1356,28 +1190,12 @@ impl PhoenixTool for MemoryUploadTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 7. memory_inspect
-// ---------------------------------------------------------------------------
-
-/// `memory_inspect` — the provenance view (plan Wave 5 #3's panel read, in
-/// tool form).
-///
-/// One record's fields, its graph associations, and its recall/trace count.
-///
-/// **Documented drift:** the trace layer's reinforcement count
-/// (`session -> recalled -> memory_record`) is not readable through the handle
-/// the tools hold yet, so the view reports the record's `access_count` — the
-/// same signal the substrate's reinforcement reads — under
-/// `recall_trace_count`. When the substrate's trace read lands, the field
-/// re-points verbatim.
 #[derive(Clone)]
 pub struct MemoryInspectTool {
     service: MemoryService,
 }
 
 impl MemoryInspectTool {
-    /// Build the tool over an owner-scoped service handle.
     pub fn new(service: MemoryService) -> Self {
         MemoryInspectTool { service }
     }
@@ -1573,14 +1391,6 @@ impl PhoenixTool for MemoryInspectTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The surface
-// ---------------------------------------------------------------------------
-
-/// The whole seven-tool memory surface over one owner-scoped handle.
-///
-/// The host passes `service.for_owner(owner_id)` — the owner boundary is the
-/// handle's, never a tool argument a model could set.
 pub fn memory_tools(service: MemoryService) -> Vec<Arc<dyn PhoenixTool>> {
     vec![
         Arc::new(MemoryRememberTool::new(service.clone())),
@@ -1593,16 +1403,11 @@ pub fn memory_tools(service: MemoryService) -> Vec<Arc<dyn PhoenixTool>> {
     ]
 }
 
-// ---------------------------------------------------------------------------
-// Unit tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    /// One canonical in-memory SurrealDB owner store per tool test.
     async fn test_service() -> MemoryService {
         let owner = "memory-tools-test";
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
@@ -1664,10 +1469,8 @@ mod tests {
     #[tokio::test]
     async fn remember_refuses_empty_oversized_and_unknown_inputs() {
         let tool = MemoryRememberTool::new(test_service().await);
-        // Empty content.
         let output = tool.execute(&json!({ "content": "   " })).await;
         assert!(output.is_error, "empty content must refuse");
-        // Over the 8 KiB cap.
         let oversized = "x".repeat(MAX_CONTENT_BYTES + 1);
         let output = tool.execute(&json!({ "content": oversized })).await;
         assert!(output.is_error, "oversized content must refuse");
@@ -1675,12 +1478,10 @@ mod tests {
             output.content.contains("the limit is"),
             "the refusal names the cap"
         );
-        // Unknown category.
         let output = tool
             .execute(&json!({ "content": "fine", "category": "vibes" }))
             .await;
         assert!(output.is_error, "unknown category must refuse");
-        // Unknown pillar.
         let output = tool
             .execute(&json!({ "content": "fine", "pillar": "dogma" }))
             .await;
@@ -1736,7 +1537,6 @@ mod tests {
             first["source"].as_str().is_some(),
             "a hit carries its source"
         );
-        // Best first: the scores are non-increasing.
         let scores: Vec<f64> = hits
             .iter()
             .filter_map(|hit| hit["score"].as_f64())
@@ -1754,8 +1554,6 @@ mod tests {
         let output = tool.execute(&json!({ "query": "  " })).await;
         assert!(output.is_error, "an empty query must refuse");
 
-        // An over-cap limit is clamped, not refused, and still returns well-formed
-        // results (empty store: zero hits, not an error).
         let output = tool
             .execute(&json!({ "query": "anything", "limit": 1000 }))
             .await;
@@ -1764,7 +1562,6 @@ mod tests {
         let hits = structured["hits"].as_array().expect("hits array");
         assert!(hits.len() <= MAX_RECALL_LIMIT);
 
-        // An unknown strategy refuses with the valid list.
         let output = tool
             .execute(&json!({ "query": "anything", "strategy": "vibes" }))
             .await;
@@ -1803,7 +1600,6 @@ mod tests {
             "context should succeed: {}",
             output.content
         );
-        // The block carries both halves with source markers and stays bounded.
         assert!(
             output.content.contains("[context]"),
             "working records are marked"
@@ -1817,7 +1613,6 @@ mod tests {
             output.content.len() <= CONTEXT_BLOCK_BYTES + 64,
             "the block stays within its byte budget"
         );
-        // The empty-task refusal.
         let refused = tool.execute(&json!({ "task": "   " })).await;
         assert!(refused.is_error, "an empty task must refuse");
     }
@@ -1836,7 +1631,6 @@ mod tests {
             .await
             .expect("seed episodic");
         let tool = MemoryReflectTool::new(service);
-        // Empty topic refuses.
         let refused = tool.execute(&json!({ "topic": "" })).await;
         assert!(refused.is_error, "an empty topic must refuse");
 
@@ -1846,7 +1640,6 @@ mod tests {
             "reflect should succeed: {}",
             output.content
         );
-        // The response documents exactly what runs now.
         assert!(
             output.content.contains("retrieval only"),
             "the tool states what runs: {}",
@@ -1886,7 +1679,6 @@ mod tests {
             "forget should succeed: {}",
             output.content
         );
-        // Soft: the record survives with its state moved off active.
         let item = service
             .get(&id)
             .await
@@ -1898,7 +1690,6 @@ mod tests {
             "provenance is retained"
         );
 
-        // Unknown and malformed ids refuse — never a faked success.
         let missing = tool
             .execute(&json!({ "record_id": "does-not-exist" }))
             .await;
@@ -1937,8 +1728,6 @@ mod tests {
         assert_eq!(item.key.as_deref(), Some("Runbook: indexer restart"));
         assert!(item.tags.contains(&"pillar:authoritative".to_string()));
 
-        // Inspect: the provenance view carries fields, associations and the
-        // trace-count proxy.
         let inspect = MemoryInspectTool::new(service.clone());
         let view = inspect.execute(&json!({ "record_id": id })).await;
         assert!(!view.is_error, "inspect should succeed: {}", view.content);
@@ -1958,12 +1747,10 @@ mod tests {
             "the text names the fields"
         );
 
-        // Oversized uploads refuse.
         let oversized = upload
             .execute(&json!({ "title": "big", "content": "x".repeat(MAX_CONTENT_BYTES + 1) }))
             .await;
         assert!(oversized.is_error, "oversized content must refuse");
-        // Inspecting an unknown record refuses.
         let missing = inspect
             .execute(&json!({ "record_id": "does-not-exist" }))
             .await;

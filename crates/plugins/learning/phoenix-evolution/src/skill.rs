@@ -1,17 +1,9 @@
-//! Skill documents: parsing, finding and reassembling `SKILL.md` files.
-//!
-//! The reference implementation parses the frontmatter and body of a `SKILL.md` separately so
-//! that only the body is optimized and the frontmatter is preserved. Phoenix's `phoenix-skills`
-//! crate discovers skills but does not expose the frontmatter separately, so this module
-//! re-parses the raw file. The two agree on the file format.
-
 use std::path::{Path, PathBuf};
 
 use phoenix_skills::default_skill_dirs;
 
 use crate::error::{EvolutionError, Result};
 
-/// A failure while parsing a skill file.
 #[derive(Debug, thiserror::Error)]
 pub enum SkillParseError {
     #[error("the skill file has no readable content")]
@@ -24,25 +16,17 @@ pub enum SkillParseError {
     PathTraversal(String),
 }
 
-/// A parsed `SKILL.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDocument {
-    /// Where the file lives.
     pub path: PathBuf,
-    /// The whole file, frontmatter included.
     pub raw: String,
-    /// The frontmatter, without the `---` markers.
     pub frontmatter: String,
-    /// The body, after the frontmatter.
     pub body: String,
-    /// The declared name.
     pub name: String,
-    /// The declared description.
     pub description: String,
 }
 
 impl SkillDocument {
-    /// Parse a skill file's text.
     pub fn parse(path: PathBuf, raw: String) -> std::result::Result<Self, SkillParseError> {
         if raw.trim().is_empty() {
             return Err(SkillParseError::Empty);
@@ -82,15 +66,11 @@ impl SkillDocument {
         })
     }
 
-    /// Read and parse a skill file.
     pub fn load(path: &Path) -> std::result::Result<Self, SkillParseError> {
         let raw = std::fs::read_to_string(path).map_err(|_| SkillParseError::Empty)?;
         Self::parse(path.to_path_buf(), raw)
     }
 
-    /// Reassemble a file from the original frontmatter and a new body.
-    ///
-    /// The frontmatter is preserved exactly; only the body is replaced.
     pub fn reassemble(&self, evolved_body: &str) -> String {
         format!(
             "---\n{}\n---\n\n{}\n",
@@ -100,14 +80,6 @@ impl SkillDocument {
     }
 }
 
-/// Find a skill by name.
-///
-/// The search roots are the skill directories Phoenix already uses, so an evolution run operates
-/// on exactly the skills the agent can load. When no workspace root is given, the current
-/// directory is used: that is the workspace the agent is running in.
-///
-/// A name is never treated as a path: a name that contains a separator or a parent reference
-/// is refused, so a caller cannot use the skill name to read outside the skill roots.
 pub fn find_skill(name: &str, workspace_root: Option<&Path>) -> Result<SkillDocument> {
     validate_skill_name(name)?;
     let root = match workspace_root {
@@ -138,8 +110,6 @@ pub fn find_skill(name: &str, workspace_root: Option<&Path>) -> Result<SkillDocu
                 if path.file_name().and_then(|name| name.to_str()) != Some("SKILL.md") {
                     continue;
                 }
-                // The parent directory name is the skill's directory name; the declared name in
-                // the frontmatter is authoritative.
                 let declared = SkillDocument::load(&path)
                     .ok()
                     .map(|document| document.name);
@@ -159,7 +129,6 @@ pub fn find_skill(name: &str, workspace_root: Option<&Path>) -> Result<SkillDocu
     Err(EvolutionError::TargetNotFound(format!("skill `{name}`")))
 }
 
-/// Refuse a skill name that could escape the skill roots.
 pub fn validate_skill_name(name: &str) -> Result<()> {
     let trimmed = name.trim();
     if trimmed.is_empty() {

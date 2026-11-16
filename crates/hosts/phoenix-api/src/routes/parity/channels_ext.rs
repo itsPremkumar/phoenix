@@ -1,29 +1,3 @@
-//! Channel operations: providers, runtime configuration, connect and restart.
-//!
-//! Phoenix serves `/api/channels` (health), bindings, messages, send and the signed
-//! webhook. The frontend additionally configures a channel provider at runtime, asks
-//! which providers exist, disconnects one, and restarts one.
-//!
-//! Alpha's full IM provider table lives here now — Telegram, Slack, Discord,
-//! Feishu, DingTalk, WeChat, WeCom and Buzz, with each provider's credential
-//! fields and auth mode. `POST /{provider}/connect` mints a binding code with
-//! Alpha's 600-second TTL and five-pending-codes cap; `POST
-//! /{provider}/redeem` is the adapter-side seam that redeems a code into a
-//! durable `channel_connection` record; `POST /{provider}/activate` builds and
-//! registers the live adapter from the stored credentials without a restart.
-//! Feishu, DingTalk (custom-robot webhook) and WeCom have real outbound
-//! delivery through `phoenix_channels::relay`; WeChat and Buzz register and
-//! report health but refuse delivery until a transport exists, and say so.
-//!
-//! What is durable here: owner-scoped runtime configuration (`channel_runtime`),
-//! binding states (`channel_binding_state`), connections (`channel_connection`),
-//! and connect/restart intents (`channel_action`), with secret fields encrypted
-//! before entering SurrealDB.
-//!
-//! AES-256-GCM encryption requires `PHOENIX_CREDENTIAL_KEY`, a base64-encoded 32-byte key
-//! held outside the database. Legacy `credential_ref` writes remain accepted for older
-//! clients; new frontend writes use `{ values }` and never receive plaintext on reads.
-
 use std::collections::BTreeMap;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -47,14 +21,9 @@ use crate::AppState;
 
 const RUNTIME: &str = "channel_runtime";
 const ACTION: &str = "channel_action";
-/// The pending binding codes a `connect` mints, and the connections a code
-/// redeems into.
 const BINDING_STATE: &str = "channel_binding_state";
 const CONNECTION: &str = "channel_connection";
 
-/// Alpha's provider table, carried over verbatim: display names and the auth
-/// mode each provider binds with. `telegram` deep-links; every other IM
-/// provider binds through a code the user sends to the bot.
 const PROVIDERS: [(&str, &str, &str); 8] = [
     ("telegram", "Telegram", "deep_link"),
     ("slack", "Slack", "binding_code"),
@@ -66,21 +35,17 @@ const PROVIDERS: [(&str, &str, &str); 8] = [
     ("buzz", "Buzz", "binding_code"),
 ];
 
-/// Phoenix's additional first-party channels. They are catalogued for the
-/// existing frontend surface but have no Alpha credential forms.
 const PHOENIX_ONLY_PROVIDERS: [(&str, &str); 2] = [
     ("webhook", "Signed inbound webhook"),
     ("email", "SMTP/IMAP transport"),
 ];
 
-/// Alpha's binding-code TTL and per-provider pending cap.
 const BINDING_TTL_SECONDS: i64 = 600;
 const MAX_PENDING_CODES_PER_PROVIDER: usize = 5;
 
 const MASKED_SECRET: &str = "********";
 
 fn provider_fields(provider: &str) -> &'static [(&'static str, &'static str, bool, bool)] {
-    // (name, label, secret, required) — Alpha's `_CREDENTIAL_FIELDS` table.
     match provider {
         "telegram" => &[
             ("bot_token", "Bot token", true, true),
@@ -133,9 +98,6 @@ fn provider_auth_mode(provider: &str) -> Option<&'static str> {
         .map(|(_, _, mode)| *mode)
 }
 
-/// Whether a decrypted credential set can drive a live adapter for `provider`.
-/// WeChat and Buzz have no Phoenix transport, so configuration alone never
-/// makes them connectable.
 fn provider_has_transport(provider: &str) -> bool {
     matches!(
         provider,
@@ -143,9 +105,6 @@ fn provider_has_transport(provider: &str) -> bool {
     )
 }
 
-/// Encrypt a provider secret with AES-256-GCM. The key is deliberately external to
-/// SurrealDB so a database backup alone cannot reveal credentials. Operators must set
-/// PHOENIX_CREDENTIAL_KEY to base64-encoded 32-byte key material and back it up separately.
 pub(crate) fn encrypt_channel_secret(
     secret: &str,
     owner_id: &str,
@@ -183,11 +142,6 @@ pub(crate) fn encrypt_channel_secret(
     }))
 }
 
-/// Decrypt one stored channel secret for the matching owner/provider/field context.
-///
-/// This is intentionally not used by the HTTP read routes. It is the runtime-side
-/// primitive for a future owner-scoped adapter supervisor; authentication failure or
-/// mismatched AAD fails closed instead of returning a possibly substituted credential.
 pub(crate) fn decrypt_channel_secret(
     envelope: &Value,
     owner_id: &str,
@@ -280,7 +234,6 @@ fn masked_provider_values(
     Value::Object(values)
 }
 
-/// The channel routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/channels/providers", get(list_providers))
@@ -367,8 +320,6 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                     })
                 });
             let configured = enabled && required_ready;
-            // Alpha's wording for a provider that cannot be connected yet. A
-            // provider with no credential form is never "missing credentials".
             let unavailable_reason = if configured {
                 Value::Null
             } else if fields.is_empty() {
@@ -384,9 +335,6 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                     "{display} has no Phoenix delivery transport; credentials and health are recorded, delivery is refused."
                 ))
             };
-            // The newest connection per provider carries the status; a stale
-            // connected row is not reported connected when the provider itself
-            // is not configured.
             let connection = connections
                 .iter()
                 .filter(|row| row.body.get("provider").and_then(Value::as_str) == Some(id))
@@ -406,7 +354,6 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                 }))
                 .collect();
             json!({
-                // Alpha's provider row.
                 "provider": id,
                 "display_name": display,
                 "enabled": enabled,
@@ -417,7 +364,6 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                 "connection_status": connection_status,
                 "credential_fields": credential_fields,
                 "credential_values": masked_provider_values(id, record),
-                // Phoenix's additive fields, preserved for the existing frontend.
                 "id": id,
                 "name": display,
                 "description": display,
@@ -693,8 +639,6 @@ async fn connect_channel(
     Path(channel): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    // Only Alpha's IM providers bind through a code; Phoenix's first-party
-    // channels keep the state-only intent record they always had.
     if provider_auth_mode(&channel).is_none() {
         return record_action(state, principal, channel, "connect", body).await;
     }
@@ -712,8 +656,6 @@ async fn connect_channel(
             "`{channel}` has no runtime configuration; set /api/channels/{channel}/runtime-config first"
         ));
     };
-    // A provider that is not configured cannot be connected, matching Alpha's
-    // enabled+configured gate before a code is minted.
     let fields = provider_fields(&channel);
     let required_ready =
         fields
@@ -742,11 +684,6 @@ async fn connect_channel(
         ));
     }
 
-    // Alpha caps pending codes per owner+provider with an atomic
-    // delete-expired + count + insert, so concurrent connects cannot all slip
-    // past the cap. Phoenix's ledger list is not atomic, but the cap check
-    // counts only unexpired, unconsumed states and the mint below is a single
-    // put, so the worst race leaves one extra short-lived code.
     let states = match ledger.list(BINDING_STATE, None, 200).await {
         Ok(states) => states,
         Err(error) => return map_error(error),
@@ -772,9 +709,6 @@ async fn connect_channel(
         );
     }
 
-    // Alpha mints `secrets.token_urlsafe(16)`: 128 random bits over the
-    // base64url alphabet. `Uuid::new_v4()` is the same 128 uniformly random
-    // bits (the v4 layout is random except the version/variant nibbles).
     use base64::Engine as _;
     let code =
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(uuid::Uuid::new_v4().as_bytes());
@@ -805,8 +739,6 @@ async fn connect_channel(
     )
     .await;
 
-    // Telegram is the one deep-link provider: the URL carries the bot username
-    // the runtime config stores.
     let mode = provider_auth_mode(&channel).unwrap_or("binding_code");
     let url = if channel == "telegram" {
         config
@@ -836,8 +768,6 @@ async fn connect_channel(
     }))
 }
 
-/// The body of `POST /api/channels/{provider}/redeem` — the adapter-side
-/// completion of a binding code.
 #[derive(Debug, Deserialize)]
 struct RedeemBindingBody {
     code: String,
@@ -853,10 +783,6 @@ struct RedeemBindingBody {
     scopes: Vec<String>,
 }
 
-/// Redeem a binding code into a durable channel connection. This is the seam
-/// Alpha's bot adapters call internally when a user sends `/connect <code>` to
-/// the bot; Phoenix exposes it so the runtime — and only a caller that already
-/// holds the minted code — can complete the binding.
 async fn redeem_binding(
     State(state): State<AppState>,
     principal: Principal,
@@ -904,8 +830,6 @@ async fn redeem_binding(
         return conflict("this binding code has expired; connect again for a new one");
     }
     if pending.body.get("owner").and_then(Value::as_str) != Some(owner.as_str()) {
-        // A code belongs to the account that minted it; redeeming across
-        // owners would let one account bind another's bot silently.
         return crate::api_error(
             StatusCode::FORBIDDEN,
             "this binding code belongs to a different account",
@@ -939,7 +863,6 @@ async fn redeem_binding(
         .await
     {
         Ok((record, _)) => {
-            // Consume the code so it cannot bind a second account.
             let mut consumed = pending.body.clone();
             consumed["consumed"] = json!(true);
             consumed["consumed_by"] = json!(connection_id);
@@ -972,7 +895,6 @@ async fn redeem_binding(
     }
 }
 
-/// The owner's durable channel connections, in Alpha's response shape.
 async fn list_connections(State(state): State<AppState>, principal: Principal) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
@@ -1001,13 +923,6 @@ async fn list_connections(State(state): State<AppState>, principal: Principal) -
     ok(json!({"connections": connections, "count": connections.len()}))
 }
 
-/// `POST /api/channels/{channel}/activate` — build and register the live
-/// adapter from the owner's stored runtime configuration, without a restart.
-///
-/// This is the owner-scoped adapter supervisor arriving: the credential
-/// decryption primitive finally gains its runtime consumer. The adapter is
-/// built only when every required credential decrypts for this exact
-/// owner/provider/field context; anything else fails closed.
 async fn activate_channel(
     State(state): State<AppState>,
     principal: Principal,
@@ -1064,10 +979,6 @@ async fn activate_channel(
                 ))
             }
             "dingtalk" => {
-                // Phoenix's DingTalk transport is the custom-robot webhook: the
-                // stored client_id carries the robot's access token and the
-                // client_secret its optional signing secret. That mapping is a
-                // recorded difference from Alpha's enterprise-app credentials.
                 let access_token = setting("client_id").unwrap_or_default();
                 let secret = decrypted("client_secret").ok();
                 std::sync::Arc::new(phoenix_channels::relay::DingTalkAdapter::new(
@@ -1161,8 +1072,6 @@ async fn disconnect_channel(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    // A redeemed connection record disconnects by its own id first: the
-    // binding is revoked, not just disabled.
     if let Ok(Some(connection)) = ledger.get(CONNECTION, &connection_id).await {
         match mutate_with_state(
             &ledger,
@@ -1243,11 +1152,6 @@ async fn disconnect_channel(
     }
 }
 
-/// The bot a binding names, by id or by name.
-///
-/// An operator reads a bot's name off its profile and types it; requiring the
-/// internal row id made the binding route unusable from the surface it is
-/// meant for.
 pub(crate) async fn resolve_bot_by_id_or_name(
     state: &AppState,
     bot_id: &str,
@@ -1264,12 +1168,6 @@ pub(crate) async fn resolve_bot_by_id_or_name(
         .find(|bot| bot.name == bot_id)
 }
 
-/// The signing secret a channel's webhook adapter uses.
-///
-/// The secret is operator-provided per channel through the environment:
-/// `PHOENIX_WEBHOOK_SECRET_<CHANNEL>` when set, otherwise the shared
-/// `PHOENIX_WEBHOOK_SECRET`. The inbound route and the adapter that posts
-/// replies must agree on it, so both read it here.
 pub(crate) fn channel_webhook_secret(channel: &str) -> Option<String> {
     let key = format!(
         "PHOENIX_WEBHOOK_SECRET_{}",
@@ -1281,7 +1179,6 @@ pub(crate) fn channel_webhook_secret(channel: &str) -> Option<String> {
         .filter(|secret| !secret.trim().is_empty())
 }
 
-/// Canonical per-channel bot binding + IM slash-command permission policy.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub(crate) struct ChannelBotBinding {
     pub channel: String,
@@ -1293,33 +1190,16 @@ pub(crate) struct ChannelBotBinding {
     pub admin_principals: Vec<String>,
     #[serde(default)]
     pub user_allowed_commands: Vec<String>,
-    /// The identities the channel answers at all.
-    ///
-    /// The channel manager treats an empty allowlist as "nobody": a channel
-    /// with no allowlist is silent, not open. So a binding that did not carry
-    /// one left the channel unable to receive anything.
     #[serde(default)]
     pub allowed_users: Vec<String>,
-    /// The chats the channel answers.
     #[serde(default)]
     pub allowed_chats: Vec<String>,
-    /// Where the channel's replies are posted back to.
     #[serde(default)]
     pub callback_url: Option<String>,
     #[serde(default)]
     pub updated_at: String,
 }
 
-/// The commands a regular (non-admin) channel participant may run.
-///
-/// The kanban family is in here on purpose: a bot bound to a channel is a
-/// kanban bot, and "ask the bot to raise a card" is the primary thing a
-/// channel is for. Leaving `card:*` out meant every kanban command was
-/// refused with "not permitted for your channel role" before the command was
-/// ever looked at, so Bot Mode's kanban path could not run at all.
-///
-/// A family entry (`card`) covers every command in that family; an exact entry
-/// (`card:create`) covers only that one.
 pub(crate) fn default_user_allowed_commands() -> Vec<String> {
     vec![
         "help".into(),
@@ -1332,12 +1212,6 @@ pub(crate) fn default_user_allowed_commands() -> Vec<String> {
     ]
 }
 
-/// Whether one command is covered by an allow-list entry.
-///
-/// An entry matches the canonical command name exactly (`card:create`), its
-/// family (`card` covers every `card:*`), or the platform spelling with the
-/// separator swapped (`card_create`, which is how an IM platform names the
-/// menu entry).
 pub(crate) fn command_matches_allow_list(allowed: &[String], canonical_command: &str) -> bool {
     let canonical = canonical_command.trim().to_ascii_lowercase();
     let family = canonical
@@ -1387,9 +1261,6 @@ async fn bind_channel_bot(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    // The binding stores the bot's own id, not the spelling the operator
-    // typed: the inbound route resolves the bound bot by id, so a name would
-    // leave the channel talking to nobody.
     let mut bot_id = body
         .get("bot_id")
         .and_then(Value::as_str)
@@ -1421,12 +1292,7 @@ async fn bind_channel_bot(
         })
         .unwrap_or_default();
     let user_allowed_commands: Vec<String> = match body.get("user_allowed_commands") {
-        // Absent: the default set.
         None => default_user_allowed_commands(),
-        // Present but empty: the default set too. "Allow nothing" is a state
-        // the authoriser cannot express (it reads an empty list as "the
-        // defaults"), so the binding stores the defaults rather than a list
-        // the authoriser would silently override.
         Some(Value::Array(arr)) => {
             let parsed: Vec<String> = arr
                 .iter()
@@ -1485,13 +1351,6 @@ async fn bind_channel_bot(
     {
         return map_error(error);
     }
-    // Apply the binding to the live channel policy.
-    //
-    // The channel manager answers nobody until the channel carries an
-    // allowlist, so a binding that only wrote a durable record left the
-    // channel silent: the message never reached the bot at all. The allowlist
-    // belongs to the binding, and it is applied here so a bound channel can
-    // actually receive.
     {
         use phoenix_channels::manager::ChannelConfig;
         let config = ChannelConfig {
@@ -1503,10 +1362,6 @@ async fn bind_channel_bot(
         let mut manager = state.channels.write().await;
         match callback_url {
             Some(callback) => {
-                // A callback URL is how the channel's replies get back to the
-                // platform. Without one the reply is queued but cannot be
-                // delivered, so the generic webhook adapter is registered here
-                // with the channel's own signing secret.
                 let adapter = std::sync::Arc::new(
                     phoenix_channels::adapters::WebhookAdapter::new(
                         channel.clone(),
@@ -1545,9 +1400,6 @@ async fn bind_channel_bot(
         json!({ "channel": channel, "bot_id": bot_id }),
     )
     .await;
-    // The channel answers nobody until it carries an allowlist, so the
-    // effective policy is reported back: a binding with no allowlist is a
-    // closed channel, and the operator must be able to see that.
     let accepts_anything = !binding.allowed_users.is_empty() || !binding.allowed_chats.is_empty();
     ok(json!({
         "channel": channel,
@@ -1561,8 +1413,6 @@ async fn bind_channel_bot(
     }))
 }
 
-/// Build platform-ready native slash-command menu entries from Phoenix's
-/// canonical server catalog (`CommandCatalog`).
 pub(crate) fn build_channel_slash_menu(
     allowed_filter: Option<&[String]>,
 ) -> Vec<Value> {

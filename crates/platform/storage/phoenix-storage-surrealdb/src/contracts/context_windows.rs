@@ -1,5 +1,3 @@
-//! Conversation context windows, message provenance, and repository contract.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 

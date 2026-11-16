@@ -1,9 +1,6 @@
-//! Team Policy, Admission Matrix, and Work Mandates.
-
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The incoming interaction scope where a trigger was received.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdmissionScope {
@@ -15,7 +12,6 @@ pub enum AdmissionScope {
     DefaultBranchCi,
 }
 
-/// The membership status of the event actor on the source platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SenderMembership {
@@ -25,7 +21,6 @@ pub enum SenderMembership {
     UnknownBot,
 }
 
-/// How the event addressed the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AddressingMode {
@@ -34,27 +29,19 @@ pub enum AddressingMode {
     Unaddressed,
 }
 
-/// The strength of an admitted trigger or mandate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdmissionStrength {
-    /// Explicit request from an authorized person.
     Explicit,
-    /// Inferred candidate requiring assessment against policy rules.
     Inferred,
-    /// Not admitted to begin new work.
     NotAdmitted,
 }
 
-/// Mode governing how inferred proactive candidates are handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AcceptMode {
-    /// Inferred candidates are ignored immediately without model assessment.
     Off,
-    /// Inferred candidates are assessed; positive matches are recorded as "would accept" without acting.
     Observe,
-    /// Inferred candidates matching active rules are automatically accepted into work tickets.
     Auto,
 }
 
@@ -64,7 +51,6 @@ impl Default for AcceptMode {
     }
 }
 
-/// A team rule authorizing autonomous proactive work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyRule {
     pub id: String,
@@ -74,7 +60,6 @@ pub struct PolicyRule {
     pub enabled: bool,
 }
 
-/// Immutable mandate granted to a Ticket upon admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mandate {
     pub policy_version: String,
@@ -85,7 +70,6 @@ pub struct Mandate {
     pub source_id: String,
 }
 
-/// An entry in the 3x3 admission matrix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MatrixCellChoice {
@@ -94,29 +78,20 @@ pub enum MatrixCellChoice {
     Ignore,
 }
 
-/// The deterministic Admission Matrix.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdmissionMatrix {
-    /// (AdmissionScope, SenderMembership, AddressingMode) -> MatrixCellChoice
     pub table: BTreeMap<String, MatrixCellChoice>,
 }
 
 impl Default for AdmissionMatrix {
     fn default() -> Self {
         let mut table = BTreeMap::new();
-        // Default policy:
-        // Allowed member + Mention => Explicit
         table.insert("member:mention".into(), MatrixCellChoice::Explicit);
-        // Allowed member + DirectMessage => Explicit
         table.insert("member:direct".into(), MatrixCellChoice::Explicit);
-        // Allowed member + Unaddressed => Inferred (proactive observation)
         table.insert("member:unaddressed".into(), MatrixCellChoice::Inferred);
 
-        // Unlisted person + Mention => Inferred (or Ignore)
         table.insert("unlisted:mention".into(), MatrixCellChoice::Inferred);
-        // Unlisted person + DirectMessage => Inferred
         table.insert("unlisted:direct".into(), MatrixCellChoice::Inferred);
-        // Unlisted person + Unaddressed => Ignore
         table.insert("unlisted:unaddressed".into(), MatrixCellChoice::Ignore);
 
         Self { table }
@@ -151,17 +126,15 @@ impl AdmissionMatrix {
     }
 }
 
-/// Versioned team policy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Policy {
     pub version: String,
     pub accept_mode: AcceptMode,
-    /// Per-rule override; omitted legacy policies retain their global mode.
     #[serde(default)]
     pub rule_modes: BTreeMap<String, AcceptMode>,
     pub rules: Vec<PolicyRule>,
-    pub allowed_members: BTreeMap<String, BTreeSet<String>>, // source_id -> allowed usernames
-    pub bot_whitelist: BTreeMap<String, BTreeSet<String>>,   // source_id -> bot names
+    pub allowed_members: BTreeMap<String, BTreeSet<String>>,
+    pub bot_whitelist: BTreeMap<String, BTreeSet<String>>,
     pub admission_matrix: AdmissionMatrix,
 }
 
@@ -202,7 +175,6 @@ impl Policy {
             .unwrap_or(self.accept_mode)
     }
 
-    /// Determines whether an actor is an allowed member on the given source.
     pub fn is_allowed_member(&self, source_id: &str, actor: &str) -> bool {
         self.allowed_members
             .get(source_id)
@@ -210,7 +182,6 @@ impl Policy {
             .unwrap_or(false)
     }
 
-    /// Determines whether an actor is a recognized whitelisted bot.
     pub fn is_whitelisted_bot(&self, source_id: &str, bot_name: &str) -> bool {
         self.bot_whitelist
             .get(source_id)
@@ -218,7 +189,6 @@ impl Policy {
             .unwrap_or(false)
     }
 
-    /// Evaluates incoming trigger strength through the deterministic gate.
     pub fn evaluate_gate(
         &self,
         source_id: &str,

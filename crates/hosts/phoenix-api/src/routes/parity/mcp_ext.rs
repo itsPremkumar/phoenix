@@ -1,20 +1,3 @@
-//! MCP configuration: replace, patch, upsert, delete and cache reset.
-//!
-//! `parity::surfaces` serves the read side (`GET /api/mcp/config`,
-//! `GET/POST /api/mcp/config/servers`). This module completes the write contract the
-//! frontend uses: replace the whole configuration, patch it, update one server, delete
-//! one server, and reset the tool cache.
-//!
-//! Semantics that matter:
-//!
-//! * **PUT replaces.** Servers absent from the body are deleted, but only when the body
-//!   says `"replace": true` - an accidental PUT of one server must not silently remove
-//!   the rest. PATCH never deletes.
-//! * **Secrets are refused.** A server may carry `credential_ref`, never a token.
-//! * **Reset acts process-wide.** It is administrator-only, stops active MCP clients,
-//!   clears the registry's cached tool catalogs, and records a SurrealDB receipt. The next
-//!   lookup starts a fresh client and re-discovers tools.
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{delete, post, put};
@@ -32,7 +15,6 @@ use crate::AppState;
 const SERVER: &str = "mcp_server";
 const CACHE: &str = "mcp_cache_reset";
 
-/// The MCP write routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/mcp/config", put(replace_config).patch(patch_config))
@@ -193,9 +175,6 @@ async fn patch_config(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    // The existing frontend toggles one server with
-    // `{ server_name, enabled }` (older UI builds send `{ name, enabled }`).
-    // Preserve the bulk `{ servers: [...] }` patch contract as well.
     if body.get("servers").is_none() {
         let name = body
             .get("server_name")

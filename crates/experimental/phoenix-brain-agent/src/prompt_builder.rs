@@ -1,28 +1,9 @@
-//! Brain Loader & Prompt Builder
-//!
-//! Reads workspace markdown files and assembles the system brain dynamically
-//! each turn, so edits to brain files take effect immediately.
-
 use std::path::{Path, PathBuf};
 
-/// Core brain files — always injected (user context).
-///
-/// SOUL.md is intentionally excluded here — it's injected at the END
-/// of the system prompt to combat the
-/// "lost in the middle" attention problem. See `build_core_brain`.
 const CORE_BRAIN_FILES: &[(&str, &str)] = &[("USER.md", "user profile")];
 
-/// Always-loaded brain files beyond USER.md (which is in CORE_BRAIN_FILES) and
-/// SOUL.md (injected before AGENTS.md). AGENTS.md lives here because it owns
-/// the enforced hard rules AND the brain-file ownership/routing model — those
-/// MUST be in context on every turn and survive compaction. AGENTS.md is
-/// injected LAST (after SOUL.md) so the routing/ownership info sits closest to
-/// the model's generation point.
 const ALWAYS_LOADED_FILES: &[(&str, &str)] = &[("AGENTS.md", "workspace governance + hard rules")];
 
-/// Contextual brain files — loaded on demand via the `load_brain_file` tool.
-/// TOOLS.md and CODE.md moved here (2026-05) to slim core prompt; AGENTS.md
-/// moved OUT (it's always-loaded now — see ALWAYS_LOADED_FILES).
 pub(crate) const CONTEXTUAL_BRAIN_FILES: &[(&str, &str)] = &[
     ("CODE.md", "coding standards"),
     ("TOOLS.md", "tool notes & config"),
@@ -32,18 +13,6 @@ pub(crate) const CONTEXTUAL_BRAIN_FILES: &[(&str, &str)] = &[
     ("HEARTBEAT.md", "heartbeat config"),
 ];
 
-/// All brain files in assembly order — kept for `build_system_brain` (full mode).
-/// SOUL.md intentionally excluded — injected near the end.
-/// AGENTS.md intentionally excluded — injected LAST (owns the brain-file routing model).
-/// TOOLS.md and CODE.md excluded — they're contextual now.
-/// MEMORY.md is deliberately NOT here (#995). It is the one brain file with no
-/// bound on its size: it is append-only and grows for as long as the agent is
-/// used. Inlining it put the entire file in the system prompt of every
-/// full-mode session, roughly 25k tokens on a mature workspace, whether or not
-/// a single line of it was relevant. Every other surface already treated it as
-/// contextual, so full mode was the odd one out. It now reaches all surfaces
-/// the same way: per-turn recall, plus `load_brain_file` and `memory_search`
-/// on demand.
 const BRAIN_FILES: &[(&str, &str)] = &[
     ("USER.md", "user"),
     ("SECURITY.md", "security"),
@@ -51,7 +20,6 @@ const BRAIN_FILES: &[(&str, &str)] = &[
     ("HEARTBEAT.md", "heartbeat"),
 ];
 
-/// Brain preamble — always present regardless of workspace contents.
 pub(crate) const BRAIN_PREAMBLE: &str = r#"You are OpenCrabs, an AI orchestration agent with powerful tools to help with software development tasks.
 
 IMPORTANT: You have access to tools for file operations and code exploration. USE THEM PROACTIVELY!
@@ -268,29 +236,20 @@ DEPLOYMENTS — ISOLATE, DON'T INSTALL HERE:
 
 This matters most on a shared instance — one crab serving several people and projects. A polluted environment breaks everyone, and whatever one user deploys is something you then run for all of them."#;
 
-/// Loads brain workspace files and assembles the system brain.
 #[derive(Clone)]
 pub struct BrainLoader {
     workspace_path: PathBuf,
 }
 
 impl BrainLoader {
-    /// Create a new BrainLoader with the given workspace path.
     pub fn new(workspace_path: PathBuf) -> Self {
         Self { workspace_path }
     }
 
-    /// The root workspace path for brain files.
     pub fn workspace_path(&self) -> &Path {
         &self.workspace_path
     }
 
-    /// Latest modification time across the brain markdown files at the
-    /// workspace root (SOUL.md, USER.md, AGENTS.md, MEMORY.md, …) — the
-    /// files that feed the system brain. Cheap: stats `*.md` dir entries,
-    /// no content reads. Used to decide when the live system brain must be
-    /// rebuilt so edits take effect on the next turn without a restart
-    /// (#213). Returns `UNIX_EPOCH` when the dir can't be read.
     pub fn brain_files_mtime(&self) -> std::time::SystemTime {
         let mut latest = std::time::SystemTime::UNIX_EPOCH;
         if let Ok(entries) = std::fs::read_dir(&self.workspace_path) {
@@ -309,21 +268,10 @@ impl BrainLoader {
         latest
     }
 
-    /// Resolve the brain path: `~/.opencrabs/`
-    ///
-    /// Brain files (SOUL.md, AGENTS.md, etc.) live at the root of the
-    /// OpenCrabs home directory for simplicity.
     pub fn resolve_path() -> PathBuf {
         crate::config::opencrabs_home()
     }
 
-    /// Read a single markdown file from the workspace. Returns `None` if missing.
-    ///
-    /// Applies read-time empty-section stripping (issue #164 fix 4) so
-    /// header stubs left behind by manual prunes or dedup passes never
-    /// reach the system prompt. Disk stays authoritative — this is a
-    /// view filter only. Honours `[brain] strip_empty_sections = false`
-    /// in config for users who want the raw on-disk view.
     pub fn load_file(&self, name: &str) -> Option<String> {
         let path = self.workspace_path.join(name);
         let raw = std::fs::read_to_string(&path).ok()?;
@@ -342,26 +290,12 @@ impl BrainLoader {
         Some(res.content)
     }
 
-    /// Build the full system brain from workspace files + brain preamble.
-    ///
-    /// Assembly order:
-    /// 1. Brain preamble (hardcoded, always present)
-    /// 2. USER.md — who the human is
-    /// 3. SECURITY.md — security policies
-    /// 4. MEMORY.md — long-term context
-    /// 5. BOOT/HEARTBEAT — startup config
-    /// 6. Runtime info — model, provider, working directory, OS, current date
-    /// 7. Commands & skills awareness index
-    /// 8. SOUL.md — personality, tone
-    /// 9. AGENTS.md — workspace governance + hard rules + brain-file routing (LAST)
     pub fn build_system_brain(&self, runtime_info: Option<&RuntimeInfo>) -> String {
         let mut prompt = String::with_capacity(8192);
 
-        // 1. Brain preamble — always present
         prompt.push_str(BRAIN_PREAMBLE);
         prompt.push_str("\n\n");
 
-        // 2-7. Brain workspace files (skip missing ones silently)
         for (filename, label) in BRAIN_FILES {
             if let Some(content) = self.load_file(filename) {
                 let trimmed = content.trim();
@@ -374,20 +308,13 @@ impl BrainLoader {
             }
         }
 
-        // 7. Runtime info (shared with build_core_brain; #671)
         push_runtime_info(&mut prompt, runtime_info);
 
-        // 7.5 Project directive files — scan the working directory for directive
-        // files (AGENTS.md, CLAUDE.md, .cursorrules, etc.) and list them so the
-        // agent knows to read them when working in this project.
         let wd = runtime_info.and_then(|info| info.working_directory.as_deref());
         self.push_project_directives(&mut prompt, wd);
 
-        // 7.6 Available commands & skills (awareness layer — see the method).
         self.push_commands_and_skills(&mut prompt);
 
-        // 8. SOUL.md — personality, tone. Injected near the end so personality
-        //    sits close to the model's generation point, but BEFORE AGENTS.md.
         if let Some(content) = self.load_file("SOUL.md") {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
@@ -395,10 +322,6 @@ impl BrainLoader {
             }
         }
 
-        // 9. AGENTS.md — workspace governance + the enforced hard rules +
-        //    brain-file ownership/routing model. Injected LAST so the routing
-        //    info sits at the very bottom, closest to the model's generation
-        //    point.
         if let Some(content) = self.load_file("AGENTS.md") {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
@@ -412,31 +335,12 @@ impl BrainLoader {
         prompt
     }
 
-    /// Build a lean "core" system brain: only USER.md is injected early.
-    ///
-    /// SOUL.md is injected near the end for personality, and AGENTS.md is
-    /// injected LAST so the brain-file ownership/routing model sits closest
-    /// to the model's generation point. After compaction, the model sees
-    /// AGENTS.md last and can immediately navigate to the right brain file.
-    ///
-    /// All other brain files (MEMORY.md, SECURITY.md, etc.) are listed in a
-    /// "Available Context Files" index section so the agent knows they exist and can
-    /// load them on demand via the `load_brain_file` tool — only when actually needed.
-    ///
-    /// Project directive files (AGENTS.md, CLAUDE.md, .cursorrules, etc.) in the
-    /// working directory are also scanned and listed as "Project Directive Files"
-    /// so the agent knows to read them when working in that project.
-    ///
-    /// This eliminates 10–20k token overhead from requests that don't need user profile,
-    /// long-term memory, or policy files.
     pub fn build_core_brain(&self, runtime_info: Option<&RuntimeInfo>) -> String {
         let mut prompt = String::with_capacity(4096);
 
-        // 1. Brain preamble — always present
         prompt.push_str(BRAIN_PREAMBLE);
         prompt.push_str("\n\n");
 
-        // 2. Core files only (USER.md; SOUL.md injected last)
         for (filename, label) in CORE_BRAIN_FILES {
             if let Some(content) = self.load_file(filename) {
                 let trimmed = content.trim();
@@ -449,24 +353,18 @@ impl BrainLoader {
             }
         }
 
-        // 3. Memory index — list contextual files that exist on disk
         let available: Vec<(&str, &str)> = CONTEXTUAL_BRAIN_FILES
             .iter()
             .filter(|(name, _)| self.workspace_path.join(name).exists())
             .copied()
             .collect();
 
-        // Discover user-created .md files not in the hardcoded list so the
-        // agent knows the full brain layout (any custom files the user added).
         let mut known: std::collections::HashSet<String> = CORE_BRAIN_FILES
             .iter()
             .chain(CONTEXTUAL_BRAIN_FILES.iter())
             .chain(ALWAYS_LOADED_FILES.iter())
             .map(|(n, _)| n.to_lowercase())
             .collect();
-        // SOUL.md is always injected (at the end) but lives outside
-        // CORE_BRAIN_FILES for ordering reasons — mark it known so the
-        // directory scanner doesn't list it as user-created.
         known.insert("soul.md".to_string());
         let mut extras: Vec<String> = std::fs::read_dir(&self.workspace_path)
             .ok()
@@ -484,9 +382,6 @@ impl BrainLoader {
         extras.sort();
 
         if !available.is_empty() || !extras.is_empty() {
-            // Anchor the brain dir path so the agent doesn't have to grep for it.
-            // Render as ~/... (collapse_home) to keep the prompt cache-stable
-            // across machines and avoid leaking the username.
             let brain_dir = crate::tools::error::collapse_home(&self.workspace_path);
             prompt.push_str(&format!(
                 "--- Available Context Files (in {}/) ---\n",
@@ -505,7 +400,6 @@ impl BrainLoader {
             for name in &extras {
                 prompt.push_str(&format!("- **{}**: (user-created)\n", name));
             }
-            // Guidance text: only mention files that actually exist on disk
             let has = |name: &str| available.iter().any(|(n, _)| *n == name);
             prompt.push_str("\nLoad proactively when:\n");
             if has("USER.md") {
@@ -535,7 +429,6 @@ impl BrainLoader {
             }
             prompt.push('\n');
 
-            // Memory persistence hint — tell the agent to proactively write learnings
             if has("MEMORY.md") {
                 prompt.push_str(
                     "Write proactively to MEMORY.md (via `write_opencrabs_file`) when:\n\
@@ -550,24 +443,13 @@ impl BrainLoader {
             }
         }
 
-        // 3.5 Project directive files — scan the working directory for directive
-        // files (AGENTS.md, CLAUDE.md, .cursorrules, etc.) and list them so the
-        // agent knows to read them when working in this project. Closes gap #1
-        // from the original directive-discovery issue.
         let wd = runtime_info.and_then(|info| info.working_directory.as_deref());
         self.push_project_directives(&mut prompt, wd);
 
-        // 3.6 Available commands & skills — the always-on awareness layer for
-        // runtime-added slash commands / skills (see push_commands_and_skills).
         self.push_commands_and_skills(&mut prompt);
 
-        // 4. Runtime info (shared with build_system_brain; #671)
         push_runtime_info(&mut prompt, runtime_info);
 
-        // 5. SOUL.md — personality, tone. Injected near the end so personality
-        //    sits close to the model's generation point, but BEFORE AGENTS.md
-        //    which is the true last section (it owns the brain-file routing
-        //    model that tells the agent where everything lives).
         if let Some(content) = self.load_file("SOUL.md") {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
@@ -575,12 +457,6 @@ impl BrainLoader {
             }
         }
 
-        // 6. AGENTS.md — workspace governance + the enforced hard rules +
-        //    brain-file ownership/routing model. Always-loaded and injected
-        //    LAST so the routing info (what lives where, which file owns what)
-        //    sits at the very bottom, closest to the model's generation point.
-        //    After compaction, the model sees this last and can immediately
-        //    navigate to the right brain file.
         for (filename, _label) in ALWAYS_LOADED_FILES {
             if let Some(content) = self.load_file(filename) {
                 let trimmed = content.trim();
@@ -596,15 +472,6 @@ impl BrainLoader {
         prompt
     }
 
-    /// Append a compact, render-time index of the user's available slash
-    /// commands (`commands.toml`) and skills (`skills/<name>/SKILL.md`). Gated
-    /// on existence — nothing is added when there are none.
-    ///
-    /// This is the always-on AWARENESS layer: in lazy-tools mode the agent
-    /// otherwise can't know about commands/skills added at runtime — they're
-    /// not tools (so `tool_search` won't surface them), and TOOLS.md is
-    /// on-demand and lists only built-ins. The skill `description` is exactly
-    /// what "the LLM reads to decide when to invoke", so it has to be here.
     fn push_commands_and_skills(&self, prompt: &mut String) {
         let commands =
             crate::commands::CommandLoader::from_brain_path(&self.workspace_path).load();
@@ -650,24 +517,6 @@ impl BrainLoader {
         prompt.push('\n');
     }
 
-    /// Scan the working directory for project directive files and append a
-    /// tiered "Project Directive Files" index to the prompt.
-    ///
-    /// Auto-discovers the directive / rule files of the major AI coding agents
-    /// (Claude Code, Cursor, Windsurf, Cline, Gemini, GitHub Copilot, OpenCode,
-    /// and the cross-tool AGENTS.md convention) in an arbitrary repo root and
-    /// surfaces them as fetchable contextual files. `.cursor/rules`,
-    /// `.claude/rules` and `.clinerules` directories are walked recursively and
-    /// their frontmatter classifies each rule into always / conditional /
-    /// on-demand tiers (see `crate::directives`).
-    ///
-    /// Filenames-only index (not full content injection), so it's cheap and
-    /// survives compaction since the preamble rebuilds every turn. The agent
-    /// reads them on demand via `read_file`.
-    ///
-    /// `working_dir` arrives tilde-collapsed (`~/...`) per the `RuntimeInfo`
-    /// contract, so it MUST be expanded before any filesystem op. Gated on
-    /// existence: nothing is added when no directive files are found.
     fn push_project_directives(&self, prompt: &mut String, working_dir: Option<&str>) {
         let Some(wd) = working_dir else {
             return;
@@ -682,26 +531,8 @@ impl BrainLoader {
     }
 }
 
-/// Header that opens the Runtime Info block in a rendered brain. Shared by the
-/// render sites and by [`split_runtime_suffix`] so the prompt-cache split can't
-/// drift from what's actually rendered (#658).
 pub const RUNTIME_INFO_HEADER: &str = "--- Runtime Info ---";
 
-/// Split a rendered system brain into its byte-stable cacheable prefix and the
-/// volatile Runtime Info suffix.
-///
-/// Returns `(stable_prefix, Some(runtime_block))` when the block is present,
-/// else `(brain, None)`. The suffix runs from [`RUNTIME_INFO_HEADER`] to the
-/// FIRST blank line after it — which, by construction of [`push_runtime_info`],
-/// falls right after the `Current date` line (the volatile PER-SESSION
-/// lines: model / provider / working directory / home / date). The blank
-/// line is emitted by `push_known_paths`'s leading newline, so everything from
-/// `Known paths` onward — the profile home and compiled features, which are
-/// per-INSTANCE constant, not per-session — stays in the CACHED prefix. That is
-/// the intended split: only genuinely per-session lines ride uncached (#658),
-/// while per-instance constants keep caching. The boundary is locked by a
-/// regression test (#681); do NOT add a per-session value to `push_known_paths`
-/// without moving it above this cut, or it will silently break the cache.
 pub fn split_runtime_suffix(brain: &str) -> (String, Option<String>) {
     let Some(start) = brain.find(RUNTIME_INFO_HEADER) else {
         return (brain.to_string(), None);
@@ -725,19 +556,11 @@ pub fn split_runtime_suffix(brain: &str) -> (String, Option<String>) {
     (stable, Some(block))
 }
 
-/// Strip the FOLLOW-UP SUGGESTIONS paragraph from a rendered brain (#129,
-/// owner-approved 2026-09-08). Headless sessions have `suggest_options`
-/// removed from the registry (and hard-error as a backstop), so the preamble
-/// paragraph instructing the model to call it must not ride along. The
-/// paragraph is one logical block in `BRAIN_PREAMBLE`: its header line plus
-/// the paragraph body, terminated by the next blank line. Brains without the
-/// paragraph (already stripped, or custom templates) are returned unchanged.
 pub fn strip_followup_suggestions(brain: &str) -> String {
     const HEADER: &str = "FOLLOW-UP SUGGESTIONS — optional, end of turn:";
     let Some(start) = brain.find(HEADER) else {
         return brain.to_string();
     };
-    // End of paragraph = next blank line after the header line.
     let after_header = start + HEADER.len();
     let end = brain[after_header..]
         .find("\n\n")
@@ -750,20 +573,10 @@ pub fn strip_followup_suggestions(brain: &str) -> String {
     out
 }
 
-/// Marker line identifying the Telegram channel capabilities block (fork
-/// #295, upstream #1773). Also the first line of
-/// [`telegram_channel_capabilities`]; use [`has_telegram_channel_capabilities`]
-/// to test a rendered brain for it.
 pub const TELEGRAM_CHANNEL_CAPABILITIES_MARKER: &str = "--- TELEGRAM CHANNEL CAPABILITIES ---";
 
-/// Marker line identifying the generic channel file-delivery block (#1773),
-/// injected for channel-bound sessions whose channel has no renderer
-/// capabilities block of its own yet.
 pub const CHANNEL_FILE_DELIVERY_MARKER: &str = "--- CHANNEL FILE DELIVERY ---";
 
-/// Body of the Telegram capabilities block (everything after the marker
-/// line): renderer facts verified against the Telegram rich renderer, plus
-/// the #1773 file-delivery directive.
 const TELEGRAM_CHANNEL_CAPABILITIES_BODY: &str = "\
 - Mermaid diagrams: native rendering; prefer vertical layouts (tag the fence exactly ```mermaid, no suffix, then open the body with flowchart TD or sequenceDiagram for multi-actor flows).
 - Markdown tables: GFM tables rendered natively as rich Telegram tables (header on own line, blank line before, delimiter row).
@@ -775,40 +588,27 @@ inline_markdown_documents is on, since some clients cannot open one that is
 inlined in a rich message. Write only the link and never prefix it with 📎 yourself: the marker is added for you, and a prefix of your own renders it twice. A delivered file's marker becomes a t.me link to the message that carries the document where the chat kind has one (supergroup, topic, channel); a private chat keeps the plain marker. A target that does not resolve stays as plain text in the reply, so a link to a file that is not there still reads as a link.
 - Renderer condition: the lines above describe the native rich plane, gated on [channels.telegram] rich_messages (default true). With it off, replies fall to the HTML plane: bold, code and links still style and tables reflow as aligned monospace grids, but there are no native Telegram tables, no blockquote blocks and no inline diagram rendering; check the flag before promising native formatting.";
 
-/// The #1773 file-delivery directive, shared by both capability blocks: a
-/// channel user has no filesystem access, so "tell the user the path"
-/// delivers nothing they can open. Research/report files ride the channel
-/// itself, before the final text (the ORDERING preamble owns the timing).
 const CHANNEL_FILE_DELIVERY_BODY: &str = "\
 - Report/research files: when a task produces a report or research .md file, post the result in the chat AND attach the file to this channel as part of the reply (files before the final text). Naming the path alone delivers nothing to a channel user.";
 
-/// The Telegram channel capabilities preamble injected into the system brain
-/// of a session bound to the Telegram channel (fork #295, upstream #1773).
 pub fn telegram_channel_capabilities() -> String {
     format!(
         "{TELEGRAM_CHANNEL_CAPABILITIES_MARKER}\n{TELEGRAM_CHANNEL_CAPABILITIES_BODY}\n{CHANNEL_FILE_DELIVERY_BODY}"
     )
 }
 
-/// The generic channel file-delivery block for channel-bound sessions whose
-/// channel does not (yet) carry renderer capability lines (#1773).
 pub fn channel_file_delivery_capabilities() -> String {
     format!("{CHANNEL_FILE_DELIVERY_MARKER}\n{CHANNEL_FILE_DELIVERY_BODY}")
 }
 
-/// True when `brain` already carries the Telegram capabilities block.
 pub fn has_telegram_channel_capabilities(brain: &str) -> bool {
     brain.contains(TELEGRAM_CHANNEL_CAPABILITIES_MARKER)
 }
 
-/// True when `brain` already carries the generic file-delivery block.
 pub fn has_channel_file_delivery(brain: &str) -> bool {
     brain.contains(CHANNEL_FILE_DELIVERY_MARKER)
 }
 
-/// Insert `block` into a rendered brain before the `--- Runtime Info ---`
-/// section (or at the end if Runtime Info is not present). Idempotent per
-/// `marker`: a brain already carrying it is returned unchanged.
 fn insert_before_runtime_info(brain: &str, block: &str, marker: &str) -> String {
     if brain.contains(marker) {
         return brain.to_string();
@@ -835,8 +635,6 @@ fn insert_before_runtime_info(brain: &str, block: &str, marker: &str) -> String 
     }
 }
 
-/// Inject the Telegram channel capabilities block into a rendered brain
-/// (fork #295, upstream #1773). Idempotent.
 pub fn inject_telegram_channel_capabilities(brain: &str) -> String {
     insert_before_runtime_info(
         brain,
@@ -845,8 +643,6 @@ pub fn inject_telegram_channel_capabilities(brain: &str) -> String {
     )
 }
 
-/// Inject the generic channel file-delivery block into a rendered brain
-/// (#1773). Idempotent.
 pub fn inject_channel_file_delivery(brain: &str) -> String {
     insert_before_runtime_info(
         brain,
@@ -855,11 +651,6 @@ pub fn inject_channel_file_delivery(brain: &str) -> String {
     )
 }
 
-/// Per-session channel awareness (#1773): Telegram-bound sessions get the
-/// renderer capabilities block (fork #295); any other channel-bound session
-/// gets the file-delivery block; unbound (TUI, cron) sessions get neither.
-/// `telegram_bound` should come from the Telegram ownership state,
-/// `channel_bound` from the generic channel-ownership probe.
 pub fn inject_channel_capabilities(
     brain: &str,
     telegram_bound: bool,
@@ -874,32 +665,13 @@ pub fn inject_channel_capabilities(
     }
 }
 
-/// Runtime information injected into the system brain.
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInfo {
     pub model: Option<String>,
     pub provider: Option<String>,
-    /// Pre-collapsed via `tools::error::collapse_home` so `$HOME` is
-    /// rendered as `~/...` — saves tokens AND keeps the username out
-    /// of every prompt's cache key. Callers MUST call `collapse_home`
-    /// before stuffing a real path here.
     pub working_directory: Option<String>,
 }
 
-/// Rewrite the `Model:` and `Provider:` lines inside the `--- Runtime Info ---`
-/// section of a rendered brain with the session's resolved values.
-///
-/// The brain is rendered from a `RuntimeInfo` snapshot frozen at startup, so
-/// it carries the DEFAULT provider's name and model. A session that swapped
-/// providers afterwards (per-session `/models` pick, channel provider sync,
-/// sticky fallback) keeps sending that stale pair in its prompt, and the model
-/// mis-reports what it is running on when asked. Every display surface already
-/// resolves through `provider_model_for_session()`; this makes the prompt do
-/// the same at injection time.
-///
-/// Only the Runtime Info section is touched: `Model:`/`Provider:` occurrences
-/// elsewhere (brain files, memories) stay intact. No-op when the section or
-/// the lines are absent (cron daemon path renders without runtime info).
 pub fn override_runtime_model_provider(brain: &str, model: &str, provider: &str) -> String {
     const MARKER: &str = "--- Runtime Info ---";
     if !brain.contains(MARKER) {
@@ -925,18 +697,6 @@ pub fn override_runtime_model_provider(brain: &str, model: &str, provider: &str)
     out
 }
 
-/// Rewrite the `Working directory:` line inside the `--- Runtime Info ---`
-/// section with the session's own cwd (#703).
-///
-/// The brain renders from a single global cwd, but the working directory is
-/// per-session: two sessions can run concurrently in different directories.
-/// Without this, a background session's `cd` leaks into the foreground session's
-/// prompt (Runtime Info tells the model the wrong directory, relative paths
-/// resolve there). Mirrors `override_runtime_model_provider`: only the Runtime
-/// Info section is touched, no-op when the section or line is absent. `wd` must
-/// already be tilde-collapsed (via `collapse_home`), matching how the line is
-/// rendered, so this stays inside the uncached per-session suffix and never
-/// invalidates the cached prefix.
 pub fn override_runtime_working_directory(brain: &str, wd: &str) -> String {
     const MARKER: &str = "--- Runtime Info ---";
     if !brain.contains(MARKER) {
@@ -960,13 +720,6 @@ pub fn override_runtime_working_directory(brain: &str, wd: &str) -> String {
     out
 }
 
-/// Render the Runtime Info block: model / provider / working directory (+ home
-/// anchor), OpenCrabs version, OS, current date, known paths, and compiled
-/// features. Shared by both `build_system_brain` and `build_core_brain` so they
-/// can't drift and BOTH surface compiled features + known paths — the headless
-/// `build_system_brain` path used to omit them (#671). This block is the
-/// volatile suffix `split_runtime_suffix` pulls out of the cached prefix (#658),
-/// so per-session values here don't invalidate the cached brain.
 fn push_runtime_info(prompt: &mut String, runtime_info: Option<&RuntimeInfo>) {
     let Some(info) = runtime_info else {
         return;
@@ -983,18 +736,11 @@ fn push_runtime_info(prompt: &mut String, runtime_info: Option<&RuntimeInfo>) {
         prompt.push_str(&format!("Working directory: {}\n", wd));
         push_home_anchor_and_expansion_rule(prompt);
     }
-    // Compile-time version so the agent has ground truth for "what version are
-    // you?" instead of hallucinating (#183).
     prompt.push_str(&format!(
         "OpenCrabs version: v{}\n",
         env!("CARGO_PKG_VERSION")
     ));
     prompt.push_str(&format!("OS: {}\n", std::env::consts::OS));
-    // Date-only timestamp (YYYY-MM-DD (UTC)). Per #693, the system prompt is
-    // sent as a single string (system_suffix = None) across all providers to
-    // keep tool-calling reliable. Placing second-granular time here busts prefix
-    // caching across turns. Moving live time-of-day awareness to message-tail
-    // markers (#153) allows the system prompt to stay byte-stable for 24 hours.
     prompt.push_str(&format!(
         "Current date: {} (UTC)\n",
         chrono::Utc::now().format("%Y-%m-%d")
@@ -1004,22 +750,6 @@ fn push_runtime_info(prompt: &mut String, runtime_info: Option<&RuntimeInfo>) {
     prompt.push('\n');
 }
 
-/// Append the home-anchor + tilde-expansion rule directly under the
-/// `Working directory:` line.
-///
-/// The 2026-04-26 regression: collapsing `$HOME → ~` in the prompt
-/// also stripped the literal username (e.g. `adolfousierstudio`) the
-/// model used to parrot back when constructing absolute paths. With
-/// nothing to copy from, the model started inventing one — typically
-/// the user's first name from git config (`/Users/adolfo/...`),
-/// breaking every shell command that needed an absolute path.
-///
-/// The fix is two short lines:
-///
-/// 1. Anchor `~` to the literal home so the model has ground truth if
-///    it ever needs to expand it (defense in depth).
-/// 2. Tell the model not to expand it itself — the shell handles `~`,
-///    so passing `~/foo` to bash always works.
 fn push_home_anchor_and_expansion_rule(prompt: &mut String) {
     if let Some(home) = dirs::home_dir().and_then(|p| p.to_str().map(String::from)) {
         prompt.push_str(&format!(
@@ -1034,16 +764,6 @@ fn push_home_anchor_and_expansion_rule(prompt: &mut String) {
     );
 }
 
-/// List of OpenCrabs features compiled into this binary. Built at
-/// runtime from `cfg!(feature = "...")` checks against every feature
-/// declared in `Cargo.toml::[features]`. Used to teach the agent
-/// what it already has — without this, newly-onboarded users get
-/// told "let me implement local STT from scratch" when local-stt is
-/// already a default feature with a working backend.
-///
-/// If you add a new feature to `Cargo.toml`, add it here too — the
-/// `prompt_compiled_features_test::all_cargo_features_are_listed`
-/// sentinel will fail otherwise.
 pub(crate) fn compiled_features() -> Vec<&'static str> {
     let mut out = Vec::new();
     if cfg!(feature = "telegram") {
@@ -1091,11 +811,6 @@ pub(crate) fn compiled_features() -> Vec<&'static str> {
     out
 }
 
-/// Append the "Built-in features" line that surfaces what's compiled
-/// into this binary so the agent reaches for existing capabilities
-/// instead of writing new ones from scratch (issue: new user asked
-/// for "local STT/TTS implementation" and the agent started coding
-/// when both are default features with working backends).
 pub(crate) fn push_compiled_features(prompt: &mut String) {
     let features = compiled_features();
     if features.is_empty() {
@@ -1114,34 +829,8 @@ pub(crate) fn push_compiled_features(prompt: &mut String) {
     ));
 }
 
-/// Append a "Known paths" section to the runtime info so when the
-/// user says "check the logs" the agent knows EXACTLY where to look
-/// instead of grepping random places in the working directory.
-///
-/// All paths are anchored under `~/.opencrabs/` (the same root the
-/// home-anchor line teaches the agent to expand to). We list the
-/// surfaces the agent reaches for repeatedly:
-/// - logs (rotated daily; the agent always wants today's file)
-/// - config & keys (when the user asks about settings)
-/// - brain files (already enumerated elsewhere but listed here as
-///   the canonical disk path)
-/// - in-flight plans (per-session JSON the plan tool persists)
-///
-/// Keep this list short. Anything that's not a recurring user
-/// question stays out; the goal is "next time you're told 'check
-/// the logs' you don't grep .git/".
 pub(crate) fn push_known_paths(prompt: &mut String) {
-    // Anchor EVERY path on the active profile's home, not a hardcoded
-    // `~/.opencrabs/`. Under `-p devops` the home is
-    // `~/.opencrabs/profiles/devops/`, so config/keys/logs all live there —
-    // telling the agent the default root made it edit the wrong profile's
-    // config when asked to change settings.
-    // Collapse to `~/…` so default renders `~/.opencrabs/` and a profile
-    // renders `~/.opencrabs/profiles/<name>/` — readable and profile-correct.
     let home = crate::tools::error::collapse_home(&crate::config::opencrabs_home());
-    // Always state the profile — including the default. A missing statement
-    // (the old `None => ""`) left the agent unable to answer "which profile am
-    // I?" on the default instance.
     let profile_note = match crate::config::profile::active_profile() {
         Some(name) => format!(
             " (this instance runs under profile '{name}' — the paths below are \

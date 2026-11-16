@@ -1,26 +1,3 @@
-//! The Discord and Slack adapters.
-//!
-//! Both are **polling** adapters. A gateway (Discord) or a socket (Slack) would deliver
-//! the events as they happen, and both would be more responsive; both are also a great
-//! deal of protocol, and a protocol that is subtly wrong fails *quietly* — the bot simply
-//! never answers. Polling is dull and it is honest: the messages that arrive are the
-//! messages that are there.
-//!
-//! The cost of polling is latency and a rate limit, and both are handled: the poll
-//! interval is bounded, and the responses carry the identifiers the next poll compares
-//! against, so a message is delivered once.
-//!
-//! # The Discord adapter
-//!
-//! `GET /channels/{channel_id}/messages` returns the most recent messages, newest
-//! first. The adapter remembers the highest message id it has seen and only reports the
-//! ones above it.
-//!
-//! # The Slack adapter
-//!
-//! `GET /conversations.history` returns the most recent messages of a conversation. The
-//! adapter remembers the timestamp of the newest one and only reports the ones after it.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use serde_json::{json, Value};
@@ -28,18 +5,14 @@ use serde_json::{json, Value};
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
 
-/// The Discord adapter.
 pub struct DiscordAdapter {
     client: reqwest::Client,
     token: String,
-    /// The channels to watch.
     channels: Vec<String>,
-    /// The newest message id seen per channel.
     last_seen: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl DiscordAdapter {
-    /// An adapter that watches the given channels.
     pub fn new(token: impl Into<String>, channels: Vec<String>) -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -49,12 +22,10 @@ impl DiscordAdapter {
         }
     }
 
-    /// The API URL of a path.
     fn api(&self, path: &str) -> String {
         format!("https://discord.com/api/v10{path}")
     }
 
-    /// The messages of a channel that have not been seen.
     async fn channel_messages(&self, channel_id: &str) -> Result<Vec<Value>, ChannelError> {
         let url = self.api(&format!("/channels/{channel_id}/messages?limit=20"));
         let response = self
@@ -105,8 +76,6 @@ impl ChannelAdapter for DiscordAdapter {
         let mut messages = Vec::new();
         for channel_id in &self.channels {
             let entries = self.channel_messages(channel_id).await?;
-            // The API returns the newest first, so the oldest unseen message is the last
-            // one above the watermark.
             let mut ordered = entries;
             ordered.reverse();
             for entry in ordered {
@@ -213,18 +182,14 @@ impl ChannelAdapter for DiscordAdapter {
     }
 }
 
-/// The Slack adapter.
 pub struct SlackAdapter {
     client: reqwest::Client,
     token: String,
-    /// The conversations to watch.
     channels: Vec<String>,
-    /// The timestamp of the newest message seen per conversation.
     last_seen: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl SlackAdapter {
-    /// An adapter that watches the given conversations.
     pub fn new(token: impl Into<String>, channels: Vec<String>) -> Self {
         Self {
             client: reqwest::Client::new(),
@@ -234,12 +199,10 @@ impl SlackAdapter {
         }
     }
 
-    /// The API URL of a method.
     fn api(&self, method: &str) -> String {
         format!("https://slack.com/api/{method}")
     }
 
-    /// The messages of a conversation that have not been seen.
     async fn conversation_history(&self, channel_id: &str) -> Result<Vec<Value>, ChannelError> {
         let response = self
             .client
@@ -304,7 +267,6 @@ impl ChannelAdapter for SlackAdapter {
         let mut messages = Vec::new();
         for channel_id in &self.channels {
             let entries = self.conversation_history(channel_id).await?;
-            // The API returns the newest first.
             let mut ordered = entries;
             ordered.reverse();
             for entry in ordered {
@@ -331,7 +293,6 @@ impl ChannelAdapter for SlackAdapter {
                 if text.trim().is_empty() {
                     continue;
                 }
-                // A bot's own message must not come back as an instruction.
                 if entry.get("bot_id").and_then(Value::as_str).is_some() {
                     continue;
                 }
@@ -443,7 +404,6 @@ mod tests {
         assert!(matches!(health, ChannelHealth::Unavailable { .. }));
     }
 
-    /// A tiny blocking helper, so the test does not need an async runtime.
     fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

@@ -1,5 +1,3 @@
-//! team_broadcast tool — send a message to all running agents in a team.
-
 use super::manager::TeamManager;
 use crate::tools::error::{Result, ToolError};
 use crate::tools::subagent::manager::SubAgentManager;
@@ -8,7 +6,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Tool that broadcasts a message to all running agents in a team.
 pub struct TeamBroadcastTool {
     subagent_manager: Arc<SubAgentManager>,
     team_manager: Arc<TeamManager>,

@@ -1,12 +1,9 @@
-//! Environment variable API key resolution.
-
 use std::path::PathBuf;
 
 #[must_use]
 pub fn get_api_key_env_vars(provider: &str) -> Option<Vec<&'static str>> {
     match provider {
         "github-copilot" => Some(vec!["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]),
-        // ANTHROPIC_OAUTH_TOKEN takes precedence over ANTHROPIC_API_KEY.
         "anthropic" => Some(vec!["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]),
         other => {
             let env_var = match other {
@@ -42,8 +39,6 @@ pub fn get_api_key_env_vars(provider: &str) -> Option<Vec<&'static str>> {
     }
 }
 
-/// Find configured env vars for a provider. Ambient credential sources (AWS profiles, Google ADC)
-/// are intentionally excluded; see `get_env_api_key`.
 pub fn find_env_keys(provider: &str) -> Option<Vec<String>> {
     let env_vars = get_api_key_env_vars(provider)?;
     let found: Vec<String> = env_vars
@@ -58,8 +53,6 @@ pub fn find_env_keys(provider: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Get an API key for a provider from known environment variables. Returns the sentinel
-/// "<authenticated>" for ambient credential sources (Google Vertex ADC, Amazon Bedrock profiles).
 #[must_use]
 pub fn get_env_api_key(provider: &str) -> Option<String> {
     if let Some(keys) = find_env_keys(provider) {

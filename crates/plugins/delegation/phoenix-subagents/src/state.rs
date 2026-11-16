@@ -1,55 +1,21 @@
-//! The subagent lifecycle state machine.
-//!
-//! A subagent run walks one path from creation to close:
-//!
-//! ```text
-//! created -> routed -> authorized -> ready -> running -> verifying
-//!     -> completed -> closed
-//! ```
-//!
-//! with `failed` and `cancelled` reachable from any live state, `paused` as a
-//! hold that releases back to `running`, and `resumed` as the re-entry that
-//! takes a finished-but-not-closed run back to `running`. Only the runtime may
-//! transition a run; the table here is the single authority on what is legal,
-//! and every transition is recorded as an event by the caller.
-//!
-//! `closed` is the state every run ends in exactly once. Closing releases the
-//! run's budget slots and makes the record immutable history; a closed run can
-//! be listed and inspected but never executed, resumed or cancelled again.
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{SubagentError, SubagentResult};
 
-/// Lifecycle state of one subagent run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubagentState {
-    /// The spawn request was accepted and the record persisted. Nothing runs yet.
     Created,
-    /// A strategy routed the run: profile, model route and execution mode chosen.
     Routed,
-    /// The budget was intersected with the parent's and the toolset narrowed.
     Authorized,
-    /// Queued behind the runtime's concurrency limit; a permit will start it.
     Ready,
-    /// An executor holds the run and is working.
     Running,
-    /// The executor returned and a verifier is judging the result.
     Verifying,
-    /// The result was promoted. The run stays resumable until it is closed.
     Completed,
-    /// The executor reported a failure. Resumable until closed.
     Failed,
-    /// A cancellation (own, parent cascade or close) ended the run. Resumable
-    /// until closed, because a cancelled run may still hold useful context.
     Cancelled,
-    /// A human or an operator policy parked the run; `resume` or `cancel` moves it.
     Paused,
-    /// The run was taken up again after `completed`, `failed`, `cancelled` or
-    /// `paused`. Its history stays; a new attempt begins.
     Resumed,
-    /// Terminal history. Immutable, non-executable, non-resumable.
     Closed,
 }
 
@@ -89,7 +55,6 @@ impl SubagentState {
         })
     }
 
-    /// The complete, explicit transition table. Anything not listed is refused.
     pub fn allowed_targets(&self) -> &'static [SubagentState] {
         match self {
             SubagentState::Created => &[
@@ -143,13 +108,10 @@ impl SubagentState {
         }
     }
 
-    /// Whether the transition is legal.
     pub fn can_transition_to(&self, next: SubagentState) -> bool {
         self.allowed_targets().contains(&next)
     }
 
-    /// Whether the run holds budget slots: it is live enough that its slots must
-    /// not be handed to another child.
     pub fn holds_budget(&self) -> bool {
         matches!(
             self,
@@ -163,8 +125,6 @@ impl SubagentState {
         )
     }
 
-    /// Whether a `resume` may pick the run back up: finished or stopped, but
-    /// history not yet sealed by a close.
     pub fn is_resumable(&self) -> bool {
         matches!(
             self,
@@ -175,17 +135,14 @@ impl SubagentState {
         )
     }
 
-    /// Whether the run reached its final history state.
     pub fn is_terminal(&self) -> bool {
         matches!(self, SubagentState::Closed)
     }
 
-    /// Whether the run produced a result worth collecting.
     pub fn has_result(&self) -> bool {
         matches!(self, SubagentState::Completed)
     }
 
-    /// Validate and describe one transition, or name the refusal.
     pub fn transition(&self, next: SubagentState) -> SubagentResult<SubagentState> {
         if self.can_transition_to(next) {
             Ok(next)

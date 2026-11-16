@@ -1,5 +1,3 @@
-//! Durable lane registry under `$CODEWHALE_HOME/lanes/`.
-
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -12,7 +10,6 @@ use crate::runtime::RuntimeBackendKind;
 const LANES_SUBDIR: &str = "lanes";
 const LOGS_SUBDIR: &str = "logs";
 
-/// Lifecycle status for a running workflow instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaneStatus {
@@ -39,20 +36,10 @@ impl LaneStatus {
     }
 }
 
-/// Result of an attempted terminal transition.
-///
-/// The caller needs all three cases distinguished to report a truthful
-/// receipt: "I stopped it", "it was already terminal", and "it moved on since
-/// you read it, so I refused". Collapsing them into a bool made a concurrent
-/// stop by another process indistinguishable from our own transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalTransition {
-    /// This call performed the active -> terminal transition.
     Transitioned,
-    /// The record was already terminal; nothing changed.
     AlreadyTerminal,
-    /// The caller pinned a lifecycle generation and the record has moved on.
-    /// Nothing was changed and no backend teardown ran.
     FenceMismatch { observed: u64 },
 }
 
@@ -63,7 +50,6 @@ impl TerminalTransition {
     }
 }
 
-/// One lane record: a running (or completed) workflow instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaneRecord {
     pub id: String,
@@ -77,30 +63,22 @@ pub struct LaneRecord {
     pub goal: Option<String>,
     pub runtime: RuntimeBackendKind,
     pub status: LaneStatus,
-    /// Monotonic durable lifecycle sequence used by Work Graph reconciliation.
     #[serde(default)]
     pub lifecycle_seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// tmux session name when `runtime == tmux`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmux_session: Option<String>,
-    /// Explicit tmux server socket used for this Lane. Pinning the socket keeps
-    /// start/attach/stop/reconcile in the same server namespace even when
-    /// `TMUX_TMPDIR` or the caller environment changes between commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmux_socket: Option<PathBuf>,
-    /// Absolute path to the stream-json / NDJSON journal for this lane.
     pub log_path: PathBuf,
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_at: Option<String>,
-    /// Optional human-readable attach target (e.g. `tmux attach -t …`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attach_target: Option<String>,
-    /// Worktree cleanup TTL in seconds (None = no auto-cleanup).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_ttl_secs: Option<u64>,
 }
@@ -116,23 +94,14 @@ impl LaneRecord {
     }
 }
 
-/// Registry root: `$CODEWHALE_HOME/lanes`.
 pub fn lanes_dir() -> Result<PathBuf> {
     crate::config_shim::ensure_state_dir(LANES_SUBDIR)
 }
 
-/// Where the Lane registry *would* live, without creating it.
-///
-/// [`lanes_dir`] creates the directory as a side effect, which makes it
-/// useless for answering "is there a durable Lane registry?" — a read-only
-/// status surface must not conjure the store it is reporting on. Availability
-/// probing goes through this instead (see [`crate::control::ControlContext`]).
 pub fn lane_registry_root() -> Result<PathBuf> {
     Ok(crate::config_shim::codewhale_home()?.join(LANES_SUBDIR))
 }
 
-/// A lane id names files under the registry root, so it must be a plain
-/// name: ASCII letters, digits, `-` and `_` only.
 fn checked_lane_id(id: &str) -> Result<()> {
     let plain = !id.is_empty()
         && id.len() <= 128
@@ -143,19 +112,16 @@ fn checked_lane_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Persist and load lane records.
 #[derive(Debug, Clone)]
 pub struct LaneRegistry {
     root: PathBuf,
 }
 
 impl LaneRegistry {
-    /// Open the default registry under `$CODEWHALE_HOME/lanes`.
     pub fn open_default() -> Result<Self> {
         Self::open(lanes_dir()?)
     }
 
-    /// Open a registry at an explicit root (tests / custom homes).
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         fs::create_dir_all(&root)
@@ -181,7 +147,6 @@ impl LaneRegistry {
         self.logs_dir().join(format!("{id}.ndjson"))
     }
 
-/// Pluggable backend for durable lane state (SurrealDB `lane_state` in host runtimes).
 pub trait LaneStateBackend: Send + Sync {
     fn save(&self, record: &LaneRecord) -> Result<()>;
     fn load(&self, id: &str) -> Result<Option<LaneRecord>>;
@@ -262,7 +227,6 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         Ok(records)
     }
 
-    /// Create a pending lane.
     pub fn create_pending(
         &self,
         workflow: Option<String>,
@@ -297,23 +261,10 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         Ok(record)
     }
 
-    /// Atomically promote a Pending Lane to Running.
-    ///
-    /// A concurrent `lane stop` is allowed to win while a backend is still
-    /// launching. In that case this returns `false`, reloads the terminal
-    /// record, and the backend must tear down any process it just created.
     pub fn mark_running_if_pending(&self, record: &mut LaneRecord) -> Result<bool> {
         self.mark_running_if_pending_with(record, || Ok(()), || Ok(()))
     }
 
-    /// Atomically launch backend state and promote a Pending Lane to Running.
-    ///
-    /// The per-Lane lock spans the durable Pending check, `before_transition`,
-    /// and the Running save. A concurrent stop therefore either wins before
-    /// launch (and this returns `false` without calling the closure) or waits
-    /// until the Running record is visible. Backend metadata is first saved in
-    /// the Pending record so a failed final save still leaves enough data for
-    /// a later stop. `rollback` is attempted if that final save fails.
     pub fn mark_running_if_pending_with<Start, Rollback>(
         &self,
         record: &mut LaneRecord,
@@ -336,9 +287,6 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         }
         record.lifecycle_seq = current.lifecycle_seq.max(1);
 
-        // `record` carries backend metadata (tmux session, worktree, attach
-        // target) populated during launch. Persist it while still Pending so
-        // a failed launch/final save remains discoverable and stoppable.
         record.status = LaneStatus::Pending;
         record.stopped_at = None;
         self.save(record)?;
@@ -360,12 +308,6 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         Ok(true)
     }
 
-    /// Atomically transition an active Lane to a terminal state.
-    ///
-    /// Detached tmux reconciliation, an explicit stop, and a second status
-    /// reader can race in separate CLI processes. Serialize those terminal
-    /// decisions on a per-Lane advisory lock, reload the live record under the
-    /// lock, and only let the first active -> terminal transition win.
     pub fn mark_terminal_if_active(
         &self,
         record: &mut LaneRecord,
@@ -374,12 +316,6 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         self.mark_terminal_if_active_with(record, status, |_| Ok(()))
     }
 
-    /// Atomically perform backend teardown and transition an active Lane.
-    ///
-    /// `before_transition` runs while holding the per-Lane lifecycle lock.
-    /// If teardown fails, the record remains active. This keeps a failed tmux
-    /// kill from being persisted as Stopped and prevents cleanup racing a
-    /// concurrent reconciliation decision.
     pub fn mark_terminal_if_active_with<F>(
         &self,
         record: &mut LaneRecord,
@@ -393,17 +329,6 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
             .map(TerminalTransition::transitioned)
     }
 
-    /// [`mark_terminal_if_active_with`] with an optional lifecycle fence.
-    ///
-    /// `expected_lifecycle_seq` is evaluated **after** the live record is
-    /// reloaded under the per-Lane advisory lock, not by the caller before it.
-    /// A pre-lock check is a TOCTOU: another process can transition the record
-    /// between the caller's read and this write, and the caller would then act
-    /// on a generation it never observed. Checking here means a stale fence
-    /// refuses without running `before_transition`, so no backend teardown
-    /// happens for a run the caller did not actually target.
-    ///
-    /// [`mark_terminal_if_active_with`]: Self::mark_terminal_if_active_with
     pub fn mark_terminal_if_active_fenced<F>(
         &self,
         record: &mut LaneRecord,
@@ -424,7 +349,6 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
             .map_err(|e| anyhow::anyhow!("lock lane record {}: {e}", record.id))?;
 
         let mut current = self.load(&record.id)?;
-        // Fence first: a mismatched generation must not run backend teardown.
         if let Some(expected) = expected_lifecycle_seq
             && expected != current.lifecycle_seq
         {

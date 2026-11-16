@@ -1,8 +1,3 @@
-//! The Anthropic (Claude Pro/Max) OAuth flow: the PKCE request, the
-//! localhost callback server raced against the manual paste, the JSON
-//! token exchange, and the refresh. The TS flow doubles its PKCE
-//! verifier as the OAuth `state` — kept for wire parity.
-
 use std::time::Duration;
 
 use serde_json::json;
@@ -13,21 +8,16 @@ use super::pkce::generate_pkce;
 use super::provider_http::{ProviderHttp, ProviderHttpMethod, ProviderHttpRequest};
 use super::types::{OAuthLoginUi, OAuthPrompt};
 
-/// TS stores the id base64-encoded; the decoded value is the wire
-/// value.
 pub const ANTHROPIC_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
 const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 pub const DEFAULT_TOKEN_TIMEOUT_MS: u64 = 30_000;
 const EXPIRY_SKEW_MS: i64 = 5 * 60 * 1000;
-/// The refresh runs under the auth store's file lock, which a peer declares stale after 10 seconds;
-/// the request must fit inside that window.
 pub const REFRESH_TIMEOUT_MS: u64 = 8_000;
 const AUTH_INSTRUCTIONS: &str =
     "Complete login in your browser. If the browser is on another machine, paste the final redirect URL here.";
 const PROMPT_MESSAGE: &str = "Paste the authorization code or full redirect URL:";
-/// The cancel error the driving surface maps to the silent cancelled outcome.
 pub const LOGIN_CANCELLED: &str = "Login cancelled";
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -35,17 +25,9 @@ const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub struct AnthropicCredentials {
     pub access: String,
     pub refresh: String,
-    /// Wall-clock epoch milliseconds.
     pub expires: i64,
 }
 
-/// Race the browser callback against the manual paste, exchange the
-/// code, and return the credentials to persist.
-///
-/// # Errors
-///
-/// Returns an error when the port cannot be bound, the login is cancelled
-/// ([`LOGIN_CANCELLED`]), the paste mismatches, or the exchange fails.
 pub async fn login_anthropic(
     http: &dyn ProviderHttp,
     ui: &dyn OAuthLoginUi,
@@ -58,9 +40,6 @@ pub async fn login_anthropic(
     login_with_server(http, ui, &server, &verifier, &challenge).await
 }
 
-/// The flow after the bind: present the URL, race the callback against
-/// the paste, exchange the code. `server` listens with `verifier` as
-/// its state.
 async fn login_with_server(
     http: &dyn ProviderHttp,
     ui: &dyn OAuthLoginUi,
@@ -80,11 +59,6 @@ async fn login_with_server(
     exchange_authorization_code(http, &code, verifier).await
 }
 
-/// Refresh an expired credential.
-///
-/// # Errors
-///
-/// Returns an error when the token refresh fails.
 pub async fn refresh_anthropic_token(
     http: &dyn ProviderHttp,
     refresh_token: &str,
@@ -138,8 +112,6 @@ async fn wait_for_code(
         }
     };
     tokio::pin!(manual_answer);
-    // The browser redirect wins over a late manual paste: the manual
-    // answer only cancels the server's wait (TS `server.cancelWait`).
     let wait = server.wait_for_code();
     tokio::pin!(wait);
     let mut tick = tokio::time::interval(CANCEL_POLL_INTERVAL);
@@ -183,9 +155,7 @@ async fn wait_for_code(
 }
 
 enum RaceOutcome {
-    /// The code, or `None` on a settled-empty wait.
     Callback(Option<CallbackCode>),
-    /// The paste input, or `None` when cancelled.
     Manual(Option<String>),
 }
 
@@ -247,7 +217,6 @@ struct TokenResponse {
 }
 
 fn credentials_from(token: TokenResponse) -> AnthropicCredentials {
-    // Saturating: a hostile `expires_in` must not overflow the sum.
     AnthropicCredentials {
         access: token.access,
         refresh: token.refresh,
@@ -257,7 +226,6 @@ fn credentials_from(token: TokenResponse) -> AnthropicCredentials {
     }
 }
 
-// Epoch millis fit i64 for ~292 million years.
 #[allow(clippy::cast_possible_truncation)]
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -291,8 +259,6 @@ async fn exchange_authorization_code(
     Ok(credentials_from(token))
 }
 
-/// One JSON token POST through the TS error wrappers (`Error: <message>` heads). A missing field is
-/// this port's explicit error where TS would persist an unusable credential.
 async fn json_token_request(
     http: &dyn ProviderHttp,
     url: &str,
@@ -335,7 +301,6 @@ async fn json_token_request(
         .and_then(serde_json::Value::as_f64)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
         .ok_or_else(|| format!("{label} response missing fields: {json}"))?;
-    // The wire's expires_in is an integer second count read through JSON f64; the i64 truncation is the port's convention.
     #[allow(clippy::cast_possible_truncation)]
     let expires_in_seconds = expires_in as i64;
     Ok(TokenResponse {
@@ -377,9 +342,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::io::AsyncWriteExt as _;
 
-    /// A scripted transport: url -> response, recording every posted
-    /// body. Unknown urls fail the request (the TS suite throws on
-    /// unexpected fetches).
     struct ScriptedHttp {
         responses: HashMap<String, super::super::provider_http::ProviderHttpResponse>,
         requests: Mutex<Vec<(String, String)>>,
@@ -547,8 +509,6 @@ mod tests {
         )])
     }
 
-    /// The flow on a free loopback port (the registered port is `start`'s
-    /// production bind; `a_bound_port_fails_the_start_clearly` pins it).
     async fn login_on_a_free_port(
         http: &ScriptedHttp,
         ui: &ScriptedUi,
@@ -579,7 +539,6 @@ mod tests {
         assert_eq!(param("scope"), SCOPES);
         assert_eq!(param("code_challenge"), "the-challenge");
         assert_eq!(param("code_challenge_method"), "S256");
-        // TS doubles the PKCE verifier as the state.
         assert_eq!(param("state"), "the-verifier");
     }
 
@@ -590,8 +549,6 @@ mod tests {
         let credentials = login_on_a_free_port(&http, &ui).await.unwrap();
         assert_eq!(credentials.access, "the-access");
         assert_eq!(credentials.refresh, "the-refresh");
-        // TS: expires = now + expires_in * 1000 - 5 minutes.
-        // Epoch millis fit i64; the assertion's tolerance covers the cast convention.
         #[allow(clippy::cast_possible_truncation)]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -605,9 +562,7 @@ mod tests {
         assert_eq!(json["client_id"], ANTHROPIC_CLIENT_ID);
         assert_eq!(json["code"], "the-code");
         assert_eq!(json["redirect_uri"], REDIRECT_URI);
-        // The state and the verifier are the same TS secret.
         assert_eq!(json["state"], json["code_verifier"]);
-        // The exchange is narrated (TS `onProgress`).
         assert!(ui
             .progress
             .lock()
@@ -654,7 +609,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreachable_token_endpoint_surfaces_the_transport_error() {
-        // Nothing scripted: the transport fails the request.
         let http = ScriptedHttp::new(Vec::new());
         let error = refresh_anthropic_token(&http, "r-old").await.unwrap_err();
         assert!(
@@ -711,8 +665,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancelled_surface_ends_the_login_between_polls() {
-        // The flag flips when the url lands: the race loop's first
-        // poll-step check ends the flow before any code arrives.
         let http = token_http();
         let mut ui = ScriptedUi::new(Some(ScriptedAnswer::Pending), None);
         ui.cancel_on_auth = true;
@@ -792,7 +744,6 @@ mod tests {
             (Some("the-code".to_string()), None)
         );
         assert_eq!(parse_authorization_input("  "), (None, None));
-        // The bare-code paste substitutes the verifier as the state.
         let parsed = parse_paste("the-code", "the-verifier").unwrap().unwrap();
         assert_eq!(parsed.code, "the-code");
         assert_eq!(parsed.state, "the-verifier");

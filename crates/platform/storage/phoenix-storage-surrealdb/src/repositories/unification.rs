@@ -1,6 +1,3 @@
-//! Unified SurrealDB 4.0 repositories for skills (`skill_doc`), souls (`soul_doc`),
-//! prompt input history (`prompt_history`), and operator preferences (`operator_pref`).
-
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -8,7 +5,6 @@ use surrealdb::types::SurrealValue;
 
 use crate::{engine::value, SurrealEngine};
 
-/// One durable skill document stored in `skill_doc`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq)]
 pub struct SkillDocRecord {
     pub owner_id: String,
@@ -25,7 +21,6 @@ pub struct SkillDocRecord {
     pub embedding: Option<Vec<f32>>,
 }
 
-/// One durable soul or user-persona document stored in `soul_doc`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct SoulDocRecord {
     pub owner_id: String,
@@ -36,7 +31,6 @@ pub struct SoulDocRecord {
     pub version: i64,
 }
 
-/// One prompt input history entry stored in `prompt_history`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct PromptHistoryRecord {
     pub owner_id: String,
@@ -45,7 +39,6 @@ pub struct PromptHistoryRecord {
     pub text: String,
 }
 
-/// One operator preference document stored in `operator_pref`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq)]
 pub struct OperatorPrefRecord {
     pub owner_id: String,
@@ -54,7 +47,6 @@ pub struct OperatorPrefRecord {
     pub payload: serde_json::Value,
 }
 
-/// One read/seen cursor stored in `read_cursor`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct ReadCursorRecord {
     pub owner_id: String,
@@ -63,7 +55,6 @@ pub struct ReadCursorRecord {
     pub seen_at: String,
 }
 
-/// One kernel plugin state record stored in `plugin_state`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct PluginStateRecord {
     pub owner_id: String,
@@ -74,7 +65,6 @@ pub struct PluginStateRecord {
     pub config_json: Option<String>,
 }
 
-/// Prompt or collaboration mode template stored in `prompt_template`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct PromptTemplateRecord {
     pub owner_id: String,
@@ -83,7 +73,6 @@ pub struct PromptTemplateRecord {
     pub body_md: String,
 }
 
-/// Recipe document stored in `recipe_doc` with BM25 search.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct RecipeDocRecord {
     pub owner_id: String,
@@ -95,7 +84,6 @@ pub struct RecipeDocRecord {
     pub params_json: Option<String>,
 }
 
-/// Learning ledger/curator/artifact record stored in `learning_entry`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct LearningEntryRecord {
     pub owner_id: String,
@@ -107,7 +95,6 @@ pub struct LearningEntryRecord {
     pub metadata_json: Option<String>,
 }
 
-/// Generic JSON-backed runtime state row for roaming nodes, workflow gates, or lane state.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
 pub struct KeyedJsonRecord {
     pub key: String,
@@ -122,14 +109,12 @@ fn default_version() -> i64 {
     1
 }
 
-/// Compute a deterministic SHA-256 hex digest for skill content deduplication.
 pub fn content_hash(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     hex::encode(hasher.finalize())
 }
 
-/// Compute a deterministic 384-d L2-normalized feature-hashing embedding for DISKANN hybrid search.
 pub fn deterministic_embedding_384(text: &str) -> Vec<f32> {
     let mut vec = vec![0.0_f32; 384];
     for token in text.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()) {
@@ -148,24 +133,20 @@ pub fn deterministic_embedding_384(text: &str) -> Vec<f32> {
     vec
 }
 
-/// Typed SurrealDB repository for unified disk-to-SurrealDB domain tables.
 #[derive(Clone)]
 pub struct SurrealUnificationRepository {
     engine: SurrealEngine,
 }
 
 impl SurrealUnificationRepository {
-    /// Construct a repository backed by `engine`.
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
 
-    /// Borrow the underlying SurrealDB engine.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
 
-    /// Upsert a skill document, incrementing `active_version` when `source_hash` changes.
     pub async fn upsert_skill_doc(
         &self,
         owner_id: &str,
@@ -217,7 +198,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_skill_doc returned no row".into()))
     }
 
-    /// Fetch one skill document by `(owner_id, slug)`.
     pub async fn get_skill_doc(
         &self,
         owner_id: &str,
@@ -241,7 +221,6 @@ impl SurrealUnificationRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// Search skill documents using SurrealDB `FULLTEXT BM25` (`@0@`).
     pub async fn search_skills_bm25(
         &self,
         owner_id: &str,
@@ -267,7 +246,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Hybrid BM25 + DISKANN cosine vector search over `skill_doc`.
     pub async fn search_skills_hybrid(
         &self,
         owner_id: &str,
@@ -300,7 +278,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert a soul or user-persona document, incrementing `version` on change.
     pub async fn upsert_soul_doc(
         &self,
         owner_id: &str,
@@ -339,7 +316,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_soul_doc returned no row".into()))
     }
 
-    /// Fetch one soul or user-persona document by `(owner_id, kind, scope_id)`.
     pub async fn get_soul_doc(
         &self,
         owner_id: &str,
@@ -365,7 +341,6 @@ impl SurrealUnificationRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// Append one prompt history entry.
     pub async fn append_prompt_history(
         &self,
         owner_id: &str,
@@ -394,7 +369,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("append_prompt_history returned no row".into()))
     }
 
-    /// Search prompt history using `FULLTEXT BM25` (`@0@`).
     pub async fn search_prompt_history(
         &self,
         owner_id: &str,
@@ -419,7 +393,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert an operator preference document by `(owner_id, namespace)`.
     pub async fn upsert_operator_pref(
         &self,
         owner_id: &str,
@@ -449,7 +422,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_operator_pref returned no row".into()))
     }
 
-    /// Fetch an operator preference document by `(owner_id, namespace)`.
     pub async fn get_operator_pref(
         &self,
         owner_id: &str,
@@ -473,7 +445,6 @@ impl SurrealUnificationRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// List all operator preference documents for `owner_id`.
     pub async fn list_operator_prefs(&self, owner_id: &str) -> Result<Vec<OperatorPrefRecord>> {
         let mut resp = self
             .engine
@@ -489,7 +460,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Delete an operator preference namespace for `owner_id`.
     pub async fn delete_operator_pref(&self, owner_id: &str, namespace: &str) -> Result<()> {
         self.engine
             .db()
@@ -501,7 +471,6 @@ impl SurrealUnificationRepository {
         Ok(())
     }
 
-    /// List recent skill documents for `owner_id`, optionally filtered by `tier`.
     pub async fn list_skill_docs(
         &self,
         owner_id: &str,
@@ -532,7 +501,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// List recent prompt history entries for `owner_id`.
     pub async fn list_prompt_history(
         &self,
         owner_id: &str,
@@ -554,7 +522,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert a read/seen cursor by `(owner_id, channel, scope_id)`.
     pub async fn upsert_read_cursor(
         &self,
         owner_id: &str,
@@ -586,7 +553,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_read_cursor returned no row".into()))
     }
 
-    /// List read/seen cursors for `(owner_id, channel)`.
     pub async fn list_read_cursors(
         &self,
         owner_id: &str,
@@ -607,7 +573,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert a kernel plugin enablement/config record by `(owner_id, plugin_id)`.
     pub async fn upsert_plugin_state(
         &self,
         owner_id: &str,
@@ -639,7 +604,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_plugin_state returned no row".into()))
     }
 
-    /// List all plugin state records for `owner_id`.
     pub async fn list_plugin_states(&self, owner_id: &str) -> Result<Vec<PluginStateRecord>> {
         let mut resp = self
             .engine
@@ -655,7 +619,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert a prompt/collaboration template by `(owner_id, kind, name)`.
     pub async fn upsert_prompt_template(
         &self,
         owner_id: &str,
@@ -687,7 +650,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_prompt_template returned no row".into()))
     }
 
-    /// Fetch a prompt/collaboration template by `(owner_id, kind, name)`.
     pub async fn get_prompt_template(
         &self,
         owner_id: &str,
@@ -712,7 +674,6 @@ impl SurrealUnificationRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// Upsert a recipe document by `(owner_id, slug)`.
     pub async fn upsert_recipe_doc(
         &self,
         owner_id: &str,
@@ -749,7 +710,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_recipe_doc returned no row".into()))
     }
 
-    /// Search recipe documents using BM25 full-text indexes.
     pub async fn search_recipes_bm25(
         &self,
         owner_id: &str,
@@ -777,7 +737,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert a learning ledger/curator/artifact entry by `(owner_id, entry_id)`.
     pub async fn upsert_learning_entry(
         &self,
         owner_id: &str,
@@ -813,7 +772,6 @@ impl SurrealUnificationRepository {
             .ok_or_else(|| PhoenixError::Storage("upsert_learning_entry returned no row".into()))
     }
 
-    /// List learning entries by `(owner_id, kind)`.
     pub async fn list_learning_entries(
         &self,
         owner_id: &str,
@@ -837,7 +795,6 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))
     }
 
-    /// Upsert a roaming node/trust/directory record by `(owner_id, kind, node_id)`.
     pub async fn upsert_roaming_node(
         &self,
         owner_id: &str,
@@ -862,7 +819,6 @@ impl SurrealUnificationRepository {
         Ok(())
     }
 
-    /// Fetch a roaming node/trust/directory record by `(owner_id, kind, node_id)`.
     pub async fn get_roaming_node(
         &self,
         owner_id: &str,
@@ -887,7 +843,6 @@ impl SurrealUnificationRepository {
         Ok(rows.into_iter().next().map(|r| r.payload_json))
     }
 
-    /// Upsert a workflow gate record by `(owner_id, gate_id)`.
     pub async fn upsert_workflow_gate(
         &self,
         owner_id: &str,
@@ -910,7 +865,6 @@ impl SurrealUnificationRepository {
         Ok(())
     }
 
-    /// Upsert a lane runtime state record by `(owner_id, lane_id)`.
     pub async fn upsert_lane_state(
         &self,
         owner_id: &str,
@@ -933,7 +887,6 @@ impl SurrealUnificationRepository {
         Ok(())
     }
 
-    /// List up to 100 most recent unification audit events.
     pub async fn list_audit_events(&self) -> Result<Vec<serde_json::Value>> {
         let mut resp = self
             .engine
@@ -957,7 +910,6 @@ mod tests {
             .expect("open in-memory engine");
         let repo = SurrealUnificationRepository::new(engine);
 
-        // Skill doc upsert + version bump + BM25 search
         let s1 = repo
             .upsert_skill_doc(
                 "owner1",
@@ -993,7 +945,6 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].slug, "rust-audit");
 
-        // Soul doc upsert + version bump
         let soul1 = repo
             .upsert_soul_doc("owner1", "soul", "default", "Be concise and accurate.")
             .await
@@ -1005,7 +956,6 @@ mod tests {
             .expect("update soul");
         assert_eq!(soul2.version, 2);
 
-        // Prompt history append + BM25 search
         repo.append_prompt_history("owner1", Some("sess-1"), "refactor surrealdb schema")
             .await
             .expect("append prompt");
@@ -1015,7 +965,6 @@ mod tests {
             .expect("search prompt history");
         assert_eq!(ph.len(), 1);
 
-        // Operator prefs round-trip
         repo.upsert_operator_pref(
             "owner1",
             "tui.keybindings",

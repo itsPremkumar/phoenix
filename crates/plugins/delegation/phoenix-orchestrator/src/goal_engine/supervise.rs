@@ -1,24 +1,12 @@
-//! Goal supervision: the pure decision layer of the monitor loop.
-//!
-//! [`decide_actions`] looks at one goal's task graph and answers "what should
-//! the engine do this tick?" — nothing more. The engine executes the returned
-//! action; keeping the decision pure makes every transition testable without
-//! a database or a model.
-
 use phoenix_core::TaskState;
 
-/// How many repair rounds and extra attempts the policy allows.
 #[derive(Debug, Clone, Copy)]
 pub struct SupervisionPolicy {
-    /// Strategy rotation is allowed at all.
     pub allow_replan: bool,
-    /// Repair rounds still available for this goal.
     pub replans_left: u32,
-    /// The most repair tasks one round may add.
     pub max_repair_tasks: usize,
 }
 
-/// One task as the supervisor sees it.
 #[derive(Debug, Clone)]
 pub struct TaskObservation {
     pub id: String,
@@ -30,7 +18,6 @@ pub struct TaskObservation {
 }
 
 impl TaskObservation {
-    /// True when the scheduler cannot move this task any further.
     pub fn is_terminal(&self) -> bool {
         matches!(
             self.state,
@@ -38,12 +25,10 @@ impl TaskObservation {
         )
     }
 
-    /// True when the task exhausted every retry it had.
     pub fn is_exhausted(&self) -> bool {
         self.state == TaskState::Failed && self.attempts >= self.max_attempts.max(1)
     }
 
-    /// True when the task is in a live execution state.
     pub fn is_live(&self) -> bool {
         matches!(
             self.state,
@@ -51,7 +36,6 @@ impl TaskObservation {
         )
     }
 
-    /// True when the task is waiting for a dependency to finish.
     pub fn is_waiting(&self) -> bool {
         matches!(
             self.state,
@@ -63,11 +47,9 @@ impl TaskObservation {
     }
 }
 
-/// The task graph as the supervisor sees it.
 #[derive(Debug, Clone, Default)]
 pub struct GoalObservation {
     pub tasks: Vec<TaskObservation>,
-    /// `(task_id, depends_on_id)` edges.
     pub dependencies: Vec<(String, String)>,
 }
 
@@ -76,10 +58,6 @@ impl GoalObservation {
         self.tasks.iter().find(|task| task.id == id)
     }
 
-    /// Whether every waiting task is stuck behind a terminal-failed or
-    /// cancelled dependency, transitively: nothing runnable remains on any path.
-    /// A waiting task with no dependencies is never blocked; a task blocked
-    /// behind a blocked task is blocked. Cycles resolve to "not blocked".
     fn all_remaining_blocked_by_dead(&self) -> bool {
         let mut blocked: std::collections::HashSet<&str> = std::collections::HashSet::new();
         loop {
@@ -94,7 +72,6 @@ impl GoalObservation {
                     .filter(|(task_id, _)| task_id == &task.id)
                     .map(|(_, dep)| dep.as_str())
                     .collect();
-                // A task with no dependency edges is runnable, never blocked.
                 if dependencies.is_empty() {
                     continue;
                 }
@@ -105,7 +82,6 @@ impl GoalObservation {
                                 || dependency.state == TaskState::Cancelled
                                 || blocked.contains(dependency.id.as_str())
                         }
-                        // An unknown dependency id cannot unblock anything.
                         None => true,
                     }
                 });
@@ -129,31 +105,22 @@ impl GoalObservation {
     }
 }
 
-/// What the engine should do this tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisionAction {
-    /// Nothing to do; keep watching.
     Wait,
-    /// Every task settled successfully — verify and complete the goal.
     Complete,
-    /// Nothing runnable remains and replans are available — schedule repairs.
     Repair {
         failed_task_ids: Vec<String>,
         reason: String,
     },
-    /// The goal cannot be achieved under the current policy.
     Fail { reason: String },
 }
 
-/// Decide this tick's action for one goal.
 pub fn decide_actions(
     observation: &GoalObservation,
     policy: &SupervisionPolicy,
 ) -> SupervisionAction {
     if observation.tasks.is_empty() {
-        // A goal with a plan but no tasks cannot be driven; the engine treats
-        // an empty graph as complete only after integrity checking, which the
-        // engine performs separately. Here: nothing to watch.
         return SupervisionAction::Wait;
     }
     let all_terminal = observation.tasks.iter().all(TaskObservation::is_terminal);
@@ -200,7 +167,6 @@ pub fn decide_actions(
             .unwrap_or_else(|| "one or more tasks failed".to_string());
         return SupervisionAction::Fail { reason };
     }
-    // Something is still moving or could move.
     if observation.tasks.iter().any(TaskObservation::is_live) {
         return SupervisionAction::Wait;
     }

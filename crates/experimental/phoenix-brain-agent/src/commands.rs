@@ -1,26 +1,16 @@
-//! User-Defined Slash Commands
-//!
-//! Loads and saves user slash commands from TOML (with JSON fallback/migration).
-//! Commands are merged with built-in slash commands for autocomplete.
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// A user-defined slash command.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserCommand {
-    /// Command name including the leading slash, e.g. "/deploy"
     pub name: String,
 
-    /// Short description shown in autocomplete
     pub description: String,
 
-    /// Action type: "prompt" sends to LLM, "system" displays inline
     #[serde(default = "default_action")]
     pub action: String,
 
-    /// The prompt text or system message content
     pub prompt: String,
 }
 
@@ -28,23 +18,18 @@ fn default_action() -> String {
     "prompt".to_string()
 }
 
-/// TOML wrapper: `[[commands]]` array
 #[derive(Debug, Serialize, Deserialize)]
 struct CommandsFile {
     #[serde(default)]
     commands: Vec<UserCommand>,
 }
 
-/// Loads and saves user-defined slash commands (TOML primary, JSON fallback).
 pub struct CommandLoader {
-    /// Path to commands.toml
     toml_path: PathBuf,
-    /// Path to legacy commands.json (for migration)
     json_path: PathBuf,
 }
 
 impl CommandLoader {
-    /// Create a new CommandLoader pointing at a specific TOML file path.
     pub fn new(path: PathBuf) -> Self {
         let json_path = path.with_extension("json");
         Self {
@@ -53,7 +38,6 @@ impl CommandLoader {
         }
     }
 
-    /// Resolve the commands paths from the brain path.
     pub fn from_brain_path(brain_path: &std::path::Path) -> Self {
         Self {
             toml_path: brain_path.join("commands.toml"),
@@ -61,9 +45,7 @@ impl CommandLoader {
         }
     }
 
-    /// Load user commands. Priority: TOML → JSON (with auto-migration) → empty.
     pub fn load(&self) -> Vec<UserCommand> {
-        // 1. Try TOML first
         if let Ok(content) = std::fs::read_to_string(&self.toml_path) {
             match toml::from_str::<CommandsFile>(&content) {
                 Ok(file) => {
@@ -84,7 +66,6 @@ impl CommandLoader {
             }
         }
 
-        // 2. Fall back to JSON and auto-migrate
         if let Ok(content) = std::fs::read_to_string(&self.json_path) {
             match serde_json::from_str::<Vec<UserCommand>>(&content) {
                 Ok(commands) => {
@@ -93,7 +74,6 @@ impl CommandLoader {
                         commands.len(),
                         self.json_path.display()
                     );
-                    // Auto-migrate: save as TOML
                     if let Err(e) = self.save(&commands) {
                         tracing::warn!("Failed to auto-migrate commands to TOML: {}", e);
                     } else {
@@ -118,7 +98,6 @@ impl CommandLoader {
         Vec::new()
     }
 
-    /// Save user commands to TOML file.
     pub fn save(&self, commands: &[UserCommand]) -> Result<()> {
         if let Some(parent) = self.toml_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -138,10 +117,8 @@ impl CommandLoader {
         Ok(())
     }
 
-    /// Add a single command, preserving existing ones.
     pub fn add_command(&self, command: UserCommand) -> Result<()> {
         let mut commands = self.load();
-        // Replace if same name exists
         if let Some(pos) = commands.iter().position(|c| c.name == command.name) {
             commands[pos] = command;
         } else {
@@ -150,7 +127,6 @@ impl CommandLoader {
         self.save(&commands)
     }
 
-    /// Remove a command by name. Returns true if found and removed.
     pub fn remove_command(&self, name: &str) -> Result<bool> {
         let mut commands = self.load();
         let len_before = commands.len();
@@ -162,7 +138,6 @@ impl CommandLoader {
         Ok(removed)
     }
 
-    /// Generate a slash commands section for the system brain.
     pub fn commands_section(builtin: &[(&str, &str)], user_commands: &[UserCommand]) -> String {
         let mut section = String::new();
 

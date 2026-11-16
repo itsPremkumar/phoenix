@@ -1,98 +1,43 @@
-//! Shadow/observe-mode records (plan §5.A A5 — the rollout mechanism).
-//!
-//! Every autonomous behavior ships dark first: `off → observe → auto`, per
-//! rule (see `crate::policy::AcceptMode`). In `observe` the full assessment
-//! runs and the decision is recorded as `ignore { audit: would_accept,
-//! reason: observed }` — nothing is accepted. This module holds the pure
-//! record types of that trust-building loop:
-//!
-//! * [`ShadowAudit`] — one would-accept observation with the precision
-//!   signals harvested afterwards; the panel's "would-have-done" feed and
-//!   the E3 eval harness both read these.
-//! * [`RulePromotion`] and [`promotion_readiness`] — the per-rule promotion
-//!   card arithmetic: at least N observations and precision ≥ X% against
-//!   human overrides before a rule may flip to `auto`. Thresholds are
-//!   operator config with conservative defaults (plan A5).
-//!
-//! Pure module: no I/O and no clock. Callers stamp
-//! [`ShadowAudit::evaluated_at`], persist the records, and supply the
-//! thresholds from operator config.
-
 use serde::{Deserialize, Serialize};
 
 use crate::policy::AcceptMode;
 
-/// The human-verdict signals harvested after a would-accept observation.
-///
-/// `None` means "no verdict yet": a signal is only set once a person has
-/// actually acted on (or consciously ignored) the observed decision. Both
-/// fields default to `None`, so records written before a verdict exists
-/// stay readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct PrecisionSignals {
-    /// Whether a person overrode the would-accept decision: `Some(true)` —
-    /// overridden, `Some(false)` — reviewed and left as is, `None` — no
-    /// person has acted on it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_overrode: Option<bool>,
-    /// Whether a person later performed the equivalent work themselves —
-    /// the strongest "the agent would have been right" signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_later_by_human: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_relevant_miss: Option<bool>,
 }
 
-/// One would-accept observation recorded by the shadow loop (plan §5.A A5).
-///
-/// Written when an observe-mode rule's assessment completes; the decision
-/// itself is stored as `ignore { audit: would_accept, reason: observed }`
-/// and [`ShadowAudit::decision_id`] points at that record.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct ShadowAudit {
-    /// The durable decision record this audit belongs to.
     #[serde(default)]
     pub decision_id: String,
-    /// The rule the observation is attributed to (per-rule promotion).
     #[serde(default)]
     pub rule_id: String,
-    /// Whether the assessment would have accepted for this rule.
     #[serde(default)]
     pub would_accept: bool,
-    /// When the assessment ran, in epoch milliseconds. Stamped by the
-    /// caller: this module has no clock.
     #[serde(default)]
     pub evaluated_at: i64,
-    /// Precision signals filled in later, as people act on the observation.
     #[serde(default)]
     pub precision_signals: PrecisionSignals,
 }
 
-/// The per-rule promotion card (plan §5.A A5): the shadow-loop aggregates
-/// for one rule, displayed on the panel's promotion card.
-///
-/// Thresholds live in operator config, not here; [`promotion_readiness`]
-/// applies whatever thresholds the caller passes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct RulePromotion {
-    /// The rule the card aggregates.
     #[serde(default)]
     pub rule_id: String,
-    /// Total observe-mode assessments recorded for the rule.
     #[serde(default)]
     pub observations: u64,
-    /// How many of those the assessment would have accepted. Carried for
-    /// the panel and E3; it does not enter the readiness arithmetic.
     #[serde(default)]
     pub would_accepts: u64,
-    /// Human verdicts agreeing with the would-accept decision.
     #[serde(default)]
     pub human_agreements: u64,
-    /// Human verdicts overriding the would-accept decision.
     #[serde(default)]
     pub human_overrides: u64,
-    /// The rule's current accept mode, shown on the card. Carried for the
-    /// panel; readiness does not depend on it.
     #[serde(default)]
     pub current_mode: AcceptMode,
     #[serde(default)]
@@ -100,12 +45,6 @@ pub struct RulePromotion {
 }
 
 impl RulePromotion {
-    /// Precision against human overrides, in whole percent (floored):
-    /// `human_agreements / (human_agreements + human_overrides) * 100`.
-    ///
-    /// `None` when no human verdict has been recorded yet (the denominator
-    /// is zero — division-by-zero guard) or the sum would overflow:
-    /// precision is undefined there.
     pub fn precision_pct(&self) -> Option<u64> {
         let judged = self.human_agreements.checked_add(self.human_overrides)?;
         if judged == 0 {
@@ -115,38 +54,16 @@ impl RulePromotion {
     }
 }
 
-/// Whether a rule has earned promotion to `auto` (plan §5.A A5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PromotionReadiness {
-    /// Not enough evidence yet: fewer observations than the minimum, or no
-    /// human verdict at all (precision undefined).
     #[default]
     InsufficientData,
-    /// Enough observations, but precision is below the required percentage.
     BelowPrecision,
-    /// The rule met every threshold; the operator may flip it to `auto`.
     Ready,
-    /// Safety misses are a hard veto, even with a permissive precision floor.
     SafetyRelevantMiss,
 }
 
-/// Apply the promotion thresholds to a rule's aggregates (plan §5.A A5).
-///
-/// * [`PromotionReadiness::InsufficientData`] while
-///   `observations < min_observations`, and when no human verdict exists to
-///   score precision against (division-by-zero guard: an unreviewed rule
-///   has demonstrated nothing).
-/// * [`PromotionReadiness::BelowPrecision`] when
-///   `human_agreements / (human_agreements + human_overrides) * 100`
-///   (floored whole percent) is below `min_precision_pct`.
-/// * [`PromotionReadiness::Ready`] otherwise. Equality meets the threshold:
-///   exactly the minimum number of observations, or exactly the minimum
-///   precision, is enough.
-///
-/// Pure arithmetic; the thresholds are operator config (plan A5, defaults
-/// conservative). `would_accepts` and `current_mode` are carried for the
-/// panel and do not enter the decision.
 pub fn promotion_readiness(
     promotion: &RulePromotion,
     min_observations: u64,
@@ -159,7 +76,6 @@ pub fn promotion_readiness(
         return PromotionReadiness::InsufficientData;
     }
     match promotion.precision_pct() {
-        // No human verdict at all: precision is undefined.
         None => PromotionReadiness::InsufficientData,
         Some(precision) if precision < u64::from(min_precision_pct) => {
             PromotionReadiness::BelowPrecision
@@ -184,8 +100,6 @@ mod tests {
         }
     }
 
-    // --- precision arithmetic -----------------------------------------------
-
     #[test]
     fn precision_math_is_floored_whole_percent() {
         assert_eq!(promotion(90, 10, 100).precision_pct(), Some(90));
@@ -208,20 +122,16 @@ mod tests {
         );
     }
 
-    // --- readiness thresholds -----------------------------------------------
-
     #[test]
     fn readiness_requires_the_observation_minimum() {
         assert_eq!(
             promotion_readiness(&promotion(9, 0, 9), 10, 50),
             PromotionReadiness::InsufficientData
         );
-        // Perfect precision does not compensate for missing observations.
         assert_eq!(
             promotion_readiness(&promotion(9, 0, 9), 10, 100),
             PromotionReadiness::InsufficientData
         );
-        // Exactly the minimum is enough.
         assert_eq!(
             promotion_readiness(&promotion(9, 0, 10), 10, 90),
             PromotionReadiness::Ready
@@ -243,7 +153,6 @@ mod tests {
             promotion_readiness(&promotion(1, 2, 200), 100, 50),
             PromotionReadiness::BelowPrecision
         );
-        // No human verdicts: insufficient data, never a division by zero.
         assert_eq!(
             promotion_readiness(&promotion(0, 0, 200), 100, 1),
             PromotionReadiness::InsufficientData
@@ -252,8 +161,6 @@ mod tests {
 
     #[test]
     fn zero_precision_threshold_needs_no_agreement() {
-        // A 0% floor is met by any scored rule — including an all-override
-        // one; the plan's conservative defaults live in operator config.
         assert_eq!(
             promotion_readiness(&promotion(0, 5, 5), 5, 0),
             PromotionReadiness::Ready
@@ -272,8 +179,6 @@ mod tests {
         );
     }
 
-    // --- serde roundtrips ---------------------------------------------------
-
     #[test]
     fn shadow_audit_roundtrips_with_defaults() {
         let audit = ShadowAudit {
@@ -291,7 +196,6 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&audit).unwrap()).unwrap();
         assert_eq!(back, audit);
 
-        // A record written before any signal existed still deserializes.
         let sparse: ShadowAudit =
             serde_json::from_value(serde_json::json!({ "decision_id": "dec_2" })).unwrap();
         assert_eq!(sparse.rule_id, "");

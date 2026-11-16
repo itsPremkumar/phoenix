@@ -1,8 +1,3 @@
-//! Telegram Connect Tool
-//!
-//! Agent-callable tool that connects a Telegram bot at runtime.
-//! Accepts a bot token, saves it to keys.toml, and spawns the bot.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::channels::ChannelFactory;
@@ -12,7 +7,6 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Tool that connects a Telegram bot by accepting a bot token from BotFather.
 pub struct TelegramConnectTool {
     channel_factory: Arc<ChannelFactory>,
     telegram_state: Arc<TelegramState>,
@@ -86,9 +80,6 @@ impl Tool for TelegramConnectTool {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
         let owner_chat_id = allowed_users_raw.first().copied();
-        // Union with the existing allowlist in config.toml — never drop users
-        // already authorized. A reconnect with a partial list (e.g. just the
-        // owner) must not lock everyone else out.
         let mut allowed_users: Vec<String> = crate::config::Config::load()
             .map(|c| c.channels.telegram.allowed_users)
             .unwrap_or_default();
@@ -99,12 +90,10 @@ impl Tool for TelegramConnectTool {
             }
         }
 
-        // Save token to keys.toml for persistence
         if let Err(e) = crate::config::write_secret_key("channels.telegram", "token", &token) {
             tracing::error!("Failed to save Telegram token: {}", e);
         }
 
-        // Persist enabled state + allowed_users to config (read by config_rx)
         if let Err(e) = crate::config::Config::write_key("channels.telegram", "enabled", "true") {
             tracing::error!("Failed to enable Telegram in config: {}", e);
         }
@@ -118,8 +107,6 @@ impl Tool for TelegramConnectTool {
             tracing::error!("Failed to save Telegram allowed_users: {}", e);
         }
 
-        // Create and spawn the Telegram agent. Wire the reaction queue so a
-        // mid-turn reaction is injected into the running loop (#302 Stage 2).
         let factory = self.channel_factory.clone();
         let reaction_cb = self.telegram_state.reaction_queue_callback();
         let agent = factory
@@ -144,15 +131,12 @@ impl Tool for TelegramConnectTool {
             session_binding_repo,
         );
 
-        // Detached background task; the bot runs until the process exits.
         tg_agent.start(token);
 
-        // Wait for the bot to connect (agent stores Bot in state)
         let timeout = Duration::from_secs(15);
         let start = std::time::Instant::now();
         loop {
             if telegram_state.is_connected().await {
-                // Set owner chat ID from first allowed user (chat_id == user_id for DMs)
                 if let Some(owner_id) = owner_chat_id {
                     telegram_state.set_owner_chat_id(owner_id).await;
                 }

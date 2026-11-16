@@ -1,45 +1,18 @@
-//! `phoenix onboard`: detect the AI access this machine already has and write a working
-//! configuration.
-//!
-//! This is the Rust counterpart of OpenClaw 2.0's guided setup. The reference's contract is:
-//!
-//! 1. Look for AI access that already exists on the machine — an existing ChatGPT or Claude
-//!    subscription, an API key, or a local model.
-//! 2. Test the candidate with a *real* completion. A configured model name alone never skips
-//!    the test.
-//! 3. Only save the configuration after the test answers.
-//!
-//! Phoenix's version follows the same three steps. The credentials it looks for are the
-//! environment variables the supported providers already use, plus the credentials `phoenix
-//! login` stores, plus a reachable local Ollama or LM Studio server. Nothing is downloaded and
-//! no credential is written to disk: the configuration refers to the environment variable.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::{Config, ModelConfig, ProviderConfig};
 use phoenix_core::{Message, ProviderKind};
 
 use crate::cli::OnboardArgs;
 
-/// A provider Phoenix knows how to configure.
-/// A provider Phoenix knows how to configure.
-///
-/// The base URL is the *root* of the API, because the adapter appends the versioned path
-/// itself (`/v1/chat/completions`, `/v1/messages`, `/api/chat`, …).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct KnownProvider {
-    /// The provider id written into the configuration.
     id: &'static str,
-    /// The environment variable that carries the credential.
     env: &'static str,
-    /// The wire shape.
     kind: ProviderKind,
-    /// The API base URL.
     base_url: &'static str,
-    /// The model used when nothing better is known.
     default_model: &'static str,
 }
 
-/// The providers Phoenix recognises during onboarding.
 const KNOWN_PROVIDERS: &[KnownProvider] = &[
     KnownProvider {
         id: "openai",
@@ -60,8 +33,6 @@ const KNOWN_PROVIDERS: &[KnownProvider] = &[
         env: "OPENROUTER_API_KEY",
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://openrouter.ai/api",
-        // OpenRouter names its models `<provider>/<model>`. A small, widely routed model is
-        // the safest default: it is the one most likely to answer on any account.
         default_model: "openai/gpt-4o-mini",
     },
     KnownProvider {
@@ -101,20 +72,14 @@ const KNOWN_PROVIDERS: &[KnownProvider] = &[
     },
 ];
 
-/// A local model server Phoenix can talk to without a credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LocalServer {
-    /// The provider id written into the configuration.
     id: &'static str,
-    /// The wire shape.
     kind: ProviderKind,
-    /// The base URL.
     base_url: &'static str,
-    /// The path that lists the loaded models.
     models_path: &'static str,
 }
 
-/// The local servers onboarding probes.
 const LOCAL_SERVERS: &[LocalServer] = &[
     LocalServer {
         id: "ollama",
@@ -130,28 +95,18 @@ const LOCAL_SERVERS: &[LocalServer] = &[
     },
 ];
 
-/// One way of reaching a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
-    /// The provider id written into the configuration.
     provider_id: String,
-    /// The wire shape.
     kind: ProviderKind,
-    /// The API base URL.
     base_url: String,
-    /// The credential reference written into the configuration. `None` for a keyless local
-    /// provider.
     api_key_ref: Option<String>,
-    /// The model to configure.
     model: String,
-    /// Where the candidate came from, for the report.
     source: String,
 }
 
-/// Run `phoenix onboard`.
 pub async fn run(args: OnboardArgs) -> Result<()> {
     let output = &args.output;
-    // A dry run writes nothing, so an existing configuration is not in the way.
     if output.exists() && !args.force && !args.dry_run {
         bail!(
             "`{}` already exists; pass --force to replace it",
@@ -184,8 +139,6 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         );
     }
 
-    // The wizard asks one question at a time. Without a terminal it falls back to the
-    // non-interactive flow, so the command still works in a script.
     let interactive = args.wizard && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let mut chosen: Option<Candidate> = None;
     if interactive {
@@ -235,7 +188,6 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         bail!("none of the detected options answered a live completion; nothing was written");
     };
 
-    // The wizard asks for the workspace root and for the plugin capability consent.
     let mut workspace = ".".to_string();
     let mut consent: Vec<String> = Vec::new();
     if interactive {
@@ -280,7 +232,6 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         chosen.model
     );
     if !consent.is_empty() {
-        // The consent is honoured by enabling the packages in the registry.
         for id in &consent {
             let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
             match registry.set_enabled(id, true) {
@@ -301,13 +252,11 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
     Ok(())
 }
 
-/// A plugin package the operator has installed.
 struct DetectedPackage {
     id: String,
     description: String,
 }
 
-/// The plugin packages the operator has installed.
 fn detect_plugin_packages() -> Vec<DetectedPackage> {
     let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
     let Ok(packages) = registry.packages() else {
@@ -322,7 +271,6 @@ fn detect_plugin_packages() -> Vec<DetectedPackage> {
         .collect()
 }
 
-/// Ask the operator to pick one of the options.
 fn ask_choice(question: &str, options: &[String]) -> Result<usize> {
     loop {
         for (index, option) in options.iter().enumerate() {
@@ -341,7 +289,6 @@ fn ask_choice(question: &str, options: &[String]) -> Result<usize> {
     }
 }
 
-/// Ask the operator a question and read the answer.
 fn ask_line(question: &str) -> Result<Option<String>> {
     use std::io::Write;
     print!("{question} ");
@@ -353,16 +300,11 @@ fn ask_line(question: &str) -> Result<Option<String>> {
         .read_line(&mut buffer)
         .context("cannot read from the terminal")?;
     if read == 0 {
-        // The operator closed the input.
         return Ok(None);
     }
     Ok(Some(buffer))
 }
 
-/// Find the credentials the environment already carries.
-///
-/// The lookup is a pure function of the environment reader, so it can be tested without
-/// touching the process environment.
 fn detect_from_environment(get_env: impl Fn(&str) -> Option<String>) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     for provider in KNOWN_PROVIDERS {
@@ -384,10 +326,6 @@ fn detect_from_environment(get_env: impl Fn(&str) -> Option<String>) -> Vec<Cand
     candidates
 }
 
-/// Probe the local model servers and list the models they already have loaded.
-///
-/// Nothing is downloaded and no model is started: a server that is not running is simply not
-/// a candidate.
 async fn detect_local_servers() -> Vec<Candidate> {
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(2))
@@ -423,17 +361,14 @@ async fn detect_local_servers() -> Vec<Candidate> {
     candidates
 }
 
-/// Pull the first usable model name out of a local server's listing.
 fn first_model_name(body: &serde_json::Value, kind: ProviderKind) -> Option<String> {
     let names: Vec<&str> = match kind {
-        // Ollama lists `{"models":[{"name":"llama3.2:latest"}]}`.
         ProviderKind::Ollama => body
             .get("models")?
             .as_array()?
             .iter()
             .filter_map(|entry| entry.get("name").and_then(serde_json::Value::as_str))
             .collect(),
-        // An OpenAI-compatible server lists `{"data":[{"id":"..."}]}`.
         _ => body
             .get("data")?
             .as_array()?
@@ -448,14 +383,10 @@ fn first_model_name(body: &serde_json::Value, kind: ProviderKind) -> Option<Stri
         .map(|name| name.to_string())
 }
 
-/// Build the configuration for a candidate and check that it really answers.
 async fn verify(candidate: &Candidate) -> Result<()> {
     let config = build_config(candidate)?;
     let router = phoenix_models::build_router(&config, None, None)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    // The request names the *configured model id*, not the upstream name: the router
-    // resolves the id to a provider and an upstream model. The probe asks for a handful of
-    // tokens, so it stays cheap and works on a metered account.
     let mut request = phoenix_models::ChatRequest::new(
         "default-chat",
         vec![Message::user("Reply with the single word: ready")],
@@ -474,7 +405,6 @@ async fn verify(candidate: &Candidate) -> Result<()> {
     Ok(())
 }
 
-/// Build the configuration document for a candidate.
 fn build_config(candidate: &Candidate) -> Result<Config> {
     let mut provider = ProviderConfig {
         id: candidate.provider_id.clone(),
@@ -484,8 +414,6 @@ fn build_config(candidate: &Candidate) -> Result<Config> {
         ..Default::default()
     };
     if let Some(reference) = candidate.api_key_ref.as_deref() {
-        // The reference is resolved here, exactly as the configuration loader would resolve
-        // it, so the verification request carries the real credential.
         provider.api_key = phoenix_security::Secret::resolve(reference)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     }
@@ -508,17 +436,11 @@ fn build_config(candidate: &Candidate) -> Result<Config> {
     })
 }
 
-/// Render the configuration file for a candidate.
-///
-/// The written document is deliberately narrow: one provider, one model, a loopback listener
-/// and a read-only workspace. Everything else stays at the default, and the operator can widen
-/// it after reading the file.
 #[allow(dead_code, private_interfaces)]
 pub(crate) fn render_toml(candidate: &Candidate) -> String {
     render_toml_with(candidate, ".")
 }
 
-/// Render the configuration file for a candidate, with a chosen workspace root.
 fn render_toml_with(candidate: &Candidate, workspace: &str) -> String {
     let kind = match candidate.kind {
         ProviderKind::OpenAiCompatible => "open_ai_compatible",
@@ -576,10 +498,6 @@ fn render_toml_with(candidate: &Candidate, workspace: &str) -> String {
     )
 }
 
-/// The credential sources onboarding inspects.
-///
-/// The doctor reports the same list, so an operator can see which provider credentials the
-/// machine already carries without running the onboarding flow.
 pub fn known_credential_sources() -> Vec<(&'static str, &'static str)> {
     let mut sources: Vec<(&'static str, &'static str)> = KNOWN_PROVIDERS
         .iter()
@@ -589,7 +507,6 @@ pub fn known_credential_sources() -> Vec<(&'static str, &'static str)> {
     sources
 }
 
-/// The provider credentials that are set in the environment right now.
 pub fn detected_credential_sources() -> Vec<(&'static str, &'static str)> {
     known_credential_sources()
         .into_iter()
@@ -713,8 +630,6 @@ mod tests {
             source: "test".into(),
         };
         let config = build_config(&candidate).unwrap();
-        // The secret is resolved, so the adapter sends the real credential and not the
-        // reference.
         assert_eq!(
             config.providers[0].api_key.expose(),
             "sk-resolved".to_string()

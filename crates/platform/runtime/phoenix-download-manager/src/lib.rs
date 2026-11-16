@@ -15,15 +15,11 @@ fn partial_path_for(destination: &Path) -> PathBuf {
     )
 }
 
-/// Remove orphaned `.part` files in the given directory (and one level of subdirectories).
-/// Preserves `.part` files whose final destination is in `registered_paths` so that
-/// in-progress shard downloads can resume after a restart.
 pub fn cleanup_partial_downloads(
     dir: &Path,
     registered_paths: &std::collections::HashSet<PathBuf>,
 ) {
     let should_keep = |part_path: &Path| -> bool {
-        // Derive the final path by stripping the trailing ".part" extension
         let final_path = part_path.with_extension("");
         registered_paths.contains(&final_path)
     };
@@ -52,23 +48,14 @@ pub fn cleanup_partial_downloads(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadProgress {
-    /// Model ID being downloaded
     pub model_id: String,
-    /// Download status
     pub status: DownloadStatus,
-    /// Bytes downloaded so far
     pub bytes_downloaded: u64,
-    /// Total bytes to download
     pub total_bytes: u64,
-    /// Download progress percentage (0-100)
     pub progress_percent: f32,
-    /// Download speed in bytes per second
     pub speed_bps: Option<u64>,
-    /// Estimated time remaining in seconds
     pub eta_seconds: Option<u64>,
-    /// Error message if failed
     pub error: Option<String>,
-    /// Whether the background download task has exited
     #[serde(skip)]
     pub task_exited: bool,
 }
@@ -251,7 +238,6 @@ impl DownloadManager {
             );
         }
 
-        // Create parent directories for all files
         for (_, dest) in &files {
             if let Some(parent) = dest.parent() {
                 tokio::fs::create_dir_all(parent)
@@ -341,7 +327,6 @@ impl DownloadManager {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Download multiple files sequentially, tracking cumulative progress under one model_id.
     async fn download_files_sequentially(
         files: &[(String, PathBuf)],
         downloads: &DownloadMap,
@@ -353,8 +338,6 @@ impl DownloadManager {
             .read_timeout(std::time::Duration::from_secs(120))
             .build()?;
 
-        // HEAD each file to get accurate total size. Only replace the hint if
-        // every file returned a size; partial results would underestimate.
         let mut total: u64 = 0;
         let mut all_resolved = true;
         for (url, _) in files {
@@ -379,7 +362,6 @@ impl DownloadManager {
 
         let start_time = std::time::Instant::now();
         let mut cumulative_bytes: u64 = 0;
-        // Account for already-downloaded shards
         for (_, dest) in files {
             let partial = partial_path_for(dest);
             if dest.exists() {
@@ -399,7 +381,6 @@ impl DownloadManager {
                 anyhow::bail!("Download cancelled");
             }
 
-            // Skip already-completed shards
             if destination.exists() {
                 continue;
             }
@@ -442,7 +423,6 @@ impl DownloadManager {
             0
         };
 
-        // Get this file's total size
         let mut file_total: u64 = Self::apply_bearer_token(client.head(url), bearer_token)
             .send()
             .await
@@ -450,14 +430,11 @@ impl DownloadManager {
             .and_then(|r| r.content_length())
             .unwrap_or(0);
 
-        // If partial matches expected size exactly, promote it
         if file_total > 0 && file_bytes == file_total {
             tokio::fs::rename(&partial_path, destination).await?;
-            // cumulative_bytes already accounts for this file from the pre-scan
             return Ok(());
         }
 
-        // If partial is oversized or remote changed, discard and re-download
         if file_total > 0 && file_bytes > file_total {
             info!(model_id = %model_id, file_bytes, file_total, "Partial file oversized, re-downloading");
             *cumulative_bytes = cumulative_bytes.saturating_sub(file_bytes);
@@ -524,17 +501,11 @@ impl DownloadManager {
 
             if file_bytes > 0 && status == reqwest::StatusCode::OK {
                 info!(model_id = %model_id, "Server ignored Range header, restarting file from scratch");
-                // Subtract already-counted partial bytes from cumulative
                 *cumulative_bytes = cumulative_bytes.saturating_sub(file_bytes);
                 file_bytes = 0;
                 let _ = tokio::fs::remove_file(&partial_path).await;
             }
 
-            // If HEAD didn't return this file's size, learn it from the GET response.
-            // This block only fires once per file (file_total stays non-zero after),
-            // so retries don't double-count. Since download_files_sequentially's HEAD
-            // pass contributed 0 for this file, we add the discovered size to the
-            // shared total so progress/ETA are accurate.
             if file_total == 0 {
                 let new_file_total = if file_bytes > 0 {
                     response

@@ -1,10 +1,3 @@
-//! Durability: a fresh repository instance must rehydrate from the store.
-//!
-//! The embedded SurrealKV engine admits one process per directory, so a test
-//! cannot reopen the same database inside one process. These tests instead build
-//! a second repository over the same engine: its caches start empty, so anything
-//! it returns can only have come from the key/value documents.
-
 use phoenix_company::{CompanyPluginRepository, CompanySpec, SurrealCompanyStore};
 use phoenix_storage_surrealdb::Store;
 

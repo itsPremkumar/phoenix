@@ -1,8 +1,3 @@
-//! Phoenix Bash & Shell Execution Plugin (`phoenix.bash`).
-//!
-//! Provides isolated command execution, terminal output streaming,
-//! and process lifecycle management as a reusable plugin.
-
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};

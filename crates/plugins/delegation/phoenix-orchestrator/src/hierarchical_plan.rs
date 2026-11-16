@@ -1,9 +1,3 @@
-//! Compile a phase/lane/item plan into the durable task DAG used by Phoenix.
-//!
-//! Phases form barriers; lanes in a phase run independently, and items in a lane
-//! run in order. Only the final item of each lane is a prerequisite for the next
-//! phase, which keeps fan-in bounded while preserving the barrier semantics.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_core::{PhoenixError, Result, SpecialistRole};
@@ -27,8 +21,6 @@ pub struct HierarchicalItem {
     pub acceptance: Option<String>,
     #[serde(default)]
     pub priority: i64,
-    /// Additional dependencies expressed as canonical `phase.lane.item` task keys.
-    /// References must point to items declared earlier in the plan.
     #[serde(default)]
     pub depends_on: Vec<String>,
 }
@@ -84,7 +76,6 @@ pub struct CompiledHierarchicalPlan {
     pub links: Vec<HierarchicalTaskLink>,
 }
 
-/// Validate and compile the hierarchy into a deterministic DAG.
 pub fn compile_hierarchical_plan(plan: &HierarchicalPlan) -> Result<CompiledHierarchicalPlan> {
     if plan.summary.trim().is_empty() || plan.summary.len() > 16 * 1024 {
         return Err(invalid("summary must be 1..16384 bytes"));
@@ -232,8 +223,6 @@ pub fn compile_hierarchical_plan(plan: &HierarchicalPlan) -> Result<CompiledHier
         previous_phase_terminals = phase_terminals;
     }
 
-    // The hierarchy is also persisted verbatim in the goal plan document. This
-    // compile-time check keeps its serialized form within a safe API/storage bound.
     let encoded = serde_json::to_vec(plan)
         .map_err(|error| PhoenixError::Invalid(format!("cannot serialize plan: {error}")))?;
     if encoded.len() > 256 * 1024 {
@@ -246,7 +235,6 @@ pub fn compile_hierarchical_plan(plan: &HierarchicalPlan) -> Result<CompiledHier
     })
 }
 
-/// Return the stable hierarchy metadata to persist beside a flat task plan.
 pub fn hierarchy_metadata(
     plan: &HierarchicalPlan,
     compiled: &CompiledHierarchicalPlan,

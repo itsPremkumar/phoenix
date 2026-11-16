@@ -1,5 +1,3 @@
-//! Installation operational records and calibration repository contract.
-
 use crate::{BenchmarkResultRow, CredentialRequestRow, RecordedPrediction};
 use async_trait::async_trait;
 use phoenix_core::{Result, RunId};

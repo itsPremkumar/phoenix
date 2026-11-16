@@ -1,12 +1,5 @@
-//! The `capability` tool: the agent's view of what this Phoenix contains.
-//!
-//! The tool answers three questions — *what is here*, *what is in one registry*, and *is
-//! it healthy* — from the registries that already exist. A registry that could not be read
-//! reports `count: null`, never `0`: an unreadable registry is not an empty one.
-
 use serde_json::{json, Value};
 
-/// The health of one registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
     Ok,
@@ -15,7 +8,6 @@ pub enum Health {
 }
 
 impl Health {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             Health::Ok => "ok",
@@ -25,23 +17,16 @@ impl Health {
     }
 }
 
-/// One registry.
 #[derive(Debug, Clone)]
 pub struct Registry {
-    /// The registry's name.
     pub name: &'static str,
-    /// What the registry holds.
     pub kind: &'static str,
-    /// The number of entries, or `None` when the registry could not be read.
     pub count: Option<usize>,
-    /// The health of the registry.
     pub health: Health,
-    /// A short description of what was found.
     pub detail: String,
 }
 
 impl Registry {
-    /// The JSON shape of a registry.
     pub fn to_json(&self) -> Value {
         json!({
             "registry": self.name,
@@ -53,7 +38,6 @@ impl Registry {
     }
 }
 
-/// Build a registry entry from a count that may not be readable.
 fn counted(name: &'static str, kind: &'static str, count: Option<usize>, noun: &str) -> Registry {
     let health = match count {
         Some(0) => Health::Degraded,
@@ -74,10 +58,6 @@ fn counted(name: &'static str, kind: &'static str, count: Option<usize>, noun: &
 }
 
 impl crate::ToolRegistry {
-    /// The registries this registry can read.
-    ///
-    /// The list is what the tool can see from where it runs. A registry that is not in
-    /// reach is reported as unavailable rather than quietly left out.
     pub async fn capability_registries(&self) -> Vec<Registry> {
         let mut registries = Vec::new();
 
@@ -123,8 +103,6 @@ impl crate::ToolRegistry {
             "plugin tool(s) are mounted",
         ));
 
-        // The model router is present or it is not: the configured model *list* is not
-        // reachable from here, so the count is reported as unreadable rather than guessed.
         registries.push(Registry {
             name: "models",
             kind: "capability",
@@ -204,7 +182,6 @@ impl crate::ToolRegistry {
     }
 }
 
-/// The catalog entry for the capability tool.
 pub fn capability_spec() -> crate::ToolSpec {
     crate::ToolSpec::new(
         "capability",

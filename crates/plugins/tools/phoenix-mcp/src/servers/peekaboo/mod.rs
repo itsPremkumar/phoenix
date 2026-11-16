@@ -1,9 +1,3 @@
-//! Peekaboo helper functions for macOS GUI automation via the Peekaboo CLI.
-//!
-//! These are used by `ComputerControllerServer` on macOS to auto-install
-//! and invoke peekaboo. This module does not expose its own MCP server —
-//! peekaboo is accessed through the `computer_control` tool on macOS.
-
 const BREW_FORMULA: &str = "steipete/tap/peekaboo";
 
 pub fn is_peekaboo_installed() -> bool {
@@ -49,7 +43,6 @@ pub fn auto_install_peekaboo() -> Result<(), String> {
         if is_peekaboo_installed() {
             return Ok(());
         }
-        // brew succeeded but binary not on PATH — try adding brew bin
         if let Ok(prefix_output) = std::process::Command::new(&brew)
             .args(["--prefix"])
             .output()

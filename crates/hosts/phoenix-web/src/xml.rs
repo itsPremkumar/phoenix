@@ -1,13 +1,5 @@
-//! Small helpers for reading XML with `quick-xml`.
-//!
-//! The XML the live web serves is namespaced, mixed and occasionally malformed. The
-//! helpers here reduce a tag to the part that matters — the local name, without the
-//! namespace — and read an attribute without the caller having to know how the parser
-//! returns it.
-
 use quick_xml::events::BytesStart;
 
-/// The local name of a tag, without its namespace.
 pub fn local_name(raw: &str) -> String {
     match raw.rsplit_once(':') {
         Some((_, local)) => local.to_lowercase(),
@@ -15,7 +7,6 @@ pub fn local_name(raw: &str) -> String {
     }
 }
 
-/// Read an attribute from a start event.
 pub fn attribute(event: &BytesStart<'_>, name: &str) -> String {
     for attribute in event.attributes().flatten() {
         if local_name(attribute.key.as_ref()) == name {

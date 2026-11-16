@@ -8,10 +8,6 @@ use std::time::Duration;
 pub const BACKGROUND_UPDATE_THRESHOLD: Duration = Duration::from_secs(15);
 const DOWNLOAD_PROGRESS_BAR_WIDTH: usize = 24;
 
-/// Summary emitted when `git pull` cannot reconcile the local and upstream
-/// histories on its own (diverged branches, non-fast-forward, unrelated
-/// histories). Callers use this to recognize a divergence and offer a merge
-/// affordance instead of a generic failure.
 pub const GIT_PULL_DIVERGED_SUMMARY: &str =
     "Local and upstream have diverged, so the update could not fast-forward.";
 
@@ -204,8 +200,6 @@ pub fn summarize_git_pull_failure(stderr: &[u8]) -> String {
     }
 }
 
-/// Whether `git pull` stderr indicates the local and upstream branches have
-/// diverged (and therefore need a manual merge/rebase, not a fast-forward).
 pub fn git_pull_failure_is_divergence(stderr: &str) -> bool {
     stderr.contains("Need to specify how to reconcile divergent branches")
         || stderr.contains("Not possible to fast-forward")
@@ -213,31 +207,18 @@ pub fn git_pull_failure_is_divergence(stderr: &str) -> bool {
         || stderr.contains("have diverged")
 }
 
-/// Whether a `summarize_git_pull_failure` summary describes a divergence.
 pub fn summary_is_divergence(summary: &str) -> bool {
     summary == GIT_PULL_DIVERGED_SUMMARY
 }
 
-/// Longest single-line update summary we hand to the UI.
 const UPDATE_ERROR_SUMMARY_MAX_CHARS: usize = 72;
 
-/// Condense any update-path error into a single short line fit for a status
-/// notice or a one-line card.
-///
-/// Update errors reach the UI from many layers (reqwest, git, cargo, tar,
-/// checksum verification), so raw text is often multi-line, prefixed with
-/// redundant "Update failed:" wrappers, and long enough to wrap several times.
-/// Users only need to know what went wrong in a few words; the full text stays
-/// in the log.
 pub fn summarize_update_error(error: &str) -> String {
     let text = error.trim();
-    // Divergence is matched verbatim by callers that offer a merge affordance,
-    // so never rewrite it.
     if summary_is_divergence(text) || git_pull_failure_is_divergence(text) {
         return GIT_PULL_DIVERGED_SUMMARY.to_string();
     }
 
-    // Strip the wrapper prefixes callers stack on top of each other.
     let mut stripped = text;
     while let Some(next) = ["Update failed:", "Update check failed:", "Check failed:"]
         .iter()
@@ -259,7 +240,6 @@ pub fn summarize_update_error(error: &str) -> String {
         return known.to_string();
     }
 
-    // Keep one clause: drop any trailing context sentence and punctuation.
     let clause = first_line
         .split_once(". ")
         .map(|(head, _)| head)
@@ -282,7 +262,6 @@ pub fn summarize_update_error(error: &str) -> String {
     format!("{}…", truncated.trim_end())
 }
 
-/// Map noisy transport/tooling failures onto short human phrases.
 fn known_update_error_summary(line: &str) -> Option<&'static str> {
     let lower = line.to_ascii_lowercase();
     let has = |needle: &str| lower.contains(needle);
@@ -385,12 +364,8 @@ pub fn verify_asset_checksum_text(contents: &str, asset_name: &str, bytes: &[u8]
 pub fn version_is_newer(release: &str, current: &str) -> bool {
     let parse = |value: &str| semver::Version::parse(value.strip_prefix('v').unwrap_or(value));
     let (Ok(release), Ok(current)) = (parse(release), parse(current)) else {
-        // Never install based on a partially parsed or unknown identity.
         return false;
     };
-    // Ord includes build metadata as a deterministic tie-breaker, but update
-    // identity uses SemVer precedence: identical versions with +metadata are
-    // the same release.
     release.cmp_precedence(&current).is_gt()
 }
 
@@ -475,8 +450,6 @@ mod tests {
         }
     }
 
-    /// Every UI surface renders these on one line, so the summary must stay
-    /// short and never contain a newline.
     #[test]
     fn summarize_update_error_is_always_one_short_line() {
         let inputs = [
@@ -527,8 +500,6 @@ mod tests {
         );
     }
 
-    /// The merge affordance matches the divergence summary verbatim, so
-    /// summarizing must not rewrite it.
     #[test]
     fn summarize_update_error_preserves_divergence_summary() {
         assert_eq!(

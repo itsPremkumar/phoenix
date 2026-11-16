@@ -1,5 +1,3 @@
-//! Owner-scoped managed subagent checkpoints and results repository contract.
-
 use crate::ManagedSubagentRow;
 use async_trait::async_trait;
 use phoenix_core::Result;

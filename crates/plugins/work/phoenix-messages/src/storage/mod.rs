@@ -1,5 +1,3 @@
-//! Storage module for Messages plugin.
-
 pub mod repository;
 pub mod surrealdb;
 

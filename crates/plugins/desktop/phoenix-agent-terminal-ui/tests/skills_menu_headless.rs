@@ -1,21 +1,13 @@
-//! Headless e2e for skills-as-slash-commands (TS
-//! `createBaseAutocompleteProvider`): the session's `get_commands`
-//! response enumerates the installed skills into the slash menu.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -31,8 +23,6 @@ use serde_json::{json, Value};
 
 struct MockSupervisor {
     listener: UnixListener,
-    /// Every recorded `prompt` request payload (the bare-skill guard proof: a blocked submission
-    /// never reaches the wire).
     prompt_requests: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
@@ -94,8 +84,6 @@ impl MockSupervisor {
                     );
                 }
                 "get_commands" => {
-                    // TS `createAgentConnectionCommands`: the skills ride the command catalog as
-                    // `skill:<name>` entries with their description and source info.
                     write_json(
                         &mut writer,
                         &json!({
@@ -165,8 +153,6 @@ impl MockSupervisor {
                             "success": true,
                         }),
                     );
-                    // A minimal streamed turn: a wrongly-sent prompt still settles (a regression
-                    // fails on the recorder, not on a wedged settle gate).
                     write_session_event(&mut writer, &json!({ "type": "turn_start" }));
                     write_session_event(
                         &mut writer,
@@ -223,7 +209,6 @@ fn write_session_event(writer: &mut UnixStream, event: &Value) {
     );
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -257,8 +242,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// A minimal settings seam: every getter returns its TS default, writes succeed without
-/// persistence. The skill-commands flag starts at the TS default (true), not `bool::default`.
 struct StubSettings {
     enable_skill_commands: std::sync::Mutex<bool>,
 }
@@ -485,8 +468,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
     outcome.frames
 }
 
-/// The same plan run with the mock's prompt recorder: the frames plus every `prompt` request that
-/// reached the daemon (the guard's wire proof — a blocked submission stays off the wire).
 fn run_plan_with_prompts(steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -518,8 +499,6 @@ fn run_plan_with_prompts(steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) 
 #[test]
 fn skill_commands_surface_in_the_slash_menu() {
     let steps = vec![
-        // The command-catalog fetch lands in the background (the attach spawns it); give the fold a
-        // beat before typing.
         HeadlessStep::WaitMs(300),
         HeadlessStep::Type("/skill:web".to_string()),
         HeadlessStep::SettleIdle,
@@ -539,8 +518,6 @@ fn skill_commands_surface_in_the_slash_menu() {
     assert!(all.contains("#user"), "the source label renders: {all}");
 }
 
-/// The TS default (`enableSkillCommands: true`) applies with no settings
-/// seam at all.
 #[test]
 fn skills_surface_without_a_settings_seam() {
     std::env::remove_var("TMUX");
@@ -616,7 +593,6 @@ fn disabled_skill_commands_stay_out_of_the_menu() {
     );
 }
 
-/// One plain Enter key event (the completion apply, then the submit).
 fn enter() -> crossterm::event::KeyEvent {
     crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Enter,
@@ -624,8 +600,6 @@ fn enter() -> crossterm::event::KeyEvent {
     )
 }
 
-/// A bare `/skill:<name>` submission never reaches the daemon: the guard restores the draft and
-/// the notice names the fix.
 #[test]
 fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
     let (frames, prompts) = run_plan_with_prompts(vec![
@@ -656,8 +630,6 @@ fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
     );
 }
 
-/// The restored draft keeps the argument position: the trailing space survives, so typed keystrokes
-/// become args instead of gluing onto the command name.
 #[test]
 fn the_bare_skill_guard_restores_into_the_argument_position() {
     let (frames, prompts) = run_plan_with_prompts(vec![

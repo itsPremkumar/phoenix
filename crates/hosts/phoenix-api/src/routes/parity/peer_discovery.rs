@@ -1,9 +1,3 @@
-//! One-shot UDP discovery compatible with Alpha's peer beacon format.
-//!
-//! Alpha-compatible discovery: a lifecycle-managed UDP responder and a bounded
-//! on-demand broadcast probe. Both paths sanitize public cards and persist through
-//! the primary SurrealDB peer repository and capability ledger.
-
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,7 +15,6 @@ const MAX_RESPONDER_TRACKED_PEERS: usize = 512;
 const MAX_PERSISTED_PEERS: usize = 500;
 const MDNS_SERVICE_TYPE: &str = "_alpha._tcp.local.";
 
-/// Process-local health for the lifecycle-managed LAN responder.
 #[derive(Default)]
 pub struct PeerDiscoveryRuntime {
     enabled: AtomicBool,
@@ -73,8 +66,6 @@ impl PeerDiscoveryRuntime {
     }
 }
 
-/// Starts the opt-in DNS-SD publisher/browser. mDNS is a local-network
-/// rendezvous mechanism only: discovered peers still require normal pairing.
 pub(crate) fn start_mdns(state: crate::AppState) {
     let runtime = state.peer_discovery_runtime.clone();
     let enabled = state.config.peer_network.enabled
@@ -356,8 +347,6 @@ fn card_from_mdns_service(
     if service.get_property_val_str("protocol")? != "alpha-a2a" {
         return None;
     }
-    // Alpha's card contract and Phoenix URL policy are IPv4-compatible. Ignore
-    // link-local IPv6 scope identifiers rather than constructing ambiguous URLs.
     let address = service.get_addresses_v4().into_iter().next()?;
     let scheme = service
         .get_property_val_str("scheme")
@@ -384,8 +373,6 @@ fn card_from_mdns_service(
     sanitize_card(&raw, local_id, "mdns")
 }
 
-/// Start an Alpha-compatible UDP responder for the lifetime of the API runtime.
-/// Socket bind failures are observable and retried with bounded exponential backoff.
 pub(crate) fn start_responder(state: crate::AppState) {
     let runtime = state.peer_discovery_runtime.clone();
     let enabled = state.config.peer_network.enabled
@@ -519,8 +506,6 @@ async fn responder_loop(
                     let Some(card) = validate_beacon(&buffer[..length], local_id.as_deref()) else {
                         continue;
                     };
-                    // Answer a valid Alpha probe promptly; persistence work must
-                    // not hold up the remote installation's response.
                     if let Err(error) = socket.send_to(&response, source).await {
                         runtime.set_error(Some(format!("could not answer UDP discovery probe: {error}")));
                         continue;
@@ -555,8 +540,6 @@ async fn responder_loop(
                             runtime.set_error(None);
                         }
                         Ok(false) => {
-                            // Paired peers are intentionally immutable to
-                            // unauthenticated discovery beacons.
                             persisted_at.insert(peer_id, now);
                         }
                         Err(error) => runtime.set_error(Some(error)),

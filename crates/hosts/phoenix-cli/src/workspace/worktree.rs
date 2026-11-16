@@ -1,5 +1,3 @@
-//! `phoenix worktree` — thin wrapper over `git worktree`.
-
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 use std::process::Command;
@@ -21,10 +19,6 @@ pub fn create(name: &str, path: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// Create a worktree for a single run and return its path.
-///
-/// The worktree lives under the system temp directory so a failed run never leaves a
-/// checkout behind in the repository.
 pub fn create_for_run(name: &str) -> Result<PathBuf> {
     if name.is_empty() || name.contains(['/', '\\']) {
         bail!("worktree name must be a simple identifier");

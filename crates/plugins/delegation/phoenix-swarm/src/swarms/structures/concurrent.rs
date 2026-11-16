@@ -1,8 +1,3 @@
-//! `ConcurrentWorkflow` (`swarms/structs/concurrent_workflow.py` port): every
-//! agent receives the same task simultaneously; each agent's final answer is
-//! recorded under its name. Failures are captured per-agent (`on_error="store"`)
-//! or re-raised (`on_error="raise"`).
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -13,16 +8,12 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Failure policy for a concurrently failing agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnError {
-    /// Record `"{agent} (failed)"` with the error text (Python default).
     Store,
-    /// Re-raise immediately.
     Raise,
 }
 
-/// Run many agents on one task at the same time.
 pub struct ConcurrentWorkflow {
     ctx: SwarmContext,
     name: String,
@@ -168,7 +159,7 @@ mod tests {
         );
         let out = swarm.run("question").await.unwrap();
         let items = out.as_array().unwrap();
-        assert_eq!(items.len(), 4); // user task + 3 answers
+        assert_eq!(items.len(), 4);
     }
 
     #[tokio::test]

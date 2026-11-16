@@ -206,14 +206,6 @@ fn is_gemini_model(model_name: &str) -> bool {
     model_name.starts_with("google/gemini")
 }
 
-/// Spans of the literal `$ref` token inside opaque tool text.
-///
-/// Tool results are not required to parse as JSON. Google rejects the token in
-/// single-quoted Python `repr` output, YAML, and unquoted text just as it does
-/// in strict JSON, so matching only well-formed JSON key positions would miss
-/// the reproduction in #11260. A trailing identifier character means the token
-/// is part of a longer name such as `$refs` or `$refresh_token`, which must be
-/// left alone.
 fn scan_schema_ref_tokens(content: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut cursor = 0;
@@ -244,9 +236,6 @@ fn scan_schema_ref_tokens(content: &str) -> Vec<Range<usize>> {
     spans
 }
 
-/// Decodes one character: either a literal one or a `\uXXXX` escape. JSON lets
-/// any character of a key be escaped, so `$\u0072ef` and `\u0024\u0072\u0065\u0066`
-/// both decode to `$ref` and would otherwise reach Gemini unrewritten.
 fn decode_unit(content: &str, index: usize) -> Option<(char, usize)> {
     let rest = content.get(index..)?;
 
@@ -262,7 +251,6 @@ fn decode_unit(content: &str, index: usize) -> Option<(char, usize)> {
     Some((character, index + character.len_utf8()))
 }
 
-/// Returns the end offset when the text at `start` decodes to `$ref`.
 fn match_schema_ref_at(content: &str, start: usize) -> Option<usize> {
     let mut cursor = start;
 
@@ -277,9 +265,6 @@ fn match_schema_ref_at(content: &str, start: usize) -> Option<usize> {
     Some(cursor)
 }
 
-/// An odd number of backslashes before `\u0024ref` means the leading backslash
-/// is itself escaped, so the text is the literal characters `\u0024ref` rather
-/// than an encoded `$ref`. Rewriting it would emit invalid JSON.
 fn starts_with_escaped_backslash(content: &str, start: usize) -> bool {
     if !content
         .get(start..)
@@ -296,15 +281,11 @@ fn starts_with_escaped_backslash(content: &str, start: usize) -> bool {
     preceding_backslashes % 2 == 1
 }
 
-/// A trailing identifier character means the token is part of a longer name
-/// such as `$refs` or `$refresh_token`, which must be left alone.
 fn continues_identifier(content: &str, end: usize) -> bool {
     decode_unit(content, end)
         .is_some_and(|(character, _)| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Decodes `\uXXXX` escapes so a candidate key spelled as an escape sequence
-/// still counts as occupied.
 fn decoded_view(content: &str) -> String {
     let mut decoded = String::with_capacity(content.len());
     let mut rest = content;
@@ -352,11 +333,6 @@ fn replace_spans(content: &str, spans: &[Range<usize>], replacement: &str) -> St
     rewritten
 }
 
-/// The replacement must not already occur anywhere in the tool text, otherwise
-/// the rewrite would be ambiguous to the model reading the compatibility note.
-///
-/// Tool output is externally controlled, so occupied candidates are collected in
-/// a single pass rather than rescanning every result for each suffix.
 fn collision_free_gemini_schema_ref_key(contents: &[&str]) -> String {
     let mut occupied = HashSet::new();
     for content in contents {
@@ -376,7 +352,6 @@ fn collision_free_gemini_schema_ref_key(contents: &[&str]) -> String {
         .expect("an unbounded suffix sequence always yields an unused candidate")
 }
 
-/// Records every `dollar_ref`/`dollar_ref_N` occurrence in one scan.
 fn collect_safe_key_candidates(content: &str, occupied: &mut HashSet<String>) {
     let mut cursor = 0;
 
@@ -421,14 +396,6 @@ fn apply_gemini_compatibility(model_name: &str, payload: &mut Value, messages: &
     }
 }
 
-/// OpenRouter translates OpenAI `role: tool` messages into Gemini
-/// `function_response` parts. Gemini rejects a response containing a literal
-/// JSON Schema `$ref` key, treating its value as a function-response part name
-/// instead of arbitrary tool text, and Goose replays persisted history, so one
-/// such tool result breaks every later turn in the session.
-///
-/// Rewrite the token and prepend a note so the model can reconstruct the
-/// original text. All bytes outside matching token spans remain unchanged.
 fn escape_gemini_schema_ref_keys_in_tool_responses(payload: &mut Value) -> usize {
     let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) else {
         return 0;
@@ -570,7 +537,6 @@ impl Provider for OpenRouterProvider {
             .resolve(model, override_limit, || async {
                 let canonical = maybe_get_canonical_model_with_variant_fallback(&self.name, model);
                 let base = strip_openrouter_variant(model);
-                // Exact catalog rows outrank live exact IDs; base fallbacks come after both.
                 if let Some((canonical, false)) = &canonical {
                     return Ok(Some(canonical.limit.context));
                 }
@@ -652,10 +618,6 @@ impl Provider for OpenRouterProvider {
         let sent_reasoning_disable =
             openrouter_format::apply_reasoning_config(&mut payload, model_config);
 
-        // `transforms` is intentionally not set: OpenRouter defaults to applying
-        // `middle-out` for endpoints with <=8k context, and large-context models
-        // don't benefit from it. Users who want to force a transform can opt in
-        // via `OPENROUTER_PARAMETERS`.
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("usage".to_string(), json!({ "include": true }));
         }
@@ -663,8 +625,6 @@ impl Provider for OpenRouterProvider {
         let mut log = start_log(model_config, &payload)?;
 
         let response = match self.post_chat_completions(model_config, &payload).await {
-            // Mandatory-reasoning endpoints reject the disable request, so
-            // downgrade to the lowest effort they all accept and retry once.
             Err(error) if sent_reasoning_disable && is_mandatory_reasoning_error(&error) => {
                 let _ = log.error(&error);
                 payload["reasoning"] = json!({ "effort": "low" });

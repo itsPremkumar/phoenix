@@ -1,8 +1,3 @@
-//! Trello Connect Tool
-//!
-//! Agent-callable tool that connects a Trello board at runtime.
-//! Verifies credentials, resolves the board, saves config, and starts the polling agent.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::channels::ChannelFactory;
@@ -13,7 +8,6 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Tool that connects a Trello board to OpenCrabs.
 pub struct TrelloConnectTool {
     channel_factory: Arc<ChannelFactory>,
     trello_state: Arc<TrelloState>,
@@ -77,7 +71,6 @@ impl Tool for TrelloConnectTool {
     }
 
     async fn execute(&self, input: Value, _context: &ToolExecutionContext) -> Result<ToolResult> {
-        // Check if already connected
         if self.trello_state.is_connected().await {
             return Ok(ToolResult::success(
                 "Trello is already connected and polling.".to_string(),
@@ -123,7 +116,6 @@ impl Tool for TrelloConnectTool {
             .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
             .unwrap_or_default();
 
-        // Verify credentials
         let client = TrelloClient::new(&api_key, &api_token);
 
         let me = match client.get_member_me().await {
@@ -137,7 +129,6 @@ impl Tool for TrelloConnectTool {
             }
         };
 
-        // Resolve each board query to an ID
         let mut board_ids: Vec<String> = Vec::new();
         let mut board_names: Vec<String> = Vec::new();
         for query in &board_queries {
@@ -155,7 +146,6 @@ impl Tool for TrelloConnectTool {
             }
         }
 
-        // Count open cards across all boards
         let mut total_open_cards = 0usize;
         for bid in &board_ids {
             total_open_cards += client
@@ -165,7 +155,6 @@ impl Tool for TrelloConnectTool {
                 .unwrap_or(0);
         }
 
-        // Persist to keys.toml / config.toml
         if let Err(e) = crate::config::write_secret_key("channels.trello", "app_token", &api_key) {
             tracing::error!("Failed to save Trello API key: {}", e);
         }
@@ -190,7 +179,6 @@ impl Tool for TrelloConnectTool {
             tracing::error!("Failed to save Trello allowed_users: {}", e);
         }
 
-        // Spawn the TrelloAgent
         let factory = self.channel_factory.clone();
         let agent_svc = factory.create_agent_service().await;
         let service_ctx = factory.service_context();
@@ -209,14 +197,12 @@ impl Tool for TrelloConnectTool {
             shared_session,
             trello_state.clone(),
             board_ids,
-            None, // no polling by default — tool-only mode
+            None,
             idle_timeout_hours,
         );
 
-        // Detached background task; the bot runs until the process exits.
         trello_agent.start(api_key, api_token);
 
-        // Wait up to 5 seconds for the agent to confirm connection
         let timeout = Duration::from_secs(5);
         let start = std::time::Instant::now();
         loop {

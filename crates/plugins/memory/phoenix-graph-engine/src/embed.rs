@@ -1,19 +1,8 @@
-//! The offline embedder of last resort.
-//!
-//! Graph engineering needs vectors for its hybrid candidate generation, and it
-//! must work with no API key, no network and no GPU. This embedder hashes word
-//! and character-trigram features into a fixed-width signed vector and
-//! normalizes it — the same technique as Phoenix's memory store. It captures
-//! lexical overlap well and paraphrase poorly; a configured provider embedder
-//! replaces it through the same `Embedder` trait.
-
 use async_trait::async_trait;
 use phoenix_models::embeddings::Embedder;
 
-/// The dimension the graph schema's HNSW indexes are declared at.
 pub const GRAPH_EMBEDDING_DIMENSION: usize = 384;
 
-/// A deterministic feature-hashing embedder.
 #[derive(Debug, Clone)]
 pub struct HashingEmbedder {
     dimensions: usize,
@@ -21,7 +10,6 @@ pub struct HashingEmbedder {
 }
 
 impl HashingEmbedder {
-    /// An embedder at the schema's vector dimension.
     pub fn new() -> Self {
         HashingEmbedder {
             dimensions: GRAPH_EMBEDDING_DIMENSION,
@@ -29,7 +17,6 @@ impl HashingEmbedder {
         }
     }
 
-    /// The embedding, without the async wrapper.
     pub fn embed_sync(&self, text: &str) -> Vec<f32> {
         let mut vector = vec![0f32; self.dimensions];
         let lowered = text.to_lowercase();
@@ -39,7 +26,6 @@ impl HashingEmbedder {
                 tokens.push(token.to_string());
             }
         }
-        // Character trigrams tolerate morphology and typos.
         let mut features = tokens.clone();
         for token in &tokens {
             for chunk in token.as_bytes().chunks(3) {
@@ -70,7 +56,6 @@ impl Default for HashingEmbedder {
     }
 }
 
-/// FNV-1a: fast, well-distributed, stable across runs and platforms.
 fn fnv1a(token: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in token.as_bytes() {
@@ -102,8 +87,6 @@ impl Embedder for HashingEmbedder {
     }
 }
 
-/// Explicit keyword-only query lane. It never substitutes incompatible hashing
-/// vectors for records indexed by a different configured embedding model.
 pub(crate) struct NoModelEmbedder;
 
 #[async_trait]

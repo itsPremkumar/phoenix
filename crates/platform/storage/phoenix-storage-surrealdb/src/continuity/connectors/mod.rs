@@ -1,5 +1,3 @@
-//! Cross-Platform Connectors Interface and Concrete Implementations.
-
 pub mod connector;
 pub mod feishu;
 pub mod github;

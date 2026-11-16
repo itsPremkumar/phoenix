@@ -1,5 +1,3 @@
-//! Safety, audit trail, automations, and usage analytics.
-
 pub mod audit;
 pub mod automation_runtime;
 pub mod automations;

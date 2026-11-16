@@ -1,5 +1,3 @@
-//! Recovered backend-neutral contracts; cczzzz
-
 use crate::AgentMessageRow;
 use async_trait::async_trait;
 use phoenix_core::Result;
@@ -38,15 +36,7 @@ pub trait AgentMessageRepository: Send + Sync {
         bot_id: &str,
     ) -> Result<AgentMessageRow>;
     async fn ack_agent_message(&self, message_id: &str, bot_id: &str) -> Result<AgentMessageRow>;
-    /// Write a message with an explicit address.
-    ///
-    /// A direct message has a recipient, a room message has a group, and a
-    /// swarm message has a swarm. The agent inbox methods above validate that
-    /// the named bots exist; a conversation may be carried by a person or a
-    /// room member the bot directory does not know, so the conversation
-    /// surface appends through this method instead.
     async fn insert_owner_message(&self, message: &AgentMessageRow) -> Result<AgentMessageRow>;
-    /// The owner's messages for one conversation, oldest first.
     async fn list_owner_messages(
         &self,
         group_id: Option<&str>,
@@ -54,7 +44,6 @@ pub trait AgentMessageRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<AgentMessageRow>>;
     async fn get_owner_message(&self, message_id: &str) -> Result<Option<AgentMessageRow>>;
-    /// Replace the mutable parts of a message: its text, payload and pin.
     async fn replace_owner_message(&self, message: &AgentMessageRow) -> Result<bool>;
     async fn delete_owner_message(&self, message_id: &str) -> Result<bool>;
 }

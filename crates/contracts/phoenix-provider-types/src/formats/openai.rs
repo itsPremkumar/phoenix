@@ -137,8 +137,6 @@ struct Delta {
 }
 
 impl Delta {
-    /// Prefer `reasoning_content` (DeepSeek/OpenRouter) over `reasoning`
-    /// (vLLM); some servers (gpt-oss via vLLM) emit both. Skip empty values.
     fn reasoning_text(&self) -> Option<&str> {
         self.reasoning_content
             .as_deref()
@@ -246,8 +244,6 @@ pub fn format_messages_with_options(
 ) -> Vec<Value> {
     let mut messages_spec = Vec::new();
     let mut pending_assistant_reasoning = String::new();
-    // Reasoning to propagate across consecutive tool-call messages in the same turn.
-    // DeepSeek/Kimi require reasoning_content on every assistant tool-call message.
     let mut tool_call_turn_reasoning = String::new();
     let mut saw_tool_response = false;
 
@@ -269,8 +265,6 @@ pub fn format_messages_with_options(
             }
         }
 
-        // A new assistant message after tool results creates a new turn.
-        // Prevents reasoning from the previous turn leaking into the new one.
         if options.preserve_thinking_context && message.role == Role::Assistant && saw_tool_response
         {
             tool_call_turn_reasoning.clear();
@@ -287,9 +281,6 @@ pub fn format_messages_with_options(
         };
 
         let mut output = Vec::new();
-        // Deferred to the end of the message so every tool result in a batch stays
-        // consecutive; a strict OpenAI-compatible API rejects a request where a
-        // synthetic user image message splits one assistant tool_calls batch.
         let mut pending_image_messages = Vec::new();
         let mut content_array = Vec::new();
         let mut has_non_text_content = false;
@@ -355,14 +346,6 @@ pub fn format_messages_with_options(
                             });
                     }
                     Err(_e) => {
-                        // An unparseable tool call still needs a valid assistant
-                        // `tool_calls` entry. Emitting the error as a bare `role:"tool"`
-                        // message (the old behavior) leaves the paired tool response —
-                        // which carries the parse error — as an orphan `role:"tool"` with
-                        // no preceding assistant `tool_calls`, which strict
-                        // OpenAI-compatible APIs reject. Emit a placeholder call with the
-                        // same id so the history stays well-formed; the error rides on the
-                        // following tool response.
                         converted
                             .tool_calls
                             .get_or_insert_default()
@@ -380,17 +363,14 @@ pub fn format_messages_with_options(
                 MessageContentBlock::ToolResponse(response) => {
                     match &response.tool_result {
                         Ok(result) => {
-                            // Process all content, replacing images with placeholder text
                             let mut tool_content = Vec::new();
 
                             for content in result.content.iter() {
                                 match content {
                                     ContentBlock::Image(image) => {
                                         if options.supports_vision {
-                                            // Add placeholder text in the tool response
                                             tool_content.push(ContentBlock::text("This tool result included an image that is uploaded in the next message."));
 
-                                            // Create a separate image message
                                             pending_image_messages.push(OpenAiMessage {
                                                 role: "user".to_string(),
                                                 content: Some(json!([convert_image(
@@ -400,7 +380,6 @@ pub fn format_messages_with_options(
                                                 ..Default::default()
                                             });
                                         } else {
-                                            // Add placeholder text in the tool response
                                             tool_content.push(ContentBlock::text("This tool result included an image that was omitted as the model does not support vision."));
                                         }
                                     }
@@ -430,7 +409,6 @@ pub fn format_messages_with_options(
                             });
                         }
                         Err(e) => {
-                            // A tool result error is shown as output so the model can interpret the error message
                             output.push(OpenAiMessage {
                                 role: "tool".to_string(),
                                 content: Some(json!(format!(
@@ -496,8 +474,6 @@ pub fn format_messages_with_options(
             }
         }
 
-        // Some strict OpenAI-compatible providers require "content" to be present
-        // (even as null) when tool_calls are provided. See #6717.
         if message.role == Role::Assistant
             && converted.tool_calls.is_some()
             && converted.content.is_none()
@@ -528,16 +504,10 @@ pub fn format_messages_with_options(
                     tool_call_turn_reasoning = reasoning_text.clone();
                 }
             } else {
-                // Carry reasoning forward even through non-tool assistant messages
-                // (e.g., a visible text chunk that's is sent before a tool-call chunk
-                // in the same streaming turn). An empty reasoning_text is equivalent
-                // to clear.
                 tool_call_turn_reasoning = reasoning_text.clone();
             }
         }
 
-        // Include reasoning_content only when non-empty. Kimi rejects empty
-        // reasoning_content (""), so we must omit it entirely.
         if options.preserve_thinking_context && !reasoning_text.is_empty() {
             converted.reasoning_content = Some(reasoning_text);
         }
@@ -560,11 +530,6 @@ pub fn format_messages_with_options(
     messages_spec
 }
 
-/// Rewrites `reasoning_content` into the message `content` for models that reject a
-/// separate reasoning field on replay.
-///
-/// Must run after `merge_split_tool_call_messages`, which relies on `reasoning_content`
-/// to identify messages split from the same assistant turn.
 fn inline_reasoning_content(messages: &mut [Value], format: ThinkingPreservationFormat) {
     let wrap: fn(&str) -> String = match format {
         ThinkingPreservationFormat::ReasoningContent => return,
@@ -589,13 +554,6 @@ fn inline_reasoning_content(messages: &mut [Value], format: ThinkingPreservation
     }
 }
 
-/// The agent splits a single assistant response with N tool_calls into N
-/// interleaved `asst(TC)/tool` pairs, cloning `reasoning_content` onto each.
-/// This function merges them back into one assistant message with all tool_calls,
-/// followed by the tool results — the standard OpenAI format.
-///
-/// Only merges when `reasoning_content` is present and matches, since that is
-/// the only signal that messages were split from the same turn.
 fn merge_split_tool_call_messages(messages: &mut Vec<Value>) {
     let mut i = 0;
     while i < messages.len() {
@@ -621,8 +579,6 @@ fn merge_split_tool_call_messages(messages: &mut Vec<Value>) {
                 break;
             }
 
-            // Skip past tool result and any image-only user messages that
-            // format_messages inserts after tool results containing images.
             let mut peek = scan + 1;
             while peek < messages.len() && is_image_only_user_message(&messages[peek]) {
                 peek += 1;
@@ -682,7 +638,6 @@ fn merge_split_tool_call_messages(messages: &mut Vec<Value>) {
     }
 }
 
-/// True if `msg` is a synthetic image-only user message (content is exclusively image_url items).
 fn is_image_only_user_message(msg: &Value) -> bool {
     msg.get("role") == Some(&json!("user"))
         && msg
@@ -738,7 +693,6 @@ pub fn record_response_metadata(usage: &mut ProviderUsage, response: &Value) {
     }
 }
 
-/// Convert OpenAI's API response to internal Message format
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     let output_token_limit_reached = response
         .pointer("/choices/0/finish_reason")
@@ -764,7 +718,6 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
 
     let mut content = Vec::new();
 
-    // Capture reasoning content if present (DeepSeek uses "reasoning_content", vLLM uses "reasoning")
     let reasoning_value = original
         .get("reasoning_content")
         .or_else(|| original.get("reasoning"));
@@ -801,13 +754,11 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
                     .unwrap_or_default()
                     .to_string();
 
-                // Get the raw arguments string from the LLM.
                 let arguments_str = tool_call["function"]["arguments"]
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
 
-                // If arguments_str is empty, default to an empty JSON object string.
                 let arguments_str = if arguments_str.is_empty() {
                     "{}".to_string()
                 } else {
@@ -910,11 +861,6 @@ pub fn get_usage(usage: &Value) -> Usage {
         .filter(|nested| nested.is_object())
         .unwrap_or(usage);
 
-    // Try standard OpenAI fields first, then fall back to Ollama-native fields
-    // (prompt_eval_count / eval_count) for compatibility with older Ollama builds
-    // that don't translate to OpenAI field names.
-    // Parse the value before falling back so that present-but-null keys
-    // (e.g. "completion_tokens": null) don't block the fallback.
     let input_tokens = usage
         .get("prompt_tokens")
         .and_then(|v| v.as_i64())
@@ -988,8 +934,6 @@ fn extract_usage_with_output_tokens(
         .filter(|u| u.usage.output_tokens.is_some())
 }
 
-/// Validates and fixes tool schemas to ensure they have proper parameter structure.
-/// If parameters exist, ensures they have properties and required fields, or removes parameters entirely.
 pub fn validate_tool_schemas(tools: &mut [Value]) {
     for tool in tools.iter_mut() {
         if let Some(function) = tool.get_mut("function") {
@@ -1002,7 +946,6 @@ pub fn validate_tool_schemas(tools: &mut [Value]) {
     }
 }
 
-/// Ensures that the given JSON value follows the expected JSON Schema structure.
 fn ensure_valid_json_schema(schema: &mut Value) {
     if let Some(params_obj) = schema.as_object_mut() {
         if !params_obj.contains_key("type") {
@@ -1014,10 +957,6 @@ fn ensure_valid_json_schema(schema: &mut Value) {
 
 fn sanitize_schema_node(node: &mut Value) {
     if let Some(obj) = node.as_object_mut() {
-        // Moonshot's walle validator rejects `oneOf` behind a `$ref` as
-        // "infinite recursion" because its termination check only traverses
-        // `anyOf`. The two are interchangeable for tool-argument schemas, so
-        // emit the more widely supported form.
         if !obj.contains_key("anyOf") {
             if let Some(one_of) = obj.remove("oneOf") {
                 obj.insert("anyOf".to_string(), one_of);
@@ -1059,18 +998,11 @@ fn sanitize_schema_node(node: &mut Value) {
     }
 }
 
-/// Normalizes nullable type representations that some providers (e.g. Vertex Gemini via Bifrost)
-/// don't support:
-/// - `"type": ["integer", "null"]` → `"type": "integer"` (drops the null variant)
-/// - `"anyOf": [T, {"type": "null"}]` → T (unwraps to the non-null schema)
-///
-/// Optional-ness is already conveyed by the field being absent from `required`.
 fn normalize_nullable(schema: &mut Value) {
     let Some(obj) = schema.as_object_mut() else {
         return;
     };
 
-    // Handle type: ["T", "null"] array form (schemars 1.x style for nullable primitives)
     if let Some(type_val) = obj.get("type").cloned() {
         if let Some(types) = type_val.as_array() {
             let non_null: Vec<&Value> = types
@@ -1085,9 +1017,6 @@ fn normalize_nullable(schema: &mut Value) {
         }
     }
 
-    // Handle anyOf: [T, {type: "null"}] form — merge the non-null variant's fields
-    // into the current object (preserving sibling keys like "description" or "default")
-    // rather than replacing the whole schema.
     if let Some(any_of) = obj.remove("anyOf") {
         if let Some(variants) = any_of.as_array() {
             if variants.len() == 2 {
@@ -1109,27 +1038,18 @@ fn normalize_nullable(schema: &mut Value) {
                 }
             }
         }
-        // Put it back if we couldn't simplify
         obj.insert("anyOf".to_string(), any_of);
     }
 }
 
 fn strip_data_prefix(line: &str) -> Option<&str> {
-    // SSE spec allows both "data: value" and "data:value" (space after colon is optional)
     line.strip_prefix("data: ")
         .or_else(|| line.strip_prefix("data:"))
         .map(|s| s.trim())
 }
 
-/// Longest error text pulled out of a stream frame, so a pathological payload cannot be
-/// pasted wholesale into a user-facing message.
 const MAX_STREAM_ERROR_LEN: usize = 500;
 
-/// Best-effort human-readable text for an error payload that may not be a plain string.
-///
-/// FastAPI reports `HTTPException` as `{"detail": "..."}` but `RequestValidationError` as
-/// `{"detail": [{"loc": [...], "msg": "field required", ...}]}`, so a string-only read would
-/// drop the commoner validation shape entirely.
 fn stream_error_text(value: &Value) -> Option<String> {
     fn one(value: &Value) -> Option<String> {
         match value {
@@ -1164,17 +1084,6 @@ fn stream_error_text(value: &Value) -> Option<String> {
     Some(text)
 }
 
-/// Decide whether a choice-less SSE frame reports an in-stream failure.
-///
-/// Returns `Some(err)` when it does, `None` when it is gateway metadata that can be skipped.
-///
-/// Requires an actual error *signal* — a `status`/`statusCode`/`code` of 400 or above, a
-/// `type` of `"error"`, or a `detail` field, which has no benign meaning in this position.
-/// Mere prose is not enough: gateways also emit informational frames, and treating
-/// `{"message": "processing"}` as a failure would kill a healthy stream, which is the very
-/// bug this skip exists to avoid. The converse matters just as much — a gateway that
-/// rate-limits with a bare `{"statusCode": 429, "message": …}` on an HTTP 200 must not be
-/// silently skipped, or a failed turn is reported as an empty successful one.
 fn classify_choiceless_frame(value: &Value) -> Option<ProviderError> {
     let status = ["status", "statusCode", "code"].iter().find_map(|key| {
         let raw = value.get(*key)?;
@@ -1194,7 +1103,6 @@ fn classify_choiceless_frame(value: &Value) -> Option<ProviderError> {
         .and_then(stream_error_text)
         .or_else(|| value.get("detail").and_then(stream_error_text))
         .or_else(|| value.get("error").and_then(stream_error_text))
-        // A status with no recoverable text must still be loud rather than vanish.
         .unwrap_or_else(|| match status {
             Some(s) => format!("Gateway returned status {s} mid-stream"),
             None => "Unknown server error".to_string(),
@@ -1202,19 +1110,6 @@ fn classify_choiceless_frame(value: &Value) -> Option<ProviderError> {
     Some(ProviderError::ServerError(details))
 }
 
-/// Parse one SSE `data:` payload.
-///
-/// Returns `Ok(None)` for a metadata-only frame — a JSON object with no `choices` key at
-/// all. Gateways interleave these with the real chunks: Portkey/Azure APIM and friends
-/// emit trace/guardrail objects such as `{"hook_results": {...}}` before the first token.
-/// They carry nothing this parser consumes, so they are skipped rather than failed on;
-/// treating them as decode errors kills the whole turn on an otherwise healthy stream.
-///
-/// A frame with `"choices": []` is NOT metadata — that is the standard usage-only chunk,
-/// so it still deserializes and flows through the empty-choices paths below.
-///
-/// A choice-less frame that reports an in-stream failure is NOT metadata either — see
-/// `classify_choiceless_frame`.
 fn parse_streaming_chunk(line: &str) -> Result<Option<StreamingChunk>, ProviderError> {
     let value: Value = serde_json::from_str(line).map_err(|e| {
         ProviderError::stream_decode_error(format!(
@@ -1279,9 +1174,6 @@ where
         let mut saw_structured_reasoning = false;
         let mut yielded_reasoning_content_len = 0usize;
         let mut last_signature: Option<String> = None;
-        // Buffer inline <think>...</think> content until we know whether structured
-        // reasoning will arrive. Emitting it immediately and then receiving
-        // reasoning_content in a later chunk would produce duplicated reasoning.
         let mut pending_inline_thinking = String::new();
         let mut last_seen_model: Option<String> = None;
         let mut last_response_id: Option<String> = None;
@@ -1305,7 +1197,7 @@ where
             let Some(chunk) = parse_streaming_chunk(
                 line.ok_or_else(|| anyhow!("unexpected stream format"))?
             )? else {
-                continue  // metadata-only frame
+                continue
             };
             if let Some(model) = &chunk.model {
                 last_seen_model = Some(model.clone());
@@ -1371,9 +1263,6 @@ where
                                     break 'outer;
                                 }
 
-                                // A metadata frame here must NOT fall through to the
-                                // empty-choices branch below, which ends accumulation and
-                                // would truncate this tool call's arguments.
                                 let Some(tool_chunk) = parse_streaming_chunk(line)? else {
                                     continue
                                 };
@@ -1537,10 +1426,6 @@ where
                                     metadata.as_ref(),
                                     index,
                                 ),
-                                // Valid JSON but NOT an object (a bare array/string/number).
-                                // Surface a tool error so the model retries instead of
-                                // crashing the run (rmcp's `object()` debug-asserts on
-                                // non-objects). Mirrors the non-streaming decoder.
                                 Some(other) => {
                                     let error = ErrorData {
                                         code: ErrorCode::INVALID_PARAMS,
@@ -1577,7 +1462,6 @@ where
                     contents,
                 );
 
-                // Add ID if present
                 if let Some(id) = chunk.id {
                     msg = msg.with_id(id);
                 }
@@ -1807,11 +1691,6 @@ pub fn create_request_for_model_with_options(
         }
     }
 
-    // Only emit max_tokens / max_completion_tokens when the user (via
-    // GOOSE_MAX_TOKENS) or a canonical model record has supplied a value.
-    // For unknown models on OpenAI-compatible endpoints (e.g. llama_swap,
-    // lmstudio) sending the historic 4096 default truncates non-trivial
-    // responses; omitting the field lets the server use its own max.
     if let Some(max_tokens) = model_config.max_tokens {
         let key = if is_reasoning_model {
             "max_completion_tokens"
@@ -1842,17 +1721,6 @@ pub fn create_request_for_model_with_options(
     Ok(payload)
 }
 
-/// Extract an explicit reasoning-effort suffix from a model name.
-///
-/// Returns `(base_model_name, Some(effort))` when the user appended a
-/// recognised suffix like `-high` or `-xhigh`, e.g. `gpt-5.4-high` →
-/// `("gpt-5.4", Some("high"))`.
-///
-/// When no suffix is present the effort is `None` — callers should omit
-/// the `reasoning` field entirely so the API applies its own per-model
-/// default. This avoids hard-coding a default that may be invalid for
-/// certain models (e.g. `gpt-5-pro` only accepts `high`; older o-series
-/// models reject `none` and `xhigh`).
 pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
     if !is_openai_responses_model(model_name) {
         return (model_name.to_string(), None);
@@ -1872,13 +1740,6 @@ pub fn extract_reasoning_effort(model_name: &str) -> (String, Option<String>) {
     (model_name.to_string(), None)
 }
 
-/// True when the model should use the OpenAI Responses API.
-///
-/// The Responses API is backwards-compatible with all OpenAI reasoning
-/// models, so every `o`-series (`o1`, `o3`, `o4`, …), `gpt-5`, and `gpt-6` variant
-/// routes here. The matcher intentionally scans the full model identifier so
-/// hosted aliases like `databricks-gpt-5.4`, `goose-o3-mini`, or
-/// `headless-goose-o3-mini` work without provider-specific normalization.
 pub fn is_openai_responses_model(model_name: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
@@ -1887,7 +1748,6 @@ pub fn is_openai_responses_model(model_name: &str) -> bool {
     re.is_match(model_name)
 }
 
-/// Returns whether an xAI Chat Completions model accepts `reasoning_effort`.
 pub fn supports_xai_reasoning_effort(model_name: &str) -> bool {
     let model_name = model_name.to_ascii_lowercase();
 
@@ -1896,7 +1756,6 @@ pub fn supports_xai_reasoning_effort(model_name: &str) -> bool {
         || model_name.starts_with("grok-3-mini")
 }
 
-/// Returns whether an xAI model performs server-side reasoning.
 pub fn is_xai_reasoning_model(model_name: &str) -> bool {
     let model_name = model_name.to_ascii_lowercase();
 
@@ -1911,7 +1770,6 @@ pub fn is_xai_reasoning_model(model_name: &str) -> bool {
         || model_name.starts_with("grok-4-1-fast-reasoning")
 }
 
-/// Maps Goose's effort levels to values accepted by xAI Chat Completions.
 pub fn xai_reasoning_effort_for_thinking(
     model_name: &str,
     effort: ThinkingEffort,
@@ -1958,8 +1816,6 @@ pub fn openai_reasoning_effort_for_thinking(
 }
 
 pub(crate) fn openai_reasoning_efforts_for_model(_model_name: &str) -> &'static [&'static str] {
-    // For aliases without catalog effort options, send only widely supported
-    // levels. Catalog entries override this fallback, including `none` and `max`.
     &["low", "medium", "high"]
 }
 
@@ -2064,8 +1920,6 @@ mod tests {
 
     #[test]
     fn test_validate_tool_schemas() {
-        // Test case 1: Empty parameters object
-        // Input JSON with an incomplete parameters object
         let mut actual = vec![json!({
             "type": "function",
             "function": {
@@ -2077,10 +1931,8 @@ mod tests {
             }
         })];
 
-        // Run the function to validate and update schemas
         validate_tool_schemas(&mut actual);
 
-        // Expected JSON after validation
         let expected = vec![json!({
             "type": "function",
             "function": {
@@ -2094,10 +1946,8 @@ mod tests {
             }
         })];
 
-        // Compare entire JSON structures instead of individual fields
         assert_eq!(actual, expected);
 
-        // Test case 2: Missing type field
         let mut tools = vec![json!({
             "type": "function",
             "function": {
@@ -2114,7 +1964,6 @@ mod tests {
         let params = tools[0]["function"]["parameters"].as_object().unwrap();
         assert_eq!(params["type"], "object");
 
-        // Test case 3: Complete valid schema should remain unchanged
         let original_schema = json!({
             "type": "function",
             "function": {
@@ -2137,7 +1986,6 @@ mod tests {
         validate_tool_schemas(&mut tools);
         assert_eq!(tools[0], original_schema);
 
-        // Test case 4: anyOf nullable is unwrapped, preserving sibling metadata
         let mut tools = vec![json!({
             "type": "function",
             "function": {
@@ -2166,7 +2014,6 @@ mod tests {
         assert_eq!(timeout_schema["description"], "timeout in seconds");
         assert!(timeout_schema.get("anyOf").is_none());
 
-        // Test case 4b: type array form (schemars 1.x style for nullable primitives)
         let mut tools = vec![json!({
             "type": "function",
             "function": {
@@ -2303,7 +2150,6 @@ mod tests {
             ),
         ];
 
-        // Get the ID from the tool request to use in the response
         let tool_id = if let MessageContentBlock::ToolRequest(request) = &messages[2].content[0] {
             request.id.clone()
         } else {
@@ -2338,7 +2184,6 @@ mod tests {
             Ok(CallToolRequestParams::new("example").with_arguments(object!({"param1": "value1"}))),
         )];
 
-        // Get the ID from the tool request to use in the response
         let tool_id = if let MessageContentBlock::ToolRequest(request) = &messages[0].content[0] {
             request.id.clone()
         } else {
@@ -2413,18 +2258,16 @@ mod tests {
 
     #[test]
     fn test_format_messages_with_image_path() -> anyhow::Result<()> {
-        // Create a temporary PNG file with valid PNG magic numbers
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
 
-        // Create user message with image path - should load the image when vision is supported
         let user_message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
         let spec = format_messages_with_options(
             &[user_message],
@@ -2439,7 +2282,6 @@ mod tests {
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "user");
 
-        // Content should be an array with text and image
         let content = spec[0]["content"].as_array().unwrap();
         assert_eq!(content.len(), 2);
         assert_eq!(content[0]["type"], "text");
@@ -2450,7 +2292,6 @@ mod tests {
             .unwrap()
             .starts_with("data:image/png;base64,"));
 
-        // Create assistant message with same text - should NOT load the image
         let assistant_message =
             Message::assistant().with_text(format!("I saved the output to {}", png_path_str));
         let spec = format_messages_with_options(
@@ -2466,7 +2307,6 @@ mod tests {
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "assistant");
 
-        // Content should be plain text, NOT an array with image
         let content = spec[0]["content"].as_str();
         assert!(
             content.is_some(),
@@ -2479,20 +2319,16 @@ mod tests {
 
     #[test]
     fn test_format_messages_with_image_path_passthrough_when_not_vision() -> anyhow::Result<()> {
-        // Create a temporary PNG file with valid PNG magic numbers
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
 
-        // User message with image path: with vision NOT supported, the path must
-        // pass through as plain text (a non-vision model can forward it to a
-        // vision subagent instead of 400ing on an injected image_url block).
         let user_message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
 
         let spec = format_messages_with_options(
@@ -2506,14 +2342,11 @@ mod tests {
         );
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "user");
-        // Single text block collapses to a plain string — the path survives verbatim.
         let content = spec[0]["content"].as_str().unwrap();
         assert!(content.contains(png_path_str));
         assert!(!content.contains("image_url"));
         assert!(!content.contains("data:image"));
 
-        // Default options (bare format_messages wrapper) must behave the same:
-        // unaffirmed vision -> passthrough.
         let spec = format_messages(&[user_message], &ImageFormat::OpenAi);
         let content = spec[0]["content"].as_str().unwrap();
         assert!(content.contains(png_path_str));
@@ -2524,19 +2357,17 @@ mod tests {
 
     #[test]
     fn test_create_request_threads_supports_vision() -> anyhow::Result<()> {
-        // Create a temporary PNG file with valid PNG magic numbers
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
         let message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
 
-        // Vision affirmed: path is converted to an image_url block.
         let vision = ModelConfig::new("gpt-4o").with_vision_support(true);
         let request = create_request(
             &vision,
@@ -2551,7 +2382,6 @@ mod tests {
         assert_eq!(content.len(), 2);
         assert_eq!(content[1]["type"], "image_url");
 
-        // Unknown (None): passthrough, no image_url.
         let unknown = ModelConfig::new("gpt-4o");
         let request = create_request(
             &unknown,
@@ -2566,7 +2396,6 @@ mod tests {
         assert!(content.contains(png_path_str));
         assert!(!content.contains("image_url"));
 
-        // Explicitly non-vision: passthrough, no image_url.
         let non_vision = ModelConfig::new("gpt-4o").with_vision_support(false);
         let request = create_request(
             &non_vision,
@@ -2587,9 +2416,6 @@ mod tests {
     fn test_format_messages_with_image_block_passthrough_when_not_vision() -> anyhow::Result<()> {
         let user_message = Message::user().with_image("aW1hZ2VkYXRh", "image/png");
 
-        // Non-vision: explicit image content is replaced with a text placeholder
-        // at format time — session history is untouched, so a vision model (or a
-        // delegated vision subagent) can still see the real image later.
         let spec = format_messages_with_options(
             std::slice::from_ref(&user_message),
             &ImageFormat::OpenAi,
@@ -2605,7 +2431,6 @@ mod tests {
         assert!(!content.contains("image_url"));
         assert!(!content.contains("data:image"));
 
-        // Vision: the image is converted to an image_url block (existing behavior).
         let spec = format_messages_with_options(
             &[user_message],
             &ImageFormat::OpenAi,
@@ -2635,8 +2460,6 @@ mod tests {
             ])),
         );
 
-        // Non-vision: the separate user image message is NOT emitted — this is
-        // what un-bricks sessions (a converted image in the next request 400s).
         let spec = format_messages_with_options(
             std::slice::from_ref(&tool_response),
             &ImageFormat::OpenAi,
@@ -2652,7 +2475,6 @@ mod tests {
             "This tool result included an image that was omitted as the model does not support vision."
         ));
 
-        // Vision: the separate user image message IS emitted (existing behavior).
         let spec = format_messages_with_options(
             &[tool_response],
             &ImageFormat::OpenAi,
@@ -2672,8 +2494,6 @@ mod tests {
 
     #[test]
     fn test_parallel_tool_responses_with_images_are_consecutive() {
-        // #11893: a synthetic user image message between the tool results of one
-        // tool_calls batch makes strict OpenAI-compatible APIs reject the request.
         let messages = vec![
             Message::assistant()
                 .with_tool_request("call_a", Ok(CallToolRequestParams::new("read_image")))
@@ -2713,8 +2533,6 @@ mod tests {
 
     #[test]
     fn test_mixed_tool_responses_image_and_text_ordering() {
-        // A text-only result between two image results must not let the image
-        // messages split the batch either.
         let messages = vec![
             Message::assistant()
                 .with_tool_request("call_a", Ok(CallToolRequestParams::new("read_image")))
@@ -2765,7 +2583,6 @@ mod tests {
 
     #[test]
     fn test_format_messages_with_text_and_image_preserves_order() {
-        // Text before image: order should be [text, image]
         let msg_text_first = Message::user()
             .with_text("Describe this image")
             .with_image("aW1hZ2VkYXRh", "image/png");
@@ -2790,7 +2607,6 @@ mod tests {
         assert_eq!(content[0]["text"], "Describe this image");
         assert_eq!(content[1]["type"], "image_url");
 
-        // Image before text: order should be [image, text]
         let msg_image_first = Message::user()
             .with_image("aW1hZ2VkYXRh", "image/png")
             .with_text("What do you see?");
@@ -3043,9 +2859,6 @@ mod tests {
 
     #[test]
     fn test_response_to_message_non_object_arguments() -> anyhow::Result<()> {
-        // Weaker models sometimes emit tool arguments that are valid JSON but
-        // not an object (here, a bare array). This must surface as a tool error,
-        // NOT panic via rmcp's `object()` debug-assert.
         let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
         response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
             json!("[1, 2, 3]");
@@ -3096,7 +2909,6 @@ mod tests {
 
     #[test]
     fn test_response_to_message_api_error() -> anyhow::Result<()> {
-        // Test that API responses with an "error" field return the error message
         let response = json!({
             "error": {
                 "message": "You have exceeded your quota",
@@ -3116,7 +2928,6 @@ mod tests {
 
     #[test]
     fn test_response_to_message_api_error_unknown() -> anyhow::Result<()> {
-        // Test that API responses with an "error" field but no message return "Unknown error"
         let response = json!({
             "error": {
                 "type": "some_error"
@@ -3134,7 +2945,6 @@ mod tests {
 
     #[test]
     fn test_response_to_message_no_choices() -> anyhow::Result<()> {
-        // Test that responses without "choices" return an error
         let response = json!({
             "id": "chatcmpl-123",
             "object": "chat.completion",
@@ -3216,7 +3026,6 @@ mod tests {
 
     #[test]
     fn test_format_messages_tool_request_with_none_arguments() -> anyhow::Result<()> {
-        // Test that tool calls with None arguments are formatted as "{}" string
         let message = Message::assistant()
             .with_tool_request("tool1", Ok(CallToolRequestParams::new("test_tool")));
 
@@ -3230,7 +3039,6 @@ mod tests {
         assert_eq!(tool_call["id"], "tool1");
         assert_eq!(tool_call["type"], "function");
         assert_eq!(tool_call["function"]["name"], "test_tool");
-        // This should be the string "{}", not null
         assert_eq!(tool_call["function"]["arguments"], "{}");
 
         Ok(())
@@ -3238,7 +3046,6 @@ mod tests {
 
     #[test]
     fn test_format_messages_tool_request_with_some_arguments() -> anyhow::Result<()> {
-        // Test that tool calls with Some arguments are properly JSON-serialized
         let message = Message::assistant().with_tool_request(
             "tool1",
             Ok(CallToolRequestParams::new("test_tool")
@@ -3255,7 +3062,6 @@ mod tests {
         assert_eq!(tool_call["id"], "tool1");
         assert_eq!(tool_call["type"], "function");
         assert_eq!(tool_call["function"]["name"], "test_tool");
-        // This should be a JSON string representation
         let args_str = tool_call["function"]["arguments"].as_str().unwrap();
         let parsed_args: Value = serde_json::from_str(args_str)?;
         assert_eq!(parsed_args["param"], "value");
@@ -3283,7 +3089,6 @@ mod tests {
 
     #[test]
     fn test_create_request_gpt_4o() -> anyhow::Result<()> {
-        // Test default medium reasoning effort for O3 model
         let model_config = test_model_config("gpt-4o").with_max_tokens(Some(1024));
         let request = create_request(
             &model_config,
@@ -3314,9 +3119,6 @@ mod tests {
 
     #[test]
     fn test_create_request_omits_max_tokens_when_unset() -> anyhow::Result<()> {
-        // Unknown models on OpenAI-compatible local providers (llama_swap,
-        // lmstudio) have no canonical record and no GOOSE_MAX_TOKENS, so the
-        // request must not pin the legacy 4096 default. See issue #9007.
         let model_config = test_model_config("some-unknown-local-model");
         let request = create_request(
             &model_config,
@@ -4138,8 +3940,6 @@ data: [DONE]"#;
 
     #[tokio::test]
     async fn test_streaming_non_object_arguments_does_not_panic() -> anyhow::Result<()> {
-        // Streamed tool call whose arguments are valid JSON but NOT an object.
-        // Must yield an INVALID_PARAMS tool error, not panic via rmcp `object()`.
         let response_lines = r#"data: {"model":"test-model","choices":[{"delta":{"role":"assistant","tool_calls":[{"id":"call_bad","function":{"name":"test_tool","arguments":"[1, "},"type":"function","index":0}]},"index":0,"finish_reason":null}],"object":"chat.completion.chunk","id":"test-id","created":1234567890}
 data: {"model":"test-model","choices":[{"delta":{"tool_calls":[{"function":{"arguments":"2, 3]"},"index":0}]},"index":0,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":10,"total_tokens":110},"object":"chat.completion.chunk","id":"test-id","created":1234567890}
 data: [DONE]"#;
@@ -4350,10 +4150,6 @@ data: [DONE]"#;
     #[tokio::test]
     async fn test_streaming_suppresses_inline_think_when_structured_reasoning_follows(
     ) -> anyhow::Result<()> {
-        // Inline <think>...</think> arrives in an early content chunk, then
-        // reasoning_content arrives in a later chunk. The inline thinking
-        // should be discarded in favor of the structured reasoning so users
-        // do not get duplicated reasoning output.
         let response_lines = concat!(
             "data: {\"id\":\"chunk-1\",\"choices\":[{\"delta\":{\"content\":\"<think>inline reasoning</think>Hi\"},\"index\":0,\"finish_reason\":null}]}\n",
             "data: {\"id\":\"chunk-2\",\"choices\":[{\"delta\":{\"reasoning_content\":\"structured reasoning\"},\"index\":0,\"finish_reason\":null}]}\n",
@@ -4393,7 +4189,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_response_to_message_with_reasoning_content() -> anyhow::Result<()> {
-        // Test capturing reasoning_content from DeepSeek reasoning models
         let response = json!({
             "choices": [{
                 "role": "assistant",
@@ -4412,14 +4207,12 @@ data: [DONE]"#;
         let message = response_to_message(&response)?;
         assert_eq!(message.content.len(), 2);
 
-        // First should be thinking content (reasoning is mapped to thinking)
         if let MessageContentBlock::Thinking(thinking) = &message.content[0] {
             assert_eq!(thinking.thinking, "Let me think about this step by step...");
         } else {
             panic!("Expected Thinking content, got {:?}", message.content[0]);
         }
 
-        // Second should be text content
         if let MessageContentBlock::Text(text) = &message.content[1] {
             assert_eq!(text.text, "The answer is 9.11 is greater than 9.8");
         } else {
@@ -4491,7 +4284,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_format_messages_with_reasoning_content() -> anyhow::Result<()> {
-        // Test that reasoning_content is properly included in formatted messages
         let mut message = Message::assistant()
             .with_content(MessageContentBlock::thinking(
                 "Thinking through the problem...",
@@ -4499,7 +4291,6 @@ data: [DONE]"#;
             ))
             .with_text("The result is 42");
 
-        // Add a tool call to test that reasoning_content works with tool calls
         message = message.with_tool_request(
             "tool1",
             Ok(rmcp::model::CallToolRequestParams::new("test_tool")
@@ -4518,17 +4309,14 @@ data: [DONE]"#;
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "assistant");
 
-        // Should have reasoning_content field
         assert!(spec[0].get("reasoning_content").is_some());
         assert_eq!(
             spec[0]["reasoning_content"],
             "Thinking through the problem..."
         );
 
-        // Should have content
         assert_eq!(spec[0]["content"], "The result is 42");
 
-        // Should have tool_calls
         assert!(spec[0]["tool_calls"].is_array());
         assert_eq!(spec[0]["tool_calls"][0]["function"]["name"], "test_tool");
 
@@ -4722,16 +4510,10 @@ data: [DONE]"#;
 
     #[test]
     fn test_format_messages_carries_reasoning_through_text_only_chunks() -> anyhow::Result<()> {
-        // Scenario B from the streaming bug: thinking arrives first, then multiple
-        // text-only assistant messages, then a tool call with thinking re-attached
-        // by agent.rs (via the earlier-chunk lookback).
-        // Text-only messages set tool_call_turn_reasoning="" (line 453 else-branch),
-        // but the TC's own Thinking content must repopulate it.
         let messages = vec![
             Message::assistant().with_content(MessageContentBlock::thinking("reason", "")),
             Message::assistant().with_text("partial answer"),
             Message::assistant().with_text("more text"),
-            // agent.rs attaches the earlier thinking to the TC message
             Message::assistant()
                 .with_content(MessageContentBlock::thinking("reason", ""))
                 .with_tool_request(
@@ -4769,11 +4551,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_format_messages_carries_reasoning_to_all_split_tool_calls() -> anyhow::Result<()> {
-        // Simulates DeepSeek/Kimi streaming: a thinking-only chunk arrives first,
-        // then the agent splits two tool calls into separate messages, each with
-        // the same reasoning attached (as agent.rs does via response_thinking).
-        // The formatter must keep reasoning_content on both so that
-        // merge_split_tool_call_messages can reunite them into one assistant message.
         let tool_result1 = Message::user().with_tool_response(
             "tool1",
             Ok(rmcp::model::CallToolResult::success(vec![
@@ -4781,9 +4558,7 @@ data: [DONE]"#;
             ])),
         );
         let messages = vec![
-            // Standalone thinking message (created by agent.rs alongside request_msgs)
             Message::assistant().with_content(MessageContentBlock::thinking("reasoning", "")),
-            // Each request_msg has thinking explicitly attached (agent.rs behaviour)
             Message::assistant()
                 .with_content(MessageContentBlock::thinking("reasoning", ""))
                 .with_tool_request(
@@ -4808,7 +4583,6 @@ data: [DONE]"#;
             },
         );
 
-        // After merge: one assistant message with both tool calls
         let assistant_msgs: Vec<_> = spec
             .iter()
             .filter(|m| m.get("role") == Some(&json!("assistant")))
@@ -4823,9 +4597,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_sequential_tool_calls_not_merged() -> anyhow::Result<()> {
-        // Verifies that two tool calls from *different* turns are never merged,
-        // even when the second call carries no fresh reasoning (the previous
-        // turn's reasoning must not leak into it).
         let tool_result1 = Message::user().with_tool_response(
             "tool1",
             Ok(rmcp::model::CallToolResult::success(vec![
@@ -4833,14 +4604,12 @@ data: [DONE]"#;
             ])),
         );
         let messages = vec![
-            // Turn 1: thinking then tool call
             Message::assistant().with_content(MessageContentBlock::thinking("turn1_reasoning", "")),
             Message::assistant().with_tool_request(
                 "tool1",
                 Ok(CallToolRequestParams::new("tool_a").with_arguments(object!({}))),
             ),
             tool_result1,
-            // Turn 2: new tool call, no fresh thinking
             Message::assistant().with_tool_request(
                 "tool2",
                 Ok(CallToolRequestParams::new("tool_b").with_arguments(object!({}))),
@@ -4861,14 +4630,12 @@ data: [DONE]"#;
             .filter(|m| m.get("role") == Some(&json!("assistant")))
             .collect();
 
-        // Must remain two separate assistant messages — not merged across turns.
         assert_eq!(
             assistant_msgs.len(),
             2,
             "sequential tool calls must not be merged"
         );
 
-        // Turn 1 carries reasoning; turn 2 must not inherit it.
         assert_eq!(assistant_msgs[0]["reasoning_content"], "turn1_reasoning");
         assert!(
             assistant_msgs[1].get("reasoning_content").is_none()
@@ -4876,7 +4643,6 @@ data: [DONE]"#;
             "turn 2 must not inherit stale reasoning from turn 1"
         );
 
-        // The tool result must appear between the two assistant messages.
         let tool_idx = spec
             .iter()
             .position(|m| m.get("role") == Some(&json!("tool")))
@@ -5007,7 +4773,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_get_usage_with_ollama_native_fields() {
-        // Ollama-native fields should be picked up as fallback
         let usage = json!({
             "prompt_eval_count": 42,
             "eval_count": 128
@@ -5020,7 +4785,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_get_usage_prefers_openai_fields_over_ollama() {
-        // Standard OpenAI fields should take precedence
         let usage = json!({
             "prompt_tokens": 10,
             "completion_tokens": 20,
@@ -5035,7 +4799,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_get_usage_falls_back_when_openai_fields_are_null() {
-        // When OpenAI fields exist but are null, should fall back to Ollama-native
         let usage = json!({
             "prompt_tokens": null,
             "completion_tokens": null,
@@ -5048,8 +4811,6 @@ data: [DONE]"#;
         assert_eq!(result.total_tokens, Some(170));
     }
 
-    // vLLM serving gpt-oss emits both `reasoning` and `reasoning_content`
-    // in the same payload; the non-streaming path handles it fine today.
     #[test]
     fn test_response_to_message_with_both_reasoning_fields() -> anyhow::Result<()> {
         let response = json!({
@@ -5073,14 +4834,6 @@ data: [DONE]"#;
         Ok(())
     }
 
-    // ---- metadata-only SSE frames (gateway trace/guardrail objects) -----------------------
-    //
-    // Some OpenAI-compatible gateways interleave objects that have no `choices` key at all
-    // with the real chunks. A Portkey gateway sends a `hook_results` guardrail trace as the
-    // FIRST frame whenever strict-openai-compliance is off. Failing on such a frame killed
-    // the whole turn.
-
-    /// A guardrail trace frame, in the shape a Portkey gateway emits it.
     const METADATA_FRAME: &str = concat!(
         r#"data: {"hook_results":{"before_request_hooks":[{"verdict":true,"#,
         r#""id":"guardrail-1","type":"guardrail","deny":false}]}}"#
@@ -5098,8 +4851,6 @@ data: [DONE]"#;
 
     #[tokio::test]
     async fn test_metadata_only_first_frame_does_not_abort_stream() -> anyhow::Result<()> {
-        // The reported bug: a metadata-only opening frame made the whole turn fail with
-        // "Failed to parse streaming chunk: missing field `choices`".
         let response_lines = format!("{METADATA_FRAME}\n{}\ndata: [DONE]", content_chunk("hello"));
         assert_eq!(run_streaming_test(&response_lines).await?.text, "hello");
         Ok(())
@@ -5118,10 +4869,6 @@ data: [DONE]"#;
 
     #[tokio::test]
     async fn test_metadata_only_frame_mid_tool_call_keeps_arguments_intact() -> anyhow::Result<()> {
-        // A metadata frame arriving between two tool_calls argument deltas must not end
-        // argument accumulation. Merely defaulting `choices` to an empty vec would route this
-        // frame into the inner loop's empty-choices branch (`done = true`) and silently
-        // truncate the arguments to `{"city":"Pa` — a quiet corruption instead of a loud error.
         let response_lines = concat!(
             r#"data: {"id":"x","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Pa"}}]},"finish_reason":null}]}"#,
             "\n",
@@ -5167,8 +4914,6 @@ data: [DONE]"#;
 
     #[tokio::test]
     async fn test_empty_choices_array_is_not_treated_as_metadata() -> anyhow::Result<()> {
-        // `"choices": []` is the standard usage-only chunk, NOT a metadata frame: it must
-        // still deserialize and still surface its usage.
         let response_lines = concat!(
             r#"data: {"id":"x","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}"#,
             "\n",
@@ -5186,24 +4931,14 @@ data: [DONE]"#;
 
     #[test]
     fn test_error_frames_still_surface_as_server_error() {
-        // Skipping choice-less frames must not swallow gateway error frames, which are also
-        // choice-less. Every one of these is handled ahead of the metadata skip.
         for line in [
             r#"{"error":{"message":"upstream exploded"}}"#,
             r#"{"object":"error","message":"upstream exploded"}"#,
-            // No `error` key and no `object`: the shape Azure APIM rate-limits with, on an
-            // HTTP 200. Skipping this would report the failed turn as an empty success.
             r#"{"statusCode":429,"message":"upstream exploded"}"#,
-            // Some gateways stringify the status.
             r#"{"status":"503","message":"upstream exploded"}"#,
-            // FastAPI's HTTPException shape.
             r#"{"detail":"upstream exploded"}"#,
-            // FastAPI's RequestValidationError shape: `detail` is a LIST, so a string-only
-            // read would drop it and silently skip the frame.
             r#"{"detail":[{"loc":["body"],"msg":"upstream exploded","type":"value_error"}]}"#,
-            // A non-string `message` must not be dropped either.
             r#"{"statusCode":500,"message":{"text":"upstream exploded"}}"#,
-            // `type: "error"` is a third error marker some gateways use.
             r#"{"type":"error","message":"upstream exploded"}"#,
         ] {
             match parse_streaming_chunk(line) {
@@ -5218,9 +4953,6 @@ data: [DONE]"#;
 
     #[tokio::test]
     async fn test_informational_choiceless_frame_is_still_skipped() -> anyhow::Result<()> {
-        // Prose alone is not an error signal. A keepalive/progress frame carrying a message
-        // but no status must NOT abort the turn — doing so would reintroduce exactly the bug
-        // the metadata skip exists to fix.
         let response_lines = format!(
             "{}\n{}\ndata: [DONE]",
             r#"data: {"message":"processing"}"#,
@@ -5232,7 +4964,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_status_only_error_frame_still_fails_loudly() {
-        // No message text anywhere: the frame must still surface rather than vanish.
         match parse_streaming_chunk(r#"{"statusCode":503}"#) {
             Err(ProviderError::ServerError(msg)) => {
                 assert!(msg.contains("503"), "status should reach the caller: {msg}")
@@ -5257,8 +4988,6 @@ data: [DONE]"#;
 
     #[tokio::test]
     async fn test_in_stream_error_frame_aborts_rather_than_ending_empty() {
-        // End-to-end counterpart: the turn must fail, not complete with no content. A silent
-        // skip here tells the user to resend — the worst possible advice into a 429.
         let response_lines = concat!(
             r#"data: {"statusCode":429,"message":"rate limited"}"#,
             "\n",
@@ -5278,7 +5007,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_parse_streaming_chunk_returns_none_for_metadata_frames() {
-        // Unit-level counterpart to the streaming tests above.
         let metadata = parse_streaming_chunk(r#"{"hook_results":{"before_request_hooks":[]}}"#)
             .expect("metadata frame must not be an error");
         assert!(metadata.is_none(), "metadata frame should be skipped");
@@ -5538,8 +5266,6 @@ data: [DONE]"#;
         Ok(())
     }
 
-    // Streaming counterpart: both fields in one delta must parse and yield
-    // thinking content, not fail with "duplicate field `reasoning_content`".
     #[tokio::test]
     async fn test_streaming_chunk_with_both_reasoning_fields() -> anyhow::Result<()> {
         let response_lines = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"thinking...\",\"reasoning_content\":\"thinking...\"},\"finish_reason\":null}]}\ndata: [DONE]";
@@ -5795,7 +5521,6 @@ data: [DONE]"#;
             "Tool arguments for id call_bad must be a JSON object".to_string(),
             None,
         );
-        // Shape the agent loop builds today for a failed parse:
         let request_msg = Message::assistant().with_tool_request("call_bad", Err(err.clone()));
         let mut final_resp = Message::user();
         final_resp.add_tool_response_with_metadata("call_bad", Err(err), None);
@@ -5899,8 +5624,6 @@ data: [DONE]"#;
 
     #[test]
     fn test_thinking_preservation_runs_after_split_tool_call_merge() {
-        // Split tool-call messages are reunited by matching reasoning_content, so
-        // inlining must happen afterwards or the merge silently stops working.
         let messages = vec![
             Message::assistant().with_thinking("reasoning", ""),
             Message::assistant()

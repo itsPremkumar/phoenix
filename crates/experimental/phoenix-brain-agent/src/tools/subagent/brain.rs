@@ -6,7 +6,6 @@ pub const READ_ONLY_CAPABILITY_NOTE: &str = "[Capability note: This sub-agent ru
 
 pub const LEAN_BRAIN_CONTEXT_NOTE: &str = "[Context note: This sub-agent runs without pre-injected workspace brain files (SOUL.md, USER.md, AGENTS.md). Call load_brain_file(name, query) to consult workspace conventions when relevant, or note missing guidelines if needed.]\n\n";
 
-/// Builds the system brain string for a child agent if include_brain is true.
 pub fn child_system_brain(
     include_brain: bool,
     child_dir: &Path,
@@ -26,7 +25,6 @@ pub fn child_system_brain(
     Some(loader.build_core_brain(Some(&runtime_info)))
 }
 
-/// Constructs the full prompt delivered to a child agent, stacking capability and context notes.
 pub fn child_prompt(read_only: bool, include_brain: bool, prompt: &str) -> String {
     let mut prefix = String::new();
     if read_only {
@@ -38,7 +36,6 @@ pub fn child_prompt(read_only: bool, include_brain: bool, prompt: &str) -> Strin
     format!("{}{}", prefix, prompt)
 }
 
-/// Human-readable label for spawn response reporting.
 pub fn brain_status_label(include_brain: bool) -> &'static str {
     if include_brain {
         "core attached (SOUL/USER/AGENTS)"

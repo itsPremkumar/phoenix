@@ -1,9 +1,3 @@
-//! Roles, resources and the fail-closed authorization policy.
-//!
-//! The policy is compiled from configuration. An unknown role, resource or action is a
-//! *configuration error*, not a silent allow: `RbacPolicy::from_grants` fails loudly, and
-//! `RbacPolicy::allows` returns `false` for any principal that carries no matching grant.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -12,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::principal::Principal;
 
-/// A protected resource family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resource {
@@ -42,7 +35,6 @@ pub enum Resource {
 }
 
 impl Resource {
-    /// All resources, used to grant a role full access.
     pub const ALL: &'static [Resource] = &[
         Resource::Threads,
         Resource::Messages,
@@ -69,7 +61,6 @@ impl Resource {
         Resource::System,
     ];
 
-    /// Stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Resource::Threads => "threads",
@@ -120,28 +111,19 @@ impl FromStr for Resource {
     }
 }
 
-/// An operation on a resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
-    /// View the resource.
     Read,
-    /// Create a new instance of the resource.
     Create,
-    /// Modify an existing instance.
     Write,
-    /// Remove an instance.
     Delete,
-    /// Invoke the resource (run a task, trigger a workflow, call a tool).
     Execute,
-    /// Cancel an in-flight operation without granting broader write or delete access.
     Cancel,
-    /// Administer the resource family, including granting access to it.
     Admin,
 }
 
 impl Action {
-    /// All actions, used to grant a role full access to a resource.
     pub const ALL: &'static [Action] = &[
         Action::Read,
         Action::Create,
@@ -152,7 +134,6 @@ impl Action {
         Action::Admin,
     ];
 
-    /// Stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Action::Read => "read",
@@ -187,7 +168,6 @@ impl FromStr for Action {
     }
 }
 
-/// A single authorization grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Permission {
     pub resource: Resource,
@@ -195,7 +175,6 @@ pub struct Permission {
 }
 
 impl Permission {
-    /// Build a permission.
     pub const fn new(resource: Resource, action: Action) -> Self {
         Self { resource, action }
     }
@@ -210,11 +189,6 @@ impl fmt::Display for Permission {
 impl std::str::FromStr for Permission {
     type Err = AuthzError;
 
-    /// Parse `resource:action` into exactly one permission.
-    ///
-    /// Wildcards are rejected: a single `Permission` cannot represent "every action",
-    /// and silently expanding one here would widen an operator's grant. Scoped tokens
-    /// that need wildcard matching go through `parse_permission`, which returns a set.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let (resource, action) = value.split_once(':').ok_or_else(|| UnknownName {
             kind: "permission",
@@ -224,25 +198,18 @@ impl std::str::FromStr for Permission {
     }
 }
 
-/// A named role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// Full access to every resource, including user administration.
     Owner,
-    /// Full access to operational resources; may not manage owners.
     Admin,
-    /// May run and edit work; may not administer users or settings.
     Operator,
-    /// Read-only access.
     Viewer,
 }
 
 impl Role {
-    /// All roles, used to grant a role full access.
     pub const ALL: &'static [Role] = &[Role::Owner, Role::Admin, Role::Operator, Role::Viewer];
 
-    /// Stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Role::Owner => "owner",
@@ -252,7 +219,6 @@ impl Role {
         }
     }
 
-    /// Whether this role may administer user accounts.
     pub fn can_administer_users(&self) -> bool {
         matches!(self, Role::Owner | Role::Admin)
     }
@@ -279,7 +245,6 @@ impl FromStr for Role {
     }
 }
 
-/// A configuration name that does not resolve to a known enum value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("unknown {kind} `{value}`")]
 pub struct UnknownName {
@@ -287,7 +252,6 @@ pub struct UnknownName {
     pub value: String,
 }
 
-/// Authorization failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthzError {
     #[error(transparent)]
@@ -296,22 +260,16 @@ pub enum AuthzError {
     UnknownResource { role: String, resource: String },
 }
 
-/// A compiled, fail-closed authorization policy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RbacPolicy {
     grants: BTreeMap<Role, BTreeSet<Permission>>,
 }
 
 impl RbacPolicy {
-    /// Build a policy from an explicit role → permission map.
     pub fn from_grants(grants: BTreeMap<Role, BTreeSet<Permission>>) -> Result<Self, AuthzError> {
         Ok(Self { grants })
     }
 
-    /// Compile a policy from configuration text.
-    ///
-    /// Each grant is `"resource:action"`, or the wildcard `"resource:*"` for every action on a
-    /// resource, or `"*:*"` for everything. Unknown names are rejected.
     pub fn from_config(entries: &BTreeMap<String, Vec<String>>) -> Result<Self, AuthzError> {
         let mut grants: BTreeMap<Role, BTreeSet<Permission>> = BTreeMap::new();
         for (role_name, permissions) in entries {
@@ -326,10 +284,6 @@ impl RbacPolicy {
         Ok(Self { grants })
     }
 
-    /// The built-in default policy.
-    ///
-    /// `owner` and `admin` may do everything operational; `operator` may run and edit work but
-    /// may not administer users or settings; `viewer` may only read.
     pub fn default_policy() -> Self {
         let mut grants: BTreeMap<Role, BTreeSet<Permission>> = BTreeMap::new();
         grants.insert(
@@ -401,15 +355,10 @@ impl RbacPolicy {
         Self { grants }
     }
 
-    /// The permissions granted to a role.
     pub fn grants_for(&self, role: Role) -> Option<&BTreeSet<Permission>> {
         self.grants.get(&role)
     }
 
-    /// Whether the principal holds the permission.
-    ///
-    /// A principal with no roles holds no permission. Scoped personal access tokens may only
-    /// *narrow* the permissions of the underlying user, never widen them.
     pub fn allows(&self, principal: &Principal, permission: Permission) -> bool {
         if !principal.is_authenticated() {
             return false;
@@ -425,7 +374,6 @@ impl RbacPolicy {
         if principal.scopes.is_empty() {
             return true;
         }
-        // A scoped token is only valid for the resources named in its scope.
         let scope = format!("{}:{}", permission.resource, permission.action);
         let resource_scope = permission.resource.as_str().to_string();
         principal.scopes.contains(&scope)

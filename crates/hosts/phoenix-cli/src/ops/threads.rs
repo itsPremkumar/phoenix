@@ -1,5 +1,3 @@
-//! `phoenix threads` — inspect persisted threads.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::{Config, ConfigError};
 use phoenix_core::ThreadId;
@@ -73,8 +71,6 @@ pub async fn show(id: &str) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("thread not found"))?;
     println!("thread: {}", thread_row.id);
     println!("title:  {}", thread_row.title.unwrap_or_default());
-    // The posture is part of the session's identity: the mode says what it may do, and
-    // the name says how another session reaches it.
     let mode = repositories.conversations.thread_mode(thread).await?;
     println!(
         "mode:   {} ({})",
@@ -101,7 +97,6 @@ pub async fn show(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix threads archive` (or `unarchive`).
 pub async fn archive(id: &str, unarchive: bool) -> Result<()> {
     let config = load_config()?;
     let repositories = repositories(&config).await?;
@@ -136,7 +131,6 @@ pub async fn archive(id: &str, unarchive: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix threads delete`.
 pub async fn delete(id: &str) -> Result<()> {
     let config = load_config()?;
     let repositories = repositories(&config).await?;
@@ -150,7 +144,6 @@ pub async fn delete(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix threads export`.
 pub async fn export(id: &str, format: &str, output: Option<&str>) -> Result<()> {
     let format = phoenix_storage_surrealdb::ExportFormat::parse(format).ok_or_else(|| {
         anyhow::anyhow!("`{format}` is not a known format: json, markdown or html")
@@ -182,7 +175,6 @@ pub async fn export(id: &str, format: &str, output: Option<&str>) -> Result<()> 
     Ok(())
 }
 
-/// Run `phoenix threads import`.
 pub async fn import(file: &str) -> Result<()> {
     let content = std::fs::read_to_string(file).with_context(|| format!("cannot read `{file}`"))?;
     let export = phoenix_storage_surrealdb::parse_export(&content)?;

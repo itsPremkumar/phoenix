@@ -1,9 +1,3 @@
-//! Signed bearer tokens for sessions and personal access tokens.
-//!
-//! The wire format is `phx1.<base64url(payload)>.<base64url(HMAC-SHA256(key, "phx1."+payload))>`.
-//! The signature is compared in constant time. The payload is authenticated but **not encrypted**:
-//! it must not contain secrets.
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use hmac::{Hmac, Mac};
@@ -13,10 +7,8 @@ use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Version prefix of the token format.
 const TOKEN_PREFIX: &str = "phx1";
 
-/// Token failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TokenError {
     #[error("token is malformed")]
@@ -31,39 +23,27 @@ pub enum TokenError {
     Payload(String),
 }
 
-/// What a token authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenKind {
-    /// A browser session.
     Session,
-    /// A personal access token.
     PersonalAccessToken,
 }
 
-/// The authenticated claims carried by a token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenClaims {
-    /// Subject: the user identifier.
     pub sub: String,
-    /// What the token authenticates.
     pub kind: TokenKind,
-    /// Issued-at, seconds since the Unix epoch.
     pub iat: i64,
-    /// Expiry, seconds since the Unix epoch.
     pub exp: i64,
-    /// Unique token identifier, used to revoke a single token.
     pub jti: String,
-    /// Roles granted by the token. A personal access token inherits the user's roles.
     #[serde(default)]
     pub roles: Vec<String>,
-    /// Scope names attached to a personal access token.
     #[serde(default)]
     pub scopes: Vec<String>,
 }
 
 impl TokenClaims {
-    /// Whether the claim set is valid at the given instant.
     pub fn is_valid_at(&self, now: i64) -> Result<(), TokenError> {
         if self.iat > now + 60 {
             return Err(TokenError::NotYetValid);
@@ -75,7 +55,6 @@ impl TokenClaims {
     }
 }
 
-/// Sign a claim set, producing a compact token.
 pub fn sign(claims: &TokenClaims, key: &[u8]) -> Result<String, TokenError> {
     if key.is_empty() {
         return Err(TokenError::Payload("signing key is empty".into()));
@@ -88,10 +67,6 @@ pub fn sign(claims: &TokenClaims, key: &[u8]) -> Result<String, TokenError> {
     Ok(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
-/// Verify a token and return its claims.
-///
-/// The signature is checked before the payload is parsed, so an attacker cannot learn anything
-/// from a forged token's contents.
 pub fn verify(token: &str, key: &[u8], now: i64) -> Result<TokenClaims, TokenError> {
     if key.is_empty() {
         return Err(TokenError::Payload("signing key is empty".into()));
@@ -130,16 +105,12 @@ fn compute_signature(key: &[u8], message: &str) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 
-/// Generate a cryptographically random key suitable for signing.
 pub fn generate_signing_key() -> String {
     let mut bytes = [0u8; 32];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Hash a token for storage.
-///
-/// Only the hash is stored, so a database leak does not hand out usable credentials.
 pub fn hash_token(token: &str) -> String {
     let mut mac = HmacSha256::new_from_slice(b"phoenix-token-lookup-v1")
         .expect("HMAC accepts keys of any length");
@@ -147,7 +118,6 @@ pub fn hash_token(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
-/// Current time as seconds since the Unix epoch.
 pub fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }

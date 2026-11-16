@@ -1,10 +1,3 @@
-//! The company routes.
-//!
-//! The company OS lives in the store; these routes are the operator surface over it.
-//! Every write answers with the row as the store now holds it, so what an operator
-//! sees is what was written. A figure is refused without its basis: a number the
-//! caller cannot classify is a number that will be misread later.
-
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -16,7 +9,6 @@ use serde_json::json;
 
 use crate::{memory_owner_for_principal, AppState, Principal};
 
-/// The company routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/companies", get(list_companies).post(create_company))
@@ -31,15 +23,12 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The query for the company list.
 #[derive(Debug, Deserialize)]
 pub struct LimitQuery {
-    /// How many to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The companies, newest first.
 async fn list_companies(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<LimitQuery>,
@@ -63,13 +52,10 @@ async fn list_companies(
     }
 }
 
-/// The body of a company creation.
 #[derive(Debug, Deserialize)]
 pub struct CreateCompany {
-    /// The company's name.
     #[serde(default)]
     pub name: Option<String>,
-    /// The charter it operates under.
     #[serde(default)]
     pub charter: Option<String>,
     #[serde(default)]
@@ -98,7 +84,6 @@ fn default_hire() -> bool {
     true
 }
 
-/// Create a company.
 async fn create_company(
     axum::extract::State(state): axum::extract::State<AppState>,
     principal: Principal,
@@ -148,7 +133,6 @@ async fn create_company(
     }
 }
 
-/// The company with a slug.
 async fn get_company(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(slug): Path<String>,
@@ -164,7 +148,6 @@ async fn get_company(
     }
 }
 
-/// The roster of a company.
 async fn list_employees(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(slug): Path<String>,
@@ -177,19 +160,14 @@ async fn list_employees(
     }
 }
 
-/// The body of a hire.
 #[derive(Debug, Deserialize)]
 pub struct HireRequest {
-    /// The bot profile being hired. It has to exist.
     #[serde(default)]
     pub bot_id: Option<String>,
-    /// The employee's role in the company.
     #[serde(default = "default_role")]
     pub role: String,
-    /// The department, when the company names one.
     #[serde(default)]
     pub department_id: Option<String>,
-    /// Alpha Company OS hire fields.
     #[serde(default)]
     pub handle: Option<String>,
     #[serde(default)]
@@ -204,12 +182,10 @@ pub struct HireRequest {
     pub authority_grant: Option<Vec<String>>,
 }
 
-/// The default role of a hire.
 fn default_role() -> String {
     "worker".into()
 }
 
-/// Hire a bot profile onto the roster.
 async fn hire(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(slug): Path<String>,
@@ -295,29 +271,20 @@ async fn hire(
     }
 }
 
-/// The body of a figure.
 #[derive(Debug, Deserialize)]
 pub struct FigureRequest {
-    /// What the figure counts.
     pub metric: String,
-    /// `actual`, `budgeted`, `projected` or `quote`. There is no default: a figure
-    /// whose basis the caller cannot say will be misread later.
     pub basis: String,
-    /// The value, in the metric's own unit.
     pub value: i64,
-    /// The unit.
     #[serde(default = "default_unit")]
     pub unit: String,
-    /// Who recorded it.
     pub recorded_by: String,
 }
 
-/// The default unit of a figure.
 fn default_unit() -> String {
     "count".into()
 }
 
-/// Record a figure.
 async fn record_figure(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(slug): Path<String>,
@@ -329,8 +296,6 @@ async fn record_figure(
         Ok(company) => company,
         Err(error) => return crate::api_error(error.0, error.1),
     };
-    // The basis is parsed here and refused here: an unparsed basis never becomes a
-    // row with a guessed basis.
     let Some(basis) = MeasurementBasis::parse(&body.basis) else {
         return crate::api_error(
             StatusCode::BAD_REQUEST,
@@ -365,18 +330,14 @@ async fn record_figure(
     }
 }
 
-/// The query for the figure list.
 #[derive(Debug, Deserialize)]
 pub struct FigureQuery {
-    /// The basis to read. Absent means every basis, which is honest only because the
-    /// rows themselves carry their basis to the operator.
     #[serde(default)]
     pub basis: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// Read a company's figures.
 async fn list_figures(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(slug): Path<String>,

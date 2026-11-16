@@ -1,9 +1,3 @@
-//! Phoenix-owned process sandbox contract.
-//!
-//! A configured executable allowlist is not OS isolation. This module makes that distinction
-//! explicit and provides a fail-closed boundary for future platform backends. No OS backend is
-//! currently shipped by Phoenix.
-
 use std::path::PathBuf;
 
 use async_trait::async_trait;
@@ -32,12 +26,9 @@ pub struct SandboxRequest {
 pub trait SandboxBackend: Send + Sync {
     fn capability(&self) -> SandboxCapability;
 
-    /// Backends must reject requests whose filesystem/network policy they cannot enforce.
     async fn execute(&self, request: SandboxRequest) -> Result<std::process::Output, String>;
 }
 
-/// Default backend intentionally refuses process execution; an OS sandbox must be supplied
-/// before `OsEnforced` can be selected.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnavailableSandboxBackend;
 

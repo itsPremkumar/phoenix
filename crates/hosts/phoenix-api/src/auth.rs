@@ -1,17 +1,3 @@
-//! Authentication and authorization for the HTTP API.
-//!
-//! The service resolves a [`Principal`] from a presented credential and owns the account
-//! lifecycle: registration, login, logout, password change and personal access tokens.
-//!
-//! Credential resolution order (first match wins):
-//!
-//! 1. `Authorization: Bearer <token>` — a personal access token.
-//! 2. The browser session cookie.
-//! 3. The configured static `server.api_token` — a service principal.
-//!
-//! A credential that is presented but invalid is a hard failure. It never silently falls back
-//! to a weaker identity.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -26,13 +12,10 @@ use phoenix_security::identity::{
 };
 use phoenix_storage_surrealdb::{IdentityRepository, Store};
 
-/// Key under which the session signing key is stored in the `kv` table.
 const SIGNING_KEY_KV: &str = "auth.signing_key";
 
-/// An account created through self-service registration is a viewer until an owner promotes it.
 const REGISTERED_ROLES: &[&str] = &["viewer"];
 
-/// Authentication failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthError {
     #[error("authentication required")]
@@ -84,12 +67,10 @@ impl From<AuthError> for PhoenixError {
     }
 }
 
-/// Resolves principals and manages accounts.
 #[derive(Clone)]
 pub struct AuthService {
     identity: std::sync::Arc<dyn IdentityRepository>,
     policy: Arc<RbacPolicy>,
-    /// The session signing key, loaded from the database on first use.
     signing_key: Arc<tokio::sync::OnceCell<String>>,
     session_ttl: Duration,
     cookie_name: String,
@@ -101,16 +82,10 @@ pub struct AuthService {
 }
 
 impl AuthService {
-    /// Build the service.
-    ///
-    /// The session signing key is generated on first use and persisted in the `kv` table, so
-    /// sessions survive a restart and the database must be treated as sensitive at rest. It is
-    /// loaded lazily so this constructor stays synchronous.
     pub fn new(store: Store, config: &Config) -> Result<Self> {
         Self::with_identity_repository(store.clone(), config, std::sync::Arc::new(store))
     }
 
-    /// Build the auth service with an explicitly selected persistence backend.
     pub fn with_identity_repository(
         _store: Store,
         config: &Config,
@@ -119,7 +94,6 @@ impl AuthService {
         Self::with_repository(config, identity)
     }
 
-    /// Build the auth service using only the selected identity persistence backend.
     pub fn with_repository(
         config: &Config,
         identity: std::sync::Arc<dyn IdentityRepository>,
@@ -139,7 +113,6 @@ impl AuthService {
         })
     }
 
-    /// Build a service with an explicit signing key. Used by tests.
     pub fn with_signing_key(
         store: Store,
         config: &Config,
@@ -153,8 +126,6 @@ impl AuthService {
         )
     }
 
-    /// Build the service with an explicit repository and signing key. Used by tests
-    /// and the local SurrealDB integration.
     pub fn with_identity_repository_and_signing_key(
         _store: Store,
         config: &Config,
@@ -164,7 +135,6 @@ impl AuthService {
         Self::with_repository_and_signing_key(config, identity, signing_key)
     }
 
-    /// Build the auth service using only the selected identity persistence backend and a key.
     pub fn with_repository_and_signing_key(
         config: &Config,
         identity: std::sync::Arc<dyn IdentityRepository>,
@@ -187,7 +157,6 @@ impl AuthService {
         })
     }
 
-    /// The session signing key, loading or creating it on first use.
     async fn signing_key(&self) -> Result<String> {
         let identity = self.identity.clone();
         self.signing_key
@@ -205,42 +174,34 @@ impl AuthService {
             .cloned()
     }
 
-    /// Whether authentication is enabled.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
-    /// Identity persistence used by auth and user management routes.
     pub fn identity(&self) -> &std::sync::Arc<dyn IdentityRepository> {
         &self.identity
     }
 
-    /// Whether self-service registration is open.
     pub fn allows_registration(&self) -> bool {
         self.enabled && self.allow_registration
     }
 
-    /// The name of the session cookie.
     pub fn cookie_name(&self) -> &str {
         &self.cookie_name
     }
 
-    /// Whether session cookies carry the `Secure` attribute.
     pub fn secure_cookies(&self) -> bool {
         self.secure_cookies
     }
 
-    /// The compiled authorization policy.
     pub fn policy(&self) -> &RbacPolicy {
         &self.policy
     }
 
-    /// Whether the principal may perform the action on the resource.
     pub fn allows(&self, principal: &Principal, permission: Permission) -> bool {
         self.policy.allows(principal, permission)
     }
 
-    /// Fail unless the principal holds the permission.
     pub fn require(&self, principal: &Principal, permission: Permission) -> Result<()> {
         if self.policy.allows(principal, permission) {
             Ok(())
@@ -249,10 +210,6 @@ impl AuthService {
         }
     }
 
-    /// Resolve the principal behind a request.
-    ///
-    /// Returns the anonymous principal when no credential is presented. A presented but invalid
-    /// credential is an error, never a silent fallback to a weaker identity.
     pub async fn resolve(
         &self,
         headers: &HeaderMap,
@@ -264,27 +221,17 @@ impl AuthService {
         if let Some(token) = cookies.get(&self.cookie_name) {
             return self.resolve_session(token).await;
         }
-        // Authentication disabled and no static token configured: the caller is the
-        // operator who started this process, which is what "local-first" promises. Any
-        // other combination must stay anonymous - a configured service token means the
-        // operator asked for protection, and the middleware rejects the request before
-        // it reaches a handler.
         if !self.enabled && self.api_token.is_none() {
             return Ok(Principal::local_operator());
         }
         Ok(Principal::anonymous())
     }
 
-    /// Resolve a principal from a bearer credential.
-    ///
-    /// A personal access token or session token is tried first. The configured static service
-    /// token is the fallback, so an existing single-operator deployment keeps working.
     pub async fn resolve_bearer(&self, token: &str) -> Result<Principal> {
         if self.matches_static_token(token) {
             return Ok(Principal::service());
         }
         if token.starts_with("phx1.") {
-            // A signed token: the claim kind decides how it is looked up.
             let claims = verify(
                 token,
                 self.signing_key().await?.as_bytes(),
@@ -295,11 +242,9 @@ impl AuthService {
                 TokenKind::PersonalAccessToken => self.resolve_personal_access_token(token).await,
             };
         }
-        // Any other bearer value can only be an opaque personal access token.
         self.resolve_personal_access_token(token).await
     }
 
-    /// Resolve a principal from a personal access token.
     pub async fn resolve_personal_access_token(&self, token: &str) -> Result<Principal> {
         let hash = hash_token(token);
         let row = self
@@ -335,10 +280,6 @@ impl AuthService {
         })
     }
 
-    /// Whether a presented bearer value matches the configured static service token.
-    ///
-    /// The comparison is constant time, so a wrong token cannot be distinguished from a
-    /// correct one by timing.
     fn matches_static_token(&self, presented: &str) -> bool {
         let Some(configured) = self.api_token.as_ref() else {
             return false;
@@ -349,7 +290,6 @@ impl AuthService {
         expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
     }
 
-    /// Resolve a principal from a browser session token.
     pub async fn resolve_session(&self, token: &str) -> Result<Principal> {
         let hash = hash_token(token);
         let session = self
@@ -382,12 +322,10 @@ impl AuthService {
         })
     }
 
-    /// Whether the installation still needs its first account.
     pub async fn needs_setup(&self) -> Result<bool> {
         Ok(self.identity.count_users().await? == 0)
     }
 
-    /// Create the first owner account and claim any pre-identity rows.
     pub async fn initialize(
         &self,
         email: &str,
@@ -408,13 +346,10 @@ impl AuthService {
                 PhoenixError::Invalid(_) => PhoenixError::from(AuthError::EmailTaken),
                 other => other,
             })?;
-        // Rows that existed before identity are claimed by the first owner so an existing
-        // installation is never orphaned.
         self.identity.claim_legacy_rows(id).await?;
         Ok(id)
     }
 
-    /// Register a new account.
     pub async fn register(
         &self,
         email: &str,
@@ -441,7 +376,6 @@ impl AuthService {
         Ok(id)
     }
 
-    /// Authenticate with an email and password, returning a session token.
     pub async fn login(&self, email: &str, password: &str) -> Result<(String, UserId)> {
         let user = self
             .identity
@@ -480,7 +414,6 @@ impl AuthService {
         Ok((token, user.id))
     }
 
-    /// Revoke a session.
     pub async fn logout(&self, token: &str) -> Result<bool> {
         let hash = hash_token(token);
         let Some(session) = self.identity.get_session_by_token_hash(&hash).await? else {
@@ -489,7 +422,6 @@ impl AuthService {
         self.identity.revoke_session(session.id).await
     }
 
-    /// Change a user's password after verifying the current one.
     pub async fn change_password(
         &self,
         principal: &Principal,
@@ -510,12 +442,10 @@ impl AuthService {
         let hash = hash_password(new_password)
             .map_err(|error: PasswordError| AuthError::WeakPassword(error.to_string()))?;
         self.identity.set_user_password(user.id, &hash).await?;
-        // Every other session is invalidated: a password change must end other sessions.
         self.identity.revoke_user_sessions(user.id).await?;
         Ok(())
     }
 
-    /// Issue a personal access token, returning the plaintext exactly once.
     pub async fn create_personal_access_token(
         &self,
         principal: &Principal,
@@ -601,7 +531,6 @@ mod tests {
             .await
             .unwrap();
         assert!(!service.needs_setup().await.unwrap());
-        // A second initialize is rejected.
         assert!(service
             .initialize("other@example.com", "correct horse battery", None)
             .await
@@ -687,7 +616,6 @@ mod tests {
         let resolved = service.resolve_bearer(&token).await.unwrap();
         assert_eq!(resolved.id, owner);
         assert_eq!(resolved.kind, PrincipalKind::PersonalAccessToken);
-        // The scope narrows what the token may do.
         assert!(service.allows(
             &resolved,
             Permission::new(Resource::Threads, phoenix_security::identity::Action::Read)

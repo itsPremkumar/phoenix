@@ -1,10 +1,3 @@
-//! `phoenix evolution` — run and inspect self-evolution jobs.
-//!
-//! The commands work directly against the local database, so an evolution job shares the
-//! server's configuration, its provider credentials and its database without needing a
-//! running server. The same service the HTTP API uses performs the promotion, so the two
-//! front ends cannot disagree about what a promotion requires.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_evolution::{
@@ -13,10 +6,6 @@ use phoenix_evolution::{
 };
 use serde_json::{json, Value};
 
-/// Build the service for the local database.
-///
-/// The provider layer is built from the same configuration the server uses, so a run uses the
-/// operator's configured cloud or local models.
 async fn service(config: &Config) -> Result<EvolutionService> {
     let (store, _) = crate::exec::open_store(config, false).await?;
     let evolution = EvolutionConfig::from(&config.evolution);
@@ -29,12 +18,10 @@ async fn service(config: &Config) -> Result<EvolutionService> {
     Ok(EvolutionService::new(registry, evolution, Some(models)))
 }
 
-/// The configuration the CLI uses.
 fn load_config() -> Result<Config> {
     Ok(Config::load().unwrap_or_default())
 }
 
-/// List the evolution experiments.
 pub async fn list(json_output: bool) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
@@ -84,7 +71,6 @@ pub async fn list(json_output: bool) -> Result<()> {
     Ok(())
 }
 
-/// Show one experiment.
 pub async fn show(experiment_id: &str) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
@@ -125,7 +111,6 @@ pub async fn show(experiment_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Show the candidates of an experiment.
 pub async fn candidates(experiment_id: &str) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
@@ -151,7 +136,6 @@ pub async fn candidates(experiment_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Start an evolution run.
 pub async fn start(
     target_kind: &str,
     target_name: &str,
@@ -200,8 +184,6 @@ pub async fn start(
         None => None,
     };
 
-    // The dataset is built once up front so a malformed golden set is refused before the
-    // run starts.
     build_dataset(
         service.config(),
         source,
@@ -243,7 +225,6 @@ pub async fn start(
     Ok(())
 }
 
-/// Approve a candidate.
 pub async fn approve(
     experiment_id: &str,
     candidate_id: Option<&str>,
@@ -266,7 +247,6 @@ pub async fn approve(
     Ok(())
 }
 
-/// Promote an approved candidate.
 pub async fn promote(
     experiment_id: &str,
     candidate_id: Option<&str>,
@@ -291,7 +271,6 @@ pub async fn promote(
     Ok(())
 }
 
-/// Roll a target back to a previous version.
 pub async fn rollback(
     experiment_id: &str,
     version: Option<i64>,
@@ -315,7 +294,6 @@ pub async fn rollback(
     Ok(())
 }
 
-/// Export an experiment's report.
 pub async fn report(experiment_id: &str) -> Result<()> {
     let config = load_config()?;
     let service = service(&config).await?;
@@ -370,7 +348,6 @@ pub async fn report(experiment_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Show the configured bounds.
 pub async fn config() -> Result<()> {
     let config = load_config()?;
     let evolution = &config.evolution;
@@ -378,7 +355,6 @@ pub async fn config() -> Result<()> {
     Ok(())
 }
 
-/// List the artifacts that can be optimised.
 pub async fn targets() -> Result<()> {
     let mut found: Vec<Value> = Vec::new();
     let root = std::env::current_dir().ok();

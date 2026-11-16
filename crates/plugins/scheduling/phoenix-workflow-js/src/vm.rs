@@ -1,18 +1,3 @@
-//! The sandboxed QuickJS VM that executes Workflow scripts.
-//!
-//! Threading model (design §2.2): `rquickjs` contexts and every `'js` value
-//! are `!Send`, so each run gets a dedicated OS thread with its own
-//! current-thread tokio reactor. Host functions do no heavy work inline —
-//! only `Send` data (JSON strings, [`TaskRequest`]s, oneshot replies) crosses
-//! to the driver; conversion back into JS values happens on the VM thread
-//! after the await resolves.
-//!
-//! Sandbox: the context registers only standard ECMAScript intrinsics plus
-//! the Workflow globals (`task`, `parallel`, `pipeline`, `log`, `phase`,
-//! `budget`, `args`). There is no module loader, no fs/net/process access,
-//! and `Date`/`Math.random` are overridden to throw so recorded runs stay
-//! deterministic for replay.
-
 use std::env;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,15 +35,9 @@ const VM_STACK_KB_ENV: &str = "CODEWHALE_WORKFLOW_JS_STACK_KB";
 const VM_THREAD_STACK_KB_ENV: &str = "CODEWHALE_WORKFLOW_JS_THREAD_STACK_KB";
 const VM_MAX_CONCURRENT_ENV: &str = "CODEWHALE_WORKFLOW_JS_MAX_CONCURRENT";
 
-/// Resource limits applied to the QuickJS runtime before any script runs.
-///
-/// There is deliberately no wall-clock timeout here: cancellation (dropping
-/// the run future, or the driver's cancel cascade) is the deadline mechanism.
 #[derive(Debug, Clone, Copy)]
 pub struct VmLimits {
-    /// QuickJS heap ceiling in bytes (default 32 MiB).
     pub memory_limit_bytes: usize,
-    /// Maximum interpreter stack in bytes (default 1 MiB).
     pub max_stack_bytes: usize,
 }
 
@@ -121,42 +100,20 @@ fn vm_admission() -> &'static Arc<Semaphore> {
     ADMISSION.get_or_init(|| Arc::new(Semaphore::new(max_concurrent_vms())))
 }
 
-/// Executes Workflow scripts, one isolated QuickJS runtime per run.
-///
-/// Every [`WorkflowVm::run_script`] call spins up a fresh interpreter on a
-/// dedicated thread, so runs share nothing (globals, heap, interned atoms)
-/// and a wedged script can never stall a sibling run.
 #[derive(Debug, Clone, Default)]
 pub struct WorkflowVm {
     limits: VmLimits,
 }
 
 impl WorkflowVm {
-    /// A VM with the default [`VmLimits`].
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// A VM with explicit resource limits.
     pub fn with_limits(limits: VmLimits) -> Self {
         Self { limits }
     }
 
-    /// Run one Workflow script to completion.
-    ///
-    /// * `source` is the script body; it is wrapped in an async function, so
-    ///   top-level `await` and `return` both work. The returned value is the
-    ///   script's `return` value, JSON-encoded (`undefined` becomes `null`).
-    /// * `args` is exposed verbatim to the script as the `args` global.
-    /// * `driver` executes `task()` spawns and receives progress events. A
-    ///   driver instance is scoped to exactly one run: `cancel_all` is always
-    ///   invoked at run teardown (success, script error, or cancellation), so
-    ///   stray children never outlive the script that spawned them.
-    ///
-    /// Cancellation cascade (design §9): dropping the returned future cancels
-    /// the run — the interrupt handler aborts executing JS, pending `task()`
-    /// awaits resolve to errors, and `driver.cancel_all()` is invoked
-    /// immediately from the dropping thread.
     pub async fn run_script(
         &self,
         source: &str,
@@ -167,8 +124,6 @@ impl WorkflowVm {
             .await
     }
 
-    /// Like [`Self::run_script`], but accepts an external cancel handle so the
-    /// host can interrupt the VM without dropping the run future.
     pub async fn run_script_with_cancel(
         &self,
         source: &str,
@@ -179,9 +134,6 @@ impl WorkflowVm {
         self.run_inner(source, args, driver, None, cancel).await
     }
 
-    /// Run a code-mode script: the same VM, plus the `tools.call()` host
-    /// binding backed by `invoker`. Workflow runs (no invoker) never see the
-    /// binding, so the Workflow sandbox keeps its documented host surface.
     pub async fn run_tools_script(
         &self,
         source: &str,
@@ -222,9 +174,6 @@ impl WorkflowVm {
         let thread_driver = driver.clone();
         let thread_cancel = cancel.clone();
         let thread_invoker = invoker.clone();
-        // Native admission belongs to the originating host executor. The VM
-        // thread carries only Send requests/replies, never the Child Engine's
-        // Rust future on its bounded interpreter stack.
         let host_runtime = Handle::try_current().map_err(|_| {
             WorkflowJsError::VmInit("workflow host Tokio runtime is unavailable".to_string())
         })?;
@@ -242,8 +191,6 @@ impl WorkflowVm {
                     limits,
                     host_runtime,
                 );
-                // Run teardown: this driver is scoped to one run, so any task
-                // still in flight is unreachable now — cancel the cascade.
                 thread_driver.cancel_all();
                 let _ = result_tx.send(outcome);
             });
@@ -256,12 +203,9 @@ impl WorkflowVm {
 
         match result_rx.await {
             Ok(outcome) => {
-                // The VM thread has already torn down and cancelled children.
                 guard.armed = false;
                 outcome
             }
-            // VM thread panicked before reporting; leave the guard armed so
-            // its drop (right now, at return) cancels outstanding tasks.
             Err(_) => Err(WorkflowJsError::VmTerminated(
                 "VM thread exited without reporting a result".to_string(),
             )),
@@ -269,10 +213,6 @@ impl WorkflowVm {
     }
 }
 
-/// Cooperative cancel signal shared by the run future (guard side) and the VM
-/// thread. The atomic flag feeds the QuickJS interrupt handler (sync, called
-/// mid-bytecode); the watch channel wakes host futures parked on driver
-/// completions.
 #[derive(Clone)]
 pub struct WorkflowRunCancel(CancelHandle);
 
@@ -327,8 +267,6 @@ impl CancelHandle {
     }
 }
 
-/// Fires the cancel cascade if the caller drops the run future before the VM
-/// reports a result.
 struct RunGuard {
     cancel: CancelHandle,
     driver: Arc<dyn WorkflowDriver>,
@@ -449,14 +387,6 @@ async fn run_in_ctx(
     js_value_to_json(&ctx, value)
 }
 
-/// Rewrite the documented module-style authoring shape
-/// (`export default async function (args) { ... }`) into the script form the
-/// VM actually evals. Sources are wrapped in an async IIFE, where the
-/// module-only `export` keyword is a syntax error, so without this every
-/// imperative `export default` workflow (including the #4131 dogfood
-/// fixtures) failed to parse. The default export is captured, invoked with
-/// the `args` global when it is a function, and its result becomes the run
-/// result; a non-function default export is returned as-is.
 fn desugar_export_default(source: &str) -> String {
     const EXPORT_DEFAULT: &str = "export default";
     let Some(offset) = line_leading_export_default(source) else {
@@ -474,10 +404,6 @@ fn desugar_export_default(source: &str) -> String {
     out
 }
 
-/// Return the byte offset of a line-leading `export default` token that is
-/// actual JavaScript syntax, not text inside a string, template literal, or
-/// comment. This intentionally recognizes only the documented authoring shape
-/// instead of attempting to implement a general JavaScript module parser.
 fn line_leading_export_default(source: &str) -> Option<usize> {
     const EXPORT_DEFAULT: &[u8] = b"export default";
     let bytes = source.as_bytes();
@@ -597,10 +523,6 @@ fn js_value_to_json<'js>(
     }
 }
 
-/// Prelude fragment for code-mode runs only: captures `__codemode_call` into
-/// the frozen `globalThis.tools` surface, then deletes the raw binding.
-/// Workflow runs never eval this, so their documented host surface is
-/// unchanged — `tools` simply does not exist there.
 const CODEMODE_PRELUDE: &str = r#"
 (() => {
   const hostCall = __codemode_call;
@@ -621,9 +543,6 @@ const CODEMODE_PRELUDE: &str = r#"
 })();
 "#;
 
-// Construct and poll native host futures on the captured host executor.
-// JoinSet aborts on drop; explicit cancellation also joins that abort before
-// the VM receives its existing typed cancellation error.
 async fn call_on_host<T, F>(
     runtime: &Handle,
     cancel: &CancelHandle,
@@ -666,11 +585,6 @@ where
     }
 }
 
-/// The `tools.call()` host call. Infallible at the binding level, like
-/// `task_host`: outcomes return through the `{result}` /
-/// `{error, error_kind}` envelope so the prelude rethrows typed errors.
-/// Gate refusals arrive as admission errors (nothing ran); a nested tool
-/// that ran and failed arrives as an agent error (work failed).
 async fn tools_call_host(
     call_json: String,
     invoker: Arc<dyn ToolInvoker>,
@@ -791,10 +705,6 @@ fn install_host(
         )
         .map_err(init_err)?;
 
-    // Structured twin of the prelude's "every slot failed" breadcrumb (R9):
-    // a dead fan-out of script-thrown thunks leaves no task record behind,
-    // so the host needs a typed event — not a log line — to keep the run's
-    // terminal status honest.
     let fanout_driver = driver.clone();
     globals
         .set(
@@ -809,10 +719,6 @@ fn install_host(
         )
         .map_err(init_err)?;
 
-    // Structured twin of the per-slot "dropped a failed slot as null"
-    // breadcrumb (R9): a PARTIALLY failed fan-out still resolves and leaves
-    // no task record for the dropped slot, so without this event the ledger
-    // cannot see the loss and records a clean Completed.
     let fanout_driver = driver.clone();
     globals
         .set(
@@ -837,8 +743,6 @@ fn install_host(
         )
         .map_err(init_err)?;
 
-    // Budget reads are live driver snapshots (design §5.2). NaN encodes
-    // "no ceiling" for `total`; the prelude maps it to `null`.
     let total_driver = driver.clone();
     globals
         .set(
@@ -888,11 +792,6 @@ fn init_err(err: rquickjs::Error) -> WorkflowJsError {
     WorkflowJsError::VmInit(err.to_string())
 }
 
-/// The `task()` host call. Everything that can go wrong is reported through
-/// the JSON envelope (`{"error": ..., "error_kind": ...}`) so the prelude
-/// re-throws it as a real JS `Error` with a script-side stack and a typed
-/// [`TaskErrorKind`] on `.kind` (R9). The kind is assigned here, where the
-/// failure actually happened — never re-derived from the message text.
 async fn task_host(
     opts_json: String,
     driver: Arc<dyn WorkflowDriver>,
@@ -909,8 +808,6 @@ async fn task_host(
     envelope.to_string()
 }
 
-/// Best-effort `label`/`phase` from raw `task()` options, for rejection
-/// receipts when the options never survived parsing.
 fn task_identity_hint(opts_json: &str) -> (Option<String>, Option<String>) {
     let value: serde_json::Value =
         serde_json::from_str(opts_json).unwrap_or(serde_json::Value::Null);
@@ -925,9 +822,6 @@ fn task_identity_hint(opts_json: &str) -> (Option<String>, Option<String>) {
     (pluck("label"), pluck("phase"))
 }
 
-/// Record a pre-spawn `task()` rejection on the host ledger, then hand the
-/// message back for the JS throw. Rejections that never reach `spawn_task`
-/// would otherwise be invisible to the run record (#5035's surviving gap).
 fn reject_task(driver: &Arc<dyn WorkflowDriver>, opts_json: &str, message: String) -> String {
     let (label, phase) = task_identity_hint(opts_json);
     driver.progress(ProgressEvent::TaskRejected {
@@ -938,10 +832,6 @@ fn reject_task(driver: &Arc<dyn WorkflowDriver>, opts_json: &str, message: Strin
     message
 }
 
-/// Emit the terminal schema-failure receipt for a `task()` whose reply failed
-/// `responseSchema` with no repair left to try, and hand the message back for
-/// the JS throw. `note` (when present) names why a repair was skipped, so the
-/// operator can tell "repair refused to run" from "repair also failed".
 fn fail_schema(
     driver: &Arc<dyn WorkflowDriver>,
     task_id: String,
@@ -966,9 +856,6 @@ fn fail_schema(
     message
 }
 
-/// Build the repair request for `next_attempt` (#5583): the same child
-/// identity, budget fields, and schema as the original, with a repair prompt
-/// carrying the original task, the schema, the failed reply, and why it failed.
 fn repair_request(
     original: &TaskRequest,
     next_attempt: u32,
@@ -980,25 +867,17 @@ fn repair_request(
         .response_schema
         .as_ref()
         .expect("repair only runs when responseSchema is set");
-    // The bracket prefix identifies the repair at a glance on progress
-    // surfaces and lets tests script the repair reply by rule order.
     request.description = format!(
         "[schema repair {next_attempt}] {}",
         repair_prompt(&original.description, schema, failed_raw, error)
     );
-    // Label and phase stay inherited so progress surfaces group the repair
-    // with its task.
     request
 }
 
-/// The one cancellation error: the run's deadline fired. Fatal in every
-/// `parallel()` / `pipeline()` mode — a cancelled run must never resolve into
-/// a slot value.
 fn cancelled_task() -> TaskError {
     TaskError::new(TaskErrorKind::Cancelled, "task(): run cancelled")
 }
 
-/// A terminal `responseSchema` failure, already receipted by [`fail_schema`].
 fn schema_task(message: String) -> TaskError {
     TaskError::new(TaskErrorKind::Schema, message)
 }
@@ -1013,8 +892,6 @@ async fn task_host_inner(
     let workspace = driver.workspace_root();
     let request = parse_task_options(&opts_json, workspace.as_deref())
         .map_err(|message| admission(reject_task(&driver, &opts_json, message)))?;
-    // Compile the schema before spawning so a malformed one fails fast
-    // instead of burning a subagent.
     let validator = request
         .response_schema
         .as_ref()
@@ -1022,8 +899,6 @@ async fn task_host_inner(
         .transpose()
         .map_err(|message| admission(reject_task(&driver, &opts_json, message)))?;
 
-    // Fast-fail budget gate. The authoritative reservation lives in the
-    // driver (design §5.3); this only stops obviously-doomed spawns early.
     let snapshot = driver.budget();
     if driver.budget_is_metered() && snapshot.exhausted() {
         return Err(TaskError::new(
@@ -1043,19 +918,11 @@ async fn task_host_inner(
         return Err(cancelled_task());
     }
 
-    // Bounded schema repair (#5583): after a failed `responseSchema` decode,
-    // re-ask the same route before throwing. `None` is the default single
-    // repair; `Some(0)` disables it. The first attempt is attempt 1, so the
-    // task is schema-terminal once `attempt` reaches this ceiling.
     let last_attempt = 1 + request.schema_repair_attempts.unwrap_or(1);
     let mut current = request.clone();
     let mut attempt: u32 = 0;
     loop {
         attempt += 1;
-        // Admission can wait (a saturated concurrency gate, a routing call),
-        // so it races the run's cancel exactly as the completion does below
-        // and as `tools.call()` does: a cancel that only closed the driver's
-        // gate used to be the one thing that could wake it.
         let task_driver = driver.clone();
         let task_request = current.clone();
         let spawned_task = call_on_host(
@@ -1099,8 +966,6 @@ async fn task_host_inner(
                 ));
             }
         };
-        // Without a schema the raw text is the contract; with one, the decode
-        // decides — and a failure may still be repaired.
         let Some(validator) = validator.as_ref() else {
             return Ok(serde_json::Value::String(text));
         };
@@ -1120,9 +985,6 @@ async fn task_host_inner(
                 None,
             )));
         }
-        // The attempt failed but a repair remains: record it as a receipt
-        // (visible even when the repair succeeds), then re-run the admission
-        // gates — a repair is a real child, not a free retry.
         driver.progress(ProgressEvent::TaskSchemaRepairAttempted {
             task_id: task_id.clone(),
             kind: error.kind().to_string(),
@@ -1150,13 +1012,6 @@ async fn task_host_inner(
     }
 }
 
-/// JS-facing option names for `task()` (design §3.3). Unknown fields are
-/// rejected so a typo (`responseschema`) fails loudly instead of being
-/// silently dropped. Every multi-word field also accepts its snake_case
-/// spelling, and the `agent` tool's `workspace_policy` name is accepted as an
-/// alias for worktree isolation — the two spawn surfaces are written by the
-/// same authors (often models), so a schema that runs on one must not be an
-/// unknown-field error on the other.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TaskOptions {
@@ -1165,7 +1020,6 @@ struct TaskOptions {
     prompt: Option<String>,
     #[serde(alias = "type", alias = "subagent_type")]
     subagent_type: Option<String>,
-    /// Fleet role name (#4177). Preferred step identity field.
     role: Option<String>,
     profile: Option<String>,
     model: Option<String>,
@@ -1175,7 +1029,6 @@ struct TaskOptions {
     cwd: Option<String>,
     #[serde(default)]
     worktree: bool,
-    /// `agent`-tool alias for worktree isolation: "shared" | "worktree".
     #[serde(default, alias = "workspace_policy")]
     workspace_policy: Option<String>,
     #[serde(alias = "write_authority")]
@@ -1202,10 +1055,6 @@ struct TaskOptions {
     wall_time_secs: Option<u64>,
     #[serde(alias = "response_schema")]
     response_schema: Option<serde_json::Value>,
-    /// Bounded `responseSchema` repair attempts after a failed decode
-    /// (#5583): re-ask the same route with the schema and the failed reply.
-    /// Defaults to one; `0` disables; capped at
-    /// [`SCHEMA_REPAIR_MAX_ATTEMPTS`] so repair stays a bounded recovery.
     #[serde(default, alias = "schema_repair_attempts")]
     schema_repair_attempts: Option<u32>,
     label: Option<String>,
@@ -1293,10 +1142,6 @@ fn parse_task_options(
     {
         return Err("task(): read-only roles cannot declare write-capable authority".to_string());
     }
-    // A write-capable task with no declared scope is not refused here: the
-    // spawn boundary (`validate_spawn_write_contract`) claims the workspace
-    // root, or the task's deliverables, exactly as it does for a plain Agent
-    // spawn, and the coordination ledger arbitrates contention with live peers.
     if let Some(attempts) = options.schema_repair_attempts
         && attempts > SCHEMA_REPAIR_MAX_ATTEMPTS
     {
@@ -1322,7 +1167,6 @@ fn parse_task_options(
         dependencies: options.dependencies,
         acceptance: options.acceptance,
         allowed_tools: options.allowed_tools,
-        // Host-imposed only: a script cannot set (or clear) a deny list.
         disallowed_tools: Vec::new(),
         max_depth: options.max_depth,
         token_budget: options.token_budget,
@@ -1358,22 +1202,10 @@ fn normalize_task_string_list(
     Ok(normalized)
 }
 
-/// Normalize a task working directory at both plan preflight and VM dispatch.
-/// The same bounded repo-relative policy applies to both entry points.
 pub fn normalize_task_cwd(value: &str) -> Result<String, String> {
     normalize_task_paths("cwd", vec![value.to_owned()], 1).map(|mut paths| paths.remove(0))
 }
 
-/// [`normalize_task_cwd`] for a run that knows its workspace root. An
-/// absolute path that lies inside `workspace` is rewritten to the same
-/// bounded repo-relative form; an absolute path outside it, or one that
-/// escapes through `..`, is still rejected. Without a workspace every
-/// absolute path is rejected, exactly as before.
-///
-/// The comparison is lexical and component-wise (no filesystem access), so
-/// `/ws-other` is never inside `/ws`. On Windows a drive letter or UNC share
-/// matches with or without the verbatim `\\?\` prefix, `/` and `\` are both
-/// separators, and components compare case-insensitively.
 pub fn normalize_task_cwd_in(
     value: &str,
     workspace: Option<&std::path::Path>,
@@ -1393,8 +1225,6 @@ pub fn normalize_task_cwd_in(
     for expected in path_keys(workspace).ok_or_else(outside)? {
         match remainder.next() {
             Some(actual) if actual.matches(&expected) => {}
-            // `..` right after the workspace prefix is an escape, not a
-            // different root: name it as traversal.
             Some(PathKey::Parent) => {
                 return Err("task(): cwd paths cannot contain parent traversal".to_string());
             }
@@ -1417,8 +1247,6 @@ pub fn normalize_task_cwd_in(
     normalize_task_cwd(&segments.join("/"))
 }
 
-/// One lexical path component, keyed for comparison: a drive or UNC prefix
-/// with its verbatim marker dropped, and names case-folded on Windows.
 #[derive(Debug)]
 enum PathKey {
     Root,
@@ -1545,9 +1373,6 @@ fn task_role_kind(value: &str) -> Option<TaskRoleKind> {
     }
 }
 
-/// The JS prelude injected before every script: determinism bans, the
-/// `task`/`parallel`/`pipeline`/`log`/`phase` stdlib (design §7), and the
-/// `budget` global.
 fn prelude() -> String {
     PRELUDE_TEMPLATE.replace("__MAX_ITEMS__", &PARALLEL_MAX_ITEMS.to_string())
 }

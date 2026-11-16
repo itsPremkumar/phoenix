@@ -1,5 +1,3 @@
-//! Recorded self-improvement prediction and outcome types.
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordedPrediction {
     pub id: String,

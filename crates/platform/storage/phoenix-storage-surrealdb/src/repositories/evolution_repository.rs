@@ -1,5 +1,3 @@
-//! SurrealDB persistence for native self-evolution experiments and promotion history.
-
 use crate::{
     evolution::{
         EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,

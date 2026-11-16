@@ -1,29 +1,12 @@
-//! Task discovery for the three benchmarks the upstream method ships adapters for.
-//!
-//! The upstream bundles no task lists: they live in three separate dataset repositories,
-//! each with its own layout and its own licence. What is portable -- and what this module
-//! carries -- is the **discovery**: how a task id and its domain are derived from each
-//! dataset's layout, and how a train/test split is applied.
-//!
-//! The *runners* -- the code that executes a task and extracts its deliverable -- live in
-//! those same third-party repositories, and they are not copied here. An adapter that
-//! implements [`BenchmarkAdapter`](crate::spec::BenchmarkAdapter) can use this discovery and
-//! supply its own execution.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::error::{HarnessError, Result};
 
-/// The benchmarks the discovery understands.
 pub const BENCHMARKS: &[&str] = &["jb", "lab", "wb"];
 
-/// The WorkBuddy subsets.
 pub const WB_SUBSETS: &[&str] = &["office", "web", "code"];
 
-/// The task ids of one benchmark, mapped to their domain.
-///
-/// The order is the sorted order, so the library state is reproducible.
 pub fn discover(
     bench: &str,
     subset: Option<&str>,
@@ -51,21 +34,13 @@ pub fn discover(
     }
 }
 
-/// Where each dataset lives.
 #[derive(Debug, Clone, Default)]
 pub struct DatasetRoots {
-    /// The JobBench dataset root: the `dataset/main` directory.
     pub jobbench: std::path::PathBuf,
-    /// The LAB dataset root: the `tasks` directory.
     pub lab: std::path::PathBuf,
-    /// The WorkBuddy dataset root: the repository root.
     pub workbuddy: std::path::PathBuf,
 }
 
-/// Discover the JobBench tasks.
-///
-/// A task is a `*/*/task_folder/TASK_INSTRUCTIONS.txt` under the dataset root. The task id is
-/// the path from the root, and the domain is its first segment.
 pub fn discover_jobbench(root: std::path::PathBuf) -> Result<BTreeMap<String, String>> {
     let mut tasks = BTreeMap::new();
     if !root.is_dir() {
@@ -82,7 +57,6 @@ pub fn discover_jobbench(root: std::path::PathBuf) -> Result<BTreeMap<String, St
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
             .collect();
-        // The task id is the directory above `task_folder`.
         if parts.len() < 3 {
             continue;
         }
@@ -99,10 +73,6 @@ pub fn discover_jobbench(root: std::path::PathBuf) -> Result<BTreeMap<String, St
     Ok(tasks)
 }
 
-/// Discover the LAB tasks.
-///
-/// A task is a `*/*/task.json` under the tasks root. The task id is the directory above the
-/// file, and the domain is its first segment.
 pub fn discover_lab(root: std::path::PathBuf) -> Result<BTreeMap<String, String>> {
     let mut tasks = BTreeMap::new();
     if !root.is_dir() {
@@ -135,10 +105,6 @@ pub fn discover_lab(root: std::path::PathBuf) -> Result<BTreeMap<String, String>
     Ok(tasks)
 }
 
-/// Discover the WorkBuddy tasks.
-///
-/// A task is a `*/task.toml` under the subset's tasks directory, and it must carry its
-/// instructions. The domain is the task's `category` -- or its `role` for the code subset.
 pub fn discover_workbuddy(
     root: std::path::PathBuf,
     subset: &str,
@@ -188,10 +154,6 @@ pub fn discover_workbuddy(
     Ok(tasks)
 }
 
-/// Read one field out of a TOML document's `[metadata]` table.
-///
-/// A small reader rather than a TOML dependency: the file is read for one string, and the
-/// upstream's contract is that the field is a nonempty string.
 fn toml_metadata_field(body: &str, field: &str) -> Option<String> {
     let mut in_metadata = false;
     for line in body.lines() {
@@ -222,11 +184,6 @@ fn toml_metadata_field(body: &str, field: &str) -> Option<String> {
     None
 }
 
-/// The task set of a benchmark, ready to run.
-///
-/// The discovery gives the ids and the domains; this reads each task's instructions and
-/// points at its source material, so a discovered benchmark can be handed straight to the
-/// file-based adapter and run.
 pub fn to_task_set(
     bench: &str,
     subset: Option<&str>,
@@ -247,7 +204,6 @@ pub fn to_task_set(
     Ok(crate::benchmark::FileTaskSet { tasks })
 }
 
-/// Read one task's instructions and its source material.
 fn read_task(
     bench: &str,
     subset: Option<&str>,
@@ -314,11 +270,6 @@ fn read_task(
     }
 }
 
-/// Apply a train/test split to a discovered task set.
-///
-/// With no split file, only `all` is available: a split the caller has not provided is not
-/// invented. A split file is a JSON object with a `benchmark` key and a `train` and a `test`
-/// list; the two halves must not overlap, and every id must exist in the dataset.
 pub fn select(
     tasks: &BTreeMap<String, String>,
     split: &str,
@@ -413,7 +364,6 @@ pub fn select(
     }
 }
 
-/// The files under a root whose relative path matches a glob.
 fn glob_files(root: &Path, pattern: &str) -> Vec<std::path::PathBuf> {
     let mut found: Vec<std::path::PathBuf> = Vec::new();
     for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
@@ -479,7 +429,6 @@ mod tests {
             "[metadata]\ncategory = \"writer\"\n",
         )
         .unwrap();
-        // The instructions are missing, so the task is refused.
         assert!(discover_workbuddy(dir.path().to_path_buf(), "office").is_err());
         std::fs::write(tasks_root.join("instruction.md"), "do the thing").unwrap();
         let tasks = discover_workbuddy(dir.path().to_path_buf(), "office").unwrap();
@@ -506,9 +455,7 @@ mod tests {
             select(&tasks, "all", Some(&path), "jb").unwrap(),
             vec!["a/1".to_string(), "a/2".to_string()]
         );
-        // The wrong benchmark is refused.
         assert!(select(&tasks, "all", Some(&path), "lab").is_err());
-        // An unknown split without a file is refused.
         assert!(select(&tasks, "train", None, "jb").is_err());
     }
 

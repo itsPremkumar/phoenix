@@ -1,42 +1,15 @@
-//! The slash-command catalog.
-//!
-//! A command is a named prompt the operator can invoke. Phoenix used to hard-code seven
-//! of them in the TUI, which meant a workflow that was worth repeating had to be retyped
-//! every time, and a new workflow meant a rebuild.
-//!
-//! A command lives in `commands.toml` next to the brain files:
-//!
-//! ```toml
-//! [[commands]]
-//! name = "security-audit"
-//! description = "Run a security review of the current diff"
-//! action = "prompt"
-//! prompt = "Review the working tree diff for security issues."
-//! review_gate = true
-//! ```
-//!
-//! `review_gate = true` is the important field: the agent presents the command's output
-//! and waits for an explicit approval before any side effect, even when the session is
-//! otherwise set to auto-approve. Typing the slash command is the operator choosing to
-//! review it first.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// The largest a command file may be, in bytes.
 pub const MAX_COMMAND_FILE_BYTES: usize = 256 * 1024;
 
-/// The largest a single command prompt may be, in characters.
 pub const MAX_COMMAND_PROMPT_CHARS: usize = 16_384;
 
-/// What running a command does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandAction {
-    /// The prompt is sent to the model as a user turn.
     Prompt,
-    /// The command is handled locally by the runtime, without the model.
     System,
 }
 
@@ -55,27 +28,19 @@ impl Default for CommandAction {
     }
 }
 
-/// One slash command.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Command {
-    /// The name the operator types, without the leading slash.
     pub name: String,
-    /// A one-line description, shown in the command index.
     #[serde(default)]
     pub description: String,
-    /// What running it does.
     #[serde(default = "default_action")]
     pub action: CommandAction,
-    /// The prompt sent to the model.
     #[serde(default)]
     pub prompt: String,
-    /// Present the output and wait for an explicit approval before any side effect.
     #[serde(default)]
     pub review_gate: bool,
-    /// Alternative names that resolve to this command.
     #[serde(default)]
     pub aliases: Vec<String>,
-    /// Whether the command ships with Phoenix.
     #[serde(default)]
     pub built_in: bool,
 }
@@ -85,7 +50,6 @@ fn default_action() -> CommandAction {
 }
 
 impl Command {
-    /// A built-in command.
     pub fn builtin(name: &str, description: &str, prompt: &str) -> Self {
         Self {
             name: name.to_string(),
@@ -99,7 +63,6 @@ impl Command {
     }
 }
 
-/// Why a command catalog could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
     #[error("the command file is larger than the 262144-byte limit")]
@@ -114,19 +77,16 @@ pub enum CommandError {
     MissingPrompt(String),
 }
 
-/// The commands available to the operator.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CommandCatalog {
     pub commands: Vec<Command>,
 }
 
 impl CommandCatalog {
-    /// An empty catalog.
     pub fn empty() -> Self {
         Self::default()
     }
 
-    /// The commands that ship with Phoenix.
     pub fn builtin() -> Self {
         let commands = vec![
             Command::builtin(
@@ -299,9 +259,6 @@ impl CommandCatalog {
         Self { commands }
     }
 
-    /// Load a catalog from a `commands.toml` file.
-    ///
-    /// A missing file is an empty catalog, not an error: the file is optional.
     pub fn load(path: &Path) -> Result<Self, CommandError> {
         let Ok(metadata) = std::fs::metadata(path) else {
             return Ok(Self::empty());
@@ -313,7 +270,6 @@ impl CommandCatalog {
         Self::parse(&text)
     }
 
-    /// Parse a catalog from the text of a `commands.toml` file.
     pub fn parse(text: &str) -> Result<Self, CommandError> {
         #[derive(Debug, Deserialize)]
         struct RawCommand {
@@ -370,10 +326,6 @@ impl CommandCatalog {
         Ok(Self { commands })
     }
 
-    /// Merge another catalog into this one.
-    ///
-    /// A user command with the same name as a built-in **replaces** it: the operator's
-    /// definition is the one they meant.
     pub fn merge(mut self, other: CommandCatalog) -> Self {
         for incoming in other.commands {
             self.commands
@@ -383,7 +335,6 @@ impl CommandCatalog {
         self
     }
 
-    /// Find a command by name or alias.
     pub fn find(&self, name: &str) -> Option<&Command> {
         let needle = name.trim().trim_start_matches('/');
         self.commands.iter().find(|command| {
@@ -395,20 +346,14 @@ impl CommandCatalog {
         })
     }
 
-    /// The number of commands in the catalog.
     pub fn len(&self) -> usize {
         self.commands.len()
     }
 
-    /// Whether the catalog holds no commands.
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
     }
 
-    /// The compact index shown in the system prompt.
-    ///
-    /// Names and descriptions only: the prompt has to stay small, and the command bodies
-    /// are loaded when the operator types the slash.
     pub fn render_index(&self, max_bytes: usize) -> String {
         if self.commands.is_empty() {
             return String::new();

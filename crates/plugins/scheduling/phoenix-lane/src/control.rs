@@ -1,20 +1,3 @@
-//! Shared command / control-plane contract (#1888, #4022).
-//!
-//! Slash commands, hotbar actions, and CLI entrypoints for the same lifecycle
-//! operation must agree on *one* typed descriptor, one target parser, one
-//! result/receipt shape, and one renderer. This module owns that contract.
-//!
-//! Vocabulary is the shipped public vocabulary and nothing else:
-//! **Fleet** = who, **Workflow** = order, **Lane** = one running Workflow,
-//! **Runtime** = where/how. There is no "Operation" product noun here — the
-//! `ControlOperation` type names *control-plane verbs*, which is an internal
-//! contract detail, never a user-facing noun.
-//!
-//! Why this lives in `phoenix-lane`: it is the lowest crate that both the
-//! thin `codewhale` CLI facade and the TUI (slash commands, hotbar, and the
-//! `codewhale fleet …` entrypoints that the facade delegates to) already
-//! depend on. Putting the contract anywhere else would fork it.
-
 use std::fmt;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -25,37 +8,16 @@ use serde::{Deserialize, Serialize};
 use crate::registry::LaneStatus;
 use crate::registry::{LaneRecord, TerminalTransition};
 
-/// Maximum rows any surface may render for a run list in one payload.
 pub const DEFAULT_RUN_LIST_LIMIT: usize = 50;
-/// Hard ceiling for a run list, even when a caller asks for more.
 pub const MAX_RUN_LIST_LIMIT: usize = 200;
-/// Maximum characters in one sanitized detail/failure line.
 pub const MAX_DETAIL_LINE_CHARS: usize = 240;
-/// Maximum sanitized detail lines carried on one receipt.
 pub const MAX_DETAIL_LINES: usize = 40;
-/// Replacement token written wherever a secret-shaped value was removed.
 pub const REDACTED: &str = "[redacted]";
 
-// ---------------------------------------------------------------------------
-// Surfaces
-// ---------------------------------------------------------------------------
-
-/// A user-facing command surface that can invoke a control-plane verb.
-///
-/// There are exactly two. **The hotbar is not a surface**: a hotbar slot binds
-/// a slash command and fires it through `commands::execute` with no argument,
-/// so what actually runs is the slash surface and the receipt says `slash`.
-/// Modelling the hotbar as a third surface let the contract advertise
-/// target-taking verbs (`lane.interrupt`, `fleet.resume`) as hotbar-reachable
-/// when a bare press can never supply an id. See
-/// [`OperationDescriptor::hotbar_bare_dispatch`] for what a press really does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlSurface {
-    /// `codewhale …` (and the `codewhale-tui …` entrypoints it delegates to).
     Cli,
-    /// A `/command` typed into the composer — or dispatched by a hotbar slot,
-    /// which is the same code path with the same authority.
     Slash,
 }
 
@@ -70,12 +32,6 @@ impl ControlSurface {
         }
     }
 
-    /// Whether this surface may block on Runtime teardown (subprocesses,
-    /// advisory locks, worktree removal).
-    ///
-    /// The CLI owns its process and may block. The slash surface runs on the
-    /// TUI composer thread, where a `tmux kill-session` or a `git worktree`
-    /// removal would freeze the UI, so it may not.
     #[must_use]
     pub const fn may_block(self) -> bool {
         matches!(self, Self::Cli)
@@ -91,23 +47,13 @@ impl fmt::Display for ControlSurface {
 const ALL_SURFACES: &[ControlSurface] = ControlSurface::ALL;
 const CLI_ONLY: &[ControlSurface] = &[ControlSurface::Cli];
 
-/// How much work a caller is allowed to do on the thread it is running on.
-///
-/// Reconciliation folds a finished Runtime exit into the durable record, which
-/// for tmux means probing `tmux has-session` (a subprocess) and taking the
-/// per-Lane advisory lock. That is correct on the CLI and unacceptable on the
-/// TUI composer thread, so the slash surface reads the registry without it and
-/// says so on the receipt rather than freezing the UI or lying about freshness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlExecution {
-    /// Reconcile durable state and perform Runtime teardown. CLI only.
     Blocking,
-    /// Registry reads only: no subprocess, no teardown, no reconciliation.
     NonBlocking,
 }
 
 impl ControlExecution {
-    /// The execution mode a surface is allowed to use.
     #[must_use]
     pub const fn for_surface(surface: ControlSurface) -> Self {
         if surface.may_block() {
@@ -123,17 +69,10 @@ impl ControlExecution {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Domain / authority / persistence / target
-// ---------------------------------------------------------------------------
-
-/// Which durable control plane a verb acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlDomain {
-    /// One running Workflow, recorded in `$CODEWHALE_HOME/lanes/`.
     Lane,
-    /// fleet workers and runs, recorded in `<workspace>/.codewhale/fleet.jsonl`.
     Fleet,
 }
 
@@ -146,7 +85,6 @@ impl ControlDomain {
         }
     }
 
-    /// Customer-facing spelling. `as_str` remains the durable wire/storage key.
     #[must_use]
     pub const fn public_name(self) -> &'static str {
         match self {
@@ -156,10 +94,6 @@ impl ControlDomain {
     }
 }
 
-/// Read-vs-write authority a verb needs.
-///
-/// This is *not* a permission posture. Auto-Review is a permission posture;
-/// this says whether the verb only observes durable state or mutates it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlAuthority {
@@ -182,17 +116,12 @@ impl ControlAuthority {
     }
 }
 
-/// Where the durable effect of a verb lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PersistenceScope {
-    /// Nothing outlives the process.
     Ephemeral,
-    /// Current TUI session state only.
     Session,
-    /// `$CODEWHALE_HOME/lanes/` records and logs.
     LaneRegistry,
-    /// `<workspace>/.codewhale/fleet.jsonl`.
     FleetLedger,
 }
 
@@ -213,17 +142,12 @@ impl PersistenceScope {
     }
 }
 
-/// What kind of exact identity a verb targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
-    /// The verb acts on the whole ledger/registry; it takes no target.
     None,
-    /// One Lane id (`lane-a1b2c3d4`).
     LaneRun,
-    /// One Fleet worker id.
     FleetWorker,
-    /// One Fleet run id.
     FleetRun,
 }
 
@@ -254,13 +178,10 @@ impl TargetKind {
     }
 }
 
-/// Whether re-issuing the verb after a failure is safe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Retryability {
-    /// Idempotent: repeating it converges on the same durable state.
     Idempotent,
-    /// Repeating it may produce additional work; ask before retrying.
     Unsafe,
 }
 
@@ -274,11 +195,6 @@ impl Retryability {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Verbs
-// ---------------------------------------------------------------------------
-
-/// The lifecycle verbs every surface shares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlOperation {
@@ -308,7 +224,6 @@ impl ControlOperation {
         Self::FleetResume,
     ];
 
-    /// Stable wire id shared by every surface, receipt, and test.
     #[must_use]
     pub fn id(self) -> &'static str {
         self.descriptor().id
@@ -322,7 +237,6 @@ impl ControlOperation {
             .expect("every ControlOperation has exactly one descriptor")
     }
 
-    /// Resolve a descriptor from its stable id (`"lane.status"`).
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         OPERATIONS
@@ -331,19 +245,12 @@ impl ControlOperation {
             .map(|descriptor| descriptor.operation)
     }
 
-    /// Resolve a descriptor from a domain plus the verb word a user typed.
-    ///
-    /// Every surface routes through this so `/lane interrupt`, a hotbar
-    /// dispatch of the same command, and `codewhale lane interrupt` cannot
-    /// drift onto different verbs. Compatibility spellings live here once.
     #[must_use]
     pub fn parse_verb(domain: ControlDomain, verb: &str) -> Option<Self> {
         let verb = verb.trim().to_ascii_lowercase();
         let canonical = match verb.as_str() {
             "list" | "ls" | "runs" => "list",
             "status" | "show" | "info" | "inspect" => "status",
-            // `stop` and `cancel` are the historical Lane/Fleet spellings for
-            // the same durable transition; they are aliases, not new verbs.
             "interrupt" | "stop" | "cancel" | "kill" => "interrupt",
             "restart" | "retry" => "restart",
             "resume" | "reconcile" => "resume",
@@ -362,37 +269,23 @@ impl fmt::Display for ControlOperation {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Backend capability + availability
-// ---------------------------------------------------------------------------
-
-/// Whether a backend exists for a verb at all, and on which surfaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendCapability {
-    /// Wired end to end on every surface the descriptor lists.
     Implemented,
-    /// Declared in the contract but not built. No surface may offer it.
     NotImplemented { hint: &'static str },
-    /// Built, but only reachable from some surfaces. The rest must say so.
     SurfaceLimited {
         available_on: &'static [ControlSurface],
         hint: &'static str,
     },
 }
 
-/// Typed reason a surface cannot run a verb right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReason {
-    /// The descriptor does not offer this verb on this surface.
     SurfaceNotOffered,
-    /// The backend exists but is not reachable from this surface.
     SurfaceNotSupported,
-    /// No backend has been built for this verb.
     BackendNotImplemented,
-    /// `$CODEWHALE_HOME/lanes/` has no records yet.
     NoLaneRegistry,
-    /// This workspace has no `.codewhale/fleet.jsonl`.
     NoFleetLedger,
 }
 
@@ -409,14 +302,12 @@ impl UnavailableReason {
     }
 }
 
-/// Availability of one verb on one surface in one context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum Availability {
     Available,
     Unavailable {
         reason: UnavailableReason,
-        /// Sanitized, bounded operator-facing explanation.
         hint: String,
     },
 }
@@ -451,10 +342,6 @@ impl Availability {
     }
 }
 
-/// Observed environment used to decide availability.
-///
-/// Probing is deliberately read-only: a status command must never create the
-/// durable store it is reporting on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ControlContext {
     pub lane_registry_present: bool,
@@ -470,7 +357,6 @@ impl ControlContext {
         }
     }
 
-    /// Probe both durable stores without creating either of them.
     #[must_use]
     pub fn probe(lane_registry_root: Option<&Path>, fleet_ledger_path: Option<&Path>) -> Self {
         Self {
@@ -480,18 +366,11 @@ impl ControlContext {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Descriptor
-// ---------------------------------------------------------------------------
-
-/// The single typed descriptor every surface reads.
 #[derive(Debug, Clone, Copy)]
 pub struct OperationDescriptor {
     pub operation: ControlOperation,
-    /// Stable wire id, `"<domain>.<verb>"`.
     pub id: &'static str,
     pub domain: ControlDomain,
-    /// Canonical verb word (`list`, `status`, `interrupt`, `restart`, `resume`).
     pub verb: &'static str,
     pub authority: ControlAuthority,
     pub persistence: PersistenceScope,
@@ -499,42 +378,19 @@ pub struct OperationDescriptor {
     pub retry: Retryability,
     pub surfaces: &'static [ControlSurface],
     pub backend: BackendCapability,
-    /// Whether a read of this verb may fold a finished Runtime exit into the
-    /// durable record (see [`ControlExecution::Blocking`]).
-    ///
-    /// This is declared, not discovered: a `Read` verb that can transition a
-    /// record must say so up front, and the receipt reports whether it
-    /// actually did (`ControlReceipt::reconciled`).
     pub reconciles: bool,
-    /// Whether a bare hotbar press of the owning slash command reaches *this*
-    /// verb.
-    ///
-    /// A hotbar slot fires `/<slash_command>` with no argument. Only the verb
-    /// that a bare invocation resolves to is reachable, and it necessarily
-    /// takes no target. Everything else needs an id the press cannot supply.
     pub hotbar_bare_dispatch: bool,
-    /// Slash command name that owns this verb (hotbar id is `slash.<name>`).
     pub slash_command: &'static str,
-    /// Exact CLI invocation, for cross-surface hints and docs.
     pub cli_invocation: &'static str,
-    /// One-line summary, shared by every surface's help text.
     pub summary: &'static str,
 }
 
 impl OperationDescriptor {
-    /// Hotbar action id derived from the owning slash command.
-    ///
-    /// The hotbar registers one action per slash command and dispatches it
-    /// through `commands::execute`, so this is the whole binding — there is no
-    /// second hotbar-side verb table to drift. Binding the action does **not**
-    /// mean this verb runs when the slot is pressed; see
-    /// [`Self::hotbar_bare_dispatch`].
     #[must_use]
     pub fn hotbar_action_id(&self) -> String {
         format!("slash.{}", self.slash_command)
     }
 
-    /// Exact slash invocation for this verb.
     #[must_use]
     pub fn slash_invocation(&self) -> String {
         if self.target.requires_identity() {
@@ -554,7 +410,6 @@ impl OperationDescriptor {
         self.surfaces.contains(&surface)
     }
 
-    /// Availability of this verb on `surface`, given a probed context.
     #[must_use]
     pub fn availability(&self, surface: ControlSurface, ctx: ControlContext) -> Availability {
         if !self.offers(surface) {
@@ -599,14 +454,9 @@ const LANE_RESUME_HINT: &str = "Lane resume has no backend: a stopped Lane's Run
      nothing to resume. Start a new Lane against the same issue/goal.";
 const FLEET_RESTART_HINT: &str = "Fleet restart re-leases a task and then drives the manager loop to completion, which \
      only the CLI runs. Use `codewhale fleet restart <worker-id>`.";
-/// Lane interrupt tears down the Runtime (tmux kill-session, worktree TTL
-/// cleanup), which must never run on the TUI composer thread. It is *not*
-/// CLI-only: the slash surface submits it to an off-loop worker and returns a
-/// `queued` receipt with a ticket. See `codewhale-tui::lane_control`.
 const LANE_INTERRUPT_OFF_LOOP: &str =
     "submitted to the Lane control worker; the terminal receipt arrives under this ticket";
 
-/// The one descriptor table. Every surface reads it; none copies it.
 pub static OPERATIONS: &[OperationDescriptor] = &[
     OperationDescriptor {
         operation: ControlOperation::LaneList,
@@ -787,7 +637,6 @@ pub static OPERATIONS: &[OperationDescriptor] = &[
     },
 ];
 
-/// Descriptors for one domain, in table order.
 #[must_use]
 pub fn operations_for_domain(domain: ControlDomain) -> Vec<&'static OperationDescriptor> {
     OPERATIONS
@@ -796,16 +645,6 @@ pub fn operations_for_domain(domain: ControlDomain) -> Vec<&'static OperationDes
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Target identity
-// ---------------------------------------------------------------------------
-
-/// Exact identity a write verb acts on.
-///
-/// `expected_lifecycle_seq` is the caller's fence: when present, the executor
-/// must refuse to act if the durable record has moved on. That is what makes
-/// interrupt/restart/resume act on *this* run rather than "whatever is there
-/// now".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlTarget {
     pub kind: TargetKind,
@@ -824,7 +663,6 @@ impl ControlTarget {
         }
     }
 
-    /// Whether `observed` satisfies this target's fence.
     #[must_use]
     pub fn matches_lifecycle(&self, observed: u64) -> bool {
         self.expected_lifecycle_seq
@@ -841,7 +679,6 @@ impl fmt::Display for ControlTarget {
     }
 }
 
-/// Maximum characters in a run identity accepted by any surface.
 pub const MAX_TARGET_ID_CHARS: usize = 128;
 
 fn is_valid_identity(id: &str) -> bool {
@@ -850,16 +687,10 @@ fn is_valid_identity(id: &str) -> bool {
         && id
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-        // `.` is allowed inside ids but a bare traversal segment is not.
         && id != "."
         && id != ".."
 }
 
-/// Parse the target for `descriptor` out of the raw argument tail.
-///
-/// Every surface calls this, so target selection cannot diverge: exact ids
-/// only (no prefix or fuzzy matching), one token, optional `@<lifecycle-seq>`
-/// fence, and a hard reject when a targetless verb is handed an argument.
 pub fn parse_target(
     descriptor: &OperationDescriptor,
     raw: Option<&str>,
@@ -919,26 +750,14 @@ pub fn parse_target(
     }))
 }
 
-// ---------------------------------------------------------------------------
-// Failure
-// ---------------------------------------------------------------------------
-
-/// Typed failure class shared by every surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlFailureKind {
-    /// The verb is not available here; see the availability reason.
     Unavailable,
-    /// The argument was not an exact identity of the required kind.
     InvalidTarget,
-    /// No durable record with that exact identity.
     NotFound,
-    /// The record moved on (lifecycle fence or terminal state).
     Conflict,
-    /// The backend refused or errored.
     Backend,
-    /// The off-loop worker queue is full. The verb was not started; retrying
-    /// after the queue drains is safe.
     Saturated,
 }
 
@@ -961,7 +780,6 @@ impl ControlFailureKind {
     }
 }
 
-/// A bounded, sanitized failure. Never carries a raw path or secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlFailure {
     pub kind: ControlFailureKind,
@@ -1020,27 +838,14 @@ impl fmt::Display for ControlFailure {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Outcome + receipt
-// ---------------------------------------------------------------------------
-
-/// What the verb actually did to durable lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LifecycleOutcome {
-    /// Read-only: durable state was observed, not changed.
     Inspected,
-    /// Accepted and handed to an off-loop worker. Nothing has happened to
-    /// durable state *yet*; the receipt carries a ticket and the terminal
-    /// outcome arrives later. This is never reported as success.
     Queued,
-    /// A durable lifecycle transition happened.
     Transitioned,
-    /// Already in the requested state; nothing changed.
     NoChange,
-    /// Refused before touching durable state.
     Rejected,
-    /// Attempted and failed.
     Failed,
 }
 
@@ -1063,7 +868,6 @@ impl LifecycleOutcome {
     }
 }
 
-/// The single result every surface returns and renders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlReceipt {
     pub operation: ControlOperation,
@@ -1075,34 +879,18 @@ pub struct ControlReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<ControlTarget>,
     pub outcome: LifecycleOutcome,
-    /// Durable lifecycle sequence actually observed, when the store records one.
     pub observed_lifecycle_seq: Known<u64>,
-    /// Whether serving this verb *changed* durable state as a side effect of
-    /// reconciliation. A `Read` verb may fold a finished Runtime exit into the
-    /// record; when it does, it says so here instead of reporting a pure
-    /// observation (#4022).
     #[serde(default)]
     pub reconciled: bool,
     pub retryable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<ControlFailure>,
-    /// Bounded, sanitized human detail lines.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub detail: Vec<String>,
-    /// Identifies an off-loop submission, so the caller can correlate this
-    /// receipt with the terminal one that arrives later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
-    /// Bounded run payload, when the verb produced one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs: Option<RunListPage>,
-    /// The raw durable Lane records this verb observed.
-    ///
-    /// Deliberately **not** serialized: it exists so `codewhale lane
-    /// list|status --json` can keep emitting the exact `LaneRecord` shape it
-    /// has always emitted, without a second read of the registry and without
-    /// leaking a Lane-shaped payload into the cross-domain receipt wire
-    /// format. Empty for Fleet verbs.
     #[serde(skip)]
     pub lane_records: Vec<LaneRecord>,
 }
@@ -1135,9 +923,6 @@ impl ControlReceipt {
         }
     }
 
-    /// Accepted for off-loop execution. Durable state is untouched so far, so
-    /// this is explicitly not a success: `outcome` is `queued` and the terminal
-    /// receipt arrives under the same `ticket`.
     #[must_use]
     pub fn queued(
         descriptor: &OperationDescriptor,
@@ -1156,22 +941,18 @@ impl ControlReceipt {
         receipt
     }
 
-    /// Correlate a terminal receipt with the submission that produced it.
     #[must_use]
     pub fn with_ticket(mut self, ticket: impl Into<String>) -> Self {
         self.ticket = Some(ticket.into());
         self
     }
 
-    /// Carry the raw durable Lane records alongside the projected page, for
-    /// the CLI's legacy `--json` shape.
     #[must_use]
     pub fn with_lane_records(mut self, records: Vec<LaneRecord>) -> Self {
         self.lane_records = records;
         self
     }
 
-    /// A successful read.
     #[must_use]
     pub fn inspected(
         descriptor: &OperationDescriptor,
@@ -1187,7 +968,6 @@ impl ControlReceipt {
         )
     }
 
-    /// A durable transition.
     #[must_use]
     pub fn transitioned(
         descriptor: &OperationDescriptor,
@@ -1203,7 +983,6 @@ impl ControlReceipt {
         )
     }
 
-    /// A no-op because durable state was already there.
     #[must_use]
     pub fn no_change(
         descriptor: &OperationDescriptor,
@@ -1219,7 +998,6 @@ impl ControlReceipt {
         )
     }
 
-    /// Refused before touching durable state.
     #[must_use]
     pub fn rejected(
         descriptor: &OperationDescriptor,
@@ -1239,7 +1017,6 @@ impl ControlReceipt {
         receipt
     }
 
-    /// Refused because the verb is not available on this surface/context.
     #[must_use]
     pub fn unavailable(
         descriptor: &OperationDescriptor,
@@ -1259,7 +1036,6 @@ impl ControlReceipt {
         receipt
     }
 
-    /// Attempted and failed inside the backend.
     #[must_use]
     pub fn failed(
         descriptor: &OperationDescriptor,
@@ -1279,8 +1055,6 @@ impl ControlReceipt {
         receipt
     }
 
-    /// Record that reconciliation changed durable state while serving this
-    /// verb.
     #[must_use]
     pub fn with_reconciled(mut self, reconciled: bool) -> Self {
         self.reconciled = reconciled;
@@ -1299,7 +1073,6 @@ impl ControlReceipt {
         self
     }
 
-    /// Append bounded, sanitized detail lines.
     #[must_use]
     pub fn with_detail<I, S>(mut self, lines: I) -> Self
     where
@@ -1322,7 +1095,6 @@ impl ControlReceipt {
         self.outcome.is_failure()
     }
 
-    /// One renderer for every surface.
     #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::new();
@@ -1378,19 +1150,11 @@ impl ControlReceipt {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Typed unknown
-// ---------------------------------------------------------------------------
-
-/// Why a value is not present. Absence is always explained, never implied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnknownReason {
-    /// The durable store does not record this value.
     NotRecorded,
-    /// The value cannot apply to this record shape.
     NotApplicable,
-    /// Present but withheld from this payload.
     Redacted,
 }
 
@@ -1405,7 +1169,6 @@ impl UnknownReason {
     }
 }
 
-/// A value that is either exactly known or explicitly, typed-unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Known<T> {
@@ -1460,8 +1223,6 @@ impl<T> Known<T> {
 }
 
 impl<T: fmt::Display> Known<T> {
-    /// Render for humans. Unknown renders as its typed reason, never as a
-    /// blank or a plausible-looking default.
     #[must_use]
     pub fn render(&self) -> String {
         match self {
@@ -1475,27 +1236,17 @@ fn known_string(value: Option<&str>) -> Known<String> {
     Known::from_option(value.map(str::to_string))
 }
 
-// ---------------------------------------------------------------------------
-// Run DTOs
-// ---------------------------------------------------------------------------
-
-/// Exact route identity for a run, with typed unknowns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunRouteDto {
     pub provider_id: Known<String>,
-    /// The exact configured provider-table id, when one was used.
     pub provider_exact_id: Known<String>,
     pub model: Known<String>,
-    /// Reasoning tier the caller asked for.
     pub requested_reasoning: Known<String>,
-    /// Reasoning tier actually placed on the request.
     pub effective_reasoning: Known<String>,
-    /// How the route was produced (`resolver`, `profile`, …).
     pub route_source: Known<String>,
 }
 
 impl RunRouteDto {
-    /// Every field typed-unknown for the same reason.
     #[must_use]
     pub fn all_unknown(reason: UnknownReason) -> Self {
         Self {
@@ -1508,10 +1259,6 @@ impl RunRouteDto {
         }
     }
 
-    /// Whether the requested tier survived into the effective tier.
-    ///
-    /// `None` when either side is unknown — a downgrade must never be inferred
-    /// from missing data.
     #[must_use]
     pub fn reasoning_downgraded(&self) -> Option<bool> {
         match (&self.requested_reasoning, &self.effective_reasoning) {
@@ -1546,7 +1293,6 @@ impl RunRouteDto {
     }
 }
 
-/// Exact usage for a run, with typed unknowns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunUsageDto {
     pub input_tokens: Known<u64>,
@@ -1578,40 +1324,28 @@ impl RunUsageDto {
     }
 }
 
-/// One durable run, shared by CLI and TUI for list and status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSummaryDto {
     pub domain: ControlDomain,
-    /// Exact identity. Never a prefix.
     pub run_id: String,
     pub status: String,
-    /// Durable lifecycle sequence, when the store records one.
     pub lifecycle_seq: Known<u64>,
-    /// Runtime = where/how.
     pub runtime: Known<String>,
-    /// Workflow = order.
     pub workflow: Known<String>,
-    /// Fleet = who. The field name stays `fleet` for serialized compatibility.
     pub fleet: Known<String>,
     pub issue: Known<String>,
     pub goal: Known<String>,
     pub started_at: Known<String>,
     pub stopped_at: Known<String>,
-    /// Redacted worktree location, when there is one.
     pub location: Known<String>,
-    /// Git branch backing the run's worktree.
     #[serde(default = "Known::unknown")]
     pub branch: Known<String>,
-    /// Runtime session handle (tmux session name), when the Runtime has one.
     #[serde(default = "Known::unknown")]
     pub runtime_session: Known<String>,
-    /// Redacted Runtime socket path, when the Runtime has one.
     #[serde(default = "Known::unknown")]
     pub runtime_socket: Known<String>,
-    /// Exact command that re-attaches to a running Lane.
     #[serde(default = "Known::unknown")]
     pub attach: Known<String>,
-    /// Redacted stream-json log path.
     #[serde(default = "Known::unknown")]
     pub log: Known<String>,
     pub route: RunRouteDto,
@@ -1619,11 +1353,6 @@ pub struct RunSummaryDto {
 }
 
 impl RunSummaryDto {
-    /// Full stable receipt-detail rendering, shared by status surfaces.
-    ///
-    /// Public commands call the Fleet domain a Fleet, but these field labels are
-    /// part of the serialized receipt/detail compatibility boundary. Keep the
-    /// durable domain and `fleet` field spellings here.
     #[must_use]
     pub fn render_detail(&self) -> String {
         let mut out = String::new();
@@ -1649,19 +1378,15 @@ impl RunSummaryDto {
     }
 }
 
-/// A bounded page of runs. List payloads are never unbounded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunListPage {
     pub runs: Vec<RunSummaryDto>,
-    /// How many durable runs matched before bounding.
     pub total: usize,
-    /// How many were dropped to respect `limit`.
     pub truncated: usize,
     pub limit: usize,
 }
 
 impl RunListPage {
-    /// Bound `runs` to `limit` (itself clamped to [`MAX_RUN_LIST_LIMIT`]).
     #[must_use]
     pub fn bounded(runs: Vec<RunSummaryDto>, limit: usize) -> Self {
         let limit = limit.clamp(1, MAX_RUN_LIST_LIMIT);
@@ -1682,11 +1407,6 @@ impl RunListPage {
     }
 }
 
-/// One table renderer for `lane list`, `/lane list`, and the hotbar dispatch
-/// of the same command.
-/// Fit one cell to `width`, truncating with an ellipsis rather than pushing
-/// every later column out of alignment. Ids are bounded at
-/// [`MAX_TARGET_ID_CHARS`], which is far wider than any column here.
 fn cell(value: &str, width: usize) -> String {
     let fitted = truncate_chars(value, width);
     let pad = width.saturating_sub(fitted.chars().count());
@@ -1730,14 +1450,6 @@ pub fn render_run_table(page: &RunListPage) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Lane adapter
-// ---------------------------------------------------------------------------
-
-/// Project a durable Lane record into the shared run DTO.
-///
-/// Route and usage are typed-unknown here because the Lane registry genuinely
-/// does not record them. Fleet receipts do, and the Fleet adapter fills them.
 #[must_use]
 pub fn lane_run_summary(record: &LaneRecord) -> RunSummaryDto {
     RunSummaryDto {
@@ -1763,22 +1475,11 @@ pub fn lane_run_summary(record: &LaneRecord) -> RunSummaryDto {
     }
 }
 
-/// Bounded page of Lane summaries, newest-first order preserved.
 #[must_use]
 pub fn lane_run_page(records: &[LaneRecord], limit: usize) -> RunListPage {
     RunListPage::bounded(records.iter().map(lane_run_summary).collect(), limit)
 }
 
-// ---------------------------------------------------------------------------
-// Lane executor — the one code path behind every surface
-// ---------------------------------------------------------------------------
-
-/// Run a Lane control verb against the durable registry.
-///
-/// `codewhale lane …`, `/lane …`, and the hotbar dispatch of `/lane` all call
-/// exactly this function. There is no second implementation to drift: the
-/// availability check, the target parser, the lifecycle fence, the outcome,
-/// and the sanitized failure are decided here once.
 #[must_use]
 pub fn execute_lane_control(
     surface: ControlSurface,
@@ -1788,8 +1489,6 @@ pub fn execute_lane_control(
     execute_lane_control_in(surface, operation, raw_target, None)
 }
 
-/// [`execute_lane_control`] against an explicit registry root (tests, and any
-/// caller that already resolved `$CODEWHALE_HOME/lanes`).
 #[must_use]
 pub fn execute_lane_control_in(
     surface: ControlSurface,
@@ -1825,9 +1524,6 @@ pub fn execute_lane_control_in(
         }
     };
 
-    // Probe before opening: a read verb must not create the registry it is
-    // reporting on, or "no Lanes yet" becomes indistinguishable from "there
-    // is a registry and it is empty".
     let availability = descriptor.availability(surface, ControlContext::probe(Some(&root), None));
     if !availability.is_available() {
         return ControlReceipt::unavailable(descriptor, surface, availability);
@@ -1868,9 +1564,6 @@ pub fn execute_lane_control_in(
             };
             lane_one(descriptor, surface, execution, &registry, target)
         }
-        // Unreachable in practice: both are `NotImplemented`, so the
-        // availability gate above already rejected them on every surface.
-        // Kept explicit so adding a backend cannot silently fall through.
         _ => ControlReceipt::unavailable(
             descriptor,
             surface,
@@ -1984,9 +1677,6 @@ fn lane_one(
         );
     }
 
-    // Read verbs check the fence against what they just observed: there is no
-    // mutation to protect, so a mismatch is simply "that generation is gone".
-    // Write verbs deliberately do *not* check it here — see below.
     if descriptor.authority == ControlAuthority::Read {
         if !target.matches_lifecycle(record.lifecycle_seq) {
             return ControlReceipt::rejected(
@@ -2014,11 +1704,6 @@ fn lane_one(
             .with_detail(detail);
     }
 
-    // The fence is *not* evaluated here. Checking it against this read and then
-    // stopping would be a TOCTOU: another process can transition the record in
-    // between, and we would tear down a generation the caller never observed.
-    // It travels into the registry instead and is checked under the same
-    // per-Lane lock that performs the mutation.
     let fence = target.expected_lifecycle_seq;
     let stopped = backend.stop(registry, &mut record, fence);
     match stopped {
@@ -2029,9 +1714,6 @@ fn lane_one(
                 .with_runs(lane_run_page(std::slice::from_ref(&record), 1))
                 .with_detail(detail)
         }
-        // Already terminal — ours or another process's doing. Either way this
-        // call changed nothing, and saying "transitioned" would credit us with
-        // someone else's transition.
         Ok(TerminalTransition::AlreadyTerminal) => {
             ControlReceipt::no_change(descriptor, surface, Some(target))
                 .with_reconciled(reconciled)
@@ -2070,10 +1752,6 @@ fn lane_one(
         .with_detail(detail),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Redaction
-// ---------------------------------------------------------------------------
 
 const SECRET_KEY_HINTS: &[&str] = &[
     "token",
@@ -2118,7 +1796,6 @@ fn home_prefix() -> Option<&'static str> {
     .as_deref()
 }
 
-/// Replace an absolute path under `$HOME` with `~/…`.
 #[must_use]
 pub fn redact_path(path: &Path) -> String {
     redact_path_str(&path.to_string_lossy())
@@ -2131,9 +1808,6 @@ fn redact_path_str(value: &str) -> String {
     let Some(rest) = value.strip_prefix(home) else {
         return value.to_string();
     };
-    // Boundary check: `$HOME` is `/Users/ada`, so `/Users/ada-backup` is a
-    // *different* directory and must not be abbreviated to `~-backup`. Only an
-    // exact match or a real path separator after the prefix is `$HOME`.
     match rest.chars().next() {
         None => "~".to_string(),
         Some('/') | Some('\\') => {
@@ -2149,7 +1823,6 @@ fn redact_path_str(value: &str) -> String {
 }
 
 fn redact_token(token: &str) -> String {
-    // `key=value` / `key:value` pairs whose key looks credential-bearing.
     for separator in ['=', ':'] {
         if let Some((key, value)) = token.split_once(separator)
             && !value.is_empty()
@@ -2163,8 +1836,6 @@ fn redact_token(token: &str) -> String {
             }
         }
     }
-    // Case-insensitive: a provider that spells its key `SK-live-…` leaks
-    // under an exact-case match (2026-08-04 audit).
     let lowered_token = token.to_ascii_lowercase();
     if SECRET_VALUE_PREFIXES.iter().any(|prefix| {
         let lowered_prefix = prefix.to_ascii_lowercase();
@@ -2175,19 +1846,8 @@ fn redact_token(token: &str) -> String {
     redact_path_str(token)
 }
 
-/// Authentication scheme words that carry their secret in the NEXT
-/// whitespace-separated token.
-///
-/// `Authorization: Bearer <jwt>` used to leak the JWT in full: the bare
-/// `Bearer` token failed the `len() > prefix.len()` guard (it IS the prefix),
-/// and the JWT after it matches no prefix and no `key=value` hint. Every
-/// operator-visible `ControlReceipt` string goes through this sanitizer, so
-/// that was a live credential leak into transcripts, `--json` payloads, and
-/// screenshots (2026-08-04 audit).
 const SECRET_SCHEME_WORDS: &[&str] = &["bearer", "basic", "token", "apikey", "api_key"];
 
-/// Whether this token is a bare auth scheme word, meaning the token after it
-/// is the secret.
 fn is_secret_scheme_word(token: &str) -> bool {
     let trimmed = token.trim_end_matches([':', ',', ';']);
     SECRET_SCHEME_WORDS
@@ -2204,15 +1864,6 @@ fn truncate_chars(value: &str, max: usize) -> String {
     out
 }
 
-/// Sanitize one line: redact secrets and home-rooted paths, collapse
-/// whitespace, and bound the length.
-///
-/// Every operator-visible string on a [`ControlReceipt`] goes through this,
-/// so a backend error carrying an absolute path or a bearer token cannot leak
-/// into a transcript, a `--json` payload, or a shared screenshot.
-/// Leading indentation is structure, not whitespace noise: nested worker and
-/// artifact rows are only readable if their indent survives sanitization.
-/// Bounded so a crafted line cannot pad a receipt out to the length cap.
 const MAX_PRESERVED_INDENT: usize = 8;
 
 #[must_use]
@@ -2224,8 +1875,6 @@ pub fn sanitize_line(input: &str) -> String {
         .min(MAX_PRESERVED_INDENT);
     let mut out = " ".repeat(indent);
     let mut first = true;
-    // `Bearer <jwt>` splits into two tokens and the secret is the second one,
-    // so a scheme word arms redaction of whatever follows it.
     let mut redact_next = false;
     for token in input.split_whitespace() {
         if first {
@@ -2241,13 +1890,11 @@ pub fn sanitize_line(input: &str) -> String {
         out.push_str(&redact_token(token));
     }
     if first {
-        // Whitespace-only input carries no content; do not emit bare indent.
         return String::new();
     }
     truncate_chars(&out, MAX_DETAIL_LINE_CHARS)
 }
 
-/// Sanitize an arbitrary multi-line blob into bounded, sanitized lines.
 #[must_use]
 pub fn sanitize_lines(input: &str) -> Vec<String> {
     let mut lines: Vec<String> = input
@@ -2291,8 +1938,6 @@ mod tests {
         }
     }
 
-    // -- descriptor table integrity ------------------------------------
-
     #[test]
     fn every_operation_has_exactly_one_descriptor_with_a_stable_id() {
         let mut ids = BTreeSet::new();
@@ -2327,9 +1972,6 @@ mod tests {
         assert_eq!(fleet, expected);
     }
 
-    /// #1888: the hotbar is not a surface. It binds the owning slash command
-    /// and fires it with no argument, so only the verb a bare invocation
-    /// resolves to is actually reachable — and that verb cannot take a target.
     #[test]
     fn hotbar_reachability_is_declared_honestly() {
         for descriptor in OPERATIONS {
@@ -2357,9 +1999,6 @@ mod tests {
                 );
             }
         }
-        // Exactly one verb is reachable from a bare press today: `/lane` with
-        // no argument lists. `/fleet` with no argument opens the roster, so no
-        // Fleet verb is bare-dispatchable.
         let reachable: Vec<&str> = OPERATIONS
             .iter()
             .filter(|descriptor| descriptor.hotbar_bare_dispatch)
@@ -2370,7 +2009,6 @@ mod tests {
 
     #[test]
     fn both_surfaces_map_to_the_same_operation_ids() {
-        // #1888: slash and CLI must not have separate verb tables.
         for descriptor in OPERATIONS {
             for surface in ControlSurface::ALL {
                 assert!(
@@ -2389,10 +2027,6 @@ mod tests {
                 "{} needs an exact CLI invocation",
                 descriptor.id
             );
-            // The CLI and slash surfaces must name the same canonical noun.
-            // `domain.as_str()` is the serialization key ("fleet"), which the
-            // ledger, receipts, and config tables still use; the customer-
-            // facing spelling is the slash command ("fleet").
             assert!(
                 descriptor.cli_invocation.contains(descriptor.slash_command),
                 "{} CLI invocation must name the same canonical noun as its slash command",
@@ -2485,8 +2119,6 @@ mod tests {
     fn target_kinds_match_the_verbs_that_need_exact_identity() {
         for descriptor in OPERATIONS {
             let needs_identity = match (descriptor.domain, descriptor.verb) {
-                // Both `list` verbs and `fleet status` report on the whole
-                // durable store; every other verb acts on one exact run.
                 (_, "list") => false,
                 (ControlDomain::Fleet, "status") => false,
                 _ => true,
@@ -2507,8 +2139,6 @@ mod tests {
             }
         }
     }
-
-    // -- availability ---------------------------------------------------
 
     #[test]
     fn no_surface_advertises_an_unimplemented_backend() {
@@ -2531,7 +2161,6 @@ mod tests {
                 }
             }
         }
-        // Both Lane write-restart verbs are the concrete case today.
         assert!(
             !ControlOperation::LaneRestart
                 .descriptor()
@@ -2618,8 +2247,6 @@ mod tests {
         }
     }
 
-    // -- target selection ------------------------------------------------
-
     #[test]
     fn target_selection_is_exact_and_shared() {
         let status = ControlOperation::LaneStatus.descriptor();
@@ -2630,7 +2257,6 @@ mod tests {
         assert_eq!(target.id, "lane-a1b2c3d4");
         assert_eq!(target.expected_lifecycle_seq, None);
 
-        // Same parser, same result, whichever surface calls it.
         for raw in ["lane-a1b2c3d4", " lane-a1b2c3d4"] {
             assert_eq!(
                 parse_target(status, Some(raw)).unwrap().unwrap().id,
@@ -2701,8 +2327,6 @@ mod tests {
             ControlFailureKind::InvalidTarget
         );
     }
-
-    // -- receipts --------------------------------------------------------
 
     #[test]
     fn receipts_carry_the_descriptor_contract_and_round_trip() {
@@ -2780,8 +2404,6 @@ mod tests {
         assert!(receipt.detail.last().unwrap().contains("truncated"));
     }
 
-    // -- typed unknown ----------------------------------------------------
-
     #[test]
     fn unknown_values_render_their_typed_reason() {
         let known: Known<u64> = Known::Known(12);
@@ -2815,8 +2437,6 @@ mod tests {
         assert!(route.render_line().contains("high -> medium"));
     }
 
-    // -- DTOs and bounding -------------------------------------------------
-
     #[test]
     fn lane_summary_keeps_exact_identity_and_types_its_unknowns() {
         let summary = lane_run_summary(&lane_record("lane-a1b2c3d4"));
@@ -2826,7 +2446,6 @@ mod tests {
         assert_eq!(summary.runtime, Known::Known("tmux".to_string()));
         assert_eq!(summary.workflow, Known::Known("stopship".to_string()));
         assert_eq!(summary.fleet, Known::Known("stopship".to_string()));
-        // The Lane registry does not record route or usage; say so in types.
         assert_eq!(
             summary.route.provider_id.unknown_reason(),
             Some(UnknownReason::NotRecorded)
@@ -2856,7 +2475,6 @@ mod tests {
         let rendered = render_run_table(&page);
         assert!(rendered.contains("6 omitted"));
 
-        // A caller cannot opt out of the ceiling.
         let page = lane_run_page(&records, usize::MAX);
         assert_eq!(page.limit, MAX_RUN_LIST_LIMIT);
         assert_eq!(page.truncated, 0);
@@ -2873,8 +2491,6 @@ mod tests {
         let back: RunListPage = serde_json::from_str(&json).unwrap();
         assert_eq!(back, page);
     }
-
-    // -- redaction ---------------------------------------------------------
 
     #[test]
     fn sanitize_redacts_secret_shaped_tokens() {
@@ -2895,8 +2511,6 @@ mod tests {
         ] {
             assert_eq!(sanitize_line(raw), REDACTED, "{raw}");
         }
-        // Ordinary text survives, and leading indentation is structure: it is
-        // preserved (bounded) while interior runs are still collapsed.
         assert_eq!(
             sanitize_line("  lane   stopped  cleanly "),
             "  lane stopped cleanly"
@@ -2926,8 +2540,6 @@ mod tests {
         assert!(lines.last().unwrap().contains("truncated"));
     }
 
-    // -- shared executor: one code path, three surfaces --------------------
-
     fn seeded_registry() -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
         let registry = crate::registry::LaneRegistry::open(dir.path()).unwrap();
@@ -2947,8 +2559,6 @@ mod tests {
 
     #[test]
     fn every_surface_gets_the_same_receipt_for_the_same_lane_verb() {
-        // #1888/#4022: the CLI, a slash command, and a hotbar dispatch must
-        // observe the same durable Lane through the same contract.
         let (dir, id) = seeded_registry();
         let mut payloads = BTreeSet::new();
         for surface in ControlSurface::ALL {
@@ -2968,9 +2578,6 @@ mod tests {
             assert_eq!(page.runs.len(), 1);
             assert_eq!(page.runs[0].run_id, id);
             assert_eq!(page.runs[0].runtime, Known::Known("inline".to_string()));
-            // The observed durable payload must be identical. The detail lines
-            // deliberately are not: the slash surface discloses that it skipped
-            // reconciliation, which is a truthful difference, not drift.
             payloads.insert(serde_json::to_string(page).unwrap());
         }
         assert_eq!(
@@ -3008,7 +2615,6 @@ mod tests {
         let stale_fence = format!("{id}@99");
         let exact_fence = format!("{id}@1");
 
-        // A stale fence must not act on a record that moved on.
         let stale = execute_lane_control_in(
             ControlSurface::Slash,
             ControlOperation::LaneInterrupt,
@@ -3022,7 +2628,6 @@ mod tests {
         );
         assert_eq!(stale.observed_lifecycle_seq, Known::Known(1));
 
-        // The exact fence transitions it once.
         let first = execute_lane_control_in(
             ControlSurface::Cli,
             ControlOperation::LaneInterrupt,
@@ -3032,7 +2637,6 @@ mod tests {
         assert_eq!(first.outcome, LifecycleOutcome::Transitioned);
         assert!(first.retryable, "interrupt is declared idempotent");
 
-        // Re-issuing converges rather than repeating the transition.
         let second = execute_lane_control_in(
             ControlSurface::Cli,
             ControlOperation::LaneInterrupt,
@@ -3048,8 +2652,6 @@ mod tests {
         );
     }
 
-    /// #4022: a no-op stop must not be reported as a transition. The backend
-    /// distinguishes the three cases; the receipt must carry that through.
     #[test]
     fn an_already_terminal_lane_reports_no_change_not_transitioned() {
         let (dir, id) = seeded_registry();
@@ -3062,8 +2664,6 @@ mod tests {
         assert_eq!(first.outcome, LifecycleOutcome::Transitioned);
         let observed = first.observed_lifecycle_seq.clone();
 
-        // Whoever stopped it, this call changed nothing and says so — and it
-        // does not claim credit by advancing the lifecycle sequence.
         let second = execute_lane_control_in(
             ControlSurface::Cli,
             ControlOperation::LaneInterrupt,
@@ -3074,9 +2674,6 @@ mod tests {
         assert_eq!(second.observed_lifecycle_seq, observed);
     }
 
-    /// #1888: the lifecycle fence is enforced by the registry under the same
-    /// lock that mutates, so a stale fence refuses *and leaves the record
-    /// untouched* rather than being pre-checked and then racing.
     #[test]
     fn a_stale_fence_refuses_under_the_lock_and_changes_nothing() {
         let (dir, id) = seeded_registry();
@@ -3109,8 +2706,6 @@ mod tests {
         assert_eq!(after, before, "a refused fence must not mutate the record");
     }
 
-    /// #1888: two concurrent interrupts of the same Lane produce exactly one
-    /// transition. The loser reports `no_change`, never a second transition.
     #[test]
     fn concurrent_interrupts_produce_exactly_one_transition() {
         use std::sync::mpsc;
@@ -3158,12 +2753,6 @@ mod tests {
         );
     }
 
-    /// #4022: `lane.interrupt` is a real write on every surface, including the
-    /// composer. Runtime teardown must not run on the composer thread, but the
-    /// answer is the off-loop executor in `codewhale-tui::lane_control` — not a
-    /// surface refusal. This executor is the shared, blocking body that both the
-    /// CLI and that worker thread call, so the slash surface must transition
-    /// durable state exactly like the CLI does.
     #[test]
     fn lane_interrupt_is_a_real_write_on_the_slash_surface() {
         let (dir, id) = seeded_registry();
@@ -3189,7 +2778,6 @@ mod tests {
         assert!(receipt.availability.is_available());
         assert!(receipt.failure.is_none());
 
-        // The write reached durable state rather than being deferred away.
         let record = crate::registry::LaneRegistry::open(dir.path())
             .unwrap()
             .load(&id)
@@ -3197,8 +2785,6 @@ mod tests {
         assert_ne!(record.status, LaneStatus::Pending);
     }
 
-    /// #4022: a read on the slash surface does no reconciliation (no tmux
-    /// subprocess, no lock) and says so instead of implying freshness.
     #[test]
     fn slash_reads_skip_reconciliation_and_disclose_it() {
         let (dir, id) = seeded_registry();
@@ -3219,8 +2805,6 @@ mod tests {
         }
     }
 
-    /// #4022: `lane status` must keep reporting the fields operators use to
-    /// attach to and tail a Lane. Dropping them silently was a regression.
     #[test]
     fn lane_status_preserves_attach_branch_session_and_log_fields() {
         let record = lane_record("lane-a1b2c3d4");
@@ -3306,7 +2890,6 @@ mod tests {
                 assert!(!receipt.retryable);
             }
         }
-        // The refusal did not mutate durable state.
         let registry = crate::registry::LaneRegistry::open(dir.path()).unwrap();
         assert_eq!(registry.load(&id).unwrap().status, LaneStatus::Pending);
     }
@@ -3330,7 +2913,6 @@ mod tests {
 
     #[test]
     fn home_rooted_paths_are_collapsed() {
-        // `redact_path` is a no-op outside $HOME and never panics on either.
         let outside = redact_path(Path::new("/tmp/lanes/logs/x.ndjson"));
         assert_eq!(outside, "/tmp/lanes/logs/x.ndjson");
         if let Some(home) = home_prefix() {
@@ -3339,8 +2921,6 @@ mod tests {
             assert!(!inside.contains(home));
             assert_eq!(redact_path(Path::new(home)), "~");
 
-            // Prefix confusion: a sibling directory that merely *starts with*
-            // $HOME's text is not inside $HOME and must not be abbreviated.
             let sibling = format!("{home}-backup/secrets");
             assert_eq!(
                 redact_path_str(&sibling),
@@ -3350,21 +2930,13 @@ mod tests {
         }
     }
 
-    /// 2026-08-04 audit: `Authorization: Bearer <jwt>` leaked the JWT in
-    /// full. The bare `Bearer` token failed the `len() > prefix.len()` guard
-    /// (it IS the prefix) and the JWT after it matched nothing. Every
-    /// operator-visible ControlReceipt string goes through this sanitizer.
     #[test]
     fn bearer_and_case_variant_secrets_do_not_survive_sanitization() {
-        // Assembled at runtime so no scanner-shaped JWT literal sits in the
-        // source tree — same precedent as the AWS fixture in
-        // `crates/workflow/src/redaction.rs`.
         let jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "c2lnbmF0dXJl"].join(".");
 
         let line = sanitize_line(&format!("request failed: Authorization: Bearer {jwt}"));
         assert!(!line.contains(&jwt), "bearer JWT leaked: {line}");
 
-        // Lowercase scheme, and a trailing comma after the scheme word.
         let line = sanitize_line(&format!("hdr bearer {jwt}"));
         assert!(!line.contains(&jwt), "lowercase bearer leaked: {line}");
         let line = sanitize_line(&format!("token, {jwt}"));
@@ -3373,7 +2945,6 @@ mod tests {
             "scheme word with punctuation leaked: {line}"
         );
 
-        // Case-insensitive value prefixes.
         for secret in [
             "SK-live-abc123def456",
             "sk-live-abc123def456",
@@ -3383,8 +2954,6 @@ mod tests {
             assert!(!line.contains(secret), "prefixed secret leaked: {line}");
         }
 
-        // Ordinary prose must survive: the scheme word only arms the NEXT
-        // token, and only when it is a bare scheme word.
         let line = sanitize_line("the bearer of this token is unknown");
         assert!(line.contains("the bearer"), "over-redacted prose: {line}");
         assert!(line.contains("unknown"), "over-redacted prose: {line}");

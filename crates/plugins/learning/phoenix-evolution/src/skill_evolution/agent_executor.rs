@@ -4,8 +4,6 @@ use phoenix_config::Config;
 use phoenix_core::{RunId, ThreadId, Usage};
 use phoenix_models::ModelRouter;
 
-/// Runs evaluation examples through an isolated Phoenix `AgentRunner` with only read-only
-/// workspace/skill tools. Each trial gets a fresh SQLite database and workspace.
 #[derive(Clone)]
 pub struct PhoenixAgentExecutor {
     pub config: Config,

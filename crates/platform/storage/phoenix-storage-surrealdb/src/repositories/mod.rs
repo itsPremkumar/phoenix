@@ -1,5 +1,3 @@
-//! Native SurrealDB query implementations behind shared repository contracts.
-
 pub mod agent_message_repository;
 pub mod approval_repository;
 pub mod artifacts;

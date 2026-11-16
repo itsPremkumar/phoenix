@@ -1,5 +1,3 @@
-//! Bot capability scope, declared toolsets, skills, and MCP bindings.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8,12 +6,6 @@ pub struct KnownCapability {
     pub rank: u32,
 }
 
-/// The capabilities the fleet knows about.
-///
-/// The list lives here, once. It used to be written out twice — once in the
-/// default scope and once in the service that builds it — and the two copies
-/// were the reason a panel could show a capability the service had never heard
-/// of.
 pub fn known_capabilities() -> Vec<KnownCapability> {
     vec![
         KnownCapability {

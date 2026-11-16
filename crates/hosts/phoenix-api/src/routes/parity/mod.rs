@@ -1,17 +1,3 @@
-//! Shared plumbing for the Alpha-parity capability routes.
-//!
-//! Every module under `parity::` follows the same contract:
-//!
-//! * storage is the durable [`CapabilityLedger`] (SurrealDB). When the ledger is not
-//!   configured the route answers **503** with an explicit reason instead of writing
-//!   anywhere else - the storage rule is fail-closed, never "fall back to SQLite".
-//! * reads and writes are owner-scoped through [`Principal`], so two operators on one
-//!   installation never see each other's capability records.
-//! * mutations are optimistic: the record version read is the version written back.
-//!   A concurrent writer produces **409**, never a lost update.
-//! * every state change appends a journal event, so a capability's history is
-//!   replayable (`/events`, `/ledger` surfaces) without a second audit table.
-
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -26,12 +12,10 @@ use serde_json::{json, Value};
 
 use crate::{memory_owner_for_principal, AppState};
 
-/// The owner string every capability record is partitioned by.
 pub(crate) fn owner(principal: &Principal) -> String {
     memory_owner_for_principal(principal)
 }
 
-/// Resolve the owner-scoped ledger, or the 503 the caller must report.
 pub(crate) fn ledger_for(
     state: &AppState,
     principal: &Principal,
@@ -44,10 +28,6 @@ pub(crate) fn ledger_for(
     }
 }
 
-/// MCP configuration changes the capabilities available to the shared agent
-/// runtime, so mirror Alpha's administrator gate for every MCP config read/write.
-/// Data remains partitioned through the authenticated principal until the
-/// installation-wide runtime config migration is implemented.
 pub(crate) fn mcp_ledger_for(
     state: &AppState,
     principal: &Principal,
@@ -62,9 +42,6 @@ pub(crate) fn mcp_ledger_for(
     ledger_for(state, principal)
 }
 
-/// Validate references minted by the SurrealDB credential vault. Older configured
-/// references remain accepted for compatibility; new `credref_` values must resolve
-/// inside the caller's owner-scoped ledger before another capability can store them.
 pub(crate) async fn validate_credential_reference(
     ledger: &Arc<dyn CapabilityLedger>,
     credential_ref: &str,
@@ -88,7 +65,6 @@ pub(crate) async fn validate_credential_reference(
     }
 }
 
-/// 503 for a capability whose durable backend is absent.
 pub(crate) fn unavailable(message: impl AsRef<str>) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -97,17 +73,14 @@ pub(crate) fn unavailable(message: impl AsRef<str>) -> Response {
         .into_response()
 }
 
-/// 200 with a JSON body.
 pub(crate) fn ok(value: Value) -> Response {
     Json(value).into_response()
 }
 
-/// 201 with a JSON body.
 pub(crate) fn created(value: Value) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }
 
-/// 400 with the caller's message.
 pub(crate) fn bad(message: impl Into<String>) -> Response {
     (
         StatusCode::BAD_REQUEST,
@@ -116,7 +89,6 @@ pub(crate) fn bad(message: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// 404 naming the resource that is missing.
 pub(crate) fn not_found(what: impl std::fmt::Display) -> Response {
     (
         StatusCode::NOT_FOUND,
@@ -125,12 +97,10 @@ pub(crate) fn not_found(what: impl std::fmt::Display) -> Response {
         .into_response()
 }
 
-/// 409 for a state or version conflict.
 pub(crate) fn conflict(message: impl Into<String>) -> Response {
     (StatusCode::CONFLICT, Json(json!({"error": message.into()}))).into_response()
 }
 
-/// 422 for a request that is well-formed but not acceptable in the current state.
 pub(crate) fn unprocessable(message: impl Into<String>) -> Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -139,7 +109,6 @@ pub(crate) fn unprocessable(message: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// Map a storage error onto the HTTP contract.
 pub(crate) fn map_error(error: PhoenixError) -> Response {
     match &error {
         PhoenixError::Invalid(message) if message.starts_with("version_conflict") => {
@@ -160,12 +129,10 @@ pub(crate) fn map_error(error: PhoenixError) -> Response {
     }
 }
 
-/// A fresh identifier with a capability prefix.
 pub(crate) fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::now_v7().simple())
 }
 
-/// The public JSON shape of a ledger record.
 pub(crate) fn record_json(record: &LedgerRecord) -> Value {
     json!({
         "id": record.record_id,
@@ -178,14 +145,12 @@ pub(crate) fn record_json(record: &LedgerRecord) -> Value {
     })
 }
 
-/// The public JSON shape of a record plus its journal.
 pub(crate) fn record_with_events_json(value: &RecordWithEvents) -> Value {
     let mut body = record_json(&value.record);
     body["events"] = json!(value.events.iter().map(event_json).collect::<Vec<_>>());
     body
 }
 
-/// The public JSON shape of one journal event.
 pub(crate) fn event_json(event: &LedgerEvent) -> Value {
     json!({
         "event_id": event.event_id,
@@ -196,7 +161,6 @@ pub(crate) fn event_json(event: &LedgerEvent) -> Value {
     })
 }
 
-/// Load a record or answer 404.
 pub(crate) async fn load(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -209,7 +173,6 @@ pub(crate) async fn load(
         .ok_or_else(|| not_found(format!("{collection} `{id}`")))
 }
 
-/// Refuse a transition the record's current state does not allow.
 pub(crate) fn require_state(record: &LedgerRecord, allowed: &[&str]) -> Result<(), Response> {
     if allowed.iter().any(|state| *state == record.state) {
         Ok(())
@@ -223,9 +186,6 @@ pub(crate) fn require_state(record: &LedgerRecord, allowed: &[&str]) -> Result<(
     }
 }
 
-/// Read-modify-write one record under its version, retrying once on a lost race.
-///
-/// The closure runs at most twice, so it must be a pure transformation of the body.
 pub(crate) async fn mutate_with_state<F>(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -259,7 +219,6 @@ where
     )))
 }
 
-/// [`mutate_with_state`] without a state change.
 pub(crate) async fn mutate<F>(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -272,7 +231,6 @@ where
     mutate_with_state(ledger, collection, id, None, apply).await
 }
 
-/// Transition a record and journal the change in one call.
 pub(crate) async fn transition<F>(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -301,7 +259,6 @@ where
     Ok(events)
 }
 
-/// Append a journal event without changing the record.
 pub(crate) async fn journal(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -315,9 +272,6 @@ pub(crate) async fn journal(
         .map_err(map_error)
 }
 
-/// Apply a capability mutation and append its event in one storage transaction.
-/// The transform is retried once after an optimistic-version conflict and must be
-/// a deterministic transformation of the loaded record body.
 pub(crate) async fn mutate_and_journal<F, E>(
     ledger: &Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -346,8 +300,6 @@ where
         let mut body = record.body.clone();
         apply(&mut body)?;
         let state = next_state.unwrap_or(&record.state);
-        // The journal payload is derived from the body that will be persisted, and it must
-        // be computed before `body` is moved into the write.
         let event_payload = event_body(&body);
         match ledger
             .put_and_append_event(
@@ -375,13 +327,11 @@ where
     )))
 }
 
-/// Clamp a `limit` query parameter.
 pub(crate) fn limit_from(raw: Option<&str>) -> usize {
     raw.and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(phoenix_storage_surrealdb::capability_ledger::DEFAULT_LIST_LIMIT)
 }
 
-/// A required non-empty string field from a JSON body.
 pub(crate) fn required_str(body: &Value, field: &str) -> Result<String, Response> {
     match body.get(field).and_then(Value::as_str) {
         Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
@@ -424,11 +374,6 @@ pub mod workflows_ext;
 
 use axum::Router;
 
-// (AppState is imported once at the top of this file; the aggregate router uses it.)
-
-/// Every Alpha-parity capability router, merged.
-///
-/// One merge point keeps the main router assembly readable as modules are added.
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(agents_ext::router())

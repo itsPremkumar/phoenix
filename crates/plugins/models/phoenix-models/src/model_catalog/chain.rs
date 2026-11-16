@@ -1,8 +1,3 @@
-//! The no-cold-start chain and refresh cadence.
-//! Disk cache -> bundled snapshot -> compiled fallback: a user always has
-//! models, offline or not. Resolution returns fresh snapshots: a
-//! mid-session refresh never retargets the active model.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -17,23 +12,17 @@ use crate::model_catalog::prime_inference::{
 use crate::model_catalog::transports;
 use crate::model_catalog::Model;
 
-/// The provider-model-catalog cache file, beside models.json.
 pub const PROVIDER_CATALOG_CACHE_FILE: &str = "provider-model-catalog.v1.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshTrigger {
-    /// Process startup (background, non-blocking, forced).
     Startup,
-    /// The hourly timer (interval-gated).
     Hourly,
-    /// The model/plugin picker opened (interval-gated).
     PickerOpen,
-    /// Auth changed (forced — the account's view may be different).
     AuthChange,
 }
 
 impl RefreshTrigger {
-    /// Forced triggers skip the hourly gating window.
     #[must_use]
     pub fn forced(self) -> bool {
         matches!(self, RefreshTrigger::Startup | RefreshTrigger::AuthChange)
@@ -55,31 +44,19 @@ impl PrimeCredentials {
     }
 }
 
-/// The catalog subsystem facade: no-cold-start resolution + refresh.
 pub struct ModelCatalog {
     provider_cache: CatalogCache<Vec<Model>>,
     prime_inference: PrimeInferenceCatalog,
     bundled: BundledAssets,
     templates: PinnedTemplates,
     compiled: Arc<Vec<Model>>,
-    /// The Prime Inference API base: the private-authorization fetch (the
-    /// entitlements lane in pa-core) targets the same endpoint as the
-    /// public catalog fetch and reads it from the shared catalog.
     pi_base_url: Arc<str>,
-    /// Guards [`ModelCatalog::spawn_hourly_refresh`]: one loop per instance.
     hourly_loop: OnceLock<()>,
-    /// The Prime Inference credential scope the last catalog request in this process observed:
-    /// `None` until the first observation (the disk snapshot's stored scope seeds it, so a login or
-    /// logout that predates this process's first request is still detected), then the live scope
-    /// (`Some(None)` = no credentials). Both levels carry meaning (the documented three states), so
-    /// nesting is the contract, not an accidental Option<Option>.
     #[allow(clippy::option_option)]
     pi_scope_seen: Mutex<Option<Option<String>>>,
 }
 
 impl ModelCatalog {
-    /// The production catalog: caches beside `models_dir` (None = in-memory
-    /// registry use), bundled assets at the package root.
     #[must_use]
     pub fn new(models_dir: Option<PathBuf>) -> Self {
         Self::with_urls(
@@ -90,8 +67,6 @@ impl ModelCatalog {
         )
     }
 
-    /// [`ModelCatalog::new`] with an explicit bundled-asset directory
-    /// (tests, staged installs).
     #[must_use]
     pub fn with_bundled_dir(models_dir: Option<PathBuf>, bundled_dir: Option<PathBuf>) -> Self {
         Self::with_urls(
@@ -102,8 +77,6 @@ impl ModelCatalog {
         )
     }
 
-    /// [`ModelCatalog::new`] with both remote URLs overridden (hermetic
-    /// tests run the two fetch layers against a local server).
     pub fn with_urls(
         models_dir: Option<PathBuf>,
         bundled_dir: Option<PathBuf>,
@@ -140,14 +113,6 @@ impl ModelCatalog {
         &self.pi_base_url
     }
 
-    /// Whether the live Prime Inference credential scope changed since the last catalog request
-    /// this process served — the split-process port of TS `authStorage.onChange`: the stored disk
-    /// scope only seeds the first observation; afterwards only live credentials are trusted. Every
-    /// call records the current scope as the next comparison base.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the scope-observation mutex is poisoned.
     pub fn credentials_changed(&self, credentials: Option<&PrimeCredentials>) -> bool {
         let current = credentials
             .map(|credentials| self.prime_inference.scope_for(&credentials.as_inference()));
@@ -159,29 +124,21 @@ impl ModelCatalog {
         last != current
     }
 
-    /// Resolve the current catalog through the no-cold-start chain, merging
-    /// the live Prime Inference snapshot for `credentials` when given.
-    /// Never fails; never blocks on the network.
     pub fn resolve(&self, credentials: Option<&PrimeCredentials>) -> Vec<Model> {
         let base = match self.provider_cache.get(PUBLIC_SCOPE) {
             Some(remote) => {
-                // Step 1: validated last-good cache + the compiled offline
-                // Prime Inference entries (private/live entries come from
-                // the credentialed snapshot below).
                 let mut models = remote;
                 for model in transports::prime_inference_offline_entries() {
                     models.push(model);
                 }
                 models
             }
-            // Step 2: packaged bundled snapshot (damaged assets are None).
             None => match self
                 .bundled
                 .read_models()
                 .and_then(|asset| load_bundled_models(&asset, &self.templates))
             {
                 Some(bundled) => bundled,
-                // Step 3: compiled fallback.
                 None => self.compiled.as_ref().clone(),
             },
         };
@@ -193,22 +150,16 @@ impl ModelCatalog {
         }
     }
 
-    /// Fire-and-forget refresh for `trigger`; errors are caught and last-good
-    /// retained, never surfaced into a session.
     pub fn trigger_refresh(self: &Arc<Self>, trigger: RefreshTrigger) {
         self.trigger_refresh_with_credentials(trigger, None);
     }
 
-    /// [`ModelCatalog::trigger_refresh`] plus a credentialed Prime Inference
-    /// refresh (auth change, picker open with entitlements).
     pub fn trigger_refresh_with_credentials(
         self: &Arc<Self>,
         trigger: RefreshTrigger,
         credentials: Option<PrimeCredentials>,
     ) {
         let catalog = Arc::clone(self);
-        // Fire-and-forget: the spawned task must never keep the runtime
-        // alive on its own and must never propagate errors.
         tokio::spawn(async move {
             let force = trigger.forced();
             let refreshed = catalog
@@ -234,9 +185,6 @@ impl ModelCatalog {
         });
     }
 
-    /// The hourly background refresh loop. One loop per catalog instance: the process-shared
-    /// catalog (pa-core's `catalog_chain`) serves the whole process, so the first caller arms it
-    /// and later calls are no-ops.
     pub fn spawn_hourly_refresh(
         self: &Arc<Self>,
         credentials: impl Fn() -> Option<PrimeCredentials> + Send + Sync + 'static,
@@ -257,8 +205,6 @@ impl ModelCatalog {
         });
     }
 
-    /// Await a direct (non-spawned) refresh — `refreshModelCatalog` in the
-    /// TS reference; used by tests and callers that need the result.
     pub async fn refresh(&self, force: bool) -> Option<Vec<Model>> {
         self.provider_cache
             .refresh(
@@ -272,10 +218,6 @@ impl ModelCatalog {
             .await
     }
 
-    /// Awaited refresh of both catalog layers — the public provider catalog and, when `credentials`
-    /// are given, the credentialed Prime Inference snapshot. Unlike
-    /// [`ModelCatalog::trigger_refresh_with_credentials`] (fire-and-forget), `resolve` reflects the
-    /// refreshed state as soon as this future returns.
     pub async fn refresh_with_credentials(
         &self,
         force: bool,
@@ -368,7 +310,6 @@ mod tests {
             models_json(&["bundled-a"]),
         )
         .unwrap();
-        // A validated last-good disk snapshot (the shape CatalogCache writes).
         let snapshot = json!({
             "url": MODEL_CATALOG_URL,
             "scope": PUBLIC_SCOPE,
@@ -448,8 +389,6 @@ mod tests {
         assert!(!RefreshTrigger::PickerOpen.forced());
     }
 
-    /// The compiled Prime Inference entries as a valid snapshot payload
-    /// (the parse gate needs the coverage; no marker).
     fn pi_snapshot_payload() -> serde_json::Value {
         let data: Vec<serde_json::Value> = transports::prime_inference_offline_entries()
             .iter()
@@ -473,9 +412,6 @@ mod tests {
         json!({ "data": data })
     }
 
-    /// Write the Prime Inference disk snapshot for `credentials`' scope
-    /// (the shape `CatalogCache` persists; a fresh process seeds its first
-    /// auth-scope observation from it).
     fn write_pi_snapshot(dir: &std::path::Path, credentials: &PrimeCredentials) {
         let scope = crate::model_catalog::prime_inference::scope_key(
             &credentials.api_key,

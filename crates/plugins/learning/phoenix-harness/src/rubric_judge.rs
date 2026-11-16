@@ -1,10 +1,3 @@
-//! A judge that grades a deliverable against the criteria the task itself names.
-//!
-//! The reference method's judges are per-benchmark programs. When a benchmark ships none, the
-//! task file can carry its own criteria and this judge asks a model to apply them, which is
-//! the same shape as the reference's LAB judge: criteria live with the task, the judge runs
-//! after selection, and a judge failure is `None` -- never a zero, and never cached as one.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,10 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::spec::Score;
 
-/// Grades one deliverable against named criteria. `None` means the judge failed.
 #[async_trait]
 pub trait TaskJudge: Send + Sync {
-    /// Grade one deliverable. `None` is a judge failure, not a zero.
     async fn score(
         &self,
         task_prompt: &str,
@@ -26,14 +17,12 @@ pub trait TaskJudge: Send + Sync {
     ) -> Option<Score>;
 }
 
-/// A judge that asks a model to apply the task's own criteria, one verdict per criterion.
 pub struct ModelRubricJudge {
     router: ModelRouter,
     model: Option<String>,
 }
 
 impl ModelRubricJudge {
-    /// Build the judge. The model is the router's default when none is given.
     pub fn new(router: ModelRouter, model: Option<String>) -> Self {
         Self { router, model }
     }
@@ -109,11 +98,6 @@ impl TaskJudge for ModelRubricJudge {
     }
 }
 
-/// Parse the verdict JSON out of a judge reply, leniently about the surrounding prose.
-///
-/// The count must match the criteria exactly: a judge that answered fewer or more entries has
-/// not judged this deliverable, and a partial judgement must not be served as a score. An
-/// empty criterion list has nothing to judge, so it is never a score either.
 fn parse_verdicts(text: &str, n_criteria: usize) -> Option<Score> {
     if n_criteria == 0 {
         return None;
@@ -139,7 +123,6 @@ fn parse_verdicts(text: &str, n_criteria: usize) -> Option<Score> {
     })
 }
 
-/// The first balanced JSON object in a reply, tolerating fences and preamble.
 fn extract_json_object(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let mut depth = 0usize;
@@ -166,12 +149,10 @@ fn extract_json_object(text: &str) -> Option<&str> {
     None
 }
 
-/// Convenience: an `Arc<dyn TaskJudge>`.
 pub fn shared(judge: impl TaskJudge + 'static) -> Arc<dyn TaskJudge> {
     Arc::new(judge)
 }
 
-/// Serialize a judge's verdict for the audit trail.
 pub fn verdict_record(task_id: &str, score: &Score) -> String {
     serde_json::json!({ "task_id": task_id, "score": score }).to_string()
 }

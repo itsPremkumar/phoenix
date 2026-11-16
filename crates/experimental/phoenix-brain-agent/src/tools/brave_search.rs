@@ -1,14 +1,9 @@
-//! Brave Search Tool
-//!
-//! Perform real-time internet searches using the Brave Search API.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Brave search tool (requires BRAVE_API_KEY)
 pub struct BraveSearchTool {
     api_key: String,
 }
@@ -21,10 +16,8 @@ impl BraveSearchTool {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct BraveSearchInput {
-    /// Search query
     pub(crate) query: String,
 
-    /// Maximum number of results to return
     #[serde(default = "default_max_results")]
     pub(crate) max_results: usize,
 }

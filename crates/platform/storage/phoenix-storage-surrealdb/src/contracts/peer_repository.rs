@@ -1,5 +1,3 @@
-//! Installation peer identities, pairing, invites, and receipt repository contract.
-
 use crate::peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};

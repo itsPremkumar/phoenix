@@ -1,28 +1,11 @@
-//! The reflection tree: memory about memory.
-//!
-//! Park et al.'s Generative Agents reflect when the average importance of recent
-//! observations crosses a threshold: the agent stops and asks what the recent
-//! stream *means*, and the answer becomes a new, more abstract memory that can
-//! itself be reflected on later. Phoenix grows those answers as a tree — each
-//! reflection's parent is the reflection it deepens — persisted so the tree is
-//! queryable, and grown only by the dream orchestrator, because reflection is a
-//! writer's act and the turn loop is a reader's.
-
 use crate::cognition_engine::graph::CognitionLlm;
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{
     CognitionResult, OwnerScope, ReflectionInput, ReflectionKind, ReflectionRecord,
 };
 
-/// The tree every reflection belongs to unless a caller names another.
 const MAIN_TREE: &str = "main";
 
-/// Whether the tree should grow given how many new episodes accumulated.
-///
-/// The gate is threefold: the subsystem is on, enough new material arrived, and
-/// either the tree is empty or what it already holds was important enough that the
-/// next level is worth a model call. The last condition is the threshold from the
-/// paper, transplanted: importance above the line means "this vein is productive".
 pub async fn should_reflect(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -40,12 +23,6 @@ pub async fn should_reflect(
     Ok(average >= config.reflection_threshold)
 }
 
-/// Maybe grow the tree by one node over the given episode summaries.
-///
-/// The model is asked for a question and its answer, plus an importance in `[0,1]`;
-/// any failure — no model, a timeout-shaped error, unparsable JSON — returns
-/// `Ok(None)` rather than an error, because a dream that cannot reflect should still
-/// finish its other stages.
 pub async fn maybe_reflect(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -128,7 +105,6 @@ pub async fn maybe_reflect(
     .map(Some)
 }
 
-/// Render the tree for a prompt: depth is indentation, budget-trimmed.
 pub fn render(nodes: &[ReflectionRecord], budget_bytes: usize) -> String {
     let mut out = String::new();
     for node in nodes {

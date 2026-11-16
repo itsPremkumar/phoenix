@@ -1,14 +1,7 @@
-//! Persisted execution state machines.
-//!
-//! Transitions are validated in code rather than in the database so that an invalid transition
-//! is a programming error with a precise message, not a silent row update. Every state change
-//! is recorded as an event by the runtime, which is what makes a run reconstructable.
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{PhoenixError, Result};
 
-/// Lifecycle state of a single agent run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
@@ -76,7 +69,6 @@ impl RunState {
         !self.is_terminal() && !matches!(self, RunState::Paused | RunState::Created)
     }
 
-    /// The complete, explicit transition table.
     pub fn allowed_targets(&self) -> &'static [RunState] {
         use RunState::*;
         match self {
@@ -108,7 +100,6 @@ impl RunState {
         self.allowed_targets().contains(&next)
     }
 
-    /// Validate and apply a transition.
     pub fn transition_to(&self, next: RunState) -> Result<RunState> {
         if self.can_transition_to(next) {
             Ok(next)
@@ -122,7 +113,6 @@ impl RunState {
     }
 }
 
-/// Lifecycle state of a task inside a goal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
@@ -225,7 +215,6 @@ impl TaskState {
     }
 }
 
-/// Lifecycle state of a goal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GoalState {
@@ -314,7 +303,6 @@ mod tests {
 
     #[test]
     fn completed_requires_verification_path() {
-        // Running cannot jump straight to Completed from Created.
         assert!(RunState::Created
             .transition_to(RunState::Completed)
             .is_err());
@@ -348,7 +336,6 @@ mod tests {
 
     #[test]
     fn transitions_are_symmetric_with_the_table() {
-        // Anything not in the table must be rejected.
         assert!(RunState::Completed.can_transition_to(RunState::Created) == false);
         assert!(TaskState::Completed.can_transition_to(TaskState::Running) == false);
         assert!(GoalState::Draft.can_transition_to(GoalState::Completed) == false);
@@ -379,7 +366,6 @@ mod tests {
     fn task_failure_is_terminal_but_retryable_by_orchestrator() {
         assert!(TaskState::Failed.is_terminal());
         assert!(!TaskState::Failed.is_success());
-        // The orchestrator creates a new attempt rather than mutating a terminal task.
         assert!(TaskState::Failed.transition_to(TaskState::Running).is_err());
     }
 }

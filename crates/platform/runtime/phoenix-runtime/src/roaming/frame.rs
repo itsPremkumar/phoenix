@@ -1,17 +1,9 @@
-//! Minimal length-prefixed framing used for the roaming handshake.
-//!
-//! Only the handshake (hello + accept/reject) is framed this way.
-//! Once the handshake succeeds the raw stream is handed to the ACP protocol,
-//! which does its own JSON-RPC framing.
-
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::roaming::error::RoamingError;
 
-/// Guard against a malicious peer announcing a huge handshake frame.
 const MAX_FRAME_BYTES: u32 = 64 * 1024;
 
-/// Write a `u32`-length-prefixed frame.
 pub async fn write_frame<W>(w: &mut W, body: &[u8]) -> Result<(), RoamingError>
 where
     W: AsyncWrite + Unpin,
@@ -27,7 +19,6 @@ where
     Ok(())
 }
 
-/// Read a `u32`-length-prefixed frame.
 pub async fn read_frame<R>(r: &mut R) -> Result<Vec<u8>, RoamingError>
 where
     R: AsyncRead + Unpin,
@@ -69,7 +60,6 @@ mod tests {
 
     #[tokio::test]
     async fn read_rejects_oversized_announcement() {
-        // A peer announcing a huge frame must be rejected before allocation.
         let (mut client, mut server) = tokio::io::duplex(64);
         tokio::io::AsyncWriteExt::write_all(&mut client, &(MAX_FRAME_BYTES + 1).to_le_bytes())
             .await

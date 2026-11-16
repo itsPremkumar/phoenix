@@ -1,15 +1,8 @@
-//! The bot directory: the handle on the durable bot profiles.
-//!
-//! The plugin host exposes one repository instance to the agent runtime
-//! without introducing a second profile store or changing bot persistence
-//! semantics. That handle is a bot concern, so it lives with the bot.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-/// The shared handle on the durable bot rows.
 #[derive(Clone)]
 pub struct BotDirectory {
     repository: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
@@ -25,7 +18,6 @@ impl BotDirectory {
     }
 }
 
-/// Lifecycle adapter exposing the selected host bot repository to the agent runtime.
 pub struct BotDirectoryPlugin {
     manifest: PluginManifest,
     directory: Arc<BotDirectory>,

@@ -1,5 +1,3 @@
-//! Owner-scoped evolution evidence and candidate promotion repository contract.
-
 use crate::evolution::{
     EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,
     EvolutionExperimentRow, EvolutionVersionRow,

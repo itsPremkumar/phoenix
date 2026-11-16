@@ -1,13 +1,3 @@
-//! Various transformers for chunking, embedding and transforming data
-//!
-//! These transformers are generic over their implementation and many require a
-//! swiftide integration to be configured.
-//!
-//! Transformers that prompt have a default prompt configured. Prompts can be customized
-//! and tailored, supporting Jinja style templating based on [tera](https://docs.rs/tera/latest/tera/).
-//!
-//!  See [`swiftide_core::prompt::Prompt`] and [`swiftide_core::template::Template`]
-
 pub mod chunk_markdown;
 pub mod chunk_text;
 pub mod embed;

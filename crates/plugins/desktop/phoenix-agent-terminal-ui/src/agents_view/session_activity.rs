@@ -1,19 +1,14 @@
-//! The per-session shells and factory-run counts behind the agents-view activity lines.
 use super::{AgentsViewMode, DaemonClient, DaemonCommand, SessionActivity};
 use anyhow::Result;
 use serde_json::{Map, Value};
 use tokio::sync::oneshot;
 
-/// One session's counts from one cycle: `None` is a failed read, which keeps that session's last
-/// count.
 pub(super) struct ActivityRead {
     pub(super) active_session_id: String,
     pub(super) shells: Option<usize>,
     pub(super) factory_runs: Option<crate::factory_view::FactoryRunCounts>,
 }
 
-/// One fetch cycle over the live sessions, off the key loop: each session's kernel answers its
-/// own shells list and factory graph; the cycle lands once every session answered.
 pub(super) fn spawn_session_activity_fetch(
     client: &DaemonClient,
     sessions: Vec<String>,
@@ -79,7 +74,6 @@ pub(super) fn spawn_session_activity_fetch(
     rx
 }
 
-/// A session without a running kernel hosts nothing: zero, not a failed read.
 fn count<T: Default>(reply: Result<Value>, count: impl Fn(&Value) -> Option<T>) -> Option<T> {
     match reply {
         Ok(data) => count(&data),
@@ -89,7 +83,6 @@ fn count<T: Default>(reply: Result<Value>, count: impl Fn(&Value) -> Option<T>) 
 }
 
 impl AgentsViewMode {
-    /// The roster's live sessions a fetch cycle asks: saved rows have no kernel and render no lines.
     pub(super) fn live_session_ids(&self) -> Vec<String> {
         self.roster
             .iter()
@@ -99,8 +92,6 @@ impl AgentsViewMode {
             .collect()
     }
 
-    /// Fold one cycle into the counts (a failed read keeps that session's last count) and
-    /// rebuild only when a count moved.
     pub(super) fn apply_session_activity(&mut self, reads: Vec<ActivityRead>) {
         let activity = reads
             .into_iter()

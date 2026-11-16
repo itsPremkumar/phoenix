@@ -1,5 +1,3 @@
-//! Plugin-owned API surface for live system evaluation diagnostics.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,7 +12,6 @@ use phoenix_security::identity::{Action, Permission, Principal, RbacPolicy, Reso
 use phoenix_storage_surrealdb::{UsageRepository, UsageTotals};
 use serde_json::{json, Value};
 
-/// Build the live diagnostic response from the current tool-search view and usage totals.
 pub fn live_report(
     catalogue: &[String],
     visible: &[String],
@@ -53,7 +50,6 @@ pub fn live_report(
     })
 }
 
-/// Lifecycle-managed owner of the live evaluation diagnostics endpoint.
 pub struct EvalDiagnosticsPlugin {
     manifest: PluginManifest,
     policy: Arc<RbacPolicy>,

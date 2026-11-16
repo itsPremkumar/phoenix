@@ -1,11 +1,3 @@
-//! Operator HTTP API for the swarms layer (feature `server`).
-//!
-//! Mirrors the phoenix-swarm plugin API shape: a Clone state bundling the
-//! [`SwarmContext`] and the registered agent roster, handlers returning JSON,
-//! and errors rendered as `{"error", "kind"}`. Mount it standalone or as a
-//! plugin contribution under `/api/plugins/phoenix.swarms/v1` via
-//! `phoenix_api::PluginApiRoutes`.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::structures::agent_loader::AgentConfig;
@@ -24,7 +16,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Shared API state.
 #[derive(Clone)]
 pub struct SwarmsApiState {
     pub ctx: SwarmContext,
@@ -94,20 +85,14 @@ impl IntoResponse for SwarmsError {
     }
 }
 
-/// Mount at `/api/plugins/phoenix.swarms/v1`.
 pub fn plugin_router(state: SwarmsApiState) -> Router {
     router_at("/api/plugins/phoenix.swarms/v1", state)
 }
 
-/// Mount standalone (the default prefix).
 pub fn router(state: SwarmsApiState) -> Router {
     router_at("/api/swarms-orchestrator", state)
 }
 
-/// Build the router with paths relative to the owning plugin namespace.
-///
-/// Plugin hosts nest this router under the namespace declared by the plugin manifest,
-/// applying their shared authentication and transport policy around the complete surface.
 pub fn create_router(state: SwarmsApiState) -> Router {
     router_at("", state)
 }
@@ -135,10 +120,6 @@ fn router_at(prefix: &str, state: SwarmsApiState) -> Router {
         )
         .with_state(state)
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 async fn list_agents(State(state): State<SwarmsApiState>) -> Json<Value> {
     let agents: Vec<Value> = state
@@ -218,7 +199,6 @@ async fn run_agent(
 #[derive(Deserialize)]
 struct RunSwarmBody {
     swarm_type: String,
-    /// Registered agent names in roster order.
     agents: Vec<String>,
     task: String,
     #[serde(default)]
@@ -432,7 +412,6 @@ async fn search_memory(
     })))
 }
 
-// Keep AgentSpec referenced for spec-based registration extensions.
 #[allow(dead_code)]
 fn _spec_example(spec: &AgentSpec, ctx: &SwarmContext) -> Arc<SwarmAgent> {
     agent_from_spec(spec, ctx)
@@ -464,7 +443,6 @@ mod tests {
     #[tokio::test]
     async fn agent_lifecycle_endpoints() {
         let app = router(test_state());
-        // List agents.
         let response = app
             .clone()
             .oneshot(
@@ -476,7 +454,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        // Run an agent.
         let response = app
             .clone()
             .oneshot(
@@ -496,7 +473,6 @@ mod tests {
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["output"], "api answer");
         assert!(body["run_id"].is_string());
-        // Unknown agent → 404.
         let response = app
             .oneshot(
                 Request::builder()

@@ -1,5 +1,3 @@
-//! Phoenix conversation contract backed by SurrealDB's transactional core.
-
 use crate::{
     ConversationRepository, MessageRow, QueuedMessage, ThreadAgentMessageRow, ThreadAgentRosterRow,
     ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow,

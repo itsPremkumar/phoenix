@@ -1,5 +1,3 @@
-//! GitHub Event Ingestion, Issue/PR Polling, Webhook Parsing, and GraphQL Operations.
-
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -11,7 +9,7 @@ use crate::engine::coordinator::SuperagentCoordinator;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubConfig {
-    pub repository: String, // owner/repo
+    pub repository: String,
     pub token: String,
     pub bot_login: String,
     pub webhook_secret: Option<String>,
@@ -65,7 +63,6 @@ impl GitHubSource {
         }
     }
 
-    /// Handles incoming GitHub webhook payload (Issues, PullRequests, IssueComment, CheckRun, PullRequestReview).
     pub async fn handle_webhook(
         &self,
         event_type: &str,
@@ -96,7 +93,7 @@ impl GitHubSource {
         let body = issue["body"].as_str().unwrap_or_default();
 
         if sender == self.config.bot_login {
-            return Ok(None); // Drop self-actions
+            return Ok(None);
         }
 
         let thread_id = format!("issue:{number}");
@@ -189,7 +186,7 @@ impl GitHubSource {
         let review = &payload["review"];
         let review_id = review["id"].as_u64().unwrap_or_default();
         let sender = review["user"]["login"].as_str().unwrap_or("unknown");
-        let state = review["state"].as_str().unwrap_or_default(); // "APPROVED", "CHANGES_REQUESTED", "COMMENTED"
+        let state = review["state"].as_str().unwrap_or_default();
         let pr = &payload["pull_request"];
         let number = pr["number"].as_u64().unwrap_or_default();
 
@@ -208,7 +205,7 @@ impl GitHubSource {
                 sender,
                 sender,
                 false,
-                true, // Reviews on ticket PR always address the agent
+                true,
                 payload.clone(),
                 None,
             )
@@ -271,7 +268,6 @@ impl GitHubSource {
             .await
     }
 
-    /// Resolves a review thread via GitHub GraphQL API (`resolveReviewThread`).
     pub async fn resolve_review_thread(&self, thread_node_id: &str) -> Result<(), String> {
         let mutation = json!({
             "query": "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }",

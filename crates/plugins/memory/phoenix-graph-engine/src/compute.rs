@@ -1,17 +1,6 @@
-//! Graph Analytics & In-Process Compute Engine.
-//!
-//! Provides bounded graph projections and high-performance algorithms:
-//! - Tarjan's Strongly Connected Components & Cycle Detection
-//! - Kahn's Topological Sort & Task Readiness Scheduling
-//! - Dijkstra's Shortest Path & Bounded All-Paths
-//! - Power-Iteration PageRank & Betweenness Centrality
-//! - Critical Path Method (CPM) with Slack Time Estimation
-//! - Impact Propagation (Transitive Dependency Closure)
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Budget controls ensuring in-memory graph operations do not exceed desktop constraints.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubgraphBudget {
     pub max_nodes: usize,
@@ -31,7 +20,6 @@ impl Default for SubgraphBudget {
     }
 }
 
-/// Generic directed graph structure for in-process computations.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InProcessGraph {
     pub nodes: HashMap<String, GraphNodeData>,
@@ -45,7 +33,7 @@ pub struct GraphNodeData {
     pub label: String,
     pub node_type: String,
     pub weight: f64,
-    pub duration_seconds: u64, // Used by CPM for tasks
+    pub duration_seconds: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,11 +104,6 @@ impl InProcessGraph {
             });
     }
 
-    // ========================================================================
-    // 1. CYCLE DETECTION & STRONGLY CONNECTED COMPONENTS (TARJAN)
-    // ========================================================================
-
-    /// Detects if the directed graph contains any cycles using Tarjan's algorithm.
     pub fn detect_cycles(&self) -> (bool, Vec<Vec<String>>) {
         let mut index = 0usize;
         let mut stack = Vec::new();
@@ -149,7 +132,6 @@ impl InProcessGraph {
                 if scc.len() > 1 {
                     true
                 } else if scc.len() == 1 {
-                    // Self-loop check
                     let node = &scc[0];
                     self.adjacency
                         .get(node)
@@ -210,11 +192,6 @@ impl InProcessGraph {
         }
     }
 
-    // ========================================================================
-    // 2. TOPOLOGICAL SORT (KAHN'S ALGORITHM)
-    // ========================================================================
-
-    /// Computes a topological ordering of nodes. Fails if a cycle exists.
     pub fn topological_sort(&self) -> Result<Vec<String>, String> {
         let mut in_degree: HashMap<String, usize> = HashMap::new();
         for node in self.nodes.keys() {
@@ -257,11 +234,6 @@ impl InProcessGraph {
         }
     }
 
-    // ========================================================================
-    // 3. SHORTEST PATH & BOUNDED ALL PATHS (DIJKSTRA)
-    // ========================================================================
-
-    /// Computes the shortest weighted path between `start` and `target`.
     pub fn shortest_path(&self, start: &str, target: &str) -> Option<(f64, Vec<String>)> {
         if !self.nodes.contains_key(start) || !self.nodes.contains_key(target) {
             return None;
@@ -274,7 +246,6 @@ impl InProcessGraph {
         distances.insert(start.to_string(), 0.0);
 
         while visited.len() < self.nodes.len() {
-            // Find unvisited node with smallest distance
             let current = distances
                 .iter()
                 .filter(|(node, _)| !visited.contains(*node))
@@ -316,7 +287,6 @@ impl InProcessGraph {
             return None;
         }
 
-        // Reconstruct path
         let mut path = Vec::new();
         let mut curr = target.to_string();
         path.push(curr.clone());
@@ -333,11 +303,6 @@ impl InProcessGraph {
         Some((total_dist, path))
     }
 
-    // ========================================================================
-    // 4. PAGERANK CENTRALITY
-    // ========================================================================
-
-    /// Computes PageRank centrality scores over the in-memory graph.
     pub fn pagerank(
         &self,
         damping: f64,
@@ -390,18 +355,12 @@ impl InProcessGraph {
         ranks
     }
 
-    // ========================================================================
-    // 5. CRITICAL PATH METHOD (CPM) FOR WORKFLOW ESTIMATION
-    // ========================================================================
-
-    /// Calculates earliest start, latest finish, and total slack for each task node.
     pub fn critical_path_analysis(&self) -> Result<CpmResult, String> {
         let topo_order = self.topological_sort()?;
 
         let mut earliest_start: HashMap<String, u64> = HashMap::new();
         let mut earliest_finish: HashMap<String, u64> = HashMap::new();
 
-        // Forward pass: compute earliest times
         for node in &topo_order {
             let duration = self
                 .nodes
@@ -421,10 +380,8 @@ impl InProcessGraph {
             earliest_finish.insert(node.clone(), max_pred_finish + duration);
         }
 
-        // Project duration is max of all earliest finishes
         let total_project_duration = earliest_finish.values().copied().max().unwrap_or(0);
 
-        // Backward pass: compute latest times
         let mut latest_finish: HashMap<String, u64> = HashMap::new();
         let mut latest_start: HashMap<String, u64> = HashMap::new();
         let mut slack: HashMap<String, u64> = HashMap::new();
@@ -465,7 +422,6 @@ impl InProcessGraph {
             slack.insert(node.clone(), s);
         }
 
-        // Critical path nodes are those with slack == 0
         let critical_nodes: Vec<String> = topo_order
             .iter()
             .filter(|n| slack.get(*n).copied().unwrap_or(1) == 0)
@@ -483,11 +439,6 @@ impl InProcessGraph {
         })
     }
 
-    // ========================================================================
-    // 6. IMPACT PROPAGATION (TRANSITIVE CLOSURE OVER DEPENDENCIES)
-    // ========================================================================
-
-    /// Computes all nodes transitively affected by a change in `seed_node`.
     pub fn impact_propagation(&self, seed_node: &str, max_depth: u8) -> Vec<(String, u8)> {
         let mut affected = Vec::new();
         let mut visited = HashSet::new();
@@ -517,7 +468,6 @@ impl InProcessGraph {
     }
 }
 
-/// Result metrics returned by Critical Path Method (CPM) calculation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CpmResult {
     pub total_duration_seconds: u64,

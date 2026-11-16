@@ -1,13 +1,8 @@
-//! Eight-Layer System Prompt Assembly Engine.
-
 use super::templates::*;
 use crate::domain::policy::Policy;
 use crate::sources::Trust;
 use std::collections::HashMap;
 
-/// Extract request text from the actual stored source payload, never from an
-/// assessor's paraphrase. Known nested webhook shapes are supported; opaque
-/// metadata is not promoted into a user instruction.
 pub fn request_text_from_payload(payload: &serde_json::Value) -> Option<&str> {
     const PATHS: &[&str] = &[
         "/text",
@@ -67,9 +62,6 @@ impl PromptAssembler {
         &self.custom_sections
     }
 
-    /// Every router/worker/bot uses the same request-preserving assembly.
-    /// The original request and machine/external provenance are separate
-    /// data blocks, not replacements for safety policy or capability grants.
     pub fn assemble_with_request(
         &self,
         role: PromptRole,
@@ -101,7 +93,6 @@ impl PromptAssembler {
         Ok(prompt)
     }
 
-    /// Assembles the complete prompt according to the 8-layer precedence rules.
     pub fn assemble(
         &self,
         role: PromptRole,
@@ -110,14 +101,12 @@ impl PromptAssembler {
     ) -> String {
         let mut layers = Vec::with_capacity(8);
 
-        // Layer 1: Shared Instructions & Role
         layers.push(SHARED_INSTRUCTIONS.trim());
         match role {
             PromptRole::Router => layers.push(ROUTER_DISPATCH_PROMPT.trim()),
             PromptRole::Worker => layers.push(WORKER_PROMPT.trim()),
         }
 
-        // Layer 2: Team Sections (Communication, Scope, Delivery)
         let comm = self
             .custom_sections
             .get("team/communication")
@@ -139,25 +128,20 @@ impl PromptAssembler {
             .unwrap_or(TEAM_DELIVERY_DEFAULT);
         layers.push(delivery.trim());
 
-        // Layer 3: Subscriptions & Short Replies
         layers.push("## Replies Protocol\nKeep messages strictly concise. Answer in the same thread where the request was received.");
 
-        // Layer 4 & 5: Admission Guidelines (Router only)
         if role == PromptRole::Router {
             layers.push("## Admission & Gate Guidelines\nEvaluate every trigger against the active team policy rules. In observe mode, never dispatch unsolicited work.");
         }
 
-        // Layer 6: Handoff Protocol
         layers.push("## Handoff & Attention\nIf a task exceeds your mandate scope or requires human choice, stop immediately and call the attention tool.");
 
-        // Layer 7: Environment Variables
         let mut env_section = String::from("## Execution Environment\n");
         for (k, v) in env_vars {
             env_section.push_str(&format!("- `{k}`: {v}\n"));
         }
         layers.push(&env_section);
 
-        // Layer 8: Versioned Policy & Rules (Router only)
         let mut policy_section = String::new();
         if let Some(p) = policy {
             policy_section.push_str(&format!(

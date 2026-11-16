@@ -1,8 +1,3 @@
-//! Semantic Vector Memory & Embedding Index.
-//!
-//! Stores embedding vectors with metadata, supports cosine similarity calculation,
-//! and retrieves top-K semantically relevant documents/snippets for cross-attention.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -57,7 +52,6 @@ impl VectorIndex {
         });
     }
 
-    /// Cosine similarity between two float vectors.
     pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         if a.len() != b.len() || a.is_empty() {
             return 0.0;
@@ -80,7 +74,6 @@ impl VectorIndex {
         }
     }
 
-    /// Finds top-K nearest records by cosine similarity with optional metadata filter.
     pub fn search(&self, query_embedding: &[f32], top_k: usize) -> Vec<SearchResult> {
         let mut scored: Vec<SearchResult> = self
             .records
@@ -96,7 +89,6 @@ impl VectorIndex {
             })
             .collect();
 
-        // Sort descending by score
         scored.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)

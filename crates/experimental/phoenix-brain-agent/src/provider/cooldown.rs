@@ -1,10 +1,3 @@
-//! Per-provider cooldown registry.
-//!
-//! A 429 that declares a wait parks the provider until that moment. The
-//! fallback chain routes around a parked provider, and it re-enters on its
-//! own once the window lapses. A registry instance per chain, not a global,
-//! so parallel tests never share state.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -15,8 +8,6 @@ pub struct CooldownRegistry {
 }
 
 impl CooldownRegistry {
-    /// Park `provider` until `until`. A later, longer 429 extends the window;
-    /// an earlier one never shortens it.
     pub fn park(&self, provider: &str, until: Instant) {
         let mut map = self.until.lock().unwrap_or_else(|p| p.into_inner());
         let slot = map.entry(provider.to_string()).or_insert(until);
@@ -25,16 +16,12 @@ impl CooldownRegistry {
         }
     }
 
-    /// True while the provider's declared window is still open.
     pub fn is_cooling(&self, provider: &str) -> bool {
         let map = self.until.lock().unwrap_or_else(|p| p.into_inner());
         map.get(provider)
             .is_some_and(|until| *until > Instant::now())
     }
 
-    /// True when a window was ever recorded, cooling or lapsed. A lapsed record
-    /// is what lets the chain try the provider again. Records are never
-    /// removed: there is one per provider name, so the map stays bounded.
     pub fn has_record(&self, provider: &str) -> bool {
         let map = self.until.lock().unwrap_or_else(|p| p.into_inner());
         map.contains_key(provider)

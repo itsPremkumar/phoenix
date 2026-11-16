@@ -1,14 +1,8 @@
-//! A2A Send Tool
-//!
-//! Agent-callable tool for sending tasks to remote A2A agents.
-//! Supports discovery, message/send, tasks/get, and tasks/cancel.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Tool for communicating with remote A2A agents.
 #[derive(Default)]
 pub struct A2aSendTool;
 
@@ -90,7 +84,6 @@ impl Tool for A2aSendTool {
     }
 
     fn requires_approval_for_input(&self, input: &Value) -> bool {
-        // Discovery is read-only, no approval needed
         let action = input.get("action").and_then(|v| v.as_str()).unwrap_or("");
         action != "discover"
     }
@@ -180,7 +173,6 @@ pub(crate) fn auth_headers(api_key: Option<&str>) -> reqwest::header::HeaderMap 
     headers
 }
 
-/// Discover a remote agent's capabilities via their Agent Card.
 async fn discover(base_url: &str, api_key: Option<&str>) -> Result<ToolResult> {
     let url = format!("{}/.well-known/agent.json", base_url);
     let client = reqwest::Client::new();
@@ -211,7 +203,6 @@ async fn discover(base_url: &str, api_key: Option<&str>) -> Result<ToolResult> {
     )))
 }
 
-/// Send a message/task to a remote A2A agent.
 async fn send_message(
     base_url: &str,
     api_key: Option<&str>,
@@ -261,7 +252,6 @@ async fn send_message(
         .await
         .map_err(|e| super::error::ToolError::Execution(format!("JSON parse error: {}", e)))?;
 
-    // Check for JSON-RPC error
     if let Some(err) = rpc_response.get("error") {
         let msg = err
             .get("message")
@@ -270,12 +260,10 @@ async fn send_message(
         return Ok(ToolResult::error(format!("A2A error: {}", msg)));
     }
 
-    // Extract task result
     let result = &rpc_response["result"];
     let task_id = result["id"].as_str().unwrap_or("unknown");
     let state = result["status"]["state"].as_str().unwrap_or("unknown");
 
-    // Extract response text from artifacts or status message
     let response_text = extract_response_text(result);
 
     let mut output = format!("Task: {} (state: {})", task_id, state);
@@ -289,7 +277,6 @@ async fn send_message(
     Ok(ToolResult::success(output))
 }
 
-/// Get the status of a task on a remote A2A agent.
 async fn get_task(base_url: &str, api_key: Option<&str>, task_id: &str) -> Result<ToolResult> {
     let url = format!("{}/a2a/v1", base_url);
     let body = serde_json::json!({
@@ -345,7 +332,6 @@ async fn get_task(base_url: &str, api_key: Option<&str>, task_id: &str) -> Resul
     Ok(ToolResult::success(output))
 }
 
-/// Cancel a task on a remote A2A agent.
 async fn cancel_task(base_url: &str, api_key: Option<&str>, task_id: &str) -> Result<ToolResult> {
     let url = format!("{}/a2a/v1", base_url);
     let body = serde_json::json!({
@@ -398,11 +384,9 @@ async fn cancel_task(base_url: &str, api_key: Option<&str>, task_id: &str) -> Re
     )))
 }
 
-/// Extract readable text from a task's artifacts and status message.
 pub(crate) fn extract_response_text(task: &Value) -> String {
     let mut texts = Vec::new();
 
-    // Check status message
     if let Some(msg) = task.get("status").and_then(|s| s.get("message"))
         && let Some(parts) = msg.get("parts").and_then(|p| p.as_array())
     {
@@ -413,7 +397,6 @@ pub(crate) fn extract_response_text(task: &Value) -> String {
         }
     }
 
-    // Check artifacts
     if let Some(artifacts) = task.get("artifacts").and_then(|a| a.as_array()) {
         for artifact in artifacts {
             if let Some(parts) = artifact.get("parts").and_then(|p| p.as_array()) {
@@ -429,14 +412,10 @@ pub(crate) fn extract_response_text(task: &Value) -> String {
     texts.join("\n")
 }
 
-/// Error text for targeting an a2a-disabled profile (#1161 wording).
 pub(crate) fn profile_disabled_error(name: &str) -> String {
     format!("profile '{name}' has a2a disabled - set [a2a] enabled=true in its config")
 }
 
-/// Resolve a local profile name to its reachable A2A URL (#1161):
-/// `advertise_url` when set, else `http://{bind}:{port}`. Unknown names get
-/// the valid roster listed so the model can self-correct.
 fn resolve_profile_target(name: &str) -> std::result::Result<String, String> {
     let profiles = crate::config::profile::list_profiles()
         .map_err(|e| format!("failed to list profiles: {e}"))?;

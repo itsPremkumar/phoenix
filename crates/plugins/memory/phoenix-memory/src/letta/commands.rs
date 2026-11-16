@@ -1,55 +1,3 @@
-//! Custom commands: the prompt shortcuts a person writes for themselves.
-//!
-//! A command is a Markdown file that becomes a prompt. It lives in a directory, it
-//! is invoked by name, and it may take arguments.
-//!
-//! ```text
-//! .commands/review.md
-//! ---
-//! description: Review the changes in the current branch
-//! argument-hint: "[focus area]"
-//! ---
-//! Review all uncommitted changes, focusing on $ARGUMENTS.
-//! The branch is !`git branch --show-current`.
-//! See @src/parser.rs for the part I am unsure about.
-//! ```
-//!
-//! Three things can be substituted into the body.
-//!
-//! | Written | Becomes |
-//! |---|---|
-//! | `$ARGUMENTS` | Every argument, joined by spaces. |
-//! | `$1`, `$2`, … | One argument each, by position. |
-//! | `` !`command` `` | The output of the shell command. |
-//! | `@path` | The contents of the file. |
-//!
-//! # Why the substitutions are explicit
-//!
-//! Each substitution is a *decision*, and the person who wrote the command made it.
-//! `$ARGUMENTS` is the whole invocation; `$1` is the first word; `` !`cmd` `` runs
-//! something; `@file` reads something. None of them happens by accident, and the
-//! expansion is reported back to the caller so the person can see what the command
-//! actually said.
-//!
-//! # Where commands live
-//!
-//! | Directory | Scope | Precedence |
-//! |---|---|---|
-//! | `<project>/.commands/` | the project, shared with the team | higher |
-//! | `~/.phoenix/commands/` | the person, across every project | lower |
-//!
-//! The project's command wins, because a team that has agreed on a command should
-//! not have it silently replaced by one person's version.
-//!
-//! # The shell is a decision, not a convenience
-//!
-//! A command may run a shell command, and a shell command is the most dangerous
-//! thing a prompt file can do. So the expansion does not run it itself: it asks a
-//! [`ShellRunner`], and the host supplies one that carries the operator's own
-//! policy — the same allowlist, the same path jail, the same approval rules. A host
-//! that supplies no runner refuses every substitution, and the command still works
-//! with the parts that need no shell.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -59,47 +7,31 @@ use crate::letta::error::{LettaError, LettaResult};
 use crate::letta::schema::COMMAND_TABLE;
 use crate::letta::store::LettaStore;
 
-/// The directory a project keeps its commands in.
 pub const PROJECT_COMMAND_DIR: &str = ".commands";
 
-/// The directory a person keeps their commands in.
 pub const GLOBAL_COMMAND_DIR: &str = ".phoenix/commands";
 
-/// A custom command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandDefinition {
-    /// The name the command is invoked by.
     pub name: String,
-    /// The one-line description shown in the command list.
     pub description: Option<String>,
-    /// The hint shown while the operator is typing.
     pub argument_hint: Option<String>,
-    /// The body of the command, before substitution.
     pub body: String,
-    /// Which scope the command came from.
     pub scope: CommandScope,
-    /// The file the command came from.
     pub path: String,
-    /// The owner.
     pub owner_id: String,
-    /// When the command was created.
     pub created_at: String,
-    /// When the command was last changed.
     pub updated_at: String,
 }
 
-/// Where a command came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandScope {
-    /// A project command, shared with the team.
     Project,
-    /// A personal command, available everywhere.
     User,
 }
 
 impl CommandScope {
-    /// The scope's name.
     pub fn as_str(self) -> &'static str {
         match self {
             CommandScope::Project => "project",
@@ -107,7 +39,6 @@ impl CommandScope {
         }
     }
 
-    /// The precedence of the scope. A higher number wins.
     pub fn precedence(self) -> u8 {
         match self {
             CommandScope::User => 0,
@@ -116,17 +47,12 @@ impl CommandScope {
     }
 }
 
-/// The header of a command file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandHeader {
-    /// The description.
     pub description: Option<String>,
-    /// The argument hint.
     pub argument_hint: Option<String>,
 }
 
-/// Strip one matching pair of surrounding quotes from a header value, so
-/// `argument-hint: "[area]"` reads as `[area]` rather than carrying its quotes.
 fn unquote(value: &str) -> &str {
     let bytes = value.as_bytes();
     if bytes.len() >= 2 {
@@ -139,7 +65,6 @@ fn unquote(value: &str) -> &str {
     value
 }
 
-/// Read a command file.
 pub fn parse_definition(
     path: &str,
     content: &str,
@@ -205,51 +130,31 @@ pub fn parse_definition(
     })
 }
 
-/// The result of expanding a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expansion {
-    /// The prompt to send.
     pub prompt: String,
-    /// The substitutions that were made, in the order they were made.
     pub substitutions: Vec<Substitution>,
 }
 
-/// One substitution that was made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Substitution {
-    /// The kind of substitution.
     pub kind: SubstitutionKind,
-    /// What was written in the command.
     pub source: String,
-    /// What it became.
     pub value: String,
 }
 
-/// The kinds of substitution a command can make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubstitutionKind {
-    /// `$ARGUMENTS` or `$1`.
     Argument,
-    /// `` !`command` ``.
     Shell,
-    /// `@path`.
     File,
 }
 
-/// The runner that executes a shell substitution.
-///
-/// The host owns this, because the host owns the policy. A command file is data,
-/// and data that can run a shell is data that needs a policy.
 pub trait ShellRunner: Send + Sync {
-    /// Run a command and return its output.
     fn run(&self, command: &str) -> LettaResult<String>;
 }
 
-/// The runner that refuses everything.
-///
-/// This is the default. A host that has not decided what its shell policy is has
-/// no business running one, and a refusal is a better answer than an accident.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RefusingShellRunner;
 
@@ -261,16 +166,10 @@ impl ShellRunner for RefusingShellRunner {
     }
 }
 
-/// The runner that reads a file for an `@path` substitution.
-///
-/// The reader is jailed to a root. A command file is data, and a file reference is
-/// a path taken from data, so the path is resolved and checked before it is read.
 pub trait FileReader: Send + Sync {
-    /// Read a file, relative to the root.
     fn read(&self, path: &str) -> LettaResult<String>;
 }
 
-/// The reader that refuses everything.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RefusingFileReader;
 
@@ -282,7 +181,6 @@ impl FileReader for RefusingFileReader {
     }
 }
 
-/// The reader that reads files inside a root.
 #[derive(Debug, Clone)]
 pub struct RootedFileReader {
     root: PathBuf,
@@ -290,7 +188,6 @@ pub struct RootedFileReader {
 }
 
 impl RootedFileReader {
-    /// A reader jailed to a root.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
@@ -298,7 +195,6 @@ impl RootedFileReader {
         }
     }
 
-    /// Set the most bytes a single file may contribute.
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
         self
@@ -334,12 +230,6 @@ impl FileReader for RootedFileReader {
     }
 }
 
-/// Expand a command body.
-///
-/// The expansion is done in one pass, left to right, and each substitution is
-/// recorded. A `$1` that was not given an argument is left alone rather than
-/// replaced with nothing, because a command that says "fix issue #$1" with an
-/// empty slot is worse than one that visibly says "#$1".
 pub fn expand(
     body: &str,
     arguments: &[String],
@@ -408,9 +298,6 @@ pub fn expand(
     })
 }
 
-/// Expand an argument reference at `index`.
-///
-/// Returns the value and how many characters were consumed.
 fn expand_argument(
     characters: &[char],
     index: usize,
@@ -437,7 +324,6 @@ fn expand_argument(
     }
     let position: usize = digits.parse().ok()?;
     if position == 0 || position > arguments.len() {
-        // The slot exists but was not filled. Leave it visible.
         return None;
     }
     let consumed = 1 + digits.len();
@@ -451,7 +337,6 @@ fn expand_argument(
     Some((arguments[position - 1].clone(), consumed))
 }
 
-/// Expand a file reference at `index`.
 fn expand_file(
     characters: &[char],
     index: usize,
@@ -469,7 +354,6 @@ fn expand_file(
         return Ok(None);
     }
     let path: String = characters[index + 1..end].iter().collect();
-    // A trailing punctuation mark is not part of the path.
     let path = path.trim_end_matches(['.', ',', ';', ':']).to_string();
     if path.is_empty() {
         return Ok(None);
@@ -479,7 +363,6 @@ fn expand_file(
     Ok(Some((content, consumed)))
 }
 
-/// Find the closing backtick of a shell substitution.
 fn find_backtick_end(characters: &[char], start: usize) -> Option<usize> {
     let mut index = start;
     while index < characters.len() {
@@ -491,27 +374,21 @@ fn find_backtick_end(characters: &[char], start: usize) -> Option<usize> {
     None
 }
 
-/// The catalogue of commands, resolved for one project.
 #[derive(Debug, Clone, Default)]
 pub struct CommandCatalogue {
-    /// The commands, by name, with the highest-precedence one winning.
     pub commands: BTreeMap<String, CommandDefinition>,
-    /// The problems found while reading the commands.
     pub errors: Vec<String>,
 }
 
 impl CommandCatalogue {
-    /// The command with a name.
     pub fn get(&self, name: &str) -> Option<&CommandDefinition> {
         self.commands.get(name)
     }
 
-    /// The names, in order.
     pub fn names(&self) -> Vec<String> {
         self.commands.keys().cloned().collect()
     }
 
-    /// The catalogue as the operator sees it.
     pub fn render(&self) -> String {
         if self.commands.is_empty() {
             return String::new();
@@ -530,7 +407,6 @@ impl CommandCatalogue {
     }
 }
 
-/// Read the commands a project can see.
 pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> CommandCatalogue {
     let mut catalogue = CommandCatalogue::default();
 
@@ -552,7 +428,6 @@ pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> CommandCata
     catalogue
 }
 
-/// Read every command file in a directory.
 fn read_directory(directory: &Path, scope: CommandScope, catalogue: &mut CommandCatalogue) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
@@ -589,24 +464,20 @@ fn read_directory(directory: &Path, scope: CommandScope, catalogue: &mut Command
     }
 }
 
-/// The store of custom commands.
 #[derive(Clone)]
 pub struct CommandStore {
     store: LettaStore,
 }
 
 impl CommandStore {
-    /// Open the store.
     pub fn new(store: LettaStore) -> Self {
         Self { store }
     }
 
-    /// The store underneath.
     pub fn store(&self) -> &LettaStore {
         &self.store
     }
 
-    /// Write a command.
     pub async fn put(&self, command: &CommandDefinition) -> LettaResult<()> {
         let key = crate::letta::blocks::block_key(
             &command.owner_id,
@@ -627,7 +498,6 @@ impl CommandStore {
         self.store.engine().upsert(COMMAND_TABLE, &key, body).await
     }
 
-    /// Read a command.
     pub async fn get(
         &self,
         owner_id: &str,
@@ -646,7 +516,6 @@ impl CommandStore {
         }
     }
 
-    /// List the commands in a scope.
     pub async fn list(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<CommandDefinition>> {
         self.store
             .engine()

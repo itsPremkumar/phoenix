@@ -1,5 +1,3 @@
-//! Nested-group parent links and relayed-message provenance records.
-
 pub const KIND_VISIBILITY: &str = "visibility";
 
 pub const KIND_AUTHORITY: &str = "authority";

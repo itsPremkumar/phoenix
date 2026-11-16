@@ -1,27 +1,15 @@
-//! The catalogue a program may reach.
-//!
-//! The catalogue is the host's list of the tools it is willing to expose to a program. It
-//! is *data*: the program never reads a tool definition from the model context, it asks
-//! the host for one, which is what keeps a large catalogue out of the prompt.
-
 use phoenix_core::RiskLevel;
 use serde_json::{json, Value};
 
-/// One tool a program may call.
 #[derive(Debug, Clone)]
 pub struct CallableTool {
-    /// The exact name the program passes to `tools.call`.
     pub name: String,
-    /// The tool's description, truncated to its first line.
     pub description: String,
-    /// The tool's JSON input schema.
     pub input_schema: Value,
-    /// The tool's risk class.
     pub risk: RiskLevel,
 }
 
 impl CallableTool {
-    /// Build a catalogue entry from a tool description.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -36,7 +24,6 @@ impl CallableTool {
         }
     }
 
-    /// The first line of the description, which is what the listing shows.
     pub fn summary(&self) -> String {
         self.description
             .lines()
@@ -48,10 +35,6 @@ impl CallableTool {
     }
 }
 
-/// The listing of every callable tool.
-///
-/// The listing carries names and one-line summaries only. A program that needs to know
-/// the shape of a tool's arguments asks for that one tool's details.
 pub fn list_functions(tools: &[CallableTool]) -> Value {
     Value::Array(
         tools
@@ -67,10 +50,6 @@ pub fn list_functions(tools: &[CallableTool]) -> Value {
     )
 }
 
-/// The full description and argument schema of the named tools.
-///
-/// Schemas are returned as data, including recursive references, because a schema is
-/// something the program reads rather than something it must interpret.
 pub fn function_details(tools: &[CallableTool], names: &[String]) -> Result<Value, String> {
     let mut details = Vec::with_capacity(names.len());
     for name in names {
@@ -87,7 +66,6 @@ pub fn function_details(tools: &[CallableTool], names: &[String]) -> Result<Valu
     Ok(Value::Array(details))
 }
 
-/// The message shown for a tool the catalogue does not hold.
 pub fn unknown_tool(name: &str) -> String {
     format!(
         "Unknown tool {name:?}; use list_functions and get_function_details to discover the callable tools"

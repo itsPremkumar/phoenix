@@ -1,5 +1,3 @@
-//! browser_click — Click an element by CSS selector.
-
 use super::manager::{BrowserManager, split_frame_selector};
 use crate::tools::error::Result;
 use crate::tools::r#trait::{
@@ -78,11 +76,6 @@ impl Tool for BrowserClickTool {
             Err(e) => return Ok(ToolResult::error(format!("Browser error: {e}"))),
         };
 
-        // Frame-routed selectors (#1190): `f2:14` or `f2:[data-...]` —
-        // the model copied a namespaced index from a cross-origin
-        // iframe's inventory. Resolve the owning frame page and strip
-        // the prefix before the normal CSS path runs. Plain selectors
-        // keep working on the main page exactly as before.
         let (page, selector): (chromiumoxide::Page, String) =
             if let Some((label, rest)) = split_frame_selector(selector_input) {
                 match self
@@ -103,17 +96,8 @@ impl Tool for BrowserClickTool {
                 (page, selector_input.to_string())
             };
 
-        // `text=...` and `xpath=...` selectors are Playwright-style and not
-        // valid CSS — translate them to a JS evaluator that finds the first
-        // visible match and clicks it in-page. Returns true on success, the
-        // string "not_found" when no element matches, or "not_clickable" if
-        // the match exists but has no click handler / is not visible.
         if let Some(text) = selector.strip_prefix("text=") {
             let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
-            // Composed-tree walk, matching `browser_find` mode=text and
-            // browser_act's pre-flight: a `text=` target inside an open
-            // shadow root must click here, or pre-flight accepts a
-            // selector that execution then misses.
             let js = super::shadow::with_deep_helpers(&format!(
                 r#"
                     const needle = "{escaped}".toLowerCase();
@@ -139,7 +123,6 @@ impl Tool for BrowserClickTool {
                                     std::time::Duration::from_secs(3),
                                 )
                                 .await;
-                            // Reset consecutive-identical screenshot counter — click is a page change
                             self.manager
                                 .reset_identical_screenshot_count(context.session_id)
                                 .await;
@@ -195,7 +178,6 @@ impl Tool for BrowserClickTool {
                                     std::time::Duration::from_secs(3),
                                 )
                                 .await;
-                            // Reset consecutive-identical screenshot counter — click is a page change
                             self.manager
                                 .reset_identical_screenshot_count(context.session_id)
                                 .await;
@@ -229,11 +211,6 @@ impl Tool for BrowserClickTool {
         let element = match super::manager::resolve_element(&page, &selector).await {
             Ok(el) => el,
             Err(e) => {
-                // Surface the recovery path inline so the agent doesn't
-                // spend several iterations guessing alternate CSS. The
-                // logs from 2026-05-23 09:04 show ~25 wasted iterations
-                // after a single failed CSS click before the agent
-                // figured out browser_find on its own.
                 let hint = if selector.contains(' ') || selector.contains('|') {
                     " Looks like a label or descriptive string rather than \
                      CSS — try `text=...` (e.g. `text=Sign in`) instead."
@@ -253,25 +230,16 @@ impl Tool for BrowserClickTool {
             return Ok(ToolResult::error(format!("Click failed: {e}")));
         }
 
-        // Reset consecutive-identical screenshot counter — click is a page change
         self.manager
             .reset_identical_screenshot_count(context.session_id)
             .await;
 
-        // Wait for the page to settle after click — navigation, AJAX,
-        // hydration. `wait_for_network_almost_idle_with_timeout` resolves
-        // once ≤2 requests have been in flight for 500ms, or the timeout
-        // elapses (silently). This beats the old fixed 500ms sleep:
-        //  - fast SPA updates proceed immediately without wasting 500ms
-        //  - slow multi-request hydration gets the time it actually needs
-        //  - a stuck page still falls through at the timeout cap
         let _ = page
             .wait_for_network_almost_idle_with_timeout(std::time::Duration::from_secs(3))
             .await;
 
         let mut result = ToolResult::success(format!("Clicked element: {selector}"));
 
-        // Auto-screenshot: give the model vision of the page after clicking
         self.manager
             .attach_screenshot(context.session_id, &mut result)
             .await;

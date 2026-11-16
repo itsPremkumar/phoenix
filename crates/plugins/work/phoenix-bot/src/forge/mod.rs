@@ -1,14 +1,3 @@
-//! The Transactional Bot Forge (`phoenix.bot.forge`).
-//!
-//! The forge turns a description into a bot: it picks the specialisation,
-//! checks the handle is free, registers the profile, and gives the bot its
-//! own memory scope. If a step fails, the steps that already happened are
-//! undone, and the result says so.
-//!
-//! The steps it takes are the steps it reports. It used to advertise a smoke
-//! probe it never ran and a memory partition it never created; it does the
-//! work now, and it says what it did.
-
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,8 +55,6 @@ impl ForgeResult {
             name: name.to_string(),
             reason: String::new(),
             alive: true,
-            // The forge does not run a smoke probe: a turn needs the agent, and
-            // the agent is not the bot crate's to call. It used to say it had.
             smoke_tested: false,
             rolled_back: false,
             steps,
@@ -79,7 +66,6 @@ impl ForgeResult {
         }
     }
 
-    /// The result with its warnings attached.
     pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         self.warnings = warnings;
         self
@@ -103,12 +89,10 @@ impl ForgeResult {
     }
 }
 
-/// How long a forge took, in seconds.
 pub fn elapsed(started: chrono::DateTime<chrono::Utc>) -> f64 {
     (chrono::Utc::now() - started).num_milliseconds() as f64 / 1000.0
 }
 
-/// Automatically synthesize a complete specialist configuration from natural language prompt.
 pub fn synthesize_specialist_spec(prompt: &str) -> ForgeRequest {
     let lower = prompt.to_lowercase();
 
@@ -177,7 +161,6 @@ pub fn synthesize_specialist_spec(prompt: &str) -> ForgeRequest {
             metadata: Some(json!({"domain": "devops", "created_by": "phoenix.auto_forge"})),
         }
     } else {
-        // Generic domain specialist synthesized dynamically from prompt words
         let clean_slug: String = prompt
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == ' ')

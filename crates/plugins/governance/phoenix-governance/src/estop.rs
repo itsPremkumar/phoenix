@@ -1,5 +1,3 @@
-//! Emergency stop (e-stop) state and circuit breaker.
-
 use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};

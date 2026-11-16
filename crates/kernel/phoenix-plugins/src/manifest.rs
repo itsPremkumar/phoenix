@@ -1,18 +1,3 @@
-//! External plugin manifests.
-//!
-//! Phoenix's kernel deliberately refuses to load a native library: a `dylib` is arbitrary
-//! code in the server's address space, and there is no boundary to revoke it at. So an
-//! external plugin is a *process*: it is started with a command, it speaks JSON-RPC over
-//! stdio, and the host proxies tool calls to it.
-//!
-//! A manifest is therefore a declaration, not a capability. The host validates permission
-//! names and reports them as requested metadata. The current process runtime does not provide
-//! an OS sandbox for filesystem or network access; those declarations must not be mistaken
-//! for enforced grants. External tool calls still pass through Phoenix's tool policy.
-//!
-//! A catalog entry pins the plugin's source by SHA-256. The pin is what makes a catalog
-//! entry reviewable: a reader can check that the tree they approved is the tree that runs.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -21,16 +6,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// The manifest file name inside a plugin directory.
 pub const MANIFEST_FILE: &str = "plugin.toml";
 
-/// The plugin API version this build speaks.
 pub const SUPPORTED_API_VERSION: u32 = 1;
 
-/// Recognized external-plugin permission labels.
-///
-/// These labels are metadata until a runtime can enforce them. In particular, the current
-/// process host does not independently restrict filesystem or network access.
 pub const KNOWN_PERMISSIONS: &[&str] = &[
     "tools.register",
     "services.read",
@@ -40,52 +19,28 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "filesystem.write",
 ];
 
-/// A plugin's manifest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExternalPluginManifest {
-    /// The plugin's id. It must match the directory name, so a plugin cannot claim to be
-    /// another one.
     pub id: String,
-    /// The plugin's version.
     pub version: String,
-    /// The plugin API the plugin speaks.
     #[serde(default = "default_api_version")]
     pub api_version: u32,
-    /// Other external plugins that must be active before this process can mount.
-    ///
-    /// This field is optional in old manifests. Dependencies use plugin IDs and are resolved
-    /// by the external process host before it launches this plugin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<String>,
-    /// Optional inventory category shared with linked and declarative plugins.
-    /// Older process-plugin manifests remain valid without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
-    /// Optional second-level taxonomy; supplied with `category`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subcategory: Option<String>,
-    /// What the plugin does.
     #[serde(default)]
     pub description: String,
-    /// The command that starts the plugin process.
-    ///
-    /// It defaults to empty so a manifest that leaves it out is reported as *missing the
-    /// command* rather than as a parse error.
     #[serde(default)]
     pub command: String,
-    /// The arguments to the command.
     #[serde(default)]
     pub args: Vec<String>,
-    /// The environment variables the plugin process gets.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// The tools the plugin provides.
     #[serde(default)]
     pub tools: Vec<ExternalTool>,
-    /// Requested permission labels for inventory and policy review.
-    ///
-    /// The current process runtime validates these names but does not enforce them as OS
-    /// sandbox grants. Tool calls still pass through Phoenix's tool policy.
     #[serde(default)]
     pub permissions: Vec<String>,
 }
@@ -94,7 +49,6 @@ fn default_api_version() -> u32 {
     SUPPORTED_API_VERSION
 }
 
-/// A tool a plugin provides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExternalTool {
     pub name: String,
@@ -102,8 +56,6 @@ pub struct ExternalTool {
     pub description: String,
     #[serde(default = "default_schema")]
     pub input_schema: serde_json::Value,
-    /// The tool's risk. A plugin may not claim a lower risk than it is, but it may not claim
-    /// a risk the host cannot gate either.
     #[serde(default = "default_risk")]
     pub risk: RiskLevel,
 }
@@ -116,25 +68,16 @@ fn default_risk() -> RiskLevel {
     RiskLevel::Mutating
 }
 
-/// A catalog entry: a plugin's source, pinned.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogEntry {
-    /// The entry's id.
     pub id: String,
-    /// Where the plugin comes from: a git URL or a local path.
     pub source: String,
-    /// The SHA-256 of the pinned tree.
-    ///
-    /// It defaults to empty so a catalog entry that leaves it out is caught by the *pin
-    /// check* rather than by the parser: the two failures mean different things.
     #[serde(default)]
     pub sha256: String,
-    /// The subdirectory inside the tree that holds the plugin.
     #[serde(default)]
     pub subdir: Option<String>,
 }
 
-/// A manifest failure.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ManifestError {
     #[error("the manifest could not be read: {0}")]
@@ -165,7 +108,6 @@ pub enum ManifestError {
     MalformedPin(String),
 }
 
-/// One external-plugin discovery failure with its filesystem location and, when known, ID.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PluginDiscoveryIssue {
     pub plugin_id: Option<String>,
@@ -173,11 +115,6 @@ pub struct PluginDiscoveryIssue {
     pub error: ManifestError,
 }
 
-/// Read and validate a plugin manifest.
-///
-/// The manifest is checked before the plugin process is started: an id that does not match
-/// its directory, an API version this build does not speak, or an unknown permission label
-/// is refused here. Known permission labels are inventory metadata, not OS-enforced grants.
 pub fn load_manifest(path: &Path) -> Result<ExternalPluginManifest, ManifestError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
@@ -187,7 +124,6 @@ pub fn load_manifest(path: &Path) -> Result<ExternalPluginManifest, ManifestErro
     Ok(manifest)
 }
 
-/// Validate a manifest against the directory it lives in.
 pub fn validate_manifest(
     manifest: &ExternalPluginManifest,
     directory_name: Option<&std::ffi::OsStr>,
@@ -254,11 +190,6 @@ pub fn validate_manifest(
     Ok(())
 }
 
-/// Discover the plugins in a directory.
-///
-/// Each subdirectory that holds a `plugin.toml` is a plugin. A directory whose manifest is
-/// invalid is reported, not skipped: a plugin that silently fails to load is a plugin the
-/// operator believes is running.
 pub fn discover(directory: &Path) -> (Vec<ExternalPluginManifest>, Vec<ManifestError>) {
     let (plugins, issues) = discover_report(directory);
     (
@@ -267,11 +198,6 @@ pub fn discover(directory: &Path) -> (Vec<ExternalPluginManifest>, Vec<ManifestE
     )
 }
 
-/// Discover plugins and retain the directory identity for each manifest failure.
-///
-/// [`discover`] remains the compatibility API for callers that only need errors. Hosts that
-/// publish plugin inventory should use this richer report to avoid dropping failures whose
-/// plugin directory can still be identified.
 pub fn discover_report(
     directory: &Path,
 ) -> (Vec<ExternalPluginManifest>, Vec<PluginDiscoveryIssue>) {
@@ -279,8 +205,6 @@ pub fn discover_report(
     let mut issues = Vec::new();
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
-        // The default plugin directory is optional and may not have been created yet.
-        // Permission and I/O failures are different: report them to the operator.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return (plugins, issues);
         }
@@ -381,11 +305,6 @@ pub fn discover_report(
     (plugins, issues)
 }
 
-/// The SHA-256 of a directory's contents.
-///
-/// The hash covers every file's relative path and its bytes, in sorted order, so a change of
-/// name is as visible as a change of content. Symbolic links are refused so a catalog pin
-/// cannot accidentally cover files outside the plugin tree or recurse through a link cycle.
 pub fn hash_directory(root: &Path) -> Result<String, ManifestError> {
     let root_metadata = std::fs::symlink_metadata(root).map_err(|error| {
         ManifestError::Unreadable(format!(
@@ -414,7 +333,6 @@ pub fn hash_directory(root: &Path) -> Result<String, ManifestError> {
     Ok(hex::encode(digest.finalize()))
 }
 
-/// Collect the files of a directory, relative to the root.
 fn collect_files(
     root: &Path,
     directory: &Path,
@@ -463,7 +381,6 @@ fn collect_files(
     Ok(())
 }
 
-/// Check a catalog entry's pin.
 pub fn check_pin(entry: &CatalogEntry) -> Result<(), ManifestError> {
     validate_catalog_id(&entry.id)?;
     if entry.source.trim().is_empty() {
@@ -481,8 +398,6 @@ pub fn check_pin(entry: &CatalogEntry) -> Result<(), ManifestError> {
     Ok(())
 }
 
-/// A catalog id is also joined to the local plugin root. Keep it a single path segment on
-/// every supported platform so entries cannot escape that root or select a drive/path prefix.
 pub(crate) fn validate_catalog_id(id: &str) -> Result<(), ManifestError> {
     let safe = !id.trim().is_empty()
         && id == id.trim()
@@ -530,7 +445,6 @@ mod tests {
         std::fs::write(directory.join(MANIFEST_FILE), body).unwrap();
     }
 
-    /// Write a plugin whose directory is named after its id, as a real plugin directory is.
     fn write_plugin(root: &Path, id: &str, body: &str) -> std::path::PathBuf {
         let directory = root.join(id);
         write_manifest(&directory, body);
@@ -638,7 +552,6 @@ subcategory = "status"
     #[test]
     fn an_id_that_does_not_match_the_directory_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        // The directory is `demo` but the manifest claims to be `somethingelse`.
         let path = write_plugin(
             dir.path(),
             "demo",
@@ -795,7 +708,6 @@ command = "alpha-server"
         let (plugins, errors) = discover(root.path());
         assert!(errors.is_empty());
         assert_eq!(plugins.len(), 2);
-        // The order is stable, so a listing does not shuffle between runs.
         assert_eq!(plugins[0].id, "alpha");
         assert_eq!(plugins[1].id, "beta");
     }

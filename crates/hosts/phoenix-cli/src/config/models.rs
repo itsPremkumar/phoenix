@@ -1,12 +1,8 @@
-//! `phoenix models list` — inspect the configured model catalog.
-
 use anyhow::Result;
 use phoenix_config::Config;
 
-/// Run `phoenix models list`.
 pub fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    // The default may be an alias; resolve it so the marker lands on the right row.
     let default_id = config
         .default_model
         .as_deref()
@@ -52,7 +48,6 @@ pub fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix models providers` — the provider profile catalogue.
 pub fn providers(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let registry = config.provider_profiles();

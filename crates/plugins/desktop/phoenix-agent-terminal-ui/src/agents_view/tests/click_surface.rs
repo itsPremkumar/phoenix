@@ -1,11 +1,5 @@
-//! The click grammar: which presses open a row (and which never do),
-//! plus the row cells they land on (the name column clip/pad).
-
 use super::*;
 
-/// The exact expected idle-row text: name cell (icon + title, clipped or
-/// padded to `name_width`), the model cell padded to its column, then
-/// the cost/age details.
 fn expected_row(title_cell: &str, layout: &RowLayout) -> String {
     let bullet = "\u{2022}";
     format!(
@@ -16,8 +10,6 @@ fn expected_row(title_cell: &str, layout: &RowLayout) -> String {
 
 #[test]
 fn a_plain_click_selects_and_opens_the_row_under_it() {
-    // Mouse tracking is process-global state: the click grammar's
-    // tests serialize through its lock and leave it off.
     let _guard = match crate::mouse_tracking::STATE_TEST_LOCK.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -118,8 +110,6 @@ fn a_release_on_another_row_never_opens() {
     crate::mouse_tracking::disable(&mut std::io::stdout()).expect("disable");
 }
 
-/// A fresh plain press always re-records its row: a lost release must never pin the next tap
-/// to the old row (Cursor Bugbot: a new press kept the stale row).
 #[test]
 fn a_fresh_press_re_records_the_click_row_after_a_lost_release() {
     let _guard = match crate::mouse_tracking::STATE_TEST_LOCK.lock() {
@@ -154,8 +144,6 @@ fn a_fresh_press_re_records_the_click_row_after_a_lost_release() {
     crate::mouse_tracking::disable(&mut std::io::stdout()).expect("disable");
 }
 
-/// The click is an input like any key: a showing notice panel consumes it — the close is the
-/// click's whole action (Cursor Bugbot: the click opened through the refusal notice).
 #[test]
 fn a_click_consumes_the_notice_panel_like_any_key() {
     let _guard = match crate::mouse_tracking::STATE_TEST_LOCK.lock() {
@@ -187,8 +175,6 @@ fn a_click_consumes_the_notice_panel_like_any_key() {
     crate::mouse_tracking::disable(&mut std::io::stdout()).expect("disable");
 }
 
-/// The open's Enter preamble clears with the click (the exit hint, the armed confirm), so a
-/// later ctrl+x re-arms over the clicked row (Cursor Bugbot: the click leaked both).
 #[test]
 fn a_click_clears_the_exit_hint_and_the_armed_delete_confirm() {
     let _guard = match crate::mouse_tracking::STATE_TEST_LOCK.lock() {
@@ -232,8 +218,6 @@ fn a_click_clears_the_exit_hint_and_the_armed_delete_confirm() {
         mode.pending_delete_action.is_none(),
         "no execution rode the re-arm"
     );
-    // The selection binds last: `expect` moves `mode.opened`, so no
-    // method call on `mode` may follow it.
     let opened = mode.opened.expect("the click opened the row");
     assert_eq!(
         opened.selection,
@@ -250,16 +234,12 @@ fn long_session_names_clip_to_the_name_column() {
     assert_eq!(layout.model_width, 12);
     let line = mode.render_row(&mode.rows[index], &layout, 120, false);
     let text = flat(&line);
-    // The name cell clips with an empty ellipsis marker: it keeps the icon and space plus 26
-    // name characters.
     assert_eq!(text, expected_row(&"a".repeat(26), &layout));
     let model_at = text.find("mock-1").expect("model column present");
     assert_eq!(str_width(&text[..model_at]), 28 + 2);
     assert!(text.ends_with("$0.00   1s"));
 }
 
-/// A nesting deeper than the name column clips its indent there: the row keeps the pane width
-/// and its model cell stays under the legend's Model heading.
 #[test]
 fn deep_rows_clip_their_indent_to_the_name_column() {
     let (mut mode, index) = mode_with_row("deep", "mock-1");

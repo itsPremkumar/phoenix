@@ -1,5 +1,3 @@
-//! Conversation and submission handles — the caller-facing API.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,28 +15,21 @@ use crate::task::{
 };
 use crate::{new_id, Ctx};
 
-/// What to do when the conversation is busy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhenBusy {
-    /// Join the current run at the next tool-round boundary.
     Steer,
-    /// Queue for the next run.
     FollowUp,
-    /// Reject with [`HarnessError::ConversationBusy`].
     Reject,
 }
 
-/// Input for [`ConversationHandle::submit`].
 #[derive(Debug, Clone)]
 pub struct SubmitInput {
     pub content: String,
     pub attachments: Vec<Value>,
-    /// Idempotency key: resubmitting returns the existing submission.
     pub request_id: Option<String>,
     pub when_busy: Option<WhenBusy>,
 }
 
-/// A handle to one conversation.
 #[derive(Clone)]
 pub struct ConversationHandle {
     pub(crate) harness: Arc<Harness>,
@@ -54,8 +45,6 @@ impl ConversationHandle {
         &self.harness
     }
 
-    /// Submit model input. Idempotent per `request_id`; busy conversations
-    /// queue (steer/follow-up) or reject per the mode.
     pub async fn submit(
         &self,
         input: SubmitInput,
@@ -68,7 +57,6 @@ impl ConversationHandle {
             return Err(HarnessError::Closed);
         }
 
-        // Idempotent resubmission.
         if let Some(request_id) = &input.request_id {
             if let Some(existing) = self
                 .harness
@@ -96,8 +84,6 @@ impl ConversationHandle {
         self.admit(submission, input.when_busy, ctx).await
     }
 
-    /// Append an entry without any model invocation. Pure writes land
-    /// immediately, even mid-run. Custom kinds must not use the `px.` prefix.
     pub async fn write_entry(
         &self,
         kind: &str,
@@ -117,7 +103,6 @@ impl ConversationHandle {
         Ok(entry_id)
     }
 
-    /// (internal) Admit a prepared submission: start a run or queue it.
     pub(crate) async fn admit(
         &self,
         submission: Submission,
@@ -189,8 +174,6 @@ impl ConversationHandle {
         }
     }
 
-    /// Update the agent configuration (`px.agent`). Request parameters are
-    /// fixed when a request is prepared; changes apply at the next request.
     pub async fn configure(&self, config: AgentConfig, ctx: &Ctx) -> Result<Seq, HarnessError> {
         let id = self.id.clone();
         self.harness
@@ -208,8 +191,6 @@ impl ConversationHandle {
             .await
     }
 
-    /// Start a new context: a `px.reset` entry is written; the current run
-    /// (if any) is aborted and queued inputs settle `unanswered/reset`.
     pub async fn reset(&self, note: Option<String>, ctx: &Ctx) -> Result<Seq, HarnessError> {
         if let Some(run) = self.harness.active_generation_task(&self.id) {
             self.harness.abort_task(&run.id).await?;
@@ -227,7 +208,6 @@ impl ConversationHandle {
                 ctx,
             )
             .await?;
-        // Queued inputs settle unanswered/reset; the inbox empties.
         let inbox: InboxDoc = self
             .harness
             .doc(&self.id, DOC_INBOX)
@@ -265,8 +245,6 @@ impl ConversationHandle {
         Ok(seq)
     }
 
-    /// Abort the conversation's current run. Queued writes are preserved;
-    /// queued inputs settle unanswered with the run.
     pub async fn abort(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         let _ = ctx;
         if let Some(run) = self.harness.active_generation_task(&self.id) {
@@ -275,7 +253,6 @@ impl ConversationHandle {
         Ok(())
     }
 
-    /// Spawn a manual compaction task (`px.compaction`).
     pub async fn compact(
         &self,
         instructions: Option<String>,
@@ -293,9 +270,6 @@ impl ConversationHandle {
             .await
     }
 
-    /// Fork a new conversation from a transcript point. Forking does NOT roll
-    /// back files — filesystem state is env-level, not transcript-level. The
-    /// fork gets a fresh provider identity (fresh prompt-cache session).
     pub async fn fork(
         &self,
         entry_id: &str,
@@ -327,35 +301,29 @@ impl ConversationHandle {
         Ok(forked)
     }
 
-    /// Committed view: entries since the last reset plus all documents.
     pub fn view(&self) -> (Vec<Entry>, HashMap<String, Value>) {
         let (entries, docs, _rx) = self.harness.watch(&self.id);
         (entries, docs)
     }
 
-    /// Subscribe to committed structural events for this conversation.
     pub fn watch(&self) -> tokio::sync::broadcast::Receiver<crate::watch::WatchEvent> {
         let (_, _, rx) = self.harness.watch(&self.id);
         rx
     }
 
-    /// Live usage totals for this conversation.
     pub fn usage(&self) -> crate::doc::UsageDoc {
         self.harness.usage(&self.id)
     }
 
-    /// The conversation's active run, if any.
     pub fn active_run(&self) -> Option<TaskRecord> {
         self.harness.active_generation_task(&self.id)
     }
 
-    /// The conversation's active run status summary (for APIs).
     pub fn run_status(&self) -> Option<TaskStatus> {
         self.active_run().map(|t| t.status)
     }
 }
 
-/// A waitable handle to an admitted input or write.
 #[derive(Clone)]
 pub struct SubmissionHandle {
     harness: Arc<Harness>,
@@ -363,7 +331,6 @@ pub struct SubmissionHandle {
 }
 
 impl SubmissionHandle {
-    /// Re-acquire a submission handle after a restart (the id is stable).
     pub fn restore(harness: Arc<Harness>, id: String) -> Self {
         Self { harness, id }
     }
@@ -372,8 +339,6 @@ impl SubmissionHandle {
         &self.id
     }
 
-    /// Wait for the submission to settle: `Done(answer)` or
-    /// `Unanswered(reason)`. Cancelling the wait never cancels the work.
     pub async fn wait(&self, ctx: &Ctx) -> Result<Submission, HarnessError> {
         loop {
             if let Some(submission) = self.harness.submission(&self.id) {
@@ -391,7 +356,6 @@ impl SubmissionHandle {
         }
     }
 
-    /// Withdraw a queued submission (settles `Unanswered::Withdrawn`).
     pub async fn abort(&self, ctx: &Ctx) -> Result<(), HarnessError> {
         let submission = self
             .harness
@@ -412,7 +376,6 @@ impl SubmissionHandle {
             .await
     }
 
-    /// The current committed state.
     pub fn state(&self) -> Option<Submission> {
         self.harness.submission(&self.id)
     }

@@ -1,12 +1,3 @@
-//! A user-managed address book of remote nodes you can connect to.
-//!
-//! Unlike [`crate::roaming::Directory`] (which records connections that actually
-//! happened), the [`PeerBook`] holds saved remotes you *may* connect to,
-//! addressed by a friendly nickname. Each entry stores the remote's
-//! [`ConnectionCard`] — its public identity and how to reach it. A card is
-//! **not** a secret and confers no access on its own; a connection only
-//! succeeds if the remote has also chosen to accept this node's key.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -15,21 +6,15 @@ use serde::{Deserialize, Serialize};
 use crate::roaming::card::ConnectionCard;
 use crate::roaming::error::RoamingError;
 
-/// A single saved remote node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerRecord {
-    /// Friendly nickname used to `connect <name>`.
     pub name: String,
-    /// The remote's connection card (public identity + reachability).
     pub card: ConnectionCard,
-    /// Cached for display without re-decoding.
     pub endpoint_id: String,
-    /// Short fingerprint for out-of-band verification.
     pub fingerprint: String,
     pub added_ms: u64,
 }
 
-/// A persisted map of nickname -> saved remote.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PeerBook {
     peers: BTreeMap<String, PeerRecord>,
@@ -38,13 +23,8 @@ pub struct PeerBook {
 }
 
 impl PeerBook {
-    /// Load the peer book from `path`, or start empty if it does not exist.
-    /// Mutations are flushed back to `path`.
     pub fn load(path: PathBuf) -> Result<Self, RoamingError> {
         let mut book = match std::fs::read(&path) {
-            // Surface corrupt JSON instead of starting empty: the next mutating
-            // command would flush that empty book back and permanently lose
-            // every saved peer card and nickname.
             Ok(bytes) => serde_json::from_slice::<PeerBook>(&bytes)
                 .map_err(|e| RoamingError::Io(std::io::Error::other(e)))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => PeerBook::default(),
@@ -54,9 +34,6 @@ impl PeerBook {
         Ok(book)
     }
 
-    /// Save a remote under `name` from its shared card string. Returns an error
-    /// if the card is malformed. Overwrites an existing entry with the same
-    /// name (used to refresh a card whose relays changed).
     pub fn save(&mut self, name: &str, card_str: &str, now_ms: u64) -> Result<(), RoamingError> {
         let card = ConnectionCard::decode(card_str)?;
         let record = PeerRecord {
@@ -70,7 +47,6 @@ impl PeerBook {
         self.flush()
     }
 
-    /// Remove a saved remote. Returns whether it existed.
     pub fn remove(&mut self, name: &str) -> Result<bool, RoamingError> {
         let existed = self.peers.remove(name).is_some();
         if existed {
@@ -79,8 +55,6 @@ impl PeerBook {
         Ok(existed)
     }
 
-    /// Rename a saved remote. Returns an error if `from` is missing or `to`
-    /// already exists.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), RoamingError> {
         if self.peers.contains_key(to) {
             return Err(RoamingError::Card(format!("peer `{to}` already exists")));
@@ -94,24 +68,14 @@ impl PeerBook {
         self.flush()
     }
 
-    /// Look up a saved remote by nickname.
     pub fn get(&self, name: &str) -> Option<&PeerRecord> {
         self.peers.get(name)
     }
 
-    /// All saved remotes, sorted by nickname.
     pub fn list(&self) -> Vec<&PeerRecord> {
         self.peers.values().collect()
     }
 
-    /// Read-modify-write the peer book under a cross-process advisory lock.
-    ///
-    /// Mirrors [`crate::roaming::TrustBook::update`]: atomic replacement protects
-    /// readers from partial JSON but not writers from lost updates — two
-    /// concurrent `goose roam peers`/pairing commands each load the whole
-    /// book, mutate, and save, so the last writer clobbers the other's add,
-    /// remove, or rename. The lock is held on a sidecar `.lock` file and
-    /// auto-releases if the holder dies.
     pub fn update<T>(
         path: PathBuf,
         mutate: impl FnOnce(&mut Self) -> Result<T, RoamingError>,
@@ -216,8 +180,8 @@ mod tests {
         book.save("a", &make_card(), 1).unwrap();
         book.save("b", &make_card(), 1).unwrap();
 
-        assert!(book.rename("a", "b").is_err()); // target exists
-        assert!(book.rename("missing", "c").is_err()); // source missing
+        assert!(book.rename("a", "b").is_err());
+        assert!(book.rename("missing", "c").is_err());
         book.rename("a", "c").unwrap();
         assert!(book.get("a").is_none());
         assert_eq!(book.get("c").unwrap().name, "c");

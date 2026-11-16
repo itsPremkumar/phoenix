@@ -511,7 +511,6 @@ mod tests {
         assert!(result.is_ok(), "DOCX update should succeed");
         assert!(test_output_path.exists(), "Output file should exist");
 
-        // Now try to read it back
         let result = docx_tool(
             test_output_path.to_str().unwrap(),
             "extract_text",
@@ -534,7 +533,6 @@ mod tests {
             "Should contain written content"
         );
 
-        // Clean up
         fs::remove_file(test_output_path).unwrap();
     }
 
@@ -566,7 +564,6 @@ mod tests {
         assert!(result.is_ok(), "DOCX styled update should succeed");
         assert!(test_output_path.exists(), "Output file should exist");
 
-        // Clean up
         fs::remove_file(test_output_path).unwrap();
     }
 
@@ -575,7 +572,6 @@ mod tests {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_replace.docx");
 
-        // First create a document
         let initial_content = "Original content\nThis should be replaced.\nKeep this text.";
         let _ = docx_tool(
             test_output_path.to_str().unwrap(),
@@ -585,7 +581,6 @@ mod tests {
         )
         .await;
 
-        // Now replace part of it
         let replacement = "New content here";
         let params = json!({
             "mode": "replace",
@@ -605,7 +600,6 @@ mod tests {
 
         assert!(result.is_ok(), "DOCX replace should succeed");
 
-        // Verify the content
         let result = docx_tool(
             test_output_path.to_str().unwrap(),
             "extract_text",
@@ -629,7 +623,6 @@ mod tests {
             "Should not contain replaced text"
         );
 
-        // Clean up
         fs::remove_file(test_output_path).unwrap();
     }
 
@@ -638,18 +631,16 @@ mod tests {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_image.docx");
 
-        // Create a test image file
         let test_image_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_image.png");
 
-        // Create a simple test PNG image using the image crate
         let imgbuf = image::ImageBuffer::from_fn(32, 32, |x, y| {
             let dx = x as f32 - 16.0;
             let dy = y as f32 - 16.0;
             if dx * dx + dy * dy < 16.0 * 16.0 {
-                image::Rgb([0u8, 0u8, 255u8]) // Blue circle
+                image::Rgb([0u8, 0u8, 255u8])
             } else {
-                image::Rgb([255u8, 255u8, 255u8]) // White background
+                image::Rgb([255u8, 255u8, 255u8])
             }
         });
         imgbuf
@@ -677,7 +668,6 @@ mod tests {
         assert!(result.is_ok(), "DOCX image addition should succeed");
         assert!(test_output_path.exists(), "Output file should exist");
 
-        // Clean up
         fs::remove_file(test_output_path).unwrap();
         fs::remove_file(test_image_path).unwrap();
     }
@@ -719,7 +709,6 @@ mod tests {
         let test_output_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src/servers/computercontroller/tests/data/test_preserve.docx");
 
-        // First create a document with initial content
         let initial_content =
             "Initial content\nThis is the first paragraph.\nThis should stay in the document.";
         let result = docx_tool(
@@ -731,7 +720,6 @@ mod tests {
         .await;
         assert!(result.is_ok(), "Initial document creation should succeed");
 
-        // Now append new content
         let new_content = "New content\nThis is an additional paragraph.";
         let params = json!({
             "mode": "append",
@@ -749,7 +737,6 @@ mod tests {
         .await;
         assert!(result.is_ok(), "Content append should succeed");
 
-        // Verify both old and new content exists
         let result = docx_tool(
             test_output_path.to_str().unwrap(),
             "extract_text",
@@ -761,7 +748,6 @@ mod tests {
         let content = result.unwrap();
         let text = content[0].as_text().unwrap();
 
-        // Check for initial content
         assert!(
             text.text.contains("Initial content"),
             "Should contain initial content"
@@ -775,7 +761,6 @@ mod tests {
             "Should preserve existing content"
         );
 
-        // Check for new content
         assert!(
             text.text.contains("New content"),
             "Should contain new content"
@@ -785,7 +770,6 @@ mod tests {
             "Should contain appended paragraph"
         );
 
-        // Clean up
         fs::remove_file(test_output_path).unwrap();
     }
 }

@@ -1,5 +1,3 @@
-//! Release tracking and canary deployment gates.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

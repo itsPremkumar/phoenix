@@ -1,5 +1,3 @@
-//! Autopilot Subsystem: Goal decomposition, Multi-Agent Council, and Dynamic Swarm.
-
 pub mod council;
 pub mod goal;
 pub mod swarm;

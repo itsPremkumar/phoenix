@@ -1,32 +1,3 @@
-//! Responses API SSE adapter: one `(event, data)` pair -> [`StreamEvent`]s.
-//!
-//! The Responses API is a typed event stream, not chat's anonymous
-//! `choices[].delta` chunks. Each SSE frame carries an event name plus a JSON
-//! body, and the caller feeds those here. This module is pure: it holds no
-//! state and does no I/O, so the framing (line splitting, `data:` prefix,
-//! `[DONE]`) stays in the dispatch layer and the mapping is unit-testable.
-//!
-//! Wire mapping:
-//! - `response.created` -> [`StreamEvent::MessageStart`] (id/model from the
-//!   response object, role assistant, zero usage).
-//! - `response.output_item.added` -> [`StreamEvent::ContentBlockStart`] at
-//!   `output_index`: `message` opens a text block, `function_call` opens a
-//!   tool block (id from `call_id`), `reasoning` opens a thinking block.
-//!   Unknown item types are ignored.
-//! - `response.output_item.done` -> [`StreamEvent::ContentBlockStop`] so a
-//!   block's accumulated JSON is finalized exactly once.
-//! - `response.output_text.delta` -> [`ContentDelta::TextDelta`].
-//! - `response.function_call_arguments.delta` -> [`ContentDelta::InputJsonDelta`].
-//! - `response.reasoning_summary_text.delta` / `response.reasoning_text.delta`
-//!   -> [`ContentDelta::ReasoningDelta`] (display only).
-//! - `response.completed` -> [`StreamEvent::MessageDelta`] (stop reason from
-//!   status/output, usage mapped through the shared helper) then
-//!   [`StreamEvent::MessageStop`].
-//! - `response.incomplete` -> same, with max-tokens stop when the reason says
-//!   `max_output_tokens` or the body carries no explicit reason.
-//! - `response.failed` / `error` -> [`StreamEvent::Error`] then
-//!   [`StreamEvent::MessageStop`], never a silent hang.
-
 use serde_json::Value;
 
 use super::responses_response::{ResponsesUsage, usage_to_token_usage};
@@ -35,11 +6,6 @@ use super::types::{
     TokenUsage,
 };
 
-/// Translate one SSE frame into the stream events it represents.
-///
-/// An empty return means "nothing to surface", which is the correct handling
-/// for keep-alives, bookkeeping events (`response.in_progress`) and any event
-/// name this adapter does not know yet.
 pub(crate) fn effects_for_event(event: &str, data: &Value) -> Vec<StreamEvent> {
     match event {
         "response.created" => vec![StreamEvent::MessageStart {
@@ -68,7 +34,6 @@ pub(crate) fn effects_for_event(event: &str, data: &Value) -> Vec<StreamEvent> {
     }
 }
 
-/// Open a content block for an `output_item.added` frame.
 fn block_start(data: &Value) -> Vec<StreamEvent> {
     let Some(index) = nested_index(data, &["output_index"]) else {
         return Vec::new();
@@ -87,8 +52,6 @@ fn block_start(data: &Value) -> Vec<StreamEvent> {
             thinking: String::new(),
             signature: None,
         },
-        // A future item type degrades to "ignored" instead of failing the
-        // whole stream.
         _ => return Vec::new(),
     };
     vec![StreamEvent::ContentBlockStart {
@@ -97,7 +60,6 @@ fn block_start(data: &Value) -> Vec<StreamEvent> {
     }]
 }
 
-/// Emit a delta at `output_index` by running `build` on the `delta` string.
 fn delta_event(data: &Value, build: impl FnOnce(String) -> ContentDelta) -> Vec<StreamEvent> {
     let Some(index) = nested_index(data, &["output_index"]) else {
         return Vec::new();
@@ -108,8 +70,6 @@ fn delta_event(data: &Value, build: impl FnOnce(String) -> ContentDelta) -> Vec<
     }]
 }
 
-/// Terminal frames carry the whole response object: resolve the stop reason
-/// the same way the non-streaming adapter does and report final usage.
 fn finish(data: &Value) -> Vec<StreamEvent> {
     let response = data.get("response").unwrap_or(data);
     let usage = response
@@ -129,8 +89,6 @@ fn finish(data: &Value) -> Vec<StreamEvent> {
     ]
 }
 
-/// `incomplete` + `max_output_tokens` wins; otherwise a function_call in the
-/// final output means the tool loop continues; otherwise the turn ended.
 fn stop_reason(response: &Value) -> StopReason {
     let status = response.get("status").and_then(|s| s.as_str());
     let detail = nested_str(response, &["incomplete_details", "reason"]);
@@ -153,8 +111,6 @@ fn stop_reason(response: &Value) -> StopReason {
     }
 }
 
-/// A failure frame always yields an error and then a stop, so the tool loop
-/// sees a terminated stream rather than waiting on a body that never comes.
 fn error_event(data: &Value) -> Vec<StreamEvent> {
     let candidates = [
         nested_str(data, &["response", "error", "message"]),
@@ -171,7 +127,6 @@ fn error_event(data: &Value) -> Vec<StreamEvent> {
     ]
 }
 
-/// Walk a JSON path, returning `None` at the first missing key.
 fn nested<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
     let mut current = value;
     for key in path {
@@ -180,7 +135,6 @@ fn nested<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
     Some(current)
 }
 
-/// String at a JSON path, empty when absent or not a string.
 fn nested_str(value: &Value, path: &[&str]) -> String {
     nested(value, path)
         .and_then(|v| v.as_str())
@@ -188,7 +142,6 @@ fn nested_str(value: &Value, path: &[&str]) -> String {
         .to_string()
 }
 
-/// Non-negative integer at a JSON path, as a block index.
 fn nested_index(value: &Value, path: &[&str]) -> Option<usize> {
     nested(value, path)
         .and_then(|v| v.as_u64())

@@ -1,5 +1,3 @@
-//! Model capability routes that compose the configured model router.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -137,8 +135,6 @@ async fn refresh_models(
     Json(json!({"providers": providers, "supported": discovery_supported_fields()})).into_response()
 }
 
-/// Adapt the provider's real catalog fields without guessing capabilities, pricing, or
-/// endpoint limits that its discovery protocol did not return.
 fn provider_discovery_json(
     state: &AppState,
     item: phoenix_models::ProviderModelDiscovery,
@@ -211,14 +207,11 @@ fn provider_discovery_json(
         "provider": item.provider,
         "ok": item.ok,
         "error": error,
-        // Discovery currently performs a live query per request; the timestamp is therefore
-        // the actual observation time, not a cache timestamp.
         "fetched_at": fetched_at,
         "age_seconds": if item.ok { Some(0) } else { None::<u64> },
         "stale": false,
         "source_url": Value::Null,
         "model_count": if item.ok { Some(models.len()) } else { None::<usize> },
-        // Current provider adapters do not return authoritative free-tier metadata.
         "free_count": Value::Null,
         "models": models,
     })

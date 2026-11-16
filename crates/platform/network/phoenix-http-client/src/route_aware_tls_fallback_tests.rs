@@ -38,7 +38,7 @@ type SuccessfulTlsFallbackServer = (
 #[tokio::test]
 async fn default_pool_does_not_retry_a_native_tls_protocol_failure() {
     let (url, attempts, stop_server) =
-        spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
+        spawn_protocol_version_rejection_server( 2)
             .expect("TLS rejection server should start");
     let pool = RouteAwareClientPool::new(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
@@ -68,7 +68,7 @@ async fn default_pool_does_not_retry_a_native_tls_protocol_failure() {
 #[tokio::test]
 async fn retries_a_native_tls_protocol_failure_once_with_rustls() {
     let (url, attempts, stop_server) =
-        spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
+        spawn_protocol_version_rejection_server( 2)
             .expect("TLS rejection server should start");
     let pool = RouteAwareClientPool::new(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
@@ -109,7 +109,7 @@ async fn retries_a_native_tls_protocol_failure_once_with_rustls() {
 #[tokio::test]
 async fn retries_a_native_tls_failure_after_another_request_caches_rustls() {
     let (url, attempts, stop_server) =
-        spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
+        spawn_protocol_version_rejection_server( 2)
             .expect("TLS rejection server should start");
     let pool = RouteAwareClientPool::new(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
@@ -145,10 +145,9 @@ async fn retries_a_native_tls_failure_after_another_request_caches_rustls() {
             selected_tls_backend,
             Some(&replay),
             #[cfg(windows)]
-            /*proxy_pipe*/
             None,
             error,
-            /*timeout_deadline*/ None,
+             None,
         )
         .await
         .expect_err("both TLS handshakes should be rejected");
@@ -168,7 +167,7 @@ async fn retries_a_native_tls_failure_after_another_request_caches_rustls() {
 #[tokio::test]
 async fn does_not_retry_a_cached_rustls_tls_protocol_failure() {
     let (url, attempts, stop_server) =
-        spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
+        spawn_protocol_version_rejection_server( 2)
             .expect("TLS rejection server should start");
     let pool = RouteAwareClientPool::new(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
@@ -216,8 +215,6 @@ async fn successful_rustls_fallback_replays_the_request_and_reuses_the_destinati
         reqwest::Url::parse("https://another-mcp.example.com/mcp").expect("valid HTTPS URL");
     let rustls_clients = pool.rustls_clients.as_ref().expect("TLS fallback cache");
 
-    // Another destination may already have established a trusted rustls client on this route.
-    // The test destination must still attempt native TLS before reusing that route-level client.
     rustls_clients.remember(
         &existing_destination,
         &OutboundProxyRoute::Direct,
@@ -269,7 +266,7 @@ async fn successful_rustls_fallback_replays_the_request_and_reuses_the_destinati
 #[tokio::test]
 async fn retries_a_tls_protocol_failure_when_request_url_contains_certificate_markers() {
     let (url, attempts, stop_server) =
-        spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
+        spawn_protocol_version_rejection_server( 2)
             .expect("TLS rejection server should start");
     let pool = RouteAwareClientPool::new(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
@@ -300,7 +297,7 @@ async fn retries_a_tls_protocol_failure_when_request_url_contains_certificate_ma
 #[tokio::test]
 async fn does_not_retry_a_non_replayable_streaming_request() {
     let (url, attempts, stop_server) =
-        spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
+        spawn_protocol_version_rejection_server( 2)
             .expect("TLS rejection server should start");
     let pool = RouteAwareClientPool::new(
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),

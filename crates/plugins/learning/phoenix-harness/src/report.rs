@@ -1,7 +1,3 @@
-//! Namespacing, the seeded stream order, and the drivers: one task, one domain, a sweep.
-//!
-//! The scheme is `<bench>-<substrate>-<mode><k>[-s<seed>][-<tag>]`.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,10 +12,8 @@ use crate::selection;
 use crate::spec::{BenchmarkAdapter, RunView};
 use crate::tree;
 
-/// The two recursion modes.
 pub const MODES: &[&str] = &["agg", "seq"];
 
-/// The on-disk token for a mode name.
 pub fn mode_token(name: &str) -> Result<&'static str> {
     match name.trim().to_ascii_lowercase().as_str() {
         "agg" | "parallel" => Ok("agg"),
@@ -30,7 +24,6 @@ pub fn mode_token(name: &str) -> Result<&'static str> {
     }
 }
 
-/// The human name of a mode.
 pub fn mode_name(mode: &str) -> String {
     match mode {
         "agg" => "parallel".to_string(),
@@ -39,25 +32,17 @@ pub fn mode_name(mode: &str) -> String {
     }
 }
 
-/// Every name for one `(benchmark, substrate, mode, k, seed, tag)` setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespace {
-    /// The benchmark.
     pub benchmark: String,
-    /// The substrate.
     pub substrate: String,
-    /// The recursion mode.
     pub mode: String,
-    /// The width or the depth.
     pub k: usize,
-    /// The seed, when one was given.
     pub seed: Option<i64>,
-    /// The tag, when one was given.
     pub tag: String,
 }
 
 impl Namespace {
-    /// The namespace string.
     pub fn as_namespace(&self) -> String {
         let mut out = format!(
             "{}-{}-{}{}",
@@ -72,12 +57,10 @@ impl Namespace {
         out
     }
 
-    /// The run id of one rollout.
     pub fn run_id(&self, task_id: &str, label: &str) -> String {
         format!("{}/{task_id}/{label}", self.as_namespace())
     }
 
-    /// The working directory of one task under a mode.
     pub fn task_dir(&self, root: &Path, task_id: &str) -> PathBuf {
         root.join(self.as_namespace())
             .join(task_id.replace('/', "__"))
@@ -90,31 +73,20 @@ impl std::fmt::Display for Namespace {
     }
 }
 
-/// The outcome of one task over every requested mode.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TaskResult {
-    /// The task.
     pub task_id: String,
-    /// The domain the task belongs to.
     pub domain: String,
-    /// The width or the depth.
     pub k: usize,
-    /// The seed.
     pub seed: Option<i64>,
-    /// `running`, `ok`, `partial`, `skipped` or `base-failed`.
     pub status: String,
-    /// The per-mode records.
     pub modes: BTreeMap<String, serde_json::Value>,
-    /// The per-mode selections.
     pub selections: BTreeMap<String, serde_json::Value>,
-    /// The base rollouts.
     pub base: Vec<serde_json::Value>,
-    /// The errors.
     pub errors: Vec<String>,
 }
 
 impl TaskResult {
-    /// The result as a record.
     pub fn to_record(&self) -> serde_json::Value {
         serde_json::json!({
             "task_id": self.task_id,
@@ -130,7 +102,6 @@ impl TaskResult {
     }
 }
 
-/// The resolved task stream, grouped by domain.
 pub fn task_stream(
     adapter: &dyn BenchmarkAdapter,
     split: &str,
@@ -199,11 +170,6 @@ pub fn task_stream(
     Ok(ordered)
 }
 
-/// The full `(domain, task_id)` stream: the one constructor of continual-learning order.
-///
-/// A seed shuffles the domains and then the tasks of each domain. Each shuffle starts from the
-/// sorted order, so the result depends only on `(seed, domain, task set)` -- never on which
-/// other domains are present.
 pub fn stream_order(
     tasks_by_domain: &BTreeMap<String, Vec<String>>,
     seed: Option<i64>,
@@ -248,7 +214,6 @@ pub fn stream_order(
     out
 }
 
-/// A deterministic shuffle, seeded by a string.
 fn shuffle_with_seed<T>(items: &mut [T], key: &str) {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(key.as_bytes());
@@ -265,12 +230,6 @@ fn shuffle_with_seed<T>(items: &mut [T], key: &str) {
     }
 }
 
-/// Run one task: `k` shared reference executions, then every mode, then a blind selection per
-/// mode.
-///
-/// `selector` is the channel that picks and reflects, when it differs from the one that
-/// proposes. The reference method separates the two roles in its channel table; passing
-/// `None` keeps one channel for both, which is the cheaper configuration.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_task(
     task_id: &str,
@@ -328,9 +287,6 @@ pub async fn run_task(
     std::fs::create_dir_all(&work)?;
     let summary_path = work.join("summary.json");
 
-    // A task that already completed for every requested mode is not run again: a sweep is
-    // expensive, and an interrupted sweep must be restartable without paying for the part
-    // that already finished.
     if summary_path.is_file() {
         if let Some(cached) = resume(
             &summary_path,
@@ -356,9 +312,6 @@ pub async fn run_task(
         .map(|label| base_namespace.run_id(task_id, label))
         .collect();
     let mut base: Vec<RunView> = Vec::new();
-    // The base rollouts are batched when the adapter can batch them. A failed batch is not
-    // swallowed: it is recorded, and the per-run fallback still runs, because a silent
-    // fallback would make the batch seam untestable from its results alone.
     let rolled: Vec<crate::spec::RunExecution> =
         match adapter.execute_many(task_id, None, &run_ids, None).await {
             Ok(executions) => executions,
@@ -614,7 +567,6 @@ pub async fn run_task(
     Ok(result)
 }
 
-/// `ok` when every mode record succeeded and no error is recorded.
 fn merged_status(result: &TaskResult) -> String {
     let ok = !result.modes.is_empty()
         && result.errors.is_empty()
@@ -641,7 +593,6 @@ fn merged_status(result: &TaskResult) -> String {
     }
 }
 
-/// Write the merged summary of one task.
 fn write_summary(path: &Path, result: &TaskResult) {
     let mut merged = result.to_record();
     if path.is_file() {
@@ -703,13 +654,6 @@ fn write_summary(path: &Path, result: &TaskResult) {
     }
 }
 
-/// Fill a result from a cached summary that covers every requested mode.
-///
-/// `None` means the cached summary cannot be reused and the task must run again. The
-/// checks are the ones that matter: the run directory must still exist, the deliverable must
-/// still be there, the artefacts must not have changed, the adopted harness must still be
-/// on disk, and its fingerprint must still match. A selection that cannot be verified is
-/// not reused -- it is re-made.
 #[allow(clippy::too_many_arguments)]
 fn resume(
     summary_path: &Path,
@@ -803,8 +747,6 @@ fn resume(
         }
     }
 
-    // The cached task is reusable. Restore it, and replay it into the libraries so the next
-    // task in this domain still sees it.
     let mut result = TaskResult {
         task_id: task_id.to_string(),
         domain: adapter.domain_of(task_id),
@@ -891,7 +833,6 @@ fn resume(
     Ok(Some(result))
 }
 
-/// Run every task in one domain, in stream order, threading the library forward.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_domain(
     domain: &str,
@@ -985,7 +926,6 @@ pub async fn run_domain(
     }))
 }
 
-/// Run a whole sweep, domain by domain.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_sweep(
     k: usize,
@@ -1046,7 +986,6 @@ pub async fn run_sweep(
     }))
 }
 
-/// A stable digest of a harness tree. A missing tree digests to `absent`.
 pub fn harness_fingerprint(dir: &Path) -> String {
     if !dir.is_dir() {
         return "absent".to_string();
@@ -1076,40 +1015,26 @@ pub fn harness_fingerprint(dir: &Path) -> String {
     hex::encode(&hasher.finalize()[..8])
 }
 
-/// The summary of one `(mode, k)` pair.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Summary {
-    /// The mode.
     pub mode: String,
-    /// The width or the depth.
     pub k: usize,
-    /// How many tasks were graded.
     pub n: usize,
-    /// How many tasks were not graded.
     pub n_ungraded: usize,
-    /// The mean score, as a percentage.
     pub score: Option<f64>,
-    /// The share of tasks that passed every criterion, as a percentage.
     pub all_pass: Option<f64>,
-    /// How many selections chose a base rollout.
     pub kept_base: usize,
-    /// How many selections chose a composed final.
     pub chose_final: usize,
-    /// How many selections chose a candidate.
     pub chose_candidate: usize,
-    /// How many stages fell back.
     pub fell_back: usize,
-    /// What the mode cost.
     pub usd: f64,
 }
 
 impl Summary {
-    /// The printable name.
     pub fn name(&self) -> String {
         format!("{} k={}", mode_name(&self.mode), self.k)
     }
 
-    /// The printable line.
     pub fn line(&self) -> String {
         if self.n == 0 {
             return format!("  {}: no graded task", self.name());
@@ -1141,7 +1066,6 @@ impl Summary {
     }
 }
 
-/// One summary per `(mode, k)`. Ungraded rows are counted, then excluded.
 pub fn summarise(rows: &[crate::judge::Scored]) -> Vec<Summary> {
     let mut keys: Vec<(String, usize)> = rows.iter().map(|row| (row.mode.clone(), row.k)).collect();
     keys.sort();
@@ -1182,7 +1106,6 @@ pub fn summarise(rows: &[crate::judge::Scored]) -> Vec<Summary> {
     out
 }
 
-/// Classify the selected output. Each sequential checkpoint is a composed final.
 fn kind_of(row: &crate::judge::Scored) -> &'static str {
     if row.label.starts_with("base") {
         return "base";
@@ -1205,7 +1128,6 @@ fn kind_of(row: &crate::judge::Scored) -> &'static str {
     "candidate"
 }
 
-/// The printable summary block.
 pub fn render(summaries: &[Summary], title: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
     if !title.is_empty() {

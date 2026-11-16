@@ -1,8 +1,3 @@
-//! Server-sent event decoding shared by streaming providers.
-//!
-//! Mirrors the TS SSE decoder: \n, \r\n and \r line breaks, comment lines, `event:`/`data:` fields
-//! and multi-line data, blank-line/EOF flush.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSentEvent {
     pub event: Option<String>,
@@ -58,7 +53,6 @@ impl DecoderState {
     }
 }
 
-/// Incremental SSE decoder over text chunks.
 #[derive(Debug, Default)]
 pub struct SseDecoder {
     state: DecoderState,
@@ -70,7 +64,6 @@ impl SseDecoder {
         Self::default()
     }
 
-    /// Feed a chunk of decoded text; returns complete events in order.
     pub fn push_text(&mut self, text: &str) -> Vec<ServerSentEvent> {
         let mut index = self.buffer.len();
         self.buffer.push_str(text);
@@ -96,10 +89,8 @@ impl SseDecoder {
         events
     }
 
-    /// Signal end of stream; flushes the final line and trailing event.
     pub fn finish(&mut self) -> Vec<ServerSentEvent> {
         let mut events = Vec::new();
-        // Remaining buffer without a line break is the last line.
         if !self.buffer.is_empty() {
             let line = std::mem::take(&mut self.buffer);
             if let Some(event) = self.state.decode_line(&line) {
@@ -152,7 +143,7 @@ mod tests {
         let mut decoder = SseDecoder::new();
         let events = decoder.push_text(&text);
         let extra = decoder.finish();
-        assert_eq!(events.len() + extra.len(), 44); // 43 chunks + [DONE]
+        assert_eq!(events.len() + extra.len(), 44);
         let expected_lines: Vec<&str> = text
             .lines()
             .filter(|line| line.starts_with("data: "))

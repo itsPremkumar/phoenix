@@ -1,7 +1,3 @@
-//! `MultiAgentRouter` (`swarms/structs/multi_agent_router.py` port): a boss LLM
-//! call decides which specialist(s) handle the task (structured handoffs), then
-//! the selected agents run concurrently.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -13,7 +9,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// One handoff decision.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Handoff {
     pub agent_name: String,
@@ -23,7 +18,6 @@ pub struct Handoff {
     pub reasoning: String,
 }
 
-/// Boss-routed task dispatch to specialists.
 pub struct MultiAgentRouter {
     ctx: SwarmContext,
     name: String,
@@ -54,7 +48,6 @@ impl MultiAgentRouter {
         })
     }
 
-    /// Ask the boss model which agents should handle the task.
     pub async fn route_task(&self, task: &str) -> Result<Vec<Handoff>> {
         let schema = json!({
             "type": "object",
@@ -195,7 +188,6 @@ mod tests {
         let out = router.run("build a parser").await.unwrap();
         let rendered = out.as_str().unwrap();
         assert!(rendered.contains("PARSER-DONE"));
-        // skip_null_tasks drops the writer handoff (empty task).
         assert!(!rendered.contains("PROSE"));
     }
 }

@@ -1,88 +1,3 @@
-//! The GitHub [`WorkSource`] adapter (plan §5.D D1+D2, B7) — the poll-driven,
-//! transport-seamed half of the GitHub integration.
-//!
-//! [`crate::engine::github::GitHubSource`] already covers the *push* path:
-//! webhook payloads are parsed and relayed into the
-//! [`SuperagentCoordinator`](crate::engine::coordinator::SuperagentCoordinator).
-//! This module is its complement, not its duplicate: the same repo observed
-//! by *polling* (plan D2 "notifications polling with cursors"), shaped as a
-//! first-class [`WorkSource`] for the D1 SPI instead of the coordinator call
-//! path. Nothing here touches HTTP, webhooks, or the coordinator — all I/O
-//! goes through the injectable [`GitHubTransport`] seam, and all output is
-//! plain [`Trigger`]s flowing through the source SPI like every other
-//! source. Reused from the pure decision layers:
-//!
-//! * [`crate::integrations::pull`] — the PR snapshot ([`PullRef`],
-//!   [`PullState`]) and the B1 close-outcome mapping ([`close_outcome`]).
-//! * [`crate::integrations::ci`] — the CI fingerprint machinery
-//!   ([`CiSnapshot`], [`CiBaseline`], [`next_baseline`]) for the B7
-//!   "CI triggers fire on fingerprint change only" rule.
-//! * [`crate::ids::key`] — deterministic trigger ids (plan C3).
-//! * [`crate::gate::Addressing`] — the one canonical addressing enum.
-//!
-//! # What one poll round does
-//!
-//! 1. **Notifications** ([`GitHubTransport::notifications`], filtered to the
-//!    configured repo): every `Issue`/`PullRequest` subject is expanded by
-//!    fetching the underlying object and its new comments, producing
-//!    `issue_comment`, `issue`, `pull`, and `pull_review` triggers. Trigger
-//!    ids are deterministic ([`crate::ids::key`] over `["github",
-//!    native_id]`), so the same native event seen twice — a duplicate
-//!    notification, a retried round, live-vs-poll overlap — is one id; the
-//!    caller dedupes too, and this round additionally skips ids it has
-//!    already emitted itself.
-//! 2. **PR state facts**: each fetched pull request is mapped onto
-//!    [`PullRef`] and the trigger meta carries the polled state
-//!    (open/closed/merged, head sha/branch/repo, the B1
-//!    [`close_outcome`]). **Claim decisions happen at the ticket layer**:
-//!    [`crate::integrations::pull::claim_decision`] needs the ticket's
-//!    `TicketBranchRef` and origin PR number, which only the ticket record
-//!    has — this adapter ships the snapshot and decides nothing.
-//! 3. **CI** (B7): for every PR observed in this round, the check-runs of
-//!    its head sha become a [`CiSnapshot`], which is stepped against the
-//!    stored [`CiBaseline`] with [`next_baseline`]. A trigger is emitted
-//!    **only** on [`BaselineStep::Changed`] — the first observation
-//!    establishes the baseline silently, an unchanged fingerprint emits
-//!    nothing, and a recovery that passes everything is flagged in the
-//!    trigger meta. CI therefore rides on PR activity (it needs the head
-//!    sha from the fetched pull); the transport seam deliberately has no
-//!    PR-list endpoint, so a CI-only change on an otherwise quiet PR is
-//!    picked up on the PR's next activity.
-//!
-//! # Poll-error semantics
-//!
-//! Each step fails soft: a failed fetch records the first error and the
-//! remaining steps still run. If any step failed, the result carries
-//! `poll_error` (the first error) and `next_cursor: None` — per the SPI
-//! contract the caller then ignores the triggers and retries with the
-//! previous cursor. That retry is safe by construction: trigger ids are
-//! deterministic and the CI baseline only advances with the cursor, so the
-//! retry re-derives exactly the same diff and ids.
-//!
-//! # Cursor encoding contract
-//!
-//! `PollCtx::cursor` / `PollResult::next_cursor` is one opaque string
-//! carrying the source's whole round state as JSON:
-//!
-//! ```json
-//! {
-//!   "since": "2026-01-02T03:04:05Z",
-//!   "ci": { "9": { "fingerprint": "a1..", "revision": 2, "failing": ["build"] } }
-//! }
-//! ```
-//!
-//! * `since` — the notifications watermark (RFC 3339). The next round passes
-//!   it to [`GitHubTransport::notifications`] and `issue_comments`; it is
-//!   advanced to the max `updated_at` seen among notifications.
-//! * `ci` — per-PR-number [`CiBaseline`] (decimal PR number as the key) from
-//!   the last fingerprint step.
-//!
-//! Parsing is defensive: a cursor that is not JSON, not an object, or whose
-//! baseline entries do not deserialize degrades to the fresh-state first
-//! poll (missing baselines re-establish silently via
-//! [`BaselineStep::Initial`]), never to a poll error. Deterministic trigger
-//! ids keep the resulting restart idempotent on everything else.
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -101,95 +16,36 @@ use crate::sources::{
     WorkSource,
 };
 
-/// The trigger-text budget (plan D4: ≤ 4,000 chars per trigger).
 const MAX_TRIGGER_TEXT: usize = 4_000;
 
-/// The injectable I/O seam of the GitHub source.
-///
-/// Every method takes and returns plain [`Value`]s shaped like the GitHub
-/// REST payloads named below — the transport owns auth, paging, rate-limit
-/// retry, and envelope unwrapping, and the source stays pure logic. This is
-/// what makes the poll round testable (the `FakeTransport` in this file's
-/// tests) and the adapter hostable behind any client.
-///
-/// Payload shapes (only the fields this adapter reads are listed; extra
-/// fields are ignored):
-///
-/// * `notifications` — array of `GET /notifications` items:
-///   `{ "id", "updated_at": RFC3339, "reason", "repository": { "full_name" },
-///   "subject": { "title", "url": ".../issues/42", "latest_comment_url",
-///   "type": "Issue" | "PullRequest" | ... } }`.
-/// * `issue` — one `GET /repos/{repo}/issues/{number}` object:
-///   `{ "id", "number", "title", "body", "state", "user": { "login", "type" },
-///   "created_at", "updated_at" }`.
-/// * `issue_comments` — array of `GET .../issues/{number}/comments` items:
-///   `{ "id", "body", "user": { "login", "type" }, "created_at",
-///   "updated_at" }`.
-/// * `pull` — one `GET /repos/{repo}/pulls/{number}` object:
-///   `{ "number", "title", "body", "state": "open"|"closed", "merged": bool,
-///   "user": { "login", "type" }, "head": { "ref", "sha",
-///   "repo": { "full_name" } }, "created_at", "updated_at" }`.
-/// * `pull_reviews` — array of `GET .../pulls/{number}/reviews` items:
-///   `{ "id", "state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED", "body",
-///   "user": { "login", "type" }, "submitted_at" }`.
-/// * `check_runs` — the flat array of check-run items for the sha (each
-///   transport unwraps the `GET .../commits/{sha}/check-runs` envelope):
-///   `{ "id", "name", "status": "queued"|"in_progress"|"completed",
-///   "conclusion": "success"|"failure"|"neutral"|"skipped"|...,
-///   "completed_at", "started_at" }`.
 #[async_trait::async_trait]
 pub trait GitHubTransport: Send + Sync {
-    /// Notifications for the authenticated account, optionally only those
-    /// updated at/after `since` (an RFC 3339 timestamp from the cursor).
     async fn notifications(&self, since: Option<&str>) -> Result<Vec<Value>, String>;
 
-    /// One issue (a PR is also an issue in GitHub's data model).
     async fn issue(&self, number: u64) -> Result<Value, String>;
 
-    /// The issue's (or PR's) comments, optionally only those updated at/after
-    /// `since`.
     async fn issue_comments(&self, number: u64, since: Option<&str>) -> Result<Vec<Value>, String>;
 
-    /// One pull request.
     async fn pull(&self, number: u64) -> Result<Value, String>;
 
-    /// The pull request's reviews, optionally only those newer than `since`.
     async fn pull_reviews(&self, number: u64, since: Option<&str>) -> Result<Vec<Value>, String>;
 
-    /// The check-runs on one head commit sha.
     async fn check_runs(&self, head_sha: &str) -> Result<Vec<Value>, String>;
 
-    /// The transport's suggested seconds between polls, or `None` to let the
-    /// scheduler fall back to [`GitHubSourceCfg::poll_seconds`].
     fn poll_interval_hint(&self) -> Option<u64>;
 }
 
-/// The GitHub source's own config schema (validated per source, plan D1).
-///
-/// Every field carries a serde default so stored configs stay readable as
-/// the schema grows (repo rule in `AGENTS.md`). The observation switches
-/// default to `true` — an instance with no explicit config observes the full
-/// stream, mirroring [`crate::engine::github::GitHubConfig`]'s
-/// `receive_all_*` defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct GitHubSourceCfg {
-    /// Seconds between poll rounds when the transport gives no hint.
     #[serde(default = "default_poll_seconds")]
     pub poll_seconds: u64,
-    /// Observe issue objects (kind `issue`, scope row `issues`).
     #[serde(default = "default_on")]
     pub observe_issues: bool,
-    /// Observe pull requests and their reviews (kinds `pull`/`pull_review`,
-    /// scope row `pulls`). CI fingerprinting rides on observed PR activity
-    /// (it needs the head sha), so this also gates CI indirectly.
     #[serde(default = "default_on")]
     pub observe_pulls: bool,
-    /// Observe issue/PR comments (kind `issue_comment`, scope row
-    /// `comments`).
     #[serde(default = "default_on")]
     pub observe_comments: bool,
-    /// Fingerprint CI check-runs of observed PRs (kind `ci`, scope row `ci`).
     #[serde(default = "default_on")]
     pub observe_ci: bool,
 }
@@ -214,33 +70,16 @@ impl Default for GitHubSourceCfg {
     }
 }
 
-/// The poll-driven GitHub [`WorkSource`] (plan D1/D2) over one repository.
-///
-/// See the module docs for the round semantics, the cursor contract, and the
-/// relationship to the webhook-path [`crate::engine::github::GitHubSource`].
 pub struct GitHubSource {
-    /// The observed repository as `owner/name`.
     repo: String,
-    /// The GitHub login the agent works as; drives mention addressing, bot
-    /// attestation ([`PullRef::is_agent_authored`]), and the default bot list.
     agent_login: String,
-    /// The injected I/O seam.
     transport: Arc<dyn GitHubTransport>,
-    /// This source's declared policy part (allowed logins, bots, cells).
     policy: SourcePolicyPart,
-    /// The validated per-instance config.
     cfg: GitHubSourceCfg,
-    /// The canonical instance id (`Trigger::source_id`); derived from the
-    /// repo so one deployment can observe several repos as distinct sources.
     source_id: String,
 }
 
 impl GitHubSource {
-    /// Build a source over `repo` (`owner/name`) acting as `agent_login`.
-    ///
-    /// The policy part starts from the defaults with the agent's own login
-    /// seeded into [`SourcePolicyPart::bots`] (its own events are bot events
-    /// by rule 1 of the gate); [`GitHubSource::with_policy`] replaces it.
     pub fn new(
         repo: impl Into<String>,
         agent_login: impl Into<String>,
@@ -264,14 +103,11 @@ impl GitHubSource {
         }
     }
 
-    /// Replace the declared policy part (allowed logins, bots, cells).
     pub fn with_policy(mut self, policy: SourcePolicyPart) -> Self {
         self.policy = policy;
         self
     }
 
-    /// Seconds the scheduler should wait between rounds: the transport's
-    /// hint when it has one, else [`GitHubSourceCfg::poll_seconds`].
     pub fn poll_interval_hint(&self) -> Option<u64> {
         Some(
             self.transport
@@ -280,18 +116,10 @@ impl GitHubSource {
         )
     }
 
-    /// The scope rule for one stream row (`"issues" | "pulls" | "comments" |
-    /// "ci"`): the row label is the stream name, and `observes_all`/`listened`
-    /// are the corresponding observe switch. Unknown rows are unlistened.
-    ///
-    /// The registry maps these stream rows onto the gate's admission table
-    /// when wiring, keyed by the trigger's meta `row` field.
     pub fn scope_for(&self, row: &str) -> ScopeRule {
         scope_of(&self.cfg, row)
     }
 
-    /// Turn a comment payload into a trigger (`None` when the payload lacks
-    /// a usable id/number).
     fn comment_trigger(&self, comment: &Value, number: u64, is_pull: bool) -> Option<Trigger> {
         let id = comment.get("id")?.as_u64()?;
         let login = str_at(comment, &["user", "login"]).unwrap_or("unknown");
@@ -318,7 +146,6 @@ impl GitHubSource {
         ))
     }
 
-    /// Turn an issue payload into a trigger.
     fn issue_trigger(&self, issue: &Value) -> Option<Trigger> {
         let number = issue.get("number")?.as_u64()?;
         let login = str_at(issue, &["user", "login"]).unwrap_or("unknown");
@@ -346,11 +173,6 @@ impl GitHubSource {
         ))
     }
 
-    /// Turn a pull-request payload into a trigger, embedding the
-    /// [`PullRef`] state facts (plan B7) into the meta.
-    ///
-    /// No claim decision is made here: that needs the ticket record
-    /// (see the module docs).
     fn pull_trigger(&self, pull: &Value) -> Option<Trigger> {
         let number = pull.get("number")?.as_u64()?;
         let login = str_at(pull, &["user", "login"]).unwrap_or("unknown");
@@ -397,7 +219,6 @@ impl GitHubSource {
         ))
     }
 
-    /// Turn a review payload into a trigger.
     fn review_trigger(&self, review: &Value, number: u64) -> Option<Trigger> {
         let id = review.get("id")?.as_u64()?;
         let login = str_at(review, &["user", "login"]).unwrap_or("unknown");
@@ -425,7 +246,6 @@ impl GitHubSource {
         ))
     }
 
-    /// Build the B7 CI trigger for one [`BaselineStep::Changed`].
     #[allow(clippy::too_many_arguments)]
     fn ci_trigger(
         &self,
@@ -472,8 +292,6 @@ impl GitHubSource {
         .with_at(at)
     }
 
-    /// The common trigger constructor: deterministic id, thread key, trust,
-    /// text budget (plan D4), and the `row`-tagged meta.
     #[allow(clippy::too_many_arguments)]
     fn trigger(
         &self,
@@ -507,14 +325,10 @@ impl GitHubSource {
         }
     }
 
-    /// Whether `login` is the agent identity this source works as.
     fn is_agent_login(&self, login: &str) -> bool {
         !self.agent_login.is_empty() && login == self.agent_login
     }
 
-    /// Expand one `PullRequest`-subject notification: fetch the pull, emit
-    /// the `pull` trigger plus its new comments and reviews, and register
-    /// the head sha for the CI step.
     async fn observe_pull(
         &self,
         number: u64,
@@ -555,11 +369,6 @@ impl GitHubSource {
             .await;
     }
 
-    /// Expand one `Issue`-subject notification: fetch the issue, emit its
-    /// new comments, and emit the `issue` trigger only when the issue's own
-    /// state changed — GitHub stamps `issue.updated_at` with the comment
-    /// time when a comment causes the update, so an issue update not
-    /// explained by any fetched comment is an issue-body/state change.
     async fn observe_issue(
         &self,
         number: u64,
@@ -588,8 +397,6 @@ impl GitHubSource {
         let issue_updated = str_at(&issue, &["updated_at"]);
         let comment_explains = match (issue_updated, &max_comment_updated) {
             (Some(issue_at), Some(comment_at)) => issue_at <= comment_at.as_str(),
-            // A missing timestamp cannot be explained — emit; the id stays
-            // deterministic and the callers dedupe.
             _ => false,
         };
         if !comment_explains {
@@ -599,8 +406,6 @@ impl GitHubSource {
         }
     }
 
-    /// Fetch and emit the new comments of one issue/PR number; returns the
-    /// max `updated_at` among them (for the issue-trigger heuristic).
     async fn observe_comments(
         &self,
         number: u64,
@@ -635,9 +440,6 @@ impl GitHubSource {
         max_updated
     }
 
-    /// Step one PR's CI baseline against the fresh check-runs of its head
-    /// sha (plan B7); emits a trigger only on [`BaselineStep::Changed`] and
-    /// stores the stepped baseline back into the cursor state.
     async fn ci_step(
         &self,
         number: u64,
@@ -704,27 +506,10 @@ impl GitHubSource {
     }
 }
 
-/// The thread key of one GitHub issue/PR number: `github:<number>`. Issues
-/// and PRs share one number space in GitHub's data model, so the key is
-/// unambiguous within the configured repo — and stable across restarts.
 fn thread_key(number: u64) -> ThreadKey {
     ThreadKey(format!("github:{number}"))
 }
 
-/// Boundary-safe `@mention` detection (case-insensitive) used for
-/// [`Addressing::Mention`].
-///
-/// `@{agent_login}` matches only when:
-///
-/// * the character before the `@` is not an email-ish word character
-///   (ASCII alphanumeric, `_`, `-`, or `.`) — so `x@agent` and
-///   `first.last@agent` are email addresses, not mentions; and
-/// * the character after the login is not a GitHub login character
-///   (ASCII alphanumeric, `_`, `-`) — so `@agentbot` is *not* a mention of
-///   `agent`.
-///
-/// A mention at the very start of the body, after whitespace, or inside
-/// brackets (`(@agent)`) matches. An empty body or login never matches.
 pub fn address_detection(body: &str, agent_login: &str) -> Addressing {
     if body.is_empty() || agent_login.is_empty() {
         return Addressing::None;
@@ -741,31 +526,23 @@ pub fn address_detection(body: &str, agent_login: &str) -> Addressing {
         if before_free && after_free {
             return Addressing::Mention;
         }
-        // Advance past the `@` (ASCII, so `at + 1` is a char boundary).
         start = at + 1;
     }
     Addressing::None
 }
 
-/// A character that, immediately before the `@`, makes it an email address
-/// rather than a mention.
 fn is_emailish_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
 }
 
-/// A character GitHub logins are made of; a login char right after the
-/// matched name means the mention names a longer login.
 fn is_login_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 
-/// Whether a GitHub actor is a bot: the login carries the `[bot]` suffix
-/// (App and Bot accounts) or the payload's `user.type` is `Bot`.
 pub fn login_is_bot(login: &str, user_type: Option<&str>) -> bool {
     login.ends_with("[bot]") || user_type.is_some_and(|t| t.eq_ignore_ascii_case("Bot"))
 }
 
-/// Trim a body to the plan D4 trigger-text budget on a char boundary.
 fn budget_text(body: &str) -> String {
     if body.chars().count() <= MAX_TRIGGER_TEXT {
         body.to_string()
@@ -774,15 +551,12 @@ fn budget_text(body: &str) -> String {
     }
 }
 
-/// Parse an RFC 3339 timestamp into epoch milliseconds (`0` when absent or
-/// malformed — the serde-default sentinel of [`Trigger::at`]).
 fn epoch_ms(timestamp: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .map(|t| t.timestamp_millis())
         .unwrap_or(0)
 }
 
-/// Read a nested string field (`["user"]["login"]` style) from a payload.
 fn str_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
     let mut current = value;
     for key in path {
@@ -791,8 +565,6 @@ fn str_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
     current.as_str()
 }
 
-/// Read the PR number out of a notification subject URL
-/// (`https://api.github.com/repos/o/r/issues/42` → `42`).
 fn number_from_url(url: &str) -> Option<u64> {
     url.rsplit('/')
         .find(|segment| !segment.is_empty())?
@@ -800,7 +572,6 @@ fn number_from_url(url: &str) -> Option<u64> {
         .ok()
 }
 
-/// Map a pull payload onto [`PullState`] (plan B7: merged beats closed).
 fn pull_state(pull: &Value) -> PullState {
     if pull.get("merged").and_then(Value::as_bool).unwrap_or(false) {
         PullState::Merged
@@ -812,13 +583,6 @@ fn pull_state(pull: &Value) -> PullState {
     }
 }
 
-/// Map one check-run payload onto a [`CheckStatus`].
-///
-/// Only `status == "completed"` consults the conclusion, and only the
-/// explicit `"failure"` conclusion enters the failing set: cancelled,
-/// timed-out, and unknown terminal conclusions degrade to
-/// [`CheckState::Pending`], which by the fingerprint algebra can never fire
-/// a trigger (conservative: no CI trigger without an explicit failure).
 fn check_from_json(run: &Value) -> Option<CheckStatus> {
     let name = str_at(run, &["name"])?.to_string();
     let state = if str_at(run, &["status"]) != Some("completed") {
@@ -836,15 +600,12 @@ fn check_from_json(run: &Value) -> Option<CheckStatus> {
     Some(CheckStatus { name, state })
 }
 
-/// Push a trigger unless this round already emitted its deterministic id.
 fn push_new(triggers: &mut Vec<Trigger>, seen: &mut HashSet<String>, trigger: Trigger) {
     if seen.insert(trigger.id.clone()) {
         triggers.push(trigger);
     }
 }
 
-/// The scope rule of one stream row under a config: `observes_all` and
-/// `listened` are the corresponding observe switch.
 fn scope_of(cfg: &GitHubSourceCfg, row: &str) -> ScopeRule {
     let observed = match row {
         "issues" => cfg.observe_issues,
@@ -860,10 +621,6 @@ fn scope_of(cfg: &GitHubSourceCfg, row: &str) -> ScopeRule {
     }
 }
 
-/// The aggregate scope of a whole instance: the rule of the first observed
-/// stream in the fixed `issues → pulls → comments → ci` order (each stream's
-/// own rule is available via [`GitHubSource::scope_for`]). A source that
-/// observes nothing is configured but unlistened.
 fn aggregate_scope(cfg: &GitHubSourceCfg) -> ScopeRule {
     for row in ["issues", "pulls", "comments", "ci"] {
         if scope_of(cfg, row).listened {
@@ -877,19 +634,13 @@ fn aggregate_scope(cfg: &GitHubSourceCfg) -> ScopeRule {
     }
 }
 
-/// The cursor's round state: the notifications watermark plus the per-PR CI
-/// baselines (see the module docs for the encoding contract).
 #[derive(Debug, Clone, Default)]
 struct CursorState {
-    /// The notifications watermark (`null` on the first poll).
     since: Option<String>,
-    /// The CI baseline per PR number (decimal key).
     ci: BTreeMap<String, CiBaseline>,
 }
 
 impl CursorState {
-    /// Parse the stored cursor defensively: anything that does not decode
-    /// into the documented shape degrades to the fresh first-poll state.
     fn parse(cursor: Option<&str>) -> Self {
         let Some(raw) = cursor else {
             return Self::default();
@@ -916,8 +667,6 @@ impl CursorState {
         Self { since, ci }
     }
 
-    /// Encode into the documented cursor JSON (the serialization of a
-    /// [`Value`]-shaped document cannot fail; the fallback keeps `{}`).
     fn encode(&self) -> String {
         let ci: BTreeMap<&String, Value> = self
             .ci
@@ -936,8 +685,6 @@ impl WorkSource for GitHubSource {
     }
 
     fn scope(&self, cfg: &SourceCfg) -> ScopeRule {
-        // The registry owns the validated config; a config that does not
-        // parse falls back to the defaults (never a panic, plan D1).
         let parsed: GitHubSourceCfg = serde_json::from_value(cfg.clone()).unwrap_or_default();
         aggregate_scope(&parsed)
     }
@@ -948,17 +695,12 @@ impl WorkSource for GitHubSource {
         let mut triggers: Vec<Trigger> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let mut error: Option<String> = None;
-        // (number, head sha) of every PR fetched this round, for the CI step.
         let mut pulls_seen: Vec<(u64, String)> = Vec::new();
         let mut max_updated: Option<String> = None;
 
-        // (a) Notifications → issue/PR/comment/review triggers.
         match self.transport.notifications(since.as_deref()).await {
             Ok(notifications) => {
                 for notification in &notifications {
-                    // The notifications stream is account-wide; keep only our
-                    // repo's items (defensively: a missing repo field falls
-                    // through for single-repo transports).
                     if let Some(repo) = str_at(notification, &["repository", "full_name"]) {
                         if repo != self.repo {
                             continue;
@@ -1003,7 +745,6 @@ impl WorkSource for GitHubSource {
                                 .await;
                             }
                         }
-                        // Releases, discussions, ... are not work triggers.
                         _ => {}
                     }
                 }
@@ -1013,7 +754,6 @@ impl WorkSource for GitHubSource {
             }
         }
 
-        // (b/c) CI fingerprint step for every PR observed this round (B7).
         if self.cfg.observe_ci {
             let mut baselines = std::mem::take(&mut state.ci);
             for (number, head_sha) in &pulls_seen {
@@ -1030,9 +770,6 @@ impl WorkSource for GitHubSource {
             state.ci = baselines;
         }
 
-        // (d) Cursor advance: only on a fully clean round (see the SPI
-        // contract on `PollResult::poll_error` — the caller retries the
-        // previous cursor and deterministic ids make that idempotent).
         if let Some(e) = error {
             return PollResult {
                 triggers,
@@ -1051,8 +788,6 @@ impl WorkSource for GitHubSource {
     }
 
     fn thread_of(&self, t: &Trigger) -> ThreadKey {
-        // Prefer the canonical recomputation from the payload's number; the
-        // embedded key is the fallback for triggers of other shapes.
         if let Some(number) = t.meta.get("number").and_then(Value::as_u64) {
             return thread_key(number);
         }
@@ -1067,9 +802,6 @@ impl WorkSource for GitHubSource {
     }
 
     fn environment(&self) -> Vec<EnvVar> {
-        // `PHOENIX_GITHUB_ACCOUNT` is the repository owner (the `owner`
-        // half of `owner/name`); the whole repo is the fallback when the
-        // name carries no slash.
         let account = match self.repo.split_once('/') {
             Some((owner, _)) if !owner.is_empty() => owner.to_string(),
             _ => self.repo.clone(),
@@ -1091,9 +823,6 @@ impl WorkSource for GitHubSource {
 }
 
 impl Trigger {
-    /// Overwrite the trigger timestamp — used by the CI trigger, whose
-    /// `at` comes from the check-run payloads rather than an `updated_at`
-    /// field.
     fn with_at(mut self, at: i64) -> Trigger {
         self.at = at;
         self
@@ -1107,13 +836,6 @@ mod tests {
     const REPO: &str = "acme/widgets";
     const AGENT: &str = "agentbot";
 
-    // ------------------------------------------------------------------
-    // FakeTransport: Vec/map-backed canned GitHub payloads.
-    // ------------------------------------------------------------------
-
-    /// A transport returning canned GitHub-shaped JSON. Map lookups that
-    /// miss return an error, which doubles as a knob for exercising the
-    /// poll-error paths.
     struct FakeTransport {
         notifications: Result<Vec<Value>, String>,
         issues: BTreeMap<u64, Value>,
@@ -1191,10 +913,6 @@ mod tests {
             self.hint
         }
     }
-
-    // ------------------------------------------------------------------
-    // Payload builders (GitHub REST shapes).
-    // ------------------------------------------------------------------
 
     fn notification(number: u64, subject_type: &str, updated: &str) -> Value {
         json!({
@@ -1274,19 +992,10 @@ mod tests {
         GitHubSource::new(REPO, AGENT, Arc::new(transport), GitHubSourceCfg::default())
     }
 
-    /// Kinds of the triggers a round produced.
     fn kinds(result: &PollResult) -> Vec<&str> {
         result.triggers.iter().map(|t| t.kind.as_str()).collect()
     }
 
-    // ------------------------------------------------------------------
-    // Round behavior.
-    // ------------------------------------------------------------------
-
-    /// A notification for a commented issue produces exactly the comment
-    /// trigger (the issue's own update is explained by the comment), with
-    /// the documented deterministic id, mention addressing, and thread key
-    /// — and re-polling the advanced cursor re-derives the same id.
     #[tokio::test]
     async fn notification_comment_trigger_is_deterministic_and_addresses() {
         let mut transport = FakeTransport::default();
@@ -1327,22 +1036,16 @@ mod tests {
         assert_eq!(trigger.meta["row"], "comments");
         assert_eq!(trigger.meta["number"], 7);
 
-        // Deterministic across rounds: the same native event re-derived on
-        // the next poll carries the same id (the caller dedupes on it).
         let second = source
             .poll(&PollCtx {
                 cursor: first.next_cursor.clone(),
             })
             .await;
         assert_eq!(second.triggers[0].id, trigger.id);
-        // The watermark advanced to the notification's updated_at.
         let cursor: Value = serde_json::from_str(first.next_cursor.as_deref().unwrap()).unwrap();
         assert_eq!(cursor["since"], "2026-01-02T03:04:05Z");
     }
 
-    /// An issue notification whose issue update is *not* explained by a
-    /// comment (issue.updated_at newer than every comment) emits the issue
-    /// trigger itself.
     #[tokio::test]
     async fn issue_trigger_fires_when_the_issue_itself_changed() {
         let mut transport = FakeTransport::default();
@@ -1371,8 +1074,6 @@ mod tests {
         assert_eq!(issue_trigger.meta["title"], "Issue #7");
     }
 
-    /// A bot comment is flagged as a bot via both detection channels and
-    /// carries `Trust::Machine`; a human stays `Trust::External`.
     #[tokio::test]
     async fn bot_comment_is_machine_authored() {
         let mut transport = FakeTransport::default();
@@ -1420,9 +1121,6 @@ mod tests {
         assert_eq!(human.trust, crate::sources::Trust::External);
     }
 
-    /// A `PullRequest` notification emits the pull trigger with the B7
-    /// state facts in the meta: state, merged flag, and the B1
-    /// `close_outcome` (`merged` / `closed` / `null` while open).
     #[tokio::test]
     async fn pr_trigger_carries_close_outcome_and_state_facts() {
         let mut merged_transport = FakeTransport::default();
@@ -1459,7 +1157,6 @@ mod tests {
             "first CI observation establishes the baseline silently"
         );
 
-        // Closed without merging → close_outcome "closed".
         let mut closed_transport = FakeTransport::default();
         closed_transport.notifications =
             Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
@@ -1479,7 +1176,6 @@ mod tests {
         assert_eq!(pull_trigger.meta["state"], "closed");
         assert_eq!(pull_trigger.meta["close_outcome"], "closed");
 
-        // The agent's own PR is attested as agent-authored in the PullRef.
         let mut agent_transport = FakeTransport::default();
         agent_transport.notifications =
             Ok(vec![notification(9, "PullRequest", "2026-01-02T03:04:05Z")]);
@@ -1500,13 +1196,8 @@ mod tests {
         assert_eq!(pull_trigger.meta["close_outcome"], Value::Null, "open PR");
     }
 
-    /// CI emits exactly one trigger when the failing set changes after
-    /// baseline — not on the first observation, and one per change. Each
-    /// round gets its own transport (the canned world is stateless); the
-    /// cursor carries the baseline across rounds.
     #[tokio::test]
     async fn ci_changed_emits_exactly_one_trigger() {
-        // A transport for one round over PR 9 with the given check outcomes.
         let round_transport = |checks: Vec<Value>| {
             let mut transport = FakeTransport::default();
             transport.notifications =
@@ -1522,13 +1213,11 @@ mod tests {
         };
         let failing_build = || vec![check_run("build", "completed", "failure")];
 
-        // Round 1: initial baseline — no CI trigger.
         let first = round_transport(failing_build())
             .poll(&PollCtx { cursor: None })
             .await;
         assert!(!kinds(&first).contains(&"ci"), "Initial emits nothing");
 
-        // Round 2: unchanged failing set — still nothing.
         let second = round_transport(failing_build())
             .poll(&PollCtx {
                 cursor: first.next_cursor.clone(),
@@ -1536,7 +1225,6 @@ mod tests {
             .await;
         assert!(!kinds(&second).contains(&"ci"), "Unchanged emits nothing");
 
-        // Round 3: the failing set grew — exactly one CI trigger.
         let third = round_transport(vec![
             check_run("build", "completed", "failure"),
             check_run("lint", "completed", "failure"),
@@ -1560,8 +1248,6 @@ mod tests {
         assert_eq!(ci.at, epoch_ms("2026-01-02T05:00:00Z"));
     }
 
-    /// CI unchanged across rounds emits no trigger (no flake-spam), while
-    /// the comment/pull traffic of the same rounds still flows.
     #[tokio::test]
     async fn ci_unchanged_emits_none() {
         let mut transport = FakeTransport::default();
@@ -1595,8 +1281,6 @@ mod tests {
         assert!(cursor.is_some());
     }
 
-    /// A full CI recovery (previous failing set non-empty, everything now
-    /// passes) is flagged as a recovery in the trigger meta.
     #[tokio::test]
     async fn ci_recovery_is_flagged_once_when_all_pass() {
         let round_transport = |checks: Vec<Value>| {
@@ -1627,13 +1311,10 @@ mod tests {
         assert_eq!(ci.meta["recovered"], json!(["build"]));
     }
 
-    /// Unwrap the single trigger of `kind` from a result.
     fn trigger_of_kind<'a>(result: &'a PollResult, kind: &str) -> Option<&'a Trigger> {
         result.triggers.iter().find(|t| t.kind == kind)
     }
 
-    /// Duplicate notifications within one round collapse onto one trigger
-    /// (the local seen-set), and the round's id matches the standalone id.
     #[tokio::test]
     async fn duplicate_notifications_dedupe_within_round() {
         let notification = notification(7, "Issue", "2026-01-02T03:04:05Z");
@@ -1653,12 +1334,6 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Error semantics.
-    // ------------------------------------------------------------------
-
-    /// A failed notifications step records the error, leaves the cursor
-    /// unadvanced, and the round is retried by the caller.
     #[tokio::test]
     async fn poll_error_keeps_cursor_and_collects_first_error() {
         let mut transport = FakeTransport::default();
@@ -1674,9 +1349,6 @@ mod tests {
         assert_eq!(result.next_cursor, None, "cursor advances only on success");
     }
 
-    /// A failed *step* does not abort the round: the pull trigger is still
-    /// collected while the comments error is recorded — but the cursor does
-    /// not advance (the SPI contract retries the previous one).
     #[tokio::test]
     async fn failed_step_runs_the_other_steps_and_records_the_first_error() {
         let mut transport = FakeTransport::default();
@@ -1685,7 +1357,6 @@ mod tests {
             9,
             pull(9, "prem", "open", false, "sha-a", "2026-01-02T03:04:00Z"),
         );
-        // comments/reviews lookups miss on purpose → both steps error.
         let source = source(transport);
 
         let result = source.poll(&PollCtx { cursor: None }).await;
@@ -1704,13 +1375,6 @@ mod tests {
         assert_eq!(result.next_cursor, None);
     }
 
-    // ------------------------------------------------------------------
-    // Cursor contract.
-    // ------------------------------------------------------------------
-
-    /// The cursor round-trips: `since` is the notifications watermark and
-    /// the per-PR CI baseline (with revision and failing set) survives
-    /// between rounds; a corrupted cursor degrades to the fresh state.
     #[tokio::test]
     async fn cursor_round_trips_through_json() {
         let round_transport = |checks: Vec<Value>| {
@@ -1737,8 +1401,6 @@ mod tests {
         assert_eq!(baseline.revision(), 1, "first observation");
         assert_eq!(baseline.failing(), &BTreeSet::from(["build".to_string()]));
 
-        // Round 2 with the round-tripped cursor keeps stepping (revision 2
-        // on the next change proves the baseline was really restored).
         let second = round_transport(vec![
             check_run("build", "completed", "failure"),
             check_run("lint", "completed", "failure"),
@@ -1757,12 +1419,10 @@ mod tests {
             &BTreeSet::from(["build".to_string(), "lint".to_string()])
         );
 
-        // Defensive parse: garbage degrades to the fresh first-poll state.
         let fresh = CursorState::parse(Some("not json at all"));
         assert!(fresh.since.is_none() && fresh.ci.is_empty());
         let fresh = CursorState::parse(Some("[1,2,3]"));
         assert!(fresh.since.is_none() && fresh.ci.is_empty());
-        // A cursor whose ci entries are malformed keeps the valid parts.
         let partial = CursorState::parse(Some(
             r#"{"since":"2026-01-03T00:00:00Z","ci":{"9":{"fingerprint":42},"8":null}}"#,
         ));
@@ -1770,37 +1430,23 @@ mod tests {
         assert!(partial.ci.is_empty(), "malformed baselines are dropped");
     }
 
-    // ------------------------------------------------------------------
-    // Addressing.
-    // ------------------------------------------------------------------
-
-    /// Boundary-safe `@login` detection: the exact login matches anywhere a
-    /// mention can start, but a longer login, an email, or a login char
-    /// suffix do not.
     #[test]
     fn address_detection_boundary_cases() {
         let mention = |body: &str| address_detection(body, "agent");
-        // Exact login.
         assert_eq!(mention("@agent"), Addressing::Mention);
         assert_eq!(mention("@agent help me"), Addressing::Mention);
-        // Case-insensitive.
         assert_eq!(mention("ping @Agent:"), Addressing::Mention);
-        // Boundary after: a longer login is a different account.
         assert_eq!(mention("@agentbot"), Addressing::None);
         assert_eq!(mention("hey @agent-bot"), Addressing::None);
         assert_eq!(mention("@agent_bot"), Addressing::None);
-        // Boundary before: email-ish.
         assert_eq!(mention("x@agent"), Addressing::None);
         assert_eq!(mention("first.last@agent"), Addressing::None);
         assert_eq!(mention("user-agent@agent.example.com"), Addressing::None);
-        // Legal mention starts.
         assert_eq!(mention("(@agent)"), Addressing::Mention);
         assert_eq!(mention("@agent."), Addressing::Mention);
         assert_eq!(mention("cc @agent and @agentbot"), Addressing::Mention);
-        // Empty inputs never match.
         assert_eq!(address_detection("", "agent"), Addressing::None);
         assert_eq!(address_detection("@agent", ""), Addressing::None);
-        // The full login matches itself even when it is a prefix of another.
         assert_eq!(
             address_detection("@agentbot hi", AGENT),
             Addressing::Mention
@@ -1811,15 +1457,8 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // SPI surface: scope, thread, policy, environment.
-    // ------------------------------------------------------------------
-
-    /// Scope rows are the four stream names, each observed exactly when its
-    /// switch is on; the aggregate rule picks the first observed stream.
     #[test]
     fn scope_rows_follow_observe_switches() {
-        // Defaults: everything observed, 60 s poll.
         let cfg = GitHubSourceCfg::default();
         assert_eq!(cfg.poll_seconds, 60);
         assert!(cfg.observe_issues && cfg.observe_pulls && cfg.observe_comments && cfg.observe_ci);
@@ -1831,12 +1470,10 @@ mod tests {
         assert!(source.scope_for("comments").observes_all);
         assert!(source.scope_for("ci").observes_all);
 
-        // The trait scope over the wire config picks the first observed row.
         let scope = source.scope(&serde_json::json!({}));
         assert_eq!(scope.row, "issues");
         assert!(scope.observes_all);
 
-        // Only CI observed: its row is the aggregate, everything else off.
         let scope = source.scope(&serde_json::json!({
             "observe_issues": false, "observe_pulls": false,
             "observe_comments": false, "observe_ci": true
@@ -1844,7 +1481,6 @@ mod tests {
         assert_eq!(scope.row, "ci");
         assert!(scope.observes_all);
 
-        // Per-kind rows under a partial config.
         let mut partial = FakeTransport::default();
         partial.hint = Some(30);
         let source = GitHubSource::new(
@@ -1862,7 +1498,6 @@ mod tests {
         assert!(!source.scope_for("issues").listened);
         assert!(source.scope_for("comments").listened);
         assert!(!source.scope_for("unknown").listened);
-        // The transport hint feeds the poll interval, else the cfg default.
         assert_eq!(source.poll_interval_hint(), Some(30));
         let hinted_off = GitHubSource::new(
             REPO,
@@ -1873,8 +1508,6 @@ mod tests {
         assert_eq!(hinted_off.poll_interval_hint(), Some(60));
     }
 
-    /// The thread of a trigger is recomputed canonically from its meta
-    /// number: `github:<number>`, stable across restarts.
     #[test]
     fn thread_of_is_canonical_from_meta_number() {
         let source = source(FakeTransport::default());
@@ -1886,21 +1519,16 @@ mod tests {
             source.thread_of(&trigger),
             ThreadKey("github:42".to_string())
         );
-        // Without a meta number the embedded thread key is the fallback.
         trigger.meta = Value::Null;
         trigger.thread_key = ThreadKey("github:7".to_string());
         assert_eq!(
             source.thread_of(&trigger),
             ThreadKey("github:7".to_string())
         );
-        // Neither: the empty default key.
         trigger.thread_key = ThreadKey::default();
         assert_eq!(source.thread_of(&trigger), ThreadKey::default());
     }
 
-    /// The policy part carries the agent login as a bot identity and is
-    /// replaceable via `with_policy`; the environment declares the renamed
-    /// DSH-style variables.
     #[test]
     fn policy_part_and_environment_declare_the_source() {
         let source = source(FakeTransport::default());
@@ -1940,8 +1568,6 @@ mod tests {
         assert_eq!(part.allowed.len(), 1);
     }
 
-    /// The source is object-safe as the SPI requires: holdable as
-    /// `Box<dyn WorkSource>` behind the registry.
     #[tokio::test]
     async fn works_through_dyn_work_source() {
         let mut transport = FakeTransport::default();
@@ -1958,25 +1584,17 @@ mod tests {
         assert_eq!(boxed.environment().len(), 2);
     }
 
-    // ------------------------------------------------------------------
-    // Pure helpers.
-    // ------------------------------------------------------------------
-
-    /// Text is budgeted to the plan D4 ceiling on a char boundary.
     #[test]
     fn trigger_text_is_budgeted() {
         assert_eq!(budget_text("short"), "short");
         let long = "e".repeat(MAX_TRIGGER_TEXT + 10);
         assert_eq!(budget_text(&long).chars().count(), MAX_TRIGGER_TEXT);
-        // Multibyte boundary: cut on chars, not bytes.
         let multibyte = "é".repeat(MAX_TRIGGER_TEXT + 3);
         let cut = budget_text(&multibyte);
         assert_eq!(cut.chars().count(), MAX_TRIGGER_TEXT);
         assert!(cut.ends_with('é'));
     }
 
-    /// Check-run payloads map conservatively: only explicit failures enter
-    /// the failing set; running, cancelled, and unknown states are pending.
     #[test]
     fn check_run_mapping_is_conservative() {
         let state = |status: &str, conclusion: &str| {
@@ -1989,19 +1607,16 @@ mod tests {
         assert_eq!(state("completed", "neutral"), CheckState::Neutral);
         assert_eq!(state("completed", "skipped"), CheckState::Skipped);
         assert_eq!(state("completed", "stale"), CheckState::Stale);
-        // Never fires: in-flight, cancelled, timed out, unknown.
         assert_eq!(state("in_progress", ""), CheckState::Pending);
         assert_eq!(state("queued", ""), CheckState::Pending);
         assert_eq!(state("completed", "cancelled"), CheckState::Pending);
         assert_eq!(state("completed", "timed_out"), CheckState::Pending);
         assert_eq!(state("completed", "mysterious"), CheckState::Pending);
-        // A run without a name is not a check.
         assert!(
             check_from_json(&json!({ "status": "completed", "conclusion": "failure" })).is_none()
         );
     }
 
-    /// Subject URLs yield their trailing numeric segment.
     #[test]
     fn subject_urls_yield_numbers() {
         assert_eq!(
@@ -2019,7 +1634,6 @@ mod tests {
         assert_eq!(number_from_url("no-number-here"), None);
     }
 
-    /// Merged beats closed in the state mapping (plan B7 reconciliation).
     #[test]
     fn pull_state_maps_merged_first() {
         assert_eq!(

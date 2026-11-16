@@ -1,43 +1,21 @@
-//! Speech: text-to-speech and speech-to-text.
-//!
-//! Both tools speak the OpenAI audio shape, which is the shape a locally hosted gateway
-//! (LocalAI, vLLM, faster-whisper) exposes too. The endpoint is operator configuration; the
-//! model never chooses where the audio goes.
-//!
-//! * `text_to_speech` posts `{model, input, voice, response_format}` and writes the returned
-//!   audio into the workspace. It never plays the file: an unattended turn must not take over
-//!   the machine's speakers.
-//! * `transcribe_audio` posts a multipart form with the audio file and returns the text.
-//!
-//! Both requests are bounded: a text is at most 4096 bytes, an audio file at most 25 MiB, and
-//! the response is read with a hard limit.
-
 use std::time::Duration;
 
 use phoenix_core::{RiskLevel, ToolSpec};
 use serde_json::{json, Value};
 
-/// The text-to-speech tool.
 pub const TTS_TOOL: &str = "text_to_speech";
-/// The speech-to-text tool.
 pub const STT_TOOL: &str = "transcribe_audio";
 
-/// The largest text spoken in one call.
 pub const MAX_SPEECH_CHARS: usize = 4_096;
-/// The largest audio file transcribed in one call.
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
-/// The largest response body read from an audio endpoint.
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
-/// The audio endpoint settings.
 #[derive(Debug, Clone)]
 pub struct AudioConfig {
-    /// The full text-to-speech URL, e.g. `https://api.openai.com/v1/audio/speech`.
     pub tts_endpoint: Option<String>,
     pub tts_model: String,
     pub tts_voice: String,
     pub tts_api_key: Option<String>,
-    /// The full transcription URL, e.g. `https://api.openai.com/v1/audio/transcriptions`.
     pub stt_endpoint: Option<String>,
     pub stt_model: String,
     pub stt_api_key: Option<String>,
@@ -57,7 +35,6 @@ impl Default for AudioConfig {
     }
 }
 
-/// The `text_to_speech` specification.
 pub fn tts_spec() -> ToolSpec {
     ToolSpec::new(
         TTS_TOOL,
@@ -74,7 +51,6 @@ pub fn tts_spec() -> ToolSpec {
     .with_categories(&["audio", "speech", "network"])
 }
 
-/// The `transcribe_audio` specification.
 pub fn stt_spec() -> ToolSpec {
     ToolSpec::new(
         STT_TOOL,
@@ -91,7 +67,6 @@ pub fn stt_spec() -> ToolSpec {
     .with_categories(&["audio", "speech", "network"])
 }
 
-/// The media type of an audio file, from its extension.
 pub fn audio_media_type(path: &std::path::Path) -> Option<&'static str> {
     let extension = path
         .extension()
@@ -108,7 +83,6 @@ pub fn audio_media_type(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
-/// The JSON body of a text-to-speech request.
 pub fn tts_body(model: &str, text: &str, voice: &str) -> Value {
     json!({
         "model": model,
@@ -118,9 +92,6 @@ pub fn tts_body(model: &str, text: &str, voice: &str) -> Value {
     })
 }
 
-/// Build a multipart form body. The returned content type carries the boundary.
-///
-/// Delegates to the workspace-canonical [`phoenix_utils::multipart::multipart_body`].
 pub fn multipart_body(
     boundary: &str,
     fields: &[(&str, &str)],
@@ -158,7 +129,6 @@ fn endpoint(config: &AudioConfig, tts: bool) -> Result<&str, String> {
         })
 }
 
-/// Speak a text and return the audio bytes.
 pub async fn synthesize(
     config: &AudioConfig,
     text: &str,
@@ -206,7 +176,6 @@ pub async fn synthesize(
     Ok(bytes.to_vec())
 }
 
-/// Transcribe an audio file.
 pub async fn transcribe(
     config: &AudioConfig,
     file_name: &str,
@@ -268,7 +237,6 @@ pub async fn transcribe(
     Ok(text.to_string())
 }
 
-/// The default workspace-relative output path for a speech file.
 pub fn default_speech_path() -> String {
     format!(
         ".phoenix/outputs/speech-{}.wav",

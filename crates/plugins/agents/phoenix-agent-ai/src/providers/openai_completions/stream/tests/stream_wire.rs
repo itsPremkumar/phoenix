@@ -1,22 +1,11 @@
-//! The wire-level pins: the request head the shared transport puts on
-//! the wire for a chat/completions POST. The JSON body carries exactly
-//! one `content-type: application/json` label, and a caller-configured
-//! content-type (`model.headers` or stream-options headers) still wins.
-
 use super::*;
 
 use std::net::SocketAddr;
 
-/// The known-green SSE script from the tier pins (a content chunk, a
-/// usage chunk, `[DONE]`): the stream completes so the head capture and
-/// the response both land in one test.
 fn tier_sse() -> String {
     format!("{TIERED_CONTENT_CHUNK}{USAGE_CHUNK}{DONE}")
 }
 
-/// Serve one SSE response for the provider's POST and hand the captured
-/// request head back to the caller (the same one-request mock-server
-/// harness as [`serve_sse`], plus the capture).
 async fn serve_sse_capturing_head(
     body: String,
 ) -> (SocketAddr, tokio::sync::oneshot::Receiver<String>) {
@@ -48,8 +37,6 @@ async fn serve_sse_capturing_head(
     (addr, head_rx)
 }
 
-/// Stream the provider against the mock to completion and return the
-/// request head it put on the wire.
 async fn stream_capture_head(
     model: Value,
     headers: Option<std::collections::HashMap<String, String>>,
@@ -89,20 +76,15 @@ async fn stream_capture_head(
         .to_string()
 }
 
-/// The values of one wire header, case-insensitive on the name (HTTP/1.1
-/// headers are case-insensitive; a duplicated header shows up twice).
 fn header_values(head: &str, name: &str) -> Vec<String> {
     head.lines()
-        .skip(1) // the request line: POST /chat/completions HTTP/1.1
+        .skip(1)
         .filter_map(|line| line.split_once(':'))
         .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
         .map(|(_, value)| value.trim().to_string())
         .collect()
 }
 
-/// The chat/completions POST carries exactly one
-/// `content-type: application/json` label; a strict OpenAI-compatible
-/// frontend 400s without it.
 #[tokio::test]
 async fn wire_carries_one_content_type_application_json() {
     let head = stream_capture_head(completions_model("gpt-5.5", "openai", 1.0, 1.0), None).await;
@@ -113,9 +95,6 @@ async fn wire_carries_one_content_type_application_json() {
     );
 }
 
-/// A caller-configured content-type (stream-options headers) still wins:
-/// the transport stamps its label only when the caller did not provide
-/// one, and it never duplicates the header.
 #[tokio::test]
 async fn wire_caller_content_type_override_wins() {
     let headers = std::collections::HashMap::from([(

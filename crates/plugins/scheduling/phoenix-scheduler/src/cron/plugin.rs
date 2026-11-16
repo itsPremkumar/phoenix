@@ -1,5 +1,3 @@
-//! Phoenix Cron Scheduler Plugin (`phoenix.cron`).
-
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 

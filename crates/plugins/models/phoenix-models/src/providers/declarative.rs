@@ -89,8 +89,6 @@ pub struct EnvVarConfig {
     pub required: bool,
     #[serde(default)]
     pub secret: bool,
-    /// Defaults to the value of `required` if not specified.
-    /// UIs may use this to feature this config value more prominently.
     pub primary: Option<bool>,
     pub description: Option<String>,
     pub default: Option<String>,
@@ -122,25 +120,13 @@ impl FromStr for ProviderEngine {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthConfig {
-    /// Executed directly, never through a shell, so `args` is never
-    /// shell-interpolated. For shell features, invoke an interpreter
-    /// explicitly, e.g. `command: "/bin/bash"`, `args: ["-c", "..."]`.
-    /// Bare names (no path separator) are resolved via `PATH`; paths are
-    /// resolved against `cwd`.
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
-    /// How long a fetched credential is cached before the command is re-run,
-    /// in seconds. `0` disables proactive refresh entirely — the command
-    /// only reruns reactively, after an auth failure (matches Codex's
-    /// `refresh_interval_ms: 0` convention).
     #[serde(default = "default_refresh_interval")]
     pub refresh_interval: u64,
-    /// Timeout for the command, in seconds. Defaults to 10s if unset.
     #[serde(default)]
     pub timeout_seconds: Option<u64>,
-    /// Working directory for the command, and the base a relative `command`
-    /// path is resolved against. Defaults to goose's current directory.
     #[serde(default)]
     pub cwd: Option<String>,
 }
@@ -160,7 +146,6 @@ pub struct DeclarativeProviderConfig {
     pub base_url: String,
     pub models: Vec<ModelInfo>,
     pub headers: Option<HashMap<String, String>>,
-    /// Overrides the default `agent-session-id` header name for session ID propagation.
     #[serde(default)]
     pub session_id_header_override: Option<String>,
     pub timeout_seconds: Option<u64>,
@@ -173,16 +158,8 @@ pub struct DeclarativeProviderConfig {
     pub base_path: Option<String>,
     #[serde(default)]
     pub env_vars: Option<Vec<EnvVarConfig>>,
-    /// Alternative to `api_key_env`: run a command to fetch/refresh the credential
-    /// instead of reading a static secret. Mutually exclusive with `api_key_env`.
     #[serde(default)]
     pub auth: Option<AuthConfig>,
-    /// Controls whether `fetch_supported_models` calls the provider's `/v1/models`
-    /// endpoint or returns the static `models` list directly.
-    ///
-    /// - `Some(false)` + non-empty `models`: return the static list; no API call.
-    ///   Construction fails if `models` is empty.
-    /// - `Some(true)` or `None`: try the API; fall back to `models` on 404.
     #[serde(default)]
     pub dynamic_models: Option<bool>,
     #[serde(default)]
@@ -195,7 +172,6 @@ pub struct DeclarativeProviderConfig {
     pub toolshim: bool,
     #[serde(default)]
     pub preserves_thinking: bool,
-    /// Enables Z.AI's `clear_thinking` field, which Anthropic does not support.
     #[serde(default)]
     pub emit_clear_thinking: bool,
     #[serde(default)]
@@ -210,7 +186,6 @@ pub fn should_preserve_thinking_by_default(engine: &ProviderEngine) -> bool {
     matches!(engine, ProviderEngine::OpenAI)
 }
 
-/// Deserialize an optional string, treating empty/whitespace-only values as None.
 fn deserialize_non_empty_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -232,8 +207,6 @@ impl DeclarativeProviderConfig {
         &self.models
     }
 
-    /// Errors if both `api_key_env` and `auth.command` are set; they're
-    /// alternative ways to authenticate and mutually exclusive.
     pub fn validate_auth(&self) -> anyhow::Result<()> {
         if self.auth.is_some() && !self.api_key_env.is_empty() {
             anyhow::bail!(

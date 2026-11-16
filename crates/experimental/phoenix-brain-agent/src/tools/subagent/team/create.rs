@@ -1,5 +1,3 @@
-//! team_create tool — spawn a named team of agents from a single command.
-
 use super::manager::TeamManager;
 use crate::tools::error::{Result, ToolError};
 use crate::tools::subagent::manager::{SubAgent, SubAgentManager};
@@ -11,7 +9,6 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// Tool that spawns a named team of sub-agents from a list of tasks.
 pub struct TeamCreateTool {
     subagent_manager: Arc<SubAgentManager>,
     team_manager: Arc<TeamManager>,
@@ -109,7 +106,6 @@ impl Tool for TeamCreateTool {
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
-        // Nesting enforcement (#1195), mirroring spawn_agent.
         if let Some(ref mgr) = context.subagent_manager
             && !mgr.nesting_allowed_for_session(context.session_id)
         {
@@ -168,9 +164,6 @@ impl Tool for TeamCreateTool {
                 .unwrap_or("team-member")
                 .to_string();
 
-            // Per-member capability grant (#1173): explicit read_only wins;
-            // a deprecated typed agent_type maps to its historical grant,
-            // loudly; unknown types fail closed for THIS member only.
             let member_read_only = match agent_def.get("read_only") {
                 Some(v) => Some(v.as_bool().ok_or_else(|| {
                     ToolError::InvalidInput(format!(
@@ -183,7 +176,6 @@ impl Tool for TeamCreateTool {
                 .get("agent_type")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            // Nesting grant (#1195): absent = true; non-boolean = hard error.
             let member_allow_nested = match agent_def.get("allow_nested") {
                 None => true,
                 Some(serde_json::Value::Bool(b)) => *b,
@@ -194,7 +186,6 @@ impl Tool for TeamCreateTool {
                 }
             };
 
-            // Brain pre-injection flag (#145): absent = false; non-boolean = hard error.
             let member_include_brain = match agent_def.get("include_brain") {
                 None => false,
                 Some(serde_json::Value::Bool(b)) => *b,
@@ -222,11 +213,6 @@ impl Tool for TeamCreateTool {
                 (None, None) => (false, None),
             };
 
-            // Per-member provider / model overrides (issue #152). Same
-            // precedence as spawn_agent: per-member > config > parent.
-            // Resolved here inside the loop so each team member can
-            // route to a different model in a single team_create call
-            // — that's the orchestration shape the issue requested.
             let member_provider = agent_def
                 .get("provider")
                 .and_then(|v| v.as_str())
@@ -239,8 +225,6 @@ impl Tool for TeamCreateTool {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
-            // Per-member > config, normalised the same way spawn resolves
-            // it (#1316).
             let child = super::super::provider_pair::child_pair(
                 &config,
                 member_provider.as_deref(),
@@ -249,7 +233,6 @@ impl Tool for TeamCreateTool {
             let model_override = child.model.clone();
             let effective_provider_name = child.provider.clone();
 
-            // Create session for this agent
             let session_service = crate::services::SessionService::new(service_context.clone());
             let child_session = session_service
                 .create_session(Some(format!("team:{}/{}", team_name, label)))
@@ -262,7 +245,6 @@ impl Tool for TeamCreateTool {
             let cancel_token = CancellationToken::new();
             let (input_tx, mut input_rx) = mpsc::unbounded_channel::<String>();
 
-            // Create provider — per-member override wins over config.
             let provider = if let Some(ref provider_name) = effective_provider_name {
                 match crate::provider::create_provider_by_name(&config, provider_name).await
                 {
@@ -320,10 +302,6 @@ impl Tool for TeamCreateTool {
 
             let child_service = Arc::new(child_service_builder);
 
-            // Typed preambles are gone (#1173, Proposal B): restricted
-            // members get one factual capability line, full members just the
-            // task.
-            // #145: stacked capability + lean context note.
             let full_prompt =
                 super::super::brain::child_prompt(read_only, member_include_brain, &prompt);
 
@@ -331,8 +309,6 @@ impl Tool for TeamCreateTool {
             let manager = self.subagent_manager.clone();
             let agent_id_clone = agent_id.clone();
             let model_clone = model_override.clone();
-            // Delivery identity (#1197): team members must wake the parent
-            // on completion, same contract as spawned agents.
             let parent_of_member = context.session_id;
             let member_label = label.clone();
 
@@ -354,10 +330,6 @@ impl Tool for TeamCreateTool {
                     match result {
                         Ok(response) => {
                             manager.update_output(&agent_id_clone, response.content.clone());
-                            // Natural completion (#1184), same rule as
-                            // spawn.rs: only a genuinely gated round keeps
-                            // waiting; a finished answer delivers instead of
-                            // parking the agent forever.
                             if response.stop_reason
                                 != Some(crate::provider::types::StopReason::ToolUse)
                             {
@@ -383,11 +355,6 @@ impl Tool for TeamCreateTool {
 
                             match next {
                                 Some(text) => {
-                                    // Flip back to Running so the in-memory
-                                    // state matches the round now in flight —
-                                    // without this a wait_agent during the new
-                                    // round reads the parked state and returns
-                                    // the PREVIOUS round's stale output (#1183).
                                     manager.mark_running_again(&agent_id_clone);
                                     current_prompt = text;
                                 }
@@ -410,7 +377,6 @@ impl Tool for TeamCreateTool {
                 );
             });
 
-            // Register in subagent manager
             self.subagent_manager.insert(SubAgent {
                 read_only,
                 include_brain: member_include_brain,
@@ -439,7 +405,6 @@ impl Tool for TeamCreateTool {
             ));
         }
 
-        // Register team
         self.team_manager
             .create_team(team_name.clone(), spawned_ids.clone());
 

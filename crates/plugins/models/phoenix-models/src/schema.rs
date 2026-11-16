@@ -1,59 +1,22 @@
-//! Tool schema normalization.
-//!
-//! A tool's JSON Schema arrives from somewhere else: an MCP server, a plugin, a declarative
-//! package. Those schemas are written against the whole JSON Schema specification, and
-//! providers accept different subsets of it. A schema with `$ref`, `oneOf` or
-//! `additionalProperties: false` can be perfectly valid and still be rejected by a
-//! provider with a terse "invalid schema" that names nothing.
-//!
-//! This module normalizes a schema into the subset a provider accepts, and — just as
-//! importantly — *reports* what it changed. A tool that lost its constraints is a tool
-//! that is now asking for something different, and the caller is entitled to know.
-//!
-//! The rules:
-//!
-//! * `$ref` is resolved against the document's own `$defs`/`definitions`, to a bounded
-//!   depth. A reference that cannot be resolved becomes an empty schema, never a dangling
-//!   pointer.
-//! * `oneOf`/`anyOf` collapse to the first branch for providers that accept only one.
-//! * `allOf` merges into the parent object.
-//! * Keywords the provider does not understand are removed: `title`, `examples`, `default`,
-//!   `deprecated`, `readOnly`, `writeOnly`, `$comment`, `contentMediaType` and
-//!   `contentEncoding`.
-//! * `additionalProperties` is removed for providers that reject it, and a `false` value is
-//!   removed everywhere — a provider that ignores it would otherwise let the model pass
-//!   fields the schema forbade.
-//! * The result is always an object schema: a provider that is handed a non-object
-//!   parameters schema rejects the whole request.
-
 use std::collections::BTreeSet;
 
 use phoenix_core::ProviderKind;
 use serde_json::{Map, Value};
 
-/// The maximum depth of `$ref` resolution.
 pub const MAX_REF_DEPTH: usize = 8;
 
-/// The maximum number of schema nodes visited while normalizing.
 pub const MAX_SCHEMA_NODES: usize = 512;
 
-/// What the normalizer changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NormalizationReport {
-    /// The keywords that were removed.
     pub removed_keywords: BTreeSet<String>,
-    /// The `$ref` pointers that were resolved.
     pub resolved_refs: Vec<String>,
-    /// The `oneOf`/`anyOf` branches that were collapsed.
     pub collapsed_branches: usize,
-    /// The `allOf` branches that were merged.
     pub merged_branches: usize,
-    /// The properties whose `additionalProperties: false` was dropped.
     pub dropped_strictness: usize,
 }
 
 impl NormalizationReport {
-    /// Whether anything changed.
     pub fn is_clean(&self) -> bool {
         self.removed_keywords.is_empty()
             && self.resolved_refs.is_empty()
@@ -62,7 +25,6 @@ impl NormalizationReport {
             && self.dropped_strictness == 0
     }
 
-    /// A one-line summary, for a log or an audit record.
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         if !self.removed_keywords.is_empty() {
@@ -98,9 +60,6 @@ impl NormalizationReport {
     }
 }
 
-/// Normalize a tool's input schema for a provider.
-///
-/// The result is always an object schema. The report says what changed.
 pub fn normalize(schema: &Value, provider: ProviderKind) -> (Value, NormalizationReport) {
     let mut report = NormalizationReport::default();
     let mut budget = MAX_SCHEMA_NODES;
@@ -123,9 +82,6 @@ pub fn normalize(schema: &Value, provider: ProviderKind) -> (Value, Normalizatio
             }
             (Value::Object(object), report)
         }
-        // A non-object schema is not usable as a tool's parameters, so it becomes an
-        // object with no properties. The caller's tool description still says what the
-        // tool does.
         _ => {
             report.removed_keywords.insert("<non-object schema>".into());
             (
@@ -136,10 +92,6 @@ pub fn normalize(schema: &Value, provider: ProviderKind) -> (Value, Normalizatio
     }
 }
 
-/// Normalize one schema node.
-///
-/// `root` is the whole document, because a `$ref` is resolved against the document's own
-/// definitions rather than against the node that holds the reference.
 fn normalize_node(
     schema: &Value,
     root: &Map<String, Value>,
@@ -157,7 +109,6 @@ fn normalize_node(
         return schema.clone();
     };
 
-    // `$ref` is resolved first, so the rest of the work sees the real schema.
     let mut source = object.clone();
     if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
         report.resolved_refs.push(reference.to_string());
@@ -166,8 +117,6 @@ fn normalize_node(
 
     let mut result = Map::new();
 
-    // `allOf` is merged into the parent, because most providers only understand one
-    // schema object per node.
     if let Some(branches) = source.get("allOf").and_then(Value::as_array) {
         report.merged_branches += branches.len();
         for branch in branches {
@@ -178,8 +127,6 @@ fn normalize_node(
         }
     }
 
-    // The type is taken first, so a branch that declares one is not overwritten by the
-    // parent's.
     if let Some(kind) = source.get("type") {
         result.insert("type".into(), kind.clone());
     }
@@ -212,14 +159,6 @@ fn normalize_node(
                 );
             }
             "oneOf" | "anyOf" => {
-                // A provider that understands one branch gets the *union* of the branches,
-                // not the first one. Dropping the other branches would narrow the schema
-                // the author wrote: a `oneOf: [string, number]` would become a string
-                // only, and the model could no longer pass a number.
-                //
-                // The union is permissive: the branches' properties are merged, and a
-                // property that every branch requires stays required. A branch-specific
-                // requirement is dropped, because the merged schema accepts any branch.
                 let branches = value.as_array().cloned().unwrap_or_default();
                 if branches.is_empty() {
                     continue;
@@ -235,7 +174,6 @@ fn normalize_node(
                 }
                 if let Some(union) = merge_branches(&merged) {
                     for (key, value) in union {
-                        // A branch's `type` is merged below; everything else is merged in.
                         if key == "type" {
                             continue;
                         }
@@ -249,9 +187,6 @@ fn normalize_node(
             "additionalProperties" => {
                 match value {
                     Value::Bool(false) => {
-                        // A provider that ignores the flag would let the model pass fields
-                        // the schema forbade, so the restriction is always dropped rather
-                        // than silently ignored.
                         report.dropped_strictness += 1;
                         report
                             .removed_keywords
@@ -274,16 +209,12 @@ fn normalize_node(
             | "exclusiveMinimum" | "exclusiveMaximum" | "minLength" | "maxLength" | "pattern"
             | "minItems" | "maxItems" | "uniqueItems" | "format" | "nullable" => {
                 if key == "exclusiveMinimum" || key == "exclusiveMaximum" {
-                    // The two forms of the exclusive bounds confuse several providers; the
-                    // ordinary bound is the safer approximation.
                     report.removed_keywords.insert(key.clone());
                     continue;
                 }
                 result.insert(key.clone(), value.clone());
             }
             "definitions" | "$defs" => {
-                // The definitions are only needed to resolve a reference, and the
-                // references are already resolved.
                 report.removed_keywords.insert(key.clone());
             }
             other => {
@@ -292,8 +223,6 @@ fn normalize_node(
         }
     }
 
-    // A provider that rejects `additionalProperties` never sees it: the restriction is
-    // dropped above, but the key may also arrive from a merged `allOf` branch.
     if !provider_accepts_additional_properties(provider) {
         result.remove("additionalProperties");
     }
@@ -301,17 +230,13 @@ fn normalize_node(
     Value::Object(result)
 }
 
-/// Whether a provider accepts `additionalProperties`.
 fn provider_accepts_additional_properties(provider: ProviderKind) -> bool {
-    // The OpenAI-compatible family and Anthropic both accept it; the stricter local
-    // runtimes do not.
     matches!(
         provider,
         ProviderKind::OpenAiCompatible | ProviderKind::Anthropic
     )
 }
 
-/// Keywords that carry no constraint and are safe to drop.
 fn is_annotation(key: &str) -> bool {
     matches!(
         key,
@@ -330,12 +255,6 @@ fn is_annotation(key: &str) -> bool {
     )
 }
 
-/// Merge the branches of a union into one permissive schema.
-///
-/// The result keeps every property any branch declares, and keeps a property required only
-/// when *every* branch requires it — a union accepts a value that satisfies any one of its
-/// branches, so a requirement that holds for one branch cannot be a requirement of the
-/// whole.
 fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>> {
     if branches.is_empty() {
         return None;
@@ -357,7 +276,6 @@ fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>>
     if !properties.is_empty() {
         merged.insert("properties".into(), Value::Object(properties));
     }
-    // The intersection of the required sets.
     let mut required: Option<Vec<String>> = None;
     for branch in branches {
         let names: Vec<String> = branch
@@ -387,7 +305,6 @@ fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>>
             );
         }
     }
-    // A description from any branch is worth keeping.
     if let Some(description) = branches
         .iter()
         .find_map(|branch| branch.get("description").cloned())
@@ -397,10 +314,6 @@ fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>>
     Some(merged)
 }
 
-/// The type a union's branches agree on, if they agree.
-///
-/// When the branches disagree there is no single type, so the merged schema carries none
-/// and accepts whatever the branches accept.
 fn union_type(branches: &[Map<String, Value>]) -> Option<Value> {
     let mut kind: Option<Value> = None;
     for branch in branches {
@@ -416,7 +329,6 @@ fn union_type(branches: &[Map<String, Value>]) -> Option<Value> {
     kind
 }
 
-/// Merge one schema object into another.
 fn merge_into(target: &mut Map<String, Value>, source: &Map<String, Value>) {
     for (key, value) in source {
         match key.as_str() {
@@ -442,8 +354,6 @@ fn merge_into(target: &mut Map<String, Value>, source: &Map<String, Value>) {
                     }
                 }
             }
-            // A branch's own type wins over the parent's: the branch is the more specific
-            // statement about what the value is.
             "type" => {
                 target.insert("type".to_string(), value.clone());
             }
@@ -454,7 +364,6 @@ fn merge_into(target: &mut Map<String, Value>, source: &Map<String, Value>) {
     }
 }
 
-/// Resolve a `$ref` against the document's own definitions.
 fn resolve_reference(
     reference: &str,
     root: &Map<String, Value>,
@@ -469,8 +378,6 @@ fn resolve_reference(
         match current.get(&segment) {
             Some(next) => current = next.clone(),
             None => {
-                // A dangling reference becomes an empty schema. It is never left as a
-                // pointer, because a provider that sees one rejects the whole request.
                 report.removed_keywords.insert(format!("$ref:{reference}"));
                 return Map::new();
             }
@@ -530,8 +437,6 @@ mod tests {
         });
         let (normalized, report) = normalize(&schema, ProviderKind::OpenAiCompatible);
         let value = &normalized["properties"]["value"];
-        // The branches disagree about the type, so the merged schema carries none: the
-        // model can still pass either, which is what the author wrote.
         assert!(value.get("type").is_none());
         assert_eq!(report.collapsed_branches, 1);
     }

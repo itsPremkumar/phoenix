@@ -1,93 +1,60 @@
-//! Deterministic inspection of a persisted Phoenix task plan.
-//!
-//! [`crate::flow`] reports the shape of an expression it has just compiled. This module answers
-//! the same questions about a plan that already exists in SQLite: which tasks are roots, how do
-//! branches join, what is on the critical path, which edges are still undecided and which nodes
-//! can no longer run. It performs no execution and no persistence, so the API, the CLI and the
-//! scheduler can all read the same analysis without a second source of truth.
-//!
-//! The graph model is deliberately independent of the storage rows: the caller maps persisted
-//! tasks and edges onto [`PlanNode`] and [`PlanEdge`], and this module only reasons about the
-//! resulting DAG. That keeps the analysis testable without a database and keeps the storage
-//! schema out of the orchestration contract.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 
-/// Upper bound on the number of task nodes in one inspected plan.
 pub const MAX_GRAPH_NODES: usize = 512;
-/// Upper bound on the number of dependency edges in one inspected plan.
 pub const MAX_GRAPH_EDGES: usize = 4096;
-/// Upper bound on the number of enumerated root-to-terminal paths.
 pub const MAX_REPORTED_PATHS: usize = 256;
-/// Upper bound on the generated DOT document.
 pub const MAX_DOT_BYTES: usize = 256 * 1024;
 
-/// A task of the inspected plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanNode {
     pub id: String,
     pub title: String,
     pub role: Option<String>,
-    /// Persisted task state, e.g. `pending`, `running`, `completed`, `failed`, `skipped`.
     pub state: String,
     pub assigned_bot: Option<String>,
     pub attempts: i64,
 }
 
-/// Persisted branch decision of one conditional edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EdgeOutcome {
-    /// The condition selected the branch.
     Taken,
-    /// The condition rejected the branch.
     Rejected,
-    /// The source task has not finished, so the condition was not evaluated yet.
     Undecided,
 }
 
-/// A dependency edge of the inspected plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanEdge {
     pub from: String,
     pub to: String,
-    /// Bounded, declarative condition text. `None` marks an unconditional edge.
     pub condition: Option<String>,
     pub outcome: Option<EdgeOutcome>,
 }
 
 impl PlanEdge {
-    /// Whether the edge carries a branch condition.
     pub fn is_conditional(&self) -> bool {
         self.condition.is_some()
     }
 }
 
-/// Task states that satisfy a dependency without a branch condition.
 const SATISFIED_STATES: [&str; 2] = ["completed", "skipped"];
 
-/// Counted task states in the inspected plan.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphProgress {
-    /// Number of tasks per persisted state.
     pub by_state: BTreeMap<String, usize>,
     pub completed: usize,
     pub failed: usize,
     pub skipped: usize,
     pub running: usize,
     pub pending: usize,
-    /// Tasks whose every incoming branch was rejected, so they can no longer run.
     pub blocked: usize,
-    /// Tasks whose prerequisites are satisfied right now.
     pub ready: usize,
-    /// Conditional edges whose source task has not finished yet.
     pub undecided_edges: usize,
 }
 
-/// Structural report of one inspected plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphAnalysis {
     pub node_count: usize,
@@ -97,20 +64,15 @@ pub struct GraphAnalysis {
     pub topological_layers: Vec<Vec<String>>,
     pub paths: Vec<Vec<String>>,
     pub paths_truncated: bool,
-    /// The longest dependency chain in the plan. Its length bounds the plan's runtime.
     pub critical_path: Vec<String>,
     pub critical_path_length: usize,
-    /// Tasks that can run right now.
     pub ready_nodes: Vec<String>,
-    /// Tasks that can no longer run because every incoming branch was rejected.
     pub blocked_nodes: Vec<String>,
     pub progress: GraphProgress,
-    /// Graphviz DOT rendering of the plan.
     pub dot: String,
     pub dot_truncated: bool,
 }
 
-/// A plan and its structural report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanGraph {
     pub nodes: Vec<PlanNode>,
@@ -118,11 +80,6 @@ pub struct PlanGraph {
     pub analysis: GraphAnalysis,
 }
 
-/// Analyze a persisted plan.
-///
-/// The plan must be a DAG: a cycle is reported as an error instead of being silently pruned,
-/// because Phoenix validates the DAG when the plan is written and a cycle here means the
-/// persisted rows disagree with that validation.
 pub fn analyze_plan(nodes: &[PlanNode], edges: &[PlanEdge]) -> Result<PlanGraph> {
     if nodes.is_empty() || nodes.len() > MAX_GRAPH_NODES {
         return Err(invalid(format!(
@@ -187,7 +144,6 @@ pub fn analyze_plan(nodes: &[PlanNode], edges: &[PlanEdge]) -> Result<PlanGraph>
         .filter_map(|(node, targets)| targets.is_empty().then_some(node.clone()))
         .collect::<Vec<_>>();
 
-    // Kahn layering also proves the plan is acyclic.
     let mut frontier = roots.clone();
     let mut remaining = indegree.clone();
     let mut layers: Vec<Vec<String>> = Vec::new();
@@ -275,13 +231,6 @@ fn build_incoming(edges: &[PlanEdge]) -> BTreeMap<String, Vec<PlanEdge>> {
     incoming
 }
 
-/// Split the tasks into the ones that can run now and the ones that can no longer run.
-///
-/// A task with conditional edges waits for every incoming branch decision: it becomes ready when
-/// all of them are decided and at least one was taken, and blocked when all of them were
-/// rejected. A task with unconditional edges waits for every source task to have completed or
-/// been skipped. A task that already reached a terminal state is never reported, because it
-/// cannot run again and its branch outcome is already recorded.
 fn partition_readiness(
     nodes: &[PlanNode],
     incoming: &BTreeMap<String, Vec<PlanEdge>>,
@@ -334,7 +283,6 @@ fn partition_readiness(
     (ready, blocked)
 }
 
-/// Task states after which a task cannot run again.
 fn is_terminal_state(state: &str) -> bool {
     matches!(
         state,
@@ -342,10 +290,6 @@ fn is_terminal_state(state: &str) -> bool {
     )
 }
 
-/// The longest dependency chain, which bounds how long the plan can take.
-///
-/// Only unconditional dependencies extend the chain: a conditional branch may never be taken, so
-/// it is not guaranteed serial work.
 fn longest_chain(order: &[String], incoming: &BTreeMap<String, Vec<PlanEdge>>) -> Vec<String> {
     let mut best_length: BTreeMap<String, usize> = BTreeMap::new();
     let mut best_end = String::new();
@@ -368,7 +312,6 @@ fn longest_chain(order: &[String], incoming: &BTreeMap<String, Vec<PlanEdge>>) -
     if best_end.is_empty() {
         return Vec::new();
     }
-    // Walk the chain backwards through the longest unconditional predecessor.
     let mut chain = vec![best_end.clone()];
     let mut current = best_end;
     loop {
@@ -455,11 +398,9 @@ fn collect_paths(
     path.pop();
 }
 
-/// Render the plan as a Graphviz DOT document.
 fn render_dot(nodes: &[PlanNode], edges: &[PlanEdge]) -> (String, bool) {
     let mut dot = String::from("digraph phoenix_plan {\n");
     for node in nodes {
-        // The label is escaped field by field so the DOT newline escape survives.
         let label = format!("{}\\n{}", dot_escape(&node.title), dot_escape(&node.state));
         dot.push_str(&format!(
             "  \"{}\" [label=\"{}\"];\n",
@@ -593,7 +534,6 @@ mod tests {
             conditional("rejected", "join", Some(EdgeOutcome::Rejected)),
         ];
         let graph = analyze_plan(&nodes, &edges).unwrap();
-        // Only the taken branch can run; the join still waits for an undecided edge.
         assert_eq!(graph.analysis.ready_nodes, ["taken"]);
         assert!(graph.analysis.blocked_nodes.is_empty());
         assert_eq!(graph.analysis.progress.undecided_edges, 1);

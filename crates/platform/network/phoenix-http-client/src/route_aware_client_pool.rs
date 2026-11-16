@@ -44,11 +44,6 @@ enum SelectedTlsBackend {
     RustlsFallback,
 }
 
-/// Reuses transport clients by resolved route while selecting a route for every request URL.
-///
-/// Resolves the initial route from the complete input URL, before reqwest handles URL credentials.
-/// Redirects are followed through the pool as new requests, so
-/// each hop gets its own route decision while connections are still reused by route.
 #[derive(Clone)]
 pub struct RouteAwareClientPool {
     http_client_factory: HttpClientFactory,
@@ -71,7 +66,6 @@ impl fmt::Debug for RouteAwareClientPool {
     }
 }
 
-/// Error returned when selecting a route or constructing its pooled HTTP client.
 #[derive(Debug, thiserror::Error)]
 pub enum RouteAwareClientPoolError {
     #[error("failed to resolve the outbound proxy route: {0}")]
@@ -82,7 +76,6 @@ pub enum RouteAwareClientPoolError {
     BuildTask(#[source] tokio::task::JoinError),
 }
 
-/// Error returned while building, routing, or sending a route-aware request.
 #[derive(Debug, thiserror::Error)]
 pub enum RouteAwareRequestError {
     #[error(transparent)]
@@ -102,7 +95,6 @@ pub enum RouteAwareRequestError {
 }
 
 impl RouteAwareRequestError {
-    /// Classifies transport, proxy, and certificate failures without exposing request details.
     pub fn failure_class(&self) -> Option<RouteFailureClass> {
         if self.is_timeout() {
             return Some(RouteFailureClass::ConnectTimeout);
@@ -190,9 +182,6 @@ impl RouteAwareRequestError {
         }
     }
 
-    /// Removes a request URL from the underlying transport error before it is logged or returned.
-    ///
-    /// Use this for requests whose URL can contain credentials, such as signed blob uploads.
     pub fn without_url(self) -> Self {
         match self {
             Self::Request(error) => Self::Request(error.without_url()),
@@ -214,28 +203,21 @@ impl RouteAwareClientPool {
         self.http_client_factory.allows_system_proxy_fallback()
     }
 
-    /// Changes routing while preserving transport settings and clients cached by resolved route.
     pub fn with_outbound_proxy_policy(mut self, policy: OutboundProxyPolicy) -> Self {
         self.http_client_factory = self.http_client_factory.with_outbound_proxy_policy(policy);
         self
     }
 
-    /// Exposes the ordinary request builder while sending through this policy-aware pool.
     pub fn into_client(self) -> HttpClient {
         HttpClient {
             backend: HttpClientBackend::Routed(Arc::new(self)),
         }
     }
 
-    /// Creates a pool with the shared default HTTP transport settings.
     pub fn new(http_client_factory: HttpClientFactory, route_class: ClientRouteClass) -> Self {
         Self::with_builder(http_client_factory, route_class, HttpClientBuilder::new())
     }
 
-    /// Creates a pool that returns redirect responses without following them.
-    ///
-    /// This applies both when reqwest owns redirect handling and when the pool follows redirects
-    /// manually so each hop can receive its own proxy-route decision.
     pub fn new_without_redirects(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -247,7 +229,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Creates a no-redirect pool without request URL or response-header diagnostics.
     pub fn new_without_redirects_or_request_logging(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -261,9 +242,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Creates a pool whose clients limit only connection establishment.
-    ///
-    /// The timeout applies to every client built for a resolved route, including redirect hops.
     pub fn with_connect_timeout(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -276,7 +254,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Configures protocol-specific transport behavior without bypassing destination checks.
     pub fn with_builder(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -295,7 +272,6 @@ impl RouteAwareClientPool {
         }
     }
 
-    /// Builds the first transport now so fixed-destination callers still receive setup errors.
     #[cfg(windows)]
     pub(crate) fn with_builder_and_initial_route(
         http_client_factory: HttpClientFactory,
@@ -313,8 +289,6 @@ impl RouteAwareClientPool {
         Ok(pool)
     }
 
-    /// Starts a new account-scoped operation while sharing the existing connection cache.
-    /// Capture this before resolving credentials or reading account-specific content.
     pub fn for_current_account(&self) -> Self {
         let mut pool = self.clone();
         pool.http_client_factory = pool.http_client_factory.clone().with_network_policy(
@@ -326,17 +300,11 @@ impl RouteAwareClientPool {
         pool
     }
 
-    /// Retries recognized TLS protocol-negotiation failures once using rustls.
-    ///
-    /// Successful fallback is remembered for each HTTPS origin and resolved outbound route.
-    /// Rustls clients are reused across fallback destinations that share a route, while other
-    /// destinations retain the existing transport-default backend.
     pub fn with_tls_backend_fallback(mut self) -> Self {
         self.rustls_clients = Some(RustlsClientCache::default());
         self
     }
 
-    /// Creates a pool with the shared defaults but without URL or response-header diagnostics.
     pub fn new_without_request_logging(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -348,22 +316,16 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Preserves the legacy custom-CA fallback for transport-default proxy routes.
-    ///
-    /// Use this only when migrating a client that already continued with system roots after a
-    /// custom-CA construction failure. System-proxy routes still propagate construction errors.
     pub fn with_legacy_custom_ca_fallback(mut self) -> Self {
         self.custom_ca_fallback = CustomCaFallback::LegacyTransportDefault;
         self
     }
 
-    /// Preserves the legacy sandbox client's direct routing and custom-CA fallback.
     pub fn with_legacy_direct_proxy_and_custom_ca_fallback(mut self) -> Self {
         self.custom_ca_fallback = CustomCaFallback::LegacyDirect;
         self
     }
 
-    /// Creates a pool that retains the Cloudflare cookies required by ChatGPT endpoints.
     pub fn with_chatgpt_cloudflare_cookies(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -375,7 +337,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Creates a pool with ChatGPT Cloudflare cookies and default headers on every route.
     pub fn with_chatgpt_cloudflare_cookies_and_default_headers(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -390,8 +351,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Creates a no-redirect pool that retains the Cloudflare cookies required by ChatGPT
-    /// endpoints.
     pub fn with_chatgpt_cloudflare_cookies_without_redirects(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -405,7 +364,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Creates a no-redirect ChatGPT Cloudflare-cookie pool without request diagnostics.
     pub fn with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -420,7 +378,6 @@ impl RouteAwareClientPool {
         )
     }
 
-    /// Creates a ChatGPT Cloudflare-cookie pool without URL or response-header diagnostics.
     pub fn with_chatgpt_cloudflare_cookies_without_request_logging(
         http_client_factory: HttpClientFactory,
         route_class: ClientRouteClass,
@@ -517,7 +474,6 @@ impl RouteAwareClientPool {
         let pool = self.clone();
         let build_route = route.clone();
         let client = tokio::task::spawn_blocking(move || {
-            // A timed-out caller must not release the slot or discard a successful build.
             let _build_permit = build_permit;
             let client = match (
                 pool.http_client_factory.outbound_proxy_policy(),

@@ -1,42 +1,9 @@
-//! Structural code search: a symbol and call-edge graph built from the parse tree.
 #![allow(unused_variables, dead_code)]
-//!
-//! Phoenix's `code_index` tool answers "where is this defined?" with a **regex** over
-//! the sources. A regex finds a line that looks like a definition; it cannot answer
-//! "who calls this?", and it misses a definition whose signature is split across
-//! lines, inside a macro, or written in a style the heuristic does not recognise.
-//!
-//! This crate parses the sources instead. For each file it records:
-//!
-//! * the **symbols** — the functions, types, traits, classes, constants and modules,
-//!   with their signature, their container and the line range they cover;
-//! * the **call edges** — who calls what, with the file and the line of the call;
-//! * the **imports** — what the file depends on.
-//!
-//! With that, "who calls `foo`?" is a lookup rather than a guess, and "find the
-//! duplicate implementations" is a comparison of the graph rather than of the text.
-//!
-//! # The languages
-//!
-//! Rust, Python, JavaScript, TypeScript and Go. A file whose language is not
-//! recognised is skipped rather than mis-parsed: a wrong answer is worse than no answer.
-//!
-//! # What the walk does *not* do
-//!
-//! * **It does not resolve names.** An edge says "this text calls that text". Turning
-//!   that into "this function calls that function" needs type information, and a graph
-//!   that pretends to have it is worse than one that does not.
-//! * **It does not index a function body.** The graph holds the *shape* of the code, not
-//!   its contents, so a graph of a large repository stays small enough to keep in memory.
-//! * **It does not count enum-variant constructors as calls.** `Some(x)`, `Ok(x)` and
-//!   `Err(e)` are not function calls, and treating them as such buries the real edges
-//!   in noise.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-/// The languages the graph understands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -48,7 +15,6 @@ pub enum Language {
 }
 
 impl Language {
-    /// The language of a path, when it is one of the supported ones.
     pub fn of(path: &str) -> Option<Self> {
         let extension = path.rsplit('.').next()?.to_ascii_lowercase();
         Some(match extension.as_str() {
@@ -61,7 +27,6 @@ impl Language {
         })
     }
 
-    /// The language's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Language::Rust => "rust",
@@ -73,7 +38,6 @@ impl Language {
     }
 }
 
-/// What a symbol is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolKind {
@@ -92,7 +56,6 @@ pub enum SymbolKind {
 }
 
 impl SymbolKind {
-    /// The kind's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             SymbolKind::Function => "function",
@@ -111,51 +74,33 @@ impl SymbolKind {
     }
 }
 
-/// A definition found in a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Symbol {
-    /// The defined name.
     pub name: String,
     pub kind: SymbolKind,
-    /// The file the symbol is in.
     pub path: String,
-    /// The one-based line the definition starts on.
     pub line: usize,
-    /// The one-based line the definition ends on.
     pub end_line: usize,
-    /// The declaration, as the source wrote it.
     pub signature: String,
-    /// The enclosing type or module, when the symbol has one.
     pub container: Option<String>,
-    /// The documentation comment above the definition.
     pub doc: Option<String>,
 }
 
-/// A call: the caller and the callee.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CallEdge {
-    /// The name of the calling function.
     pub caller: String,
-    /// The name of the called function.
     pub callee: String,
-    /// The file the call is in.
     pub path: String,
-    /// The one-based line of the call.
     pub line: usize,
 }
 
-/// An import.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
-    /// The imported path, as written.
     pub target: String,
-    /// The file the import is in.
     pub path: String,
-    /// The one-based line of the import.
     pub line: usize,
 }
 
-/// Everything one file contributes to the graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileGraph {
     pub symbols: Vec<Symbol>,
@@ -163,40 +108,32 @@ pub struct FileGraph {
     pub imports: Vec<Import>,
 }
 
-/// The whole graph.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeGraph {
-    /// The per-file graphs, keyed by path.
     pub files: HashMap<String, FileGraph>,
 }
 
 impl CodeGraph {
-    /// An empty graph.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add a file's contribution.
     pub fn add(&mut self, path: &str, graph: FileGraph) {
         self.files.insert(path.to_string(), graph);
     }
 
-    /// The number of files in the graph.
     pub fn file_count(&self) -> usize {
         self.files.len()
     }
 
-    /// The number of symbols in the graph.
     pub fn symbol_count(&self) -> usize {
         self.files.values().map(|file| file.symbols.len()).sum()
     }
 
-    /// The number of call edges in the graph.
     pub fn edge_count(&self) -> usize {
         self.files.values().map(|file| file.calls.len()).sum()
     }
 
-    /// Every symbol, in file order.
     pub fn symbols(&self) -> Vec<&Symbol> {
         let mut paths: Vec<&String> = self.files.keys().collect();
         paths.sort();
@@ -206,7 +143,6 @@ impl CodeGraph {
             .collect()
     }
 
-    /// The symbols whose name matches, case-insensitively.
     pub fn find_symbols(&self, name: &str, kind: Option<SymbolKind>) -> Vec<&Symbol> {
         let needle = name.to_ascii_lowercase();
         self.symbols()
@@ -218,11 +154,6 @@ impl CodeGraph {
             .collect()
     }
 
-    /// The callers of a function.
-    ///
-    /// The answer is the set of edges whose callee matches, grouped by the caller. The
-    /// edges are *textual* matches: the graph does not resolve names, so a caller may
-    /// be a different function that happens to share the name.
     pub fn callers_of(&self, name: &str) -> Vec<&CallEdge> {
         let needle = name.to_ascii_lowercase();
         let mut edges: Vec<&CallEdge> = self
@@ -235,7 +166,6 @@ impl CodeGraph {
         edges
     }
 
-    /// The callees of a function.
     pub fn callees_of(&self, name: &str) -> Vec<&CallEdge> {
         let needle = name.to_ascii_lowercase();
         let mut edges: Vec<&CallEdge> = self
@@ -248,10 +178,6 @@ impl CodeGraph {
         edges
     }
 
-    /// The definitions of a name that appear in more than one file.
-    ///
-    /// This is the "find the duplicate implementations" question, answered by the graph
-    /// rather than by a text search.
     pub fn duplicates(&self, name: &str) -> Vec<&Symbol> {
         let needle = name.to_ascii_lowercase();
         let mut found: Vec<&Symbol> = self
@@ -263,7 +189,6 @@ impl CodeGraph {
         found
     }
 
-    /// The importers of a path.
     pub fn importers_of(&self, target: &str) -> Vec<&Import> {
         let needle = target.to_ascii_lowercase();
         let mut imports: Vec<&Import> = self
@@ -277,22 +202,14 @@ impl CodeGraph {
     }
 }
 
-/// The names that look like calls but are not.
 const NOT_CALLS: &[&str] = &["Some", "None", "Ok", "Err"];
 
-/// The name a call expression refers to.
-///
-/// A receiver-qualified call is normalised to the bare method name: `store.insert(..)`
-/// becomes `insert`. The receiver is a local variable that carries no lookup value, and
-/// the callers-of query searches by the bare name.
 pub fn callee_name(text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
-    // The argument list is not part of the name.
     let text = text.split('(').next().unwrap_or(text).trim();
-    // A path call keeps its full path (`Arc::new`); a method call loses the receiver.
     let name = match text.rsplit_once('.') {
         Some((_receiver, method)) => method,
         None => text,
@@ -301,7 +218,6 @@ pub fn callee_name(text: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    // A generic argument list is not part of the name.
     let name = name.split('<').next().unwrap_or(name);
     if NOT_CALLS.contains(&name) {
         return None;
@@ -309,7 +225,6 @@ pub fn callee_name(text: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// Extract the graph of one file.
 pub fn extract(path: &str, source: &str) -> Option<FileGraph> {
     let language = Language::of(path)?;
     let mut parser = tree_sitter::Parser::new();
@@ -336,10 +251,7 @@ pub fn extract(path: &str, source: &str) -> Option<FileGraph> {
     Some(graph)
 }
 
-/// The documentation comment above a node, when there is one.
 fn doc_above(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
-    // The comment is the previous sibling, or — when the node is the first child — the
-    // previous sibling of the parent.
     let previous = node.prev_sibling().or_else(|| {
         let parent = node.parent()?;
         parent.prev_sibling()
@@ -369,7 +281,6 @@ fn doc_above(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// The declaration text of a node, on one line.
 fn signature_of(node: tree_sitter::Node<'_>, source: &str) -> String {
     let start = node.start_position().row;
     let end = node.end_position().row;
@@ -378,8 +289,6 @@ fn signature_of(node: tree_sitter::Node<'_>, source: &str) -> String {
             .unwrap_or_default()
             .to_string()
     } else {
-        // A multi-line declaration is trimmed to its first line: the full text would
-        // blow up the graph for no benefit.
         source
             .lines()
             .nth(start)
@@ -390,7 +299,6 @@ fn signature_of(node: tree_sitter::Node<'_>, source: &str) -> String {
     text.chars().take(240).collect()
 }
 
-/// Walk the tree, recording the symbols and the calls.
 fn walk(
     node: tree_sitter::Node<'_>,
     source: &str,
@@ -578,7 +486,6 @@ fn walk(
                 is_definition = true;
             }
             "lexical_declaration" | "variable_declaration" => {
-                // A `const foo = () => {}` is a function, and a very common one.
                 if let Some(declared) = arrow_function_declarator(node, source) {
                     symbol_kind = SymbolKind::Function;
                     name = Some(declared);
@@ -680,7 +587,6 @@ fn walk(
                 container: container.clone(),
                 doc: doc_above(node, source),
             });
-            // A definition is also a scope: the calls inside it belong to it.
             stack.push(name);
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
@@ -713,13 +619,7 @@ fn walk(
     }
 }
 
-/// The name of a `const` that holds a function.
-///
-/// A `const foo = () => {}` is a function, and a very common one. The declarator's name
-/// is what the graph records; the value is only used to recognise the shape.
 fn arrow_function_declarator(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
-    // The declarator is a named field in some grammars and an unnamed child in others,
-    // so both are tried.
     let declarator = match node.child_by_field_name("declarator") {
         Some(declarator) => declarator,
         None => {
@@ -744,15 +644,10 @@ fn arrow_function_declarator(node: tree_sitter::Node<'_>, source: &str) -> Optio
         .map(|value| value.to_string())
 }
 
-/// The limits an index pass respects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IndexLimits {
-    /// The largest number of files to read.
     pub max_files: usize,
-    /// The largest a file may be, in bytes. A file past the limit is skipped: a
-    /// generated file can be megabytes of noise.
     pub max_file_bytes: usize,
-    /// How deep the directory walk goes.
     pub max_depth: usize,
 }
 
@@ -766,7 +661,6 @@ impl Default for IndexLimits {
     }
 }
 
-/// The directories a walk skips.
 const SKIPPED: &[&str] = &[
     ".git",
     "target",
@@ -786,10 +680,6 @@ const SKIPPED: &[&str] = &[
     ".vscode",
 ];
 
-/// Index a set of directories.
-///
-/// The walk skips the build and version-control directories, because a graph of a
-/// repository should be a graph of its *source*, not of its dependencies.
 pub fn index(roots: &[std::path::PathBuf], limits: IndexLimits) -> CodeGraph {
     let mut graph = CodeGraph::new();
     for root in roots {
@@ -798,7 +688,6 @@ pub fn index(roots: &[std::path::PathBuf], limits: IndexLimits) -> CodeGraph {
     graph
 }
 
-/// Index one directory.
 fn index_directory(
     directory: &std::path::PathBuf,
     limits: IndexLimits,

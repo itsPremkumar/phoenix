@@ -1,5 +1,3 @@
-//! SurrealDB persistence for cross-session presence and messaging.
-
 use crate::{
     CrossSessionRepository, MessageStatus, PeerResolution, SessionInputReceipt, SessionMessageRow,
     SessionPeerRow,
@@ -65,8 +63,6 @@ impl SurrealCrossSessionRepository {
     }
 
     fn id(&self, table: &str, logical: &str) -> RecordId {
-        // The local operator's records keep their readable key; every other owner
-        // gets a hashed one, so two owners cannot collide on the same logical name.
         let key = if self.owner_id == crate::LOCAL_OWNER_SCOPE {
             logical.to_string()
         } else {

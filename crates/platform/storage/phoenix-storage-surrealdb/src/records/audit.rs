@@ -1,5 +1,3 @@
-//! Cursor-addressable audit event record types.
-
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

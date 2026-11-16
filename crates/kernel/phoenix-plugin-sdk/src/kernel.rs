@@ -1,12 +1,3 @@
-//! The plugin kernel: the three seams every plugin contribution goes through.
-//!
-//! A plugin does not touch a registry directly. It records a **reversible effect**, subscribes
-//! to a **typed event**, or takes a **capability seam** role. Unmount runs all three so a plugin
-//! that forgets to clean up still cannot leave listeners, seam bindings, or disposers behind.
-//!
-//! The kernel owns no database, no network client and no process launcher. It is bookkeeping
-//! and dispatch only, which is why a linked plugin can be given it without widening authority.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +6,6 @@ use crate::{
     PluginError, SeamRegistry, UnwindReport,
 };
 
-/// Handle to the host's effect journal, event bus and seam registry.
 #[derive(Clone)]
 pub struct PluginKernel {
     pub effects: Arc<EffectJournal>,
@@ -38,7 +28,6 @@ impl PluginKernel {
         }
     }
 
-    /// Build a kernel whose bookkeeping ceilings are explicit.
     pub fn with_limits(
         effect_limits: EffectLimits,
         event_limits: EventLimits,
@@ -50,7 +39,6 @@ impl PluginKernel {
         })
     }
 
-    /// Record one reversible registration.
     pub fn record(
         &self,
         plugin: &str,
@@ -61,11 +49,6 @@ impl PluginKernel {
         self.effects.record(plugin, kind, label, disposer)
     }
 
-    /// Release every role and registration one plugin holds.
-    ///
-    /// Effects run first: their disposers may still need the seam binding or listener they are
-    /// reversing to be visible. Seam roles are released next, then listeners, which are pure
-    /// bookkeeping and need no disposer.
     pub async fn release_plugin(&self, plugin: &str, budget: Duration) -> KernelRelease {
         let effects = self.effects.unwind_plugin(plugin, budget).await;
         let seams = self.seams.release_plugin(plugin);
@@ -79,19 +62,15 @@ impl PluginKernel {
     }
 }
 
-/// The complete outcome of releasing one plugin from the kernel.
 #[derive(Debug, Clone)]
 pub struct KernelRelease {
     pub plugin: String,
     pub effects: UnwindReport,
-    /// Seams whose provider or consumer role was removed.
     pub seams: Vec<String>,
-    /// Event listeners removed.
     pub listeners: usize,
 }
 
 impl KernelRelease {
-    /// True when no effect failed to dispose and nothing was left behind.
     pub fn is_clean(&self) -> bool {
         self.effects.is_clean()
     }

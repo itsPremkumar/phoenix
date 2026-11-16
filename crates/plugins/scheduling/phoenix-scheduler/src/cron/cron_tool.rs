@@ -1,15 +1,3 @@
-//! The `cron_manage` tool: how the agent schedules its own work.
-//!
-//! A scheduled job is a schedule, a prompt and a delivery target. The scheduler
-//! evaluates the schedule, creates a thread and runs the prompt through the same agent
-//! loop an operator would drive — there is no privileged path, so a scheduled job has
-//! exactly the tools and the budget an interactive turn has.
-//!
-//! The important detail is the **read-back**: when a job is created, the tool returns
-//! the next few fire times in the job's own timezone. Day-of-week is the one field
-//! where a plausible-looking expression means something other than what the author
-//! intended, and reading the times back is the cheapest guard against it.
-
 use chrono::Utc;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
@@ -17,7 +5,6 @@ use serde_json::{json, Value};
 use crate::cron::CronSchedule;
 use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, NewCronJob, Store};
 
-/// The catalog entry for the scheduler tool.
 pub fn cron_manage_spec() -> ToolSpec {
     ToolSpec::new(
         "cron_manage",
@@ -76,7 +63,6 @@ pub fn cron_manage_spec() -> ToolSpec {
     .with_categories(&["scheduler", "system"])
 }
 
-/// The tool's arguments.
 #[derive(Debug, Clone, Default)]
 pub struct CronArguments {
     pub action: String,
@@ -92,7 +78,6 @@ pub struct CronArguments {
 }
 
 impl CronArguments {
-    /// Read the arguments, rejecting anything unexpected.
     pub fn parse(arguments: &Value) -> Result<Self, String> {
         let object = arguments
             .as_object()
@@ -133,12 +118,10 @@ impl CronArguments {
     }
 }
 
-/// The actions the tool understands.
 pub const CRON_ACTIONS: &[&str] = &[
     "list", "create", "update", "delete", "enable", "disable", "run_now", "status",
 ];
 
-/// Run a `cron_manage` action.
 pub async fn execute_cron_manage(
     store: &Store,
     arguments: &CronArguments,
@@ -160,7 +143,6 @@ pub async fn execute_cron_manage(
     }
 }
 
-/// List the scheduled jobs.
 async fn list_jobs(store: &Store) -> ToolOutput {
     let jobs = match store.list_cron_jobs(200).await {
         Ok(jobs) => jobs,
@@ -187,7 +169,6 @@ async fn list_jobs(store: &Store) -> ToolOutput {
     ToolOutput::ok(lines.join("\n")).with_structured(structured)
 }
 
-/// The status of one job.
 async fn status(store: &Store, arguments: &CronArguments) -> ToolOutput {
     let Some(job_id) = arguments.job_id.as_deref() else {
         return ToolOutput::error("`job_id` is required for this action");
@@ -231,7 +212,6 @@ async fn status(store: &Store, arguments: &CronArguments) -> ToolOutput {
     ToolOutput::ok(lines.join("\n")).with_structured(structured)
 }
 
-/// Create a scheduled job.
 async fn create_job(
     store: &Store,
     arguments: &CronArguments,
@@ -306,7 +286,6 @@ async fn create_job(
     ToolOutput::ok(lines.join("\n")).with_structured(structured)
 }
 
-/// Change a scheduled job.
 async fn update_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
     let Some(job_id) = arguments.job_id.as_deref() else {
         return ToolOutput::error("`job_id` is required for this action");
@@ -323,7 +302,6 @@ async fn update_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
     if let Some(session_mode) = arguments.session_mode.clone() {
         update.session_mode = Some(session_mode);
     }
-    // A new expression means a new schedule, so the next fire time has to be recomputed.
     if let Some(expression) = arguments.expression.as_deref() {
         let existing = match store.get_cron_job(job_id).await {
             Ok(Some(job)) => job,
@@ -358,7 +336,6 @@ async fn update_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
     }
 }
 
-/// Delete a scheduled job.
 async fn delete_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
     let Some(job_id) = arguments.job_id.as_deref() else {
         return ToolOutput::error("`job_id` is required for this action");
@@ -370,7 +347,6 @@ async fn delete_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
     }
 }
 
-/// Enable or disable a scheduled job.
 async fn set_enabled(store: &Store, arguments: &CronArguments, enabled: bool) -> ToolOutput {
     let Some(job_id) = arguments.job_id.as_deref() else {
         return ToolOutput::error("`job_id` is required for this action");
@@ -394,7 +370,6 @@ async fn set_enabled(store: &Store, arguments: &CronArguments, enabled: bool) ->
     }
 }
 
-/// Run a scheduled job now, without waiting for its schedule.
 async fn run_now(store: &Store, arguments: &CronArguments) -> ToolOutput {
     let Some(job_id) = arguments.job_id.as_deref() else {
         return ToolOutput::error("`job_id` is required for this action");
@@ -404,8 +379,6 @@ async fn run_now(store: &Store, arguments: &CronArguments) -> ToolOutput {
         Ok(None) => return ToolOutput::error(format!("no scheduled job with id {job_id:?}")),
         Err(error) => return ToolOutput::error(error.to_string()),
     };
-    // The run is dispatched by the scheduler loop, which owns the agent runtime. The tool
-    // marks the job so the next tick picks it up immediately.
     let next = crate::cron::CronSchedule::parse(&job.expression, &job.timezone)
         .ok()
         .and_then(|schedule| schedule.next_after(Utc::now()))
@@ -432,7 +405,6 @@ async fn run_now(store: &Store, arguments: &CronArguments) -> ToolOutput {
     }
 }
 
-/// The JSON view of a job.
 fn job_to_json(job: &CronJobRow) -> Value {
     json!({
         "id": job.id,

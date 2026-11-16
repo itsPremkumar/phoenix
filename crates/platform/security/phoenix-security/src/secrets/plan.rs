@@ -1,10 +1,7 @@
-//! The plan file: its shape, its validation and its references.
-
 use serde::{Deserialize, Serialize};
 
 use crate::secrets::{is_forbidden_segment, MAX_PLAN_TARGETS};
 
-/// Errors raised while validating a plan.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
     #[error("the plan version {0} is not supported")]
@@ -45,15 +42,11 @@ pub enum PlanError {
     ProviderDeletedAndWritten(String),
 }
 
-/// Where a credential comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefSource {
-    /// An environment variable.
     Env,
-    /// A file on disk.
     File,
-    /// A value written into the plan itself.
     Inline,
 }
 
@@ -67,17 +60,13 @@ impl RefSource {
     }
 }
 
-/// A reference to a credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretRef {
-    /// Where the credential comes from.
     pub source: RefSource,
-    /// The environment variable name, the file path, or the literal value.
     pub id: String,
 }
 
 impl SecretRef {
-    /// Build a reference to an environment variable.
     pub fn env(name: impl Into<String>) -> Self {
         Self {
             source: RefSource::Env,
@@ -85,7 +74,6 @@ impl SecretRef {
         }
     }
 
-    /// Build a reference to a file.
     pub fn file(path: impl Into<String>) -> Self {
         Self {
             source: RefSource::File,
@@ -93,7 +81,6 @@ impl SecretRef {
         }
     }
 
-    /// Build a reference to a literal value.
     pub fn inline(value: impl Into<String>) -> Self {
         Self {
             source: RefSource::Inline,
@@ -101,7 +88,6 @@ impl SecretRef {
         }
     }
 
-    /// A human-readable description of the reference.
     pub fn describe(&self) -> String {
         match self.source {
             RefSource::Env => format!("env:{}", self.id),
@@ -110,7 +96,6 @@ impl SecretRef {
         }
     }
 
-    /// Resolve the reference to its value.
     pub fn resolve(&self) -> Result<String, PlanError> {
         let value = match self.source {
             RefSource::Env => std::env::var(&self.id).unwrap_or_default(),
@@ -126,26 +111,15 @@ impl SecretRef {
         })
     }
 
-    /// Check that the reference resolves, without returning the value.
     pub fn check(&self) -> Result<(), PlanError> {
         self.resolve().map(|_| ())
     }
 }
 
-/// What a target writes into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TargetType {
-    /// A provider API key in the local credential store.
-    ///
-    /// The path is `providers.<provider>`, and the value is what `phoenix-auth:<provider>`
-    /// resolves to.
     #[serde(rename = "auth-store.apiKey")]
     AuthStoreApiKey,
-    /// A value in a dotenv file.
-    ///
-    /// The path is `dotenv.<name>` and the `file` field names the file. The file is a
-    /// separate field on purpose: a file path may itself contain dots, and a dot path
-    /// cannot carry one unambiguously.
     #[serde(rename = "dotenv.value")]
     DotenvValue,
 }
@@ -158,9 +132,6 @@ impl TargetType {
         }
     }
 
-    /// The path shape this target type accepts.
-    ///
-    /// `AuthStoreApiKey` takes `providers.<provider>`; `DotenvValue` takes `dotenv.<name>`.
     fn accepts_path(&self, segments: &[&str]) -> bool {
         match self {
             TargetType::AuthStoreApiKey => segments.len() == 2 && segments[0] == "providers",
@@ -168,7 +139,6 @@ impl TargetType {
         }
     }
 
-    /// The provider id the path names, if the path names one.
     fn provider_from_path(&self, segments: &[&str]) -> Option<String> {
         match self {
             TargetType::AuthStoreApiKey if segments.len() == 2 => Some(segments[1].to_string()),
@@ -177,32 +147,22 @@ impl TargetType {
     }
 }
 
-/// One target of a plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanTarget {
-    /// The kind of target.
     #[serde(rename = "type")]
     pub target_type: TargetType,
-    /// The dotted path of the target.
     pub path: String,
-    /// The path split into segments. It must agree with `path` when it is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_segments: Option<Vec<String>>,
-    /// The provider the target belongs to, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
-    /// The file the target writes into, for a `dotenv.value` target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// Where the credential comes from.
-    ///
-    /// The field is named `ref` in the file format, which is the reference's name for it.
     #[serde(rename = "ref")]
     pub reference: SecretRef,
 }
 
 impl PlanTarget {
-    /// The path segments of the target.
     pub fn segments(&self) -> Vec<String> {
         match &self.path_segments {
             Some(segments) => segments.clone(),
@@ -214,7 +174,6 @@ impl PlanTarget {
         }
     }
 
-    /// Check the target on its own.
     pub fn validate(&self) -> Result<(), PlanError> {
         if self.path.trim().is_empty() {
             return Err(PlanError::EmptyPath(self.path.clone()));
@@ -228,7 +187,6 @@ impl PlanTarget {
                 return Err(PlanError::ForbiddenSegment(segment.clone()));
             }
         }
-        // The declared segments must be exactly the path's segments.
         if let Some(declared) = &self.path_segments {
             let normalized: Vec<String> = declared
                 .iter()
@@ -272,25 +230,16 @@ impl PlanTarget {
     }
 }
 
-/// A credential plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
-    /// The plan format version.
     #[serde(default = "default_version")]
     pub version: u32,
-    /// The plan protocol version.
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u32,
-    /// The targets of the plan.
     #[serde(default)]
     pub targets: Vec<PlanTarget>,
-    /// The reference providers the plan introduces.
-    ///
-    /// A provider is a named way of reading a credential. Phoenix ships two: `env` and
-    /// `file`. A plan may not introduce a new kind, so this map only names the two.
     #[serde(default)]
     pub provider_upserts: BTreeMap<String, String>,
-    /// The reference providers the plan removes.
     #[serde(default)]
     pub provider_deletes: Vec<String>,
 }
@@ -306,7 +255,6 @@ fn default_protocol_version() -> u32 {
 use std::collections::BTreeMap;
 
 impl Plan {
-    /// Read a plan from a file.
     pub fn read(path: &std::path::Path) -> Result<Self, PlanError> {
         let metadata = std::fs::metadata(path)
             .map_err(|error| PlanError::NotAPlan(format!("{}: {error}", path.display())))?;
@@ -324,16 +272,11 @@ impl Plan {
         })
     }
 
-    /// Parse a plan from a string.
     pub fn parse(text: &str) -> Result<Self, PlanError> {
         serde_json::from_str(text)
             .map_err(|error| PlanError::NotAPlan(format!("not a valid plan: {error}")))
     }
 
-    /// Check the whole plan.
-    ///
-    /// Every target is checked, and every reference is resolved, before anything is written.
-    /// A plan that fails here writes nothing.
     pub fn validate(&self) -> Result<(), PlanError> {
         if self.version != 1 {
             return Err(PlanError::UnsupportedVersion(self.version));
@@ -357,15 +300,12 @@ impl Plan {
                 }
             }
         }
-        // The references are checked last, so a malformed target is reported before a
-        // missing environment variable.
         for target in &self.targets {
             target.reference.check()?;
         }
         Ok(())
     }
 
-    /// The targets that write into the credential store.
     pub fn auth_store_targets(&self) -> Vec<&PlanTarget> {
         self.targets
             .iter()
@@ -373,7 +313,6 @@ impl Plan {
             .collect()
     }
 
-    /// The targets that write into a dotenv file.
     pub fn dotenv_targets(&self) -> Vec<&PlanTarget> {
         self.targets
             .iter()
@@ -548,8 +487,6 @@ mod tests {
 
     #[test]
     fn a_plan_round_trips_through_its_json_form() {
-        // The target type names are part of the file format, so they must survive a
-        // write-and-read cycle exactly.
         let plan = Plan {
             version: 1,
             protocol_version: 1,
@@ -577,7 +514,6 @@ mod tests {
         let text = serde_json::to_string_pretty(&plan).unwrap();
         assert!(text.contains("auth-store.apiKey"));
         assert!(text.contains("dotenv.value"));
-        // The reference field is named `ref` in the file format.
         assert!(text.contains("\"ref\""));
         let parsed = Plan::parse(&text).unwrap();
         assert_eq!(parsed, plan);
@@ -585,7 +521,6 @@ mod tests {
 
     #[test]
     fn the_file_format_is_the_one_the_documentation_shows() {
-        // A plan written by hand, in the documented shape, must parse.
         let text = r#"{
           "version": 1,
           "protocolVersion": 1,

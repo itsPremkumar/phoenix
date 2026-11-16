@@ -1,8 +1,3 @@
-//! Traits in Swiftide allow for easy extendability
-//!
-//! All steps defined in the indexing pipeline and the generic transformers can also take a
-//! trait. To bring your own transformers, models and loaders, all you need to do is implement the
-//! trait and it should work out of the box.
 use crate::Embeddings;
 use crate::node::{Chunk, Node};
 use crate::{
@@ -17,7 +12,6 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 pub use dyn_clone::DynClone;
-/// All traits are easily mockable under tests
 #[cfg(feature = "test-utils")]
 #[doc(hidden)]
 use mockall::{mock, predicate::str};
@@ -25,14 +19,12 @@ use schemars::{JsonSchema, schema_for};
 use serde::de::DeserializeOwned;
 
 #[async_trait]
-/// Transforms single nodes into single nodes
 pub trait Transformer: Send + Sync + DynClone {
     type Input: Chunk;
     type Output: Chunk;
 
     async fn transform_node(&self, node: Node<Self::Input>) -> Result<Node<Self::Output>>;
 
-    /// Overrides the default concurrency of the pipeline
     fn concurrency(&self) -> Option<usize> {
         None
     }
@@ -111,8 +103,6 @@ impl<I: Chunk, O: Chunk> Transformer for &dyn Transformer<Input = I, Output = O>
 }
 
 #[async_trait]
-/// Use a closure as a transformer
-// TODO: Find a way to make this work with full generics
 impl<F> Transformer for F
 where
     F: Fn(Node<String>) -> Result<Node<String>> + Send + Sync + Clone,
@@ -126,15 +116,12 @@ where
 }
 
 #[async_trait]
-/// Transforms batched single nodes into streams of nodes
 pub trait BatchableTransformer: Send + Sync + DynClone {
     type Input: Chunk;
     type Output: Chunk;
 
-    /// Transforms a batch of nodes into a stream of nodes
     async fn batch_transform(&self, nodes: Vec<Node<Self::Input>>) -> IndexingStream<Self::Output>;
 
-    /// Overrides the default concurrency of the pipeline
     fn concurrency(&self) -> Option<usize> {
         None
     }
@@ -144,7 +131,6 @@ pub trait BatchableTransformer: Send + Sync + DynClone {
         name.split("::").last().unwrap_or(name)
     }
 
-    /// Overrides the default batch size of the pipeline
     fn batch_size(&self) -> Option<usize> {
         None
     }
@@ -173,7 +159,6 @@ mock! {
     }
 }
 #[async_trait]
-/// Use a closure as a batchable transformer
 impl<F> BatchableTransformer for F
 where
     F: Fn(Vec<Node<String>>) -> IndexingStream<String> + Send + Sync + Clone,
@@ -235,23 +220,11 @@ impl<I: Chunk, O: Chunk> BatchableTransformer for &dyn BatchableTransformer<Inpu
     }
 }
 
-/// Starting point of a stream
 pub trait Loader: DynClone + Send + Sync {
     type Output: Chunk;
 
     fn into_stream(self) -> IndexingStream<Self::Output>;
 
-    /// Intended for use with Box<dyn Loader>
-    ///
-    /// Only needed if you use trait objects (Box<dyn Loader>)
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// fn into_stream_boxed(self: Box<Self>) -> IndexingStream {
-    ///    self.into_stream()
-    ///  }
-    /// ```
     fn into_stream_boxed(self: Box<Self>) -> IndexingStream<Self::Output> {
         unimplemented!(
             "Please implement into_stream_boxed for your loader, it needs to be implemented on the concrete type"
@@ -313,14 +286,12 @@ impl<O: Chunk> Loader for &dyn Loader<Output = O> {
 }
 
 #[async_trait]
-/// Turns one node into many nodes
 pub trait ChunkerTransformer: Send + Sync + DynClone {
     type Input: Chunk;
     type Output: Chunk;
 
     async fn transform_node(&self, node: Node<Self::Input>) -> IndexingStream<Self::Output>;
 
-    /// Overrides the default concurrency of the pipeline
     fn concurrency(&self) -> Option<usize> {
         None
     }
@@ -412,22 +383,14 @@ where
 }
 
 #[async_trait]
-/// Caches nodes, typically by their path and hash
-/// Recommended to namespace on the storage
-///
-/// For now just bool return value for easy filter
 pub trait NodeCache: Send + Sync + Debug + DynClone {
     type Input: Chunk;
 
     async fn get(&self, node: &Node<Self::Input>) -> bool;
     async fn set(&self, node: &Node<Self::Input>);
 
-    /// Marks the node identified by `id` as cached. Used by the pipeline to cache nodes only
-    /// after they made it through the whole pipeline, so a node that failed midway is not
-    /// skipped on the next run.
     async fn set_by_id(&self, id: uuid::Uuid);
 
-    /// Optionally provide a method to clear the cache
     async fn clear(&self) -> Result<()> {
         unimplemented!("Clear not implemented")
     }
@@ -520,8 +483,6 @@ impl<T: Chunk> NodeCache for &dyn NodeCache<Input = T> {
 }
 
 #[async_trait]
-/// Embeds a list of strings and returns its embeddings.
-/// Assumes the strings will be moved.
 pub trait EmbeddingModel: Send + Sync + Debug + DynClone {
     async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError>;
 
@@ -579,8 +540,6 @@ impl EmbeddingModel for &dyn EmbeddingModel {
 }
 
 #[async_trait]
-/// Embeds a list of strings and returns its embeddings.
-/// Assumes the strings will be moved.
 pub trait SparseEmbeddingModel: Send + Sync + Debug + DynClone {
     async fn sparse_embed(
         &self,
@@ -650,9 +609,7 @@ impl SparseEmbeddingModel for &dyn SparseEmbeddingModel {
 }
 
 #[async_trait]
-/// Given a string prompt, queries an LLM
 pub trait SimplePrompt: Debug + Send + Sync + DynClone {
-    // Takes a simple prompt, prompts the llm and returns the response
     async fn prompt(&self, prompt: Prompt) -> Result<String, LanguageModelError>;
 
     fn name(&self) -> &'static str {
@@ -709,7 +666,6 @@ impl SimplePrompt for &dyn SimplePrompt {
 }
 
 #[async_trait]
-/// Persists nodes
 pub trait Persist: Debug + Send + Sync + DynClone {
     type Input: Chunk;
     type Output: Chunk;
@@ -815,14 +771,10 @@ impl<I: Chunk, O: Chunk> Persist for &dyn Persist<Input = I, Output = O> {
     }
 }
 
-/// Allows for passing defaults from the pipeline to the transformer
-/// Required for batch transformers as at least a marker, implementation is not required
 pub trait WithIndexingDefaults {
     fn with_indexing_defaults(&mut self, _indexing_defaults: IndexingDefaults) {}
 }
 
-/// Allows for passing defaults from the pipeline to the batch transformer
-/// Required for batch transformers as at least a marker, implementation is not required
 pub trait WithBatchIndexingDefaults {
     fn with_indexing_defaults(&mut self, _indexing_defaults: IndexingDefaults) {}
 }
@@ -845,12 +797,10 @@ impl<F> WithBatchIndexingDefaults for F where F: Fn(Vec<Node<String>>) -> Indexi
 
 #[cfg(feature = "test-utils")]
 impl WithIndexingDefaults for MockTransformer {}
-// //
 #[cfg(feature = "test-utils")]
 impl WithBatchIndexingDefaults for MockBatchableTransformer {}
 
 #[async_trait]
-/// Given a string prompt, queries an LLM to return structured data
 pub trait StructuredPrompt: Debug + Send + Sync + DynClone {
     async fn structured_prompt<T: DeserializeOwned + JsonSchema>(
         &self,
@@ -863,10 +813,6 @@ pub trait StructuredPrompt: Debug + Send + Sync + DynClone {
     }
 }
 
-/// Helper trait object to call structured prompt with dynamic dispatch
-///
-/// Internally Swiftide only implements this trait, as implementing `DynStructuredPrompt` gives
-/// `StructuredPrompt` for free
 #[async_trait]
 pub trait DynStructuredPrompt: Debug + Send + Sync + DynClone {
     async fn structured_prompt_dyn(
@@ -892,7 +838,6 @@ where
         &self,
         prompt: Prompt,
     ) -> Result<T, LanguageModelError> {
-        // Call with T = serde_json::Value
         let schema = schema_for!(T);
         let val = self.structured_prompt_dyn(prompt, schema).await?;
 

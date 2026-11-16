@@ -53,7 +53,7 @@ async fn initial_url_auth_is_built_once_after_routing_and_retained_only_on_same_
     );
     let pool = manual_redirect_pool();
     let mut request = RequestDraft::new(Method::GET, urls[0]).expect("valid request");
-    *request.request.timeout_mut() = Some(Duration::from_secs(/*secs*/ 3));
+    *request.request.timeout_mut() = Some(Duration::from_secs( 3));
     let response = pool
         .send_with_resolver(request, |url| resolver.resolve(url))
         .await
@@ -147,7 +147,7 @@ async fn direct_and_routed_clients_build_equivalent_requests() {
             )]))
             .header("x-values", "second")
             .bearer_auth("test-token")
-            .timeout(Duration::from_secs(/*secs*/ 5))
+            .timeout(Duration::from_secs( 5))
             .version(http::Version::HTTP_11)
             .json(&serde_json::json!({"value": 1}))
             .send()
@@ -291,7 +291,7 @@ async fn streams_request_bodies_without_exposing_reqwest_body() {
     );
     let response = pool
         .put(format!("http://{address}/upload"))
-        .header(http::header::CONTENT_LENGTH, /*value*/ 5)
+        .header(http::header::CONTENT_LENGTH,  5)
         .body_stream(stream::iter(vec![Ok::<_, io::Error>(Bytes::from_static(
             b"hello",
         ))]))
@@ -556,7 +556,6 @@ async fn reqwest_default_route_preserves_transport_redirects() {
                     Err(error) => panic!("redirect server should accept: {error}"),
                 }
             };
-            // Accepted sockets inherit the listener's nonblocking mode on macOS.
             stream
                 .set_nonblocking(false)
                 .expect("redirect stream should become blocking");
@@ -715,12 +714,12 @@ async fn request_timeout_covers_route_selection() {
 fn managed_request_timeout_covers_queued_transport_construction() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .max_blocking_threads(/*val*/ 1)
+        .max_blocking_threads( 1)
         .build()
         .unwrap();
     runtime.block_on(async {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(/*nonblocking*/ true).unwrap();
+        listener.set_nonblocking( true).unwrap();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let blocker = tokio::task::spawn_blocking(move || {
@@ -739,7 +738,7 @@ fn managed_request_timeout_covers_queued_transport_construction() {
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let requests = (0..8).map(|_| {
             pool.get(&url)
-                .timeout(Duration::from_millis(/*millis*/ 200))
+                .timeout(Duration::from_millis( 200))
                 .send()
         });
         for result in futures::future::join_all(requests).await {
@@ -755,7 +754,7 @@ fn managed_request_timeout_covers_queued_transport_construction() {
         blocker.await.unwrap();
 
         let build_finished =
-            tokio::time::timeout(Duration::from_secs(/*secs*/ 5), pool.client_build.lock())
+            tokio::time::timeout(Duration::from_secs( 5), pool.client_build.lock())
                 .await
                 .unwrap();
         assert!(

@@ -1,17 +1,9 @@
-//! Bounded, observable retry policy for provider calls.
-//!
-//! Phoenix retries only failures the error taxonomy marks retryable. The delay is
-//! exponential with an optional full-jitter band, capped by configuration, and a
-//! provider's `retry-after` hint takes precedence over the computed backoff.
-
 use std::time::Duration;
 
 use rand::Rng;
 
-/// Retry behaviour for one provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
-    /// Total attempts, including the first call. `1` disables retries.
     pub max_attempts: u32,
     pub base_delay: Duration,
     pub max_delay: Duration,
@@ -30,7 +22,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Build from the provider configuration. `max_retries` counts retries, not attempts.
     pub fn from_provider(config: &phoenix_config::ProviderConfig) -> Self {
         Self {
             max_attempts: config.max_retries.saturating_add(1).max(1),
@@ -44,18 +35,10 @@ impl RetryPolicy {
         }
     }
 
-    /// Whether another attempt is allowed after `attempts_made` attempts.
     pub fn allows_attempt(&self, attempts_made: u32) -> bool {
         attempts_made < self.max_attempts
     }
 
-    /// The wait before retry number `retry` (1-based).
-    ///
-    /// A provider hint is honoured, and never shortened: the wait is the *later* of the
-    /// hint and the computed backoff. A server that asks for a pause is believed about
-    /// the pause, and a server whose hint is shorter than its own rate limit - which is
-    /// what a shared free tier looks like - is still given room to recover instead of
-    /// being asked again a second later.
     pub fn delay_for(&self, retry: u32, retry_after: Option<Duration>) -> Duration {
         let computed = self.computed_delay(retry);
         match retry_after {
@@ -64,7 +47,6 @@ impl RetryPolicy {
         }
     }
 
-    /// The exponential backoff for retry number `retry`, jittered.
     fn computed_delay(&self, retry: u32) -> Duration {
         let exponent = retry.saturating_sub(1).min(20);
         let factor = 1u64 << exponent;
@@ -75,9 +57,6 @@ impl RetryPolicy {
         if !self.jitter {
             return exponential;
         }
-        // Full jitter in [half, full], not [0, full]: a retry storm is cheaper to reason
-        // about when every delay has a floor. `ThreadRng` is only used to pick a delay and
-        // no value derived from it is persisted.
         let half = exponential / 2;
         let span = exponential.saturating_sub(half).as_millis().max(1) as u64;
         let offset = rand::thread_rng().gen_range(0..=span);
@@ -137,11 +116,6 @@ mod tests {
         );
     }
 
-    /// A provider whose hint is shorter than its own rate limit is still given room.
-    ///
-    /// A shared free tier answers a rate limit with a one-second hint and then answers
-    /// the next request the same way. Retrying on the hint alone burns every attempt
-    /// in a second and ends the run.
     #[test]
     fn a_short_provider_hint_does_not_shorten_the_backoff() {
         let policy = RetryPolicy {

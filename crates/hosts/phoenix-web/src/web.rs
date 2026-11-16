@@ -1,15 +1,3 @@
-//! The live web tools.
-//!
-//! These are the tools that reach the network, and they are the only ones. Each one is
-//! opt-in, each one is bounded, and each one says what it did: which backends answered
-//! a search, which method read a page, which pages a crawl visited and which it
-//! refused.
-//!
-//! The stack underneath is [`phoenix_web`], and it is keyless: no tool here needs an
-//! account, an API key or a paid plan. The tools that a model is most likely to reach
-//! for — search, read, crawl — are free, and the ones that need an account are not
-//! offered at all.
-
 use crate::{
     archive, providers, search, CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode,
     SearchOptions, WebOptions,
@@ -17,47 +5,20 @@ use crate::{
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
-/// The live web stack's configuration.
-///
-/// Every field is an operator's choice, and every default is the conservative one: the
-/// stack is off, the backends are chosen by the chain, and nothing is crawled, rendered
-/// or searched in the archives unless it is asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebStackConfig {
-    /// Whether the live web stack is available at all.
-    ///
-    /// When this is off, none of the web tools are advertised, even if one of their
-    /// individual switches is on.
     pub enabled: bool,
-    /// The backends a search may use, when the operator names them.
-    ///
-    /// An empty list means the chain decides, which is what an operator wants unless
-    /// they have a reason.
     pub search_providers: Vec<String>,
-    /// How hard a search tries: `fast`, `standard` or `exhaustive`.
     pub search_mode: String,
-    /// The base URL of a self-hosted metasearch instance.
-    ///
-    /// A self-hosted instance removes the rate limits the public instances impose, and
-    /// it is the only way to reach a hundred engines at once.
     pub searxng_url: Option<String>,
-    /// The user agent the stack identifies itself as.
-    ///
-    /// The default names Phoenix and gives a contact address, which the large public
-    /// APIs require.
     pub user_agent: Option<String>,
-    /// Whether a site may be crawled.
     pub crawl_enabled: bool,
-    /// Whether the web's archives may be searched.
     pub archive_enabled: bool,
-    /// Whether a local browser may render a page.
     pub render_enabled: bool,
-    /// The most pages one crawl may read.
     pub crawl_max_pages: usize,
 }
 
 impl WebStackConfig {
-    /// The options the stack runs under.
     pub fn to_web_options(&self) -> WebOptions {
         let mut options = WebOptions::default();
         if let Some(user_agent) = self
@@ -95,7 +56,6 @@ impl WebStackConfig {
     }
 }
 
-/// The catalog entry for the search tool.
 pub fn search_spec() -> ToolSpec {
     ToolSpec::new(
         "web_search",
@@ -120,7 +80,6 @@ pub fn search_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The catalog entry for the page reader.
 pub fn extract_spec() -> ToolSpec {
     ToolSpec::new(
         "web_extract",
@@ -144,7 +103,6 @@ pub fn extract_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The catalog entry for the crawler.
 pub fn crawl_spec() -> ToolSpec {
     ToolSpec::new(
         "web_crawl",
@@ -169,7 +127,6 @@ pub fn crawl_spec() -> ToolSpec {
     .with_categories(&["web", "network", "research"])
 }
 
-/// The catalog entry for the archive search.
 pub fn archive_spec() -> ToolSpec {
     ToolSpec::new(
         "web_archive",
@@ -192,7 +149,6 @@ pub fn archive_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The catalog entry for the source catalogue.
 pub fn sources_spec() -> ToolSpec {
     ToolSpec::new(
         "web_sources",
@@ -212,7 +168,6 @@ pub fn sources_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The catalog entry for the page renderer.
 pub fn browse_spec() -> ToolSpec {
     ToolSpec::new(
         "web_browse",
@@ -232,12 +187,10 @@ pub fn browse_spec() -> ToolSpec {
     .with_categories(&["web", "network"])
 }
 
-/// Build the live web stack from a configuration.
 pub fn live_web(options: &WebOptions) -> Result<LiveWeb, String> {
     LiveWeb::new(options.clone()).map_err(|error| error.to_string())
 }
 
-/// Run a search.
 pub async fn search_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(object) = arguments.as_object() else {
         return ToolOutput::error("arguments must be a JSON object");
@@ -328,7 +281,6 @@ pub async fn search_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     ToolOutput::ok(text).with_structured(structured)
 }
 
-/// Read a page.
 pub async fn extract_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
@@ -412,7 +364,6 @@ pub async fn extract_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     }
 }
 
-/// Render the tables of a page as Markdown.
 fn render_tables(tables: &[crate::extract::Table]) -> String {
     let mut out = String::new();
     for table in tables {
@@ -442,7 +393,6 @@ fn render_tables(tables: &[crate::extract::Table]) -> String {
     out
 }
 
-/// Render the links of a page.
 fn render_links(links: &[(String, String)]) -> String {
     if links.is_empty() {
         return "the page published no links".to_string();
@@ -460,7 +410,6 @@ fn render_links(links: &[(String, String)]) -> String {
         .join("\n")
 }
 
-/// Crawl a site.
 pub async fn crawl_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
@@ -537,7 +486,6 @@ pub async fn crawl_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     }
 }
 
-/// Search the web's archives.
 pub async fn archive_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
@@ -623,7 +571,6 @@ pub async fn archive_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     ToolOutput::ok(sections.join("\n")).with_structured(structured)
 }
 
-/// List the free live sources.
 pub fn sources_tool(arguments: &Value) -> ToolOutput {
     let catalogue = providers::source_catalogue();
     let wanted = arguments.get("kind").and_then(Value::as_str);
@@ -654,7 +601,6 @@ pub fn sources_tool(arguments: &Value) -> ToolOutput {
     ToolOutput::ok(text).with_structured(structured)
 }
 
-/// Open a page in a local browser and return what it renders.
 pub async fn browse_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
@@ -684,7 +630,6 @@ pub async fn browse_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     }
 }
 
-/// The kinds of source the catalogue knows.
 pub fn source_kinds() -> Vec<&'static str> {
     vec![
         "search",
@@ -734,9 +679,6 @@ mod tests {
         assert!(!output.content.contains("Wiby"));
     }
 
-    /// Explicit live acceptance check for the real tool adapter. Kept out of
-    /// ordinary CI because it depends on public Internet availability and the
-    /// upstream encyclopedia's response policy.
     #[tokio::test]
     #[ignore = "requires outbound Internet; run explicitly for live web acceptance"]
     async fn live_search_tool_returns_structured_citable_results() {

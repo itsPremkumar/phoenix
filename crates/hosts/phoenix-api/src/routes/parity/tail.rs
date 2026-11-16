@@ -1,13 +1,3 @@
-//! The last singletons: bot claims, skill workshop, thread regeneration, threadless
-//! runs, OAuth entry points, the free-model catalog, side-effect detail, the
-//! OpenAI-compatible mount and two swarm routes.
-//!
-//! Every route here answers something true. Where the work behind a route is performed
-//! elsewhere in Phoenix (the agent runner, the browser driver, the OAuth client, the
-//! model catalog, the swarm runtime), the route either **delegates to the store that
-//! holds the answer** or records a durable request and says plainly that execution
-//! belongs elsewhere. None of them returns a fabricated success.
-
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
@@ -38,7 +28,6 @@ const RUN_REQUEST: &str = "threadless_run_request";
 const OAUTH: &str = "oauth_flow";
 const SWARM_RUN: &str = "swarm_async_run";
 
-/// The singleton routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots/{bot_name}/claim", post(claim_bot))
@@ -197,9 +186,6 @@ async fn quarantine_skill(
         .and_then(Value::as_str)
         .unwrap_or("operator quarantine")
         .to_owned();
-    // Apply the transition the route promises. `set_skill_tier` is the call
-    // `POST /api/skills/tiers/{name}/graduate` uses, so the quarantine is a real tier
-    // state and the listing at `/api/skills/tiers/quarantine` reflects it.
     if let Err(error) = state
         .skills()
         .set_skill_tier(
@@ -771,11 +757,6 @@ async fn free_catalog(
     for (name, (_, entry)) in latest {
         providers.insert(name, entry);
     }
-    // The free chat router's durable state carries the real health fields the
-    // probe snapshots cannot know: tri-state chat health, cooldowns, latency
-    // and the ranked eligible candidates. Where both exist the router's newer
-    // values win, because only a chat attempt (or a failed probe's
-    // inconclusive mark) can set them.
     let projection = super::free_router::router_projection(&state, &ledger)
         .await
         .ok();
@@ -855,8 +836,6 @@ async fn side_effect_detail(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    // Side effects are recorded by the effects store; the ledger holds the
-    // reconciliation view, which is what a detail call needs.
     let mut found = Vec::new();
     for collection in ["tool_effect", "side_effect_reconciliation"] {
         if let Ok(Some(record)) = ledger.get(collection, &tool_call_id).await {
@@ -932,14 +911,6 @@ async fn run_swarm_async(
             )
         }
     };
-    // Alpha's consensus gate: a swarm created with requires_consensus stays
-    // held out of execution until the evaluated consensus says approved. The
-    // flag lives in the goal's plan document and the result in the newest
-    // swarm_consensus ledger record.
-    // Runtime policy enforcement: the operator's policy engine gates a swarm
-    // start like every other side effect. A deny refuses; an approval verdict
-    // proceeds but is recorded on the launch receipt, because the operator's
-    // approval flow for swarm runs is the swarm consensus gate itself.
     {
         let verdict = match crate::routes::policy::admission_verdict(
             &state,
@@ -1066,9 +1037,6 @@ async fn run_swarm_async(
     let (swarm, assigned_tasks) = match swarms.start_swarm(&swarm_id, "operator").await {
         Ok(started) => started,
         Err(error) => {
-            // Concurrent callers can both observe a planning swarm before the
-            // repository's state transition serializes them. Treat the loser as
-            // an idempotent success only when the durable row confirms it runs.
             if let Ok(Some(swarm)) = swarms.get_swarm(&swarm_id).await {
                 if swarm.state == "running" {
                     let already_running = json!({
@@ -1188,8 +1156,6 @@ async fn swarm_task_detail(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    // Swarm tasks live in the task repository; the assignment edge is what ties a task
-    // to a swarm, and that edge is readable through the ledger's projection when present.
     for collection in ["swarm_task_view", "task_swarm"] {
         if let Ok(Some(record)) = ledger.get(collection, &task_id).await {
             if record.body.get("swarm_id").and_then(Value::as_str) == Some(swarm_id.as_str()) {

@@ -1,8 +1,3 @@
-//! Service Supervision Tree and Plugin Quarantine.
-//!
-//! Supervises child background tasks, worker pools, and plugins with exponential
-//! backoff and jitter. Quarantines components that crash repeatedly.
-
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,7 +24,7 @@ pub struct ServiceSupervisor {
 
 impl Default for ServiceSupervisor {
     fn default() -> Self {
-        Self::new(3, 300, 1000, 60000) // 3 crashes in 5 mins -> quarantine
+        Self::new(3, 300, 1000, 60000)
     }
 }
 
@@ -49,8 +44,6 @@ impl ServiceSupervisor {
         }
     }
 
-    /// Reports a crash for a supervised component. Returns the backoff duration before restart,
-    /// or an error if the component has been quarantined.
     pub async fn handle_crash(&self, component_id: &str) -> Result<u64, String> {
         let mut map = self.states.write().await;
         let now = Utc::now();
@@ -71,7 +64,6 @@ impl ServiceSupervisor {
             ));
         }
 
-        // Reset restart counter if previous crash was outside the time window
         if let Some(last) = state.last_restart_at {
             if now - last > Duration::seconds(self.window_duration_secs) {
                 state.restart_count = 0;
@@ -107,7 +99,6 @@ impl ServiceSupervisor {
         Ok(backoff)
     }
 
-    /// Manually clears quarantine for a repaired component.
     pub async fn unquarantine(&self, component_id: &str) {
         let mut map = self.states.write().await;
         if let Some(state) = map.get_mut(component_id) {

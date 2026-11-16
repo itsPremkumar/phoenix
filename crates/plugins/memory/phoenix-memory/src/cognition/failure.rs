@@ -1,10 +1,3 @@
-//! Failure and recovery memory over Phoenix's canonical memory repository.
-//!
-//! The execution history remains authoritative for complete run and tool traces.
-//! This service stores only a bounded, secret-scrubbed lesson linked to that history
-//! by its stable run reference, then recalls those lessons through the shared hybrid
-//! retriever. It does not create a second execution ledger.
-
 use phoenix_core::{PhoenixError, Result};
 
 use crate::{
@@ -16,7 +9,6 @@ const MAX_OPERATION_BYTES: usize = 256;
 const MAX_SUMMARY_BYTES: usize = 4_096;
 const MAX_RUN_REFERENCE_BYTES: usize = 512;
 
-/// Failure/recovery operations backed by one shared memory service and retriever.
 #[derive(Clone)]
 pub struct FailureRecoveryService {
     memory: MemoryService,
@@ -29,7 +21,6 @@ impl FailureRecoveryService {
         Self { memory, retriever }
     }
 
-    /// Bind this capability to the caller's authorized repository view.
     pub fn bind_memory(&self, memory: MemoryService) -> Self {
         Self {
             retriever: self.retriever.bind_memory(memory.clone()),
@@ -37,11 +28,6 @@ impl FailureRecoveryService {
         }
     }
 
-    /// Store one concise failure lesson, including recovery details when known.
-    ///
-    /// Callers should pass a summary, not a raw process dump. The ordinary memory
-    /// writer applies Phoenix's credential scrubber before persistence. `run_ref` is
-    /// required so an operator can find the authoritative execution record later.
     pub async fn record_outcome(
         &self,
         scope: &str,
@@ -91,7 +77,6 @@ impl FailureRecoveryService {
         self.memory.write(write).await
     }
 
-    /// Recall only failure/recovery events from the caller's authorized scope.
     pub async fn recall(&self, query: &str, scope: &str, limit: usize) -> Result<Vec<HybridHit>> {
         validate_text("query", query, 512)?;
         validate_text("scope", scope, 256)?;

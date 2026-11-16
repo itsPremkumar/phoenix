@@ -1,33 +1,14 @@
-//! The repetition detectors.
-//!
-//! Two different failures look similar and need different responses:
-//!
-//! * **Text repetition.** The model's output loops on itself — the same paragraph over
-//!   and over. The fix is to cancel the stream and retry once, because the retry will
-//!   usually produce a different answer.
-//! * **Tool repetition.** The model calls the same tool with the same arguments over and
-//!   over. The fix is to break the loop and report why, because retrying the same call
-//!   will produce the same result.
-//!
-//! Both are bounded. A detector that fires forever is worse than the failure it detects.
-
 use std::collections::HashMap;
 
 use super::{SelfHealAction, SelfHealContext, SelfHealDetector};
 
-/// The smallest n-gram the text repetition detector looks at.
 const NGRAM: usize = 8;
 
-/// The share of repeated n-grams that counts as a loop.
 const REPETITION_THRESHOLD: f64 = 0.6;
 
-/// The detector for text that repeats itself.
 #[derive(Debug, Clone)]
 pub struct TextRepetitionDetector {
-    /// The share of repeated n-grams that counts as a loop.
     pub threshold: f64,
-    /// The shortest text the detector will judge. A short answer has too few n-grams for
-    /// the ratio to mean anything.
     pub min_chars: usize,
 }
 
@@ -41,7 +22,6 @@ impl Default for TextRepetitionDetector {
 }
 
 impl TextRepetitionDetector {
-    /// The share of the text's n-grams that are repeats.
     pub fn repetition_ratio(text: &str) -> f64 {
         let cleaned: String = text
             .split_whitespace()
@@ -88,10 +68,8 @@ impl SelfHealDetector for TextRepetitionDetector {
     }
 }
 
-/// The detector for a tool called with the same arguments over and over.
 #[derive(Debug, Clone)]
 pub struct ToolLoopDetector {
-    /// How many identical calls end the loop.
     pub max_repeats: usize,
 }
 
@@ -102,7 +80,6 @@ impl Default for ToolLoopDetector {
 }
 
 impl ToolLoopDetector {
-    /// The detector with a custom repeat budget.
     pub fn new(max_repeats: usize) -> Self {
         Self {
             max_repeats: max_repeats.clamp(2, 32),
@@ -165,8 +142,6 @@ mod tests {
     #[test]
     fn a_short_answer_is_not_judged() {
         let detector = TextRepetitionDetector::default();
-        // The text is long enough to loop but too short to judge: a short answer has too
-        // few n-grams for the ratio to mean anything.
         let text = "ok ".repeat(60);
         assert!(text.len() < detector.min_chars);
         let context = SelfHealContext::text_only(&text, 0);
@@ -176,7 +151,6 @@ mod tests {
     #[test]
     fn the_tool_loop_breaks_after_the_repeat_budget() {
         let detector = ToolLoopDetector::new(4);
-        // Three identical calls have already happened; the fourth breaks the loop.
         let keys = vec![
             "fs_read:a".to_string(),
             "fs_read:a".to_string(),

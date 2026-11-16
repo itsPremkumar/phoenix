@@ -1,5 +1,3 @@
-//! Cryptographic evidence ledger for runtime governance.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

@@ -1,5 +1,3 @@
-//! Transactional SurrealDB reservations for concurrent agent file writes.
-
 use crate::{FileIntentRepository, FileWriteIntentRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
@@ -101,8 +99,6 @@ impl FileIntentRepository for SurrealFileIntentRepository {
         } else {
             (false, None)
         };
-        // All path intents share one owner-scoped serialization row. This makes overlapping
-        // file/directory scopes race-safe even when their path-specific lock keys differ.
         let guard_id = crate::artifacts::content_digest(self.owner_id.as_bytes());
         let statement = "BEGIN TRANSACTION; LET $run_owner = SELECT VALUE owner_id FROM run WHERE record_id = $run_key LIMIT 1; LET $thread_owner = SELECT VALUE owner_id FROM thread WHERE record_id = $thread_key LIMIT 1; LET $effective_owner = IF array::len($run_owner) > 0 { $run_owner[0] } ELSE IF array::len($thread_owner) > 0 { $thread_owner[0] } ELSE { $owner }; LET $guard = UPSERT type::record('artifact_lineage_guard', $guard_id) SET record_id = $guard_id, owner_id = $guard_owner, path = $guard_path, sequence = (sequence ?? 0) + 1, updated_at = time::now() RETURN AFTER; UPDATE file_write_intent SET state = 'expired', finished_at = time::now() WHERE owner_id = $effective_owner AND state = 'active' AND (heartbeat_at ?? created_at) < time::now() - 10m AND (path = $path OR path = '**' OR $path = '**' OR (recursive = true AND string::starts_with($path, scope_prefix ?? '')) OR ($recursive = true AND string::starts_with(path, $scope_prefix ?? ''))); LET $active = SELECT record_id FROM file_write_intent WHERE owner_id = $effective_owner AND state = 'active' AND (path = $path OR path = '**' OR $path = '**' OR (recursive = true AND string::starts_with($path, scope_prefix ?? '')) OR ($recursive = true AND string::starts_with(path, $scope_prefix ?? '')) ) LIMIT 1; IF array::len($active) > 0 { THROW 'FILE_WRITE_INTENT_CONFLICT'; }; CREATE type::record('file_write_intent', $id) CONTENT { record_id: $id, owner_id: $effective_owner, thread_id: $thread, run_id: $run, path: $path, scope_prefix: $scope_prefix, recursive: $recursive, operation: $operation, tool: $tool, state: 'active', created_at: time::now(), heartbeat_at: time::now(), finished_at: NONE, reconciled_by: NONE, resolution_reason: NONE } RETURN AFTER; COMMIT TRANSACTION;";
         let _: Vec<FileIntentRecord> = self

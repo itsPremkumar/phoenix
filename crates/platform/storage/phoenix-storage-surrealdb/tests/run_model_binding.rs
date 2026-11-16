@@ -1,4 +1,3 @@
-//! Admitted model identity must survive every entry point and stay owner-scoped.
 use phoenix_core::{RunId, RunState, ThreadId};
 use phoenix_storage_surrealdb::SurrealRepositories;
 

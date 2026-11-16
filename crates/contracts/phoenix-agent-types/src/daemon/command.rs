@@ -1,6 +1,3 @@
-//! Client commands: envelope, frame types, and the full `DaemonCommand` union.
-//! Wire shapes match the TS daemon protocol exactly.
-
 #[cfg(test)]
 use super::rt;
 use super::{
@@ -8,19 +5,14 @@ use super::{
     DaemonResumeCursor, Deserialize, JsonMap, Serialize, Value,
 };
 
-/// One page of the display transcript (the branch in order, each compaction as its
-/// summary row), bounded by entry-id cursors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "camelCase")]
 pub enum TranscriptPage {
-    /// The newest `limit` rows before the `before` row; the tail without it.
     End {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<String>,
         limit: usize,
     },
-    /// The oldest `limit` rows after the `after` row (the head without it),
-    /// stopping before the `until` row.
     Start {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<String>,
@@ -31,14 +23,12 @@ pub enum TranscriptPage {
 }
 
 impl TranscriptPage {
-    /// Whether the page can reach rows older than a windowed store's loaded suffix.
     #[must_use]
     pub fn reads_history(&self) -> bool {
         !matches!(self, Self::End { before: None, .. })
     }
 }
 
-/// `type: "command"` envelope wrapping a [`DaemonCommand`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonCommandEnvelope {
@@ -57,7 +47,6 @@ pub enum DaemonCommandFrameType {
     Command,
 }
 
-/// A bare command or a command envelope, both accepted on one socket line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DaemonCommandWire {
@@ -79,7 +68,6 @@ pub enum DaemonSessionLifecycle {
     ClientOwned,
 }
 
-/// `prompt`/`steer`/`follow_up`-family input payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptInput {
@@ -103,17 +91,12 @@ pub struct PromptInput {
     pub queue_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_messages: Option<Value>,
-    /// Unique only when the caller needs cancellable pre-ownership admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission_id: Option<String>,
-    /// One-shot capability only the daemon's own RLM children delivery mints; never a client field:
-    /// a caller-supplied value can never name a live mint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rlm_notice_nonce: Option<String>,
 }
 
-/// Client commands, tagged by `type`. Every variant carries `id` (bare
-/// commands) and a catch-all for unknown fields, so round-trips stay lossless.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -135,7 +118,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// `list_saved_sessions` (session- and cwd-addressed forms share this shape).
     ListSavedSessions {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -147,10 +129,8 @@ pub enum DaemonCommand {
         session_dir: Option<String>,
         #[serde(default)]
         scope: Value,
-        /// The most session files this request folds; `None` walks to the end of the store.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u64>,
-        /// A previous response's `nextCursor`: the walk resumes after that file.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<String>,
         #[serde(flatten)]
@@ -159,8 +139,6 @@ pub enum DaemonCommand {
     ListAgentPeers {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
-        /// The requester's worker token; optional on the wire (an absent
-        /// token is an auth failure, not a parse one).
         #[serde(default)]
         worker_token: String,
         #[serde(flatten)]
@@ -173,9 +151,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Worker-to-worker peer ticket: mint a single-use `worker`-purpose grant for a target worker's
-    /// direct socket, bypassing the supervisor's route plane; authenticated by the requester's
-    /// worker token, like `list_agent_peers`.
     GetWorkerPeerTransport {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -190,9 +165,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Worker -> supervisor idle-passivation request: a parent-owned child whose idle clock crossed
-    /// `idleEvictionMinutes` asks for the graceful stop; the supervisor verifies the worker token
-    /// and the parent-owned descriptor. Clients never send this.
     WorkerIdlePassivation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -202,8 +174,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Worker -> supervisor roster delta (TS `roster_delta`): the worker pushes its slim session
-    /// summary so the roster tracks live status without polling.
     WorkerRosterDelta {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -211,13 +181,8 @@ pub enum DaemonCommand {
         summary: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         removed: Option<Vec<String>>,
-        /// Monotonic per-worker sequence; the supervisor drops a delta older
-        /// than one already applied. Absent means unsequenced (always applied).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sequence: Option<u64>,
-        /// The sending worker process instance: a replacement reuses the
-        /// worker id but restarts its sequence, so the stale-delta gate keeps
-        /// one generation slot per worker and drops a predecessor's deltas.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker_instance_id: Option<String>,
         #[serde(flatten)]
@@ -242,14 +207,12 @@ pub enum DaemonCommand {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config: Option<Value>,
-        /// Telemetry opt-out: only ever `Some(true)`; absent means enabled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         telemetry_disabled: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runtime_metadata: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lifecycle: Option<DaemonSessionLifecycle>,
-        /// Allowlisted client env vars (`env`), carried on create only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<std::collections::BTreeMap<String, String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,10 +297,6 @@ pub enum DaemonCommand {
         id: Option<String>,
         active_session_id: String,
         name: String,
-        /// Who directed the rename (`renamedBy` on the wire, TS
-        /// `AgentFamilyRelationship` — only `"parent"` is sent): set when a
-        /// parent session renames one of its direct children, so the
-        /// renamed session's transcript notice can name it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         renamed_by: Option<String>,
         #[serde(flatten)]
@@ -358,7 +317,6 @@ pub enum DaemonCommand {
         id: Option<String>,
         active_session_id: String,
         admission_id: String,
-        /// Cancel session-owned work too when it has not started delivery.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cancel_owned: Option<bool>,
         #[serde(flatten)]
@@ -477,8 +435,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// `abort_and_send_queued` (schema 29, capability-gated in TS): abort the run and deliver the
-    /// queued steering batch at the turn boundary (TS `AgentSession.abortAndSendQueued`).
     AbortAndSendQueued {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -490,7 +446,6 @@ pub enum DaemonCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         active_session_id: String,
-        // Optional on the wire (a routing miss answers before the payload is read).
         #[serde(default)]
         side_question_id: String,
         #[serde(default)]
@@ -504,7 +459,6 @@ pub enum DaemonCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         active_session_id: String,
-        // Optional on the wire, like `start_side_question`'s payload.
         #[serde(default)]
         side_question_id: String,
         #[serde(flatten)]
@@ -531,7 +485,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Rust-native extension, advertised by the `kernel_bash_activity` capability.
     ListKernelBash {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -557,8 +510,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Every persistent `bash()` shell machine-wide with its assigned session id.
-    /// Rust-native extension, advertised by the `persistent_shells` capability.
     ListPersistentShells {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -580,9 +531,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// The `/factory` view's bridge lane over the session kernel's factory
-    /// executor (`graph`/`status`/`watch`/`run`/`stop`/`resume`).
-    /// Rust-native extension, advertised by the `factory_activity` capability.
     FactoryActivity {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -617,8 +565,6 @@ pub enum DaemonCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         active_session_id: String,
-        /// Also hold until every RLM child run of the session settled
-        /// (the `wait_for_headless_completion` barrier of the same name).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_for_rlm_quiescence: Option<bool>,
         #[serde(flatten)]
@@ -707,8 +653,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// The inline paste flow: install a pasted static token for one
-    /// pasteable catalog service, verifying with a real MCP handshake.
     SetMcpStaticToken {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -718,8 +662,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Remove one MCP connection: credential and connection record (the
-    /// durable endpoint pin) in one step.
     RemoveMcpConnection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -904,7 +846,6 @@ pub enum DaemonCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         active_session_id: String,
-        // Optional on the wire (the TS runtime reads it after routing).
         #[serde(default)]
         level: String,
         #[serde(flatten)]
@@ -1195,14 +1136,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Rust-native client command (operator directive 2026-09-29): the
-    /// interactive client's report that it just drew the Anthropic
-    /// subscription ban-risk warning — the worker persists the session's
-    /// once-per-lifecycle marker row so a reattach, a resume, or a worker
-    /// replacement of the same session skips the warning (the TS gate is
-    /// per interactive-mode instance, so the TS protocol has no
-    /// counterpart; an older daemon rejects the frame and the client
-    /// degrades to its per-instance gate).
     MarkAnthropicWarningShown {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -1217,8 +1150,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Coordinator -> supervisor: start (or idempotently poll) the prepare transaction for
-    /// `updateId`; same id returns the current state, a different id is refused.
     PrepareUpdateRestart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -1227,8 +1158,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Coordinator -> supervisor: consume the prepared transaction and stop
-    /// gracefully (the only consumption of the prepared artifact).
     CommitUpdateRestart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -1244,8 +1173,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Query the supervisor's boot-time restore pass (spec §6/§9): whether the restore is in flight
-    /// and the per-session counts/failures for the coordinator's `Restoring` phase. Read-only.
     UpdateRestoreStatus {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -1268,9 +1195,6 @@ pub enum DaemonCommand {
         #[serde(flatten)]
         rest: JsonMap,
     },
-    /// Session-worker self-registration (worker -> supervisor); the same
-    /// command re-registers after a supervisor restart. The token was issued
-    /// by the supervisor, so only the real worker can present it.
     WorkerRegister {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,

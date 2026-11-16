@@ -1,19 +1,3 @@
-//! The executor port: how a spawned child actually does its work.
-//!
-//! Phoenix's agent loop (`phoenix-agent`) is the real executor: it runs the
-//! tool-calling loop, the worktree isolation, the heartbeat and the resume
-//! machinery. This crate deliberately does **not** depend on it — it defines the
-//! port the agent loop implements, so the subagent platform stays reusable from
-//! tests, tools and future executors without dragging the whole agent stack in.
-//!
-//! The port is reusable, but the standard Phoenix CLI does not currently mount
-//! a `SubagentRuntime` backed by `AgentRunner`. Phoenix's existing child-run
-//! path remains in `phoenix-agent`; an application adapter must explicitly map
-//! its profile, thread, run, cancellation, budget and storage contracts before
-//! supplying a [`ClosureExecutor`]. Do not wire a placeholder executor into a
-//! production host. Everything else in this crate — budgets, state, events,
-//! verification, recovery and close — works identically over a real executor.
-
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
 
@@ -21,22 +5,15 @@ use crate::error::SubagentResult;
 use crate::spawn::ChildContext;
 use crate::ChildResult;
 
-/// The port one child execution implements. The runtime calls `execute` exactly
-/// once per attempt, after the run is authorized and the record is persisted;
-/// the implementation runs the work, honours `ctx.cancelled()` between steps,
-/// reports through `ctx.progress`, and returns the final result or the failure.
 #[async_trait]
 pub trait SubagentExecutor: Send + Sync {
     async fn execute(&self, ctx: ChildContext) -> SubagentResult<ChildResult>;
 
-    /// The executor's stable short name, for inventory and diagnostics.
     fn executor_name(&self) -> &str {
         "executor"
     }
 }
 
-/// An executor built from an async closure — an application composition can
-/// adapt its agent loop without adding a dependency edge to this crate.
 pub struct ClosureExecutor<F>
 where
     F: Fn(ChildContext) -> BoxFuture<'static, SubagentResult<ChildResult>> + Send + Sync,
@@ -49,7 +26,6 @@ impl<F> ClosureExecutor<F>
 where
     F: Fn(ChildContext) -> BoxFuture<'static, SubagentResult<ChildResult>> + Send + Sync,
 {
-    /// An executor named for diagnostics.
     pub fn new(name: impl Into<String>, function: F) -> Self {
         Self {
             function,
@@ -72,7 +48,6 @@ where
     }
 }
 
-/// The boxed-future alias the closure executor takes.
 pub type ExecutorFuture = BoxFuture<'static, SubagentResult<ChildResult>>;
 
 #[cfg(test)]

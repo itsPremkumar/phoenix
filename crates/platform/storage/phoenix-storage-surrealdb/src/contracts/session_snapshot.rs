@@ -1,5 +1,3 @@
-//! Owner-scoped session snapshots and validated import adapter contracts.
-
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};

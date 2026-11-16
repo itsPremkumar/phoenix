@@ -1,5 +1,3 @@
-//! HTTP API handlers for the Messages plugin.
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,

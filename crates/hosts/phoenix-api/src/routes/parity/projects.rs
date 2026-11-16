@@ -1,28 +1,3 @@
-//! Project autonomy surfaces: perpetual loops, meta-compiler, self-config, RSI, AVO.
-//!
-//! Alpha exposes five long-running project capabilities that the frontend drives:
-//! a perpetual loop (discover -> consolidate -> heartbeat), a meta-compiler that
-//! versions and hot-swaps compiled bundles, a self-configuration profiler, an RSI
-//! cycle counter and an AVO iteration ledger. Phoenix had none of these routes.
-//!
-//! What is durable here: the loop's lifecycle and heartbeat, every discovery and
-//! consolidation, every compiled revision with its benchmark and activation history,
-//! every inference and tuning, every RSI cycle and every AVO iteration - all in the
-//! capability ledger, one record per project per capability, journalled per change.
-//! Perpetual consolidation also runs the configured Phoenix memory consolidation
-//! plugin over the owner-scoped project memory scope.
-//!
-//! What is *not* claimed: these routes do not run a model to generate a bundle, an
-//! inference or an RSI proposal, and the perpetual lifecycle is not a supervised
-//! background loop. They own the planning state and its provenance.
-//! Execution belongs to the engines (`phoenix-evolution`, `phoenix-brain`,
-//! `phoenix-learning`); until a route is wired to one, the parity ledger marks the
-//! capability "state-only" rather than "functional".
-//!
-//! Concurrency: every mutation is optimistic on the record version, and loop
-//! transitions are guarded (`start` requires stopped, `heartbeat` requires running),
-//! so two operators cannot fork a project's lifecycle.
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -44,7 +19,6 @@ const SELF_CONFIG: &str = "project_self_config";
 const RSI: &str = "project_rsi";
 const AVO: &str = "project_avo";
 
-/// The project autonomy routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -113,7 +87,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{project_id}/avo/iterate", post(avo_iterate))
 }
 
-/// Load a project capability record, creating its documented initial state when absent.
 async fn load_or_init(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
     collection: &str,
@@ -289,8 +262,6 @@ async fn perpetual_status(
                 "telemetry": {
                     "state": state,
                     "heartbeat_count": record.body.get("heartbeats").and_then(Value::as_u64).unwrap_or(0),
-                    // There is no supervised process lifetime to measure. Zero is
-                    // deliberate; it is not estimated from a persisted start time.
                     "uptime_seconds": 0.0,
                     "active_goals_count": goals.iter().filter(|goal| goal.get("status").and_then(Value::as_str) == Some("active")).count(),
                     "total_tasks_discovered": task_count,
@@ -405,8 +376,6 @@ async fn perpetual_start(
     {
         return response;
     }
-    // Shared between the apply closure and the journal payload; `RefCell` keeps both
-    // closures borrowing it immutably instead of one needing `&mut`.
     let started_goal_ids = std::sync::Mutex::new(Vec::<String>::new());
     let started = match mutate_and_journal(
         &ledger,
@@ -667,17 +636,12 @@ async fn perpetual_discover(
                     return None;
                 }
                 Some(json!({
-                    // Keep the discovered task a separate durable object. The
-                    // project goal remains its source and is never rewritten.
                     "task_id": new_id("task"),
                     "source_goal_id": id,
                     "goal_id": current_goal_id,
                     "title": title,
                     "source": "project_goal",
                     "status": "discovered",
-                    // Project goals have no priority field. The current endpoint
-                    // therefore uses the neutral queue priority without mutating
-                    // or misrepresenting the source goal.
                     "priority": 5,
                     "details": {
                         "project_goal_id": id,

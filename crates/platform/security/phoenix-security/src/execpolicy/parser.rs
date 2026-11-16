@@ -1,11 +1,3 @@
-//! Parser for the execpolicy `.rules` language.
-//!
-//! Codex evaluates `.rules` files as Starlark with three policy builtins. Phoenix deliberately
-//! avoids a Starlark dependency: this module accepts the documented call subset — `prefix_rule`,
-//! `network_rule` and `host_executable` calls with string and list arguments, comments and `;`
-//! separators — and rejects everything else with a located error. The divergences (no
-//! assignments, no expressions, no f-strings) are recorded in `docs/CODEX_PARITY_PROGRAM.md`.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +11,6 @@ use crate::execpolicy::rule::{
     NetworkRuleProtocol, PatternToken, PrefixPattern, PrefixRule, RuleRef,
 };
 
-/// Builds one [`Policy`] from one or more parsed `.rules` files.
 pub struct PolicyParser {
     builder: PolicyBuilder,
 }
@@ -37,8 +28,6 @@ impl PolicyParser {
         }
     }
 
-    /// Parse one policy file. Parser errors are tagged with `policy_identifier` and the line and
-    /// column they were found at.
     pub fn parse(&mut self, policy_identifier: &str, policy_file_contents: &str) -> Result<()> {
         let tokens = Lexer::new(policy_identifier, policy_file_contents).tokenize()?;
         Parser {
@@ -55,7 +44,6 @@ impl PolicyParser {
     }
 }
 
-/// Read and parse the given policy files into one merged policy.
 pub fn load_policy_files(policy_paths: &[PathBuf]) -> Result<Policy> {
     let mut parser = PolicyParser::new();
     for path in policy_paths {
@@ -252,8 +240,6 @@ impl PolicyBuilder {
                     pending.location.clone(),
                 )
             };
-            // Like Codex, examples are validated against the rules declared by their own call
-            // (plus the whole file's `host_executable` declarations for basename resolution).
             let mut rules_by_program: HashMap<String, Vec<RuleRef>> = HashMap::new();
             for rule in &rules {
                 rules_by_program
@@ -420,9 +406,6 @@ fn validate_host_executable_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Split an example string into tokens the way a POSIX shell would, honoring single quotes,
-/// double quotes and backslash escapes. Returns `None` for unterminated quotes or a trailing
-/// backslash.
 fn shell_split(raw: &str) -> Option<Vec<String>> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -483,7 +466,6 @@ fn shell_split(raw: &str) -> Option<Vec<String>> {
     Some(tokens)
 }
 
-/// A parsed argument value; the language has strings and lists of values.
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
     Str(String),
@@ -686,7 +668,6 @@ impl<'a> Lexer<'a> {
     fn tokenize(mut self) -> Result<Vec<Token>> {
         let mut tokens = Vec::new();
         loop {
-            // Whitespace and `#` comments never produce tokens.
             while let Some(c) = self.peek() {
                 if c == ' ' || c == '\t' || c == '\r' {
                     self.bump();
@@ -1005,7 +986,6 @@ network_rule(host = "api.github.com", protocol = "https", decision = "allow")
         assert_eq!(git[0].justification, None);
         assert_eq!(git[1].decision, Decision::Forbidden);
 
-        // First-token alternatives expand into one rule per alternative.
         let bash = policy.rules().get("bash").unwrap();
         let sh = policy.rules().get("sh").unwrap();
         assert_eq!(bash.len(), 1);

@@ -1,29 +1,12 @@
-//! Row models for the brain agent's SurrealDB tables.
-//!
-//! Field shapes follow the upstream SQLite schema so the port stays
-//! behavior-compatible: timestamps stay RFC 3339 strings (the SQL layer
-//! wrote strings), counters stay integers, and optional columns map to
-//! `Option`. `GoalState` round-trips through the engine and therefore
-//! derives the SDK's `SurrealValue`; `Session` is constructed in Rust and
-//! consumed by Wave-2 repositories, so it only needs serde for now.
-
 use chrono::{DateTime, Utc};
-// The derive and the trait share this name; importing it once makes the
-// derive resolve under edition 2024's stricter path rules.
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 
-/// One session's goal, as the goal manager reads and writes it.
-///
-/// `record_id` is the goal's UUID. It is a plain field, not the record's
-/// `id`: SurrealDB reserves `id` for the record id itself, and every typed
-/// row in this codebase carries its UUID in a `record_id` column instead.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, SurrealValue)]
 pub struct GoalState {
     pub record_id: String,
     pub session_id: String,
     pub goal_text: String,
-    /// `active`, `paused` or `completed`.
     pub state: String,
     pub turns_used: i64,
     pub max_turns: u32,
@@ -32,13 +15,11 @@ pub struct GoalState {
     pub judge_reason: Option<String>,
     pub channel: Option<String>,
     pub channel_chat_id: Option<String>,
-    /// RFC 3339, matching the SQL layer's text timestamps.
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl GoalState {
-    /// A fresh active goal with zeroed counters and current timestamps.
     pub fn new(
         session_id: Uuid,
         goal_text: String,
@@ -65,7 +46,6 @@ impl GoalState {
     }
 }
 
-/// One chat session, as the session service creates it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     pub id: Uuid,
@@ -83,7 +63,6 @@ pub struct Session {
     pub channel_chat_key: Option<String>,
 }
 
-/// One tracked project grouping sessions and files.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Project {
     pub id: Uuid,
@@ -95,7 +74,6 @@ pub struct Project {
 }
 
 impl Project {
-    /// A fresh project with current timestamps.
     pub fn new(name: String, description: Option<String>) -> Self {
         let now = Utc::now();
         Self {
@@ -109,7 +87,6 @@ impl Project {
     }
 }
 
-/// One tracked file belonging to a session.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct File {
     pub id: Uuid,
@@ -121,12 +98,10 @@ pub struct File {
     pub updated_at: DateTime<Utc>,
 }
 
-/// One chat message inside a session's transcript.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Message {
     pub id: Uuid,
     pub session_id: Uuid,
-    /// `"user"` or `"assistant"`.
     pub role: String,
     pub content: String,
     pub sequence: i64,
@@ -140,7 +115,6 @@ pub struct Message {
     pub duration_secs: Option<f64>,
 }
 
-/// One scheduled cron job.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CronJob {
     pub id: Uuid,
@@ -160,24 +134,19 @@ pub struct CronJob {
 }
 
 impl CronJob {
-    /// The engine-side column list shared by every job SELECT.
     pub const FIELD_LIST: &'static str = "record_id, name, enabled, prompt, cron_expr, \
          timezone, deliver_to, deliver_api_key, provider, model, profile_name, \
          last_run_at, next_run_at, created_at";
 }
 
-/// One recorded cron job run.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, surrealdb::types::SurrealValue)]
 pub struct CronJobRun {
     pub job_id: String,
     pub status: String,
     pub detail: Option<String>,
-    /// RFC 3339, matching the engine-side text timestamps.
     pub ran_at: String,
 }
 
-/// A partial cron-job update. `Some(None)` clears a field back to NULL;
-/// `None` leaves it untouched.
 #[derive(Debug, Clone, Default)]
 pub struct CronJobPatch {
     pub provider: Option<Option<String>>,

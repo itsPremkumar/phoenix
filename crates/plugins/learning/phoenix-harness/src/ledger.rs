@@ -1,63 +1,38 @@
-//! Budget accounting: `R = k + 3k·probes` rollouts and `P = 3k` improvement stages.
-//!
-//! The base executions count toward each mode. Retries are separate invocation counts;
-//! selection and reflection are recorded outside this ledger, because they are not part of
-//! the improvement procedure. At the paper's default of one probe per harness the identity
-//! is the published `R = 4k, P = 3k`; more probes replicate each candidate and each final to
-//! separate a good edit from a lucky rollout.
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HarnessError, Result};
 
-/// `R = k + 3k·probes`: `k` shared base + `2k·probes` candidate rollouts + `k·probes`
-/// final rollouts. At `probes = 1` this is the published `R = 4k`.
 pub fn expected_rollouts(k: usize) -> usize {
     expected_rollouts_with_probes(k, 1)
 }
 
-/// The generalised rollout budget for a run with `probes` replicates per harness.
 pub fn expected_rollouts_with_probes(k: usize, probes: usize) -> usize {
     k + 3 * k * probes.max(1)
 }
 
-/// `P = 3k`: `k` INV + `k` DOM + `k` compositions. Replicates do not add sessions.
 pub fn expected_sessions(k: usize) -> usize {
     3 * k
 }
 
-/// One recorded event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
-    /// `rollout` or `session`.
     pub kind: String,
-    /// The label the event is known by.
     pub label: String,
-    /// What it cost.
     pub usd: f64,
-    /// Whether it was served from the audit cache.
     pub cached: bool,
-    /// How many invocations it took.
     pub attempts: usize,
 }
 
-/// Everything one mode spent on one task, recorded as it happens.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ledger {
-    /// The recursion mode.
     pub mode: String,
-    /// The task.
     pub task_id: String,
-    /// The width or depth of the recursion.
     pub k: usize,
-    /// How many replicates each candidate and final is rolled.
     pub probes: usize,
-    /// The recorded events, in order.
     pub entries: Vec<Entry>,
 }
 
 impl Ledger {
-    /// A fresh ledger at the published budget (one probe per harness).
     pub fn new(mode: impl Into<String>, task_id: impl Into<String>, k: usize) -> Self {
         Self {
             mode: mode.into(),
@@ -68,13 +43,11 @@ impl Ledger {
         }
     }
 
-    /// Set the replicate count the identity is checked against.
     pub fn with_probes(mut self, probes: usize) -> Self {
         self.probes = probes.max(1);
         self
     }
 
-    /// Record a rollout.
     pub fn rollout(&mut self, label: impl Into<String>, usd: f64, cached: bool) {
         self.entries.push(Entry {
             kind: "rollout".to_string(),
@@ -85,7 +58,6 @@ impl Ledger {
         });
     }
 
-    /// Record an improvement session.
     pub fn session(&mut self, label: impl Into<String>, usd: f64, cached: bool, attempts: usize) {
         self.entries.push(Entry {
             kind: "session".to_string(),
@@ -96,12 +68,10 @@ impl Ledger {
         });
     }
 
-    /// The number of rollouts recorded.
     pub fn r(&self) -> usize {
         self.count("rollout")
     }
 
-    /// The number of improvement sessions recorded.
     pub fn p(&self) -> usize {
         self.count("session")
     }
@@ -110,12 +80,10 @@ impl Ledger {
         self.entries.iter().filter(|e| e.kind == kind).count()
     }
 
-    /// Everything the run cost.
     pub fn usd(&self) -> f64 {
         round6(self.entries.iter().map(|e| e.usd).sum())
     }
 
-    /// What the rollouts cost.
     pub fn rollout_usd(&self) -> f64 {
         round6(
             self.entries
@@ -126,7 +94,6 @@ impl Ledger {
         )
     }
 
-    /// What the improvement sessions cost.
     pub fn session_usd(&self) -> f64 {
         round6(
             self.entries
@@ -137,7 +104,6 @@ impl Ledger {
         )
     }
 
-    /// The labels of the events of one kind.
     pub fn labels(&self, kind: &str) -> Vec<String> {
         self.entries
             .iter()
@@ -146,7 +112,6 @@ impl Ledger {
             .collect()
     }
 
-    /// The number of invocations the sessions took, retries included.
     pub fn session_attempts(&self) -> usize {
         self.entries
             .iter()
@@ -155,12 +120,6 @@ impl Ledger {
             .sum()
     }
 
-    /// Refuse to close unless the recorded events show exactly `R = k + 3k·probes` and
-    /// `P = 3k`, with no duplicate label.
-    ///
-    /// Duplicates are checked before the counts, because a duplicate can satisfy them: a
-    /// repeated label means two stages wrote the same run id and one silently overwrote the
-    /// other, so a candidate the ledger counts was never actually produced.
     pub fn assert_identity(&self) -> Result<()> {
         let want_r = expected_rollouts_with_probes(self.k, self.probes);
         let want_p = expected_sessions(self.k);
@@ -202,7 +161,6 @@ impl Ledger {
         Err(HarnessError::Budget(detail.join("\n")))
     }
 
-    /// The ledger as a record.
     pub fn to_record(&self) -> serde_json::Value {
         serde_json::json!({
             "mode": self.mode,
@@ -268,7 +226,6 @@ mod tests {
 
     #[test]
     fn the_identity_generalises_with_probes() {
-        // R = k + 3k·probes: one base, two candidates and one final, each probed twice.
         let mut ledger = Ledger::new("agg", "task-1", 1).with_probes(2);
         ledger.rollout("base1", 0.0, false);
         for probe in 1..=2 {
@@ -292,7 +249,6 @@ mod tests {
     #[test]
     fn a_short_ledger_fails() {
         let mut ledger = closed_ledger(2);
-        // Drop one rollout, not one session: the counts are checked separately.
         let index = ledger
             .entries
             .iter()

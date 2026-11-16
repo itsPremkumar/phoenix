@@ -1,5 +1,3 @@
-//! Opt-in, bounded diagnostics contain only classifications, never error-chain or wire values.
-//! Nonterminal records describe one stream or a recoverable shared-transport event.
 use std::fmt;
 use std::io::Write;
 
@@ -79,8 +77,7 @@ impl Diagnostics {
     ) -> Result<()> {
         match (self, result) {
             (Self::Json, Err(error)) => {
-                Self::write(output, phase, &error, /*terminal*/ true);
-                // The CLI formats returned errors. Do not let its top-level handler print the raw chain.
+                Self::write(output, phase, &error,  true);
                 Err(anyhow!("TCP tunnel failed"))
             }
             (_, result) => result,
@@ -94,7 +91,7 @@ impl Diagnostics {
                 &mut std::io::stderr().lock(),
                 phase,
                 error,
-                /*terminal*/ false,
+                 false,
             ),
         }
     }
@@ -128,7 +125,6 @@ impl Diagnostics {
         {
             record["http_status"] = status.as_u16().into();
         }
-        // All fields are bounded enums or numbers; one locked, flushed line precedes process exit.
         let _ = writeln!(output, "{record}");
         let _ = output.flush();
     }

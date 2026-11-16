@@ -1,5 +1,3 @@
-//! HTTP API for Company OS plugin.
-
 pub mod handlers;
 pub mod router;
 

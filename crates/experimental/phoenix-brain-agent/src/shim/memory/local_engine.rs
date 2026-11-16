@@ -1,15 +1,3 @@
-//! Local GGUF embedding engine — llama-cpp-2, owned by OpenCrabs.
-//!
-//! This replaced `qmd::llm` when the qmd crate was dropped (#1028). It is
-//! deliberately the same engine qmd wrapped: same model, same prompt
-//! templates, same context-sizing logic, same HuggingFace cache directory.
-//! A user upgrading from a qmd-built release keeps their ~300MB model
-//! download and gets bit-identical embeddings, so existing vectors in
-//! memory.db stay comparable with new ones.
-//!
-//! What was NOT copied: rerank, generation, query expansion, progress bars
-//! (callers already suppress stdio and log via tracing), session management.
-
 #[cfg(feature = "local-gguf")]
 use llama_cpp_2::context::params::LlamaContextParams;
 #[cfg(feature = "local-gguf")]
@@ -23,42 +11,24 @@ use llama_cpp_2::model::{AddBos, LlamaModel};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Default embedding model file name.
 pub const DEFAULT_EMBED_MODEL: &str = "embeddinggemma-300M-Q8_0.gguf";
 
-/// HuggingFace URI for the default embedding model.
 pub const DEFAULT_EMBED_MODEL_URI: &str =
     "hf:ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf";
 
-/// Result of an embedding operation.
 #[derive(Debug, Clone)]
 pub struct EmbeddingResult {
-    /// The embedding vector.
     pub embedding: Vec<f32>,
-    /// Model name used.
     pub model: String,
 }
 
-/// Result of a model pull.
 #[derive(Debug, Clone)]
 pub struct PullResult {
-    /// The model URI requested.
     pub model: String,
-    /// Local path of the model file.
     pub path: PathBuf,
-    /// Size on disk in bytes.
     pub size_bytes: u64,
 }
 
-/// The embedding engine: a loaded GGUF model behind llama.cpp.
-///
-/// Not Send-friendly by itself; callers hold it in a Mutex (see
-/// `super::embedding`). Each embed call creates a context sized for the
-/// input, which is what makes arbitrary-length chunks safe together with
-/// the caller-side byte cap.
-/// Compiled only with the `local-gguf` feature (it carries the llama.cpp
-/// C++ dependency); without it this is an inert stub so callers'
-/// signatures hold and the API embedder is the only path.
 #[derive(Debug)]
 #[cfg(feature = "local-gguf")]
 pub struct EmbeddingEngine {
@@ -67,27 +37,12 @@ pub struct EmbeddingEngine {
     dimensions: Option<usize>,
 }
 
-/// Model parameters for the embedding model: **CPU only**, deliberately (#1432).
-///
-/// The default offloads to the GPU, which on macOS routes the load through
-/// Metal and into a known llama.cpp assert that calls `abort()`. There is no
-/// unwinding and no `Result` to map, so an optional index takes the whole
-/// application with it while loading.
-///
-/// The workload argues for CPU regardless: these are small embedding models
-/// over short chunks, run in batches and off the interactive path, so offload
-/// buys little here and costs the process on an affected machine. Staying off
-/// that code path removes the crash class rather than one assertion.
-///
-/// Split out so `src/tests` can assert the offload is actually off; the crash
-/// it prevents cannot be reproduced in a test, because it aborts the runner.
 pub(crate) fn embedding_model_params() -> LlamaModelParams {
     LlamaModelParams::default().with_n_gpu_layers(0)
 }
 
 #[cfg(feature = "local-gguf")]
 impl EmbeddingEngine {
-    /// Load a GGUF model from disk.
     pub fn new(model_path: &Path) -> Result<Self, String> {
         let backend = LlamaBackend::init().map_err(|e| format!("llama backend init: {e}"))?;
 
@@ -102,7 +57,6 @@ impl EmbeddingEngine {
         })
     }
 
-    /// Embed a document chunk, with its title riding along.
     pub fn embed_document(
         &mut self,
         text: &str,
@@ -112,16 +66,12 @@ impl EmbeddingEngine {
         self.embed_raw(&formatted)
     }
 
-    /// Embed a search query.
     pub fn embed_query(&mut self, query: &str) -> Result<EmbeddingResult, String> {
         let formatted = format_query_for_embedding(query);
         self.embed_raw(&formatted)
     }
 
-    /// Raw embedding generation.
     fn embed_raw(&mut self, text: &str) -> Result<EmbeddingResult, String> {
-        // Tokenize first to size the context (n_ubatch must be >= n_tokens
-        // for encoder models).
         let tokens = self
             .model
             .str_to_token(text, AddBos::Always)
@@ -131,7 +81,6 @@ impl EmbeddingEngine {
             return Err("Empty token sequence".to_string());
         }
 
-        // Pad for the BOS token and keep a sane floor.
         let n_ctx = std::cmp::max(tokens.len() + 64, 512);
         let ctx_params = LlamaContextParams::default()
             .with_embeddings(true)
@@ -169,37 +118,23 @@ impl EmbeddingEngine {
         })
     }
 
-    /// The embedding dimensions, known after the first embed.
     #[must_use]
     pub const fn dimensions(&self) -> Option<usize> {
         self.dimensions
     }
 }
 
-/// Document template: the title rides with the text so a chunk lifted out of
-/// the middle of a document still knows what it belongs to. Must stay
-/// byte-identical to what produced the existing vectors.
 #[must_use]
 pub fn format_doc_for_embedding(text: &str, title: Option<&str>) -> String {
     let title_str = title.unwrap_or("none");
     format!("title: {title_str} | text: {text}")
 }
 
-/// Query template (nomic-style). Must stay byte-identical: queries and
-/// documents live in the same embedding space only if both sides keep the
-/// template.
 #[must_use]
 pub fn format_query_for_embedding(query: &str) -> String {
     format!("task: search result | query: {query}")
 }
 
-// ---------------------------------------------------------------------------
-// Model download
-// ---------------------------------------------------------------------------
-
-/// Model cache directory. Deliberately qmd's path: installs upgrading from a
-/// qmd-built release already have the ~300MB model here, and re-downloading
-/// it would be pure waste.
 pub(crate) fn model_cache_dir() -> PathBuf {
     let cache_dir = dirs::cache_dir().unwrap_or_else(|| PathBuf::from("."));
     let model_dir = cache_dir.join("qmd").join("models");
@@ -212,7 +147,6 @@ pub(crate) struct HfRef {
     pub(crate) file: String,
 }
 
-/// Parse a HuggingFace URI like "hf:user/repo/file.gguf".
 pub(crate) fn parse_hf_uri(uri: &str) -> Option<HfRef> {
     let without_prefix = uri.strip_prefix("hf:")?;
     let parts: Vec<&str> = without_prefix.splitn(3, '/').collect();
@@ -225,7 +159,6 @@ pub(crate) fn parse_hf_uri(uri: &str) -> Option<HfRef> {
     })
 }
 
-/// Remote ETag for cache validation.
 fn get_remote_etag(hf: &HfRef) -> Option<String> {
     let url = format!(
         "https://huggingface.co/{}/resolve/main/{}",
@@ -248,7 +181,6 @@ fn get_remote_etag(hf: &HfRef) -> Option<String> {
         .map(|s| s.trim_matches('"').to_string())
 }
 
-/// Download a model file from HuggingFace, streaming to disk.
 fn download_from_hf(hf: &HfRef, local_path: &Path, etag_path: &Path) -> Result<(), String> {
     use std::io::{Read, Write};
 
@@ -290,8 +222,6 @@ fn download_from_hf(hf: &HfRef, local_path: &Path, etag_path: &Path) -> Result<(
             .map_err(|e| format!("Download write failed: {e}"))?;
         downloaded += bytes_read as u64;
 
-        // Progress via tracing every 25 MB; stdio is suppressed by the
-        // caller while the TUI owns the terminal.
         let mb = downloaded / 1_048_576;
         if mb / 25 > last_log_mb / 25 {
             last_log_mb = mb;
@@ -301,7 +231,6 @@ fn download_from_hf(hf: &HfRef, local_path: &Path, etag_path: &Path) -> Result<(
         }
     }
 
-    // Save ETag for cache validation on next pull.
     if let Some(etag) = resp.headers().get("etag")
         && let Ok(etag_str) = etag.to_str()
     {
@@ -312,9 +241,6 @@ fn download_from_hf(hf: &HfRef, local_path: &Path, etag_path: &Path) -> Result<(
     Ok(())
 }
 
-/// Pull a model: download if missing or if the remote ETag moved.
-///
-/// `refresh = true` forces a re-download. Returns the local path either way.
 #[cfg(feature = "local-gguf")]
 pub fn pull_model(model_uri: &str, refresh: bool) -> Result<PullResult, String> {
     let cache_dir = model_cache_dir();
@@ -331,7 +257,6 @@ pub fn pull_model(model_uri: &str, refresh: bool) -> Result<PullResult, String> 
     let should_download = refresh
         || !local_path.exists()
         || matches!(&hf_ref, Some(hf) if {
-            // Check ETag for updates.
             let remote_etag = get_remote_etag(hf);
             let local_etag = std::fs::read_to_string(&etag_path).ok();
             remote_etag.is_some() && remote_etag != local_etag
@@ -357,8 +282,5 @@ pub fn pull_model(model_uri: &str, refresh: bool) -> Result<PullResult, String> 
     })
 }
 
-/// Inert engine stub for builds without the `local-gguf` feature: the type
-/// exists so `embedding::get_engine` / `engine_if_ready` signatures hold,
-/// while those functions always fail over to the API path.
 #[cfg(not(feature = "local-gguf"))]
 pub struct EmbeddingEngine;

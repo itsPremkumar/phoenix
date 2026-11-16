@@ -1,5 +1,3 @@
-//! Phoenix run read and event replay contract backed by SurrealDB.
-
 use crate::{ChildRunActivity, EventRow, RunRecoverySummary, RunRepository, RunRow};
 use async_trait::async_trait;
 use phoenix_core::{EventId, PhoenixError, Result, RunId, ThreadId};
@@ -269,8 +267,6 @@ impl RunRepository for SurrealRunRepository {
                 "run model must name a configured model".into(),
             ));
         }
-        // The owner, admission state and immutable selection are checked by the
-        // same update, so racing callers cannot replace an already selected model.
         let rows: Vec<RunRecord> = self
             .core
             .engine()

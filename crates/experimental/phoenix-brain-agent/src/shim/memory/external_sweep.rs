@@ -1,13 +1,3 @@
-//! Tier-2 external sweep (#1051 / ADR-002).
-//!
-//! A periodic incremental walk over the configured external roots that
-//! discovers additions, prunes deletions, and reconciles config changes —
-//! without a filesystem watcher. Directory mtimes are the pruning signal:
-//! adding or removing an entry bumps the parent directory's mtime, so a
-//! subtree whose mtime is unchanged keeps its prior file list without a
-//! single file read. Modified-file content that does not change the dir
-//! mtime is tier-1's job at search time, not the sweep's.
-
 use super::db::Store;
 use super::external::{ResolvedRoot, excluded, resolve_roots};
 use super::{COLLECTION_EXTERNAL, external_excludes};
@@ -16,24 +6,17 @@ use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
 use std::time::SystemTime;
 
-/// Process-local sweep state. `None` = cold: the next sweep treats every
-/// directory as changed (a full pass), which is exactly boot behaviour.
 struct SweepState {
     dir_mtimes: HashMap<PathBuf, SystemTime>,
 }
 
 static SWEEP_STATE: StdMutex<Option<SweepState>> = StdMutex::new(None);
 
-/// Outcome of one sweep pass.
 #[derive(Debug, Default)]
 pub(crate) struct SweepReport {
-    /// Documents newly indexed (content hash changed or new).
     pub indexed: usize,
-    /// Documents deactivated (deleted on disk or config path removed).
     pub pruned: usize,
-    /// Matching files currently on disk across all roots.
     pub on_disk: usize,
-    /// Files actually read this pass (only under changed dirs).
     pub reads: usize,
 }
 
@@ -49,9 +32,6 @@ impl SweepReport {
     }
 }
 
-/// Incremental sweep over one root. Walks every directory (metadata only),
-/// reads files ONLY under directories whose mtime moved, records on-disk
-/// keys, and indexes changed files (FTS-only; embeddings ride the backfill).
 #[allow(clippy::too_many_arguments)]
 fn sweep_root(
     store: &Store,
@@ -68,8 +48,6 @@ fn sweep_root(
         if let Some(t) = mtime {
             new_dirs.insert(dir.clone(), t);
         }
-        // A dir is "changed" when its mtime moved or it is new. Unchanged
-        // dirs keep their prior file list with zero file reads.
         let dir_changed = match (mtime, prior_dirs.get(&dir)) {
             (Some(now), Some(prev)) => now > *prev,
             (Some(_), None) => true,
@@ -129,10 +107,6 @@ fn sweep_root(
     }
 }
 
-/// Pure, testable sweep core. Runs over the given roots with an explicit
-/// prior-dir-mtime snapshot (`None` = cold/full pass) and returns the report
-/// plus the fresh dir-mtime snapshot for the next pass. Touches no global
-/// state, so tests run concurrently without clobbering each other.
 pub(crate) fn sweep_external_with(
     store: &Store,
     roots: &[ResolvedRoot],
@@ -157,8 +131,6 @@ pub(crate) fn sweep_external_with(
         );
     }
 
-    // Prune anything indexed that is no longer on disk under a configured
-    // root: deleted files, removed config paths, repointed root symlinks.
     if let Ok(db_paths) = store.get_active_document_paths(COLLECTION_EXTERNAL) {
         for db_path in &db_paths {
             if !on_disk.contains(db_path) {
@@ -173,9 +145,6 @@ pub(crate) fn sweep_external_with(
     (report, new_dirs)
 }
 
-/// Config-driven sweep: resolves roots fresh from `[memory].extra_paths`
-/// (live-read, so config changes reconcile within one interval — Q15),
-/// manages the process-local dir-mtime state, and returns the report.
 pub(crate) fn sweep_external(store: &Store) -> SweepReport {
     let (roots, resolve_report) = resolve_roots();
     resolve_report.log();

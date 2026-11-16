@@ -1,5 +1,3 @@
-//! Phoenix Company OS Plugin (`phoenix.company.core`).
-
 pub mod api;
 pub mod domain;
 pub mod services;
@@ -228,8 +226,6 @@ impl PhoenixPlugin for CompanyPlugin {
             let _ = context.register_tool(Arc::new(CompanyManageTool {
                 service: Arc::clone(service),
             }));
-            // The Company OS HTTP surface is plugin-owned and required; a host that cannot
-            // mount it fails this activation instead of hiding the surface.
             context
                 .register_required_route(
                     format!("/api/plugins/{}/v1", Self::ID),

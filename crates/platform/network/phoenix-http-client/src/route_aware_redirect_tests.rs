@@ -180,8 +180,8 @@ fn non_replayable_redirect_is_not_followed_regardless_of_target_scheme() {
         Method::POST,
         HeaderMap::new(),
         http::Version::HTTP_11,
-        /*timeout*/ None,
-        /*replay*/ None,
+         None,
+         None,
         next_url,
     );
 

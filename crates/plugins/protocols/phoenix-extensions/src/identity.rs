@@ -1,34 +1,12 @@
-//! Extension identity.
-//!
-//! Three identities, and the confusion between them is the source of most extension
-//! bugs:
-//!
-//! * The **extension id** is the product identity. `telegram` is the extension. It is
-//!   what the operator installs, what the user sees, and what the manifest is named.
-//! * The **vendor id** is the credential authority. `google` backs `gmail`, `drive` and
-//!   `calendar` with one set of credentials.
-//! * The **credential name** is the backend secret identity. `google_oauth_token` is
-//!   the name of the secret itself.
-//!
-//! A Telegram bot and a Telegram personal account are two *surfaces* of one extension
-//! id. They are not two extensions, and they do not have separate vendor identities.
-//! Google Drive and Gmail are two extensions under one vendor.
-//!
-//! The types are newtypes rather than strings so the compiler refuses to pass one
-//! where the other is expected. That is a whole class of bug that a string cannot
-//! catch.
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// The product identity of an extension.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ExtensionId(String);
 
 impl ExtensionId {
-    /// The extension's identifier.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
@@ -44,7 +22,6 @@ impl fmt::Display for ExtensionId {
     }
 }
 
-/// The credential authority behind one or more extensions.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct VendorId(String);
@@ -65,10 +42,6 @@ impl fmt::Display for VendorId {
     }
 }
 
-/// The name of a backend secret.
-///
-/// This is the identity of the *secret*, not of the extension that uses it. Several
-/// extensions share one credential, and one extension may hold several.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CredentialName(String);
@@ -89,12 +62,9 @@ impl fmt::Display for CredentialName {
     }
 }
 
-/// A credential bound to a vendor, so the binding cannot be lost.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VendorCredential {
-    /// The credential authority.
     pub vendor: VendorId,
-    /// The secret's name.
     pub name: CredentialName,
 }
 
@@ -104,7 +74,6 @@ mod tests {
 
     #[test]
     fn the_three_identities_are_distinct_types() {
-        // The compiler refuses to mix them, which is the point of the newtypes.
         let extension = ExtensionId::new("telegram");
         let vendor = VendorId::new("telegram");
         let credential = CredentialName::new("telegram_bot_token");

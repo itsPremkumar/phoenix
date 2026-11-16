@@ -1,6 +1,3 @@
-//! Documents — typed JSON state stored beside the transcript, changed only
-//! inside commits. Built-in kinds use the reserved `px.` prefix.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,8 +7,6 @@ pub const DOC_LIVE: &str = "px.live";
 pub const DOC_INBOX: &str = "px.inbox";
 pub const DOC_USAGE: &str = "px.usage";
 
-/// How much history a document keeps. `Rewindable` enables fork `AsOf` and
-/// `snapshot_as_of`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum History {
@@ -19,7 +14,6 @@ pub enum History {
     Rewindable,
 }
 
-/// What a forked conversation starts with for this document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForkPolicy {
@@ -28,7 +22,6 @@ pub enum ForkPolicy {
     AsOf,
 }
 
-/// Static specification of a document kind.
 #[derive(Clone)]
 pub struct DocSpec {
     pub kind: &'static str,
@@ -50,26 +43,20 @@ impl DocSpec {
     }
 }
 
-/// The per-conversation agent configuration stored in `px.agent`.
-/// Absent fields mean "host default"; `null` in stored JSON clears to default.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_level: Option<String>,
-    /// Extensions the conversation selects (names resolved against the Registry).
     #[serde(default)]
     pub extensions: Vec<String>,
-    /// Tool names removed from the model's offer (scripts keep access).
     #[serde(default)]
     pub tools_remove: Vec<String>,
-    /// Deferred tools loaded via `tool_search` (recorded so they survive compaction).
     #[serde(default)]
     pub tools_loaded: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-    /// Environment hint — never a security boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }
@@ -80,7 +67,6 @@ pub struct ModelRef {
     pub model_id: String,
 }
 
-/// The queued-inputs document (`px.inbox`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InboxDoc {
     #[serde(default)]
@@ -90,12 +76,9 @@ pub struct InboxDoc {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InboxItem {
     pub submission_id: String,
-    /// `steer` joins the current run at the next tool-round boundary;
-    /// `follow_up` starts (or waits for) the next run.
     pub mode: String,
 }
 
-/// The usage document (`px.usage`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UsageDoc {
     #[serde(default)]
@@ -114,8 +97,6 @@ impl UsageDoc {
     }
 }
 
-/// Built-in document specs. All are `Latest` history except `px.agent`, which
-/// is rewindable so forks can take the agent as of a fork entry.
 pub fn builtin_doc_specs() -> Vec<DocSpec> {
     vec![
         DocSpec {

@@ -1,7 +1,3 @@
-//! `SpreadSheetSwarm` (`swarms/structs/spreadsheet_swarm.py` port): runs all
-//! agents concurrently across loops and appends one CSV row per execution with
-//! the swarms column contract: `Run ID, Agent Name, Task, Result, Timestamp`.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -12,7 +8,6 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// CSV metadata logger.
 pub struct SpreadSheetSwarm {
     ctx: SwarmContext,
     name: String,
@@ -23,7 +18,6 @@ pub struct SpreadSheetSwarm {
     conversation: RwLock<Arc<Conversation>>,
 }
 
-/// One CSV row.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SheetRow {
     pub run_id: String,
@@ -33,7 +27,6 @@ pub struct SheetRow {
     pub timestamp: String,
 }
 
-/// Minimal CSV escaping (RFC 4180): quote fields containing commas, quotes, or newlines.
 pub fn csv_field(value: &str) -> String {
     if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
         format!("\"{}\"", value.replace('"', "\"\""))
@@ -65,7 +58,6 @@ impl SpreadSheetSwarm {
         })
     }
 
-    /// Persist rows to the CSV file (header written once).
     pub async fn export_csv(&self, rows: &[SheetRow], path: &str) -> Result<()> {
         use tokio::io::AsyncWriteExt;
         let write_header = !tokio::fs::try_exists(path).await.unwrap_or(false);
@@ -185,10 +177,10 @@ mod tests {
         )
         .unwrap();
         let out = swarm.run("task").await.unwrap();
-        assert_eq!(out["rows"].as_array().unwrap().len(), 4); // 2 agents * 2 loops
+        assert_eq!(out["rows"].as_array().unwrap().len(), 4);
         let csv = std::fs::read_to_string(&path).unwrap();
         assert!(csv.starts_with("Run ID,Agent Name,Task,Result,Timestamp"));
-        assert_eq!(csv.lines().count(), 5); // header + 4 rows
+        assert_eq!(csv.lines().count(), 5);
     }
 
     #[test]

@@ -1,9 +1,3 @@
-//! `phoenix sessions` — the cross-session plane.
-//!
-//! A session is a conversation. This command shows the sessions this runtime can reach,
-//! the notes that have travelled between them, and the decisions a human still owes on
-//! a message that is waiting.
-
 use anyhow::Result;
 use phoenix_config::Config;
 use phoenix_storage_surrealdb::CrossSessionRepository;
@@ -17,7 +11,6 @@ async fn repository(config: &Config) -> Result<Arc<dyn CrossSessionRepository>> 
     Ok(Arc::clone(&repositories.cross_session))
 }
 
-/// Run `phoenix sessions list`: the sessions this runtime can reach.
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let repository = repository(&config).await?;
@@ -65,7 +58,6 @@ pub async fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix sessions messages`: the notes that travelled between sessions.
 pub async fn messages(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let repository = repository(&config).await?;
@@ -115,7 +107,6 @@ pub async fn messages(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Run `phoenix sessions mode`: the modes, and what this configuration asks for.
 pub async fn mode(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     if json {

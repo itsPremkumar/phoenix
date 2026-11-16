@@ -1,12 +1,9 @@
-//! Minimal structured logger shared by phoenix-agent-ai and its consumers: entries go to an injectable sink;
-//! the library never writes files and logging must never throw into the caller.
-
 use std::sync::RwLock;
 
 use serde::{Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // full TS log surface
+#[allow(dead_code)]
 pub enum LogLevel {
     Debug,
     Info,
@@ -45,8 +42,7 @@ pub type LogSink = std::sync::Arc<dyn Fn(&LogEntry) + Send + Sync>;
 
 static SINK: RwLock<Option<LogSink>> = RwLock::new(None);
 
-/// Install the process-wide log sink. Pass None to restore the default.
-#[allow(dead_code)] // logging surface for consumers once exposed
+#[allow(dead_code)]
 pub fn set_log_sink(next: Option<LogSink>) {
     *SINK.write().unwrap() = next;
 }
@@ -66,14 +62,12 @@ fn emit(level: LogLevel, component: &str, msg: &str, fields: serde_json::Value) 
 }
 
 fn iso_timestamp() -> String {
-    // RFC3339 UTC timestamp without external date deps.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = now.as_secs();
     let millis = now.subsec_millis();
     let days = secs / 86_400;
-    // u64::MAX / 86_400 is ~2.1e14; the day count always fits i64.
     let (year, month, day) =
         civil_from_days(i64::try_from(days).expect("days since the epoch fit i64"));
     let rem = secs % 86_400;
@@ -85,12 +79,9 @@ fn iso_timestamp() -> String {
     )
 }
 
-/// Days-to-civil conversion (Howard Hinnant's algorithm).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    // Howard Hinnant's algorithm: the era remainder is 0..=146_096, the year of era 0..=399, day
-    // 1..=31, and month 1..=12 for any input day count.
     let doe = u64::try_from(z - era * 146_097).expect("day of era is 0..=146_096");
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
     let y = i64::try_from(yoe).expect("year of era is 0..=399") + era * 400;
@@ -106,7 +97,7 @@ pub struct Logger {
     component: String,
 }
 
-#[allow(dead_code)] // full TS log surface
+#[allow(dead_code)]
 impl Logger {
     pub fn debug(&self, msg: &str, fields: serde_json::Value) {
         emit(LogLevel::Debug, &self.component, msg, fields);

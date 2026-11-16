@@ -1,37 +1,14 @@
-//! Gallery / grid layout for live swarm-agent viewports.
-//!
-//! Unlike [`crate::render::memory_tiles`], which is a ragged masonry bin-packer optimized
-//! for boxes whose heights are fixed by their content (a memory entry is however
-//! many lines it is), this module lays out a set of *streaming viewports* whose
-//! heights we control. The goals are different:
-//!
-//! - Cells should be uniform and scannable (gallery view), not artfully packed.
-//! - Each cell shows the *tail* of an agent's output, bottom-anchored like a
-//!   terminal, filling exactly its height budget.
-//! - The total height is a knob: more agents -> shorter viewports each, instead
-//!   of overflowing.
-//!
-//! The placement is a simple grid allocator (column count chosen to keep cells
-//! near a target aspect ratio), reusing the box-drawing/width helpers shared
-//! with the memory tiles.
-
 use ratatui::prelude::*;
 use unicode_width::UnicodeWidthStr;
 
 use crate::render::memory_tiles::split_by_display_width;
 
-/// One agent's viewport to render in the gallery.
 #[derive(Clone, Debug)]
 pub struct SwarmTile {
-    /// Title line (e.g. agent friendly name).
     pub title: String,
-    /// Short status badge text (e.g. "running", "done").
     pub status: String,
-    /// Color used for the status badge and accents.
     pub accent: Color,
-    /// Optional role/prefix glyph drawn before the title (e.g. "★").
     pub role_glyph: Option<String>,
-    /// The agent's recent output, oldest first. The renderer shows the tail.
     pub body: Vec<String>,
 }
 
@@ -57,22 +34,13 @@ impl SwarmTile {
     }
 }
 
-/// Tunable parameters for the gallery layout.
 #[derive(Clone, Copy, Debug)]
 pub struct SwarmGalleryConfig {
-    /// Total height budget for the whole gallery (excluding an optional header).
     pub max_height: usize,
-    /// Minimum inner width per cell (columns) before we reduce the column count.
     pub min_cell_inner_width: usize,
-    /// Minimum cell height (including borders). Cells never shrink below this;
-    /// if the budget can't fit all agents at this height, we overflow into a
-    /// "+N more" strip.
     pub min_cell_height: usize,
-    /// Preferred cell height (including borders) when there is room to spare.
     pub preferred_cell_height: usize,
-    /// Horizontal gap between cells.
     pub gap: usize,
-    /// Target width:height ratio for a cell, used to pick the column count.
     pub target_aspect: f32,
 }
 
@@ -93,13 +61,9 @@ impl Default for SwarmGalleryConfig {
 struct GridShape {
     cols: usize,
     rows: usize,
-    /// Number of tiles actually shown (rest go into the overflow strip).
     shown: usize,
 }
 
-/// Choose how many columns/rows to use for `tile_count` agents in the given
-/// budget. Picks the column count whose resulting cell aspect ratio is closest
-/// to `target_aspect`, subject to width/height minimums.
 fn choose_grid(
     tile_count: usize,
     total_width: usize,
@@ -109,16 +73,13 @@ fn choose_grid(
         return None;
     }
 
-    // Max columns that still give each cell at least the minimum inner width.
-    let min_cell_total = cfg.min_cell_inner_width + 2; // borders
+    let min_cell_total = cfg.min_cell_inner_width + 2;
     let max_cols_by_width =
         ((total_width + cfg.gap) / (min_cell_total + cfg.gap)).clamp(1, tile_count);
     if max_cols_by_width == 0 {
         return None;
     }
 
-    // Max rows that fit at least the minimum cell height. Guard against a
-    // degenerate `min_cell_height` of 0 (division by zero).
     let max_rows_by_height = (cfg.max_height / cfg.min_cell_height.max(1)).max(1);
     let max_visible_cells = (max_cols_by_width * max_rows_by_height).max(1);
 
@@ -128,7 +89,6 @@ fn choose_grid(
         if cell_w < min_cell_total {
             continue;
         }
-        // Rows needed for this column count, capped by what fits vertically.
         let rows_needed = tile_count.div_ceil(cols);
         let rows = rows_needed.min(max_rows_by_height).max(1);
         let shown = (cols * rows).min(tile_count).min(max_visible_cells);
@@ -137,10 +97,7 @@ fn choose_grid(
             continue;
         }
         let aspect = cell_w as f32 / cell_h as f32;
-        // Penalize empty slots in the last row (orphan tiles look unbalanced).
         let empty_slots = (cols * rows).saturating_sub(shown);
-        // Prefer aspect close to target; penalize raggedness; tie-break toward
-        // showing more tiles.
         let cost =
             (aspect - cfg.target_aspect).abs() + (empty_slots as f32) * 0.6 - (shown as f32) * 0.01;
         let shape = GridShape { cols, rows, shown };
@@ -153,13 +110,10 @@ fn choose_grid(
     best.map(|(_, shape)| shape)
 }
 
-/// Render a single cell box of the given inner dimensions. `inner_w`/`inner_h`
-/// are the content area (excluding borders).
 fn render_cell(tile: &SwarmTile, inner_w: usize, inner_h: usize) -> Vec<Line<'static>> {
     let border_style = Style::default().fg(Color::Rgb(80, 80, 92));
     let accent_style = Style::default().fg(tile.accent);
 
-    // ---- Title bar (drawn into the top border line) ----
     let glyph = tile.role_glyph.as_deref().unwrap_or("");
     let title_raw = if glyph.is_empty() {
         tile.title.clone()
@@ -168,16 +122,10 @@ fn render_cell(tile: &SwarmTile, inner_w: usize, inner_h: usize) -> Vec<Line<'st
     };
     let box_width = inner_w + 2;
 
-    // Top border, total width == box_width, structured as:
-    //   ╭─ <title> <dashes> <badge> ─╮
-    // Fixed cost: ╭(1) ─(1) space(1) ... space(1) ─(1) ╮(1) = 6 columns plus
-    // the dash-fill segment of at least 1. Badge is included only if it fits.
-    let fixed = 6usize; // corners + two leading dashes/space wrappers
+    let fixed = 6usize;
     let mut badge = format!("[{}]", tile.status);
     let mut badge_w = UnicodeWidthStr::width(badge.as_str());
 
-    // Reserve room: at least 1 title char, 1 dash filler, and a space before
-    // the badge. If the badge can't fit, drop it.
     let min_dashes = 1usize;
     let title_budget = box_width
         .saturating_sub(fixed + min_dashes + badge_w + 1)
@@ -186,7 +134,6 @@ fn render_cell(tile: &SwarmTile, inner_w: usize, inner_h: usize) -> Vec<Line<'st
     let mut title_w = UnicodeWidthStr::width(title_text.as_str());
 
     if fixed + title_w + min_dashes + badge_w + 1 > box_width {
-        // No room for the badge; drop it and give the title the space.
         badge = String::new();
         badge_w = 0;
         let title_budget = box_width.saturating_sub(fixed + min_dashes).max(1);
@@ -194,8 +141,6 @@ fn render_cell(tile: &SwarmTile, inner_w: usize, inner_h: usize) -> Vec<Line<'st
         title_w = UnicodeWidthStr::width(title_text.as_str());
     }
 
-    // Remaining columns become the dash filler. Subtract: corners(2),
-    // leading "─ "(2), title, trailing " ─"(2), and "[badge] " if present.
     let badge_segment = if badge.is_empty() { 0 } else { badge_w + 1 };
     let dashes = box_width
         .saturating_sub(2 + 2 + title_w + 2 + badge_segment)
@@ -212,14 +157,11 @@ fn render_cell(tile: &SwarmTile, inner_w: usize, inner_h: usize) -> Vec<Line<'st
         top_spans.push(Span::styled(badge, accent_style));
     }
     top_spans.push(Span::styled("─╮".to_string(), border_style));
-    // Final guard against off-by-one from width rounding and against boxes
-    // narrower than the fixed title-bar chrome.
     normalize_top_width(&mut top_spans, box_width, border_style);
 
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(inner_h + 2);
     lines.push(Line::from(top_spans));
 
-    // ---- Body: bottom-anchored tail of the stream ----
     let body_lines = wrap_tail(&tile.body, inner_w, inner_h);
     let blank_top = inner_h.saturating_sub(body_lines.len());
     let text_style = Style::default().fg(Color::Rgb(170, 172, 180));
@@ -230,7 +172,6 @@ fn render_cell(tile: &SwarmTile, inner_w: usize, inner_h: usize) -> Vec<Line<'st
         lines.push(content_line(&text, inner_w, border_style, text_style));
     }
 
-    // ---- Bottom border ----
     lines.push(Line::from(Span::styled(
         format!("╰{}╯", "─".repeat(box_width.saturating_sub(2))),
         border_style,
@@ -245,13 +186,10 @@ fn normalize_top_width(spans: &mut Vec<Span<'static>>, box_width: usize, border_
         .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
         .sum();
     if cur < box_width {
-        // Pad just before the trailing " ─╮".
         let pad = box_width - cur;
         let insert_at = spans.len().saturating_sub(1);
         spans.insert(insert_at, Span::styled("─".repeat(pad), border_style));
     } else if cur > box_width {
-        // The box is too narrow for the titled border (fixed chrome is ~8
-        // columns). Fall back to a plain border of exactly `box_width`.
         let fill = "─".repeat(box_width.saturating_sub(2));
         spans.clear();
         spans.push(Span::styled(format!("╭{fill}╮"), border_style));
@@ -275,22 +213,17 @@ fn content_line(
     ])
 }
 
-/// Take the tail of `body`, wrapping each logical line to `width`, and return at
-/// most `height` rendered rows (the most recent ones).
 fn wrap_tail(body: &[String], width: usize, height: usize) -> Vec<String> {
     if width == 0 || height == 0 {
         return Vec::new();
     }
     let mut rows: Vec<String> = Vec::new();
-    // Wrap from the end until we have enough rows.
     for logical in body.iter().rev() {
         let mut wrapped = if logical.is_empty() {
             vec![String::new()]
         } else {
             split_by_display_width(logical, width)
         };
-        // Keep wrapped chunks in natural (top-to-bottom) order, but we are
-        // walking logical lines bottom-up, so prepend.
         let mut prefix = std::mem::take(&mut wrapped);
         prefix.extend(rows);
         rows = prefix;
@@ -329,9 +262,6 @@ fn truncate_w(s: &str, max_width: usize) -> String {
     out
 }
 
-/// Render a single tile filling exactly `width` x `height` (including borders).
-/// Used by the list+detail swarm panel to draw the focused agent's viewport.
-/// Returns an empty vec when the area is too small to draw a bordered box.
 pub fn render_single_tile(tile: &SwarmTile, width: usize, height: usize) -> Vec<Line<'static>> {
     if width < 4 || height < 3 {
         return Vec::new();
@@ -339,8 +269,6 @@ pub fn render_single_tile(tile: &SwarmTile, width: usize, height: usize) -> Vec<
     let inner_w = width - 2;
     let inner_h = height - 2;
     let mut lines = render_cell(tile, inner_w, inner_h);
-    // render_cell already yields `height` lines, but pad/truncate defensively so
-    // callers can rely on the exact height.
     while lines.len() < height {
         lines.push(Line::from(Span::raw(" ".repeat(width))));
     }
@@ -348,8 +276,6 @@ pub fn render_single_tile(tile: &SwarmTile, width: usize, height: usize) -> Vec<
     lines
 }
 
-/// Render the swarm gallery. Returns lines ready to draw, fitting within
-/// `total_width` columns and roughly `cfg.max_height` rows (plus header).
 pub fn render_swarm_gallery(
     tiles: &[SwarmTile],
     total_width: usize,
@@ -374,13 +300,10 @@ pub fn render_swarm_gallery(
     let cell_total_w = (total_width.saturating_sub((cols - 1) * cfg.gap)) / cols;
     let cell_inner_w = cell_total_w.saturating_sub(2);
 
-    // Distribute the height budget across rows; cap at preferred height.
-    // Guard against inverted config (preferred < min) which would panic clamp.
     let max_cell_h = cfg.preferred_cell_height.max(cfg.min_cell_height);
     let cell_total_h = (cfg.max_height / rows.max(1)).clamp(cfg.min_cell_height, max_cell_h);
     let cell_inner_h = cell_total_h.saturating_sub(2);
 
-    // Render each shown tile into a grid of line buffers.
     let visible = &tiles[..shown];
     for row in 0..rows {
         let row_start = row * cols;
@@ -390,7 +313,6 @@ pub fn render_swarm_gallery(
         let row_end = (row_start + cols).min(shown);
         let row_tiles = &visible[row_start..row_end];
 
-        // Render each cell in this row.
         let cell_blocks: Vec<Vec<Line<'static>>> = row_tiles
             .iter()
             .map(|tile| render_cell(tile, cell_inner_w, cell_inner_h))
@@ -442,7 +364,6 @@ mod tests {
         let cfg = SwarmGalleryConfig::default();
         let lines = render_swarm_gallery(&tiles, 60, &cfg, None);
         assert!(!lines.is_empty());
-        // Top border present.
         let top = plain(&lines[0]);
         assert!(top.starts_with("╭─ alpha"), "got: {top}");
         assert!(top.contains("[running]"), "got: {top}");
@@ -518,13 +439,11 @@ mod tests {
     #[test]
     fn degenerate_config_does_not_panic() {
         let tiles = vec![tile("a", &["x"])];
-        // min_cell_height = 0 previously divided by zero in choose_grid.
         let cfg = SwarmGalleryConfig {
             min_cell_height: 0,
             ..Default::default()
         };
         let _ = render_swarm_gallery(&tiles, 60, &cfg, None);
-        // preferred < min previously panicked in clamp().
         let cfg = SwarmGalleryConfig {
             min_cell_height: 4,
             preferred_cell_height: 3,
@@ -595,7 +514,6 @@ mod tests {
     fn truncate_w_handles_wide_chars() {
         assert_eq!(truncate_w("", 5), "");
         assert_eq!(truncate_w("abc", 0), "");
-        // 2-column chars never split mid-glyph and result stays within budget.
         for max in 1..8usize {
             let out = truncate_w("日本語テスト", max);
             assert!(

@@ -1,13 +1,3 @@
-//! Write OpenCrabs File Tool
-//!
-//! Writes or edits any file within `~/.opencrabs/` (brain files like
-//! MEMORY.md, USER.md, config files like commands.toml, memory logs, and
-//! any other app-owned files). The standard `edit_file`/`write_file`
-//! tools refuse to touch protected brain files (issue #91 guardrail)
-//! and route the caller here instead. This tool enforces append-only
-//! writes, dedup-aware shrinking, and saves a `.bak` snapshot before
-//! every change.
-
 use super::brain_file_safety;
 use super::brain_verify;
 use super::error::Result;
@@ -17,23 +7,12 @@ use serde_json::Value;
 
 pub struct WriteOpenCrabsFileTool;
 
-/// True when `home` is itself a named-profile directory, i.e. `<base>/profiles/<name>`.
-///
-/// In that shape a leading `profiles/` segment in the caller-supplied path
-/// duplicates the home path; in the default-profile shape (`<base>`) the same
-/// spelling is a *sibling* profile's real home and must be accepted.
 pub(crate) fn home_is_named_profile(home: &std::path::Path) -> bool {
     home.parent()
         .and_then(std::path::Path::file_name)
         .is_some_and(|name| name == std::ffi::OsStr::new("profiles"))
 }
 
-/// True when the first non-`CurDir` component of `path` is the literal
-/// `profiles` segment.
-///
-/// Component-based rather than a string prefix, so `./profiles/...` gets the
-/// same verdict as `profiles/...` — the string test this replaces was
-/// bypassable with a leading `./`.
 pub(crate) fn leading_profiles_segment(path: &str) -> bool {
     std::path::Path::new(path)
         .components()
@@ -43,13 +22,6 @@ pub(crate) fn leading_profiles_segment(path: &str) -> bool {
         })
 }
 
-/// Validate that `path` is a safe relative path within the active OpenCrabs home.
-/// Prevents path traversal outside the app home directory.
-///
-/// `home` is the resolved profile home (`crate::config::opencrabs_home()`), which
-/// is either `<base>` (default profile) or `<base>/profiles/<name>` (named
-/// profile). The leading-`profiles/` check needs it: the two shapes share the
-/// same spelling but demand opposite verdicts.
 pub(crate) fn validate_opencrabs_path(
     home: &std::path::Path,
     path: &str,
@@ -57,7 +29,6 @@ pub(crate) fn validate_opencrabs_path(
     if path.is_empty() {
         return Err("path is required".into());
     }
-    // Reject absolute paths — must be relative to the OpenCrabs home
     if path.starts_with('/') || path.starts_with('~') {
         return Err(format!(
             "Use a relative path (e.g. \"MEMORY.md\" or \"memory/2026-03-02.md\"), \
@@ -65,22 +36,15 @@ pub(crate) fn validate_opencrabs_path(
             path
         ));
     }
-    // Reject traversal attempts
     if path.contains("..") {
         return Err(format!(
             "'{}' contains '..' — path traversal is not allowed",
             path
         ));
     }
-    // Reject null bytes
     if path.contains('\0') {
         return Err("path contains null bytes".into());
     }
-    // Reject a leading `profiles/` segment only when the active home is itself a
-    // named profile (`<base>/profiles/<name>`). There the prefix duplicates the
-    // home path and the write lands one level too deep. For the default profile
-    // (`<base>`) `profiles/family/USER.md` is that sibling's real home and is
-    // accepted. Component-based, so `./profiles/...` cannot bypass the gate.
     if home_is_named_profile(home) && leading_profiles_segment(path) {
         return Err(format!(
             "Path '{}' starts with a 'profiles/' segment, but this profile's home already lies \
@@ -95,9 +59,6 @@ pub(crate) fn validate_opencrabs_path(
     Ok(())
 }
 
-/// Post-write verification: run brain_verify checks on the file content.
-/// If violations found, restores from backup and returns an error message.
-/// Returns `Ok(())` if verification passes, `Err(message)` if rolled back.
 fn verify_or_rollback(
     full_path: &std::path::Path,
     content: &str,
@@ -107,7 +68,7 @@ fn verify_or_rollback(
 
     let file_name = match full_path.file_name().and_then(|n| n.to_str()) {
         Some(n) => n,
-        None => return Ok(()), // Can't determine filename, skip verification
+        None => return Ok(()),
     };
 
     let violations = brain_verify::verify_brain_file(file_name, content);
@@ -116,7 +77,6 @@ fn verify_or_rollback(
         return Ok(());
     }
 
-    // Rollback from backup
     if let Some(bak) = backup_path
         && let Ok(original) = std::fs::read_to_string(bak)
     {
@@ -126,8 +86,6 @@ fn verify_or_rollback(
                 file_name,
                 violations.join("; ")
             ),
-            // Never silent: the rollback is the only thing standing between a
-            // rejected write and the file keeping it.
             Err(e) => tracing::error!(
                 "write_opencrabs_file: verification failed for {} AND rollback failed ({e}) \
                  — the rejected content is still on disk: {}",
@@ -149,10 +107,6 @@ fn verify_or_rollback(
     ))
 }
 
-/// Derive the epistemic belief `(key, value)` for a single MEMORY.md line.
-/// Returns `None` for lines that shouldn't be tracked (blanks, markdown
-/// headers, separators, short noise). Pure — no store access — so the
-/// key-derivation logic is unit-testable without touching disk.
 pub(crate) fn memory_belief_key_value(line: &str) -> Option<(String, String)> {
     let line = line.trim();
     if line.is_empty()
@@ -163,9 +117,6 @@ pub(crate) fn memory_belief_key_value(line: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    // A belief's identity is its normalized topic (first few words) so a
-    // rewrite of the same rule collides on the same key and the engine can
-    // detect the value change as a contradiction.
     let topic: String = line
         .to_lowercase()
         .chars()
@@ -184,11 +135,6 @@ pub(crate) fn memory_belief_key_value(line: &str) -> Option<(String, String)> {
     Some((format!("memory:{:016x}", hasher.finish()), line.to_string()))
 }
 
-/// Epistemic engine integration (#862): when MEMORY.md is written, register
-/// each meaningful line as a belief so the engine can decay stale memories
-/// and flag contradictions when a rule about the same topic is rewritten.
-/// Only MEMORY.md is tracked — SOUL/AGENTS/CODE/etc. are identity and config,
-/// not beliefs. Contradictions are logged, never blocking.
 fn track_memory_belief(path_str: &str, written: &str) {
     let file_name = std::path::Path::new(path_str)
         .file_name()
@@ -225,11 +171,6 @@ impl Tool for WriteOpenCrabsFileTool {
         "write_opencrabs_file"
     }
 
-    /// The one path this invocation writes (#593). Unlike the generic
-    /// `path`-keyed tools, this one addresses files under the profile home,
-    /// so it resolves exactly as `execute` does — `home.join(path)` — rather
-    /// than against the working directory. Two calls naming one brain file
-    /// must compare equal here, or the batch would run them concurrently.
     fn write_target(
         &self,
         input: &Value,
@@ -353,20 +294,9 @@ impl Tool for WriteOpenCrabsFileTool {
                         ));
                     }
                 };
-                // #2099: a config.toml or keys.toml that would not parse must
-                // never land. The loader falls back to auto-repair or the
-                // last-good snapshot, and if both miss the process does not
-                // start. The capability is unchanged: any config the user asks
-                // for still writes, only content that would not load is
-                // refused, and the previous bytes stay on disk.
                 if let Err(msg) = crate::config::guard::deny_if_would_break(&full_path, content) {
                     return Ok(ToolResult::error(msg));
                 }
-                // Append-only contract: overwriting a protected brain file
-                // is only allowed when it doesn't lose bytes. The 2026-04-26
-                // RSI rewrite of TOOLS.md happened by passing the whole file
-                // as `old_content` to a `replace` — but `overwrite` is the
-                // even more direct path to the same damage.
                 use crate::tools::brain_file_safety;
                 if brain_file_safety::is_protected_path(&full_path) {
                     let existing = std::fs::read_to_string(&full_path).unwrap_or_default();
@@ -380,12 +310,11 @@ impl Tool for WriteOpenCrabsFileTool {
                             &existing,
                             content,
                             cleanup_intent,
-                            false, // consolidation: only self_improve's surgical update qualifies
+                            false,
                         )
                     {
                         return Ok(ToolResult::error(message));
                     }
-                    // Record pruned sections when shrinking is allowed (cleanup)
                     if cleanup_intent {
                         let removed =
                             crate::rsi_pruned::detect_removed_sections(&existing, content);
@@ -425,7 +354,6 @@ impl Tool for WriteOpenCrabsFileTool {
                         if let Err(msg) = verify_or_rollback(&full_path, content, &backup_path) {
                             return Ok(ToolResult::error(msg));
                         }
-                        // Epistemic engine (#862): track MEMORY.md facts as beliefs.
                         track_memory_belief(path_str, content);
                         Ok(ToolResult::success(format!(
                             "Wrote {} bytes to {}",
@@ -448,8 +376,6 @@ impl Tool for WriteOpenCrabsFileTool {
                 use crate::tools::brain_file_safety::{
                     self, AppendDedup, filter_duplicate_append,
                 };
-                // Dedup check for protected brain files: extract only genuinely
-                // new paragraphs instead of blindly appending everything.
                 let effective_content = if brain_file_safety::is_protected_path(&full_path) {
                     let existing = std::fs::read_to_string(&full_path).unwrap_or_default();
                     match filter_duplicate_append(&existing, content) {
@@ -474,9 +400,6 @@ impl Tool for WriteOpenCrabsFileTool {
                 } else {
                     content.to_string()
                 };
-                // #2099: appending can corrupt the profile config just as an
-                // overwrite can, so the candidate is the whole document the
-                // file would hold afterwards, not just the appended bytes.
                 if crate::config::guard::protected_file(&full_path).is_some() {
                     let existing = std::fs::read_to_string(&full_path).unwrap_or_default();
                     let candidate = format!("{existing}{effective_content}");
@@ -505,22 +428,14 @@ impl Tool for WriteOpenCrabsFileTool {
                 {
                     Ok(mut f) => match f.write_all(effective_content.as_bytes()) {
                         Ok(()) => {
-                            // Post-write verification: re-read file for full content
                             if let Ok(full_content) = std::fs::read_to_string(&full_path)
                                 && let Err(msg) =
                                     verify_or_rollback(&full_path, &full_content, &backup_path)
                             {
                                 return Ok(ToolResult::error(msg));
                             }
-                            // Epistemic engine (#862): track MEMORY.md beliefs on append.
                             track_memory_belief(path_str, &effective_content);
                             if brain_file_safety::is_protected_path(&full_path) {
-                                // Index what we just wrote (#1018). The index was
-                                // stayed unsearchable until the next restart — the
-                                // window where a duplicate check silently passes.
-                                // Writes are the mechanism; the search-side stat
-                                // check is only the net for edits made outside this
-                                // tool.
                                 match crate::memory::get_store() {
                                     Ok(store) => {
                                         if let Err(e) =
@@ -576,15 +491,10 @@ impl Tool for WriteOpenCrabsFileTool {
                         )));
                     }
                 };
-                // NFC-normalize both sides so that NFD-encoded files still match
-                // NFC search strings (and vice versa). Common with macOS which
-                // stores filenames in NFD; copy-paste can leak NFD into brain files.
                 use unicode_normalization::UnicodeNormalization;
                 let existing_nfc: String = existing.nfc().collect();
                 let old_text_nfc: String = old_text.nfc().collect();
                 if !existing_nfc.contains(old_text_nfc.as_str()) {
-                    // Trace hex bytes of both sides for encoding debugging.
-                    // Useful when NFD/NFC or invisible chars cause silent mismatches.
                     let file_hex: String = existing_nfc
                         .bytes()
                         .take(120)
@@ -610,8 +520,6 @@ impl Tool for WriteOpenCrabsFileTool {
                 let new_text_nfc: String = new_text.nfc().collect();
                 let updated =
                     existing_nfc.replacen(old_text_nfc.as_str(), new_text_nfc.as_str(), 1);
-                // #2099: refuse a replace that would leave the profile config or
-                // keys file unparseable. Nothing is written in that case.
                 if let Err(msg) = crate::config::guard::deny_if_would_break(&full_path, &updated) {
                     return Ok(ToolResult::error(msg));
                 }
@@ -625,12 +533,11 @@ impl Tool for WriteOpenCrabsFileTool {
                         &existing_nfc,
                         &updated,
                         cleanup_intent,
-                        false, // consolidation: only self_improve's surgical update qualifies
+                        false,
                     )
                 {
                     return Ok(ToolResult::error(message));
                 }
-                // Record pruned sections when shrinking is allowed (cleanup)
                 if cleanup_intent {
                     let removed =
                         crate::rsi_pruned::detect_removed_sections(&existing_nfc, &updated);
@@ -661,7 +568,6 @@ impl Tool for WriteOpenCrabsFileTool {
                         if let Err(msg) = verify_or_rollback(&full_path, &updated, &backup_path) {
                             return Ok(ToolResult::error(msg));
                         }
-                        // Epistemic engine (#862): track MEMORY.md beliefs on replace.
                         track_memory_belief(path_str, new_text);
                         Ok(ToolResult::success(format!(
                             "Replaced text in {}",

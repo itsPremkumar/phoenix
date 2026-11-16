@@ -1,41 +1,21 @@
-//! The paged working set: CoALA's working memory, with a budget.
-//!
-//! The context window is working memory's display, not its store. The working set
-//! holds what the task is touching — keyed facts, intermediate results, the pinned
-//! invariants that must survive every step — in pages that persist to SurrealDB, so
-//! a resumed task picks up its scratch state instead of re-deriving it. When the
-//! set exceeds its budget the oldest unpinned entries are evicted first: working
-//! memory forgets in a controlled order, the way a desk clears.
-
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{CognitionError, CognitionResult, WorkingEntry};
 
-/// A rough token estimate: four bytes per token.
-///
-/// It is deliberately rough. The budget exists to bound the working set's shape,
-/// not to bill a provider, and a checksum-exact tokenizer would couple this crate
-/// to every model's idiosyncrasies.
 pub fn estimate_tokens(text: &str) -> i64 {
     (text.len() as i64) / 4 + 1
 }
 
-/// One agent's working set for one task, held as pages.
 #[derive(Debug, Clone, Default)]
 pub struct WorkingSet {
-    /// The agent the set belongs to.
     pub agent_id: String,
-    /// The task the set is scoped to.
     pub task_id: String,
-    /// The pages, oldest first.
     pub pages: Vec<Vec<WorkingEntry>>,
-    /// How many tokens the pinned entries alone occupy.
     pub pinned_tokens: i64,
 }
 
 impl WorkingSet {
-    /// An empty working set.
     pub fn new(agent_id: &str, task_id: &str) -> Self {
         Self {
             agent_id: agent_id.to_string(),
@@ -45,12 +25,6 @@ impl WorkingSet {
         }
     }
 
-    /// Append an entry, evicting when the byte budget is exceeded.
-    ///
-    /// Returns the entries evicted, oldest first. A pinned entry is never evicted —
-    /// pinning is the writer saying "the task breaks without this" — so a pathological
-    /// all-pinned set can exceed its budget, and the caller sees that in
-    /// [`Self::total_tokens`].
     pub fn push(
         &mut self,
         key: &str,
@@ -73,8 +47,6 @@ impl WorkingSet {
             .push(entry);
         let mut evicted = Vec::new();
         while self.estimate_bytes() > budget_bytes as i64 {
-            // The victim is the oldest unpinned entry: first page first, first
-            // entry first within the page.
             let victim = self
                 .pages
                 .iter()
@@ -89,7 +61,7 @@ impl WorkingSet {
                     }
                     evicted.push(removed);
                 }
-                None => break, // everything is pinned; the budget yields
+                None => break,
             }
         }
         evicted
@@ -99,7 +71,6 @@ impl WorkingSet {
         self.total_tokens() * 4
     }
 
-    /// The total estimated tokens across every page.
     pub fn total_tokens(&self) -> i64 {
         self.pages
             .iter()
@@ -108,7 +79,6 @@ impl WorkingSet {
             .sum()
     }
 
-    /// Render the set for a prompt: newest last, pinned marked, budget-trimmed.
     pub fn render(&self, budget_bytes: usize) -> String {
         let lines: Vec<String> = self
             .pages
@@ -135,10 +105,6 @@ impl WorkingSet {
     }
 }
 
-/// Persist the set, one page per row.
-///
-/// Pages are written whole; a working set is scratch state, and a stale page from a
-/// crashed run is overwritten rather than merged.
 pub async fn save(repo: &CognitionRepo, owner_id: &str, set: &WorkingSet) -> CognitionResult<()> {
     for (page_no, page) in set.pages.iter().enumerate() {
         if page.is_empty() {
@@ -160,7 +126,6 @@ pub async fn save(repo: &CognitionRepo, owner_id: &str, set: &WorkingSet) -> Cog
     Ok(())
 }
 
-/// Load the set back, up to `max_pages`.
 pub async fn load(
     repo: &CognitionRepo,
     owner_id: &str,
@@ -239,7 +204,6 @@ mod tests {
         assert!(evicted.is_empty());
         let evicted = set.push("second", &"y".repeat(400), false, 1024);
         assert!(evicted.is_empty());
-        // This one crosses the budget; the oldest unpinned ("first") is evicted.
         let evicted = set.push("third", &"z".repeat(400), false, 1024);
         assert_eq!(evicted.len(), 1);
         assert_eq!(evicted[0].key, "first");
@@ -257,7 +221,6 @@ mod tests {
         let mut set = WorkingSet::new("agent", "task");
         set.push("invariant", "never delete the migration", true, 128);
         let evicted = set.push("noise", &"n".repeat(400), false, 128);
-        // The noise itself may be evicted immediately, but the pin survives.
         let keys: Vec<&str> = set
             .pages
             .iter()
@@ -284,9 +247,9 @@ mod tests {
     #[test]
     fn total_tokens_sums_across_pages() {
         let mut set = WorkingSet::new("agent", "task");
-        set.push("a", "12345678", false, 1_000_000); // 3 tokens
+        set.push("a", "12345678", false, 1_000_000);
         set.pages.push(Vec::new());
-        set.push("b", "12345678", false, 1_000_000); // 3 tokens
+        set.push("b", "12345678", false, 1_000_000);
         assert_eq!(set.total_tokens(), 6);
     }
 }

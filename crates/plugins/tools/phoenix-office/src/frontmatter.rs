@@ -1,13 +1,5 @@
-//! A minimal frontmatter reader and writer.
-//!
-//! The office records use the same flat YAML-ish dialect the skill manifests use: a
-//! `---` fenced block of `key: value` pairs, then the body. This module is deliberately
-//! small: it reads strings and writes strings, and it never guesses. A value that cannot
-//! be understood stays absent rather than becoming a default.
-
 use std::collections::BTreeMap;
 
-/// The parsed frontmatter fields and the body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Document {
     pub fields: BTreeMap<String, String>,
@@ -15,7 +7,6 @@ pub struct Document {
 }
 
 impl Document {
-    /// Split a document into its frontmatter fields and its body.
     pub fn parse(contents: &str) -> Self {
         let trimmed = contents.trim_start_matches('\u{feff}');
         if !trimmed.starts_with("---") {
@@ -54,7 +45,6 @@ impl Document {
         }
     }
 
-    /// Render a document back to text.
     pub fn render(&self, body: &str) -> String {
         let mut output = String::from("---\n");
         for (key, value) in &self.fields {
@@ -76,7 +66,6 @@ impl Document {
         self.fields.insert(key.to_string(), value.into());
     }
 
-    /// A comma-separated list field, split and trimmed.
     pub fn list(&self, key: &str) -> Vec<String> {
         self.get(key)
             .map(|value| {
@@ -92,7 +81,6 @@ impl Document {
             .unwrap_or_default()
     }
 
-    /// A list field rendered back into the inline form.
     pub fn set_list(&mut self, key: &str, values: &[String]) {
         let rendered = values
             .iter()

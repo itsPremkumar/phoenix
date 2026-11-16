@@ -1,10 +1,3 @@
-//! LLM abstraction (`swarms/utils/litellm_wrapper.py` port).
-//!
-//! The orchestration layer never talks to a provider directly — it depends on the
-//! [`SwarmLlm`] trait. Production wires [`ModelRouterLlm`] (Phoenix's `ModelRouter`,
-//! feature `router`); tests wire [`ScriptedLlm`]. Structured outputs are obtained
-//! through OpenAI-style function calling via [`request_json`], exactly like swarms.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,11 +6,8 @@ use std::sync::Arc;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::types::{ChatTurn, UsageSnapshot};
 
-/// Function-calling tool schema as an OpenAI-style JSON object
-/// (`{"type": "function", "function": {"name", "description", "parameters"}}`).
 pub type ToolSchema = Value;
 
-/// One tool call produced by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LlmToolCall {
     pub id: String,
@@ -25,7 +15,6 @@ pub struct LlmToolCall {
     pub arguments: Value,
 }
 
-/// A chat-completion request in swarms-native shape.
 #[derive(Debug, Clone, Default)]
 pub struct LlmRequest {
     pub model: String,
@@ -33,16 +22,10 @@ pub struct LlmRequest {
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
     pub top_p: Option<f32>,
-    /// OpenAI-style tool schemas offered to the model.
     pub tools: Vec<ToolSchema>,
-    /// `auto` | `required` | `none` | `{"name": "<tool>"}`.
     pub tool_choice: Option<String>,
-    /// Stop sequences (the stopping token).
     pub stop: Vec<String>,
-    /// JSON-Schema structured output request (used when the provider prefers
-    /// response_format over tool calls).
     pub json_schema: Option<(String, Value)>,
-    /// `minimal` | `low` | `medium` | `high`.
     pub reasoning_effort: Option<String>,
 }
 
@@ -86,7 +69,6 @@ impl LlmRequest {
     }
 }
 
-/// A chat-completion response.
 #[derive(Debug, Clone, Default)]
 pub struct LlmResponse {
     pub content: String,
@@ -110,24 +92,17 @@ impl LlmResponse {
     }
 }
 
-/// Streaming callback receiving each text delta.
 pub type StreamCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// The LLM abstraction every agent and structure executes through.
 #[async_trait]
 pub trait SwarmLlm: Send + Sync + std::fmt::Debug {
     async fn complete(&self, request: &LlmRequest) -> Result<LlmResponse>;
 
-    /// Streaming completion. Default implementation ignores the callback and
-    /// delegates to [`SwarmLlm::complete`]; adapters with true streaming override it.
     async fn stream(&self, request: &LlmRequest, _on_chunk: StreamCallback) -> Result<LlmResponse> {
         self.complete(request).await
     }
 }
 
-/// Request a structured JSON object by forcing a single function call, falling
-/// back to JSON-in-content parsing (with one self-repair retry feeding the parse
-/// error back to the model) — the swarms `_generate_structured_output` behavior.
 pub async fn request_json(
     llm: &dyn SwarmLlm,
     request: &LlmRequest,
@@ -138,7 +113,6 @@ pub async fn request_json(
     let mut last_err: Option<SwarmsError> = None;
     for round in 0..2 {
         if round == 1 {
-            // Self-repair round: replay the conversation plus the parse error.
             let repair = format!(
                 "The previous response was invalid: {}. Respond again with a single valid JSON object that strictly matches the schema.",
                 last_err.as_ref().map(|e| e.to_string()).unwrap_or_default()
@@ -180,10 +154,8 @@ pub async fn request_json(
     Err(last_err.unwrap_or_else(|| SwarmsError::Parse("structured output failed".into())))
 }
 
-/// Extract a JSON object from model content, tolerating code fences and prose.
 pub fn extract_json(content: &str) -> Result<Value> {
     let trimmed = content.trim();
-    // Strip ```json ... ``` fences.
     let without_fences = if trimmed.starts_with("```") {
         let inner = trimmed
             .trim_start_matches("```json")
@@ -195,7 +167,6 @@ pub fn extract_json(content: &str) -> Result<Value> {
     if let Ok(v) = serde_json::from_str::<Value>(without_fences) {
         return Ok(v);
     }
-    // Fall back to the first balanced {...} block.
     let bytes: Vec<char> = without_fences.chars().collect();
     for start in 0..bytes.len() {
         if bytes[start] != '{' {
@@ -234,13 +205,6 @@ pub fn extract_json(content: &str) -> Result<Value> {
     )))
 }
 
-// ---------------------------------------------------------------------------
-// Scripted LLM (tests)
-// ---------------------------------------------------------------------------
-
-/// Deterministic LLM for tests: yields scripted responses in order, repeating the
-/// last one when exhausted. Entries may be plain text or a tool-call marker
-/// `{"__tool__": {"name": ..., "arguments": ...}}`.
 #[derive(Debug, Default)]
 pub struct ScriptedLlm {
     responses: parking_lot::Mutex<Vec<LlmResponse>>,
@@ -281,10 +245,6 @@ impl SwarmLlm for ScriptedLlm {
     }
 }
 
-// ---------------------------------------------------------------------------
-// ModelRouter adapter (feature "router")
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "router")]
 mod router_adapter {
     use super::*;
@@ -295,8 +255,6 @@ mod router_adapter {
     use phoenix_models::router::ModelRouter;
     use phoenix_models::types::{ChatRequest, ChatResponse, ResponseFormat, ToolChoice};
 
-    /// Executes swarms requests through Phoenix's `ModelRouter` (provider registry,
-    /// fallback routing, usage tracking). Model names are passed through verbatim.
     #[derive(Clone)]
     pub struct ModelRouterLlm {
         router: ModelRouter,
@@ -414,7 +372,6 @@ mod router_adapter {
         }
     }
 
-    /// Convert an OpenAI-style function schema to a Phoenix `ToolSpec`.
     fn schema_to_tool_spec(schema: &Value) -> Option<ToolSpec> {
         let function = schema.get("function").unwrap_or(schema);
         let name = function.get("name")?.as_str()?.to_owned();
@@ -518,7 +475,6 @@ mod tests {
         let r3 = llm.complete(&LlmRequest::new("m", vec![])).await.unwrap();
         assert_eq!(r1.content, "one");
         assert_eq!(r2.content, "two");
-        // Last response repeats when the script is exhausted.
         assert_eq!(r3.content, "two");
         assert_eq!(llm.call_count(), 3);
     }

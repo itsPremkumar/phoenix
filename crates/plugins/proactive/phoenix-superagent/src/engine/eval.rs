@@ -1,45 +1,3 @@
-//! Two-Layer Evaluation Engine (Deterministic Gate + Semantic LLM Assessor).
-//!
-//! Wave-2 shape (plan §5.A A3–A6): the deterministic gate (`crate::gate`)
-//! decides whether work may *start*; this engine executes the second layer for
-//! whatever the gate admits. The legacy [`EvalEngine::evaluate_trigger`]
-//! keeps its exact signature and behavior (it runs the pre-wave domain gate
-//! itself); the new [`EvalEngine::evaluate_admitted_trigger`] is the extension
-//! point that **requires the admission strength** from intake:
-//!
-//! * [`Admission::NotAdmitted`] — refused (intake normally filters these).
-//! * [`Admission::Explicit`] — accepted with an explicit [`crate::mandate::Mandate`]
-//!   **in every accept mode**.
-//! * [`Admission::Inferred`] — consulted against the rule's / snapshot's
-//!   accept mode (§5.A A5):
-//!   * `off` → `ignore { mode_off }` with **no assessment at all**;
-//!   * `observe` → the full assessment runs and a
-//!     [`crate::shadow::ShadowAudit`] (`would_accept`) is returned with the
-//!     `ignore { observed }` decision — nothing is accepted (the dark rollout);
-//!   * `auto` → a positive assessment accepts and builds an immutable
-//!     [`crate::mandate::Mandate`] whose capabilities are
-//!     `Capabilities::clamp(proposed, policy_max)` (§5.A A6).
-//!
-//! The engine stays pure (no I/O, no persistence) — matching how it stores
-//! decisions today (it does not): outcomes are returned to the caller, which
-//! logs and/or persists them. Two additive, optional side channels exist and
-//! default to **off** (no construction site changes):
-//!
-//! * **E1 usage seam** — [`ModelCallObserver`]: the engine fires one
-//!   observation per semantic-assessment invocation (the router-model call of
-//!   plan §5.E E1). The seam carries turn-level counts with zero tokens
-//!   today — [`ModelAssessorFn`] returns only the reply text, so real usage
-//!   numbers require the model layer to report them; the observer
-//!   ([`crate::cost_ledger::CostLedgerObserver`]) persists what it is
-//!   given and never fails the decision.
-//! * **E4 decision reuse** — [`crate::decision_reuse::RouteReuse`]:
-//!   when wired, an inferred candidate's *deterministic* routing verdict (the
-//!   accept-mode gate's `ignore {mode_off}`, fully captured by the
-//!   policy-version fingerprint) is consulted before computing and recorded
-//!   after. Assessment-derived verdicts read the payload's content, which the
-//!   key does not capture — they are **never** recorded (see the
-//!   decision-reuse module docs).
-
 use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
@@ -57,17 +15,15 @@ use crate::mandate::Capabilities;
 use crate::policy::{PolicySnapshot, PolicyVersion, RuleSet, SourcePolicyPartDigest};
 use crate::shadow::ShadowAudit;
 
-/// Trait for semantic model assessment of inferred proactive candidates.
 #[async_trait]
 pub trait Assessor: Send + Sync {
     async fn assess_candidate(
         &self,
         trigger: &Trigger,
         active_rules: &[PolicyRule],
-    ) -> Result<Option<String>, String>; // Returns matched rule_id if matched
+    ) -> Result<Option<String>, String>;
 }
 
-/// Fallback mock/rule assessor when no model adapter is configured.
 pub struct DefaultAssessor;
 
 #[async_trait]
@@ -103,41 +59,22 @@ pub type ModelAssessorFn = Arc<
         + Sync,
 >;
 
-/// One model invocation observed at the E1 usage seam (turn-level today: the
-/// `ModelAssessorFn` adapter returns only the reply text, so token counts and
-/// provider/model identity stay zero/`None` until the model layer reports
-/// them — the documented fill point).
 #[derive(Debug, Clone)]
 pub struct ModelCallObservation {
-    /// Which role invoked the model (`"assessor"` today; the router/worker
-    /// roles report through their own adapters).
     pub role: &'static str,
-    /// The idempotency request id: the trigger id for assessments (so
-    /// re-routing the same trigger never double-counts a cost row).
     pub request_id: String,
-    /// The ticket served, when one exists (assessments precede any ticket).
     pub ticket_id: Option<String>,
-    /// The provider, when the call site knows it. Never guessed.
     pub provider: Option<String>,
-    /// The model identity, when the call site knows it. Never guessed.
     pub model: Option<String>,
-    /// Prompt tokens (zero at the turn-level seam).
     pub input_tokens: u64,
-    /// Completion tokens (zero at the turn-level seam).
     pub output_tokens: u64,
 }
 
-/// The E1 usage seam: observers receive one call per semantic-assessment
-/// invocation. Implementations must treat this as accounting only — a
-/// persistence failure is logged by the observer and never fails the
-/// assessment ([`crate::cost_ledger::CostLedgerObserver`] does this).
 #[async_trait]
 pub trait ModelCallObserver: Send + Sync {
     async fn observe_model_call(&self, call: &ModelCallObservation);
 }
 
-/// LLM-backed semantic assessor. Failure and malformed output fail closed;
-/// they never fall back to a heuristic acceptance after a provider error.
 pub struct LlmAssessor {
     call: ModelAssessorFn,
 }
@@ -189,35 +126,17 @@ impl Assessor for LlmAssessor {
     }
 }
 
-/// The outcome of the two-layer eval for an admitted trigger (§5.A A3–A5).
-///
-/// Additive richer sibling of the legacy `Result<Option<Mandate>, Reason>`:
-/// the observe path needs to carry the would-accept audit back to the caller,
-/// which legacy `Option<Mandate>` cannot express.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EvalOutcome {
-    /// Accept: an immutable mandate was issued (explicit in every mode, or
-    /// inferred under `auto`). Capabilities are already clamped to the policy
-    /// maximum.
     Accept(mandate::Mandate),
-    /// Observe mode: the full assessment ran; nothing is accepted. Carries the
-    /// would-accept audit for the "would-have-done" feed (§5.A A5).
     Observed(ShadowAudit),
-    /// Ignored without acceptance: `mode_off` (no assessment) or
-    /// `rule_not_matched` (assessment ran, nothing matched an enabled rule).
     Ignore(Reason),
 }
 
 pub struct EvalEngine {
     assessor: Arc<dyn Assessor>,
-    /// The capability set the assessment proposes for accepted work (§5.A A6).
-    /// Rules cannot propose capabilities in the current domain policy model,
-    /// so this is engine configuration; it is always clamped against the
-    /// caller's policy maximum. Defaults to the empty (deny-by-default) set.
     proposed_capabilities: Capabilities,
-    /// The E1 usage seam observer, when wired (default: none — pure engine).
     model_call_observer: Option<Arc<dyn ModelCallObserver>>,
-    /// The E4 decision-reuse ring, when wired (default: none — pure engine).
     route_reuse: Option<Arc<crate::decision_reuse::RouteReuse>>,
 }
 
@@ -237,8 +156,6 @@ impl EvalEngine {
         }
     }
 
-    /// Set the capability proposal clamped into every accepted mandate
-    /// (§5.A A6). Additive builder; construction sites stay unchanged.
     pub fn with_proposed_capabilities(mut self, proposed: Capabilities) -> Self {
         self.proposed_capabilities = proposed;
         self
@@ -248,27 +165,20 @@ impl EvalEngine {
         &self.proposed_capabilities
     }
 
-    /// Wire the E1 usage observer (one observation per assessment call).
-    /// Additive builder; construction sites stay unchanged.
     pub fn with_model_call_observer(mut self, observer: Arc<dyn ModelCallObserver>) -> Self {
         self.model_call_observer = Some(observer);
         self
     }
 
-    /// Wire the E4 decision-reuse ring for deterministic routing verdicts.
-    /// Additive builder; construction sites stay unchanged.
     pub fn with_route_reuse(mut self, reuse: Arc<crate::decision_reuse::RouteReuse>) -> Self {
         self.route_reuse = Some(reuse);
         self
     }
 
-    /// The wired decision-reuse ring, when any (the panel's shadow stats).
     pub fn route_reuse(&self) -> Option<&Arc<crate::decision_reuse::RouteReuse>> {
         self.route_reuse.as_ref()
     }
 
-    /// Fire the E1 usage observer once per semantic-assessment invocation.
-    /// Accounting only: never fails the assessment path.
     async fn observe_assessor_call(&self, request_id: &str) {
         if let Some(observer) = &self.model_call_observer {
             observer
@@ -285,19 +195,12 @@ impl EvalEngine {
         }
     }
 
-    /// Evaluates a trigger through both Gate and Assessor.
-    ///
-    /// Legacy entry point: runs the pre-wave domain gate itself and keeps its
-    /// exact signature and observable behavior. New callers should let intake
-    /// run the deterministic gate and use
-    /// [`EvalEngine::evaluate_admitted_trigger`].
     pub async fn evaluate_trigger(
         &self,
         trigger: &Trigger,
         source_id: &str,
         policy: &Policy,
     ) -> Result<Option<Mandate>, Reason> {
-        // 1. Layer 1: Deterministic Gate
         let addressing = if trigger.addresses_agent {
             crate::domain::policy::AddressingMode::DirectMention
         } else {
@@ -324,7 +227,6 @@ impl EvalEngine {
                 }))
             }
             AdmissionStrength::Inferred => {
-                // Layer 2: Model Assessment
                 info!(
                     trigger_id = %trigger.id,
                     "evaluating INFERRED candidate against active policy rules"
@@ -339,8 +241,6 @@ impl EvalEngine {
                     .cloned()
                     .collect();
                 let assessment = self.assessor.assess_candidate(trigger, &active_rules).await;
-                // E1 usage seam: one observation per assessment call
-                // (turn-level; see the module docs for the fill point).
                 self.observe_assessor_call(&trigger.id).await;
                 let matched_rule =
                     assessment.map_err(|e| Reason::new(ReasonCode::FailedExecution, e))?;
@@ -387,12 +287,6 @@ impl EvalEngine {
         }
     }
 
-    /// Two-layer eval for a trigger the deterministic gate already admitted
-    /// (§5.A A3–A6). The admission strength is **required**: intake's gate
-    /// verdict is the authority for whether assessment may run at all.
-    ///
-    /// `capability_max` is the policy-maximum capability set (config
-    /// `policy_max_capabilities`) every accepted mandate is clamped against.
     pub async fn evaluate_admitted_trigger(
         &self,
         trigger: &Trigger,
@@ -409,7 +303,6 @@ impl EvalEngine {
                 format!("trigger not admitted by the deterministic gate ({code})"),
             )),
             Admission::Explicit { basis } => {
-                // Explicit requests accept in every accept mode (§5.A A2/A5).
                 info!(
                     trigger_id = %trigger.id,
                     sender = %trigger.sender_id,
@@ -429,18 +322,6 @@ impl EvalEngine {
                 }))
             }
             Admission::Inferred { basis, .. } => {
-                // Accept-mode gating happens HERE, not in the gate (§5.A A5):
-                // `off` ignores without assessment, `observe` audits, `auto`
-                // accepts.
-                //
-                // E4 decision reuse: the ring is keyed by
-                // (policy_version, trigger_kind, actor_class, thread_shape).
-                // A `live` hit under the SAME policy version serves the stored
-                // deterministic verdict; a `shadow` hit is counted only. The
-                // reuse borrow is computed up front because the deterministic
-                // `mode_off` early return below is the verdict that may be
-                // recorded — assessment-derived outcomes read the payload's
-                // content (not captured by the key) and are never stored.
                 let reuse = self.route_reuse.clone();
                 let reuse_key = reuse.as_ref().map(|ring| {
                     ring.route_key(
@@ -467,9 +348,6 @@ impl EvalEngine {
                         trigger_id = %trigger.id,
                         "candidate ignored: every enabled rule is in off accept mode (no assessment runs)"
                     );
-                    // Deterministic-only: this verdict follows from the key
-                    // alone (the policy version captures every rule and mode),
-                    // so it is the one verdict the eval wiring records.
                     if let (Some(ring), Some(key)) = (&reuse, &reuse_key) {
                         ring.record(
                             key.clone(),
@@ -499,13 +377,9 @@ impl EvalEngine {
                     .cloned()
                     .collect();
                 let assessment = self.assessor.assess_candidate(trigger, &active_rules).await;
-                // E1 usage seam: one observation per assessment call
-                // (turn-level; see the module docs for the fill point).
                 self.observe_assessor_call(&trigger.id).await;
                 let matched_rule =
                     assessment.map_err(|e| Reason::new(ReasonCode::FailedExecution, e))?;
-                // The model can only narrow: a verdict naming a rule that is
-                // missing or disabled in the snapshot counts as no match.
                 let matched_rule = matched_rule.filter(|rule_id| {
                     snapshot
                         .rules
@@ -542,8 +416,6 @@ impl EvalEngine {
                         ))
                     }
                     crate::policy::AcceptMode::Observe => {
-                        // §5.A A5: the full assessment ran; record the
-                        // would-accept audit and ignore with `observed`.
                         let audit = ShadowAudit {
                             decision_id: ids::key(&[
                                 "decision",
@@ -588,10 +460,6 @@ impl EvalEngine {
     }
 }
 
-/// Reconstruct an [`EvalOutcome`] from a served reuse-ring verdict (E4). Only
-/// verdict kinds the eval layer itself stores are reconstructable — today the
-/// deterministic `ignore:mode_off`; assessment-derived verdicts are never
-/// stored, so they can never be served either.
 fn served_route_outcome(
     verdict: &crate::decision_reuse::RouteVerdict,
     policy_version: &str,
@@ -607,18 +475,6 @@ fn served_route_outcome(
     }
 }
 
-/// Bridge the durable domain `Policy` into the policy module's snapshot model.
-///
-/// * every domain rule maps onto a [`crate::policy::Rule`] carrying the
-///   policy's global accept mode (the domain model predates per-rule modes;
-///   the gate at accept time stays faithful to what is stored);
-/// * one [`SourcePolicyPartDigest`] per source id appearing in the allowed
-///   members or bot whitelist, with the 3-cell admission table mirrored from
-///   the domain matrix's defaults (`member:unaddressed` → listed-unaddressed,
-///   `unlisted:mention` → unlisted-addressed, `unlisted:unaddressed` →
-///   unlisted-unaddressed);
-/// * the version is computed with [`PolicyVersion::compute`] over rules +
-///   accept modes + source parts only (never model/router state).
 pub fn policy_snapshot_from_domain(policy: &Policy) -> PolicySnapshot {
     let rules = RuleSet {
         rules: policy
@@ -670,10 +526,6 @@ pub fn policy_snapshot_from_domain(policy: &Policy) -> PolicySnapshot {
     }
 }
 
-/// Mirror the domain admission matrix's three default-relevant cells into the
-/// gate's 3-cell table. The domain matrix keys on
-/// `(membership, addressing)`; the addressed variants collapse onto one cell
-/// (the current trigger model carries a single `addresses_agent` boolean).
 pub(crate) fn cells_from_matrix(policy: &Policy, _source_id: &str) -> AdmissionCells {
     use crate::domain::policy::{AddressingMode, SenderMembership};
     let cell = |membership, addressing| {
@@ -697,17 +549,8 @@ pub(crate) fn cells_from_matrix(policy: &Policy, _source_id: &str) -> AdmissionC
     }
 }
 
-/// Marker joining the human-readable scope and the machine-readable basis
-/// encoded alongside it in the durable domain mandate (which predates
-/// [`Basis`]). The suffix is tolerated by anything displaying the scope.
 const BASIS_SCOPE_MARKER: &str = "|basis=";
 
-/// Convert a wave-2 mandate into the durable domain mandate a `Ticket` stores.
-///
-/// The gate [`Basis`] does not exist on the domain model, so it is encoded
-/// into `authorized_scope` after [`BASIS_SCOPE_MARKER`] and decoded again by
-/// [`decode_basis_from_scope`] on the resume path — the revalidation matrix
-/// (§5.A A4) needs the real provenance, not a guessed default.
 pub fn to_domain_mandate(mandate: &mandate::Mandate, source_id: &str) -> Mandate {
     let strength = match mandate.strength {
         mandate::Strength::Explicit => AdmissionStrength::Explicit,
@@ -725,7 +568,6 @@ pub fn to_domain_mandate(mandate: &mandate::Mandate, source_id: &str) -> Mandate
     }
 }
 
-/// The domain mandate's human-readable scope with any encoded basis stripped.
 pub fn decode_scope(scope: &str) -> &str {
     match scope.split_once(BASIS_SCOPE_MARKER) {
         Some((human, _)) => human,
@@ -733,9 +575,6 @@ pub fn decode_scope(scope: &str) -> &str {
     }
 }
 
-/// Decode the gate [`Basis`] encoded by [`to_domain_mandate`]. Legacy scopes
-/// (or unparsable markers) fall back to [`Basis::Addressed`], the
-/// least-surprising default for a mandate that predates the basis model.
 pub fn decode_basis_from_scope(scope: &str) -> Basis {
     match scope.split_once(BASIS_SCOPE_MARKER) {
         Some((_, encoded)) => serde_json::from_str(encoded).unwrap_or(Basis::Addressed),
@@ -743,10 +582,6 @@ pub fn decode_basis_from_scope(scope: &str) -> Basis {
     }
 }
 
-/// Rebuild the wave-2 mandate view from the durable domain mandate stored on a
-/// ticket, for [`crate::policy::revalidate`] on the resume path. Capabilities
-/// are not stored on the domain model and are not consulted by revalidation;
-/// the empty set stands in for them.
 pub fn mandate_view_from_domain(domain: &Mandate) -> mandate::Mandate {
     let strength = match domain.strength {
         AdmissionStrength::Explicit => mandate::Strength::Explicit,
@@ -769,8 +604,6 @@ mod tests {
     use crate::mandate::{PathSpec, Strength};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Assessor that records how often it ran — pins "off mode runs no
-    /// assessment".
     struct CountingAssessor {
         calls: AtomicUsize,
         matched: Option<String>,
@@ -843,12 +676,10 @@ mod tests {
         }
     }
 
-    /// The full gate→eval outcome matrix, pinned per (admission × mode × match).
     #[tokio::test]
     async fn gate_to_eval_outcome_matrix_is_pinned() {
         let t = trigger("bob");
 
-        // --- Explicit accepts in every mode --------------------------------
         for mode in [AcceptMode::Off, AcceptMode::Observe, AcceptMode::Auto] {
             let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")));
             let outcome = engine
@@ -871,7 +702,6 @@ mod tests {
             assert_eq!(mandate.actor, "bob");
         }
 
-        // --- Inferred × Off: ignore{mode_off}, NO assessment ---------------
         let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")));
         let outcome = engine
             .evaluate_admitted_trigger(
@@ -890,7 +720,6 @@ mod tests {
             other => panic!("off must ignore, got {other:?}"),
         }
 
-        // --- Inferred × Observe + match: would-accept audit, no accept -----
         let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")));
         let outcome = engine
             .evaluate_admitted_trigger(
@@ -909,7 +738,6 @@ mod tests {
         assert!(audit.would_accept);
         assert_eq!(audit.rule_id, "ci-fix");
 
-        // --- Inferred × Observe + no match: ignore, no audit ---------------
         let engine = EvalEngine::new(Arc::new(CountingAssessor::unmatched()));
         let outcome = engine
             .evaluate_admitted_trigger(
@@ -928,7 +756,6 @@ mod tests {
             other => panic!("observe without a match must ignore, got {other:?}"),
         }
 
-        // --- Inferred × Auto + match: accept with inferred mandate ---------
         let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")));
         let outcome = engine
             .evaluate_admitted_trigger(
@@ -954,7 +781,6 @@ mod tests {
             }
         );
 
-        // --- Inferred × Auto + no match: ignore ----------------------------
         let engine = EvalEngine::new(Arc::new(CountingAssessor::unmatched()));
         let outcome = engine
             .evaluate_admitted_trigger(
@@ -971,7 +797,6 @@ mod tests {
             other => panic!("auto without a match must ignore, got {other:?}"),
         }
 
-        // --- NotAdmitted: refused ------------------------------------------
         let engine = EvalEngine::default();
         let refused = engine
             .evaluate_admitted_trigger(
@@ -1103,8 +928,6 @@ mod tests {
             "budgets take the minimum"
         );
 
-        // The mandate version is the policy::compute hash over rules + modes
-        // + source parts (never model/router state).
         let snapshot = policy_snapshot_from_domain(&policy(AcceptMode::Auto));
         assert_eq!(mandate.version, snapshot.version.0);
         assert_eq!(mandate.version.len(), 32);
@@ -1158,7 +981,6 @@ mod tests {
         assert_eq!(domain.matched_rule_ids, vec!["ci-fix".to_string()]);
         assert_eq!(domain.requester_id, "bob");
         assert_eq!(domain.source_id, "github");
-        // The human scope survives display, and the basis decodes back exactly.
         assert_eq!(decode_scope(&domain.authorized_scope), "rule:ci-fix");
         assert_eq!(
             decode_basis_from_scope(&domain.authorized_scope),
@@ -1167,7 +989,6 @@ mod tests {
             }
         );
 
-        // Explicit basis roundtrip.
         let mut mandate = mandate;
         mandate.basis = Basis::FollowUp;
         mandate.strength = Strength::Explicit;
@@ -1181,7 +1002,6 @@ mod tests {
 
     #[test]
     fn legacy_scopes_decode_to_the_addressed_default() {
-        // A mandate stored before the basis encoding existed.
         assert_eq!(
             decode_basis_from_scope("explicit_request"),
             Basis::Addressed
@@ -1228,18 +1048,14 @@ mod tests {
             .expect("github part");
         assert_eq!(github.allowed, vec!["alice".to_string(), "bob".to_string()]);
         assert_eq!(github.bots, vec!["ci-bot".to_string()]);
-        // The default matrix mirrors: member:unaddressed=inferred,
-        // unlisted:mention=inferred, unlisted:unaddressed=ignore.
         assert_eq!(github.cells.listed_unaddressed, GateCell::Inferred);
         assert_eq!(github.cells.unlisted_addressed, GateCell::Inferred);
         assert_eq!(github.cells.unlisted_unaddressed, GateCell::Ignore);
-        // The version is content-addressed: same policy, same hash.
         assert_eq!(
             policy_snapshot_from_domain(&policy).version,
             snapshot.version
         );
 
-        // Deterministic idempotency with the ids algebra.
         assert_eq!(
             ids::key(&["decision", "github", "evt:1"]),
             ids::key(&["decision", "github", "evt:1"])
@@ -1248,8 +1064,6 @@ mod tests {
 
     #[test]
     fn policy_version_ignores_model_like_state() {
-        // §5.A A4: the computed version only hashes rules, modes, and source
-        // parts — nothing else can sneak in.
         let snapshot = policy_snapshot_from_domain(&policy(AcceptMode::Auto));
         assert_eq!(
             PolicyVersion::compute(&snapshot.rules, &snapshot.source_parts),
@@ -1299,12 +1113,6 @@ mod tests {
         assert_eq!(assessor.calls.load(Ordering::SeqCst), 0);
     }
 
-    // ------------------------------------------------------------------
-    // E4 decision reuse: hit/miss, invalidation, non-caching discipline
-    // ------------------------------------------------------------------
-
-    /// A live ring serves the deterministic `mode_off` verdict without
-    /// recomputing it; a miss computes and records it.
     #[tokio::test]
     async fn decision_reuse_serves_and_records_deterministic_mode_off_verdicts() {
         let ring = Arc::new(crate::decision_reuse::RouteReuse::new(
@@ -1317,8 +1125,6 @@ mod tests {
             .with_route_reuse(ring.clone());
         let t = trigger("bob");
 
-        // First pass: a miss computes the verdict AND records it (mode_off is
-        // fully determined by the policy version).
         let first = engine
             .evaluate_admitted_trigger(
                 &t,
@@ -1335,7 +1141,6 @@ mod tests {
         }
         assert_eq!(ring.len(), 1, "the deterministic verdict was recorded");
 
-        // Second pass with the same key: live mode serves the stored verdict.
         let second = engine
             .evaluate_admitted_trigger(
                 &t,
@@ -1361,8 +1166,6 @@ mod tests {
         assert_eq!(stats.served, 1, "the second lookup was served");
     }
 
-    /// A policy-version bump invalidates every cached verdict: the same
-    /// trigger recomputes under the new policy instead of serving.
     #[tokio::test]
     async fn decision_reuse_invalidates_on_a_policy_version_change() {
         let ring = Arc::new(crate::decision_reuse::RouteReuse::new(
@@ -1383,8 +1186,6 @@ mod tests {
         assert!(matches!(first, EvalOutcome::Ignore(_)));
         assert_eq!(ring.len(), 1);
 
-        // A different policy (content change → different computed version):
-        // an added rule changes the snapshot's rule set, hence the version.
         let mut changed = policy(AcceptMode::Off);
         changed.rules.push(PolicyRule {
             id: "added-rule".into(),
@@ -1426,9 +1227,6 @@ mod tests {
         assert_eq!(ring.len(), 2, "a second key for the second policy version");
     }
 
-    /// The non-deterministic-inputs discipline: assessment-derived verdicts
-    /// (which read the payload's content and mutable context the key does not
-    /// capture) are NEVER recorded, in any mode.
     #[tokio::test]
     async fn assessment_derived_verdicts_are_never_cached() {
         let ring = Arc::new(crate::decision_reuse::RouteReuse::new(
@@ -1440,7 +1238,6 @@ mod tests {
         let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")))
             .with_route_reuse(ring.clone());
 
-        // Auto + match: the verdict came from the assessor (payload content).
         let outcome = engine
             .evaluate_admitted_trigger(
                 &trigger("bob"),
@@ -1457,7 +1254,6 @@ mod tests {
             "an assessment-derived verdict must never enter the ring"
         );
 
-        // Observe + match: same discipline.
         let outcome = engine
             .evaluate_admitted_trigger(
                 &trigger("bob"),
@@ -1476,8 +1272,6 @@ mod tests {
         assert_eq!(ring.stats().stored, 0);
     }
 
-    /// Without a wired ring everything behaves exactly as before (shadow-less
-    /// default; the wiring is additive).
     #[tokio::test]
     async fn decision_reuse_defaults_to_off_and_changes_nothing() {
         let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")));
@@ -1504,8 +1298,6 @@ mod tests {
         }
     }
 
-    /// The E1 usage seam fires exactly once per assessment invocation — for
-    /// the admitted path AND the legacy path — and never on `mode_off`.
     #[tokio::test]
     async fn the_usage_seam_fires_once_per_assessment_call() {
         #[derive(Default)]
@@ -1523,7 +1315,6 @@ mod tests {
         let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")))
             .with_model_call_observer(observer.clone());
 
-        // mode_off: no assessment, no observation.
         engine
             .evaluate_admitted_trigger(
                 &trigger("bob"),
@@ -1536,8 +1327,6 @@ mod tests {
             .expect("off evaluates");
         assert_eq!(observer.calls.load(Ordering::SeqCst), 0);
 
-        // One assessment invocation → exactly one observation, even though
-        // the assessor's verdict names a disabled rule.
         let mut policy_with_ghost = policy(AcceptMode::Auto);
         policy_with_ghost.rules.push(PolicyRule {
             id: "ghost-rule".into(),
@@ -1562,7 +1351,6 @@ mod tests {
             "one observation per assessment call"
         );
 
-        // The legacy path observes too.
         engine
             .evaluate_trigger(&trigger("bob"), "github", &policy(AcceptMode::Auto))
             .await

@@ -1,7 +1,3 @@
-//! Fetch-layer verifiers over a scripted local HTTP server: timeout
-//! bounds, the 8 MiB cap (header AND streaming), redirect refusal, `ETag`
-//! round-trip, and the 304 path.
-
 mod common;
 
 use common::{not_modified, ok_json, redirect, status};
@@ -92,8 +88,6 @@ async fn streamed_bodies_past_the_cap_fail_mid_read() {
 
 #[tokio::test]
 async fn hard_timeout_aborts_unresponsive_servers() {
-    // A server that accepts but never answers: the 5s timeout would make the
-    // test slow, so bound the same policy with a short explicit limit.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -101,7 +95,6 @@ async fn hard_timeout_aborts_unresponsive_servers() {
             let Ok((_socket, _)) = listener.accept().await else {
                 return;
             };
-            // Accept and hang: the request never completes.
         }
     });
     let fetcher = CatalogFetcher::with_limits(Duration::from_millis(300), 1024);
@@ -116,7 +109,6 @@ async fn hard_timeout_aborts_unresponsive_servers() {
 
 #[tokio::test]
 async fn connection_failures_are_transport_errors() {
-    // Bind then close: nothing listens on this port anymore.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);

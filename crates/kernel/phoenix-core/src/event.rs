@@ -1,17 +1,9 @@
-//! Structured execution events.
-//!
-//! Events are the audit spine of Phoenix: every state change, model request, tool invocation,
-//! approval and recovery action is appended to `run_events`. Payloads are produced by callers
-//! and MUST already be redacted — the observability crate provides the redaction helpers and
-//! the storage layer stores what it is given.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::{AgentId, EventId, GoalId, RunId, TaskId, ThreadId};
 
-/// Severity used for filtering and alerting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -42,7 +34,6 @@ impl Severity {
     }
 }
 
-/// The kind of thing that happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
@@ -60,8 +51,6 @@ pub enum EventKind {
     ToolCallCompleted,
     ToolCallDenied,
     ToolCallFailed,
-    /// Live progress of a tool that is still running — the MCP
-    /// `notifications/progress` relay, throttled.
     ToolProgress,
     TurnDiff,
     ApprovalRequested,
@@ -90,16 +79,10 @@ pub enum EventKind {
     McpToolDiscovered,
     BudgetWarning,
     Cancelled,
-    /// A self-heal action was taken: a phantom tool call was corrected, a repetition was
-    /// broken, a provider rotation was continued.
     SelfHeal,
-    /// A scheduled job fired.
     CronFired,
-    /// A message arrived on or was delivered to a messaging channel.
     ChannelMessage,
-    /// A decision was served from the decision cache.
     DecisionCached,
-    /// A change to a workspace directive file was proposed.
     BrainProposal,
     Error,
     Log,
@@ -216,11 +199,9 @@ impl EventKind {
     }
 }
 
-/// A single event row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PhoenixEvent {
     pub id: EventId,
-    /// Monotonic per-run sequence number, assigned by the storage layer.
     pub seq: i64,
     pub at: DateTime<Utc>,
     pub kind: EventKind,

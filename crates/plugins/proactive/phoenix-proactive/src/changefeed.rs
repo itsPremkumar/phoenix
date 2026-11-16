@@ -1,8 +1,3 @@
-//! SurrealDB Changefeed Watcher.
-//!
-//! Subscribes to live database changefeeds and normalizes record mutations
-//! into proactive signals without burning LLM tokens on idle polling.
-
 use crate::envelope::PhoenixEventEnvelope;
 use crate::signal::{Severity, Signal, SignalKind};
 use serde_json::Value;
@@ -10,10 +5,9 @@ use serde_json::Value;
 pub struct ChangefeedConsumer;
 
 impl ChangefeedConsumer {
-    /// Translates an incoming database mutation event into a normalized Signal.
     pub fn parse_changefeed_event(
         table: &str,
-        action: &str, // 'CREATE' | 'UPDATE' | 'DELETE'
+        action: &str,
         record_id: &str,
         data: &Value,
     ) -> Option<Signal> {

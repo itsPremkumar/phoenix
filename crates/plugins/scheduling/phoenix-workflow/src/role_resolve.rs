@@ -1,30 +1,9 @@
-//! Fleet role resolution for Workflow steps (#4177).
-//!
-//! Workflow owns **what order**; Fleet owns **who**. Steps declare a fleet
-//! `role` (and optional task prompt). At run time the fleet roster maps
-//! `role → AgentProfile id`. This module is the pure resolution path used by
-//! unit tests and by the dispatcher before spawn — it never imports tmux or
-//! session management.
-//!
-//! Precedence (aligned with #4111 / #4136):
-//! 1. Explicit `profile` on the step
-//! 2. Fleet role map entry for `role`
-//! 3. Role name used as profile id when the map has no alias
-//!
-//! Inline provider/model are **not** identity fields. They remain optional
-//! overrides on [`crate::ModelPolicy`]; step identity is role/profile only.
-
 use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-/// Named fleet roster: role name → AgentProfile id.
-///
-/// Role and profile tokens are compared case-insensitively after trim +
-/// lowercase normalization.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FleetRoleMap {
-    /// Lowercased role → profile id (as configured; not re-cased).
     roles: BTreeMap<String, String>,
 }
 
@@ -33,7 +12,6 @@ impl FleetRoleMap {
         Self::default()
     }
 
-    /// Insert a role → profile binding. Empty tokens are rejected.
     pub fn insert(
         &mut self,
         role: impl Into<String>,
@@ -59,7 +37,6 @@ impl FleetRoleMap {
         Ok(map)
     }
 
-    /// Look up the profile id bound to `role`, if any.
     pub fn get(&self, role: &str) -> Option<&str> {
         let key = normalize_token(role)?;
         self.roles.get(&key).map(String::as_str)
@@ -78,15 +55,10 @@ impl FleetRoleMap {
     }
 }
 
-/// Result of resolving a workflow step against a fleet roster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedWorkflowAgent {
-    /// Fleet role declared on the step, if any.
     pub resolved_role: Option<String>,
-    /// AgentProfile id to spawn.
     pub resolved_profile: String,
-    /// How the profile was chosen: `explicit_profile`, `fleet_role`, or
-    /// `role_as_profile`.
     pub route_source: &'static str,
 }
 
@@ -106,8 +78,6 @@ pub enum FleetRoleResolveError {
     InvalidRoleToken { role: String },
 }
 
-/// Normalize a role/profile token: trim, lowercase. Returns `None` if empty
-/// or if the token contains whitespace / quotes / backticks / `=`.
 pub fn normalize_token(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -122,20 +92,12 @@ pub fn normalize_token(raw: &str) -> Option<String> {
     Some(trimmed.to_ascii_lowercase())
 }
 
-/// Validate a role token the same way leaf profiles are validated.
 pub fn validate_role_token(role: &str) -> Result<String, FleetRoleResolveError> {
     normalize_token(role).ok_or_else(|| FleetRoleResolveError::InvalidRoleToken {
         role: role.to_string(),
     })
 }
 
-/// Resolve step identity from optional `role` + optional explicit `profile`
-/// against a fleet role map.
-///
-/// When `require_known_role` is true and `role` is set without an explicit
-/// profile, the role must exist in `fleet` (unknown roles fail clearly).
-/// When false, an unknown role falls through to `role_as_profile` (useful
-/// when the dispatcher will validate membership later against a full roster).
 pub fn resolve_workflow_agent(
     role: Option<&str>,
     profile: Option<&str>,
@@ -156,7 +118,6 @@ pub fn resolve_workflow_agent(
             None => None,
         };
 
-    // Explicit profile always wins (task-field precedence).
     if let Some(resolved_profile) = profile_norm {
         return Ok(ResolvedWorkflowAgent {
             resolved_role: role_norm,

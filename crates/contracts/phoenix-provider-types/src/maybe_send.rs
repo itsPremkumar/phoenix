@@ -1,10 +1,3 @@
-//! `Send` and `Sync` bounds that apply natively but not on wasm32.
-//!
-//! A wasm32 host runs on one thread, and its capabilities (fetch, timers,
-//! storage) are JavaScript promises whose futures are not `Send`. The GDK traits
-//! use these bounds so an embedder there can implement them without asserting
-//! `Send` for values that are not. Native builds keep the real bounds.
-
 #[cfg(not(target_arch = "wasm32"))]
 pub trait MaybeSend: Send {}
 #[cfg(not(target_arch = "wasm32"))]

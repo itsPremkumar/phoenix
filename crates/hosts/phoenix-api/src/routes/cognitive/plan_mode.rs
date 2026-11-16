@@ -1,19 +1,3 @@
-//! The cognitive plan-mode routes.
-//!
-//! A prompt is scored across eight strategic dimensions — execution paradigm, swarm
-//! strategy, reasoning tier, workforce allocation, model tier, workspace isolation, risk
-//! tier and proof obligations — and compiled into a plan an operator can read before
-//! anything runs. The evaluation is deterministic: the same prompt and items produce the
-//! same plan, so a plan can be reviewed, quoted and re-checked.
-//!
-//! The unified execution mode is durable state. It is persisted in the primary datastore's
-//! key/value area and only reported as persisted after it has been read back, so a failed
-//! write is never reported as a mode change.
-//!
-//! Dispatch is gated: an R5/R6 plan needs a human, and a paradigm whose Phoenix execution
-//! subsystem is not wired runs as one labelled single-agent fallback rather than claiming a
-//! capability it did not use.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -26,7 +10,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The plan-mode routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -42,23 +25,15 @@ pub fn router() -> Router<AppState> {
         .route("/api/plan-mode/interview/review", post(interview_review))
 }
 
-/// The four unified execution modes.
-///
-/// `work.normal` and `code.normal` leave policy alone. The `*.plan` modes gate side
-/// effects: they never grant a permission the policy engine would not grant.
 pub(crate) const EXECUTION_MODES: &[&str] =
     &["work.normal", "work.plan", "code.normal", "code.plan"];
 
-/// The mode an installation runs before anybody chooses one.
 pub(crate) const DEFAULT_MODE: &str = "work.normal";
 
-/// The note a default record carries.
 pub(crate) const DEFAULT_MODE_NOTE: &str = "default: no persisted mode found";
 
-/// The note written when an operator sets the mode.
 pub(crate) const SET_MODE_NOTE: &str = "set via set_mode";
 
-/// The stored shape of the execution-mode record.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct ExecutionModeRecord {
     pub(crate) mode: String,
@@ -67,27 +42,21 @@ pub(crate) struct ExecutionModeRecord {
     pub(crate) note: String,
 }
 
-/// The key holding one account's execution mode.
 pub(crate) fn mode_key(owner: &str) -> String {
     format!("plan-mode.mode.v1.{owner}")
 }
 
-/// The account a mode record belongs to.
 fn owner_of(principal: &crate::Principal) -> String {
     principal.id.to_string()
 }
 
-/// The body of a mode change.
 #[derive(Debug, Deserialize)]
 pub struct ExecutionModeRequest {
-    /// `work.normal`, `work.plan`, `code.normal` or `code.plan`.
     pub mode: String,
-    /// Who is changing it.
     #[serde(default)]
     pub actor: String,
 }
 
-/// Read the persisted execution-mode record, if there is one.
 pub(crate) async fn read_mode_record(
     state: &AppState,
     owner: &str,
@@ -98,8 +67,6 @@ pub(crate) async fn read_mode_record(
     let Some(raw) = raw else {
         return Ok(None);
     };
-    // A corrupt record falls back to the default mode with the corruption disclosed. The
-    // mode is a constraint, so reading it as "normal" would quietly widen permissions.
     match serde_json::from_str::<ExecutionModeRecord>(&raw) {
         Ok(record) if EXECUTION_MODES.contains(&record.mode.as_str()) => Ok(Some(record)),
         Ok(_) => Ok(None),
@@ -107,7 +74,6 @@ pub(crate) async fn read_mode_record(
     }
 }
 
-/// The live execution mode, with where it came from.
 async fn read_execution_mode(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -139,16 +105,7 @@ async fn read_execution_mode(
     }
 }
 
-/// Whether this principal may change the execution mode or dispatch a plan.
-///
-/// Alpha gate these two operations behind an administrator. Phoenix keeps the gate but
-/// states it in its own role vocabulary: the owner, an administrator or an operator may
-/// act, and the machine principal counts as the local operator's own automation.
 pub(crate) fn may_dispatch(principal: &crate::Principal) -> bool {
-    // Authentication is enforced before a handler runs, so an anonymous principal only
-    // reaches this function when the deployment has authentication turned off. In that
-    // mode the operator is the machine's own user and the gate would lock them out of
-    // their own installation; the machine principal is treated the same way.
     if !principal.is_authenticated() || !principal.can_own_resources() {
         return true;
     }
@@ -157,7 +114,6 @@ pub(crate) fn may_dispatch(principal: &crate::Principal) -> bool {
         || principal.has_role(phoenix_security::identity::Role::Operator)
 }
 
-/// Change the unified execution mode.
 async fn set_execution_mode(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -194,7 +150,6 @@ async fn set_execution_mode(
         "note": SET_MODE_NOTE,
     });
     if let Err(error) = crate::routes::kv_write(&state, &key, &record.to_string()).await {
-        // The write is reported for what it was. A mode that is not stored is not a mode.
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({
@@ -237,11 +192,6 @@ async fn set_execution_mode(
     }
 }
 
-// ---------------------------------------------------------------------------
-// The eight-dimension evaluation
-// ---------------------------------------------------------------------------
-
-/// A swarm-mode decision.
 #[derive(Debug, Clone, Serialize)]
 pub struct SwarmDecision {
     pub should_swarm: bool,
@@ -254,11 +204,6 @@ pub struct SwarmDecision {
     pub estimated_overhead_seconds: f64,
 }
 
-/// The distributed winner-takes-most decision for a goal.
-///
-/// The estimator compares serial execution against the parallel critical path plus
-/// orchestration overhead. A goal that cannot overcome the overhead is answered by one
-/// agent, and the reason says which half of the gate refused it.
 pub fn estimate_swarm(
     goal: &str,
     items: &[String],
@@ -270,7 +215,6 @@ pub fn estimate_swarm(
     let item_count = items.len();
     let max_concurrency = max_concurrency_limit.max(1);
 
-    // 1. An explicit batch workload.
     if item_count > 1 {
         let workers = item_count.min(max_concurrency);
         let serial_seconds = item_count as f64 * 20.0;
@@ -311,7 +255,6 @@ pub fn estimate_swarm(
         };
     }
 
-    // 2. A multi-component coding workload.
     let code_signal = is_code || files_count >= 3 || contains_any(&goal_lower, CODE_KEYWORDS);
     let spans_components =
         (goal_lower.contains("frontend") && goal_lower.contains("backend")) || files_count >= 3;
@@ -336,7 +279,6 @@ pub fn estimate_swarm(
         };
     }
 
-    // 3. Competing-hypothesis analysis.
     let analytical = contains_any(&goal_lower, RESEARCH_KEYWORDS)
         && (goal_lower.contains(" vs ")
             || goal_lower.contains("compare")
@@ -367,7 +309,6 @@ pub fn estimate_swarm(
         };
     }
 
-    // 4. A count written into the goal, for example "research 20 companies".
     if let Some(count) = count_batch_entities(&goal_lower) {
         if count >= 3 {
             let workers = count.min(max_concurrency);
@@ -392,7 +333,6 @@ pub fn estimate_swarm(
         }
     }
 
-    // 5. A focused objective: coordination would cost more than it saves.
     SwarmDecision {
         should_swarm: false,
         mode: "auto".to_string(),
@@ -405,7 +345,6 @@ pub fn estimate_swarm(
     }
 }
 
-/// Words that signal a coding objective.
 const CODE_KEYWORDS: &[&str] = &[
     "refactor",
     "codebase",
@@ -416,7 +355,6 @@ const CODE_KEYWORDS: &[&str] = &[
     "audit",
 ];
 
-/// Words that signal an analytical objective.
 const RESEARCH_KEYWORDS: &[&str] = &[
     "research",
     "investigate",
@@ -427,7 +365,6 @@ const RESEARCH_KEYWORDS: &[&str] = &[
     "debate",
 ];
 
-/// The nouns a batch goal counts.
 const BATCH_NOUNS: &[&str] = &[
     "companies",
     "repositories",
@@ -440,7 +377,6 @@ const BATCH_NOUNS: &[&str] = &[
     "papers",
 ];
 
-/// Words that force a human gate.
 const RISK_HIGH_WORDS: &[&str] = &[
     "drop table",
     "rm -rf",
@@ -451,17 +387,14 @@ const RISK_HIGH_WORDS: &[&str] = &[
     "force push",
 ];
 
-/// Whether any needle appears in the haystack.
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
 }
 
-/// Round to two decimal places, the precision the estimator reports.
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Find a "N <noun>" count in a goal, allowing up to four words between them.
 fn count_batch_entities(goal_lower: &str) -> Option<usize> {
     let tokens: Vec<String> = goal_lower
         .split_whitespace()
@@ -487,7 +420,6 @@ fn count_batch_entities(goal_lower: &str) -> Option<usize> {
     None
 }
 
-/// One planned task.
 #[derive(Debug, Clone, Serialize)]
 pub struct MetaPlanTask {
     pub task_id: String,
@@ -499,7 +431,6 @@ pub struct MetaPlanTask {
     pub expected_artifact: Option<String>,
 }
 
-/// The eight-dimensional decision behind a plan.
 #[derive(Debug, Clone, Serialize)]
 pub struct MetaPlanDecision {
     pub paradigm: String,
@@ -514,7 +445,6 @@ pub struct MetaPlanDecision {
     pub estimated_speedup: f64,
 }
 
-/// A compiled plan.
 #[derive(Debug, Clone, Serialize)]
 pub struct MetaPlan {
     pub plan_id: String,
@@ -527,12 +457,10 @@ pub struct MetaPlan {
     pub status: String,
 }
 
-/// Compile a plan for a prompt.
 pub fn evaluate_and_plan(prompt: &str, items: &[String], max_concurrency: usize) -> MetaPlan {
     let prompt_lower = prompt.to_lowercase();
     let plan_id = format!("plan-{}", short_id());
 
-    // Dimension 7: risk.
     let risk_tier = if contains_any(&prompt_lower, RISK_HIGH_WORDS) {
         "R5"
     } else if contains_any(
@@ -548,7 +476,6 @@ pub fn evaluate_and_plan(prompt: &str, items: &[String], max_concurrency: usize)
         "R1"
     };
 
-    // Dimensions 1 and 2: paradigm and swarm strategy.
     let swarm = estimate_swarm(prompt, items, max_concurrency, false, 1);
     let (
         paradigm,
@@ -694,14 +621,11 @@ pub fn evaluate_and_plan(prompt: &str, items: &[String], max_concurrency: usize)
         decision,
         execution_waves,
         proof_obligations,
-        // No verification command is inferred: the objective may target any stack, and a
-        // command this route invented would be run against somebody else's repository.
         verification_command: None,
         markdown_report,
     }
 }
 
-/// Words that signal research.
 const RESEARCH_WORDS: &[&str] = &[
     "research",
     "survey",
@@ -713,7 +637,6 @@ const RESEARCH_WORDS: &[&str] = &[
     "papers",
 ];
 
-/// Words that signal deliberate reasoning.
 const THINK_WORDS: &[&str] = &[
     "prove",
     "mathematical",
@@ -725,7 +648,6 @@ const THINK_WORDS: &[&str] = &[
     "algorithm design",
 ];
 
-/// Words that signal a mixture-of-agents request.
 const MOA_WORDS: &[&str] = &[
     "diverse perspectives",
     "cross-model",
@@ -734,7 +656,6 @@ const MOA_WORDS: &[&str] = &[
     "committee review",
 ];
 
-/// Words that signal engineering work.
 const CODE_WORDS: &[&str] = &[
     "build",
     "implement",
@@ -748,7 +669,6 @@ const CODE_WORDS: &[&str] = &[
     "pr",
 ];
 
-/// Decompose a plan into execution waves.
 fn compile_waves(prompt: &str, decision: &MetaPlanDecision, items: &[String]) -> Vec<MetaPlanTask> {
     let mut tasks = Vec::new();
     if decision.paradigm == "swarm" && decision.swarm_mode.as_deref() == Some("coding_worktree") {
@@ -837,7 +757,6 @@ fn compile_waves(prompt: &str, decision: &MetaPlanDecision, items: &[String]) ->
     tasks
 }
 
-/// What must be proven before the plan counts as done.
 fn compile_proof_obligations(prompt: &str, decision: &MetaPlanDecision) -> Vec<String> {
     let mut criteria = vec![format!(
         "Complete primary objective: {}...",
@@ -857,7 +776,6 @@ fn compile_proof_obligations(prompt: &str, decision: &MetaPlanDecision) -> Vec<S
     criteria
 }
 
-/// The operator-facing strategy report.
 fn format_report(
     plan_id: &str,
     prompt: &str,
@@ -941,25 +859,19 @@ fn format_report(
     lines.join("\n")
 }
 
-/// The body of a plan evaluation.
 #[derive(Debug, Deserialize)]
 pub struct PlanRequest {
-    /// The objective.
     pub prompt: String,
-    /// Optional batch items for a parallel map-reduce.
     #[serde(default)]
     pub items: Option<Vec<String>>,
-    /// The concurrency limit, between 1 and 12.
     #[serde(default = "default_concurrency")]
     pub max_concurrency: usize,
 }
 
-/// The default concurrency of an evaluation.
 fn default_concurrency() -> usize {
     8
 }
 
-/// Evaluate a plan without running it.
 async fn evaluate_plan(Json(body): Json<PlanRequest>) -> Response {
     if body.prompt.trim().chars().count() < 2 {
         return crate::api_error(
@@ -981,7 +893,6 @@ async fn evaluate_plan(Json(body): Json<PlanRequest>) -> Response {
     Json(plan).into_response()
 }
 
-/// Ask the configured model one question, returning the model and its verbatim answer.
 async fn one_shot(state: &AppState, system: &str, user: &str) -> Result<(String, String), String> {
     let Some(model) = state.models.default_model() else {
         return Err("No chat models configured; this dispatch cannot run.".to_string());
@@ -999,12 +910,10 @@ async fn one_shot(state: &AppState, system: &str, user: &str) -> Result<(String,
     Ok((model, response.content))
 }
 
-/// A short random identifier.
 fn short_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..8].to_string()
 }
 
-/// Evaluate a plan and dispatch it.
 async fn dispatch_plan(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -1037,12 +946,6 @@ async fn dispatch_plan(
     Json(json!({ "plan": plan, "dispatch": dispatch })).into_response()
 }
 
-/// Dispatch one compiled plan.
-///
-/// The risk gate comes first: a destructive plan is refused before any subsystem is
-/// touched. A paradigm whose Phoenix execution subsystem is not wired runs as one
-/// single-agent turn and says so in `details`, rather than reporting a capability it did
-/// not exercise.
 async fn dispatch(state: &AppState, plan: &MetaPlan) -> Value {
     let dispatch_id = format!("disp-{}", short_id());
     let timestamp = crate::routes::iso_now();
@@ -1123,17 +1026,13 @@ async fn dispatch(state: &AppState, plan: &MetaPlan) -> Value {
     }
 }
 
-/// The body of a gap interview.
 #[derive(Debug, Deserialize)]
 pub struct InterviewRequest {
-    /// The objective being planned.
     pub objective: String,
-    /// Facts already known, keyed by gap area.
     #[serde(default)]
     pub known: serde_json::Map<String, Value>,
 }
 
-/// A question that must be answered before planning is safe.
 #[derive(Debug, Serialize)]
 pub struct GapQuestion {
     pub question_id: String,
@@ -1142,7 +1041,6 @@ pub struct GapQuestion {
     pub answer: Option<String>,
 }
 
-/// Open a plan artifact for an objective.
 fn new_plan_document(objective: &str) -> Value {
     json!({
         "plan_id": format!("pln-{}", short_id()),
@@ -1157,7 +1055,6 @@ fn new_plan_document(objective: &str) -> Value {
     })
 }
 
-/// Derive the gap questions that must be answered before planning is safe.
 fn derive_gap_questions(
     objective: &str,
     known: &serde_json::Map<String, Value>,
@@ -1214,7 +1111,6 @@ fn derive_gap_questions(
     gaps
 }
 
-/// Start an interview: the plan draft and the questions to answer.
 async fn interview_questions(Json(body): Json<InterviewRequest>) -> Response {
     if body.objective.trim().chars().count() < 3 {
         return crate::api_error(
@@ -1230,24 +1126,17 @@ async fn interview_questions(Json(body): Json<InterviewRequest>) -> Response {
     .into_response()
 }
 
-/// The maximum number of review rounds before a plan is closed.
 const MAX_REVIEW_ROUNDS: u32 = 3;
 
-/// The body of a plan review.
 #[derive(Debug, Deserialize)]
 pub struct ReviewRequest {
-    /// The plan artifact under review.
     pub plan: Value,
-    /// Who reviewed it.
     pub reviewer: String,
-    /// `approve`, `request_changes` or `reject`.
     pub verdict: String,
-    /// The reviewer's comments.
     #[serde(default)]
     pub comments: String,
 }
 
-/// Hash the parts of a plan that execution must not drift from.
 fn plan_hash(plan: &Value) -> String {
     let canonical = format!(
         "{{\"objective\":{},\"risks\":{},\"steps\":{}}}",
@@ -1260,16 +1149,10 @@ fn plan_hash(plan: &Value) -> String {
     hex::encode(digest).chars().take(16).collect()
 }
 
-/// Serialize a value with object keys in a fixed order.
-///
-/// Delegates to the workspace-canonical implementation in
-/// [`phoenix_storage_surrealdb::contracts::tool_ledger`]; the by-value
-/// signature is kept for this module's call sites.
 fn canonical_json(value: Value) -> String {
     phoenix_storage_surrealdb::contracts::tool_ledger::canonical_json(&value)
 }
 
-/// Record one review round; approval pins the plan hash.
 async fn interview_review(Json(body): Json<ReviewRequest>) -> Response {
     if !matches!(
         body.verdict.as_str(),
@@ -1350,7 +1233,6 @@ async fn interview_review(Json(body): Json<ReviewRequest>) -> Response {
     Json(plan).into_response()
 }
 
-/// Append one review to the artifact's review list.
 fn push_review(plan: &mut Value, review: Value) {
     match plan.get_mut("reviews").and_then(Value::as_array_mut) {
         Some(reviews) => reviews.push(review),
@@ -1387,7 +1269,6 @@ mod tests {
         let decision = estimate_swarm("process these", &items(2), 8, false, 1);
         assert!(!decision.should_swarm);
         assert!(decision.reason.contains("below the 3-item floor"));
-        // The refusal must not deny the saving its own arithmetic measured.
         assert!(!decision.reason.contains("below the 10s net-benefit floor"));
     }
 

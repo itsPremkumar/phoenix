@@ -1,30 +1,9 @@
-//! Collect a provider stream into one [`LLMResponse`] for the summariser.
-//!
-//! Compaction used to call the non-streaming `complete()` so no summary text
-//! could leak to a UI. On an HTTP gateway that holds a non-streaming request
-//! open until the whole answer exists, a summary of a full window does not
-//! finish before the gateway's idle limit, and the request dies as a 504 no
-//! matter how healthy the model is (#1519). The chat path never hits that
-//! limit because it streams and bytes flow within seconds.
-//!
-//! This keeps the "nothing reaches a UI" property another way: the stream is
-//! consumed here, never attached to a progress callback, and the caller gets
-//! the same `LLMResponse` shape `complete()` produced.
-
 use futures::StreamExt;
 
 use crate::provider::{
     ContentBlock, ContentDelta, LLMResponse, ProviderError, ProviderStream, StreamEvent, TokenUsage,
 };
 
-/// Drain `stream` and fold it into a single response.
-///
-/// Only text deltas form the summary: reasoning deltas are the model's
-/// deliberation, and the summariser request carries no tools, so tool-input
-/// JSON has nowhere to go. A stream `Error` event or a failed item surfaces
-/// as the provider's own error so the fallback walk can decide what to do
-/// with it. A stream that ends without `MessageStop` still yields whatever
-/// text arrived.
 pub(crate) async fn collect_stream(
     mut stream: ProviderStream,
 ) -> std::result::Result<LLMResponse, ProviderError> {

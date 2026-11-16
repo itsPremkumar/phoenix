@@ -1,16 +1,3 @@
-//! Pseudonymous installation identity.
-//!
-//! Parity with the TS product's `getOrCreateTelemetryInstallationId`: a
-//! `<agentDir>/telemetry.json` state file `{ "version": 1, "installationId":
-//! <uuid> }`, created exclusively and mode 0600 on first use, validated on
-//! load, atomically replaced when the stored state is invalid. The exclusive
-//! create publishes a fully-written candidate (unique temp file + hard
-//! link), so concurrent creators converge on one id and never observe a
-//! half-written winner. Durability matches the TS product at both sites:
-//! neither the fresh create nor the invalid-state replacement fsyncs, so a
-//! crash may lose the state file — it is re-created on the next boot and a
-//! torn file is invalid state, replaced atomically.
-
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,10 +15,6 @@ struct State {
     installation_id: String,
 }
 
-/// Load the installation id from `<agentDir>/telemetry.json`, creating it on
-/// first use; concurrent callers converge on one id.
-///
-/// # Errors
 pub trait InstallIdStore: Send + Sync {
     fn get(&self) -> Option<String>;
     fn set(&self, id: &str) -> Result<()>;
@@ -78,13 +61,7 @@ pub fn existing_install_id(_agent_dir: &Path) -> Option<String> {
     memory_install_id().lock().ok().and_then(|g| g.clone())
 }
 
-/// Valid stored id, or `None` when the file is absent or holds invalid state.
 fn read_install_id(path: &Path) -> Result<Option<String>> {
-    // The state is opened non-blocking (unix O_NONBLOCK): a special
-    // file swapped onto the path (a FIFO) would block a plain read
-    // forever, and no caller — including the `/telemetry` confirmation
-    // after a saved opt-out — may hang on the telemetry state. A
-    // non-blocking FIFO with no writer reads empty and parses to no id.
     let mut file = match open_state_nonblocking(path) {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -93,8 +70,6 @@ fn read_install_id(path: &Path) -> Result<Option<String>> {
     let mut bytes = Vec::new();
     match std::io::Read::read_to_end(&mut file, &mut bytes) {
         Ok(_) => {}
-        // A non-blocking empty read (EAGAIN on a writer-less FIFO) is
-        // no id, not an error.
         Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
         Err(err) => return Err(err).with_context(|| format!("read {}", path.display())),
     }
@@ -105,9 +80,6 @@ fn read_install_id(path: &Path) -> Result<Option<String>> {
     Ok(valid)
 }
 
-/// Open the state file read-only, non-blocking on unix (`O_NONBLOCK`):
-/// whatever now sits on the path — a regular state file or a swapped-in
-/// special file — opens and reads without ever parking the caller.
 #[cfg(unix)]
 fn open_state_nonblocking(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -127,19 +99,11 @@ fn open_state_nonblocking(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new().read(true).open(path)
 }
 
-/// Outcome of trying to publish a candidate state file exclusively.
 enum Publish {
     Won,
     Lost,
 }
 
-/// Publish the candidate state exclusively so exactly one concurrent caller
-/// wins and its state appears at `path` fully written. The candidate is
-/// written to a unique sibling temp file and hard-linked into place: `link`
-/// is an atomic exclusive create, so a loser can never observe the winner's
-/// file mid-write. Filesystems without hard links fall back to the
-/// open+write exclusive create (unsynced, the TS posture), where losers
-/// re-read after `AlreadyExists`.
 fn publish_exclusive(path: &Path, payload: &[u8]) -> Result<Publish> {
     let tmp = unique_sibling(path);
     let linked = create_exclusive(&tmp, payload).and_then(|()| std::fs::hard_link(&tmp, path));
@@ -163,9 +127,6 @@ fn publish_exclusive(path: &Path, payload: &[u8]) -> Result<Publish> {
     }
 }
 
-/// Atomically replace invalid state (unique temp file + rename through
-/// `rename_onto`, so the win32 destination-busy retry applies like TS
-/// `writeTelemetryStateAtomically`).
 fn replace_invalid_state(path: &Path, payload: &[u8]) -> Result<()> {
     let tmp = unique_sibling(path);
     if let Err(err) = create_exclusive(&tmp, payload) {
@@ -180,30 +141,16 @@ fn replace_invalid_state(path: &Path, payload: &[u8]) -> Result<()> {
     renamed
 }
 
-/// Unique sibling of `path`: same directory (the hard link and rename stay
-/// on one filesystem), unique per call, so concurrent replacers never share
-/// a temp file.
 fn unique_sibling(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
     path.with_file_name(name)
 }
 
-/// Best-effort temp cleanup: a stale candidate must never fail the caller.
 fn remove_quietly(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// Exclusive create with 0600 permissions on unix (Windows has no portable
-/// mode; the agent dir ACLs apply).
-///
-/// No temp-file fsync: the TS product fsyncs NEITHER install-id site — the
-/// fresh create is `writeFileSync` with flag `wx` (Node never fsyncs it) and
-/// the invalid-state replacement is `writeFileAtomicSync` WITHOUT the
-/// `fsync` option, so the port's `sync_all` here was added durability the
-/// product does not have. The crash class is unchanged: a lost create just
-/// re-creates next boot (`read_install_id` fails), and a torn or empty
-/// durable file is invalid state, replaced atomically.
 fn create_exclusive(path: &Path, payload: &[u8]) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -216,8 +163,6 @@ fn create_exclusive(path: &Path, payload: &[u8]) -> std::io::Result<()> {
     file.write_all(payload)
 }
 
-/// TS parity validation: hex uuid whose version nibble is 1-8 and variant
-/// nibble is 8/9/a/b (case-insensitive).
 fn is_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 36 {
@@ -246,17 +191,12 @@ fn is_uuid(value: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// A special file on the state path (a FIFO) is the blocking-read
-    /// hazard: the id read must come back empty (no id) instead of
-    /// parking the caller — the `/telemetry` confirmation after a saved
-    /// opt-out may never hang on the telemetry state.
     #[test]
     #[cfg(unix)]
     fn a_fifo_on_the_state_path_reads_as_no_id() {
         let dir = tempfile::tempdir().expect("temp dir");
         let agent_dir = dir.path().join("agent");
         std::fs::create_dir_all(&agent_dir).expect("agent dir");
-        // A FIFO with no writer: a plain read would block forever.
         let fifo = agent_dir.join(STATE_FILE);
         let status = std::process::Command::new("mkfifo")
             .arg(&fifo)
@@ -271,10 +211,10 @@ mod tests {
         assert!(is_uuid("0197d0a0-8f5c-7f2a-b0e3-2d7e0d2b3b1a"));
         assert!(is_uuid("550e8400-e29b-41d4-a716-446655440000"));
         assert!(is_uuid("550E8400-E29B-11D4-A716-446655440000"));
-        assert!(!is_uuid("550e8400-e29b-01d4-a716-446655440000")); // version 0
-        assert!(!is_uuid("550e8400-e29b-91d4-a716-446655440000")); // version 9
-        assert!(!is_uuid("550e8400-e29b-41d4-c716-446655440000")); // variant c
-        assert!(!is_uuid("550e8400e29b41d4a716446655440000")); // no dashes
+        assert!(!is_uuid("550e8400-e29b-01d4-a716-446655440000"));
+        assert!(!is_uuid("550e8400-e29b-91d4-a716-446655440000"));
+        assert!(!is_uuid("550e8400-e29b-41d4-c716-446655440000"));
+        assert!(!is_uuid("550e8400e29b41d4a716446655440000"));
         assert!(!is_uuid(""));
         assert!(!is_uuid("not-a-uuid-at-all-not-a-uuid-aaaaaaaaaa"));
     }
@@ -295,7 +235,6 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "created state must stay private");
         }
-        // No candidate temps may survive a clean create.
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())

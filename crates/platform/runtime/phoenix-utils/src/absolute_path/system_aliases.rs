@@ -1,14 +1,8 @@
-//! Normalize aliases rooted directly in the trusted filesystem root.
-//! Never resolve mutable components below that root, including missing descendants.
-
 use crate::absolute_path::AbsolutePathBuf;
 use std::io;
 use std::path::Path;
 
 impl AbsolutePathBuf {
-    /// Resolve a top-level system alias, such as macOS `/tmp -> /private/tmp`.
-    /// All remaining components keep their logical spelling, even if they are
-    /// symlinks or do not exist. Only call this on the host that owns the path.
     pub fn normalize_system_aliases(&self) -> io::Result<Self> {
         let Some(top_level) = self.as_path().ancestors().find(|ancestor| {
             ancestor.parent().is_some() && ancestor.parent().and_then(Path::parent).is_none()

@@ -1,7 +1,3 @@
-//! Read File Tool
-//!
-//! Allows reading file contents from the filesystem.
-
 use super::error::{Result, ToolError, validate_file_path};
 use super::hashline::hash::{format_hashline, hash_line};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -10,29 +6,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::fs;
 
-/// Maximum file size to read without warning (10MB)
 const LARGE_FILE_THRESHOLD: u64 = 10 * 1024 * 1024;
 
-/// Maximum file size to read at all (100MB)
 const MAX_FILE_SIZE: u64 = 100 * 1024 * 1024;
 
-/// Maximum number of lines to read in a single request
 const MAX_LINES: usize = 100_000;
 
-/// Per-line character ceiling (#986). A minified JS/CSS bundle or sourcemap
-/// is one line; without a clamp it lands in context whole. 2,000 matches the
-/// battle-tested default from the Command Code read_file audit.
 const MAX_LINE_CHARS: usize = 2_000;
 
-/// Output byte budget for default (non-ranged) reads (#986). Once emitted
-/// output exceeds this, reading stops with an announced truncation and an
-/// exact resume offset. Explicit start_line/line_count requests bypass the
-/// budget (user-driven window) but never the per-line clamp.
 const OUTPUT_BUDGET: usize = 128 * 1024;
 
-/// Binary media that must NOT be read as text — reading the raw bytes yields
-/// garbage. Returns the tool the agent should call instead, or `None` for a
-/// normal text file. Keyed on extension so it's cheap and needs no file read.
 fn media_tool_redirect(path: &std::path::Path) -> Option<String> {
     let ext = path
         .extension()
@@ -64,25 +47,18 @@ fn media_tool_redirect(path: &std::path::Path) -> Option<String> {
     }
 }
 
-/// Read file tool
 pub struct ReadTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct ReadInput {
-    /// Path to the file to read
     path: String,
 
-    /// Optional: Start line (0-indexed)
     #[serde(skip_serializing_if = "Option::is_none")]
     start_line: Option<usize>,
 
-    /// Optional: Number of lines to read
     #[serde(skip_serializing_if = "Option::is_none")]
     line_count: Option<usize>,
 
-    /// Optional: Output with hashline tags (HASH|content format, where HASH is the
-    /// content hash whose width is `hashline::hash::HASH_LEN`; never write the
-    /// number here, a hardcoded width goes stale the next time the tag widens)
     #[serde(default)]
     hashline: Option<bool>,
 }
@@ -129,7 +105,7 @@ impl Tool for ReadTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Reading files is generally safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -141,17 +117,11 @@ impl Tool for ReadTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: ReadInput = serde_json::from_value(input)?;
 
-        // Validate path: safety check, existence, and file type
         let path = match validate_file_path(&input.path, &context.working_dir()) {
             Ok(p) => p,
             Err(msg) => return Ok(ToolResult::error(msg)),
         };
 
-        // Guest scope (#2134): a stranger's read is confined to the session
-        // working directory. The confidential denylist below already covers
-        // keys and .env files; it never covered the rest of the disk, so an
-        // absolute path outside the tree reached the owner's home, their
-        // projects and anything else readable.
         if context.is_guest() {
             let root = context.working_dir();
             if !super::scope::path_stays_inside(&root, &path) {
@@ -164,10 +134,6 @@ impl Tool for ReadTool {
             }
         }
 
-        // Confidential-path deny (OC-08): keys.toml, SSH private keys, .env,
-        // .pem, /etc/shadow and friends are refused at the harness, not left to
-        // a brain-file instruction the model may ignore. Reading them would put
-        // raw secrets into the conversation, the DB, and any channel.
         if let Some(reason) = super::confidential::is_confidential(&path) {
             return Ok(ToolResult::error(format!(
                 "read_file refused: {} is confidential ({reason}) and is not readable through \
@@ -176,14 +142,10 @@ impl Tool for ReadTool {
             )));
         }
 
-        // Bounce binary media (images/video/docs) to the right tool — reading
-        // their bytes as text is meaningless, and the model otherwise loops on
-        // read_file for a dropped screenshot instead of calling analyze_image.
         if let Some(redirect) = media_tool_redirect(&path) {
             return Ok(ToolResult::error(redirect));
         }
 
-        // Check file size to prevent memory exhaustion
         let metadata = fs::metadata(&path).await.map_err(ToolError::Io)?;
         let file_size = metadata.len();
 
@@ -199,7 +161,6 @@ impl Tool for ReadTool {
 
         let is_hashline = input.hashline.unwrap_or(false);
 
-        // For large files or line-range requests, use buffered streaming
         let (output, total_lines, warning, clamped_lines) = if input.start_line.is_some()
             || input.line_count.is_some()
             || is_large_file
@@ -207,23 +168,9 @@ impl Tool for ReadTool {
             self.read_with_buffer(&path, input.start_line, input.line_count, is_large_file)
                 .await?
         } else {
-            // Small file: read entire contents. Byte-level read + BOM-aware
-            // decode: PowerShell `>` redirects and native Windows logs are
-            // routinely UTF-16, and stray binary must not hard-fail a read
-            // with "stream did not contain valid UTF-8" (the top read
-            // failure class on the Windows ledger).
             let raw = fs::read(&path).await.map_err(ToolError::Io)?;
             let (contents, encoding_warning) = decode_file_bytes(&raw);
             let line_count = contents.lines().count();
-            // A decode that transformed the bytes is not a byte-faithful view
-            // of the file, so it must not arm a wholesale overwrite. Writing
-            // this text back re-encodes a UTF-16 file as UTF-8 at best, and
-            // replaces a binary with U+FFFD soup at worst. The staleness
-            // guard cannot catch that either: `write_file` reads the current
-            // file with `read_to_string`, which yields None on those same
-            // bytes, and `is_stale_write` reports "not stale" for None. So
-            // the read still succeeds (that is the point of decoding at all),
-            // it just does not unlock the overwrite.
             let byte_faithful = encoding_warning.is_none();
             let encoding_warning = encoding_warning.map(|w| {
                 format!(
@@ -233,25 +180,13 @@ impl Tool for ReadTool {
                 )
             });
             if byte_faithful {
-                // Remember what this session saw, so a later whole-file write
-                // can tell its own output from another agent's change (#954).
-                // Only whole-file reads qualify: a partial read is not a basis
-                // for replacing the file.
                 super::file_versions::record(context.session_id, &path, &contents);
-                // Whole-file reads unlock later overwrites (#1168); windowed
-                // reads deliberately do not.
                 super::read_state::mark_fully_read(context.session_id, &path);
             }
-            // A whole-file read of a skill definition counts as consuming
-            // that skill (issue #131): the post-compaction stamp lists it
-            // even though no slash command was ever issued.
             if let Some(slug) = super::seen_skills::skill_slug_from_path(&path) {
                 super::seen_skills::mark_seen(context.session_id, &slug);
             }
             if contents.len() > OUTPUT_BUDGET {
-                // Budget path (#986): emit lines until the 128 KB budget is
-                // exhausted, then stop with an announced truncation and the
-                // exact resume offset.
                 let mut out = String::new();
                 let mut emitted = 0usize;
                 let mut clamped = 0usize;
@@ -298,22 +233,15 @@ impl Tool for ReadTool {
             }
         };
 
-        // An empty file must announce itself. Silence is indistinguishable
-        // from a failed read or a wrong path, and the model burns turns
-        // re-reading and guessing path variants. Say it plainly (#987, from
-        // the Command Code read_file audit: silence is the most expensive
-        // thing a tool can return).
         let output = if output.is_empty() && total_lines == 0 {
             "(file exists and is empty, 0 bytes)".to_string()
         } else {
             output
         };
 
-        // Apply hashline formatting if requested
         let output = if is_hashline {
-            let file_start_line = input.start_line.unwrap_or(0) + 1; // convert 0-indexed to 1-indexed
+            let file_start_line = input.start_line.unwrap_or(0) + 1;
 
-            // First pass: compute all hashes and detect collisions
             let lines_with_hashes: Vec<(usize, String, &str)> = output
                 .lines()
                 .enumerate()
@@ -324,7 +252,6 @@ impl Tool for ReadTool {
                 })
                 .collect();
 
-            // Build reverse lookup to detect collisions
             let mut hash_to_lines: std::collections::HashMap<&str, Vec<usize>> =
                 std::collections::HashMap::new();
             for (line_num, hash, _) in &lines_with_hashes {
@@ -334,25 +261,21 @@ impl Tool for ReadTool {
                     .push(*line_num);
             }
 
-            // Identify collision hashes (appear on multiple lines) - own the strings
             let collision_hashes: std::collections::HashSet<String> = hash_to_lines
                 .iter()
                 .filter(|(_, lines)| lines.len() > 1)
                 .map(|(hash, _)| hash.to_string())
                 .collect();
 
-            // Second pass: format output, marking collision lines
             let mut formatted_lines = Vec::new();
             for (_line_num, hash, line) in lines_with_hashes {
                 if collision_hashes.contains(&hash) {
-                    // Collision: don't show hash, add instruction
                     formatted_lines.push(format!("COLLISION|{}", line));
                 } else {
                     formatted_lines.push(format_hashline(0, &hash, line));
                 }
             }
 
-            // Add collision warning at the end if any collisions detected
             if !collision_hashes.is_empty() {
                 let collision_count = collision_hashes.len();
                 formatted_lines.push(String::new());
@@ -373,7 +296,6 @@ impl Tool for ReadTool {
             .with_metadata("bytes".to_string(), output_len.to_string())
             .with_metadata("total_lines".to_string(), total_lines.to_string());
 
-        // Announce clamped lines, then attach the combined warning (#986).
         let warning = if clamped_lines > 0 {
             let clamp_note = if is_hashline {
                 format!(
@@ -394,7 +316,6 @@ impl Tool for ReadTool {
             warning
         };
 
-        // Add warning for large files
         if let Some(warn_msg) = warning {
             result = result.with_metadata("warning".to_string(), warn_msg);
         }
@@ -404,7 +325,6 @@ impl Tool for ReadTool {
 }
 
 impl ReadTool {
-    /// Read file using buffered I/O for memory efficiency
     async fn read_with_buffer(
         &self,
         path: &std::path::Path,
@@ -413,9 +333,6 @@ impl ReadTool {
         is_large_file: bool,
     ) -> Result<(String, usize, Option<String>, usize)> {
         let file = fs::File::open(path).await.map_err(ToolError::Io)?;
-        // Line source that never hard-fails on encoding: plain files stream
-        // lossily per line; UTF-16 (BOM) files decode in memory when small
-        // enough. See LineSource for why.
         let (mut lines, decode_note) = Self::line_source(file).await.map_err(ToolError::Io)?;
 
         let start = start_line.unwrap_or(0);
@@ -430,7 +347,6 @@ impl ReadTool {
         let budgeted = start_line.is_none() && line_count.is_none();
         let mut budget_exceeded = false;
 
-        // Skip lines before start
         while current_line < start {
             match lines.next_line().await.map_err(ToolError::Io)? {
                 Some(_) => {
@@ -446,7 +362,6 @@ impl ReadTool {
             }
         }
 
-        // Read requested lines
         while lines_read < max_lines {
             match lines.next_line().await.map_err(ToolError::Io)? {
                 Some(line) => {
@@ -456,10 +371,6 @@ impl ReadTool {
                     }
                     let add_len = clamped_line.len() + usize::from(!output.is_empty());
                     if budgeted && output.len() + add_len > OUTPUT_BUDGET {
-                        // The line was already consumed from the reader above;
-                        // count it so the reported total stays exact, and stop
-                        // before emitting it so the resume offset stays exact
-                        // (#986/#988).
                         budget_exceeded = true;
                         total_lines += 1;
                         break;
@@ -475,15 +386,12 @@ impl ReadTool {
             }
         }
 
-        // Count remaining lines if we haven't read the whole file
         if budget_exceeded || (line_count.is_none() && lines_read >= MAX_LINES) {
             truncated = true;
-            // Count remaining lines without loading them into memory
             while lines.next_line().await.map_err(ToolError::Io)?.is_some() {
                 total_lines += 1;
             }
         } else {
-            // Count any remaining lines
             while lines.next_line().await.map_err(ToolError::Io)?.is_some() {
                 total_lines += 1;
             }
@@ -522,17 +430,9 @@ impl ReadTool {
         Ok((output, total_lines, warning, clamped_lines))
     }
 
-    /// Line source for [`read_with_buffer`] that never hard-fails on
-    /// encoding. UTF-16 (BOM) files decode in memory; anything else streams
-    /// raw bytes and converts each line lossily, so a stray invalid byte
-    /// degrades to U+FFFD instead of killing the read with
-    /// "stream did not contain valid UTF-8" — the top Windows read failure
-    /// class in the ledger.
     async fn line_source(mut file: fs::File) -> std::io::Result<(LineSource, Option<String>)> {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-        // Sniff a UTF-16 BOM without committing: read two bytes, then rewind
-        // for the streaming path.
         let mut bom = [0u8; 2];
         let mut got = 0usize;
         while got < 2 {
@@ -568,9 +468,6 @@ impl ReadTool {
     }
 }
 
-/// Byte-oriented line reader that cannot fail on encoding. Streaming path
-/// reads raw bytes per line (invalid UTF-8 becomes U+FFFD, not an error);
-/// the in-memory path serves pre-decoded UTF-16 content.
 enum LineSource {
     LossyBytes {
         reader: tokio::io::BufReader<fs::File>,
@@ -594,8 +491,6 @@ impl LineSource {
                 }
                 if *first {
                     *first = false;
-                    // A UTF-8 BOM on the first line would otherwise surface as
-                    // invisible characters in the first output line.
                     if buf.starts_with(&[0xEF, 0xBB, 0xBF]) {
                         buf.drain(0..3);
                     }
@@ -612,13 +507,6 @@ impl LineSource {
     }
 }
 
-/// Decode UTF-16 payload bytes (the BOM already consumed) into UTF-8.
-///
-/// Returns the text and whether a trailing odd byte was dropped. `as_chunks`
-/// discards an incomplete final pair, so a truncated UTF-16 file silently
-/// comes back one half code unit short of what is on disk. Text that is
-/// quietly not the file is worse than text with a warning attached, so the
-/// caller announces it.
 fn decode_utf16_payload(payload: &[u8], little_endian: bool) -> (String, bool) {
     let (pairs, remainder) = payload.as_chunks::<2>();
     let units: Vec<u16> = pairs
@@ -634,8 +522,6 @@ fn decode_utf16_payload(payload: &[u8], little_endian: bool) -> (String, bool) {
     (String::from_utf16_lossy(&units), !remainder.is_empty())
 }
 
-/// The note both UTF-16 paths attach, so they cannot describe the same
-/// decode differently.
 fn utf16_note(little_endian: bool, odd_tail: bool) -> String {
     let mut note = format!(
         "file was UTF-16{} with BOM (typical PowerShell `>` output); decoded to UTF-8",
@@ -650,9 +536,6 @@ fn utf16_note(little_endian: bool, odd_tail: bool) -> String {
     note
 }
 
-/// Decode a whole small file with BOM awareness (the `read_file` small-file
-/// path). Returns the text plus a human-readable note when a transform was
-/// applied, so the model learns what it is looking at instead of guessing.
 fn decode_file_bytes(raw: &[u8]) -> (String, Option<String>) {
     if raw.starts_with(&[0xFF, 0xFE]) || raw.starts_with(&[0xFE, 0xFF]) {
         let le = raw[0] == 0xFF;
@@ -690,12 +573,8 @@ fn decode_file_bytes(raw: &[u8]) -> (String, Option<String>) {
     }
 }
 
-/// Clamp one line to [`MAX_LINE_CHARS`] characters (#986). Returns the
-/// (possibly truncated) line plus, when clamped, the original character count
-/// so callers can announce what the model is not seeing.
 fn clamp_line(line: &str) -> (std::borrow::Cow<'_, str>, Option<usize>) {
     if line.len() <= MAX_LINE_CHARS {
-        // bytes <= cap => chars <= cap, no need to walk the string
         return (std::borrow::Cow::Borrowed(line), None);
     }
     let total_chars = line.chars().count();

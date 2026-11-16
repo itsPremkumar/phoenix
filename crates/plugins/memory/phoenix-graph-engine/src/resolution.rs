@@ -1,8 +1,3 @@
-//! Multi-Stage Entity Resolution & Provenance Verification Engine.
-//!
-//! Prevents duplicate entities, links aliases, validates extracted facts,
-//! and maintains cryptographic provenance to source chunks.
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -25,9 +20,9 @@ pub struct ResolutionCandidate {
 }
 
 pub struct EntityResolutionEngine {
-    canonical_index: HashMap<String, String>, // Exact key -> Canonical ID
-    aliases: HashMap<String, Vec<String>>,    // Canonical ID -> Aliases
-    embeddings: HashMap<String, Vec<f32>>,    // Canonical ID -> Centroid Embedding
+    canonical_index: HashMap<String, String>,
+    aliases: HashMap<String, Vec<String>>,
+    embeddings: HashMap<String, Vec<f32>>,
 }
 
 impl Default for EntityResolutionEngine {
@@ -45,7 +40,6 @@ impl EntityResolutionEngine {
         }
     }
 
-    /// Registers a known canonical entity with its aliases and optional embedding.
     pub fn register_canonical(
         &mut self,
         canonical_id: impl Into<String>,
@@ -56,7 +50,6 @@ impl EntityResolutionEngine {
         let cid = canonical_id.into();
         let cname = name.into();
 
-        // Register exact name match
         self.canonical_index
             .insert(cname.to_lowercase(), cid.clone());
 
@@ -72,7 +65,6 @@ impl EntityResolutionEngine {
         }
     }
 
-    /// Resolves an extracted surface mention to a canonical entity using staged matching.
     pub fn resolve(
         &self,
         surface_mention: &str,
@@ -80,7 +72,6 @@ impl EntityResolutionEngine {
     ) -> ResolutionCandidate {
         let cleaned = surface_mention.trim().to_lowercase();
 
-        // 1. Deterministic Fast Path (Exact Key Match)
         if let Some(canonical_id) = self.canonical_index.get(&cleaned) {
             return ResolutionCandidate {
                 canonical_id: canonical_id.clone(),
@@ -90,7 +81,6 @@ impl EntityResolutionEngine {
             };
         }
 
-        // 2. Fuzzy Surface Path (Jaro-Winkler Similarity)
         let mut best_fuzzy: Option<(&String, f64)> = None;
         for (candidate_key, cid) in &self.canonical_index {
             let sim = jaro_winkler(&cleaned, candidate_key);
@@ -116,7 +106,6 @@ impl EntityResolutionEngine {
             };
         }
 
-        // 3. Semantic Embedding Verification (Cosine Similarity >= 0.88)
         if let Some(q_emb) = query_embedding {
             let mut best_emb: Option<(&String, f32)> = None;
 
@@ -154,14 +143,12 @@ impl EntityResolutionEngine {
     }
 }
 
-/// Jaro-Winkler string similarity calculation (0.0 to 1.0).
 pub fn jaro_winkler(s1: &str, s2: &str) -> f64 {
     let jaro_dist = jaro_similarity(s1, s2);
     if jaro_dist < 0.7 {
         return jaro_dist;
     }
 
-    // Common prefix up to 4 characters
     let prefix_len = s1
         .chars()
         .zip(s2.chars())
@@ -169,7 +156,7 @@ pub fn jaro_winkler(s1: &str, s2: &str) -> f64 {
         .take_while(|(c1, c2)| c1 == c2)
         .count() as f64;
 
-    let p = 0.1; // standard scaling factor
+    let p = 0.1;
     jaro_dist + (prefix_len * p * (1.0 - jaro_dist))
 }
 

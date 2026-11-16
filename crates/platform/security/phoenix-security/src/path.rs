@@ -1,9 +1,3 @@
-//! Filesystem containment.
-//!
-//! Every path a tool touches is resolved through a jail. The jail canonicalises the *existing*
-//! portion of a path and refuses anything that lands outside a configured root, which defeats
-//! `..` traversal, absolute-path escapes and symlink redirection.
-
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
 use std::cmp::Ordering;
@@ -12,7 +6,6 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-/// Errors raised by path containment checks.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JailError {
     #[error("path contains a NUL byte")]
@@ -51,7 +44,6 @@ pub enum JailError {
     UnsupportedFileType(String),
 }
 
-/// A set of allowed roots.
 #[derive(Debug, Clone)]
 pub struct PathJail {
     roots: Vec<PathBuf>,
@@ -59,8 +51,6 @@ pub struct PathJail {
 }
 
 impl PathJail {
-    /// Build a jail. Roots must already exist; a non-existent workspace is a configuration bug
-    /// and is reported rather than silently created.
     pub fn new(roots: impl IntoIterator<Item = PathBuf>) -> Result<Self, JailError> {
         let mut canonical = Vec::new();
         let mut capabilities = Vec::new();
@@ -88,7 +78,6 @@ impl PathJail {
         })
     }
 
-    /// Convenience constructor for a single root.
     pub fn single(root: impl Into<PathBuf>) -> Result<Self, JailError> {
         Self::new([root.into()])
     }
@@ -97,14 +86,12 @@ impl PathJail {
         &self.roots
     }
 
-    /// Primary root, used to resolve relative paths.
     pub fn primary_root(&self) -> &Path {
         &self.roots[0]
     }
 
-    /// Resolve a path that must already exist.
     pub fn resolve_existing(&self, requested: impl AsRef<Path>) -> Result<PathBuf, JailError> {
-        let absolute = self.absolutise(requested.as_ref())?; // Reject lexical escapes early, then canonicalize and check again to catch symlinks.
+        let absolute = self.absolutise(requested.as_ref())?;
         self.ensure_contained(&absolute)?;
         let canonical = std::fs::canonicalize(&absolute).map_err(|e| JailError::Canonicalize {
             path: absolute.display().to_string(),
@@ -114,10 +101,6 @@ impl PathJail {
         Ok(canonical)
     }
 
-    /// Resolve a path that may not exist yet (a write target).
-    ///
-    /// The nearest existing ancestor is canonicalised and checked; the remaining components are
-    /// then appended verbatim. This rejects `..` traversal even for non-existent targets.
     pub fn resolve_for_write(&self, requested: impl AsRef<Path>) -> Result<PathBuf, JailError> {
         let absolute = self.absolutise(requested.as_ref())?;
         if absolute.exists() {
@@ -156,7 +139,6 @@ impl PathJail {
 
         let mut result = canonical_ancestor;
         for part in tail.into_iter().rev() {
-            // Reject traversal components that survived normalisation.
             if part == ".." {
                 return Err(JailError::Escape(absolute.display().to_string()));
             }
@@ -175,7 +157,6 @@ impl PathJail {
         } else {
             self.primary_root().join(requested)
         };
-        // Lexically normalise without touching the filesystem so that "a/../b" collapses.
         Ok(normalise(&base))
     }
 
@@ -188,7 +169,6 @@ impl PathJail {
         Err(JailError::Escape(candidate.display().to_string()))
     }
 
-    /// Render a path relative to the primary root, for display.
     pub fn display_relative(&self, path: &Path) -> String {
         for root in &self.roots {
             if let Some(stripped) = relative_under_root(path, root) {
@@ -198,9 +178,6 @@ impl PathJail {
         path.display().to_string()
     }
 
-    /// Read a bounded regular file through an open workspace-root capability. Every component
-    /// is resolved relative to that handle, so a path swap cannot redirect the operation outside
-    /// the configured root after lexical validation.
     pub fn read_file(
         &self,
         requested: impl AsRef<Path>,
@@ -240,8 +217,6 @@ impl PathJail {
         Ok(bytes)
     }
 
-    /// List at most `max_entries` entries through a directory handle. The extra entry only
-    /// determines the truncation flag and is never returned.
     pub fn list_dir_bounded(
         &self,
         requested: impl AsRef<Path>,
@@ -289,17 +264,6 @@ impl PathJail {
         }
     }
 
-    /// Write through the selected root handle with an atomic replace.
-    ///
-    /// The contents go to a fresh temporary file in the target's directory, are flushed to the
-    /// device, then renamed over the target. A crash or a failed write can therefore leave the
-    /// old file intact, but never a half-written one. The final component is inspected without
-    /// following symlinks and the temporary file is created with `create_new`, so a pre-staged
-    /// link cannot redirect the write. Existing permissions are copied to the replacement.
-    ///
-    /// Adapted from Terax AI's `write_atomic`
-    /// (`src-tauri/src/modules/fs/file.rs`, commit `5502f826a6476556182ddbe1466ec2ba94c0fd47`,
-    /// Apache-2.0). See `THIRD_PARTY_NOTICES.md`.
     pub fn write_file(
         &self,
         requested: impl AsRef<Path>,
@@ -381,8 +345,6 @@ impl PathJail {
     }
 }
 
-/// Create an exclusive temporary file next to the target. The name is unpredictable enough to
-/// defeat a pre-staged link, and `create_new` refuses anything already at that name.
 fn create_temporary_file(
     directory: &Dir,
     parent: &Path,
@@ -456,11 +418,6 @@ fn sort_dir_entries(rows: &mut [(OsString, &'static str)]) {
     });
 }
 
-/// Numeric-aware, case-insensitive ordering for workspace entry names.
-///
-/// Adapted from Terax AI's `natural_cmp` (`src-tauri/src/modules/fs/tree.rs`, commit
-/// `5502f826a6476556182ddbe1466ec2ba94c0fd47`, Apache-2.0). It is used for deterministic
-/// directory listings and recursive-copy traversal.
 pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
     let left_folded = (!left.is_ascii()).then(|| left.to_lowercase());
     let right_folded = (!right.is_ascii()).then(|| right.to_lowercase());
@@ -529,12 +486,6 @@ fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
     }
 }
 
-/// Resolve `candidate` relative to `root`.
-///
-/// Returns `None` when `candidate` is outside `root`, otherwise the path beneath the root (empty
-/// when the two name the same location). On Windows the comparison tolerates the verbatim
-/// (`\\?\`) prefix that `std::fs::canonicalize` produces and is case-insensitive, so surface and
-/// canonical forms of the same path agree. Other platforms compare components exactly.
 fn relative_under_root(candidate: &Path, root: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -567,8 +518,6 @@ fn relative_under_root(candidate: &Path, root: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Windows `std::fs::canonicalize` returns verbatim (`\\?\`) paths while callers usually hold
-/// surface paths; strip the prefix, mapping `\\?\UNC\server\share` back to `\\server\share`.
 #[cfg(windows)]
 fn strip_verbatim(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
@@ -581,7 +530,6 @@ fn strip_verbatim(path: &Path) -> String {
     text
 }
 
-/// Lexical normalisation: collapses `.` and `..` without resolving symlinks.
 fn normalise(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -598,7 +546,6 @@ fn normalise(path: &Path) -> PathBuf {
     out
 }
 
-/// Case-insensitive on Windows (where the verbatim prefix is also tolerated), exact elsewhere.
 fn path_starts_with(candidate: &Path, root: &Path) -> bool {
     relative_under_root(candidate, root).is_some()
 }

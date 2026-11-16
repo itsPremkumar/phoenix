@@ -1,11 +1,3 @@
-//! Shared domain and wire types for Prime Agent: the serde port of the TypeScript wire and domain
-//! contracts ([`ai`] holds the model-facing message surface from TS `packages/ai/src/types.ts`).
-//!
-//! # Lossless round-trips
-//!
-//! Every wire struct carries a `#[serde(flatten)] rest: JsonMap` catch-all, so unmodeled fields
-//! survive a parse/serialize round trip: the re-parsed JSON must equal the original.
-
 pub mod ai;
 pub mod compaction;
 pub mod daemon;
@@ -21,15 +13,8 @@ pub mod usage;
 
 use serde::{Deserialize, Serialize};
 
-/// JSON object map used for opaque payloads and unknown-field catch-alls.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;
 
-/// An f64 that (de)serializes with JavaScript `JSON.stringify` number parity. TypeScript numbers
-/// are
-/// f64 and `JSON.stringify` prints integral values without a fractional part (`0`, not `0.0`);
-/// Rust's `f64` serialization always prints `0.0`, which would break lossless round-trips against
-/// TS-produced files. This newtype prints integral values as integers, everything else via the
-/// shortest f64 representation.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct JsNumber(pub f64);
 
@@ -47,7 +32,6 @@ impl From<f64> for JsNumber {
 }
 
 impl From<i64> for JsNumber {
-    // TS number parity: JavaScript numbers are f64 by definition.
     #[allow(clippy::cast_precision_loss)]
     fn from(v: i64) -> Self {
         JsNumber(v as f64)
@@ -55,7 +39,6 @@ impl From<i64> for JsNumber {
 }
 
 impl From<u64> for JsNumber {
-    // TS number parity: JavaScript numbers are f64 by definition.
     #[allow(clippy::cast_precision_loss)]
     fn from(v: u64) -> Self {
         JsNumber(v as f64)
@@ -66,7 +49,6 @@ impl Serialize for JsNumber {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let v = self.0;
         if v.is_finite() && v.fract() == 0.0 && v.abs() < 9.007_199_254_740_992e15 {
-            // The guard proves the conversion exact: whole value, |v| < 2^53.
             #[allow(clippy::cast_possible_truncation)]
             let whole = v as i64;
             serializer.serialize_i64(whole)
@@ -79,8 +61,6 @@ impl Serialize for JsNumber {
 impl<'de> Deserialize<'de> for JsNumber {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct V;
-        // TS number parity: u64/i64 JSON numbers deserialize as f64, the
-        // single JavaScript number type.
         #[allow(clippy::cast_precision_loss)]
         impl serde::de::Visitor<'_> for V {
             type Value = JsNumber;

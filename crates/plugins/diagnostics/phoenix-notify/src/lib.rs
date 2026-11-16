@@ -1,19 +1,3 @@
-//! Notification policy shared by every host: the typed payload, the
-//! delivery-method and category gate, attention (focus) rules, the
-//! per-event sound policy and audio cues.
-//!
-//! This crate owns *what* may notify and *which* sound it selects. The
-//! terminal UI owns the *terminal*: `tui::notifications` is the only code that
-//! hands a real terminal to [`delivery::notify_with_sinks`], writes the taskbar
-//! progress sequence or the window title. Runtime callers that need a delivery
-//! (the `notify` tool, headless exec) reach delivery through the runtime host's
-//! terminal API, never by importing the TUI.
-//!
-//! Known limitation: [`delivery::notify_with_sinks`] builds the escape bytes
-//! for every transport but writes only to the sink it is handed; the runtime
-//! API's native notification preparation hands it a null sink and never
-//! reaches a terminal transport.
-
 pub mod config_notifications;
 pub mod redact;
 pub mod sanitize;
@@ -28,77 +12,34 @@ use std::time::Duration;
 use crate::config_notifications::{NotificationCondition, NotificationMethod, NotificationsConfig};
 use payload::NotificationKind;
 
-/// Notification delivery method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Method {
-    /// Automatically pick the best protocol for the current terminal.
-    /// See [`delivery::resolve_method`] for the canonical resolution table.
     #[default]
     Auto,
-    /// OSC 9 escape: `\x1b]9;<msg>\x07`
     Osc9,
-    /// Plain BEL character: `\x07`
     Bel,
-    /// macOS Notification Center via `osascript`.
-    ///
-    /// Only reachable through [`Method::Auto`], and only on the macOS
-    /// terminals that expose no notification escape of their own (Apple
-    /// Terminal, the VS Code and JetBrains embedded terminals, plain tmux
-    /// without `LC_TERMINAL`). iTerm2, WezTerm, Ghostty, and kitty are
-    /// matched earlier in [`delivery::resolve_method`] and never get here.
-    ///
-    /// Known limitation (#4834): `display notification` is a Standard
-    /// Additions command, so the banner is attributed to the *bundled*
-    /// host process. `/usr/bin/osascript` is unbundled, so macOS credits
-    /// `com.apple.ScriptEditor2` — which is what supplies the Script
-    /// Editor icon and owns the System Settings → Notifications entry
-    /// (alert style, previews, Do Not Disturb). `display notification`
-    /// takes no icon parameter; fixing the attribution requires shipping
-    /// a real `.app` bundle, not a change in this file.
     MacOS,
-    /// Kitty notification protocol (OSC 99) with ST terminator.
-    /// Uses `ESC ] 99 ; params ST` — no audible beep, unlike BEL.
     Kitty,
-    /// Ghostty notification protocol (OSC 777).
-    /// Uses `ESC ] 777 ; notify ; title ; message BEL`.
     Ghostty,
-    /// Suppress all notifications.
     Off,
 }
 
-/// Truthful result from one notification delivery attempt.
-///
-/// Callers that surface a receipt (notably the model-facing `notify` tool)
-/// use this instead of claiming a notification was sent when user policy,
-/// focus, or the configured delivery method suppressed it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryOutcome {
-    /// The notification was handed to the resolved transport.
     Delivered(Method),
-    /// A background OS/audio worker was started; acceptance is unverified.
     Dispatched(Method),
-    /// Banner bytes were sent, but the selected audio could not be dispatched.
     DeliveredWithoutSound(Method),
-    /// A native dispatch was attempted, but selected audio was unavailable.
     DispatchedWithoutSound(Method),
-    /// The bell-only transport has no authorized cue (off or rate limited).
     SuppressedBySound,
-    /// The terminal is still in the foreground, or has only just lost focus.
     SuppressedByAttention,
-    /// The event completed before the configured duration threshold.
     SuppressedByThreshold,
-    /// Notification delivery is explicitly disabled.
     SuppressedByMethod,
-    /// Quiet mode or the per-event allow-list suppressed this category.
     SuppressedByGate,
-    /// The selected terminal protocol produced no transport bytes.
     UnsupportedTransport,
-    /// The terminal transport could not be written.
     DeliveryFailed,
 }
 
 impl DeliveryOutcome {
-    /// Short, stable receipt text for command/tool surfaces.
     #[must_use]
     pub fn receipt(self) -> &'static str {
         match self {
@@ -121,22 +62,8 @@ impl DeliveryOutcome {
     }
 }
 
-// ── Notification gate (#5041) ────────────────────────────────────────
-//
-// One policy switchboard between "an event happened" and "the user's
-// desktop is interrupted". `[notifications].quiet` silences every
-// category; `[notifications.events]` disables individual categories. The
-// gate is installed from config by `tui::notifications::settings` and consulted by
-// `tui::notifications::notify_done` ahead of every delivery mechanism, so a disabled
-// category can never leak through one specific protocol.
-
-/// Which notification categories may reach the user's desktop.
-///
-/// The category set mirrors [`NotificationKind`] one-to-one. Default:
-/// everything enabled, quiet off — matching the pre-#5041 behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotificationGate {
-    /// Suppress every category when `true` (`[notifications].quiet`).
     pub quiet: bool,
     pub turn_complete: bool,
     pub subagent_terminal: bool,
@@ -161,7 +88,6 @@ impl Default for NotificationGate {
 }
 
 impl NotificationGate {
-    /// Project the `[notifications]` config block onto a gate.
     #[must_use]
     pub fn from_config(notif: &NotificationsConfig) -> Self {
         Self {
@@ -175,7 +101,6 @@ impl NotificationGate {
         }
     }
 
-    /// Whether an event of `kind` may be delivered under this gate.
     #[must_use]
     pub fn allows(self, kind: NotificationKind) -> bool {
         if self.quiet {
@@ -224,11 +149,6 @@ impl NotificationGate {
     }
 }
 
-/// Attention delivery policy installed from the resolved notification config.
-///
-/// The default is background-only. A newly started TUI is treated as focused
-/// until the terminal explicitly reports `FocusLost`, so the safe startup
-/// behavior is silence rather than an unexpected banner or bell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttentionCondition {
     Always = 0,
@@ -256,8 +176,6 @@ pub fn attention_delivery_allowed_at(
     }
 }
 
-/// Native hosts provide focus observations; the same grace/condition rule
-/// applies before either native sound or banner preparation.
 pub fn native_attention_allowed(
     config: &NotificationsConfig,
     focused: bool,
@@ -272,14 +190,6 @@ pub fn native_attention_allowed(
     attention_delivery_allowed_at(condition, focused, 1, elapsed + 1)
 }
 
-/// Resolve the effective notification method/threshold/include-summary tuple
-/// for a completed turn, taking the high-level
-/// `[tui].notification_condition` override into account on top of the
-/// lower-level `[notifications]` block.
-///
-/// Returns `None` only when the high-level attention policy is `never`.
-/// `Method::Off` remains a valid projection so the event gate can report
-/// that both banner and sound are disabled.
 #[must_use]
 pub fn settings_projection(notif: &NotificationsConfig) -> Option<(Method, Duration, bool)> {
     let method = match notif.method {
@@ -301,13 +211,6 @@ pub fn settings_projection(notif: &NotificationsConfig) -> Option<(Method, Durat
     }
 }
 
-/// Test-only process-wide environment barrier.
-///
-/// Local shim for the upstream `runtime::test_support::lock_test_env`, which
-/// the sound-policy tests used to serialize tests that mutate process-global
-/// state (installed sound policy, env vars). The upstream implementation also
-/// supports enrolling worker threads via scope tickets; the call sites in
-/// this crate only need the mutual exclusion, so a simple barrier suffices.
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -317,7 +220,6 @@ pub(crate) mod test_support {
         LOCK.get_or_init(|| Mutex::new(()))
     }
 
-    /// Hold the process-wide test-environment barrier until the guard drops.
     pub(crate) fn lock_test_env() -> MutexGuard<'static, ()> {
         match env_lock().lock() {
             Ok(guard) => guard,

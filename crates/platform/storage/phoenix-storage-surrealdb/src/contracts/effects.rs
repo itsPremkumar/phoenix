@@ -1,5 +1,3 @@
-//! External side-effect accounting status, reconciliation verdicts, and records.
-
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

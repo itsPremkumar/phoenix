@@ -1,5 +1,3 @@
-//! Kanban Column domain model.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,7 +24,6 @@ impl KanbanColumn {
     }
 }
 
-/// Returns the 8 standard columns matching the frontend Kanban Board.
 pub fn default_columns() -> Vec<KanbanColumn> {
     vec![
         KanbanColumn::new("backlog", "Backlog", "Ideas, not started", 0),

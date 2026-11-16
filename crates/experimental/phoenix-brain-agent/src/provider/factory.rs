@@ -1,19 +1,3 @@
-//! Provider Factory
-//!
-//! Creates providers based on config.toml settings.
-//!
-//! ## Registry Pattern
-//!
-//! All built-in providers are registered in the `REGISTRATIONS` array below.
-//! Adding a new provider requires only:
-//! 1. Adding a `ProviderRegistration` entry to `REGISTRATIONS`
-//! 2. Adding the corresponding field to `ProviderConfigs` in `config/types.rs`
-//! 3. Writing a `try_create_*` function
-//!
-//! The factory functions (`provider_enabled`,
-//! `create_provider_by_name`, `create_fallback`, `active_provider_vision`)
-//! all iterate the registry automatically.
-
 use super::qwen::{looks_like_qwen_target, qwen_body_transform, qwen_extra_headers};
 use super::{
     Provider,
@@ -35,46 +19,29 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-// ── Provider Registry ───────────────────────────────────────────
-
-/// Type alias for async factory functions stored in the registry.
 type ProviderFactoryFn = Box<
     dyn Fn(&Config) -> Pin<Box<dyn Future<Output = Result<Option<Arc<dyn Provider>>>> + Send + '_>>
         + Send
         + Sync,
 >;
 
-/// Type alias for sync factory functions (used by `sync_factory`).
 type SyncProviderFactoryFn = fn(&Config) -> Result<Option<Arc<dyn Provider>>>;
 
-/// Wrap a synchronous factory function into the async registry type.
 fn sync_factory(f: SyncProviderFactoryFn) -> ProviderFactoryFn {
     Box::new(move |config| Box::pin(async move { f(config) }))
 }
 
-/// Registration entry for a built-in provider.
 struct ProviderRegistration {
-    /// Display name shown in pickers and logs (e.g. "Anthropic").
     display_name: &'static str,
-    /// Session ID used for restoration (e.g. "anthropic").
     session_id: &'static str,
-    /// Alternative session IDs (e.g. ["claude-cli", "claude_cli"]).
     aliases: &'static [&'static str],
-    /// Check if this provider is enabled in config.
     is_enabled: fn(&Config) -> bool,
-    /// Try to create the provider instance.
     factory: ProviderFactoryFn,
-    /// Extract the provider config for vision/model lookups.
     config_field: fn(&Config) -> Option<&ProviderConfig>,
 }
 
-/// All built-in providers in priority order.
-///
-/// **IMPORTANT:** This array must stay in sync with `PROVIDER_NAMES`.
-/// The index is used by `provider_enabled()`.
 static REGISTRATIONS: LazyLock<Vec<ProviderRegistration>> = LazyLock::new(|| {
     vec![
-        // Xiaomi MiMo — OpenAI-compatible, keyed (key from platform.xiaomimimo.com).
         ProviderRegistration {
             display_name: "Xiaomi",
             session_id: "xiaomi",
@@ -195,8 +162,6 @@ static REGISTRATIONS: LazyLock<Vec<ProviderRegistration>> = LazyLock::new(|| {
         ProviderRegistration {
             display_name: "z.ai",
             session_id: "zai",
-            // Legacy spelling: by-name lookups ("zhipu/glm-5.3", fallback
-            // chains, subagent_provider) keep resolving after the #1448 rename.
             aliases: &["zhipu"],
             is_enabled: |c| c.providers.zai.as_ref().is_some_and(|p| p.enabled),
             factory: sync_factory(try_create_zhipu),
@@ -232,16 +197,11 @@ static REGISTRATIONS: LazyLock<Vec<ProviderRegistration>> = LazyLock::new(|| {
             aliases: &[],
             is_enabled: |c| c.providers.active_custom().is_some(),
             factory: sync_factory(try_create_custom),
-            config_field: |_| None, // Custom uses active_custom() instead
+            config_field: |_| None,
         },
     ]
 });
 
-/// Provider names in priority order, derived from REGISTRATIONS.
-/// Whether `name` names a configured provider: a REGISTRATIONS session_id
-/// or alias, or a `[providers.custom.<name>]` key (with or without the
-/// `custom:` prefix). Used by non-interactive switch surfaces (#461 family)
-/// to reject typos before touching session rows.
 pub fn provider_config_by_name<'a>(config: &'a Config, name: &str) -> Option<&'a ProviderConfig> {
     let lookup = name.strip_prefix("custom:").unwrap_or(name);
     if let Some(cfg) = config.providers.custom.as_ref().and_then(|m| m.get(lookup)) {
@@ -290,40 +250,22 @@ pub const PROVIDER_NAMES: &[&str] = &[
     "Custom",
 ];
 
-/// Whether a provider is enabled in config, by index matching PROVIDER_NAMES.
 fn provider_enabled(config: &Config, idx: usize) -> bool {
     REGISTRATIONS
         .get(idx)
         .is_some_and(|reg| (reg.is_enabled)(config))
 }
 
-/// All built-in provider session_ids in priority order.
-/// Used for cross-checking TUI provider ids against the factory registry.
 pub fn provider_session_ids() -> Vec<&'static str> {
     REGISTRATIONS.iter().map(|r| r.session_id).collect()
 }
 
-// ── Local URL detection & thinking transform ────────────────────
-
-/// Detect whether a base URL points to a local inference server
-/// (llama.cpp, MLX, LM Studio, Ollama, etc.). Used to gate behaviours
-/// that only make sense for self-hosted backends — specifically the
-/// `chat_template_kwargs` injection for local Qwen, which cloud Qwen
-/// (DashScope) rejects because it sets the reasoning flag server-side.
-///
-/// Matches loopback (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`),
-/// mDNS (`*.local`), and the three RFC1918 private-network ranges
-/// (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). Public hosts
-/// always return false so production endpoints keep their existing
-/// request shape.
 pub(crate) fn is_local_base_url(url: &str) -> bool {
     let after_scheme = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
         .unwrap_or(url);
     let host_and_port = after_scheme.split(['/', '?']).next().unwrap_or("");
-    // IPv6 addresses are bracketed: `[::1]:1234`. Strip brackets first so
-    // the port-split logic doesn't mangle the address.
     let bare = if let Some(rest) = host_and_port.strip_prefix('[') {
         rest.split_once(']').map(|(h, _)| h).unwrap_or(rest)
     } else {
@@ -343,7 +285,6 @@ pub(crate) fn is_local_base_url(url: &str) -> bool {
     {
         return true;
     }
-    // 172.16.0.0 – 172.31.255.255
     let mut parts = bare.split('.');
     if parts.next() == Some("172")
         && let Some(second) = parts.next()
@@ -355,20 +296,6 @@ pub(crate) fn is_local_base_url(url: &str) -> bool {
     false
 }
 
-/// Build a body transform that injects
-/// `chat_template_kwargs: {"enable_thinking": X}` into every request sent
-/// to a local llama.cpp / MLX / LM Studio / Ollama server. Mirrors what
-/// `llama-server --jinja --chat-template-kwargs '{"enable_thinking":true}'`
-/// does — the flags Unsloth Studio launches with — so embedded GGUF/MLX
-/// chat templates render `<tool_call>` tags and reasoning blocks the way
-/// the model was trained on.
-///
-/// Generic across thinking-capable models (Qwen3, Kimi-K2, DeepSeek-R1
-/// variants, etc.) — we inject when opted in, regardless of the model
-/// name, because the mechanism is a llama.cpp jinja feature, not a
-/// model-specific one. Callers only install this transform when the
-/// user set `enable_thinking` in config (opt-in), so local models whose
-/// template doesn't accept the variable stay untouched by default.
 fn local_thinking_body_transform(enable: bool) -> BodyTransformFn {
     Arc::new(move |mut body: serde_json::Value| {
         if let Some(obj) = body.as_object_mut()
@@ -383,28 +310,6 @@ fn local_thinking_body_transform(enable: bool) -> BodyTransformFn {
     })
 }
 
-/// Body transform for custom providers that auto-applies `qwen_body_transform`
-/// when the outgoing request looks Qwen / Alibaba-shaped.
-///
-/// `base_url` is captured at construction (provider-level, static). `model` is
-/// read from each outgoing request body (dynamic — one custom provider may
-/// route to many models, only some of which are Qwen). The transform is a
-/// no-op for non-matching requests: the body passes through unchanged.
-///
-/// Composes safely with `local_thinking_body_transform` when both are
-/// installed — order matters only insofar as the cache transform expects to
-/// see `messages` and `tools` in their final form, which `local_thinking_*`
-/// doesn't touch.
-///
-/// This unlocks Alibaba's explicit cache (90% off on hits, 25% surcharge on
-/// create, 5-minute TTL auto-renewed) for any custom provider pointed at a
-/// known Qwen endpoint or running a `qwen-*` model — zero user config.
-///
-/// Logs one `info!` line the first time the cache transform fires for any
-/// new `(base_url, model)` pair so users (and post-incident triage) can see
-/// in the log when caching auto-engaged. Subsequent requests with the same
-/// pair stay silent; switching to a different qwen model on the same
-/// provider logs once more.
 pub(crate) fn auto_qwen_cache_transform(base_url: String) -> BodyTransformFn {
     use std::collections::HashSet;
     use std::sync::Mutex;
@@ -430,15 +335,10 @@ pub(crate) fn auto_qwen_cache_transform(base_url: String) -> BodyTransformFn {
     })
 }
 
-/// Compose multiple body transforms left-to-right.
 pub(crate) fn chain_body_transforms(a: BodyTransformFn, b: BodyTransformFn) -> BodyTransformFn {
     Arc::new(move |body| b(a(body)))
 }
 
-// ── Public factory functions ────────────────────────────────────
-
-/// Create a provider based on config.toml
-/// No hardcoded priority - providers are enabled/disabled in config
 pub async fn create_provider(config: &Config) -> Result<Arc<dyn Provider>> {
     let (provider, warning) = create_provider_with_warning(config).await?;
     if let Some(msg) = &warning {
@@ -447,8 +347,6 @@ pub async fn create_provider(config: &Config) -> Result<Arc<dyn Provider>> {
     Ok(provider)
 }
 
-/// Like `create_provider` but returns a warning message when a fallback was used.
-/// The caller (TUI) should surface this to the user instead of printing to stderr.
 pub async fn create_provider_with_warning(
     config: &Config,
 ) -> Result<(Arc<dyn Provider>, Option<String>)> {
@@ -456,7 +354,6 @@ pub async fn create_provider_with_warning(
     let mut failed_name: Option<&str> = None;
     let mut warning: Option<String> = None;
 
-    // Try enabled providers in priority order
     for (i, reg) in REGISTRATIONS.iter().enumerate() {
         if !provider_enabled(config, i) {
             continue;
@@ -494,22 +391,12 @@ pub async fn create_provider_with_warning(
         }
     }
 
-    // Delegate the primary-wrap step to the shared helper. This is the
-    // common path: there IS a primary, and the user has configured a
-    // fallback chain. Going through the helper means the RSI loop
-    // (which calls `create_provider_by_name` + helper) gets identical
-    // fallback semantics — no divergence, no RSI-specific bugs.
-    //
-    // The `None` branch (no primary at all) keeps its own fallback-as-
-    // primary logic because there's no primary to wrap: instead we
-    // pick the first usable fallback as a last-resort primary.
     match primary {
         Some(provider) => {
             let provider = wrap_with_fallback_chain(config, provider).await?;
             Ok((provider, warning))
         }
         None => {
-            // No primary — try fallbacks as primary candidates
             if let Some(fallback) = &config.providers.fallback
                 && fallback.enabled
             {
@@ -530,30 +417,6 @@ pub async fn create_provider_with_warning(
     }
 }
 
-/// Wrap an already-resolved primary provider with the user-configured
-/// `[providers.fallback]` chain (if any).
-///
-/// This is the single producer of `FallbackProvider` wrappers in the
-/// factory. Both `create_provider_with_warning` (main session path) and
-/// `run_rsi_agent_cycle` (RSI autonomous loop) call it after they've
-/// produced a primary, so both code paths honour the same fallback
-/// config. Before this existed, RSI silently bypassed the chain — see
-/// the regression context in `src/tests/rsi_fallback_wrap_test.rs`.
-///
-/// Semantics:
-/// - If `config.providers.fallback` is missing, disabled, or produces
-///   an empty chain, returns `primary` unchanged (no wrap overhead).
-/// - Applies a self-name filter: any candidate whose name matches the
-///   primary's name is dropped from the chain. Including it would mean
-///   a primary failure cascades to the same dead endpoint, defeating
-///   the purpose of fallback (the agent would hit the same 429/530
-///   twice in a row instead of failing over).
-/// - Candidates that fail to construct (missing API key, unknown name,
-///   etc.) are logged and skipped — they don't fail the whole wrap.
-/// - If at least one usable fallback resolves, wraps the primary in
-///   `FallbackProvider::new`. The chain always starts on the user's
-///   primary: a provider is never skipped on the strength of past
-///   failures, only on a failure observed in the current turn (#1251).
 pub(crate) async fn wrap_with_fallback_chain(
     config: &Config,
     primary: Arc<dyn Provider>,
@@ -572,10 +435,6 @@ pub(crate) async fn wrap_with_fallback_chain(
     let mut providers = Vec::new();
     for name in &chain {
         if *name == primary_name {
-            // Self-name collision: skip so a primary failure doesn't
-            // cascade straight to itself. Logged at debug because in
-            // common configs (e.g. fallback = ["minimax"] when primary
-            // is opencode) this branch never fires.
             tracing::debug!(
                 "Skipping fallback '{}' — same name as primary, would create a self-loop",
                 name
@@ -605,15 +464,6 @@ pub(crate) async fn wrap_with_fallback_chain(
     Ok(Arc::new(super::FallbackProvider::new(primary, providers)))
 }
 
-/// Force-enable a built-in provider's section in a CLONED config so a
-/// by-name creation can honour its "ignoring the `enabled` flag" contract:
-/// each `try_create_*` gates on `cfg.enabled` internally, so a session
-/// pinned to a provider whose section was disabled (or, for the keyless CLI
-/// providers, absent) could never be restored after a restart — a claude-cli
-/// session silently landed on another provider (#270). CLI providers get a
-/// default section synthesized when missing because they need no API key;
-/// keyed providers without a section stay un-creatable (there is no key to
-/// use anyway).
 pub(crate) fn force_enable_section(config: &mut Config, session_id: &str) -> bool {
     let p = &mut config.providers;
     let slot: Option<&mut Option<ProviderConfig>> = match session_id {
@@ -660,13 +510,7 @@ pub(crate) fn force_enable_section(config: &mut Config, session_id: &str) -> boo
     }
 }
 
-/// Create a provider by name, ignoring the `enabled` flag.
-/// Used for per-session provider restoration without toggling disk config.
-/// Accepts names like "anthropic", "openai", "minimax", "openrouter", or "custom:<name>".
 pub async fn create_provider_by_name(config: &Config, name: &str) -> Result<Arc<dyn Provider>> {
-    // Custom entries take precedence over built-in names. If the user
-    // created a custom provider literally named "opencode" / "anthropic"
-    // / anything that collides with a built-in id, the custom entry wins.
     if !name.starts_with("custom:")
         && config
             .providers
@@ -678,15 +522,11 @@ pub async fn create_provider_by_name(config: &Config, name: &str) -> Result<Arc<
         return Ok(p);
     }
 
-    // Try built-in registry by session_id or alias
     for reg in REGISTRATIONS.iter() {
         if reg.session_id == name || reg.aliases.contains(&name) {
             if let Some(provider) = (reg.factory)(config).await? {
                 return Ok(provider);
             }
-            // Creation by NAME means the user explicitly pinned or listed
-            // this provider — the `enabled` startup gate must not veto it.
-            // Retry with the section force-enabled in a cloned config (#270).
             let mut forced = config.clone();
             if force_enable_section(&mut forced, reg.session_id)
                 && let Some(provider) = (reg.factory)(&forced).await?
@@ -704,12 +544,6 @@ pub async fn create_provider_by_name(config: &Config, name: &str) -> Result<Arc<
         }
     }
 
-    // Try custom: (colon) or custom. (dotted TOML key) prefix. Fallback
-    // chains in config.toml are often written with the dotted form
-    // "custom.mimo" (mirroring the [providers.custom.mimo] table path), but
-    // the custom map is keyed by the bare name "mimo". Accept either spelling
-    // so a natural config resolves instead of failing as "Unknown provider"
-    // (#260).
     if let Some(custom_name) = name
         .strip_prefix("custom:")
         .or_else(|| name.strip_prefix("custom."))
@@ -723,7 +557,6 @@ pub async fn create_provider_by_name(config: &Config, name: &str) -> Result<Arc<
         });
     }
 
-    // Try as a custom provider name directly (legacy sessions)
     try_create_custom_by_name(config, name)?.ok_or_else(|| {
         let available = config
             .providers
@@ -740,7 +573,6 @@ pub async fn create_provider_by_name(config: &Config, name: &str) -> Result<Arc<
     })
 }
 
-/// Try to create a specific named custom provider (ignores enabled flag).
 fn try_create_custom_by_name(config: &Config, name: &str) -> Result<Option<Arc<dyn Provider>>> {
     let customs = match &config.providers.custom {
         Some(map) => map,
@@ -755,15 +587,8 @@ fn try_create_custom_by_name(config: &Config, name: &str) -> Result<Option<Arc<d
         }
     };
 
-    // API key is optional for local providers (LM Studio, Ollama, etc.)
     let api_key = custom_config.api_key.clone().unwrap_or_default();
 
-    // base_url is REQUIRED. Silently defaulting to localhost:1234 (LM Studio)
-    // produced channel-side errors like "failed to connect to localhost:1234"
-    // whenever a session had a stale/missing custom provider entry — the user
-    // saw the bot trying to reach a server they weren't running. Refuse to
-    // construct the provider without an explicit base_url so the caller can
-    // fall through to the next option (e.g. the global active provider).
     let Some(mut base_url) = custom_config.base_url.clone() else {
         tracing::warn!(
             "Custom provider '{}' has no base_url configured — skipping (run /models)",
@@ -776,11 +601,6 @@ fn try_create_custom_by_name(config: &Config, name: &str) -> Result<Option<Arc<d
         base_url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     }
 
-    // Redact the key for logs but confirm merger ran. An empty key here
-    // means keys.toml wasn't merged into this custom entry — the request
-    // will then go out with `Bearer ` (empty) and always 401/403. Surface
-    // that loudly instead of silently constructing a provider that can't
-    // authenticate.
     let key_status = if api_key.is_empty() {
         "MISSING".to_string()
     } else if crate::config::stored_key::is_stored_marker(&api_key) {
@@ -807,9 +627,6 @@ fn try_create_custom_by_name(config: &Config, name: &str) -> Result<Option<Arc<d
     let mut builder =
         OpenAIProvider::with_base_url(api_key.clone(), base_url.clone()).with_name(name);
 
-    // Compose body transforms: thinking flag for local servers, then auto-qwen
-    // cache markers for Qwen / Alibaba targets. Both are no-ops on requests
-    // that don't match their respective triggers.
     let cache_transform = auto_qwen_cache_transform(base_url.clone());
     let combined_transform = if is_local_base_url(&base_url) {
         let enable = custom_config.enable_thinking.unwrap_or(true);
@@ -823,10 +640,8 @@ fn try_create_custom_by_name(config: &Config, name: &str) -> Result<Option<Arc<d
     Ok(Some(Arc::new(provider)))
 }
 
-/// Build ordered fallback chain: `providers` array first, legacy `provider` as last resort.
 pub(crate) fn fallback_chain(fallback: &crate::config::FallbackProviderConfig) -> Vec<String> {
     let mut chain: Vec<String> = fallback.providers.clone();
-    // Append legacy single `provider` if set and not already in the list
     if let Some(ref legacy) = fallback.provider
         && !chain.iter().any(|p| p == legacy)
     {
@@ -835,11 +650,6 @@ pub(crate) fn fallback_chain(fallback: &crate::config::FallbackProviderConfig) -
     chain
 }
 
-/// One list of provider names, each entry normalised the way the `[agent]`
-/// keys are (#1355): a `custom:` prefix is dropped, a `<provider>/<model>`
-/// entry becomes its provider (the model has nowhere to go in a list, and
-/// the note says where it belongs), and the result is deduplicated in order
-/// so `custom:foo` and `foo` collapse. One warning per correction.
 fn normalized_names(
     config: &Config,
     key: crate::provider_spec::ProviderKey,
@@ -861,8 +671,6 @@ fn normalized_names(
     out
 }
 
-/// [`fallback_chain`] with every entry normalised against `config` (#1355).
-/// Empty when no fallback is configured.
 pub(crate) fn normalized_fallback_chain(config: &Config) -> Vec<String> {
     let Some(fallback) = config.providers.fallback.as_ref() else {
         return Vec::new();
@@ -874,7 +682,6 @@ pub(crate) fn normalized_fallback_chain(config: &Config) -> Vec<String> {
     )
 }
 
-/// `[providers.fallback] vision` with every entry normalised (#1355).
 pub(crate) fn normalized_vision_chain(config: &Config) -> Vec<String> {
     let Some(fallback) = config.providers.fallback.as_ref() else {
         return Vec::new();
@@ -886,7 +693,6 @@ pub(crate) fn normalized_vision_chain(config: &Config) -> Vec<String> {
     )
 }
 
-/// `[providers.fallback] generation` with every entry normalised (#1672).
 pub(crate) fn normalized_generation_chain(config: &Config) -> Vec<String> {
     let Some(fallback) = config.providers.fallback.as_ref() else {
         return Vec::new();
@@ -898,12 +704,7 @@ pub(crate) fn normalized_generation_chain(config: &Config) -> Vec<String> {
     )
 }
 
-/// Create fallback provider
 async fn create_fallback(config: &Config, fallback_type: &str) -> Result<Arc<dyn Provider>> {
-    // Custom entries take precedence over built-in names. If the user
-    // created a custom provider literally named "opencode" / "ollama" /
-    // anything that collides with a built-in id, the custom entry wins.
-    // (Same priority as create_provider_by_name.)
     if !fallback_type.starts_with("custom:")
         && config
             .providers
@@ -916,14 +717,12 @@ async fn create_fallback(config: &Config, fallback_type: &str) -> Result<Arc<dyn
             .ok_or_else(|| anyhow::anyhow!("Custom provider '{}' not configured", fallback_type));
     }
 
-    // Try custom: prefix
     if let Some(custom_name) = fallback_type.strip_prefix("custom:") {
         tracing::info!("Using fallback: Custom '{}'", custom_name);
         return try_create_custom_by_name(config, custom_name)?
             .ok_or_else(|| anyhow::anyhow!("Custom provider '{}' not configured", custom_name));
     }
 
-    // Try built-in registry
     for reg in REGISTRATIONS.iter() {
         if reg.session_id == fallback_type || reg.aliases.contains(&fallback_type) {
             tracing::info!("Using fallback: {}", reg.display_name);
@@ -939,33 +738,19 @@ async fn create_fallback(config: &Config, fallback_type: &str) -> Result<Arc<dyn
     ))
 }
 
-/// One resolved vision endpoint, ready to call.
-///
-/// Was a bare `(api_key, base_url, vision_model)` tuple until #2120 added the
-/// per-provider output cap: a fourth positional field made the tuple
-/// unreadable at every call site, so the record is named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisionCandidate {
     pub api_key: String,
     pub base_url: String,
     pub model: String,
-    /// Provider `vision_max_tokens`, when the user pinned one. `None` means
-    /// the request carries no `max_tokens` at all, so the endpoint applies its
-    /// own default (#2120).
     pub max_tokens: Option<u32>,
 }
 
 impl VisionCandidate {
-    /// The three-field projection the capability scans still speak.
     pub fn into_tuple(self) -> (String, String, String) {
         (self.api_key, self.base_url, self.model)
     }
 
-    /// Same endpoint and model, regardless of the cap.
-    ///
-    /// Dedup compares this, not the whole record: the old tuple dedup keyed on
-    /// exactly these three fields, and a provider reached twice (session
-    /// provider and chain entry) must stay one candidate.
     fn same_target(&self, other: &Self) -> bool {
         self.api_key == other.api_key
             && self.base_url == other.base_url
@@ -973,36 +758,10 @@ impl VisionCandidate {
     }
 }
 
-/// Returns `(api_key, base_url, vision_model)` for the first vision candidate
-/// that `any_provider_vision` finds, or `None` when no provider can see.
-///
-/// The order is `any_provider_vision`'s: built-in providers in REGISTRATIONS
-/// priority order, then custom providers, then the `[providers.fallback]
-/// vision` chain. This is a capability lookup, not the request-time
-/// roll-through. The roll-through is `vision_candidates_for`, which tries the
-/// session's own provider first.
-///
-/// Used to register the provider-native `analyze_image` tool when Gemini
-/// vision isn't set up.  See issue #253.
 pub fn active_provider_vision(config: &Config) -> Option<(String, String, String)> {
     any_provider_vision(config).into_iter().next()
 }
 
-/// Every provider that CAN see, scanned in registration order then customs.
-///
-/// This answers a capability question — "is vision available at all?" — and
-/// is deliberately separate from the ORDER things are tried in (#1318).
-/// Conflating the two was the bug: this scan used to feed the roll-through
-/// directly, so it decided precedence, and because dedup keeps the first
-/// occurrence the configured chain could never reorder what the scan had
-/// already found.
-///
-/// Callers: registration gates for `analyze_image` / `analyze_video`, and
-/// `file_extract`'s "can this be read as an image" check. None of them cares
-/// about order; they care whether anything exists.
-///
-/// `enabled = false` is NOT a filter. That flag governs chat; seeing needs
-/// only an endpoint and a `vision_model`.
 pub fn any_provider_vision(config: &Config) -> Vec<(String, String, String)> {
     let mut out: Vec<VisionCandidate> = Vec::new();
     let push = |cand: VisionCandidate, out: &mut Vec<VisionCandidate>| {
@@ -1036,35 +795,6 @@ pub fn any_provider_vision(config: &Config) -> Vec<(String, String, String)> {
     out.into_iter().map(VisionCandidate::into_tuple).collect()
 }
 
-/// Ordered vision candidates `(api_key, base_url, vision_model)` for a
-/// session, walked at REQUEST time by `ProviderVisionTool` (#430, #1318). If
-/// one candidate's call fails, the next is tried. Gemini `[image.vision]` is
-/// the FINAL fallback, applied by the caller after every candidate fails.
-///
-/// Order:
-///
-/// 1. the session's CURRENT provider, when it carries a `vision_model` and a
-///    usable key
-/// 2. `[providers.fallback] vision`, in the order written
-/// 3. Gemini, applied by the caller
-///
-/// Providers that carry a `vision_model` but are neither the session's
-/// provider nor in the chain are NOT tried. A global scan of every such
-/// provider used to run first. Dedup kept its position, so the configured
-/// chain could never reorder anything. It also cost four failed attempts
-/// before the working one, about 2.5 s on every image.
-///
-/// `enabled = false` is NOT a filter here. That flag governs whether a
-/// provider serves CHAT; a vision candidate needs only a reachable endpoint
-/// and a `vision_model`.
-///
-/// Candidates whose endpoint cannot be derived (no explicit `base_url`, no
-/// known per-provider default) are SKIPPED: guessing OpenAI sent a Xiaomi
-/// token-plan key to api.openai.com and 401'd every call (#430).
-///
-/// Takes `config` per call rather than being computed once at startup: the
-/// list must follow a `config.toml` edit without a restart, the same way the
-/// Telegram governors read `Config::current()` on every gate evaluation.
 pub fn vision_candidates_for(
     config: &Config,
     session_provider: Option<&str>,
@@ -1076,15 +806,12 @@ pub fn vision_candidates_for(
         }
     };
 
-    // 1. The session's current provider, if it can see.
     if let Some(name) = session_provider
         && let Some(cand) = vision_by_name(config, name)
     {
         push(cand, &mut out);
     }
 
-    // 2. The configured chain, in order. Dedup keeps position 1 when the
-    //    current provider also appears here, which is what we want.
     for name in normalized_vision_chain(config) {
         if let Some(cand) = vision_by_name(config, &name) {
             push(cand, &mut out);
@@ -1093,19 +820,12 @@ pub fn vision_candidates_for(
     out
 }
 
-/// Chain-only resolution, for callers with no session in hand.
 pub fn vision_candidates(config: &Config) -> Vec<VisionCandidate> {
     vision_candidates_for(config, None)
 }
 
-/// Vision base URL for a built-in provider, derived the way the chat
-/// factory derives it (#430): endpoint_type variants and per-provider
-/// defaults, NEVER assuming an empty `base_url` means OpenAI. `None` =
-/// endpoint unknown, candidate is skipped.
 fn vision_base_url(session_id: &str, cfg: &ProviderConfig) -> Option<String> {
     if session_id == "xiaomi" {
-        // endpoint_type takes precedence over base_url (mirrors
-        // try_create_xiaomi).
         if cfg.endpoint_type.as_deref() == Some("token-plan") {
             return Some(XIAOMI_TOKEN_PLAN_URL.to_string());
         }
@@ -1120,20 +840,16 @@ fn vision_base_url(session_id: &str, cfg: &ProviderConfig) -> Option<String> {
     }
     match session_id {
         "openai" => Some("https://api.openai.com/v1".to_string()),
-        // Anthropic's OpenAI-compatible layer serves /v1/chat/completions.
         "anthropic" => Some("https://api.anthropic.com/v1".to_string()),
         "openrouter" => Some("https://openrouter.ai/api/v1".to_string()),
         "minimax" => Some("https://api.minimax.io/v1".to_string()),
         "qwen" => Some(QWEN_DEFAULT_DASHSCOPE_URL.to_string()),
         "ollama" => Some("http://localhost:11434/v1".to_string()),
         "opencrabs" => Some(super::opencrabs_install::OPENCRABS_BASE_URL.to_string()),
-        // CLI wrappers, native protocols, and anything else without an
-        // explicit base_url: no OpenAI-compatible endpoint to call.
         _ => None,
     }
 }
 
-/// Candidate for a built-in provider: derived endpoint + usable key.
 fn builtin_vision_candidate(
     session_id: &str,
     cfg: &ProviderConfig,
@@ -1152,16 +868,6 @@ fn builtin_vision_candidate(
     })
 }
 
-/// Candidate for a custom provider: customs carry their own `base_url`
-/// (skipped when missing — never guessed) and may be keyless local
-/// endpoints (Ollama, llama.cpp, LM Studio).
-///
-/// The credential rule matches [`builtin_vision_candidate`] exactly, and for
-/// the same reason (#1792): a remote endpoint we hold no key for cannot
-/// satisfy vision auth, so `Bearer ` with nothing after it is not a candidate,
-/// it is a guaranteed 401. Before this, every `analyze_image` call walked the
-/// chain burning a round trip per keyless entry and came back with one merged
-/// error naming only the last failure.
 fn custom_vision_candidate(cfg: &ProviderConfig, vision_model: &str) -> Option<VisionCandidate> {
     let base_url = normalize_vision_url(cfg.base_url.clone()?);
     let api_key = cfg.api_key.clone().filter(|k| !k.is_empty());
@@ -1189,12 +895,7 @@ fn normalize_vision_url(base_url: String) -> String {
     }
 }
 
-/// Look up a single provider by `name` (REGISTRATIONS session_id / alias,
-/// or custom map key) and return its candidate if it has a `vision_model`
-/// configured. `enabled` is deliberately NOT checked (#401): it gates chat
-/// usage only, vision needs a vision_model and a valid key.
 fn vision_by_name(config: &Config, name: &str) -> Option<VisionCandidate> {
-    // Custom entries take precedence (same convention as create_fallback).
     if !name.starts_with("custom:")
         && config
             .providers
@@ -1215,7 +916,6 @@ fn vision_by_name(config: &Config, name: &str) -> Option<VisionCandidate> {
         }
         return None;
     }
-    // Built-in registry — endpoint derived per provider, never guessed.
     for reg in REGISTRATIONS.iter() {
         if reg.session_id == name || reg.aliases.contains(&name) {
             let cfg = (reg.config_field)(config)?;
@@ -1228,14 +928,6 @@ fn vision_by_name(config: &Config, name: &str) -> Option<VisionCandidate> {
     None
 }
 
-/// Returns `(api_key, base_url, generation_model)` for the active provider
-/// when it has `generation_model` set in its config. Used by cli/ui.rs to
-/// register `generate_image` against a non-Gemini, OpenAI-compatible images
-/// endpoint (`/v1/images/generations`) instead of the global Gemini default.
-///
-/// `base_url` is normalized so the caller can append the trailing
-/// `/images/generations` segment without worrying whether the user typed
-/// `https://openrouter.ai/api/v1` or `.../v1/chat/completions`.
 pub fn active_provider_generation(config: &Config) -> Option<(String, String, String)> {
     let (name, _) = config.providers.active_provider_and_model();
 
@@ -1273,19 +965,11 @@ pub fn active_provider_generation(config: &Config) -> Option<(String, String, St
     if let Some(cfg) = active_cfg
         && let Some(generation_model) = &cfg.generation_model
     {
-        // Gate on `generation_model`, not the API key, so keyless and local
-        // providers (Ollama, llama.cpp, LM Studio, etc.) still register
-        // `generate_image`. Same key resolution as the vision path: a real user
-        // key wins; any keyless/local provider gets an empty Bearer.
         let api_key = cfg
             .api_key
             .clone()
             .filter(|k| !k.is_empty())
             .unwrap_or_default();
-        // Strip any chat-specific trailing segment so the caller can append
-        // `/images/generations` cleanly. Accepts the three URL shapes users
-        // typically paste into custom-provider config: `…/v1`,
-        // `…/v1/chat/completions`, or the bare host root.
         let raw = cfg
             .base_url
             .clone()
@@ -1296,27 +980,12 @@ pub fn active_provider_generation(config: &Config) -> Option<(String, String, St
     None
 }
 
-/// `(api_key, base_url, model)` for the active provider's `stt_model`, when
-/// it declares one.
-///
-/// Mirrors [`active_provider_generation`]: the active provider's own audio
-/// endpoint wins, so enabling a provider that carries `stt_model` gives
-/// transcription out of the box, with no `[providers.stt.*]` block to write.
 pub fn active_provider_stt(config: &Config) -> Option<(String, String, String)> {
     active_provider_audio(config, |c| c.stt_model.as_deref())
 }
 
-/// `(api_key, base_url, model)` for the active provider's `tts_model`, when
-/// it declares one. The synthesis twin of [`active_provider_stt`].
 pub fn active_provider_tts(config: &Config) -> Option<(String, String, String)> {
     let (api_key, base_url, model) = active_provider_audio(config, |c| c.tts_model.as_deref())?;
-    // The built-in endpoint serves no speech route in any shape:
-    // `/v1/audio/speech` falls through to a 404. A `tts_model` declared on it
-    // would therefore turn every spoken reply into a guaranteed failed round
-    // trip, so skip the candidate and let the resolver fall through to the
-    // built-in local voice, a `[providers.tts.*]` block, or Voicebox, all of
-    // which keep working. Any other [OI]-compatible endpoint keeps the
-    // `/v1/audio/speech` request it has always used.
     if super::opencrabs_install::is_opencrabs_endpoint(Some(&base_url)) {
         tracing::debug!(
             base_url = %base_url,
@@ -1328,9 +997,6 @@ pub fn active_provider_tts(config: &Config) -> Option<(String, String, String)> 
     Some((api_key, base_url, model))
 }
 
-/// Shared resolution behind [`active_provider_stt`] and [`active_provider_tts`]:
-/// look up the active provider, then hand back its `(api_key, base_url, model)`
-/// for whichever audio model it declares.
 fn active_provider_audio(
     config: &Config,
     pick: impl Fn(&ProviderConfig) -> Option<&str>,
@@ -1340,7 +1006,6 @@ fn active_provider_audio(
         return None;
     }
 
-    // Customs take precedence (same convention as `vision_by_name`).
     let bare = name.strip_prefix("custom:").unwrap_or(name.as_str());
     if let Some(cfg) = config.providers.custom.as_ref().and_then(|m| m.get(bare)) {
         return audio_candidate(cfg.base_url.clone()?, cfg.api_key.clone(), pick(cfg)?);
@@ -1356,13 +1021,6 @@ fn active_provider_audio(
     None
 }
 
-/// Build an audio candidate from a raw endpoint plus the model name.
-///
-/// The endpoint is reduced to the host root because the [OI] audio clients
-/// join `v1/audio/...` onto it themselves (`openai_tts::build_endpoint_url`),
-/// so a `.../v1` base would produce `.../v1/v1/audio/speech`. The credential
-/// gate matches the vision candidates (#1792): a remote endpoint we hold no
-/// key for is not a candidate, it is a guaranteed 401.
 fn audio_candidate(
     base_url: String,
     api_key: Option<String>,
@@ -1370,15 +1028,6 @@ fn audio_candidate(
 ) -> Option<(String, String, String)> {
     let root = voice_root_url(&base_url);
     let api_key = api_key.filter(|k| !k.is_empty());
-    // An empty model is an ABSENT model, the same rule the key above follows
-    // (#2185). `pick(cfg)?` returns `Some("")` for `stt_model = ""`, and that
-    // `Some` alone used to win the precedence chain in `voice_config`, so a
-    // cleared field silently rerouted audio to the active provider with an
-    // empty model name, a guaranteed 403, while an enabled
-    // `[providers.stt.openai_compatible]` block waited behind it. Dropping the
-    // whole candidate here is what lets the chain fall through: filtering only
-    // `stt_model` downstream would keep THIS endpoint's base_url and pair it
-    // with the other provider's model, which is a worse route than either.
     let model = model.trim();
     if model.is_empty() {
         tracing::debug!(
@@ -1398,8 +1047,6 @@ fn audio_candidate(
     Some((api_key.unwrap_or_default(), root, model.to_string()))
 }
 
-/// Host root of an [OI]-compatible endpoint: strip a chat suffix, a trailing
-/// slash, and a trailing `/v1`, so callers can join `v1/audio/...` onto it.
 fn voice_root_url(url: &str) -> String {
     url.trim_end_matches("/chat/completions")
         .trim_end_matches('/')
@@ -1408,11 +1055,6 @@ fn voice_root_url(url: &str) -> String {
         .to_string()
 }
 
-/// Final model name to hand to `GenerateImageTool` — first resolved
-/// generation candidate (session provider's `generation_model`, then the
-/// `[providers.fallback] generation` chain) wins, otherwise fall back to the
-/// global `image.generation.model`. Keeps the resolution decision next to
-/// its vision counterpart so call sites stay plain wiring.
 pub fn effective_generation_model(config: &Config) -> String {
     generation_candidates_for(config, None)
         .first()
@@ -1420,34 +1062,20 @@ pub fn effective_generation_model(config: &Config) -> String {
         .unwrap_or_else(|| config.image.generation.model.clone())
 }
 
-/// Normalise an endpoint for the OpenAI-style `/images/generations` route:
-/// strip a chat suffix and trailing slashes so callers can append the
-/// images segment. Accepts the three URL shapes users paste into
-/// provider config: `…/v1`, `…/v1/chat/completions`, or the bare host root.
 fn generation_root_url(url: &str) -> String {
     url.trim_end_matches("/chat/completions")
         .trim_end_matches('/')
         .to_string()
 }
 
-/// Marker endpoint for the built-in Gemini provider's `generation_model`.
-/// `GenerateImageTool` detects the Google host marker and routes through
-/// the native Gemini wire (which builds its own URL); this string exists
-/// so the candidate carries the right backend signal, it is never called
-/// as-is.
 const GEMINI_GENERATION_MARKER_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-/// Generation endpoint for a built-in provider, derived the way the vision
-/// path derives it (#430 rule, applied to generation for #1672): explicit
-/// `base_url` first, then known per-provider defaults, and NEVER guessing
-/// OpenAI for an unknown id. `None` = endpoint unknown, candidate skipped.
 fn generation_base_url(session_id: &str, cfg: &ProviderConfig) -> Option<String> {
     let derived = if let Some(url) = cfg.base_url.clone() {
         url
     } else {
         match session_id {
             "openai" => "https://api.openai.com/v1".to_string(),
-            // Anthropic's OpenAI-compatible layer.
             "anthropic" => "https://api.anthropic.com/v1".to_string(),
             "openrouter" => "https://openrouter.ai/api/v1".to_string(),
             "minimax" => "https://api.minimax.io/v1".to_string(),
@@ -1455,18 +1083,12 @@ fn generation_base_url(session_id: &str, cfg: &ProviderConfig) -> Option<String>
             "ollama" => "http://localhost:11434/v1".to_string(),
             "gemini" => GEMINI_GENERATION_MARKER_URL.to_string(),
             "opencrabs" => super::opencrabs_install::OPENCRABS_BASE_URL.to_string(),
-            // CLI wrappers, native protocols, and anything else without an
-            // explicit base_url: no derivable images endpoint.
             _ => return None,
         }
     };
     Some(generation_root_url(&derived))
 }
 
-/// Candidate for a built-in provider: derived endpoint + usable key.
-/// A real key wins; keyless only counts when the endpoint is local
-/// (Ollama diffusion and friends). Chat `enabled` is NOT consulted —
-/// same contract as the vision path (#401).
 fn builtin_generation_candidate(
     session_id: &str,
     cfg: &ProviderConfig,
@@ -1484,9 +1106,6 @@ fn builtin_generation_candidate(
     ))
 }
 
-/// Candidate for a custom provider: customs carry their own `base_url`
-/// (skipped when missing — never guessed) and may be keyless local
-/// endpoints (Ollama, llama.cpp, LM Studio, SD webui).
 fn custom_generation_candidate(
     cfg: &ProviderConfig,
     generation_model: &str,
@@ -1499,13 +1118,7 @@ fn custom_generation_candidate(
     ))
 }
 
-/// Look up a single provider by `name` (REGISTRATIONS session_id / alias,
-/// or custom map key, with or without the `custom:` prefix) and return its
-/// `(api_key, base_url, generation_model)` when it carries a
-/// `generation_model`. Mirrors `vision_by_name` exactly, including custom
-/// entries shadowing same-named built-ins.
 fn generation_by_name(config: &Config, name: &str) -> Option<(String, String, String)> {
-    // Custom entries take precedence (same convention as create_fallback).
     if !name.starts_with("custom:")
         && config
             .providers
@@ -1526,7 +1139,6 @@ fn generation_by_name(config: &Config, name: &str) -> Option<(String, String, St
             .as_ref()
             .and_then(|gm| custom_generation_candidate(cfg, gm));
     }
-    // Built-in registry — endpoint derived per provider, never guessed.
     for reg in REGISTRATIONS.iter() {
         if reg.session_id == name || reg.aliases.contains(&name) {
             let cfg = (reg.config_field)(config)?;
@@ -1539,16 +1151,6 @@ fn generation_by_name(config: &Config, name: &str) -> Option<(String, String, St
     None
 }
 
-/// Ordered generation candidates `(api_key, base_url, generation_model)`,
-/// walked at REQUEST time by `GenerateImageTool` (#1672).
-///
-/// Order is the vision contract copied verbatim (#1318):
-/// 1. the session's CURRENT provider when it carries a `generation_model`
-///    (no session in hand: the config's active provider, preserving the
-///    pre-#1672 behavior for callers without session context);
-/// 2. `[providers.fallback] generation`, in the order written, deduped;
-/// 3. the global Gemini `[image.generation]` fallback — applied by the
-///    caller after every candidate fails, never primary.
 pub fn generation_candidates_for(
     config: &Config,
     session_provider: Option<&str>,
@@ -1567,12 +1169,6 @@ pub fn generation_candidates_for(
             }
         }
         None => {
-            // No session in hand: the config's active provider, resolved
-            // through the SAME never-guess path as chain entries —
-            // `active_provider_generation`'s api.openai.com default would
-            // point a keyless local provider (Ollama diffusion) at a
-            // public endpoint and 401 every roll (#430 rule, applied to
-            // generation in #1672).
             let (active, _) = config.providers.active_provider_and_model();
             if let Some(cand) = generation_by_name(config, &active) {
                 push(cand, &mut out);
@@ -1587,11 +1183,6 @@ pub fn generation_candidates_for(
     out
 }
 
-/// Capability answer — "can ANY provider generate images?" — deliberately
-/// unordered, the same split `any_provider_vision` draws (#1318's lesson:
-/// capability scan must never feed precedence). Used by the registration
-/// gate so a provider-based generation route registers `generate_image`
-/// even when the Gemini `[image.generation]` flag is off.
 pub fn any_provider_generation(config: &Config) -> Vec<(String, String, String)> {
     let mut out: Vec<(String, String, String)> = Vec::new();
     let push = |cand: (String, String, String), out: &mut Vec<(String, String, String)>| {
@@ -1625,10 +1216,6 @@ pub fn any_provider_generation(config: &Config) -> Vec<(String, String, String)>
     out
 }
 
-// ── Individual provider factory functions ───────────────────────
-
-/// Try to create GitHub Copilot provider if configured.
-/// Uses OAuth token to exchange for short-lived Copilot API tokens.
 fn try_create_github(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     use super::copilot::{COPILOT_CHAT_URL, CopilotTokenManager, copilot_extra_headers};
 
@@ -1647,11 +1234,9 @@ fn try_create_github(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         return Ok(None);
     };
 
-    // Create the token manager — background task does the initial + recurring refresh
     let manager = Arc::new(CopilotTokenManager::new(oauth_token));
     manager.clone().start_background_refresh();
 
-    // Build a token_fn closure that reads the cached Copilot token
     let mgr_clone = manager.clone();
     let token_fn: super::custom_openai_compatible::TokenFn =
         Arc::new(move || mgr_clone.get_cached_token());
@@ -1674,19 +1259,9 @@ fn try_create_github(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Default DashScope OpenAI-compatible chat-completions URL (China region).
-/// Users can override via `[providers.qwen].base_url` for Singapore
-/// (`dashscope-intl`), US (`dashscope-us`), or Coding Plan
-/// (`coding.dashscope.aliyuncs.com/v1`).
 const QWEN_DEFAULT_DASHSCOPE_URL: &str =
     "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 
-/// Try to create the **Qwen** provider backed by a DashScope API key.
-///
-/// OAuth and multi-account rotation were removed after Alibaba discontinued
-/// Qwen OAuth. The provider now behaves like any other OpenAI-compatible
-/// key-based provider (zhipu, openai, …): `api_key` + `base_url` +
-/// `default_model` from `[providers.qwen]`.
 async fn try_create_qwen(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let qwen_config = match &config.providers.qwen {
         Some(cfg) => cfg,
@@ -1713,11 +1288,6 @@ async fn try_create_qwen(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
 
     let qwen_limiter = Arc::clone(&super::rate_limiter::QWEN_OAUTH_LIMITER);
 
-    // `enable_thinking` is NOT injected here. The switch is only the knob some
-    // qwen families read, and a body transform cannot tell which family the
-    // request targets — it never sees the model. Resolution happens per request
-    // in `qwen_reasoning` instead, reached via `configure_openai_compatible`
-    // below (#1034).
     let builder = OpenAIProvider::with_base_url(api_key.clone(), base_url)
         .with_name("qwen")
         .with_extra_headers(qwen_extra_headers())
@@ -1728,7 +1298,6 @@ async fn try_create_qwen(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create OpenRouter provider if configured
 fn try_create_openrouter(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let openrouter_config = match &config.providers.openrouter {
         Some(cfg) => cfg,
@@ -1773,16 +1342,10 @@ fn try_create_openrouter(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         &config.agent,
     );
 
-    // OpenRouter caches by default — turn it on unless the user explicitly opted
-    // out, so non-technical users get caching with no flag to discover. (An
-    // explicit cache_enabled value was already applied by configure_openai_compatible.)
     if openrouter_config.cache_enabled.is_none() {
         provider = provider.with_cache_enabled(true);
     }
 
-    // Proactive pacing for :free models — per-model rate limiter shared across
-    // all provider instances. Enforces 4s between requests per model (~15 req/min,
-    // safely under OpenRouter's 20 req/min window with 25% headroom).
     if is_free {
         let limiter = super::rate_limiter::OPENROUTER_FREE_LIMITERS.get(&model);
         provider = provider.with_rate_limiter(limiter);
@@ -1792,19 +1355,9 @@ fn try_create_openrouter(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create Minimax provider if configured
-/// Default endpoint for Xiaomi MiMo's OpenAI-compatible API. Overridable via
-/// `[providers.xiaomi] base_url`. Users get an API key at platform.xiaomimimo.com.
 const XIAOMI_DEFAULT_BASE_URL: &str = "https://api.xiaomimimo.com/v1/chat/completions";
 const XIAOMI_TOKEN_PLAN_URL: &str = "https://token-plan-ams.xiaomimimo.com/v1/chat/completions";
 
-/// Xiaomi MiMo. OpenAI-compatible, keyed: the user supplies an API key from
-/// platform.xiaomimimo.com. With no key the provider stays unconfigured so the
-/// user is steered to add one (or pick another provider).
-///
-/// Supports two endpoint types:
-/// - "api"        → https://api.xiaomimimo.com/v1/chat/completions
-/// - "token-plan" → https://token-plan-ams.xiaomimimo.com/v1/chat/completions
 fn try_create_xiaomi(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let xiaomi_config = match &config.providers.xiaomi {
         Some(cfg) => cfg,
@@ -1821,13 +1374,9 @@ fn try_create_xiaomi(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         }
     };
 
-    // Determine base URL based on endpoint_type
-    // API endpoint: https://api.xiaomimimo.com/v1
-    // Token Plan endpoint: https://token-plan-ams.xiaomimimo.com/v1
     let base_url = match xiaomi_config.endpoint_type.as_deref() {
         Some("token-plan") => XIAOMI_TOKEN_PLAN_URL.to_string(),
         _ => {
-            // Fall back to explicit base_url or the default
             let url = xiaomi_config
                 .base_url
                 .clone()
@@ -1840,10 +1389,6 @@ fn try_create_xiaomi(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         }
     };
 
-    // Thinking is ON by default — Xiaomi streams reasoning_content and the API
-    // defaults to thinking enabled. Only disable it when the user opts out with
-    // enable_thinking = false in [providers.xiaomi]; Xiaomi's switch is
-    // {"thinking": {"type": "disabled"}} in the request body.
     let enable_thinking = xiaomi_config.enable_thinking.unwrap_or(true);
     tracing::info!("Using Xiaomi at: {base_url} (thinking: {enable_thinking})");
     let mut builder = OpenAIProvider::with_base_url(api_key, base_url).with_name("xiaomi");
@@ -1859,18 +1404,10 @@ fn try_create_xiaomi(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         }));
     }
 
-    // Caching: Xiaomi caches prompt prefixes automatically (server-side, surfaced
-    // via prompt_tokens_details) — there is no request-side cache parameter, so
-    // we deliberately do NOT set cache_enabled (which would send an
-    // OpenRouter/Anthropic-style cache_control Xiaomi doesn't accept).
     let provider = configure_openai_compatible(builder, xiaomi_config, &config.agent);
     Ok(Some(Arc::new(provider)))
 }
 
-/// Built-in OpenCrabs provider (#2047). The user never types its key: the
-/// install token came from the inference proxy and is merged in from keys.toml
-/// as `providers.opencrabs.api_key`. With no token yet the provider stays
-/// uncreatable rather than calling the proxy with no credentials.
 fn try_create_opencrabs(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let cfg = match &config.providers.opencrabs {
         Some(cfg) => cfg,
@@ -1896,9 +1433,6 @@ fn try_create_opencrabs(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     };
 
     tracing::info!("Using OpenCrabs at: {base_url}");
-    // The endpoint is free and fixed at 200k. Drop any `context_window` from
-    // the section before the generic path reads it, so the key is inert here
-    // rather than merely overridden, then pin the constant (#2066).
     let mut section = cfg.clone();
     section.context_window = None;
     let provider = configure_openai_compatible(
@@ -1928,13 +1462,11 @@ fn try_create_minimax(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         return Ok(None);
     };
 
-    // MiniMax requires specific endpoint path, not just /v1
     let base_url = minimax_config
         .base_url
         .clone()
         .unwrap_or_else(|| "https://api.minimax.io/v1".to_string());
 
-    // Append correct path if not already present
     let full_url = if base_url.contains("minimax.io") && !base_url.contains("/text/") {
         format!("{}/text/chatcompletion_v2", base_url.trim_end_matches('/'))
     } else {
@@ -1948,9 +1480,6 @@ fn try_create_minimax(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         &config.agent,
     );
 
-    // MiniMax M2.7/M2.5 doesn't support vision — default to MiniMax-Text-01 in-memory.
-    // Do NOT write to config here — this runs inside ConfigWatcher callbacks and
-    // writing triggers another reload → infinite loop → crash.
     if minimax_config.vision_model.is_none() {
         provider = provider.with_vision_model("MiniMax-Text-01".to_string());
     }
@@ -1958,8 +1487,6 @@ fn try_create_minimax(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create the z.ai provider if configured
-/// Supports two endpoint types: "api" (general) or "coding" (coding-specific)
 fn try_create_zhipu(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let zhipu_config = match &config.providers.zai {
         Some(cfg) => cfg,
@@ -1971,8 +1498,6 @@ fn try_create_zhipu(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         return Ok(None);
     };
 
-    // A configured base_url wins (open.bigmodel.cn has no idle cut on long
-    // streams, api.z.ai does); otherwise the endpoint_type default (#1350).
     let base_url = super::zhipu_endpoint::chat_url(
         zhipu_config.base_url.as_deref(),
         zhipu_config.endpoint_type.as_deref(),
@@ -1992,11 +1517,6 @@ fn try_create_zhipu(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create Moonshot AI (Kimi) provider if configured.
-/// Supports two endpoint types:
-/// - `"api"` (default): platform pay-per-token at `api.moonshot.ai`
-/// - `"coding"`: Kimi Code token plan at `api.kimi.com/coding/v1`
-///   (models: k3, kimi-for-coding, kimi-for-coding-highspeed)
 fn try_create_moonshot(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let moonshot_config = match &config.providers.moonshot {
         Some(cfg) => cfg,
@@ -2008,7 +1528,6 @@ fn try_create_moonshot(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         return Ok(None);
     };
 
-    // User-set base_url wins; otherwise pick by endpoint_type.
     let base_url = moonshot_config
         .base_url
         .clone()
@@ -2036,15 +1555,12 @@ fn try_create_moonshot(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create Ollama provider if configured.
-/// Supports both local (localhost:11434, no API key) and cloud (api.ollama.com, optional key).
 fn try_create_ollama(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let ollama_config = match &config.providers.ollama {
         Some(cfg) => cfg,
         None => return Ok(None),
     };
 
-    // Default to local Ollama if no base_url specified
     let base_url = ollama_config
         .base_url
         .clone()
@@ -2057,7 +1573,6 @@ fn try_create_ollama(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         format!("{}/chat/completions", base_url.trim_end_matches('/'))
     };
 
-    // API key is optional for local Ollama
     let api_key = ollama_config.api_key.clone().unwrap_or_default();
 
     tracing::info!(
@@ -2075,8 +1590,6 @@ fn try_create_ollama(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create Custom OpenAI-compatible provider if configured.
-/// Picks the first enabled named custom provider from the map.
 fn try_create_custom(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let (name, custom_config) = match config.providers.active_custom() {
         Some((n, c)) => (n.to_string(), c.clone()),
@@ -2086,12 +1599,8 @@ fn try_create_custom(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         }
     };
 
-    // API key is optional for local providers (LM Studio, Ollama, etc.)
     let api_key = custom_config.api_key.clone().unwrap_or_default();
 
-    // Same rationale as try_create_custom_by_name: refuse to silently default
-    // to localhost:1234 so Discord / other channels don't hit a dead
-    // LM Studio URL the user never configured.
     let Some(mut base_url) = custom_config.base_url.clone() else {
         tracing::warn!(
             "Custom provider '{}' has no base_url configured — skipping (run /models)",
@@ -2100,7 +1609,6 @@ fn try_create_custom(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         return Ok(None);
     };
 
-    // Auto-append /chat/completions if missing — all OpenAI-compatible APIs need it
     if !base_url.contains("/chat/completions") {
         base_url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     }
@@ -2113,8 +1621,6 @@ fn try_create_custom(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     );
     let mut builder = OpenAIProvider::with_base_url(api_key, base_url.clone()).with_name(&name);
 
-    // Mirror try_create_custom_by_name: thinking flag for local servers,
-    // then auto-qwen cache markers for Qwen / Alibaba targets.
     let cache_transform = auto_qwen_cache_transform(base_url.clone());
     let combined_transform = if is_local_base_url(&base_url) {
         let enable = custom_config.enable_thinking.unwrap_or(true);
@@ -2128,26 +1634,6 @@ fn try_create_custom(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Resolve one timeout flag across `[providers.<name>]` -> `[agent]` -> the
-/// family default, log the tier that won, and return the duration to apply.
-///
-/// The return is an *override*, not the effective ceiling: when nothing usable
-/// is configured the family default still governs the wire, but the caller gets
-/// `None` so the provider keeps reporting "no override" through the trait
-/// accessors ([`crate::config::timeout::TimeoutResolution::override_duration`]).
-///
-/// `compiled_default` is `None` for a flag whose default is picked at runtime
-/// rather than baked into a family: `stream_idle_timeout_secs` on a native family
-/// is resolved in `brain/agent/service/helpers.rs` (3600s local/CLI, 20s remote),
-/// so a value unset at both tiers must defer to that table instead of overriding
-/// it with a number from the transport layer. OpenAI-compatible providers carry
-/// their own compiled idle default, [`COMPAT_STREAM_IDLE_SECS`].
-///
-/// A `0` at either tier is skipped, never honoured: a zero-second reqwest
-/// timeout is an instant deadline, and a zero-second idle timer fires before
-/// the first chunk arrives. Skipping it *silently* is the same invisibility
-/// that kept these keys unnoticed long enough to become a documented README
-/// example, so every skip gets a log line naming the section that carried it.
 fn resolve_and_report(
     provider_value: Option<u64>,
     agent_value: Option<u64>,
@@ -2157,9 +1643,6 @@ fn resolve_and_report(
     label: &str,
 ) -> Option<Duration> {
     let resolution = resolve_timeout(provider_value, agent_value, compiled_default);
-    // A family that bakes in its own floor (#2021) has chosen that value, so it
-    // is an override, not an absent one. Otherwise the floor stays internal and
-    // the provider keeps reporting "no override" to the trait accessors.
     let duration = if compiled_is_override {
         resolution.duration()
     } else {
@@ -2177,16 +1660,6 @@ fn resolve_and_report(
     duration
 }
 
-/// Apply the resolved timeout chain to a provider that owns both setters.
-///
-/// Shared by all three families (#1688 compat, #1689 anthropic and gemini) so a
-/// new family cannot quietly implement one setter and forget the other: the
-/// per-provider tier, the global tier, and the family's compiled request
-/// ceiling are all named here, in one place.
-///
-/// The third value is the resolved thinking-loop guard in seconds (#1690). It
-/// is a plain `u64` and not an `Option<Duration>` because for this clock `0` is
-/// a value, not an absent one: it disables the guard.
 fn report_timeout_chain(
     config: &ProviderConfig,
     agent: &AgentConfig,
@@ -2216,20 +1689,12 @@ fn report_timeout_chain(
     (request, idle, thinking_loop)
 }
 
-/// Stream idle tolerance, in seconds, for every OpenAI-compatible provider that
-/// names no `stream_idle_timeout_secs` at either tier. One value for the whole
-/// family, so a host that queues a request before its first byte gets the same
-/// grace whichever compat provider it is.
 pub(crate) const COMPAT_STREAM_IDLE_SECS: u64 = 120;
 
-/// The compiled idle default for an OpenAI-compatible provider. Local base URLs
-/// return `None` and keep the runtime default in `helpers.rs` (3600s), because
-/// local prefill can legitimately stall for minutes.
 pub(crate) fn compat_idle_default(is_local: bool) -> Option<u64> {
     (!is_local).then_some(COMPAT_STREAM_IDLE_SECS)
 }
 
-/// Configure OpenAI-compatible provider with custom model
 fn configure_openai_compatible(
     mut provider: OpenAIProvider,
     config: &ProviderConfig,
@@ -2239,11 +1704,6 @@ fn configure_openai_compatible(
         "configure_openai_compatible: default_model = {:?}",
         config.default_model
     );
-    // #2059: which route this endpoint speaks. An explicit `wire_dialect` in
-    // the provider section wins; otherwise the official OpenAI host resolves
-    // to `Auto` (start on Chat, move to Responses only when the endpoint
-    // refuses the model there) and every other endpoint stays on Chat, which
-    // is the behaviour every existing OpenAI-compatible provider expects.
     let dialect = WireDialect::resolve(config.wire_dialect, is_official_host(provider.base_url()));
     tracing::debug!("Wire dialect resolved to {:?}", dialect);
     provider = provider.with_wire_dialect(dialect);
@@ -2255,9 +1715,6 @@ fn configure_openai_compatible(
         tracing::info!("Vision model configured: {}", vm);
         provider = provider.with_vision_model(vm.clone());
     }
-    // The built-in inference endpoint is free and fixed at 200k. Match on the
-    // host rather than the provider name, so a `[providers.custom.*]` section
-    // that copies the install token cannot raise the budget either (#2067).
     if super::opencrabs_install::is_opencrabs_endpoint(provider.base_url()) {
         tracing::info!(
             "Built-in OpenCrabs endpoint: context window fixed at {} tokens",
@@ -2268,8 +1725,6 @@ fn configure_openai_compatible(
         tracing::info!("Context window configured: {} tokens", cw);
         provider = provider.with_context_window(cw);
     } else if let Some(plan) = &config.plan
-        // The pay-per-token API plan has no tier; only coding-plan (or a
-        // custom Kimi) provider derives its window from the subscription tier.
         && config.endpoint_type.as_deref() != Some("api")
         && let Some(cw) =
             super::kimi_plan::context_window_for_plan(plan, config.default_model.as_deref())
@@ -2282,8 +1737,6 @@ fn configure_openai_compatible(
         provider = provider.with_reasoning(reasoning.clone());
     }
     if let Some(enable) = config.enable_thinking {
-        // Only DashScope targets consume this at request time; local servers
-        // take thinking through `chat_template_kwargs` and ignore it.
         provider = provider.with_enable_thinking(enable);
     }
     if !config.models.is_empty() {
@@ -2293,7 +1746,6 @@ fn configure_openai_compatible(
         );
         provider = provider.with_models(config.models.clone());
     }
-    // OpenRouter response caching
     if let Some(cache) = config.cache_enabled {
         provider = provider.with_cache_enabled(cache);
         if cache {
@@ -2304,11 +1756,6 @@ fn configure_openai_compatible(
         provider = provider.with_cache_ttl(ttl);
         tracing::info!("OpenRouter cache TTL: {}s", ttl);
     }
-    // #1688: both flags resolve through [providers.<name>] -> [agent] -> the
-    // family default. Before this the per-provider struct was the only tier
-    // read anywhere in the tree, so `[agent] timeout_secs = 120` was parsed,
-    // stored, and then quietly ignored. #1689 put the same chain behind
-    // `report_timeout_chain` so anthropic and gemini read it too.
     let is_local = provider.base_url().is_some_and(is_local_base_url);
     let (request, idle, thinking_loop) = report_timeout_chain(
         config,
@@ -2326,14 +1773,12 @@ fn configure_openai_compatible(
     provider
 }
 
-/// Try to create OpenAI provider if configured
 fn try_create_openai(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let openai_config = match &config.providers.openai {
         Some(cfg) => cfg,
         None => return Ok(None),
     };
 
-    // Local LLM (LM Studio, Ollama, etc.) - has base_url but NO api_key
     if let Some(base_url) = &openai_config.base_url
         && openai_config.api_key.is_none()
     {
@@ -2347,7 +1792,6 @@ fn try_create_openai(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         return Ok(Some(Arc::new(provider)));
     }
 
-    // Official OpenAI API - has api_key
     if let Some(api_key) = &openai_config.api_key {
         tracing::info!("Using OpenAI provider");
         let provider = configure_openai_compatible(
@@ -2362,7 +1806,6 @@ fn try_create_openai(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(None)
 }
 
-/// Try to create Gemini provider if configured
 fn try_create_gemini(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let gemini_config = match &config.providers.gemini {
         Some(cfg) => cfg,
@@ -2388,8 +1831,6 @@ fn try_create_gemini(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         tracing::info!("Gemini context window override: {} tokens", cw);
         provider = provider.with_context_window(cw);
     }
-    // #1689: like anthropic, the gemini family read neither timeout key at any
-    // tier until this chain was wired in (#1688 built it for the compat family).
     let (request, idle, thinking_loop) = report_timeout_chain(
         gemini_config,
         &config.agent,
@@ -2406,7 +1847,6 @@ fn try_create_gemini(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create Claude CLI provider if configured and binary is available.
 fn try_create_claude_cli(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let cli_config = match &config.providers.claude_cli {
         Some(cfg) if cfg.enabled => cfg,
@@ -2431,7 +1871,6 @@ fn try_create_claude_cli(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     }
 }
 
-/// Try to create OpenCode CLI provider if configured and binary is available.
 fn try_create_opencode_cli(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let cli_config = match &config.providers.opencode_cli {
         Some(cfg) if cfg.enabled => cfg,
@@ -2456,7 +1895,6 @@ fn try_create_opencode_cli(config: &Config) -> Result<Option<Arc<dyn Provider>>>
     }
 }
 
-/// Try to create Codex CLI provider if configured and binary is available.
 fn try_create_codex_cli(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let cli_config = match &config.providers.codex_cli {
         Some(cfg) if cfg.enabled => cfg,
@@ -2509,7 +1947,6 @@ fn try_create_command_code_cli(config: &Config) -> Result<Option<Arc<dyn Provide
     }
 }
 
-/// Try to create Codex OAuth provider if configured and tokens are available.
 fn try_create_codex_oauth(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let codex_config = match &config.providers.codex {
         Some(cfg) if cfg.enabled => cfg,
@@ -2531,7 +1968,6 @@ fn try_create_codex_oauth(config: &Config) -> Result<Option<Arc<dyn Provider>>> 
     }
 }
 
-/// Try to create OpenCode API provider if configured (Go/Zen plans)
 async fn try_create_opencode(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let opencode_config = match &config.providers.opencode {
         Some(cfg) if cfg.enabled => cfg,
@@ -2566,7 +2002,6 @@ async fn try_create_opencode(config: &Config) -> Result<Option<Arc<dyn Provider>
     Ok(Some(Arc::new(provider)))
 }
 
-/// Try to create Anthropic provider if configured
 fn try_create_anthropic(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
     let anthropic_config = match &config.providers.anthropic {
         Some(cfg) => cfg,
@@ -2591,9 +2026,6 @@ fn try_create_anthropic(config: &Config) -> Result<Option<Arc<dyn Provider>>> {
         tracing::info!("Anthropic context window override: {} tokens", cw);
         provider = provider.with_context_window(cw);
     }
-    // #1689: the anthropic family used to read neither timeout key at any tier,
-    // so the README's `[providers.anthropic] timeout_secs = 120` example was a
-    // documented no-op. Same chain as the compat family (#1688).
     let (request, idle, thinking_loop) = report_timeout_chain(
         anthropic_config,
         &config.agent,

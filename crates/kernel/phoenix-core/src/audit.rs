@@ -1,31 +1,12 @@
-//! The durable audit contract.
-//!
-//! Phoenix already records *run events*: a per-run log of what happened, with rich payloads.
-//! The audit stream is a second, deliberately narrower view of the same world:
-//!
-//! * **Metadata only.** An audit event records *that* something happened and how it ended,
-//!   not the content. A prompt, a tool argument or a model reply is not in the audit stream.
-//! * **Cross-run and cursor-addressable.** An operator can read "everything since cursor N"
-//!   across every run, which is what an incident review needs.
-//! * **A stable outcome taxonomy.** `started`, `succeeded`, `failed`, `cancelled`,
-//!   `timed_out`, `blocked`, `unknown`. The vocabulary does not change with the code.
-//! * **Replay-safe.** Every event carries a source identity and a sequence number, so an
-//!   event that is recorded twice is stored once.
-
 use serde::{Deserialize, Serialize};
 
-/// The schema version of the audit contract.
 pub const AUDIT_SCHEMA_VERSION: u32 = 1;
 
-/// What kind of thing the event records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditKind {
-    /// An agent run.
     AgentRun,
-    /// A tool action.
     ToolAction,
-    /// A message.
     Message,
 }
 
@@ -48,23 +29,15 @@ impl AuditKind {
     }
 }
 
-/// How the recorded thing ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditOutcome {
-    /// The thing began.
     Started,
-    /// The thing finished normally.
     Succeeded,
-    /// The thing failed.
     Failed,
-    /// The thing was cancelled.
     Cancelled,
-    /// The thing ran out of time.
     TimedOut,
-    /// The thing was refused before it ran.
     Blocked,
-    /// The outcome could not be determined.
     Unknown,
 }
 
@@ -94,7 +67,6 @@ impl AuditOutcome {
         })
     }
 
-    /// Whether the outcome means the thing did not complete its work.
     pub fn is_failure(self) -> bool {
         matches!(
             self,
@@ -103,15 +75,11 @@ impl AuditOutcome {
     }
 }
 
-/// Who performed the recorded thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditActor {
-    /// An agent did it.
     Agent,
-    /// The runtime did it.
     System,
-    /// A person did it.
     User,
 }
 
@@ -134,43 +102,26 @@ impl AuditActor {
     }
 }
 
-/// One audit event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEvent {
-    /// The stable identifier of the event.
     pub id: String,
-    /// When the event happened, as an RFC 3339 timestamp.
     pub at: String,
-    /// What kind of thing the event records.
     pub kind: AuditKind,
-    /// How the thing ended.
     pub outcome: AuditOutcome,
-    /// The action within the kind, for example `agent.run.finished`.
     pub action: String,
-    /// Who performed the thing.
     pub actor: AuditActor,
-    /// The identity of the actor.
     pub actor_id: String,
-    /// The agent the thing belongs to, when there is one.
     pub agent_id: Option<String>,
-    /// The session the thing belongs to, when there is one.
     pub session_id: Option<String>,
-    /// The run the thing belongs to, when there is one.
     pub run_id: Option<String>,
-    /// The tool the thing concerns, for a tool action.
     pub tool_name: Option<String>,
-    /// The tool call the thing concerns, for a tool action.
     pub tool_call_id: Option<String>,
-    /// A one-line, content-free description.
     pub summary: String,
-    /// The trusted source of the event, used for replay deduplication.
     pub source_id: String,
-    /// The event's position within its source.
     pub source_sequence: i64,
 }
 
 impl AuditEvent {
-    /// Build an event with a generated identity.
     pub fn new(
         kind: AuditKind,
         outcome: AuditOutcome,
@@ -197,32 +148,27 @@ impl AuditEvent {
         }
     }
 
-    /// Attach the run the event belongs to.
     pub fn with_run(mut self, run_id: impl Into<String>) -> Self {
         self.run_id = Some(run_id.into());
         self
     }
 
-    /// Attach the session the event belongs to.
     pub fn with_session(mut self, session_id: impl Into<String>) -> Self {
         self.session_id = Some(session_id.into());
         self
     }
 
-    /// Attach the agent the event belongs to.
     pub fn with_agent(mut self, agent_id: impl Into<String>) -> Self {
         self.agent_id = Some(agent_id.into());
         self
     }
 
-    /// Attach the actor.
     pub fn with_actor(mut self, actor: AuditActor, actor_id: impl Into<String>) -> Self {
         self.actor = actor;
         self.actor_id = actor_id.into();
         self
     }
 
-    /// Attach a one-line description.
     pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
         self.summary = summary.into();
         self

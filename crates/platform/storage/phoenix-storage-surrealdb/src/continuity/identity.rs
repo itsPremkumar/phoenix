@@ -1,15 +1,9 @@
-//! Canonical Identity and External Identity Mapping.
-//!
-//! Maps disparate external IDs (Feishu open_id, GitHub username, Slack user_id)
-//! into canonical Phoenix user and workspace identities.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-/// External platform kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlatformKind {
@@ -52,7 +46,6 @@ impl PlatformKind {
     }
 }
 
-/// A mapping from a third-party platform identity to a canonical Phoenix identity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternalIdentityMapping {
     pub platform: PlatformKind,
@@ -65,7 +58,6 @@ pub struct ExternalIdentityMapping {
     pub linked_at: DateTime<Utc>,
 }
 
-/// A canonical Phoenix identity profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanonicalUser {
     pub user_id: String,
@@ -77,11 +69,9 @@ pub struct CanonicalUser {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Thread-safe in-memory Identity Resolver with external mappings.
 #[derive(Debug, Clone)]
 pub struct IdentityResolver {
     users: Arc<RwLock<HashMap<String, CanonicalUser>>>,
-    // key: (platform, external_id) -> canonical_user_id
     mappings: Arc<RwLock<HashMap<(PlatformKind, String), String>>>,
 }
 
@@ -99,13 +89,11 @@ impl IdentityResolver {
         }
     }
 
-    /// Registers a canonical user.
     pub async fn register_user(&self, user: CanonicalUser) {
         let mut users = self.users.write().await;
         users.insert(user.user_id.clone(), user);
     }
 
-    /// Maps an external identity to a canonical user.
     pub async fn link_external_identity(
         &self,
         platform: PlatformKind,
@@ -126,7 +114,6 @@ impl IdentityResolver {
         Ok(())
     }
 
-    /// Resolves an external identity to a canonical Phoenix user ID.
     pub async fn resolve(
         &self,
         platform: PlatformKind,
@@ -140,7 +127,6 @@ impl IdentityResolver {
         users.get(&canonical_id).cloned()
     }
 
-    /// Resolves or automatically maps an entity based on username/email heuristic.
     pub async fn resolve_or_create(
         &self,
         platform: PlatformKind,

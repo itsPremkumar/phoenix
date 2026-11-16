@@ -1,18 +1,3 @@
-//! Mission detail and lifecycle.
-//!
-//! `parity::surfaces` owns mission creation and listing (`/api/missions`). This module
-//! is the rest of the resource: one durable record per mission, holding its threads,
-//! artifacts, observations and acceptance criteria, with a guarded state machine and a
-//! journal of every transition.
-//!
-//! State machine: `planned -> active -> completed`, with `blocked` reachable from
-//! `active` and back, and `cancelled` reachable from any non-terminal state. Terminal
-//! states are final: a completed mission cannot be reopened by a second call.
-//!
-//! Acceptance is explicit: a mission reports `ready` only when every criterion it
-//! declares is marked met, and the criteria themselves are versioned through the same
-//! optimistic write as the rest of the record.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Query, State};
@@ -29,10 +14,8 @@ use super::{
 };
 use crate::AppState;
 
-/// Same collection `parity::surfaces` creates missions in - one resource, one store.
 const MISSIONS: &str = "mission";
 
-/// The mission routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/missions/{mission_id}", get(get_mission))

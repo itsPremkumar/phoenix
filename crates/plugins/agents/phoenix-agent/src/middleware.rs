@@ -1,15 +1,3 @@
-//! Native, in-process middleware for the agent loop.
-//!
-//! Phoenix already supports external command hooks ([`phoenix_hooks`]). Those run as
-//! separate processes and are best for operator-authored policy. This module is the
-//! in-process counterpart: trusted Rust code can observe every model request and
-//! response, refuse a tool call before it runs, and inspect a tool result after it
-//! completes. Middleware is deliberately synchronous and infallible so a broken
-//! observer can never abort a run; a denial is the only control-flow decision.
-//!
-//! Middleware is installed on an [`crate::AgentRunner`] and applies to the main turn
-//! loop. It is not persisted: the host process owns the middleware lifecycle.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -17,57 +5,35 @@ use std::sync::RwLock;
 use phoenix_core::{ToolCall, ToolOutput};
 use phoenix_models::{ChatRequest, ChatResponse};
 
-/// What a middleware knows about where it is being called.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MiddlewareContext {
     pub thread_id: String,
     pub run_id: String,
-    /// The Phoenix model id, not the upstream model name.
     pub model: String,
-    /// Zero-based step in the agent loop.
     pub step: usize,
 }
 
-/// The only control a tool middleware has: allow the call, or refuse it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolGate {
     Allow,
-    /// The call is reported to the model as a denial and is not dispatched.
     Deny(String),
 }
 
-/// A trusted, in-process observer/guard for one agent run.
-///
-/// All methods have defaults so an implementation only needs the callbacks it cares
-/// about. Implementations must be cheap and must not panic: the loop calls them on
-/// every step.
 pub trait AgentMiddleware: Send + Sync + 'static {
-    /// Called immediately before a model request is sent. The middleware may adjust
-    /// the request (for example, tighten `max_tokens`), but must not add tools the
-    /// registry did not offer or bypass capability checks.
     fn on_model_request(&self, _context: &MiddlewareContext, _request: &mut ChatRequest) {}
 
-    /// Called after a model response is received and normalized.
     fn on_model_response(&self, _context: &MiddlewareContext, _response: &ChatResponse) {}
 
-    /// Called before a tool call is resolved. The first denial short-circuits the
-    /// remaining middleware and the call is never dispatched.
     fn on_tool_call(&self, _context: &MiddlewareContext, _call: &ToolCall) -> ToolGate {
         ToolGate::Allow
     }
 
-    /// Called after a tool call reaches a terminal result, including failures and
-    /// denials.
     fn on_tool_result(&self, _context: &MiddlewareContext, _call: &ToolCall, _output: &ToolOutput) {
     }
 
-    /// Called exactly once when an agent loop exits, including cancellation and errors.
-    /// Stateful middleware should release per-run state here.
     fn on_run_finished(&self, _context: &MiddlewareContext) {}
 }
 
-/// Factory for a run-local middleware instance. Stateful guards must not leak counters or
-/// loop fingerprints between unrelated runs.
 pub type AgentMiddlewareFactory = Arc<dyn Fn() -> Arc<dyn AgentMiddleware> + Send + Sync>;
 
 struct MiddlewareRegistration {
@@ -75,7 +41,6 @@ struct MiddlewareRegistration {
     factory: AgentMiddlewareFactory,
 }
 
-/// Host-owned catalog populated and drained by middleware plugins during lifecycle transitions.
 #[derive(Default)]
 pub struct AgentMiddlewareRegistry {
     entries: RwLock<BTreeMap<String, MiddlewareRegistration>>,
@@ -122,7 +87,6 @@ impl AgentMiddlewareRegistry {
             .collect()
     }
 
-    /// Build an isolated ordered stack for one AgentRunner. Priority ties sort by stable plugin ID.
     pub fn build_stack(&self) -> MiddlewareStack {
         let mut entries: Vec<_> = self
             .entries
@@ -140,7 +104,6 @@ impl AgentMiddlewareRegistry {
     }
 }
 
-/// An ordered collection of middleware.
 #[derive(Clone, Default)]
 pub struct MiddlewareStack {
     entries: Vec<Arc<dyn AgentMiddleware>>,
@@ -159,8 +122,6 @@ impl MiddlewareStack {
         self.entries.len()
     }
 
-    /// Append one middleware. Order is significant: request callbacks run in insertion
-    /// order, response callbacks run in the same order, and the first tool denial wins.
     pub fn push(&mut self, middleware: Arc<dyn AgentMiddleware>) {
         self.entries.push(middleware);
     }
@@ -170,12 +131,6 @@ impl MiddlewareStack {
         self
     }
 
-    /// Let the middleware adjust the request.
-    ///
-    /// The tool set is protected: middleware may tune sampling parameters or the token
-    /// budget, but it cannot add or remove a tool. A middleware that tries is reported and
-    /// the original tool set is restored, so a tool the registry never offered can never
-    /// reach a provider or a dispatcher.
     pub fn on_model_request(&self, context: &MiddlewareContext, request: &mut ChatRequest) {
         let original_tools = request.tools.clone();
         for middleware in &self.entries {
@@ -206,11 +161,6 @@ impl MiddlewareStack {
         }
     }
 
-    /// Ask the middleware whether the call may proceed.
-    ///
-    /// The first denial wins. A middleware that panics is reported and treated as
-    /// "no opinion", so a broken observer cannot silently block or enable a call: the
-    /// tool registry's own policy and the approval flow still decide.
     pub fn on_tool_call(&self, context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
         for middleware in &self.entries {
             let decision = guard(|| middleware.on_tool_call(context, call), "on_tool_call");
@@ -242,8 +192,6 @@ impl MiddlewareStack {
     }
 }
 
-/// RAII lifecycle hook for a runner loop. The owned stack clone ensures callbacks still run if
-/// the loop returns early or is dropped by cancellation.
 pub struct MiddlewareRunGuard {
     stack: MiddlewareStack,
     context: MiddlewareContext,
@@ -261,10 +209,6 @@ impl Drop for MiddlewareRunGuard {
     }
 }
 
-/// Run one middleware callback so that a panic cannot abort the run.
-///
-/// A panicking middleware is a host bug, not a provider-visible failure. The panic is
-/// reported and the callback is treated as having done nothing.
 fn guard<T>(operation: impl FnOnce() -> T, label: &str) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)) {
         Ok(value) => Some(value),

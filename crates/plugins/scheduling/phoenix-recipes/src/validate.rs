@@ -1,27 +1,3 @@
-//! Recipe validation.
-//!
-//! Validation is the gate between "a file on disk" and "a recipe Phoenix will run". It is
-//! deliberately *strict about the things that would change what the agent does* and *lenient
-//! about the things that would only produce noise*:
-//!
-//! * A recipe with no `instructions` and no `prompt` is refused: the agent would have
-//!   nothing to do.
-//! * A parameter that is declared but never referenced is refused, and a template variable
-//!   with no declared parameter is refused. Either way the author and the template disagree,
-//!   and one of them is wrong.
-//! * An optional parameter without a default is refused, because "optional" would then mean
-//!   "fails at run time".
-//! * A `file` parameter with a default is refused, because a default would silently pull a
-//!   file the author never chose.
-//! * A retry policy with `max_retries: 0` is refused, because it means "never retry" and
-//!   that should be written by omitting the policy.
-//! * A declared JSON schema that cannot compile is refused, because the run could never
-//!   satisfy it.
-//!
-//! Unknown keys are reported as **warnings**, not errors. A recipe must stay loadable when a
-//! newer writer adds a key this build does not understand, but a typo must not silently
-//! change behaviour — so it is surfaced, loudly, without blocking the run.
-
 use std::collections::BTreeSet;
 
 use serde_json::Value;
@@ -29,36 +5,27 @@ use serde_json::Value;
 use crate::manifest::{Recipe, RECIPE_DIR_PARAM};
 use crate::template;
 
-/// The maximum number of parameters a recipe may declare.
 pub const MAX_PARAMETERS: usize = 32;
 
-/// The maximum number of select options a recipe may declare in total.
 pub const MAX_TOTAL_SELECT_OPTIONS: usize = 200;
 
-/// The maximum serialized size of the parameters block, in bytes.
 pub const MAX_PARAMETERS_SIZE_BYTES: usize = 128 * 1024;
 
-/// The outcome of validating a recipe.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ValidationReport {
-    /// The problems that make the recipe unusable.
     pub errors: Vec<String>,
-    /// The things that are suspicious but not fatal.
     pub warnings: Vec<String>,
 }
 
 impl ValidationReport {
-    /// Whether the recipe may be run.
     pub fn is_valid(&self) -> bool {
         self.errors.is_empty()
     }
 
-    /// The error text, one problem per line.
     pub fn error_text(&self) -> String {
         self.errors.join("\n")
     }
 
-    /// The warning text, one problem per line.
     pub fn warning_text(&self) -> String {
         self.warnings.join("\n")
     }
@@ -72,7 +39,6 @@ impl ValidationReport {
     }
 }
 
-/// Validate a parsed recipe.
 pub fn validate_recipe(recipe: &Recipe) -> ValidationReport {
     let mut report = ValidationReport::default();
     validate_prompt_or_instructions(recipe, &mut report);
@@ -84,7 +50,6 @@ pub fn validate_recipe(recipe: &Recipe) -> ValidationReport {
     report
 }
 
-/// Validate a recipe file's raw text, reporting parse failures as errors.
 pub fn validate_recipe_text(content: &str) -> ValidationReport {
     let mut report = ValidationReport::default();
     match Recipe::from_content(content) {
@@ -109,9 +74,6 @@ fn validate_prompt_or_instructions(recipe: &Recipe, report: &mut ValidationRepor
         .as_deref()
         .map(|text| !text.trim().is_empty())
         .unwrap_or(false);
-    // A recipe that declares its own steps says what to do in those steps, so it does not
-    // also need a top-level prompt. A recipe with no steps does, because otherwise the
-    // agent would have nothing to do.
     let has_steps = recipe
         .steps
         .as_ref()
@@ -308,8 +270,6 @@ fn validate_template_variables(recipe: &Recipe, report: &mut ValidationReport) {
             }
         }
     }
-    // A parameter may also be used only to hand a value to a child recipe, so the
-    // sub-recipes' values count as references too.
     for sub in recipe.sub_recipes.as_deref().unwrap_or(&[]) {
         for value in sub
             .values
@@ -329,7 +289,6 @@ fn validate_template_variables(recipe: &Recipe, report: &mut ValidationReport) {
             }
         }
     }
-    // The built-in directory parameter is always available.
     let missing: Vec<&String> = referenced
         .iter()
         .filter(|name| *name != RECIPE_DIR_PARAM && !declared.contains(*name))
@@ -401,8 +360,6 @@ fn validate_collections(recipe: &Recipe, report: &mut ValidationReport) {
                 report.error(format!("the sub-recipe `{}` needs a `path`", sub.name));
             }
         }
-        // A step that names a child recipe must name one the recipe declares. A typo here
-        // would otherwise surface as a missing file at run time, halfway through a workflow.
         if let Some(steps) = &recipe.steps {
             for step in steps {
                 let Some(name) = &step.sub_recipe else {
@@ -427,19 +384,13 @@ fn validate_collections(recipe: &Recipe, report: &mut ValidationReport) {
     }
 }
 
-/// Small helper so the path check reads clearly at the call site.
 mod path_escape {
-    /// Whether a path is absolute.
     pub fn is_absolute(path: &str) -> bool {
         let path = path.replace('\\', "/");
         path.starts_with('/') || (path.len() > 2 && path.as_bytes()[1] == b':')
     }
 }
 
-/// Report the keys a recipe document uses that this build does not understand.
-///
-/// The check works on the parsed document rather than the [`Recipe`] struct, because a struct
-/// has already thrown the unknown keys away.
 pub fn unknown_keys(document: &Value) -> Vec<String> {
     const KNOWN: &[&str] = &[
         "version",

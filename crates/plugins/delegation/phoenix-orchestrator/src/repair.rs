@@ -1,27 +1,12 @@
-//! The test-driven self-healing loop.
-//!
-//! The loop runs the tests, reads the failure, proposes a fix and runs the tests again.
-//! It is bounded: a loop that can try forever is a loop that burns a budget without
-//! saying so. When the bound is reached, or when the failure is one no automatic fix
-//! is known for, the work is handed to a human instead of being dropped.
-//!
-//! The loop never proposes a fix that routes around a containment boundary. A sandbox
-//! refusal, a missing credential and an unknown cause are handed over, not retried with
-//! a cleverer command.
-
 use phoenix_core::failure::NodeFailureClass;
 
-/// What one run of the tests saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestOutcome {
-    /// Whether the tests passed.
     pub passed: bool,
-    /// What the run printed.
     pub output: String,
 }
 
 impl TestOutcome {
-    /// A passing run.
     pub fn passed(output: impl Into<String>) -> Self {
         Self {
             passed: true,
@@ -29,7 +14,6 @@ impl TestOutcome {
         }
     }
 
-    /// A failing run.
     pub fn failed(output: impl Into<String>) -> Self {
         Self {
             passed: false,
@@ -38,38 +22,25 @@ impl TestOutcome {
     }
 }
 
-/// The fix the loop proposes for a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateFix {
-    /// The class of the failure the fix is for.
     pub failure_class: NodeFailureClass,
-    /// What the fix does, in the operator's terms.
     pub description: String,
-    /// The command that applies it.
     pub command: String,
 }
 
-/// One attempt the loop made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Iteration {
-    /// The attempt number, starting at one.
     pub index: u32,
-    /// `passed`, `failed` or `error`.
     pub outcome: String,
-    /// The class the failure was given, when the attempt failed.
     pub failure_class: Option<String>,
-    /// What the attempt saw.
     pub detail: String,
-    /// The fix that was applied, when one was.
     pub applied: Option<String>,
 }
 
-/// The loop's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairConfig {
-    /// The command that runs the tests.
     pub test_command: String,
-    /// How many attempts at most.
     pub max_iterations: u32,
 }
 
@@ -82,27 +53,15 @@ impl Default for RepairConfig {
     }
 }
 
-/// The result of the loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairResult {
-    /// The loop's identifier.
     pub loop_id: String,
-    /// Whether the tests passed before the loop stopped.
     pub fixed: bool,
-    /// Whether the work was handed to a human.
     pub handed_off: bool,
-    /// The attempts, in order.
     pub iterations: Vec<Iteration>,
-    /// Why the loop stopped.
     pub reason: String,
 }
 
-/// Classify what a test run printed.
-///
-/// The classification uses the shared taxonomy rather than a vocabulary of its own, so a
-/// failure that reaches the operator through the repair queue is the same failure that
-/// reaches them through the run's failure class. A cause that matches no rule is
-/// `unknown`, which asks for a human rather than guessing.
 pub fn classify_output(output: &str) -> NodeFailureClass {
     let lower = output.to_lowercase();
     if lower.contains("permission denied")
@@ -136,19 +95,11 @@ pub fn classify_output(output: &str) -> NodeFailureClass {
     }
 }
 
-/// The fix the loop proposes for a failure, if it knows one.
-///
-/// `None` means the failure is for a human. The rule table is deliberately short: a
-/// proposal the loop cannot justify is a proposal that guesses, and a guess applied to
-/// a codebase is worse than a question.
 pub fn propose_fix(class: NodeFailureClass, output: &str) -> Option<CandidateFix> {
     let lower = output.to_lowercase();
     match class {
-        // A containment boundary is not something a repair loop gets to argue with.
         NodeFailureClass::SandboxDenied | NodeFailureClass::SecurityBlock => None,
-        // A credential is for a person with access to the secret, not for a retry.
         NodeFailureClass::Auth => None,
-        // An unknown cause is not a cause.
         NodeFailureClass::Unknown => None,
         NodeFailureClass::ToolFailed => {
             if lower.contains("could not find value") || lower.contains("cannot find value") {
@@ -188,7 +139,6 @@ pub fn propose_fix(class: NodeFailureClass, output: &str) -> Option<CandidateFix
     }
 }
 
-/// The first lines of what a run printed, so a handoff says something useful.
 pub fn summarize(output: &str, max_lines: usize) -> String {
     let mut summary = String::new();
     for line in output.lines() {
@@ -210,12 +160,6 @@ pub fn summarize(output: &str, max_lines: usize) -> String {
     summary
 }
 
-/// Run the loop.
-///
-/// `run_test` runs the tests and reports what it saw; `apply_fix` applies a proposed
-/// fix and reports whether it did. The loop decides nothing else: it reads the
-/// classification, asks for a fix, and stops when the tests pass, when the bound is
-/// reached, or when the failure is one no automatic fix is known for.
 pub fn run_loop(
     loop_id: &str,
     config: &RepairConfig,

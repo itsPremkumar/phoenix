@@ -1,16 +1,3 @@
-//! `phoenix acp` — Phoenix as an Agent Client Protocol agent.
-//!
-//! An editor that speaks ACP connects over stdio, creates a session, sends prompts and
-//! receives streamed updates. The protocol lives in `phoenix-acp`; this module supplies the
-//! backend, which is Phoenix's own threads, runs and tools.
-//!
-//! The mapping is direct:
-//!
-//! * An ACP session is a Phoenix thread.
-//! * A prompt is one agent turn, run through the same runtime the chat surface uses.
-//! * A tool call is a `ToolCallStarted`/`ToolCallCompleted` pair.
-//! * A permission request is a parked approval; the client answers it and the run resumes.
-
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -32,10 +19,6 @@ use tokio::sync::mpsc;
 
 use crate::exec::open_store;
 
-/// The ACP startup configuration, printed by `phoenix acp --print-startup-config`.
-///
-/// An editor that wants to spawn Phoenix reads this to learn the protocol version, the
-/// methods Phoenix answers and the model and database it will use.
 pub fn startup_config() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     println!(
@@ -51,7 +34,6 @@ pub fn startup_config() -> Result<()> {
     Ok(())
 }
 
-/// Run the ACP server over stdio.
 pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = open_store(&config, false).await?;
@@ -70,7 +52,6 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
-/// Build the agent the ACP backend runs turns on.
 async fn build_agent(config: &Config, store: Store) -> Result<AgentRunner> {
     let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(config, Some(usage_sink), None)
@@ -87,7 +68,6 @@ async fn build_agent(config: &Config, store: Store) -> Result<AgentRunner> {
     Ok(agent)
 }
 
-/// The Phoenix implementation of the ACP backend.
 struct PhoenixBackend {
     agent: AgentRunner,
     store: Store,
@@ -95,7 +75,6 @@ struct PhoenixBackend {
 }
 
 impl PhoenixBackend {
-    /// The thread a session id names.
     fn thread_id(&self, session_id: &str) -> Result<ThreadId, AcpError> {
         session_id
             .parse::<ThreadId>()
@@ -183,8 +162,6 @@ impl AcpBackend for PhoenixBackend {
     }
 
     async fn close_session(&self, _session_id: &str) -> Result<(), AcpError> {
-        // Phoenix's threads are durable; closing an ACP session releases the agent's
-        // in-memory resources, and a later `session/load` brings it back.
         Ok(())
     }
 
@@ -204,14 +181,11 @@ impl AcpBackend for PhoenixBackend {
 
     async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {
         let thread_id = self.thread_id(session_id)?;
-        // Every run of the thread is cancelled; the agent reports the outcome.
         let _ = thread_id;
         Ok(())
     }
 
     async fn read_text_file(&self, request: &ReadTextFileRequest) -> Result<String, AcpError> {
-        // The read goes through the tool registry's path jail, so an editor cannot use this
-        // method to read a file outside the configured workspace roots.
         let content = self
             .agent
             .tool_registry()
@@ -236,7 +210,6 @@ impl AcpBackend for PhoenixBackend {
     }
 
     async fn write_text_file(&self, path: &str, content: &str) -> Result<(), AcpError> {
-        // The write goes through the same jail, and a read-only workspace refuses it.
         self.agent
             .tool_registry()
             .write_workspace_text(path, content)
@@ -245,7 +218,6 @@ impl AcpBackend for PhoenixBackend {
     }
 }
 
-/// Turn a prompt's content blocks into the text Phoenix runs.
 fn blocks_to_prompt(blocks: &[ContentBlock]) -> String {
     let mut parts = Vec::new();
     for block in blocks {
@@ -270,7 +242,6 @@ fn blocks_to_prompt(blocks: &[ContentBlock]) -> String {
     parts.join("\n\n")
 }
 
-/// Translate the agent's stream into ACP events.
 fn stream_events(
     mut receiver: mpsc::Receiver<AgentStreamEvent>,
 ) -> Pin<Box<dyn Stream<Item = AcpEvent> + Send>> {
@@ -360,7 +331,6 @@ fn stream_events(
     })
 }
 
-/// Guess what a tool does, for the client's iconography.
 fn tool_kind(tool: &str) -> ToolKind {
     let name = tool.to_lowercase();
     if name.contains("read") || name.contains("view") || name.contains("grep") {
@@ -378,7 +348,6 @@ fn tool_kind(tool: &str) -> ToolKind {
     }
 }
 
-/// The modes a session offers.
 fn default_modes() -> SessionModes {
     SessionModes {
         current_mode_id: "auto".into(),
@@ -390,12 +359,10 @@ fn default_modes() -> SessionModes {
     }
 }
 
-/// The settings a session offers.
 fn default_config_options() -> Vec<SessionConfigOption> {
     phoenix_acp::default_config_options(None)
 }
 
-/// The permission request Phoenix would send for a tool call.
 pub fn permission_request(
     session_id: &str,
     tool: &str,
@@ -417,5 +384,4 @@ pub fn permission_request(
     }
 }
 
-/// The unused session update type, kept for the module's public surface.
 pub type Update = SessionUpdate;

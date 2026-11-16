@@ -1,5 +1,3 @@
-//! Project resource and concurrency locks.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

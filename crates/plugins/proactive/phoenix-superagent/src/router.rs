@@ -1,7 +1,3 @@
-//! Axum HTTP Router for `phoenix.superagent` Plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.superagent/v1/*`.
-
 use axum::http::StatusCode;
 use axum::{
     extract::{Path, Query, Request, State},
@@ -24,8 +20,6 @@ pub struct SuperagentRouterState {
     pub api: Arc<SuperagentPanelApi>,
 }
 
-/// The host derives this identity from its resolved credentials. It is never
-/// deserialized from an API body, source event, or model output.
 #[derive(Debug, Clone)]
 pub struct TrustedPanelActor {
     pub id: String,
@@ -37,8 +31,6 @@ pub enum PanelAccessError {
     Forbidden,
 }
 
-/// Host-owned authentication/authorization policy. Plugins do not read tokens,
-/// grant roles, or infer an owner from URL/body fields.
 pub trait PanelAuthorizer: Send + Sync {
     fn authorize(
         &self,
@@ -88,8 +80,6 @@ struct ProjectIndex {
 }
 
 async fn list_projects(State(index): State<ProjectIndex>, request: Request) -> Response {
-    // An authenticated caller with no matching projects sees an empty list,
-    // not other owners' identifiers. Missing host identity fails closed.
     let mut authenticated = !matches!(
         index
             .authorizer
@@ -115,8 +105,6 @@ async fn list_projects(State(index): State<ProjectIndex>, request: Request) -> R
     Json(json!({"projects":projects})).into_response()
 }
 
-/// One route contribution owns the installation-local compatibility panel and
-/// every configured project. All project routes require the host policy.
 pub fn create_router_with_projects(
     api: Arc<SuperagentPanelApi>,
     projects: Vec<(String, Arc<SuperagentPanelApi>)>,
@@ -193,9 +181,6 @@ pub fn create_router(api: Arc<SuperagentPanelApi>) -> Router {
         .with_state(state)
 }
 
-/// Render a panel-API result, mapping the A7 refusal conventions to their
-/// status codes (unknown ticket → 404, wrong stage/state → 409) over the
-/// file's `{"error": ...}` payload convention.
 async fn panel_result(result: Result<Value, PanelApiError>) -> Response {
     match result {
         Ok(data) => Json(data).into_response(),
@@ -203,8 +188,6 @@ async fn panel_result(result: Result<Value, PanelApiError>) -> Response {
     }
 }
 
-/// Render one [`PanelApiError`] as its HTTP response: the status reflects the
-/// refusal kind and the body is the file's `{"error": ...}` payload.
 pub(crate) async fn render_panel_error(err: PanelApiError) -> Response {
     let status = match err {
         PanelApiError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -283,8 +266,6 @@ async fn get_sources(State(state): State<SuperagentRouterState>) -> Response {
     }
 }
 
-/// `GET /tickets?stage=person/approval` — the tickets tab with its
-/// effective-stage filter (A7 approvals select pending decision rows).
 async fn list_tickets(
     State(state): State<SuperagentRouterState>,
     Query(query): Query<TicketsQuery>,
@@ -292,8 +273,6 @@ async fn list_tickets(
     panel_result(state.api.list_tickets(query).await).await
 }
 
-/// `POST /tickets/{id}/approval` — record a person's durable approval
-/// decision (A7). Unknown ticket → 404; not `person/approval` → 409.
 async fn post_approval(
     State(state): State<SuperagentRouterState>,
     actor: Option<Extension<TrustedPanelActor>>,
@@ -307,7 +286,6 @@ async fn post_approval(
     .await
 }
 
-/// `GET /shadow-audits` — the paged would-have-done feed (A5).
 async fn list_shadow_audits(
     State(state): State<SuperagentRouterState>,
     Query(query): Query<ShadowAuditsQuery>,
@@ -315,8 +293,6 @@ async fn list_shadow_audits(
     panel_result(state.api.get_shadow_audits(query).await).await
 }
 
-/// `GET /promotion` — per-rule promotion cards computed from the persisted
-/// shadow audits (A5), under the operator's thresholds.
 async fn get_promotion(
     State(state): State<SuperagentRouterState>,
     Query(query): Query<PromotionQuery>,

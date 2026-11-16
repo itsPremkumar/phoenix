@@ -1,14 +1,5 @@
 use chrono::{DateTime, Utc};
 
-// ---------------------------------------------------------------------------
-// Local shims for symbols that previously came from crates outside the ported
-// set (`jcode-message-types`, `jcode-session-types`). They are minimal
-// reconstructions matching the fields this UI crate actually touches; richer
-// replacements can live in foundation crates later.
-// ---------------------------------------------------------------------------
-
-/// Minimal stand-in for `jcode-message-types::ToolCall`. Only appears here as
-/// opaque payload data on `PreviewMessage`; no fields are read in this crate.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ToolCall {
@@ -17,8 +8,6 @@ pub struct ToolCall {
     pub input: String,
 }
 
-/// Minimal stand-in for `jcode-session-types::SessionStatus`; no variants or
-/// methods are matched on within this crate, so the shape is inferred.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SessionStatus {
@@ -28,27 +17,19 @@ pub enum SessionStatus {
     Error,
 }
 
-/// Minimal stand-in for `jcode-session-types::ResumeTarget`. Pure data
-/// describing how a picked session should be resumed; covers the variants the
-/// tests exercise plus the native/external shapes the picker implies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ResumeTarget {
-    /// Native phoenix session, resumed by id.
     Phoenix { session_id: String },
-    /// External Claude Code transcript, resumed from its path.
     ClaudeCode { session_path: String },
-    /// External Codex CLI session, resumed by id with its transcript path.
     CodexSession {
         session_id: String,
         session_path: String,
     },
-    /// External Pi session, resumed from its transcript path.
     PiSession { session_path: String },
 }
 
 impl ResumeTarget {
-    /// Stable identifier used to deduplicate entries across refreshes.
     pub fn stable_id(&self) -> &str {
         match self {
             Self::Phoenix { session_id } | Self::CodexSession { session_id, .. } => session_id,
@@ -81,31 +62,19 @@ impl SessionSource {
     }
 }
 
-// `ResumeTarget` is defined locally above (it previously lived in the missing
-// `jcode-session-types` crate), so existing `phoenix_tui_session_picker::
-// ResumeTarget` paths keep working.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SessionFilterMode {
     All,
-    /// Sessions whose working directory matches the directory `/resume` was
-    /// opened from.
     CurrentDir,
     CatchUp,
     Saved,
-    /// Sessions with a live process right now (from the active-pid registry),
-    /// annotated with whether each is still streaming a response or is ready
-    /// for input. Backs the opt-in "active sessions manager" view.
     Active,
     ClaudeCode,
     Codex,
     Pi,
     OpenCode,
     Cursor,
-    /// External CLI transcripts (Codex and/or Claude Code) shown together.
-    /// Used by the first-run onboarding "continue where you left off" picker so
-    /// it surfaces every external CLI the user is logged into, not just one.
     ExternalClis,
 }
 
@@ -122,8 +91,6 @@ impl SessionFilterMode {
             Self::Pi => Self::OpenCode,
             Self::OpenCode => Self::Cursor,
             Self::Cursor => Self::All,
-            // ExternalClis is an onboarding-only composite filter, not part of
-            // the user-facing cycle; treat it as a no-op anchor.
             Self::ExternalClis => Self::All,
         }
     }
@@ -161,7 +128,6 @@ impl SessionFilterMode {
     }
 }
 
-/// Session info for display in the interactive session picker.
 #[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SessionInfo {
@@ -186,24 +152,16 @@ pub struct SessionInfo {
     pub status: SessionStatus,
     pub needs_catchup: bool,
     pub estimated_tokens: usize,
-    /// First visible user prompt in the session, shown in compact list rows.
     pub first_user_prompt: Option<String>,
     pub messages_preview: Vec<PreviewMessage>,
-    /// Lowercased searchable text used by picker filtering.
     pub search_index: String,
-    /// Server name this session belongs to (if running).
     pub server_name: Option<String>,
-    /// Server icon.
     pub server_icon: Option<String>,
-    /// Human/session source classification shown in the UI.
     pub source: SessionSource,
-    /// How this entry should be resumed when selected.
     pub resume_target: ResumeTarget,
-    /// Backing external transcript/storage path when available.
     pub external_path: Option<String>,
 }
 
-/// A group of sessions under a server.
 #[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ServerGroup {
@@ -225,7 +183,6 @@ pub struct PreviewMessage {
     pub timestamp: Option<DateTime<Utc>>,
 }
 
-/// An item in the picker list, either a server/header row or a session row.
 #[derive(Clone)]
 pub enum PickerItem {
     ServerHeader {

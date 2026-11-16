@@ -1,5 +1,3 @@
-//! Owner-scoped tool invocation accounting and uncertain-effect reconciliation contract.
-
 use async_trait::async_trait;
 use phoenix_core::ids::RunId;
 use phoenix_core::Result;

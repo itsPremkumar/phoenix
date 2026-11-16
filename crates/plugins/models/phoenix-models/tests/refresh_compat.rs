@@ -1,8 +1,3 @@
-//! Compat regressions (spec §5.2) over the generic `CatalogCache` and a
-//! scripted local HTTP server: fake future versions keep last-good
-//! silently, malformed entries skip, failures keep state unchanged,
-//! hourly gating + coalescing hold, and scopes isolate accounts.
-
 mod common;
 
 use std::path::PathBuf;
@@ -17,8 +12,6 @@ use phoenix_models::model_catalog::prime_inference::{
 };
 use serde_json::{json, Value};
 
-/// A cache over the models catalog parse pipeline (the same closure
-/// `ModelCatalog` installs in production), aimed at the mock server.
 fn models_cache(
     dir: &std::path::Path,
     url: impl AsRef<str>,
@@ -77,9 +70,6 @@ async fn fresh_fetch_writes_a_validated_0600_snapshot_and_serves_it() {
     assert!(models.iter().any(|m| m.id == "model-a"));
 
     let path = dir.path().join("provider-model-catalog.v1.json");
-    // The mode check is unix-only (Windows inherits ACLs instead, the
-    // documented TS-parity decision), so the metadata read lives inside
-    // the gate: the binding would be unused on the other side.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -394,8 +384,6 @@ async fn prime_inference_cache_is_scope_keyed_and_isolated() {
         .await
         .expect("team-a live models");
     assert_eq!(a.len(), 60, "public live entries only");
-    // The public models cache never includes private ids (the private
-    // entitlement flow is the registry's, over its own authorization).
     assert!(
         !a.iter().any(|m| m.id == "internal/team-a-secret"),
         "private ids are filtered from the public models cache"
@@ -482,9 +470,6 @@ async fn unauthorized_prime_inference_clears_only_that_scope() {
 
 #[test]
 fn prime_inference_parse_and_coverage_gate_use_public_fns() {
-    // Sanity for the closure the PrimeInferenceCatalog installs: an empty
-    // live catalog parses (allowEmpty) but fails the coverage gate, so a
-    // degraded fetch never replaces a good snapshot.
     let compiled = phoenix_models::model_catalog::transports::prime_inference_offline_entries();
     let payload = json!({"data": []});
     let entries = parse_prime_inference_model_catalog(&payload, true).expect("empty ok");
@@ -529,8 +514,6 @@ async fn mid_session_refresh_never_retargets() {
     assert_eq!(active.api, "anthropic-messages");
 }
 
-/// Fire-and-forget safety: a caller that drops its `refresh` mid-fetch
-/// must not poison the coalescing gate.
 #[tokio::test]
 async fn a_dropped_refresh_resolves_the_gate_and_the_next_refresh_starts_fresh() {
     let dir = tempfile::tempdir().unwrap();
@@ -544,9 +527,6 @@ async fn a_dropped_refresh_resolves_the_gate_and_the_next_refresh_starts_fresh()
     .await;
     let cache = Arc::new(models_cache(dir.path(), server.url("/catalog")));
 
-    // A coalesced waiter joins the dropped driver: it must wake with a
-    // failed refresh (None), never hang on the abandoned gate. Both waits
-    // are bounded — the 2s bound fails the test instead of wedging it.
     let dropped = tokio::time::timeout(
         std::time::Duration::from_millis(100),
         cache.refresh(
@@ -599,9 +579,6 @@ async fn a_dropped_refresh_resolves_the_gate_and_the_next_refresh_starts_fresh()
     );
 }
 
-/// The first tokio tick fires immediately (a supervisor boot warms the
-/// caches without waiting an hour) and the tick's fetch arms the hourly
-/// gate, so an immediate second attempt stays inside the window.
 #[tokio::test]
 async fn the_hourly_loop_refreshes_through_the_credentials_closure() {
     let dir = tempfile::tempdir().unwrap();
@@ -663,9 +640,6 @@ async fn the_hourly_loop_refreshes_through_the_credentials_closure() {
         pi_fetch.contains("x-prime-team-id: team-hourly"),
         "{pi_fetch}"
     );
-    // The hourly gate: an immediate second attempt serves the cached
-    // snapshot with no fetch (the awaited call is the gate's own path, so
-    // the count is settled at the assert, not raced).
     let gated = catalog.refresh(false).await;
     assert!(gated.is_some_and(|models| { models.iter().any(|model| model.id == "hourly-model") }));
     assert_eq!(server.request_count(), 2, "one fetch per layer per window");

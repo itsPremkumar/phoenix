@@ -1,70 +1,42 @@
-//! The opt-in rubric acceptance judge.
-//!
-//! The evidence contract accepts a task when every criterion has exactly one bounded,
-//! provenance-bearing measurement. A rubric is the operator's way of saying that some
-//! criteria matter more than others, and that some criteria are optional.
-//!
-//! The judge is opt-in in the strict sense: without a rubric nothing is judged and
-//! nothing passes. It reads the same trusted evidence records the acceptance contract
-//! reads — never the model's own narrative — so enabling it cannot make acceptance
-//! weaker than it was.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::acceptance::EvidenceRecord;
 
-/// One criterion of a rubric.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RubricCriterion {
-    /// The criterion's identifier. The evidence records name it.
     pub id: String,
-    /// What the criterion asks for.
     pub description: String,
-    /// The weight of the criterion in the score.
     #[serde(default = "one")]
     pub weight: u32,
-    /// Whether the criterion has to be met for the rubric to pass.
     #[serde(default = "yes")]
     pub required: bool,
 }
 
-/// The default weight of a criterion.
 fn one() -> u32 {
     1
 }
 
-/// The default requirement of a criterion.
 fn yes() -> bool {
     true
 }
 
-/// A rubric.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rubric {
-    /// The rubric's identifier.
     pub id: String,
-    /// The criteria, in the order they were declared.
     pub criteria: Vec<RubricCriterion>,
 }
 
-/// How a criterion came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RubricVerdict {
-    /// The criterion was measured and the measurement was positive.
     Met,
-    /// The criterion was measured and the measurement was negative.
     NotMet,
-    /// The criterion was not measured, or was measured more than once.
-    ///
-    /// An unproven criterion is never a met one.
     Unproven,
 }
 
 impl RubricVerdict {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             RubricVerdict::Met => "met",
@@ -74,43 +46,25 @@ impl RubricVerdict {
     }
 }
 
-/// One criterion's finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RubricFinding {
-    /// The criterion's identifier.
     pub criterion: String,
-    /// How the criterion came out.
     pub verdict: RubricVerdict,
-    /// Whether the criterion was required.
     pub required: bool,
-    /// The weight of the criterion.
     pub weight: u32,
-    /// Why.
     pub reason: String,
 }
 
-/// The report of a rubric judgement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RubricReport {
-    /// The rubric's identifier.
     pub rubric_id: String,
-    /// The findings, in the order the criteria were declared.
     pub findings: Vec<RubricFinding>,
-    /// The weighted fraction of the criteria that were met, from zero to one.
     pub score: f64,
-    /// Whether the rubric passed.
     pub passed: bool,
-    /// Why the rubric passed or did not.
     pub reason: String,
-    /// The notes the judgement produced.
     pub notes: Vec<String>,
 }
 
-/// Judge a result against a rubric.
-///
-/// The evidence records name the criterion they measure. A criterion with exactly one
-/// record is judged by that record; a criterion with none, or with more than one, stays
-/// unproven, and an unproven required criterion keeps the rubric from passing.
 pub fn judge(rubric: &Rubric, records: &[EvidenceRecord]) -> RubricReport {
     let mut notes: Vec<String> = Vec::new();
     if rubric.criteria.is_empty() {
@@ -126,7 +80,6 @@ pub fn judge(rubric: &Rubric, records: &[EvidenceRecord]) -> RubricReport {
         };
     }
 
-    // Two criteria with the same identifier would make the evidence ambiguous.
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for criterion in &rubric.criteria {
         *seen.entry(criterion.id.trim()).or_insert(0) += 1;
@@ -221,7 +174,6 @@ pub fn judge(rubric: &Rubric, records: &[EvidenceRecord]) -> RubricReport {
         });
     }
 
-    // Evidence for a criterion the rubric does not declare is not silently dropped.
     for id in grouped.keys() {
         if !seen.contains_key(id.as_str()) {
             notes.push(format!(

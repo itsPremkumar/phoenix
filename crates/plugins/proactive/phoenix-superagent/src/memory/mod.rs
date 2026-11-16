@@ -1,5 +1,3 @@
-//! 10-Tier Memory Pipeline Subsystem.
-
 pub mod episodic;
 pub mod procedural;
 pub mod reflection;

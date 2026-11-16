@@ -1,5 +1,3 @@
-//! Bot-led project membership and leadership record types.
-
 pub const ROLE_LEAD: &str = "lead";
 
 pub const ROLE_ENGINEER: &str = "engineer";

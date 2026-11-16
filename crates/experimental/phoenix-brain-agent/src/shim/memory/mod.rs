@@ -1,20 +1,3 @@
-//! Memory Module
-//!
-//! Provides long-term memory search via our own SQLite FTS5 store
-//! (`db.rs`) and vector semantic search (embeddinggemma-300M, local GGUF
-//! via `local_engine.rs` or an OpenAI-compatible embedding API). Hybrid
-//! RRF when embeddings are available, FTS-only fallback otherwise.
-//!
-//! When `config.memory.vector_enabled` is false, all vector/embedding code
-//! is skipped — no model download, no llama.cpp init, FTS5-only search.
-//!
-//! Layout: [`settings`] (the `[memory]` config readers), [`keys`] (keys.toml
-//! embedding-key resolution), [`embedding_config`] (embedding API gates),
-//! [`doctor`] (doctor-report lines), [`shared_sessions`] (the group-session
-//! gate), [`types`] (result type + collection names); `db` / `store` /
-//! `index` / `search` / `embedding` and the sweeps do the work. This file is
-//! declarations only — no function definitions live here (CONTRIBUTING.md).
-
 pub mod backfill_sweep;
 pub(crate) mod chunk_fts;
 pub(crate) mod chunker;
@@ -38,10 +21,6 @@ pub(crate) mod symbol_extractor;
 pub(crate) mod types;
 pub mod vector_search;
 
-// The lib-consumed surface, re-exported so callers hold one path
-// (`memory::doctor_lines`, `super::vector_enabled`, ...). Test-only consumers
-// import from the source module directly (e.g. `memory::keys::`) so a
-// lib-wide re-export can never go unused in the non-test target.
 pub use db::Store;
 pub use doctor::doctor_lines;
 pub use embedding::{

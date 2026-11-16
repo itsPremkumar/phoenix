@@ -1,7 +1,3 @@
-//! Config Management Tool
-//!
-//! Lets the agent read/write config.toml and commands.toml at runtime.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -83,8 +79,6 @@ impl Tool for ConfigTool {
     }
 
     fn requires_approval(&self) -> bool {
-        // Writes need approval, reads are safe — but we mark true since
-        // the tool *can* write. The agent description guides appropriate use.
         true
     }
 
@@ -111,7 +105,6 @@ impl Tool for ConfigTool {
     }
 }
 
-/// Top-level sections `read_config` can render.
 pub(crate) use crate::shim::config::sections::{known_sections, resolve_section};
 
 impl ConfigTool {
@@ -121,15 +114,8 @@ impl ConfigTool {
             Err(e) => return Ok(ToolResult::error(format!("Failed to load config: {}", e))),
         };
 
-        // Resolve `providers.stt` / `telegram` to the section that owns them
-        // before dispatch (#889); `None` keeps the original string so the error
-        // below names what was actually asked for.
         let requested = input.get("section").and_then(|v| v.as_str());
         let resolved = requested.and_then(resolve_section);
-        // Unresolved requests keep the original string so the error below
-        // names what was actually asked for — and legacy section names that
-        // predate the struct registry (e.g. `voice`, migrated into
-        // `providers`) still render their dedicated read views.
         let section = resolved.or_else(|| requested.map(str::to_string));
 
         let output = match section.as_deref() {
@@ -152,10 +138,6 @@ impl ConfigTool {
             Some("provider_registry") => format_toml(&config.provider_registry),
             Some("database") => format_toml(&config.database),
             Some("providers") => format_toml(&config.providers),
-            // Remaining struct sections (#86): the resolver resolves them fine,
-            // but the render match only carried the first eight arms, so every
-            // other known section fell into the catch-all error arm — the
-            // error named the section unknown while listing it as valid.
             Some("a2a") => format_toml(&config.a2a),
             Some("brain") => format_toml(&config.brain),
             Some("browser") => format_toml(&config.browser),
@@ -175,7 +157,6 @@ impl ConfigTool {
                 )));
             }
             None => {
-                // Full config — skip api_keys for safety
                 format_toml(&config)
             }
         };
@@ -264,7 +245,6 @@ impl ConfigTool {
             .and_then(|v| v.as_str())
             .unwrap_or("prompt");
 
-        // Ensure name starts with /
         let name = if name.starts_with('/') {
             name.to_string()
         } else {
@@ -341,7 +321,6 @@ impl ConfigTool {
 
         let path = std::path::PathBuf::from(path_str);
 
-        // Validate the path exists and is a directory
         if !path.exists() {
             return Ok(ToolResult::error(format!(
                 "Path does not exist: {}",
@@ -355,18 +334,15 @@ impl ConfigTool {
             )));
         }
 
-        // Canonicalize to resolve symlinks and relative components
         let canonical = match path.canonicalize() {
             Ok(p) => p,
             Err(e) => return Ok(ToolResult::error(format!("Failed to resolve path: {}", e))),
         };
 
-        // Update runtime working directory via shared handle
         if let Some(ref shared_wd) = context.shared_working_directory {
             *shared_wd.write().expect("working_directory lock poisoned") = canonical.clone();
         }
 
-        // Persist to session DB — that's the source of truth for per-session WD.
         if let Some(ref svc_ctx) = context.service_context {
             let session_svc = crate::services::SessionService::new(svc_ctx.clone());
             let sid = context.session_id;
@@ -387,7 +363,6 @@ impl ConfigTool {
     }
 }
 
-/// Serialise any serde type to pretty TOML, falling back to Debug.
 fn format_toml<T: serde::Serialize>(value: &T) -> String {
     toml::to_string_pretty(value).unwrap_or_else(|_| format!("{:?}", "serialization error"))
 }

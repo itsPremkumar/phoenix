@@ -1,5 +1,3 @@
-//! The rule policy: layering, command evaluation and heuristics fallback.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,20 +11,13 @@ use crate::execpolicy::rule::{
     PatternToken, PrefixPattern, PrefixRule, RuleMatch, RuleRef,
 };
 
-/// Options controlling how a command is matched against the policy.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MatchOptions {
-    /// Resolve absolute program paths against basename rules, gated by any `host_executable`
-    /// definitions in the policy.
     pub resolve_host_executables: bool,
 }
 
 type HeuristicsFallback<'a> = Option<&'a dyn Fn(&[String]) -> Decision>;
 
-/// The merged result of every `.rules` file plus any in-process additions.
-///
-/// Rules are keyed by their first token; evaluation is order-independent because the effective
-/// decision is the strictest decision among all matches.
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     rules_by_program: HashMap<String, Vec<RuleRef>>,
@@ -35,7 +26,6 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// An empty policy: every command falls back to the heuristics decision.
     pub fn empty() -> Self {
         Self::default()
     }
@@ -52,7 +42,6 @@ impl Policy {
         }
     }
 
-    /// Whether this policy contains no rules at all.
     pub fn is_empty(&self) -> bool {
         self.rules_by_program.is_empty()
             && self.network_rules.is_empty()
@@ -71,7 +60,6 @@ impl Policy {
         &self.host_executables_by_name
     }
 
-    /// Every `allow` prefix as a token list, sorted and deduplicated.
     pub fn get_allowed_prefixes(&self) -> Vec<Vec<String>> {
         let mut prefixes = Vec::new();
         for rules in self.rules_by_program.values() {
@@ -90,7 +78,6 @@ impl Policy {
         prefixes
     }
 
-    /// Append one prefix rule (used by tests and future amendment tooling).
     pub fn add_prefix_rule(&mut self, prefix: &[String], decision: Decision) -> Result<()> {
         let (first_token, rest) = prefix
             .split_first()
@@ -114,7 +101,6 @@ impl Policy {
         Ok(())
     }
 
-    /// Append one network rule after normalizing its host.
     pub fn add_network_rule(
         &mut self,
         host: &str,
@@ -137,13 +123,10 @@ impl Policy {
         Ok(())
     }
 
-    /// Declare the absolute paths one executable basename is trusted at.
     pub fn set_host_executable_paths(&mut self, name: String, paths: Vec<PathBuf>) {
         self.host_executables_by_name.insert(name, paths.into());
     }
 
-    /// Merge `overlay` on top of this policy; all rules are kept and the strictest decision
-    /// still wins per command.
     pub fn merge_overlay(&self, overlay: &Policy) -> Policy {
         let mut rules_by_program = self.rules_by_program.clone();
         for (program, rules) in &overlay.rules_by_program {
@@ -164,8 +147,6 @@ impl Policy {
         Policy::from_parts(rules_by_program, network_rules, host_executables_by_name)
     }
 
-    /// Compile the ordered network rules into allow/deny domain lists. Later rules win per
-    /// host; `prompt` rules are not part of the compiled lists.
     pub fn compiled_network_domains(&self) -> (Vec<String>, Vec<String>) {
         let mut allowed = Vec::new();
         let mut denied = Vec::new();
@@ -185,7 +166,6 @@ impl Policy {
         (allowed, denied)
     }
 
-    /// Evaluate one command, falling back to `heuristics_fallback` when no rule matches.
     pub fn check<F>(&self, cmd: &[String], heuristics_fallback: &F) -> Evaluation
     where
         F: Fn(&[String]) -> Decision,
@@ -207,7 +187,6 @@ impl Policy {
         Evaluation::from_matches(matched_rules)
     }
 
-    /// Evaluate several commands and aggregate every match; the strictest decision wins.
     pub fn check_multiple<Commands, F>(
         &self,
         commands: Commands,
@@ -243,8 +222,6 @@ impl Policy {
         Evaluation::from_matches(matched_rules)
     }
 
-    /// Every matching rule for `cmd`. Without a `heuristics_fallback` the result may be empty;
-    /// with one it always contains at least the heuristics match.
     pub fn matches_for_command(
         &self,
         cmd: &[String],
@@ -326,7 +303,6 @@ fn render_pattern_token(token: &PatternToken) -> String {
     }
 }
 
-/// The effective decision for one command together with every rule that matched.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Evaluation {
@@ -335,15 +311,12 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    /// Whether a real policy rule (not the heuristics fallback) matched.
     pub fn is_match(&self) -> bool {
         self.matched_rules
             .iter()
             .any(|rule_match| !matches!(rule_match, RuleMatch::HeuristicsRuleMatch { .. }))
     }
 
-    /// Caller is responsible for ensuring `matched_rules` is non-empty; every `check*` path
-    /// guarantees it through the heuristics fallback.
     fn from_matches(matched_rules: Vec<RuleMatch>) -> Self {
         let decision = matched_rules
             .iter()
@@ -394,8 +367,6 @@ mod tests {
         policy
             .add_prefix_rule(&tokens(&["ls"]), Decision::Allow)
             .unwrap();
-        // The fallback would forbid, but the matched allow rule is the whole evaluation:
-        // the fallback only renders a decision when *no* rule matched.
         let evaluation = policy.check(&tokens(&["ls", "-la"]), &|_: &[String]| Decision::Forbidden);
         assert_eq!(evaluation.decision, Decision::Allow);
         assert!(evaluation.is_match());
@@ -535,7 +506,6 @@ mod tests {
             resolve_host_executables: true,
         };
 
-        // Without resolution the literal first token has no rules.
         assert!(policy.matches_for_command(&command, None).is_empty());
         let matched = policy.matches_for_command_with_options(&command, None, &options);
         assert_eq!(matched.len(), 1);

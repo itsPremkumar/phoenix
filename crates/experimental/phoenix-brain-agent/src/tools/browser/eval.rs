@@ -1,5 +1,3 @@
-//! browser_eval — Execute JavaScript in page context.
-
 use super::manager::BrowserManager;
 use crate::tools::error::Result;
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -82,20 +80,8 @@ impl Tool for BrowserEvalTool {
     }
 }
 
-/// Maximum number of bytes from a single `browser_eval` result that
-/// reach the LLM. The agent has called eval scripts that return the
-/// entire `document.body.outerHTML` of JS-heavy sites (multi-megabyte)
-/// which burns the whole context window on one tool result — the
-/// result is truncated with a trailing note so the model knows more
-/// data exists.
 const EVAL_OUTPUT_MAX_BYTES: usize = 50_000;
 
-/// Truncate an eval result to `EVAL_OUTPUT_MAX_BYTES`, appending a
-/// byte-count note so the model knows the truncation happened. UTF-8
-/// safe: always splits at a char boundary.
-///
-/// `pub(crate)` so `src/tests/browser_eval_cap_test.rs` can exercise
-/// the boundary conditions directly.
 pub(crate) fn cap_eval_output(output: String) -> String {
     if output.len() <= EVAL_OUTPUT_MAX_BYTES {
         return output;

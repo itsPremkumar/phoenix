@@ -1,8 +1,3 @@
-//! `PlannerWorkerSwarm` (`swarms/structs/planner_worker_swarm.py` port): a
-//! planner emits a task queue (with priorities and dependencies), workers claim
-//! and execute concurrently (dependency-respecting, optimistic-versioned
-//! completion), and a judge decides whether another cycle is needed.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -14,7 +9,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Task priority (`TaskPriority`).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -26,7 +20,6 @@ pub enum TaskPriority {
     Critical = 3,
 }
 
-/// Task lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlannerTaskStatus {
@@ -36,7 +29,6 @@ pub enum PlannerTaskStatus {
     Failed,
 }
 
-/// One queued task (`PlannerTask`) with optimistic concurrency (`version`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlannerTask {
     pub id: String,
@@ -77,7 +69,6 @@ impl PlannerTask {
     }
 }
 
-/// Thread-safe dependency-respecting task queue.
 #[derive(Debug, Default)]
 pub struct TaskQueue {
     tasks: RwLock<Vec<PlannerTask>>,
@@ -92,7 +83,6 @@ impl TaskQueue {
         self.tasks.write().push(task);
     }
 
-    /// Claim the highest-priority pending task whose dependencies are complete.
     pub fn claim(&self, worker_name: &str) -> Option<PlannerTask> {
         let mut tasks = self.tasks.write();
         let completed: Vec<String> = tasks
@@ -116,7 +106,6 @@ impl TaskQueue {
         Some(task.clone())
     }
 
-    /// Complete a task with a version check (`complete(task_id, expected_version)`).
     pub fn complete(
         &self,
         task_id: &str,
@@ -137,7 +126,6 @@ impl TaskQueue {
         true
     }
 
-    /// Fail a task; retry when the retry budget remains.
     pub fn fail(&self, task_id: &str, worker: &str, error: &str, expected_version: u64) -> bool {
         let mut tasks = self.tasks.write();
         let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
@@ -167,7 +155,6 @@ impl TaskQueue {
         })
     }
 
-    /// Results of completed tasks keyed by title.
     pub fn dependency_results(&self) -> Vec<(String, String)> {
         self.tasks
             .read()
@@ -182,7 +169,6 @@ impl TaskQueue {
     }
 }
 
-/// One planner-emitted task spec (`PlannerTaskOutput`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlannerTaskOutput {
     pub title: String,
@@ -194,7 +180,6 @@ pub struct PlannerTaskOutput {
     pub depends_on_titles: Vec<String>,
 }
 
-/// Judge verdict for a cycle (`CycleVerdict`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CycleVerdict {
     pub is_complete: bool,
@@ -210,7 +195,6 @@ pub struct CycleVerdict {
     pub needs_fresh_start: bool,
 }
 
-/// Planner → worker pool → judge cycles.
 pub struct PlannerWorkerSwarm {
     ctx: SwarmContext,
     name: String,
@@ -246,7 +230,6 @@ impl PlannerWorkerSwarm {
         })
     }
 
-    /// Planner emits the task spec for a cycle.
     async fn plan(
         &self,
         task: &str,
@@ -298,7 +281,6 @@ impl PlannerWorkerSwarm {
         Ok(tasks)
     }
 
-    /// Judge evaluates the cycle's outputs.
     async fn judge(&self, task: &str, results: &[(String, String)]) -> Result<CycleVerdict> {
         let schema = json!({
             "type": "object",
@@ -362,7 +344,6 @@ impl PlannerWorkerSwarm {
                 cycle + 1,
                 queue.snapshot().len()
             ));
-            // Drain the queue with bounded concurrent workers.
             while !queue.is_all_done() {
                 let claimed: Vec<PlannerTask> = self
                     .agents
@@ -370,7 +351,7 @@ impl PlannerWorkerSwarm {
                     .filter_map(|agent| queue.claim(&agent.name))
                     .collect();
                 if claimed.is_empty() {
-                    break; // deadlock (unmet dependencies) or nothing claimable
+                    break;
                 }
                 let jobs: Vec<_> = claimed
                     .into_iter()

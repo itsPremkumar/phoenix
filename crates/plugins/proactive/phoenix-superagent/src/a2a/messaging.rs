@@ -1,5 +1,3 @@
-//! Agent-to-Agent (A2A) Chat, Collaboration, and Delegation Protocol.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,7 +5,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-/// Message payload passed directly between collaborating agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct A2aMessage {
     pub message_id: String,
@@ -22,13 +19,9 @@ pub struct A2aMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum A2aMessageType {
-    /// Peer request to perform a sub-investigation or task.
     DelegationRequest,
-    /// Result response from a delegated sub-task.
     DelegationResponse,
-    /// Peer consultation or context sharing.
     PeerConsultation,
-    /// Notification of state change.
     EventNotification,
 }
 
@@ -89,7 +82,6 @@ impl A2aMessage {
     }
 }
 
-/// Agent-to-Agent Direct Communication Bus.
 #[derive(Clone, Default)]
 pub struct A2aMessageBus {
     subscribers: Arc<RwLock<HashMap<String, mpsc::UnboundedSender<A2aMessage>>>>,
@@ -104,7 +96,6 @@ impl A2aMessageBus {
         }
     }
 
-    /// Subscribes an agent to receive direct A2A messages.
     pub async fn register_agent(&self, agent_id: &str) -> mpsc::UnboundedReceiver<A2aMessage> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut subs = self.subscribers.write().await;
@@ -112,13 +103,11 @@ impl A2aMessageBus {
         rx
     }
 
-    /// Unregisters an agent upon shutdown or task completion.
     pub async fn unregister_agent(&self, agent_id: &str) {
         let mut subs = self.subscribers.write().await;
         subs.remove(agent_id);
     }
 
-    /// Dispatches a message to a specific agent's inbox.
     pub async fn send_direct(&self, message: A2aMessage) -> Result<(), String> {
         let subs = self.subscribers.read().await;
         if let Some(tx) = subs.get(&message.recipient_agent_id) {
@@ -135,7 +124,6 @@ impl A2aMessageBus {
         }
     }
 
-    /// Returns recorded message history for a specific ticket.
     pub async fn get_ticket_history(&self, ticket_id: &str) -> Vec<A2aMessage> {
         let hist = self.history.read().await;
         hist.iter()

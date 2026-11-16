@@ -1,15 +1,3 @@
-//! The agent-memory substrate ([`phoenix_storage_surrealdb::memory_substrate`]):
-//! the calibration gate, reconciliation, supersession, corroboration, the trace
-//! layer, forgetting, the one-query hybrid recall (plan §3), prospective memory,
-//! procedural outcomes, and the blackboard — against a real in-memory
-//! SurrealDB 4.0.0 engine.
-//!
-//! Each test body runs on a dedicated large-stack thread: the SurrealQL parser
-//! recurses once per expression, and the substrate's statements (candidate
-//! subqueries, graph-annotated hydration, object envelopes) overflow a default
-//! test-thread stack on Windows — the same reason [`SurrealEngine::open`] applies
-//! the schema on a 64 MB thread.
-
 use std::future::Future;
 
 use phoenix_storage_surrealdb::engine::{value, SurrealEngine};
@@ -23,7 +11,6 @@ const OWNER: &str = "substrate-owner";
 const OTHER_OWNER: &str = "substrate-intruder";
 const DIMENSION: usize = 384;
 
-/// Run one async test body on a big-stack thread with its own current-thread runtime.
 fn substrate_test<F, Fut>(body: F)
 where
     F: FnOnce() -> Fut + Send + 'static,
@@ -43,9 +30,6 @@ where
         .expect("test body panicked");
 }
 
-/// Open the substrate over a fresh in-memory engine — THROUGH the memory
-/// repository's accessor, which is the path plugins take — and apply the
-/// substrate DDL a second time to prove it is idempotent.
 async fn substrate() -> MemorySubstrate {
     let engine = SurrealEngine::open_in_memory().await.unwrap();
     let store = SurrealMemoryStore::new(engine);
@@ -54,18 +38,15 @@ async fn substrate() -> MemorySubstrate {
     substrate
 }
 
-/// An assertion from the test owner, with the plan's defaults.
 fn request(content: &str) -> RememberRequest {
     RememberRequest::new(OWNER, content)
 }
 
-/// The crate's deterministic local embedder (the same one the substrate writes).
 fn embed(text: &str) -> Vec<f32> {
     assert_eq!(HashingEmbedding::DEFAULT_DIMENSIONS, DIMENSION);
     HashingEmbedding::default().embed_sync(text)
 }
 
-/// A vector-only recall: no text, all weight on the HNSW similarity signal.
 fn vector_only(content: &str) -> RecallQuery {
     RecallQuery {
         weights: RecallWeights {
@@ -77,14 +58,11 @@ fn vector_only(content: &str) -> RecallQuery {
     }
 }
 
-/// An RFC3339 timestamp `hours` from now.
 fn rfc3339(hours: i64) -> String {
     (chrono::Utc::now() + chrono::Duration::hours(hours))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// Strip the `table:` prefix and the `<...>` escaping the engine adds when a
-/// record id is stringified, leaving Phoenix's own key.
 fn record_key(raw: &str) -> String {
     raw.split_once(':')
         .map(|(_, key)| key)
@@ -94,10 +72,6 @@ fn record_key(raw: &str) -> String {
         .trim_matches('`')
         .to_string()
 }
-
-// ---------------------------------------------------------------------------
-// The write paths
-// ---------------------------------------------------------------------------
 
 #[test]
 fn remember_stamps_the_plan_defaults() {
@@ -123,14 +97,10 @@ fn remember_stamps_the_plan_defaults() {
         assert_eq!(record.state, "active");
         assert_eq!(record.success_count, 0);
         assert_eq!(record.fail_count, 0);
-        // The tri-temporal stamps: asserted and valid from the write moment,
-        // never expired yet.
         assert!(record.asserted_at.is_some());
         assert!(record.valid_from.is_some());
         assert!(record.valid_until.is_none());
         assert!(record.created_at.is_some());
-        // The substrate's own HNSW column is populated (and so is the derived
-        // `memory_vector` row, so the pre-substrate reads keep working).
         let embedding = record.embedding.expect("the record carries its embedding");
         assert_eq!(embedding.len(), DIMENSION);
     });
@@ -159,13 +129,11 @@ fn calibration_gate_writes_uncertainty_and_never_overwrites() {
     substrate_test(|| async {
         let substrate = substrate().await;
 
-        // A confident belief lands active.
         let belief_id = substrate
             .remember(&request("the release channel is stable"))
             .await
             .unwrap();
 
-        // A below-floor assertion is stored as uncertainty, not as a belief.
         let mut doubtful = request("maybe the release channel is canary");
         doubtful.confidence = CALIBRATION_FLOOR - 0.05;
         let doubtful_id = substrate.remember(&doubtful).await.unwrap();
@@ -181,10 +149,8 @@ fn calibration_gate_writes_uncertainty_and_never_overwrites() {
             .unwrap();
         assert_eq!(doubtful_record.state, "uncertain");
         assert_eq!(doubtful_record.category, "uncertainty");
-        // The pillar stays: it records provenance, not belief status.
         assert_eq!(doubtful_record.pillar, "experiential");
 
-        // And the confident belief is untouched by the gated write.
         let belief = substrate
             .get_record(OWNER, &belief_id)
             .await
@@ -193,8 +159,6 @@ fn calibration_gate_writes_uncertainty_and_never_overwrites() {
         assert_eq!(belief.state, "active");
         assert_eq!(belief.category, "knowledge");
 
-        // The boundary: exactly AT the floor the gate does not fire (it is a
-        // strict `<`), just below it the gate fires.
         let mut at_floor = request("the floor boundary probe");
         at_floor.confidence = CALIBRATION_FLOOR;
         let at_floor_id = substrate.remember(&at_floor).await.unwrap();
@@ -215,14 +179,12 @@ fn reconcile_authoritative_vs_experiential_writes_an_uncertainty_record() {
     substrate_test(|| async {
         let substrate = substrate().await;
 
-        // The authoritative belief: the uploaded manual says one thing.
         let mut authoritative = request("the coolant capacity is 6.2 liters");
         authoritative.pillar = "authoritative".to_string();
         authoritative.confidence = 0.95;
         authoritative.about = Some("coolant-capacity".to_string());
         let existing_id = substrate.remember(&authoritative).await.unwrap();
 
-        // The experiential observation disagrees.
         let mut experiential = request("the coolant capacity looked like 7 liters");
         experiential.pillar = "experiential".to_string();
         experiential.confidence = 0.7;
@@ -236,7 +198,6 @@ fn reconcile_authoritative_vs_experiential_writes_an_uncertainty_record() {
             outcome.mode,
             phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Uncertainty
         );
-        // BOTH assertions stand.
         let existing = substrate
             .get_record(OWNER, &existing_id)
             .await
@@ -252,9 +213,6 @@ fn reconcile_authoritative_vs_experiential_writes_an_uncertainty_record() {
         assert_eq!(new_record.state, "active");
         assert_eq!(new_record.pillar, "experiential");
 
-        // A separate uncertainty record links both through `uncertain_about`
-        // edges — one edge to each side, `supersedes` unset (a conflict
-        // replaces nothing).
         let uncertainty_id = outcome
             .uncertainty_record_id
             .expect("the uncertainty record");
@@ -294,7 +252,6 @@ fn reconcile_same_stream_supersedes() {
     substrate_test(|| async {
         let substrate = substrate().await;
 
-        // Both sides experiential: the new observation replaces the old one.
         let mut first = request("the build takes about four minutes");
         first.pillar = "experiential".to_string();
         first.confidence = 0.7;
@@ -315,7 +272,6 @@ fn reconcile_same_stream_supersedes() {
         );
         assert!(outcome.uncertainty_record_id.is_none());
 
-        // The forward chain on the new record.
         let new_record = substrate
             .get_record(OWNER, &outcome.new_record_id)
             .await
@@ -324,7 +280,6 @@ fn reconcile_same_stream_supersedes() {
         assert_eq!(new_record.state, "active");
         assert_eq!(new_record.supersedes.as_deref(), Some(existing_id.as_str()));
 
-        // The old record is closed tri-temporally, never deleted.
         let old_record = substrate
             .get_record(OWNER, &existing_id)
             .await
@@ -345,7 +300,6 @@ fn reconcile_below_floor_leaves_the_existing_record_alone() {
         first.confidence = 0.8;
         let existing_id = substrate.remember(&first).await.unwrap();
 
-        // A whisper contradicts it; below the floor it replaces nothing.
         let mut whisper = request("someone said the staging cluster runs nomad");
         whisper.pillar = "experiential".to_string();
         whisper.confidence = 0.1;
@@ -379,7 +333,6 @@ fn supersede_builds_the_chain_and_the_gate_blocks_it() {
     substrate_test(|| async {
         let substrate = substrate().await;
 
-        // The chain: new record -> supersedes -> old record, old closed.
         let old_id = substrate
             .remember(&request("the quota is 100 requests per minute"))
             .await
@@ -400,8 +353,6 @@ fn supersede_builds_the_chain_and_the_gate_blocks_it() {
         assert_eq!(old_record.state, "superseded");
         assert!(old_record.valid_until.is_some());
 
-        // The gate: a below-floor replacement is written as uncertainty and
-        // NOTHING is chained — the old record stays active.
         let anchor_id = substrate
             .remember(&request("the retry budget is five per hour"))
             .await
@@ -441,8 +392,6 @@ fn corroborate_writes_separate_provenance_and_promotes() {
             .await
             .unwrap();
 
-        // Two agents corroborate; one of them twice. Corroboration writes a
-        // SEPARATE provenance record per event — never a merge.
         let first = substrate
             .corroborate(OWNER, &target_id, "agent-a")
             .await
@@ -457,22 +406,17 @@ fn corroborate_writes_separate_provenance_and_promotes() {
             .unwrap();
         assert_ne!(first, second);
 
-        // DISTINCT agents count once each.
         let count = substrate
             .corroboration_count(OWNER, &target_id)
             .await
             .unwrap();
         assert_eq!(count, 2);
 
-        // The provenance records carry the corroborated content verbatim and
-        // the corroboration stamp.
         let provenance = substrate.get_record(OWNER, &first).await.unwrap().unwrap();
         assert_eq!(provenance.content, "the incident bridge is on channel 7");
         assert_eq!(provenance.source_kind.as_deref(), Some("corroboration"));
         assert_eq!(provenance.source_ref.as_deref(), Some(target_id.as_str()));
 
-        // Promotion to `authoritative` happens only when DISTINCT-agent
-        // corroboration crosses the threshold.
         let promoted = substrate
             .promote_if_corroborated(OWNER, &target_id, 2)
             .await
@@ -485,7 +429,6 @@ fn corroborate_writes_separate_provenance_and_promotes() {
             .unwrap();
         assert_eq!(record.pillar, "authoritative");
 
-        // A higher threshold than the distinct count changes nothing.
         let not_promoted = substrate
             .promote_if_corroborated(OWNER, &target_id, 3)
             .await
@@ -493,10 +436,6 @@ fn corroborate_writes_separate_provenance_and_promotes() {
         assert!(!not_promoted);
     });
 }
-
-// ---------------------------------------------------------------------------
-// The trace layer and forgetting
-// ---------------------------------------------------------------------------
 
 #[test]
 fn trace_recall_feeds_reinforcement() {
@@ -528,8 +467,6 @@ fn trace_recall_feeds_reinforcement() {
             .await
             .unwrap();
 
-        // Two traces inside the window; a tight window still counts them (the
-        // traces just happened), and the untraced record stays at zero.
         assert_eq!(
             substrate
                 .reinforcement(OWNER, &traced, "30d")
@@ -565,10 +502,8 @@ fn forget_soft_deletes_and_recall_excludes() {
             .unwrap();
 
         assert!(substrate.forget(OWNER, &forgotten_id).await.unwrap());
-        // Forgetting twice is a no-op.
         assert!(!substrate.forget(OWNER, &forgotten_id).await.unwrap());
 
-        // Soft delete: the record survives with its state and expiry stamped.
         let forgotten = substrate
             .get_record(OWNER, &forgotten_id)
             .await
@@ -581,7 +516,6 @@ fn forget_soft_deletes_and_recall_excludes() {
             "the lighthouse keeper logbook is missing"
         );
 
-        // The hybrid recall excludes forgotten records.
         let hits = substrate
             .recall_hybrid(&vector_only("the lighthouse keeper logbook is missing"))
             .await
@@ -609,8 +543,6 @@ fn stale_lists_only_unreinforced_records() {
             .await
             .unwrap();
 
-        // Both are older than a timestamp one hour in the future and neither
-        // has been recalled: both are stale.
         let older_than = rfc3339(1);
         let stale = substrate.stale(OWNER, &older_than, 0).await.unwrap();
         let ids: Vec<&str> = stale
@@ -620,8 +552,6 @@ fn stale_lists_only_unreinforced_records() {
         assert!(ids.contains(&reinforced_id.as_str()));
         assert!(ids.contains(&stale_id.as_str()));
 
-        // Reinforce one; with a minimum reinforcement of one, only the
-        // unreinforced record remains a candidate.
         substrate
             .trace_recall(OWNER, &reinforced_id, None, "export schedule", 0)
             .await
@@ -642,10 +572,6 @@ fn stale_lists_only_unreinforced_records() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// The one-query hybrid recall (plan §3)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn hybrid_recall_orders_by_similarity_then_text() {
     substrate_test(|| async {
@@ -659,10 +585,6 @@ fn hybrid_recall_orders_by_similarity_then_text() {
             .await
             .unwrap();
 
-        // Vector-only: the record whose embedding is the query vector itself
-        // is first, scores stay inside [0, 1], and they descend. A perfect
-        // similarity of 1.0 lands at ~0.775, not 1.0: the plan §3 trust/
-        // confidence prior (0.5 + 0.25*0.6 + 0.25*0.5) scales the blend.
         let hits = substrate
             .recall_hybrid(&vector_only("xylophone rehearsal notes"))
             .await
@@ -678,7 +600,6 @@ fn hybrid_recall_orders_by_similarity_then_text() {
         assert_eq!(hit.pillar, "experiential");
         assert_eq!(hit.category, "knowledge");
 
-        // Text-only: the BM25 half finds the distinct term.
         let mut query = RecallQuery::new(OWNER, "kumquat", Vec::new());
         query.weights = RecallWeights {
             vector: 0.0,
@@ -690,8 +611,6 @@ fn hybrid_recall_orders_by_similarity_then_text() {
         assert_eq!(hits[0].record_id, text_match);
         assert!(hits[0].text.contains("kumquat"));
 
-        // Both halves: the defaults (0.6 vector / 0.3 text / 0.1 graph) put
-        // the semantic match first while the lexical hit still surfaces.
         let query = RecallQuery::new(OWNER, "kumquat", embed("xylophone rehearsal notes"));
         let hits = substrate.recall_hybrid(&query).await.unwrap();
         assert!(hits.iter().any(|hit| hit.record_id == vector_match));
@@ -706,16 +625,13 @@ fn hybrid_recall_excludes_uncertainty_forgotten_and_provenance() {
         let content = "ferrous magnetic alloys resist corrosion";
         let active_id = substrate.remember(&request(content)).await.unwrap();
 
-        // An uncertainty record with the same content: excluded unless asked.
         let mut doubtful = request(content);
         doubtful.confidence = 0.1;
         let uncertain_id = substrate.remember(&doubtful).await.unwrap();
 
-        // A forgotten record with the same content: always excluded.
         let forgotten_id = substrate.remember(&request(content)).await.unwrap();
         substrate.forget(OWNER, &forgotten_id).await.unwrap();
 
-        // A corroboration provenance record: evidence, never an assertion.
         let provenance_id = substrate
             .corroborate(OWNER, &active_id, "agent-a")
             .await
@@ -743,8 +659,6 @@ fn hybrid_recall_excludes_uncertainty_forgotten_and_provenance() {
             "provenance is evidence, not a hit"
         );
 
-        // Asked for, uncertainty surfaces (the forgotten record and the
-        // provenance row stay hidden: their state/kind filters are absolute).
         let mut query = vector_only(content);
         query.include_uncertain = true;
         let hits = substrate.recall_hybrid(&query).await.unwrap();
@@ -779,7 +693,6 @@ fn hybrid_recall_is_scoped_by_owner_workspace_and_project() {
         rival.owner = OTHER_OWNER.to_string();
         let rival_id = substrate.remember(&rival).await.unwrap();
 
-        // Scoped to alpha/p1: only the in-scope record survives.
         let mut query = vector_only("propulsion coolant");
         query.workspace = "alpha".to_string();
         query.project = "p1".to_string();
@@ -793,8 +706,6 @@ fn hybrid_recall_is_scoped_by_owner_workspace_and_project() {
             1
         );
 
-        // Unscoped on the tenancy axes: every record of the owner, and never
-        // the rival owner's.
         let query = vector_only("propulsion coolant");
         let hits = substrate.recall_hybrid(&query).await.unwrap();
         let ids: Vec<&str> = hits.iter().map(|hit| hit.record_id.as_str()).collect();
@@ -803,18 +714,12 @@ fn hybrid_recall_is_scoped_by_owner_workspace_and_project() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Prospective, procedural, hierarchical, and the blackboard
-// ---------------------------------------------------------------------------
-
 #[test]
 fn due_intentions_fire_and_archive() {
     substrate_test(|| async {
         let substrate = substrate().await;
         let now = rfc3339(0);
 
-        // A past-due time cue, a future one, and an event cue (whose due
-        // moment is the caller's to define).
         let mut overdue = request("rotate the api keys when the window opens");
         overdue.category = "instructions".to_string();
         overdue.trigger_when = Some(serde_json::json!({ "at": rfc3339(-1), "kind": "time" }));
@@ -830,13 +735,10 @@ fn due_intentions_fire_and_archive() {
         event_cue.trigger_when = Some(serde_json::json!({ "event": "release", "kind": "event" }));
         substrate.remember(&event_cue).await.unwrap();
 
-        // Only the past-due intention is due.
         let due = substrate.due_intentions(OWNER, &now).await.unwrap();
         let ids: Vec<&str> = due.iter().map(|record| record.id.as_str()).collect();
         assert_eq!(ids, vec![overdue_id.as_str()]);
 
-        // Marking it done archives it (soft transition, never a delete), and
-        // it leaves the due list.
         assert!(substrate
             .mark_intention_done(OWNER, &overdue_id)
             .await
@@ -855,7 +757,6 @@ fn due_intentions_fire_and_archive() {
             .await
             .unwrap()
             .is_empty());
-        // The future intention is untouched.
         assert_eq!(
             substrate
                 .get_record(OWNER, &upcoming_id)
@@ -879,12 +780,10 @@ fn due_intentions_derived_then_archived_idempotent() {
         intention.trigger_when = Some(serde_json::json!({ "at": rfc3339(-2), "kind": "time" }));
         let id = substrate.remember(&intention).await.unwrap();
 
-        // 1. Appears in due_intentions
         let due = substrate.due_intentions(OWNER, &now).await.unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].id, id);
 
-        // 2. Transition to 'derived'
         assert!(substrate
             .mark_intention_done_as(OWNER, &id, "derived")
             .await
@@ -900,34 +799,28 @@ fn due_intentions_derived_then_archived_idempotent() {
             Some(true)
         );
 
-        // 3. Leaves due_intentions because state is 'derived'
         assert!(substrate
             .due_intentions(OWNER, &now)
             .await
             .unwrap()
             .is_empty());
 
-        // 4. Repeated call to mark_intention_done_as with 'derived' is idempotent (returns true)
         assert!(substrate
             .mark_intention_done_as(OWNER, &id, "derived")
             .await
             .unwrap());
 
-        // 5. Transition from 'derived' to 'archived' via mark_intention_done
         assert!(substrate.mark_intention_done(OWNER, &id).await.unwrap());
         let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
         assert_eq!(record.state, "archived");
 
-        // 6. Repeated call to mark_intention_done is idempotent (returns true)
         assert!(substrate.mark_intention_done(OWNER, &id).await.unwrap());
 
-        // 7. Calling mark_intention_done_as 'derived' on an archived record returns true (idempotent fallback)
         assert!(substrate
             .mark_intention_done_as(OWNER, &id, "derived")
             .await
             .unwrap());
 
-        // 8. Non-existent record returns false
         assert!(!substrate
             .mark_intention_done_as(OWNER, "missing-id", "derived")
             .await
@@ -965,7 +858,6 @@ fn matching_intentions() {
         tag_req.tags = vec!["tag_hook".to_string()];
         let tag_id = substrate.remember(&tag_req).await.unwrap();
 
-        // Query matching event
         let results = substrate
             .matching_intentions(OWNER, "release_event")
             .await
@@ -973,7 +865,6 @@ fn matching_intentions() {
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![event_id.as_str()]);
 
-        // Query matching event_match.kind
         let results = substrate
             .matching_intentions(OWNER, "deploy.finished")
             .await
@@ -981,7 +872,6 @@ fn matching_intentions() {
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![match_id.as_str()]);
 
-        // Query matching after_milestone
         let results = substrate
             .matching_intentions(OWNER, "m1_complete")
             .await
@@ -989,7 +879,6 @@ fn matching_intentions() {
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![milestone_id.as_str()]);
 
-        // Query matching tags
         let results = substrate
             .matching_intentions(OWNER, "tag_hook")
             .await
@@ -997,14 +886,12 @@ fn matching_intentions() {
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![tag_id.as_str()]);
 
-        // Query with non-matching cue
         let results = substrate
             .matching_intentions(OWNER, "non_existent")
             .await
             .unwrap();
         assert!(results.is_empty());
 
-        // Other owner does not see OWNER's intentions
         let intruder = substrate
             .matching_intentions(OTHER_OWNER, "release_event")
             .await
@@ -1069,7 +956,6 @@ fn write_summary_writes_hierarchical_nodes() {
         assert_eq!(record.covers.as_deref(), Some("2026-10-01/2026-10-31"));
         assert_eq!(record.embedding.as_ref().unwrap().len(), DIMENSION);
 
-        // And the summary is recallable like any other substrate record.
         let hits = substrate
             .recall_hybrid(&vector_only(
                 "October: the migration finished and the pager stayed quiet",
@@ -1136,7 +1022,6 @@ fn blackboard_roundtrip_and_sections() {
             "the tank smells odd"
         );
 
-        // An unposted section reads empty; the other owner sees nothing.
         assert!(substrate
             .blackboard_read(OWNER, "signals")
             .await
@@ -1148,7 +1033,6 @@ fn blackboard_roundtrip_and_sections() {
             .unwrap()
             .is_empty());
 
-        // Direct key read: hit, miss, and owner isolation.
         let direct_refuel = substrate
             .blackboard_read_key(OWNER, "tasks", "refuel")
             .await
@@ -1166,7 +1050,6 @@ fn blackboard_roundtrip_and_sections() {
             .unwrap()
             .is_none());
 
-        // The payload must be a JSON object.
         assert!(substrate
             .blackboard_post(
                 OWNER,
@@ -1191,8 +1074,6 @@ fn subject_lookup_finds_active_records_for_reconciliation() {
         let mut provenance_target = request("the deployment window is tuesday morning too");
         provenance_target.about = Some("deploy-window".to_string());
         let target_id = substrate.remember(&provenance_target).await.unwrap();
-        // A corroboration provenance row copies the subject but is evidence,
-        // not an assertion about it: the lookup excludes it.
         substrate
             .corroborate(OWNER, &target_id, "agent-a")
             .await
@@ -1206,10 +1087,6 @@ fn subject_lookup_finds_active_records_for_reconciliation() {
         assert!(found.iter().all(|record| record.state == "active"));
     });
 }
-
-// ---------------------------------------------------------------------------
-// Spatial payloads and the parametric registry (roadmap §4.3–§4.4)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn spatial_payload_roundtrips_and_validates() {
@@ -1238,7 +1115,6 @@ fn spatial_payload_roundtrips_and_validates() {
         assert_eq!(stored.coordinates, vec![-73.935242, 40.730610]);
         assert_eq!(stored.uncertainty, Some(5.0));
 
-        // A region with three [x, y] vertices validates.
         let region = SpatialPayload {
             kind: "region".to_string(),
             frame: None,
@@ -1262,7 +1138,6 @@ fn spatial_payload_roundtrips_and_validates() {
             "region"
         );
 
-        // Malformed geometry is rejected before it reaches the database.
         let bad_kind = SpatialPayload {
             kind: "circle".to_string(),
             ..SpatialPayload::default()
@@ -1290,7 +1165,6 @@ fn spatial_payload_roundtrips_and_validates() {
             .await
             .is_err());
 
-        // A path is valid; an under-sized region is not.
         let path = SpatialPayload {
             kind: "path".to_string(),
             coordinates: vec![0.0, 0.0, 1.0, 1.0, 2.0, 0.0],
@@ -1342,8 +1216,6 @@ fn parametric_registry_roundtrips_and_is_owner_scoped() {
         assert_eq!(got.training_method.as_deref(), Some("diffusion"));
         assert!(got.created_at.is_some());
 
-        // Upserting the same record id updates in place; a fresh id is minted
-        // for a blank one.
         row.record_id = id.clone();
         row.version = Some("3.1".to_string());
         let again = substrate.upsert_parametric_registry(&row).await.unwrap();
@@ -1352,7 +1224,6 @@ fn parametric_registry_roundtrips_and_is_owner_scoped() {
         let list = substrate.list_parametric_registry(OWNER, 10).await.unwrap();
         assert!(list.iter().any(|r| r.record_id == id));
 
-        // Owner isolation: the other owner sees nothing and cannot delete it.
         assert!(substrate
             .get_parametric_registry(OTHER_OWNER, &id)
             .await
@@ -1368,7 +1239,6 @@ fn parametric_registry_roundtrips_and_is_owner_scoped() {
             .await
             .unwrap());
 
-        // The owner can delete it.
         assert!(substrate
             .delete_parametric_registry(OWNER, &id)
             .await

@@ -1,5 +1,3 @@
-//! Bot profiles, swarm plans, dispatch budgets, and workforce event record types.
-
 use crate::store::TaskRow;
 use phoenix_core::Budget;
 use serde::{Deserialize, Serialize};
@@ -36,11 +34,6 @@ pub struct BotRow {
     pub archived_at: Option<String>,
 }
 
-/// A change to a bot profile.
-///
-/// The patch is the bot's vocabulary, so it is declared once, in the kernel,
-/// next to the bot's state machine. The storage layer writes the patch the
-/// plugin sent, so the two must be the same type.
 pub use phoenix_core::BotPatch;
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,7 +188,6 @@ pub struct AgentMessageRow {
     pub content: String,
     pub payload: String,
     pub correlation_id: Option<String>,
-    /// The group room the message was posted in, when it has one.
     pub group_id: Option<String>,
     pub reply_to: Option<String>,
     pub pinned: bool,

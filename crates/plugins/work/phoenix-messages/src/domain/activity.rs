@@ -1,5 +1,3 @@
-//! Room activity log model.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

@@ -1,16 +1,10 @@
-//! HTTP/SSE surface for Phoenix Durable, mounted under `/api/durable/*`.
 #![allow(unused_imports, unused_mut, dead_code)]
-//!
-//! The router state is just `Arc<Harness>`; routes are registered into the
-//! existing `phoenix-api` transport via its `Extras` seam, matching the
-//! existing auth/token model.
 
 pub mod routes;
 
 use phoenix_durable_core::Harness;
 use std::sync::Arc;
 
-/// Shared state for the durable API routes.
 #[derive(Clone)]
 pub struct DurableState {
     pub harness: Arc<Harness>,

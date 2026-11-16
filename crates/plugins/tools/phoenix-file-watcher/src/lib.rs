@@ -1,6 +1,3 @@
-//! Watches subscribed files or directories and routes coarse-grained change
-//! notifications to the subscribers that own matching watched paths.
-
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,18 +23,13 @@ use tokio::time::sleep_until;
 use tracing::warn;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// Coalesced file change notification for a subscriber.
 pub struct FileWatcherEvent {
-    /// Changed paths delivered in sorted order with duplicates removed.
     pub paths: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-/// Path subscription registered by a [`FileWatcherSubscriber`].
 pub struct WatchPath {
-    /// Root path to watch.
     pub path: PathBuf,
-    /// Whether events below `path` should match recursively.
     pub recursive: bool,
 }
 
@@ -55,47 +47,26 @@ struct SubscriberState {
     tx: WatchSender,
 }
 
-/// Immutable per-subscriber watch identity.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SubscriberWatchKey {
-    /// Original path requested by the subscriber. Notifications are reported
-    /// in this namespace so clients do not see canonicalization artifacts.
     requested: WatchPath,
-    /// Canonical equivalent of `requested` used to match backend events.
-    /// Some backends report canonical paths such as `/private/var/...` even
-    /// when the watch was registered through `/var/...`.
     matched: WatchPath,
 }
 
-/// Mutable per-subscriber watch state.
 struct SubscriberWatchState {
-    /// Existing path passed to the OS watcher and used for ref-counting. This
-    /// is usually `requested`, but missing targets use an existing ancestor.
     actual: WatchPath,
     count: usize,
-    /// Whether the requested path existed the last time an ancestor event was
-    /// handled. This preserves delete notifications for fallback watches.
     last_exists: bool,
-    /// Whether this watch started from a missing path. Such watches normalize
-    /// ancestor create/delete events back to `requested`.
     fallback: bool,
 }
 
-/// Registration-time watch data before it is merged into subscriber state.
-///
-/// The key is stable for unregistering while `actual` may later move closer
-/// to the requested path as missing path components are created.
 #[derive(Clone)]
 struct SubscriberWatchRegistration {
-    /// Immutable subscriber-visible identity for this registration.
     key: SubscriberWatchKey,
-    /// Existing path initially passed to the OS watcher.
     actual: WatchPath,
-    /// Whether registration started from a missing path fallback.
     fallback: bool,
 }
 
-/// Receives coalesced change notifications for a single subscriber.
 pub struct Receiver {
     inner: Arc<ReceiverInner>,
 }
@@ -111,8 +82,6 @@ struct ReceiverInner {
 }
 
 impl Receiver {
-    /// Waits for the next batch of changed paths, or returns `None` once the
-    /// corresponding subscriber has been removed and no more events can arrive.
     pub async fn recv(&mut self) -> Option<FileWatcherEvent> {
         loop {
             let notified = self.inner.notify.notified();
@@ -221,7 +190,6 @@ struct FileWatcherInner {
     watched_paths: HashMap<PathBuf, RecursiveMode>,
 }
 
-/// Coalesces bursts of watch notifications and emits at most once per interval.
 pub struct ThrottledWatchReceiver {
     rx: Receiver,
     interval: Duration,
@@ -229,7 +197,6 @@ pub struct ThrottledWatchReceiver {
 }
 
 impl ThrottledWatchReceiver {
-    /// Creates a throttling wrapper around a raw watcher [`Receiver`].
     pub fn new(rx: Receiver, interval: Duration) -> Self {
         Self {
             rx,
@@ -238,8 +205,6 @@ impl ThrottledWatchReceiver {
         }
     }
 
-    /// Receives the next event, enforcing the configured minimum delay after
-    /// the previous emission.
     pub async fn recv(&mut self) -> Option<FileWatcherEvent> {
         if let Some(next_allowed) = self.next_allowed {
             sleep_until(next_allowed).await;
@@ -253,8 +218,6 @@ impl ThrottledWatchReceiver {
     }
 }
 
-/// Coalesces file watcher notifications that arrive within a fixed debounce
-/// window after the first event in each batch.
 pub struct DebouncedWatchReceiver {
     rx: Receiver,
     interval: Duration,
@@ -262,7 +225,6 @@ pub struct DebouncedWatchReceiver {
 }
 
 impl DebouncedWatchReceiver {
-    /// Creates a debouncing wrapper around a raw watcher [`Receiver`].
     pub fn new(rx: Receiver, interval: Duration) -> Self {
         Self {
             rx,
@@ -271,7 +233,6 @@ impl DebouncedWatchReceiver {
         }
     }
 
-    /// Receives the next debounced event batch.
     pub async fn recv(&mut self) -> Option<FileWatcherEvent> {
         while self.changed_paths.is_empty() {
             self.changed_paths.extend(self.rx.recv().await?.paths);
@@ -296,15 +257,12 @@ impl DebouncedWatchReceiver {
     }
 }
 
-/// Handle used to register watched paths for one logical consumer.
 pub struct FileWatcherSubscriber {
     id: SubscriberId,
     file_watcher: Arc<FileWatcher>,
 }
 
 impl FileWatcherSubscriber {
-    /// Registers the provided paths for this subscriber and returns an RAII
-    /// guard that unregisters them on drop.
     pub fn register_paths(&self, watched_paths: Vec<WatchPath>) -> WatchRegistration {
         let watched_paths = dedupe_watched_paths(watched_paths)
             .into_iter()
@@ -343,7 +301,6 @@ impl Drop for FileWatcherSubscriber {
     }
 }
 
-/// RAII guard for a set of active path registrations.
 pub struct WatchRegistration {
     registration_succeeded: bool,
     file_watcher: std::sync::Weak<FileWatcher>,
@@ -352,7 +309,6 @@ pub struct WatchRegistration {
 }
 
 impl WatchRegistration {
-    /// Whether all required OS watches registered successfully at creation time.
     pub fn registration_succeeded(&self) -> bool {
         self.registration_succeeded
     }
@@ -377,15 +333,12 @@ impl Drop for WatchRegistration {
     }
 }
 
-/// Multi-subscriber file watcher built on top of `notify`.
 pub struct FileWatcher {
     inner: Option<Arc<Mutex<FileWatcherInner>>>,
     state: Arc<RwLock<WatchState>>,
 }
 
 impl FileWatcher {
-    /// Creates a live filesystem watcher and starts its background event loop
-    /// on the current Tokio runtime.
     pub fn new() -> notify::Result<Self> {
         let (raw_tx, raw_rx) = mpsc::unbounded_channel();
         let raw_tx_clone = raw_tx;
@@ -405,8 +358,6 @@ impl FileWatcher {
         Ok(file_watcher)
     }
 
-    /// Creates an inert watcher that only supports test-driven synthetic
-    /// notifications.
     pub fn noop() -> Self {
         Self {
             inner: None,
@@ -414,8 +365,6 @@ impl FileWatcher {
         }
     }
 
-    /// Adds a new subscriber and returns both its registration handle and its
-    /// dedicated event receiver.
     pub fn add_subscriber(self: &Arc<Self>) -> (FileWatcherSubscriber, Receiver) {
         let (tx, rx) = watch_channel();
         let mut state = self
@@ -477,14 +426,13 @@ impl FileWatcher {
                 .entry(actual.path.clone())
                 .or_default();
             let previous_mode = counts.effective_mode();
-            counts.increment(actual.recursive, /*amount*/ 1);
+            counts.increment(actual.recursive,  1);
             let next_mode = counts.effective_mode();
             if previous_mode != next_mode {
                 self.reconfigure_watch(&actual.path, next_mode, &mut inner_guard);
             }
         }
 
-        // Registration remains best-effort. Check that every requested path has an OS watch.
         let Some(inner) = &self.inner else {
             return false;
         };
@@ -537,7 +485,7 @@ impl FileWatcher {
                 continue;
             };
             let previous_mode = counts.effective_mode();
-            counts.decrement(actual.recursive, /*amount*/ 1);
+            counts.decrement(actual.recursive,  1);
             let next_mode = counts.effective_mode();
             if counts.is_empty() {
                 state.path_ref_counts.remove(&actual.path);
@@ -673,8 +621,6 @@ impl FileWatcher {
         }
     }
 
-    // Bridge `notify`'s callback-based events into the Tokio runtime and
-    // notify the matching subscribers.
     fn spawn_event_loop(&self, mut raw_rx: mpsc::UnboundedReceiver<notify::Result<Event>>) {
         if let Ok(handle) = Handle::try_current() {
             let state = Arc::clone(&self.state);
@@ -809,12 +755,6 @@ fn dedupe_watched_paths(mut watched_paths: Vec<WatchPath>) -> Vec<WatchPath> {
     watched_paths
 }
 
-/// Returns the actual OS watch path and canonical match path for a request.
-///
-/// Missing targets are watched non-recursively through the nearest existing
-/// directory ancestor. As path components appear, the actual watch is moved
-/// closer to the requested path so broad recursive ancestor watches are never
-/// needed.
 fn actual_watch_path(requested: &WatchPath) -> (WatchPath, WatchPath, bool) {
     if requested.path.exists() {
         let matched_path = requested
@@ -855,11 +795,6 @@ fn actual_watch_path(requested: &WatchPath) -> (WatchPath, WatchPath, bool) {
     (requested.clone(), requested.clone(), false)
 }
 
-/// Converts one raw backend event path into the subscriber-visible path.
-///
-/// Matching first uses the canonical path namespace reported by many OS
-/// backends, then falls back to the originally requested namespace for
-/// synthetic tests and backends that preserve the input spelling.
 fn changed_path_for_event(
     subscriber_watch: &SubscriberWatchKey,
     subscriber_watch_state: &mut SubscriberWatchState,
@@ -884,8 +819,6 @@ fn changed_path_for_event(
     )
 }
 
-/// Applies the watch matching rules in one path namespace and maps any emitted
-/// path back into the subscriber's requested namespace.
 fn changed_path_for_matched_path(
     subscriber_watch: &SubscriberWatchKey,
     subscriber_watch_state: &mut SubscriberWatchState,

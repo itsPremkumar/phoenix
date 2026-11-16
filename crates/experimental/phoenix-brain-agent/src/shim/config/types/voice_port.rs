@@ -1,21 +1,6 @@
-//! Carry migration 2's provider enablement into the format-preserving
-//! write (#1399).
-//!
-//! `migrate_if_needed` computes the `[voice]` to `providers.stt.*` /
-//! `providers.tts.*` migration on a `toml::Value` document, then writes the
-//! file through a separate `toml_edit` document so comments and ordering
-//! survive. That second document only ever had the `[voice]` table removed
-//! from it: the `enabled`, `model` and `voice` keys the migration set on the
-//! first document never reached disk. A legacy config that said voice was
-//! on came out of the migration with the table gone and nothing enabled,
-//! and the deleted table left no second chance.
-
 const KINDS: [&str; 2] = ["stt", "tts"];
 const ENGINES: [&str; 5] = ["groq", "local", "openai_compatible", "voicebox", "openai"];
 
-/// Copy every scalar under `providers.{stt,tts}.<engine>` from the migrated
-/// value document into the edit document, creating the tables as needed.
-/// Untouched keys already agree, so only the migration's writes change.
 pub(crate) fn port_voice_providers(from: &toml::Value, into: &mut toml_edit::DocumentMut) {
     for kind in KINDS {
         let Some(engines) = from

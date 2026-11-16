@@ -1,5 +1,3 @@
-//! Three-Way Prompt Diff Engine (Saved vs Old Default vs New Default).
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +19,6 @@ pub struct PromptDiffResult {
 pub struct PromptDiffEngine;
 
 impl PromptDiffEngine {
-    /// Compares a section's current customized text against the new default and base default.
     pub fn compute_diff(
         section_key: &str,
         current_text: &str,
@@ -40,7 +37,6 @@ impl PromptDiffEngine {
 
         if let Some(base) = base_default_text {
             if base != new_default_text && current_text != base {
-                // Both customized AND the underlying default has changed!
                 return PromptDiffResult {
                     section_key: section_key.to_string(),
                     status: DiffStatus::DefaultUpdated,

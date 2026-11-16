@@ -1,9 +1,3 @@
-//! Proxy environment variables injected into sandboxed children.
-//!
-//! Values and key list follow the Codex network-proxy surface so ordinary tooling (npm, pip,
-//! cargo, docker clients, node) routes through the Phoenix proxy without configuration.
-
-/// Keys that receive the HTTP proxy URL.
 pub const PROXY_URL_ENV_KEYS: &[&str] = &[
     "HTTP_PROXY",
     "HTTPS_PROXY",
@@ -23,11 +17,9 @@ pub const PROXY_URL_ENV_KEYS: &[&str] = &[
     "DOCKER_HTTPS_PROXY",
 ];
 
-/// `NO_PROXY` value used when loopback/private destinations stay reachable.
 pub const DEFAULT_NO_PROXY_VALUE: &str =
     "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
 
-/// Build the environment additions for a child that must route through `http_url`.
 pub fn proxy_env(
     http_url: &str,
     socks_url: Option<&str>,
@@ -51,8 +43,6 @@ pub fn proxy_env(
         push(key, value);
         push(&key.to_ascii_lowercase(), value);
     }
-    // npm reads its lowercased variables case-sensitively on some platforms; the lowercasing
-    // pass above already produced `npm_config_*` and `ws_proxy`/`wss_proxy`.
 
     let no_proxy = if allow_local_binding {
         DEFAULT_NO_PROXY_VALUE

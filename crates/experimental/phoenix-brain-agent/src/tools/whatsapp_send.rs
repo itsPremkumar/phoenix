@@ -1,10 +1,3 @@
-//! WhatsApp Send Tool
-//!
-//! Agent-callable tool for full WhatsApp control: send, reply, delete,
-//! send photos/documents/audio/video/stickers, locations, contacts,
-//! reactions, polls, typing indicators, and read receipts.
-//! Uses the shared `WhatsAppState` to access the connected client.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use crate::shim::channels::whatsapp::WhatsAppState;
@@ -18,7 +11,6 @@ use std::sync::Arc;
 use wacore_binary::JidExt;
 use wacore_binary::jid::Jid;
 
-/// Tool for comprehensive WhatsApp control (14 actions).
 pub struct WhatsAppSendTool {
     whatsapp_state: Arc<WhatsAppState>,
     config_rx: tokio::sync::watch::Receiver<Config>,
@@ -36,11 +28,6 @@ impl WhatsAppSendTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Extract a required non-empty string param, returning ToolResult::error on failure.
 #[allow(clippy::result_large_err)]
 pub(crate) fn get_str<'a>(input: &'a Value, key: &str) -> std::result::Result<&'a str, ToolResult> {
     match input.get(key).and_then(|v| v.as_str()) {
@@ -51,12 +38,10 @@ pub(crate) fn get_str<'a>(input: &'a Value, key: &str) -> std::result::Result<&'
     }
 }
 
-/// Extract an optional f64 param.
 pub(crate) fn get_f64(input: &Value, key: &str) -> Option<f64> {
     input.get(key).and_then(|v| v.as_f64())
 }
 
-/// Macro to early-return Ok(err_result) when a param helper returns Err.
 macro_rules! pget {
     ($expr:expr) => {
         match $expr {
@@ -66,19 +51,6 @@ macro_rules! pget {
     };
 }
 
-/// Pace one non-text send through the shared #1407 budget.
-///
-/// #1407 landed covering `send` and `reply` only, so every media send, poll
-/// and reaction went straight to the wire and the budget under-counted by
-/// however many of those a turn made. They cannot use `gate`: that parks an
-/// over-cap send in a queue holding `{ jid, text }`, and the drainer replays
-/// it as plain text, which would deliver a photo's caption as a bare message
-/// and drop the image. So these pace on the bucket and, under a saturated
-/// daily cap, refuse and tell the agent rather than pretending to have sent.
-///
-/// Gates the actions that DELIVER A MESSAGE. Receipts, presence and account
-/// operations (typing, mark_read, delete, pin, block, profile) are not
-/// messages and are not charged to a message budget.
 macro_rules! gate_send {
     ($self:expr, $jid_str:expr, $what:expr) => {{
         let (cfg, owner) = {
@@ -103,7 +75,6 @@ macro_rules! gate_send {
     }};
 }
 
-/// Resolve the WhatsApp client, returning an error if not connected.
 #[allow(clippy::result_large_err)]
 async fn get_client(
     whatsapp_state: &WhatsAppState,
@@ -117,8 +88,6 @@ async fn get_client(
     })
 }
 
-/// Resolve target JID from `phone` param, originating session, or owner fallback,
-/// with allowlist check.
 #[allow(clippy::result_large_err)]
 pub(crate) async fn resolve_jid(
     input: &Value,
@@ -192,10 +161,6 @@ pub(crate) async fn resolve_jid(
     }
 }
 
-/// Prefix outgoing text with the channel attribution header. Shared by the
-/// send and reply paths so persisted history carries ONE consistent format
-/// for every agent-authored message (#1490-E: reply persisted bare text
-/// while send persisted the tagged form).
 pub(crate) fn tag_with_header(message: &str) -> String {
     format!(
         "{}\n\n{}",
@@ -204,17 +169,10 @@ pub(crate) fn tag_with_header(message: &str) -> String {
     )
 }
 
-/// Concatenate the chunks that actually left. `split_message` returns
-/// contiguous slices of its input, so the concat is the exact delivered
-/// prefix of the tagged text (#1490-B).
 pub(crate) fn delivered_prefix(delivered: &[&str]) -> String {
     delivered.concat()
 }
 
-/// Error text for a chunked send that died partway: names how many chunks
-/// were delivered (and persisted) vs which one failed, and tells the model
-/// what a retry may and must-not resend (#1490-B; blind retries used to
-/// duplicate chunk 1).
 pub(crate) fn partial_failure_report(total: usize, delivered: usize, err: &str) -> String {
     if delivered == 0 {
         format!(
@@ -230,7 +188,6 @@ pub(crate) fn partial_failure_report(total: usize, delivered: usize, err: &str) 
     }
 }
 
-/// Persist outgoing messages to `channel_messages` for reply-recovery.
 pub(crate) async fn persist_outgoing(jid: &Jid, content: &str) {
     if content.trim().is_empty() {
         return;
@@ -255,7 +212,6 @@ pub(crate) async fn persist_outgoing(jid: &Jid, content: &str) {
     }
 }
 
-/// Read a local file, expanding tilde. Returns (bytes, detected mime, filename).
 #[allow(clippy::result_large_err)]
 async fn read_local_media(
     path: &str,
@@ -278,7 +234,6 @@ async fn read_local_media(
     Ok((bytes, mime, filename))
 }
 
-/// Detect MIME type from file extension.
 pub(crate) fn mime_from_extension(path: &str) -> Option<String> {
     let ext = path.rsplit('.').next()?.to_lowercase();
     match ext.as_str() {
@@ -305,17 +260,8 @@ pub(crate) fn mime_from_extension(path: &str) -> Option<String> {
     }
 }
 
-/// Largest edge of the status thumbnail, in pixels. WhatsApp requires a JPEG
-/// thumbnail alongside an image status; a 32x32 JPEG is a couple of hundred
-/// bytes and is all the client needs for the notification preview, so the
-/// full-resolution bytes go to the CDN untouched.
 pub(crate) const STATUS_THUMBNAIL_MAX_EDGE: u32 = 32;
 
-/// Build the JPEG thumbnail a WhatsApp image status must carry.
-///
-/// Returns `None` when the bytes are not a decodable image (or cannot be
-/// re-encoded), which the caller reports instead of posting a status whose
-/// thumbnail is missing.
 pub(crate) fn make_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(bytes).ok()?;
     let thumb = img.thumbnail(STATUS_THUMBNAIL_MAX_EDGE, STATUS_THUMBNAIL_MAX_EDGE);
@@ -324,57 +270,26 @@ pub(crate) fn make_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-// ---------------------------------------------------------------------------
-// Status fan-out (#2177)
-// ---------------------------------------------------------------------------
-
-/// What one status fan-out actually did, recipient by recipient.
-///
-/// A status goes to a LIST, so a partial result is normal and has to be
-/// reportable: who got it, who the daily cap refused, and whose send failed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct StatusFanOut {
-    /// Recipients that received the status.
     pub sent: Vec<String>,
-    /// Recipients the daily cap refused. Always a tail of the list, because a
-    /// refusal ends the fan-out.
     pub refused: Vec<String>,
-    /// Recipients whose send failed, with the error.
     pub failed: Vec<(String, String)>,
 }
 
 impl StatusFanOut {
-    /// Recipients that did not receive the status.
     fn missed(&self) -> usize {
         self.refused.len() + self.failed.len()
     }
 }
 
-/// The two per-recipient steps of a status fan-out.
-///
-/// Split out of the dispatch arm so the pacing and the cap accounting can be
-/// exercised without a WhatsApp connection: the arm supplies a live sink, a
-/// test supplies a recorder.
 #[async_trait]
 pub(crate) trait StatusSink {
-    /// Charge one slot of the shared #1407 budget for `jid`.
-    ///
-    /// `false` means the daily cap refused this recipient. Charging happens
-    /// per recipient, immediately before that recipient's send, so a refusal
-    /// can never spend a slot on a status that was not delivered.
     async fn charge(&mut self, jid: &Jid) -> bool;
 
-    /// Deliver the status to exactly this recipient.
     async fn deliver(&mut self, jid: &Jid) -> std::result::Result<(), String>;
 }
 
-/// Post one status per recipient, pacing between the sends (#2177).
-///
-/// The old shape charged and slept once per recipient and then posted a single
-/// status for the whole list, so every recipient got it at the same instant
-/// after one delay, and a cap hit part-way through spent the earlier slots on
-/// nothing. Here the charge and the send belong to the same recipient and the
-/// sleep sits between two sends.
 pub(crate) async fn fan_out_status<S: StatusSink>(
     sink: &mut S,
     jids: &[Jid],
@@ -386,9 +301,6 @@ pub(crate) async fn fan_out_status<S: StatusSink>(
             tokio::time::sleep(pace).await;
         }
         if !sink.charge(jid).await {
-            // The cap is empty: the rest cannot be charged either, so report
-            // them instead of sleeping through recipients that will not get
-            // anything.
             out.refused
                 .extend(jids[i..].iter().map(std::string::ToString::to_string));
             break;
@@ -401,11 +313,6 @@ pub(crate) async fn fan_out_status<S: StatusSink>(
     out
 }
 
-/// The report for a finished status fan-out.
-///
-/// Success only when every recipient got the status; a partial run says how
-/// many landed and names the ones a retry still owes, and a run that delivered
-/// nothing is an error that says a status cannot ride the text queue.
 pub(crate) fn status_report(
     kind: &str,
     total: usize,
@@ -432,7 +339,6 @@ pub(crate) fn status_report(
     ))
 }
 
-/// The "who did not get it, and why" clause shared by both report shapes.
 fn describe_status_misses(out: &StatusFanOut) -> String {
     let mut parts = Vec::new();
     if !out.refused.is_empty() {
@@ -457,22 +363,17 @@ fn describe_status_misses(out: &StatusFanOut) -> String {
     parts.join("")
 }
 
-/// The payload of a status, prepared once and delivered per recipient.
 enum StatusPayload {
     Text {
         body: String,
     },
     Image {
-        /// Boxed: `UploadResponse` is 232 bytes and would make every `Text`
-        /// status pay for it.
         upload: Box<whatsapp_rust::upload::UploadResponse>,
         thumbnail: Vec<u8>,
         caption: Option<String>,
     },
 }
 
-/// Live [`StatusSink`]: charges the real rate limiter and sends through the
-/// connected client.
 struct LiveStatusSink<'a> {
     tool: &'a WhatsAppSendTool,
     client: &'a whatsapp_rust::client::Client,
@@ -534,8 +435,6 @@ impl StatusSink for LiveStatusSink<'_> {
     }
 }
 
-/// Upload media to WhatsApp servers and return the upload response.
-/// Uses the same pattern as the WhatsApp handler.
 #[allow(clippy::result_large_err)]
 async fn upload_media(
     client: &whatsapp_rust::client::Client,
@@ -552,7 +451,6 @@ async fn upload_media(
         .map_err(|e| ToolResult::error(format!("Media upload failed: {}", e)))
 }
 
-/// Build a vCard string from name and phone number.
 pub(crate) fn build_vcard(name: &str, phone: &str) -> String {
     format!(
         "BEGIN:VCARD\nVERSION:3.0\nFN:{}\nTEL;TYPE=CELL:{}\nEND:VCARD",
@@ -560,13 +458,6 @@ pub(crate) fn build_vcard(name: &str, phone: &str) -> String {
     )
 }
 
-/// Parse a newsletter (channel) target for `post_newsletter` (#1827).
-///
-/// A channel JID is `120363...@newsletter`. That suffix is what the send path
-/// branches on: `whatsapp-rust` builds a plaintext SMAX stanza for it and
-/// rejects the encrypted path. A phone JID or a bare invite code is therefore
-/// refused here rather than handed to `send_message`, where it would silently
-/// take the DM path and deliver somewhere nobody asked for.
 pub(crate) fn newsletter_jid(raw: &str) -> std::result::Result<Jid, String> {
     let jid: Jid = raw
         .parse()
@@ -580,13 +471,6 @@ pub(crate) fn newsletter_jid(raw: &str) -> std::result::Result<Jid, String> {
     Ok(jid)
 }
 
-/// The proto a `post_newsletter` call puts on the wire (#1827).
-///
-/// A post is text, an image, or an image with a caption: the same shape a
-/// status takes, so `message` doubles as the caption when `media_path` is
-/// given. A post carrying neither is refused here rather than published as an
-/// empty channel update. Kept out of the dispatch arm so the proto shape is
-/// unit-testable without a live connection.
 pub(crate) fn build_post(
     text: Option<&str>,
     image: Option<waproto::whatsapp::message::ImageMessage>,
@@ -612,10 +496,6 @@ pub(crate) fn build_post(
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tool implementation
-// ---------------------------------------------------------------------------
 
 #[async_trait]
 impl Tool for WhatsAppSendTool {
@@ -793,7 +673,6 @@ impl Tool for WhatsAppSendTool {
         let client = pget!(get_client(&self.whatsapp_state).await);
 
         match action.as_str() {
-            // ── send ─────────────────────────────────────────────────────────
             "send" => {
                 let message = match input.get("message").and_then(|v| v.as_str()) {
                     Some(m) if !m.is_empty() => m.to_string(),
@@ -813,15 +692,11 @@ impl Tool for WhatsAppSendTool {
                     .await
                 );
 
-                // Convert markdown to WhatsApp format and prepend agent header
                 let message = crate::utils::slack_fmt::markdown_to_mrkdwn(&message);
                 let tagged = tag_with_header(&message);
                 let chunks = crate::channels::whatsapp::handler::split_message(&tagged, 4000);
                 let total = chunks.len();
                 let mut delivered: Vec<&str> = Vec::with_capacity(total);
-                // #1407: pace sends through the shared limiter; over-cap
-                // chunks park FIFO for the drainer (queued text must NOT
-                // be resent by the model). Owner-bound sends bypass.
                 let (rl_cfg, rl_owner) = {
                     let wa = &self.config_rx.borrow().channels.whatsapp;
                     (
@@ -829,9 +704,6 @@ impl Tool for WhatsAppSendTool {
                         wa.is_owner(jid_str.split('@').next().unwrap_or(&jid_str)),
                     )
                 };
-                // #1487: disappearing messages. An explicit `ephemeral: 0`
-                // means "do not expire" and overrides the channel default,
-                // so this is not a plain `or`.
                 let ttl = crate::channels::whatsapp::ephemeral::resolve(
                     input.get("ephemeral").and_then(|v| v.as_u64()),
                     self.config_rx.borrow().channels.whatsapp.ephemeral_ttl,
@@ -860,10 +732,6 @@ impl Tool for WhatsAppSendTool {
                         .send_message_with_options(jid.clone(), wa_msg, send_opts.clone())
                         .await
                     {
-                        // #1490-B: account for what already left the building.
-                        // Delivered chunks are persisted so history matches
-                        // reality, and the error names exactly what arrived vs
-                        // what failed so a retry cannot duplicate chunk 1.
                         let prefix = delivered_prefix(&delivered);
                         if !prefix.trim().is_empty() {
                             persist_outgoing(&jid, &prefix).await;
@@ -878,8 +746,6 @@ impl Tool for WhatsAppSendTool {
                 }
 
                 if queued_any {
-                    // Queued chunks flush via the drainer (which persists
-                    // them); record only what actually left now.
                     if !delivered.is_empty() {
                         let prefix = delivered_prefix(&delivered);
                         if !prefix.trim().is_empty() {
@@ -904,7 +770,6 @@ impl Tool for WhatsAppSendTool {
                 }))
             }
 
-            // ── reply ────────────────────────────────────────────────────────
             "reply" => {
                 let message = pget!(get_str(&input, "message")).to_string();
                 let (jid, jid_str) = pget!(
@@ -919,21 +784,10 @@ impl Tool for WhatsAppSendTool {
                 let msg_id = pget!(get_str(&input, "message_id")).to_string();
 
                 let formatted = crate::utils::slack_fmt::markdown_to_mrkdwn(&message);
-                // #1490-E: the reply carries and persists the same tagged form
-                // as the send path - one event class, one format.
                 let tagged = tag_with_header(&formatted);
-                // #1490-C: chunk the reply like send does. WhatsApp rejects
-                // or truncates over-long message text, so a long reply must
-                // not ride a single ExtendedTextMessage. Chunk 0 keeps the
-                // quote context; later chunks go as plain conversation
-                // messages (one quoted reply plus N-1 normal follow-ups -
-                // quoting the same stanza N times is noise).
                 let chunks = crate::channels::whatsapp::handler::split_message(&tagged, 4000);
                 let total = chunks.len();
                 let mut delivered: Vec<&str> = Vec::with_capacity(total);
-                // #1407: same limiter gating as the send arm. Queued reply
-                // chunks lose their quote context on drainer flush
-                // (documented tradeoff); ordering is preserved FIFO.
                 let (rl_cfg, rl_owner) = {
                     let wa = &self.config_rx.borrow().channels.whatsapp;
                     (
@@ -953,7 +807,6 @@ impl Tool for WhatsAppSendTool {
                         continue;
                     }
                     let wa_msg = if i == 0 {
-                        // Only the lead chunk quotes the original message.
                         let quoted = waproto::whatsapp::message::ExtendedTextMessage {
                             text: Some(chunk.to_string()),
                             context_info: waproto::whatsapp::ContextInfo {
@@ -975,7 +828,6 @@ impl Tool for WhatsAppSendTool {
                         }
                     };
                     if let Err(e) = client.send_message(jid.clone(), wa_msg).await {
-                        // Same accounting as the send path (#1490-B).
                         let prefix = delivered_prefix(&delivered);
                         if !prefix.trim().is_empty() {
                             persist_outgoing(&jid, &prefix).await;
@@ -1010,7 +862,6 @@ impl Tool for WhatsAppSendTool {
                 )))
             }
 
-            // ── delete ───────────────────────────────────────────────────────
             "delete" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1040,11 +891,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── pin / unpin ──────────────────────────────────────────────────
-            // #1484. The lib pins a CHAT, not a message (`pin_chat` /
-            // `unpin_chat` in features/chat_actions.rs), so these take a
-            // phone and no message id - the issue's "chat_id + message_id"
-            // shape does not exist in the protocol.
             "pin" | "unpin" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1074,13 +920,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── forward ──────────────────────────────────────────────────────
-            // #1484. `Client::forward_message` needs the ORIGINAL proto, not an
-            // id: it rebuilds the body with the forward flags and relays media
-            // from the same CDN blob. The channel remembers the last 200
-            // inbound messages for exactly this (see `recent.rs`); anything
-            // older is honestly reported as out of the window rather than
-            // silently sending nothing.
             "forward" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1110,11 +949,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── set_profile_name / set_profile_status ────────────────────────
-            // #1484 asked for a separate `whatsapp_profile` tool. Kept as
-            // actions here instead: the channel already routes every WhatsApp
-            // operation through one tool, and a second one would split that
-            // surface for two setters.
             "set_profile_name" => {
                 let name = pget!(get_str(&input, "message")).to_string();
                 match client.profile().set_push_name(&name).await {
@@ -1139,7 +973,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_photo ───────────────────────────────────────────────────
             "send_photo" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1185,7 +1018,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_document ────────────────────────────────────────────────
             "send_document" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1234,7 +1066,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_audio ───────────────────────────────────────────────────
             "send_audio" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1249,18 +1080,11 @@ impl Tool for WhatsAppSendTool {
                 let path = pget!(get_str(&input, "media_path")).to_string();
 
                 let (bytes, mime, _filename) = pget!(read_local_media(&path, "audio/ogg").await);
-                // #1486: WhatsApp renders a tap-to-play voice bubble only when
-                // the message carries ptt. Without it the same bytes arrive as
-                // an unstyled file attachment. Default on, because the caller
-                // that wants a plain audio FILE is the rare one, and pass
-                // `voice_note: false` to get the old rendering.
                 let ptt = crate::channels::whatsapp::voice_note::wants_voice_note(&input);
                 let mime = crate::channels::whatsapp::voice_note::voice_note_mimetype(&mime, ptt);
                 let upload =
                     pget!(upload_media(&client, bytes, wacore::download::MediaType::Audio).await);
 
-                // Show "recording..." while the upload is in flight, exactly
-                // as a human sending a voice note would appear (#1486).
                 if ptt && let Err(e) = client.chatstate().send_recording(&jid).await {
                     tracing::warn!(error = %e, "WhatsApp: recording indicator failed");
                 }
@@ -1281,8 +1105,6 @@ impl Tool for WhatsAppSendTool {
                     ..Default::default()
                 };
                 let sent = client.send_message(jid.clone(), wa_msg).await;
-                // Clear the indicator whether or not the send worked, so the
-                // chat is not left showing "recording..." forever.
                 if ptt && let Err(e) = client.chatstate().send_paused(&jid).await {
                     tracing::warn!(error = %e, "WhatsApp: clearing recording indicator failed");
                 }
@@ -1296,7 +1118,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_video ───────────────────────────────────────────────────
             "send_video" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1342,7 +1163,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_sticker ─────────────────────────────────────────────────
             "send_sticker" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1383,7 +1203,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_location ────────────────────────────────────────────────
             "send_location" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1440,7 +1259,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_contact ─────────────────────────────────────────────────
             "send_contact" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1474,7 +1292,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── react ────────────────────────────────────────────────────────
             "react" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1537,7 +1354,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_poll ────────────────────────────────────────────────────
             "send_poll" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1572,17 +1388,6 @@ impl Tool for WhatsAppSendTool {
                     ));
                 }
 
-                // #1482: built through the lib rather than by hand. A poll
-                // whose MessageContextInfo carries no `message_secret` can
-                // never have its votes decrypted - voters derive their
-                // encryption key from it - and the hand-rolled version set
-                // none, so every vote on a bot poll was unreadable by
-                // construction. `polls().create` mints the secret, persists it
-                // for the decode path, and picks the proto version WhatsApp
-                // Web uses for the select count (v3 single, v1 multi).
-                // WhatsApp encodes "how many options a voter may pick".
-                // Default 1 (single choice); `multi_select: true` lets a voter
-                // pick any number, which is what the count means at its max.
                 let selectable = if input
                     .get("multi_select")
                     .and_then(|v| v.as_bool())
@@ -1598,9 +1403,6 @@ impl Tool for WhatsAppSendTool {
                     .await
                 {
                     Ok((result, _secret)) => {
-                        // Votes name their options by hash, never by label, so
-                        // a vote can only be read back against the poll's own
-                        // option list. Remember it, keyed on the message id.
                         self.whatsapp_state
                             .polls
                             .remember(result.message_id, opts)
@@ -1614,7 +1416,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── typing ───────────────────────────────────────────────────────
             "typing" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1648,7 +1449,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── mark_read ────────────────────────────────────────────────────
             "mark_read" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1661,8 +1461,6 @@ impl Tool for WhatsAppSendTool {
                 );
                 let msg_id = pget!(get_str(&input, "message_id")).to_string();
 
-                // Build read receipt node manually (send_protocol_receipt is pub(crate))
-                // Receipt goes TO the message sender (jid), not ourselves
                 let node = wacore_binary::builder::NodeBuilder::new("receipt")
                     .attrs([
                         ("id", msg_id.clone()),
@@ -1682,12 +1480,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── send_buttons ─────────────────────────────────────────────────
-            // #1411. Exists so the native-flow card can be tried against a
-            // real phone WITHOUT handing the approval flow over to it first:
-            // that flow is safety-critical, and a prompt that does not render
-            // is a prompt the owner cannot answer. Send one of these, look at
-            // the screen, and only then decide about `interactive_buttons`.
             "send_buttons" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -1714,9 +1506,6 @@ impl Tool for WhatsAppSendTool {
                     ));
                 }
                 let too_many = labels.len() > interactive::MAX_BUTTONS;
-                // Ids are derived from the labels so a tap is legible in the
-                // logs without the caller having to invent a parallel id
-                // scheme for a one-off test message.
                 let buttons: Vec<interactive::Button> = labels
                     .iter()
                     .take(interactive::MAX_BUTTONS)
@@ -1756,16 +1545,7 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── status_update ────────────────────────────────────────────────
-            // #1485. A status goes to a LIST of recipients, so it is the one
-            // action here that can reach many people from one call. Both rails
-            // apply: every target must be on the configured allowlist, and the
-            // sends are paced, so there is no fire-and-forget mass-send path.
             "status_update" => {
-                // #1485 follow-up: a status is text OR an image. `message` is
-                // therefore optional so it can double as the image caption; a
-                // status carrying neither is refused here rather than sending
-                // an empty one.
                 let text = input
                     .get("message")
                     .and_then(|v| v.as_str())
@@ -1830,10 +1610,6 @@ impl Tool for WhatsAppSendTool {
                         }
                     }
                 }
-                // #2177: build the payload ONCE, before any slot is
-                // charged, so a bad image or a failed upload never spends
-                // budget. Then charge and send per recipient, with the pace
-                // between two sends instead of before the first.
                 let (payload, kind) = match media_path {
                     Some(path) => {
                         let (bytes, mime, _filename) =
@@ -1880,9 +1656,6 @@ impl Tool for WhatsAppSendTool {
                 Ok(status_report(&kind, jids.len(), &outcome, pace))
             }
 
-            // ── list_newsletters ─────────────────────────────────────────────
-            // #1485. Read-only, so no rails: it names what this account already
-            // follows and is the only way to learn a newsletter JID to post to.
             "list_newsletters" => match client.newsletter().list_subscribed().await {
                 Ok(list) if list.is_empty() => Ok(ToolResult::success(
                     "This WhatsApp account follows no newsletters (channels).".to_string(),
@@ -1900,13 +1673,6 @@ impl Tool for WhatsAppSendTool {
                 ))),
             },
 
-            // ── create_newsletter ────────────────────────────────────────────
-            // #1827. Creating a channel is an account-modifying broadcast-surface
-            // action: it publishes nothing, so the #1407 budget is not charged,
-            // but it is refused until a human has switched the broadcast rail on
-            // (non-empty allowlist). Same posture as status_update, because an
-            // unconfigured install must not be one tool call away from minting a
-            // channel on the owner's number.
             "create_newsletter" => {
                 let allowlist = self
                     .config_rx
@@ -1953,17 +1719,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── post_newsletter ──────────────────────────────────────────────
-            // #1827. This one DELIVERS a message, so it takes the same rails as
-            // every other message-delivering action: the target must be on the
-            // broadcast allowlist (opt-in per channel, like status) and the send
-            // is charged to the shared #1407 budget. There is no fire-and-forget
-            // path. The body is text or an image-with-caption, built by
-            // `build_post` so the proto shape is testable without a connection.
-            //
-            // A channel JID carries no phone, so `gate_send!` resolves the owner
-            // as false and the post paces on the non-owner budget. That is
-            // stricter than a DM, not a hole.
             "post_newsletter" => {
                 let raw = pget!(get_str(&input, "newsletter")).to_string();
                 let jid = match newsletter_jid(&raw) {
@@ -2038,10 +1793,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── create_label / assign_label ──────────────────────────────────
-            // #1485. Labels are private organisation on the owner's own account:
-            // nothing is delivered to anyone, so the broadcast rails do not
-            // apply and the send budget is not charged.
             "create_label" => {
                 let name = pget!(get_str(&input, "message")).to_string();
                 let label_id = input
@@ -2049,9 +1800,6 @@ impl Tool for WhatsAppSendTool {
                     .and_then(|v| v.as_str())
                     .map(str::to_string)
                     .unwrap_or_else(|| {
-                        // App state is an upsert keyed by label_id, so a caller
-                        // that supplies none gets a fresh label rather than
-                        // silently renaming an existing one.
                         uuid::Uuid::new_v4().to_string()
                     });
                 let color = input
@@ -2097,11 +1845,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── block_contact ────────────────────────────────────────────────
-            // #1487: the owner's first-line defence against a spamming number.
-            // The resolved JID is logged so the block is auditable after the
-            // fact, and the local mirror is updated so the inbound guard drops
-            // that sender on the very next message without a server round trip.
             "block_contact" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -2129,7 +1872,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── unblock_contact ──────────────────────────────────────────────
             "unblock_contact" => {
                 let (jid, jid_str) = pget!(
                     resolve_jid(
@@ -2159,11 +1901,6 @@ impl Tool for WhatsAppSendTool {
                 }
             }
 
-            // ── list_blocked ─────────────────────────────────────────────────
-            // Reads the server, not the mirror: the owner may have blocked
-            // someone from their phone, and reporting a stale local set as
-            // fact would be worse than one extra round trip. The mirror is
-            // refreshed from the answer.
             "list_blocked" => match client.blocking().get_blocklist().await {
                 Ok(entries) => {
                     let jids: Vec<String> = entries.iter().map(|e| e.jid.to_string()).collect();

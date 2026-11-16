@@ -1,8 +1,3 @@
-//! The `bash` tool-call card: the `$ command` call row, the output
-//! (collapsed: the last five visual lines with an `... N earlier lines`
-//! hint; expanded: everything), the truncation warning, and the live
-//! `Took`/`Elapsed` duration row.
-
 use serde_json::Value;
 
 use super::layout::{panel_content_width, RowOutput};
@@ -13,7 +8,6 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{wrap_text, wrapped_text_count};
 use crate::{Line, Span};
 
-/// Collapsed preview length in visual lines (TS `BASH_PREVIEW_LINES`).
 const BASH_PREVIEW_LINES: usize = 5;
 
 #[must_use]
@@ -62,15 +56,11 @@ fn visit(card: &ToolCallCard, detail: Detail, theme: &Theme, width: usize, rows:
     }
 }
 
-/// The `$ command` call row (TS `formatBashCall`): dim, with the command
-/// preview (a non-bash language prefixes its label) and the timeout suffix.
 fn format_bash_call(card: &ToolCallCard, theme: &Theme) -> Line {
     let dim = theme.fg_style(ThemeColor::Dim);
     let error = theme.fg_style(ThemeColor::Error);
     let tool_output = theme.fg_style(ThemeColor::ToolOutput);
     let command = card.args.get("command");
-    // `str(value)`: a missing or non-string command is invalid; a null or
-    // empty string renders the `...` placeholder.
     let invalid = command.is_some_and(|value| !value.is_string());
     let command = command.and_then(Value::as_str);
     let mut row: Line = vec![Span::styled("$ ".to_string(), dim)];
@@ -97,8 +87,6 @@ fn format_bash_call(card: &ToolCallCard, theme: &Theme) -> Line {
     row
 }
 
-/// The result rows (TS `rebuildBashResultRenderComponent`): output rows,
-/// the truncation warning, the duration row.
 fn bash_result_rows(
     card: &ToolCallCard,
     result: &ToolResultView,
@@ -177,8 +165,6 @@ fn bash_result_rows(
     }
 }
 
-/// The truncation notice (`[Full output: ... . Truncated: ...]`, warning
-/// color) when the engine cut the output or spilled it to a file.
 fn truncation_warning(result: &ToolResultView) -> Option<String> {
     let details = result.details.as_object();
     let truncation = details.and_then(|d| d.get("truncation"));
@@ -362,8 +348,6 @@ mod tests {
 
     #[test]
     fn running_header_animates() {
-        // The bash tool emits an empty partial result the moment it starts,
-        // so a running card carries an (empty) partial result.
         let card = ToolCallCard {
             id: "t".into(),
             name: "bash".into(),

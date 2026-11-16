@@ -1,4 +1,3 @@
-//! Chunk text content into smaller pieces
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,62 +9,32 @@ const DEFAULT_MAX_CHAR_SIZE: usize = 2056;
 
 #[derive(Debug, Clone, Builder)]
 #[builder(setter(strip_option))]
-/// A transformer that chunks text content into smaller pieces.
-///
-/// The transformer will split the text content into smaller pieces based on the specified
-/// `max_characters` or `range` of characters.
-///
-/// For further customization, you can use the builder to create a custom splitter. Uses
-/// `text_splitter` under the hood.
-///
-/// Technically that might work with every splitter `text_splitter` provides.
 pub struct ChunkText {
-    /// The max number of concurrent chunks to process.
-    ///
-    /// Defaults to `None`. If you use a splitter that is resource heavy, this parameter can be
-    /// tuned.
     #[builder(default)]
     concurrency: Option<usize>,
 
-    /// Optional maximum number of characters per chunk.
-    ///
-    /// Defaults to [`DEFAULT_MAX_CHAR_SIZE`].
     #[builder(default = "DEFAULT_MAX_CHAR_SIZE")]
     #[allow(dead_code)]
     max_characters: usize,
 
-    /// A range of minimum and maximum characters per chunk.
-    ///
-    /// Chunks smaller than the range min will be ignored. `max_characters` will be ignored if this
-    /// is set.
-    ///
-    /// If you provide a custom chunker with a range, you might want to set the range as well.
-    ///
-    /// Defaults to 0..[`max_characters`]
     #[builder(default = "0..DEFAULT_MAX_CHAR_SIZE")]
     range: std::ops::Range<usize>,
 
-    /// The text splitter from [`text_splitter`]
-    ///
-    /// Defaults to a new [`TextSplitter`] with the specified `max_characters`.
     #[builder(setter(into), default = "self.default_client()")]
     chunker: Arc<TextSplitter<Characters>>,
 }
 
 impl Default for ChunkText {
-    /// Creates a transformer using the default maximum chunk size.
     fn default() -> Self {
         Self::from_max_characters(DEFAULT_MAX_CHAR_SIZE)
     }
 }
 
 impl ChunkText {
-    /// Creates a builder for configuring a text chunk transformer.
     pub fn builder() -> ChunkTextBuilder {
         ChunkTextBuilder::default()
     }
 
-    /// Create a new transformer with a maximum number of characters per chunk.
     #[allow(clippy::missing_panics_doc)]
     pub fn from_max_characters(max_characters: usize) -> Self {
         Self::builder()
@@ -74,32 +43,23 @@ impl ChunkText {
             .expect("Cannot fail")
     }
 
-    /// Create a new transformer with a range of characters per chunk.
-    ///
-    /// Chunks smaller than the range will be ignored.
     #[allow(clippy::missing_panics_doc)]
     pub fn from_chunk_range(range: std::ops::Range<usize>) -> Self {
         Self::builder().range(range).build().expect("Cannot fail")
     }
 
-    /// Set the number of concurrent chunks to process.
     #[must_use]
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {
         self.concurrency = Some(concurrency);
         self
     }
 
-    /// Returns the minimum byte length accepted for a produced chunk.
-    ///
-    /// The configured range is expressed as characters, but filtering uses the chunk string's
-    /// byte length, matching the existing transformer behavior.
     fn min_size(&self) -> usize {
         self.range.start
     }
 }
 
 impl ChunkTextBuilder {
-    /// Builds the underlying splitter from the configured range or maximum size.
     fn default_client(&self) -> Arc<TextSplitter<Characters>> {
         let chunk_config: ChunkConfig<Characters> = self
             .range
@@ -116,7 +76,6 @@ impl ChunkerTransformer for ChunkText {
     type Input = String;
     type Output = String;
 
-    /// Splits text while preserving node fields and the original parent identity on every output.
     #[tracing::instrument(skip_all, name = "transformers.chunk_text")]
     async fn transform_node(&self, node: TextNode) -> IndexingStream<String> {
         let chunks = self
@@ -134,7 +93,6 @@ impl ChunkerTransformer for ChunkText {
         IndexingStream::iter(node.into_chunks(chunks).map(Ok))
     }
 
-    /// Returns the configured concurrency limit for chunk processing.
     fn concurrency(&self) -> Option<usize> {
         self.concurrency
     }
@@ -154,7 +112,6 @@ mod test {
         ";
 
     #[tokio::test]
-    /// Verifies maximum-size chunking trims boundaries and emits the expected paragraphs.
     async fn test_transforming_with_max_characters_and_trimming() {
         let chunker = ChunkText::from_max_characters(40);
 
@@ -175,7 +132,6 @@ mod test {
     }
 
     #[tokio::test]
-    /// Verifies emitted chunks stay within each configured character range.
     async fn test_always_within_range() {
         let ranges = vec![(10..15), (20..25), (30..35), (40..45), (50..55)];
         for range in ranges {
@@ -187,7 +143,6 @@ mod test {
                 .try_collect()
                 .await
                 .unwrap();
-            // Assert all nodes chunk length within the range
             assert!(
                 nodes.iter().all(|node| {
                     let len = node.chunk.len();
@@ -204,7 +159,6 @@ mod test {
     }
 
     #[test]
-    /// Verifies the builder accepts a custom splitter, concurrency, and range.
     fn test_builder() {
         ChunkText::builder()
             .chunker(text_splitter::TextSplitter::new(40))
@@ -224,12 +178,10 @@ mod test {
 
         use super::ChunkText;
 
-        /// Builds metadata used to verify field preservation.
         fn metadata() -> Metadata {
             Metadata::from([("language", "日本語"), ("kind", "regression")])
         }
 
-        /// Builds dense vectors used to verify field preservation.
         fn dense_vectors() -> HashMap<EmbeddedField, Vec<f32>> {
             HashMap::from([
                 (EmbeddedField::Chunk, vec![1.0, 2.0, 3.0]),
@@ -237,7 +189,6 @@ mod test {
             ])
         }
 
-        /// Builds sparse vectors used to verify field preservation.
         fn sparse_vectors() -> HashMap<EmbeddedField, SparseEmbedding> {
             HashMap::from([(
                 EmbeddedField::Chunk,
@@ -248,7 +199,6 @@ mod test {
             )])
         }
 
-        /// Asserts that chunking preserves node fields and assigns the expected parent.
         fn assert_preserved(node: &TextNode, output: &TextNode, parent: Option<uuid::Uuid>) {
             assert_eq!(output.path, node.path);
             assert_eq!(output.metadata, node.metadata);
@@ -262,7 +212,6 @@ mod test {
         }
 
         #[tokio::test]
-        /// Verifies full field preservation and parent assignment when the input has no parent.
         async fn preserves_full_node_fields_and_assigns_absent_parent() {
             let source = "αβγ 日本語 metadata-preservation payload ".repeat(8);
             let node = TextNode::builder()
@@ -292,7 +241,6 @@ mod test {
         }
 
         #[tokio::test]
-        /// Verifies existing parents, Unicode chunks, and blank-chunk filtering.
         async fn preserves_existing_parent_unicode_and_discards_blank_chunks() {
             let parent = uuid::Uuid::new_v4();
             let source = "\n\n  αβγ 日本語  \n\n café \n\t";

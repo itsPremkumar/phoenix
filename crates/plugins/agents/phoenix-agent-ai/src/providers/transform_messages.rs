@@ -1,5 +1,3 @@
-//! Message normalization shared by providers.
-
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Map;
@@ -69,25 +67,12 @@ fn downgrade_unsupported_images(messages: &[Message], model: &Model) -> Vec<Mess
         .collect()
 }
 
-/// A tool call without a function name: some gateways synthesize a
-/// `tool_calls` entry from a model's native tool-call template and lose the
-/// name (often the id too). Nothing can execute it, and strict providers
-/// reject every request that replays it (`tool_calls[N] is missing a
-/// function name`), which would leave the session failing on every turn.
 fn is_unnamed_tool_call(tool_call: &ToolCall) -> bool {
     tool_call.name.trim().is_empty()
 }
 
-/// Name given to the calls of a turn whose every tool call came without a function name. Strict
-/// providers accept it on replay, and the agent loop answers it with a `Tool unknown_tool not found`
-/// error, so the model learns its call was malformed and can retry in the same turn.
 pub(crate) const UNNAMED_TOOL_CALL: &str = "unknown_tool";
 
-/// Repair the tool calls a provider streamed without a function name in a finished assistant
-/// message, before it reaches the agent loop or the session file. A nameless call beside named
-/// calls is dropped: the turn goes on through the named ones. When a tool-use turn has only
-/// nameless calls, they are named [`UNNAMED_TOOL_CALL`] and given a stable id instead, so the turn
-/// keeps going with an error result rather than ending silently.
 pub(crate) fn repair_unnamed_tool_calls(output: &mut AssistantMessage) {
     let has_named_call = output.content.iter().any(
         |block| matches!(block, AssistantContent::ToolCall(tool_call) if !is_unnamed_tool_call(tool_call)),
@@ -111,11 +96,6 @@ pub(crate) fn repair_unnamed_tool_calls(output: &mut AssistantMessage) {
 
 type Normalizer<'a> = dyn Fn(&str, &Model, &AssistantMessage) -> Option<String> + 'a;
 
-/// Tool-call ID normalization plus synthetic tool results for unanswered calls, dropping errored
-/// assistant turns (TS `transformMessages`). Unnamed tool calls already stored in a session (written
-/// before the stream dropped them) are stripped here, and their results go with them as orphans, so
-/// a session poisoned by one replays again.
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 pub fn transform_messages_with_normalizer(
     messages: &[Message],
@@ -125,8 +105,6 @@ pub fn transform_messages_with_normalizer(
     let mut tool_call_id_map: HashMap<String, String> = HashMap::new();
     let image_aware = downgrade_unsupported_images(messages, model);
 
-    // `None` marks a dropped unnamed-only assistant turn: it still ends the previous turn's pending
-    // calls, so its own results cannot be replayed against an earlier call that reused the id.
     let transformed: Vec<Option<Message>> = image_aware
         .iter()
         .map(|msg| match msg {
@@ -202,7 +180,6 @@ pub fn transform_messages_with_normalizer(
                     })
                     .collect();
 
-                // A turn that held nothing but unnamed tool calls has nothing left to replay.
                 if transformed_content.is_empty()
                     && assistant.content.iter().any(|block| {
                         matches!(block, AssistantContent::ToolCall(tool_call) if is_unnamed_tool_call(tool_call))
@@ -218,11 +195,9 @@ pub fn transform_messages_with_normalizer(
         })
         .collect();
 
-    // This preserves thinking signatures and satisfies API requirements
     let mut result: Vec<Message> = Vec::new();
     let mut pending_tool_calls: Vec<ToolCall> = Vec::new();
     let mut existing_tool_result_ids: HashSet<String> = HashSet::new();
-    // Epoch millis fit u64 for ~584 million years; the u128 duration's millis are the timestamp's convention.
     #[allow(clippy::cast_possible_truncation)]
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -267,8 +242,6 @@ pub fn transform_messages_with_normalizer(
                     &mut existing_tool_result_ids,
                 );
 
-                // Skip errored/aborted assistant messages entirely. These are incomplete turns that
-                // shouldn't be replayed.
                 if matches!(
                     assistant.stop_reason,
                     StopReason::Error | StopReason::Aborted
@@ -386,7 +359,6 @@ mod tests {
         ];
         let transformed =
             transform_messages_with_normalizer(&messages, &test_model(), &|_, _, _| None);
-        // tool call assistant, synthetic result, then the user message
         assert_eq!(transformed.len(), 4);
         assert!(matches!(&transformed[0], crate::types::Message::User(_)));
         match &transformed[2] {
@@ -487,8 +459,6 @@ mod tests {
 
     #[test]
     fn a_session_poisoned_by_an_unnamed_tool_call_replays_without_it() {
-        // The #3742 transcript: the gateway left the call without a name or id, the
-        // loop answered `Tool  not found`, and both rows were persisted.
         let named = tool_call("call-1", "bash");
         let messages = vec![
             user("hi"),

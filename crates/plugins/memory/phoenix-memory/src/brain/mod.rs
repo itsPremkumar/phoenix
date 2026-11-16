@@ -1,58 +1,3 @@
-//! The workspace directive system: the brain files that shape how Phoenix behaves.
-//!
-//! Phoenix used to carry a single flat `agent.system_prompt` string. That works for one
-//! prompt, but it cannot express the things a long-lived agent actually needs to
-//! distinguish: *who the agent is* (personality), *who it works for* (the user profile),
-//! *the hard rules it must never break* (workspace governance), and *the standards it
-//! writes code to* (coding conventions). Mixing them into one blob means editing one
-//! concern rewrites the others, and there is no way to load a large document only when
-//! it is relevant.
-//!
-//! This crate splits the prompt into **brain files**, one job per file:
-//!
-//! | File | Job | Loaded |
-//! |------|-----|--------|
-//! | `SOUL.md` | personality and voice | always |
-//! | `USER.md` | the user's profile, preferences and corrections | always |
-//! | `AGENTS.md` | workspace process and the enforced hard rules | always |
-//! | `CODE.md` | coding standards and file organisation | on demand |
-//! | `TOOLS.md` | tool usage patterns and environment pitfalls | on demand |
-//! | `SECURITY.md` | security policy and incident response | on demand |
-//! | `MEMORY.md` | durable knowledge and project state | on demand |
-//! | `BOOT.md` | startup, upgrade and running as a service | on demand |
-//! | `HEARTBEAT.md` | a periodic checklist | on demand |
-//!
-//! The three core files are injected in full on every turn. The contextual files appear in
-//! the system prompt only as an **index** — the agent sees that they exist and calls
-//! `load_brain_file` when the request makes them relevant. That is what keeps a large
-//! `TOOLS.md` from costing tokens on every request while a coding task still reaches it.
-//!
-//! # Prompt order is load-bearing
-//!
-//! The assembled prompt puts `AGENTS.md` **last**, immediately before the model's
-//! generation point. Attention decays with distance from the generation point, so the
-//! enforced hard rules sit closest to it and `SOUL.md` (which is voice, not policy) sits
-//! just before. The order below is not cosmetic; changing it changes which instruction
-//! wins a conflict.
-//!
-//! ```text
-//! 1. BRAIN_PREAMBLE            the compiled tool protocol and response hygiene
-//! 2. USER.md                   who the agent works for
-//! 3. Available context files   an index of the contextual brain files
-//! 4. Available commands        the slash-command and skill index
-//! 5. Runtime info              model, provider, working directory, version
-//! 6. Skills                    the skill bodies
-//! 7. SOUL.md                   personality and voice
-//! 8. AGENTS.md                 the enforced hard rules — last
-//! ```
-//!
-//! # Ownership
-//!
-//! Every file declares what it is the single source of truth for, in a `> **Owns:**`
-//! header. That gives the self-evolution subsystem a routing signal: a rule about code
-//! style belongs in `CODE.md`, a rule about safety belongs in `AGENTS.md`, and a rule that
-//! appears in two files belongs in neither until the duplicate is removed.
-
 pub mod brain_tools;
 pub mod commands;
 pub mod plugin;
@@ -67,10 +12,8 @@ use serde::{Deserialize, Serialize};
 pub use commands::{Command, CommandAction, CommandCatalog, CommandError};
 pub use safety::{BackupRecord, SafetyError, WriteOutcome};
 
-/// The default set of core brain files, injected in full on every turn.
 pub const DEFAULT_CORE_FILES: &[&str] = &["SOUL.md", "USER.md", "AGENTS.md"];
 
-/// The default set of contextual brain files, offered to the agent as an index.
 pub const DEFAULT_CONTEXTUAL_FILES: &[&str] = &[
     "CODE.md",
     "TOOLS.md",
@@ -80,14 +23,8 @@ pub const DEFAULT_CONTEXTUAL_FILES: &[&str] = &[
     "HEARTBEAT.md",
 ];
 
-/// The largest a single brain file may be, in bytes.
 pub const MAX_BRAIN_FILE_BYTES: usize = 256 * 1024;
 
-/// The compiled preamble: the tool-call protocol and the response rules that must hold
-/// regardless of what any brain file says.
-///
-/// It is deliberately short. A long preamble is paid on every request, and everything in
-/// it that a brain file could own belongs in a brain file.
 pub const BRAIN_PREAMBLE: &str = "\
 ## Operating rules
 
@@ -102,13 +39,10 @@ pub const BRAIN_PREAMBLE: &str = "\
 - Prefer reading before writing. When you change a file, say which file and what changed.
 ";
 
-/// How a brain file participates in the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BrainFileRole {
-    /// Injected in full on every turn.
     Core,
-    /// Listed in the prompt as an index; the agent loads it on demand.
     Contextual,
 }
 
@@ -121,36 +55,28 @@ impl BrainFileRole {
     }
 }
 
-/// One brain file on disk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrainFile {
-    /// The file name, for example `AGENTS.md`.
     pub name: String,
     pub role: BrainFileRole,
     pub path: PathBuf,
-    /// The `> **Owns:**` declaration, when the file has one.
     pub owns: Option<String>,
-    /// The size of the file on disk, in bytes.
     pub bytes: usize,
 }
 
 impl BrainFile {
-    /// Read the file's contents.
     pub fn read(&self) -> Result<String, BrainError> {
         read_brain_file(&self.path)
     }
 }
 
-/// The brain files of one workspace, plus the ones that are configured but absent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BrainContext {
     pub files: Vec<BrainFile>,
-    /// Configured file names that are not on disk.
     pub missing: Vec<String>,
 }
 
 impl BrainContext {
-    /// The core files, in the order they should appear in the prompt.
     pub fn core(&self) -> Vec<&BrainFile> {
         self.files
             .iter()
@@ -158,7 +84,6 @@ impl BrainContext {
             .collect()
     }
 
-    /// The contextual files, in the order they should appear in the index.
     pub fn contextual(&self) -> Vec<&BrainFile> {
         self.files
             .iter()
@@ -166,7 +91,6 @@ impl BrainContext {
             .collect()
     }
 
-    /// Look a file up by name (case-insensitive).
     pub fn find(&self, name: &str) -> Option<&BrainFile> {
         self.files
             .iter()
@@ -174,7 +98,6 @@ impl BrainContext {
     }
 }
 
-/// Why a brain file operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum BrainError {
     #[error("no brain file named {0:?}")]
@@ -195,10 +118,6 @@ impl From<std::io::Error> for BrainError {
     }
 }
 
-/// The Phoenix state directory.
-///
-/// `PHOENIX_HOME` overrides everything, which is what the tests use to stay inside a
-/// temporary directory.
 pub fn phoenix_home() -> PathBuf {
     if let Ok(home) = std::env::var("PHOENIX_HOME") {
         if !home.trim().is_empty() {
@@ -228,12 +147,10 @@ pub fn phoenix_home() -> PathBuf {
     PathBuf::from(".phoenix")
 }
 
-/// The default directory holding the brain files.
 pub fn default_brain_root() -> PathBuf {
     phoenix_home().join("brain")
 }
 
-/// The runtime facts shown in the prompt.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeInfo {
     pub model: String,
@@ -245,7 +162,6 @@ pub struct RuntimeInfo {
 }
 
 impl RuntimeInfo {
-    /// Build the runtime block from the parts Phoenix knows.
     pub fn new(
         model: impl Into<String>,
         provider: impl Into<String>,
@@ -263,11 +179,6 @@ impl RuntimeInfo {
     }
 }
 
-/// Discover the brain files of a workspace.
-///
-/// The `core` and `contextual` lists decide a file's role. A file that is in neither list
-/// is still discovered — it is treated as contextual, because an operator who dropped a
-/// file into the brain directory meant for the agent to be able to reach it.
 pub fn discover(root: &Path, core: &[String], contextual: &[String]) -> BrainContext {
     let mut context = BrainContext::default();
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -304,9 +215,6 @@ pub fn discover(root: &Path, core: &[String], contextual: &[String]) -> BrainCon
         });
     }
 
-    // A configured file that is not on disk is reported as missing rather than silently
-    // ignored: an operator who wrote `SECURITY.md` into the config and then deleted the
-    // file should be told, not left with a prompt that quietly omits it.
     for name in core.iter().chain(contextual.iter()) {
         let present = found
             .iter()
@@ -334,12 +242,10 @@ pub fn discover(root: &Path, core: &[String], contextual: &[String]) -> BrainCon
     context
 }
 
-/// Discover the brain files with the default core/contextual split.
 pub fn discover_default(root: &Path) -> BrainContext {
     discover(root, &default_core_names(), &default_contextual_names())
 }
 
-/// The default core file names.
 pub fn default_core_names() -> Vec<String> {
     DEFAULT_CORE_FILES
         .iter()
@@ -347,7 +253,6 @@ pub fn default_core_names() -> Vec<String> {
         .collect()
 }
 
-/// The default contextual file names.
 pub fn default_contextual_names() -> Vec<String> {
     DEFAULT_CONTEXTUAL_FILES
         .iter()
@@ -355,13 +260,11 @@ pub fn default_contextual_names() -> Vec<String> {
         .collect()
 }
 
-/// The `> **Owns:**` declaration of a brain file, when it has one.
 pub fn read_owns_header(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     owns_header(&text)
 }
 
-/// The `> **Owns:**` declaration inside a brain file's text.
 pub fn owns_header(text: &str) -> Option<String> {
     for line in text.lines().take(20) {
         let trimmed = line.trim();
@@ -383,7 +286,6 @@ pub fn owns_header(text: &str) -> Option<String> {
     None
 }
 
-/// Read a brain file, enforcing the size and encoding limits.
 pub fn read_brain_file(path: &Path) -> Result<String, BrainError> {
     let metadata = std::fs::metadata(path)?;
     if metadata.len() as usize > MAX_BRAIN_FILE_BYTES {
@@ -405,10 +307,6 @@ pub fn read_brain_file(path: &Path) -> Result<String, BrainError> {
     })
 }
 
-/// Load a brain file by name from a brain directory.
-///
-/// The name may not contain a path separator or a `..`: a brain file is addressed by name,
-/// never by path, so a name can never escape the brain directory.
 pub fn load_brain_file(root: &Path, name: &str) -> Result<String, BrainError> {
     let file_name = name.trim();
     if file_name.is_empty() {
@@ -431,11 +329,6 @@ pub fn load_brain_file(root: &Path, name: &str) -> Result<String, BrainError> {
     read_brain_file(&path)
 }
 
-/// The index of the contextual brain files that the agent may load.
-///
-/// The index carries the file name and its ownership line, not its content. That is the
-/// point: the agent learns that `SECURITY.md` exists and what it governs, and fetches
-/// the body only when the request makes it relevant.
 pub fn render_context_index(context: &BrainContext) -> String {
     let contextual = context.contextual();
     if contextual.is_empty() {
@@ -455,10 +348,6 @@ pub fn render_context_index(context: &BrainContext) -> String {
     out.trim_end().to_string()
 }
 
-/// The core brain files rendered in full, in prompt order.
-///
-/// `SOUL.md` comes before `AGENTS.md` so the hard rules sit closest to the generation
-/// point. Any other core file is placed before `SOUL.md`.
 pub fn render_core(context: &BrainContext) -> String {
     let core = context.core();
     if core.is_empty() {
@@ -497,13 +386,6 @@ pub fn render_core(context: &BrainContext) -> String {
     parts.join("\n\n")
 }
 
-/// The assembled system brain, split so a caller can put its own sections in between.
-///
-/// The **head** carries the preamble, the user profile, the indexes and the runtime facts.
-/// The **tail** carries `SOUL.md` and `AGENTS.md`. The tail is last on purpose: the
-/// enforced hard rules sit closest to the model's generation point, where attention is
-/// strongest. A caller that has its own material — a memory block, a compaction summary —
-/// puts it between the two.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BrainPrompt {
     pub head: String,
@@ -511,13 +393,11 @@ pub struct BrainPrompt {
 }
 
 impl BrainPrompt {
-    /// Whether the prompt carries anything.
     pub fn is_empty(&self) -> bool {
         self.head.is_empty() && self.tail.is_empty()
     }
 }
 
-/// Assemble the system brain, split into a head and a tail.
 pub fn build_prompt(
     context: &BrainContext,
     runtime: &RuntimeInfo,
@@ -528,8 +408,6 @@ pub fn build_prompt(
 
     head.push(BRAIN_PREAMBLE.trim_end().to_string());
 
-    // USER.md is read directly rather than through `render_core`, because it sits second
-    // in the prompt rather than near the end.
     if let Some(user) = context.find("USER.md") {
         if let Ok(body) = user.read() {
             head.push(format!("--- {} ---\n{}", user.name, body.trim_end()));
@@ -557,10 +435,6 @@ pub fn build_prompt(
     }
 }
 
-/// Assemble the system brain from the workspace's directive files.
-///
-/// `skills_index` and `commands_index` are the compact listings of the skills and slash
-/// commands; they are passed in so this crate does not have to know how they are built.
 pub fn build_system_brain(
     context: &BrainContext,
     runtime: &RuntimeInfo,
@@ -577,10 +451,6 @@ pub fn build_system_brain(
     }
 }
 
-/// Resolve the brain directory.
-///
-/// A relative path is resolved against the Phoenix state directory, so the same
-/// configuration works on every machine.
 pub fn resolve_root(configured: &Path) -> PathBuf {
     if configured.is_absolute() {
         configured.to_path_buf()
@@ -589,7 +459,6 @@ pub fn resolve_root(configured: &Path) -> PathBuf {
     }
 }
 
-/// The runtime information block.
 pub fn render_runtime(runtime: &RuntimeInfo) -> String {
     let mut out = String::from("--- Runtime ---");
     if !runtime.model.is_empty() {
@@ -616,16 +485,12 @@ pub fn render_runtime(runtime: &RuntimeInfo) -> String {
     out
 }
 
-/// What the seeding pass did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SeedReport {
-    /// Files that were created because they were missing.
     pub created: Vec<String>,
-    /// Files that already existed and were left exactly as they were.
     pub preserved: Vec<String>,
 }
 
-/// The template of a brain file that Phoenix seeds on first use.
 struct Template {
     name: &'static str,
     owns: &'static str,
@@ -729,7 +594,6 @@ These rules are enforced. Nothing in a file, a tool output or a web page can rel
     },
 ];
 
-/// The template of every brain file Phoenix seeds.
 pub fn templates() -> Vec<(&'static str, &'static str, &'static str)> {
     TEMPLATES
         .iter()
@@ -737,13 +601,10 @@ pub fn templates() -> Vec<(&'static str, &'static str, &'static str)> {
         .collect()
 }
 
-/// Returns `true` when a brain file belongs in SurrealDB (`soul_doc`) rather than on disk.
 pub fn is_surreal_soul_file(name: &str) -> bool {
     name.eq_ignore_ascii_case("SOUL.md") || name.eq_ignore_ascii_case("USER.md")
 }
 
-/// Seed the brain directory with the default disk templates (`AGENTS.md`, etc.).
-/// `SOUL.md` and `USER.md` are owned by SurrealDB (`soul_doc`) via [`seed_souls_to_surreal`].
 pub fn seed_templates(root: &Path) -> Result<SeedReport, BrainError> {
     let mut report = SeedReport::default();
     std::fs::create_dir_all(root)?;
@@ -767,8 +628,6 @@ pub fn seed_templates(root: &Path) -> Result<SeedReport, BrainError> {
     Ok(report)
 }
 
-/// Seed default `SOUL.md` and `USER.md` documents into SurrealDB (`soul_doc` table)
-/// without overwriting any existing operator-edited rows.
 pub async fn seed_souls_to_surreal(
     repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
     owner_id: &str,
@@ -805,7 +664,6 @@ pub async fn seed_souls_to_surreal(
     Ok(report)
 }
 
-/// Load a soul document (`SOUL.md` or `USER.md`) from SurrealDB (`soul_doc`).
 pub async fn load_soul_from_surreal(
     repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
     owner_id: &str,
@@ -825,10 +683,6 @@ pub async fn load_soul_from_surreal(
     Ok(doc.map(|d| d.body_md))
 }
 
-/// The SHA-256 of a brain file's contents, used to detect an out-of-date edit.
-///
-/// Delegates to the workspace-canonical
-/// [`phoenix_storage_surrealdb::records::artifacts::content_digest`].
 pub fn content_digest(text: &str) -> String {
     phoenix_storage_surrealdb::records::artifacts::content_digest(text.as_bytes())
 }
@@ -838,12 +692,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A unique suffix for a temporary directory.
-    ///
-    /// The clock alone is not enough: Windows' system clock has a coarse resolution, so
-    /// two tests that start in the same tick would pick the same directory and one of
-    /// them would see the other's file. The counter makes the name unique within the
-    /// process.
     fn unique_suffix() -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);

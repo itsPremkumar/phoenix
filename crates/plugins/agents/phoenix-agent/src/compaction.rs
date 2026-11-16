@@ -1,47 +1,19 @@
-//! Compaction.
-//!
-//! A long conversation has to be shortened without losing what matters. The reference does
-//! it in two steps, and the order is the point:
-//!
-//! 1. **Prune.** Old tool results are replaced by a marker. This needs no model call, it
-//!    removes most of the bulk, and it loses almost nothing: the assistant's own words
-//!    usually say what the tool output said.
-//! 2. **Summarize.** What is left is replaced by a summary written by the model, with a
-//!    deterministic extraction as the fallback.
-//!
-//! Two boundaries are protected: the head (the original request, which the whole
-//! conversation is about) and the tail (the most recent turns, which the model is about to
-//! continue). A tool call and its result are never separated, because a result whose call
-//! is gone is noise.
-
 use phoenix_core::{ContentPart, Message, Role};
 
-/// The marker that replaces a pruned tool result.
 pub const PRUNED_MARKER: &str = "[tool output omitted]";
 
-/// How many leading messages are protected from summarization.
 pub const DEFAULT_PROTECTED_HEAD: usize = 2;
 
-/// The largest a pruned tool result may be before it is marked.
 pub const TOOL_RESULT_KEEP_BYTES: usize = 256;
 
-/// A compaction plan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompactionPlan {
-    /// The messages that survive verbatim: the protected head and the recent tail.
     pub kept: Vec<Message>,
-    /// The messages the summary replaces.
     pub summarized: Vec<Message>,
-    /// The number of tool results that were pruned before the summary.
     pub pruned_tool_results: usize,
-    /// The number of bytes the pruning removed.
     pub pruned_bytes: usize,
 }
 
-/// Plan a compaction of a conversation.
-///
-/// `keep_recent` is how many of the newest messages survive. The protected head is always
-/// kept as well. `None` means the conversation is short enough and needs no compaction.
 pub fn plan(
     history: &[Message],
     keep_recent: usize,
@@ -53,7 +25,6 @@ pub fn plan(
     let keep_recent = keep_recent.clamp(1, history.len());
     let head = protected_head.clamp(0, history.len().saturating_sub(keep_recent));
     if head + keep_recent >= history.len() {
-        // Everything is protected: there is nothing to summarize.
         return None;
     }
     let split = history.len() - keep_recent;
@@ -74,11 +45,6 @@ pub fn plan(
     })
 }
 
-/// Replace the old tool results with a marker.
-///
-/// The assistant's own words usually say what the tool said, so the tool output is the
-/// cheapest thing to lose. A result that is already small is kept: the marker would be
-/// longer than the content.
 pub fn prune_tool_results(messages: &[Message]) -> (Vec<Message>, usize, usize) {
     let mut pruned = Vec::with_capacity(messages.len());
     let mut count = 0;
@@ -108,11 +74,6 @@ pub fn prune_tool_results(messages: &[Message]) -> (Vec<Message>, usize, usize) 
     (pruned, count, bytes)
 }
 
-/// A deterministic summary of a set of messages.
-///
-/// This is the fallback when no model is available, and it is deliberately boring: it
-/// records what was said, not what it meant. A summary that invents a conclusion is worse
-/// than one that quotes.
 pub fn deterministic_summary(messages: &[Message]) -> String {
     if messages.is_empty() {
         return String::new();
@@ -138,7 +99,6 @@ pub fn deterministic_summary(messages: &[Message]) -> String {
     lines.join("\n")
 }
 
-/// The first line of some text, cut to a length.
 fn first_line(text: &str, max: usize) -> String {
     let line = text.lines().next().unwrap_or("").trim();
     if line.chars().count() <= max {
@@ -148,10 +108,6 @@ fn first_line(text: &str, max: usize) -> String {
     format!("{cut}…")
 }
 
-/// The system prompt that asks a model for a compaction summary.
-///
-/// It names the things that must survive, because a summary that drops the file names and
-/// the open questions is not a summary.
 pub const SUMMARY_SYSTEM_PROMPT: &str = "\
 You summarize a conversation so it can continue without the earlier turns.
 
@@ -170,7 +126,6 @@ that it did not.
 
 Answer with the summary only.";
 
-/// The system prompt that asks a model for a compaction summary of a *tool-heavy* turn.
 pub const TOOL_HEAVY_SUMMARY_PROMPT: &str = "\
 You summarize a turn of tool use.
 
@@ -231,7 +186,6 @@ mod tests {
         assert_eq!(count, 1);
         assert!(bytes > 9_000);
         assert_eq!(pruned[1].text(), PRUNED_MARKER);
-        // The tool's identity survives, so the result is still correlated to its call.
         assert_eq!(pruned[1].tool_call_id.as_deref(), Some("call-1"));
     }
 

@@ -1,12 +1,3 @@
-//! Phoenix Tool Bindings for Graph Engineering.
-//!
-//! Exposes typed tools implementing `PhoenixTool` for agent swarms and planners:
-//! - `GraphQueryTool`: Staged hybrid GraphRAG, PPR associative recall, PCST extraction
-//! - `GraphIngestTool`: Ingestion with AST chunking, entity extraction, and provenance
-//! - `GraphComputeTool`: In-process analytics (CPM, cycles, impact propagation, shortest paths)
-//! - `GraphOfThoughtsTool`: Non-linear deliberation (branch, merge, critique, prune)
-//! - `GraphProactiveTool`: Changefeed inspection and contradiction review
-
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugin_sdk::PhoenixTool;
@@ -31,7 +22,6 @@ fn json_output(val: Value) -> ToolOutput {
     }
 }
 
-/// 1. Graph Query & Retrieval Tool
 pub struct GraphQueryTool {
     engine: Arc<GraphEngine>,
     spec: ToolSpec,
@@ -115,7 +105,6 @@ impl PhoenixTool for GraphQueryTool {
     }
 }
 
-/// 2. Graph Ingestion Tool
 pub struct GraphIngestTool {
     engine: Arc<GraphEngine>,
     spec: ToolSpec,
@@ -194,7 +183,6 @@ impl PhoenixTool for GraphIngestTool {
     }
 }
 
-/// 3. In-Process Graph Compute Tool
 pub struct GraphComputeTool {
     spec: ToolSpec,
 }
@@ -318,7 +306,6 @@ impl PhoenixTool for GraphComputeTool {
     }
 }
 
-/// 4. Graph of Thoughts Deliberation Tool
 pub struct GraphOfThoughtsTool {
     state: Arc<RwLock<ThoughtGraph>>,
     spec: ToolSpec,

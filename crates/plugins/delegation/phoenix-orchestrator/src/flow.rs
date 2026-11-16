@@ -1,13 +1,3 @@
-//! Compile compact parallel/sequential flow expressions into Phoenix task plans.
-//!
-//! The stage-and-group grammar is adapted from `AgentRearrange` in Swarms-RS
-//! (`swarms-rs/src/structs/rearrange.rs`, commit
-//! `ee1e74cb6e2c94775db88dddb311f2235e3fe9e3`). Upstream describes `->` as a
-//! sequential stage separator and `,` as parallel agents within a stage. This
-//! Phoenix adaptation emits durable task dependencies instead of running
-//! in-memory agents. Copyright (c) The Swarm Corporation. Licensed under the
-//! Apache License, Version 2.0; see `THIRD_PARTY_NOTICES.md`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_core::{PhoenixError, Result};
@@ -18,7 +8,6 @@ pub const MAX_FLOW_STAGES: usize = 32;
 pub const MAX_FLOW_TASKS: usize = 64;
 pub const MAX_FLOW_NAME_BYTES: usize = 64;
 
-/// Phoenix-owned task metadata supplied for each name referenced by a flow.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlowTaskDefinition {
@@ -33,7 +22,6 @@ pub struct FlowTaskDefinition {
     pub priority: i64,
 }
 
-/// A task in the shape accepted by Phoenix's goal-plan validation path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlowTask {
     pub key: String,
@@ -51,7 +39,6 @@ pub struct CompiledFlow {
     pub analysis: FlowGraphAnalysis,
 }
 
-/// Bounded, deterministic structure report adapted from Swarms-RS graph workflow inspection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlowGraphAnalysis {
     pub node_count: usize,
@@ -64,10 +51,6 @@ pub struct FlowGraphAnalysis {
     pub dot: String,
 }
 
-/// Parse a Swarms-style expression and compile it to a deterministic Phoenix DAG.
-///
-/// Example: `research, fact_check -> draft -> review` makes `draft` depend on
-/// both first-stage tasks, and `review` depend on `draft`.
 pub fn compile_flow(
     expression: &str,
     definitions: &BTreeMap<String, FlowTaskDefinition>,
@@ -185,9 +168,6 @@ pub fn compile_flow(
 
 const MAX_REPORTED_PATHS: usize = 256;
 
-/// Analyze a bounded task DAG using the deterministic rules used by flow compilation.
-/// Persisted plans use this with all nodes and dependency edges from the same goal. Conditional
-/// routes are represented by their dependency edges; predicates remain an execution concern.
 pub fn analyze_task_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
     if tasks.is_empty() || tasks.len() > MAX_FLOW_TASKS {
         return Err(invalid("graph must contain 1..64 task nodes"));

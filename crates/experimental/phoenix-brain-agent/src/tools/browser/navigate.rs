@@ -1,5 +1,3 @@
-//! browser_navigate — Navigate to a URL and return page info.
-
 use super::manager::BrowserManager;
 use crate::tools::error::Result;
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -16,10 +14,6 @@ impl BrowserNavigateTool {
         Self { manager }
     }
 
-    /// Best-effort URL equivalence for the same-URL re-navigation guard.
-    /// Trailing slash + fragment are commonly different between what the
-    /// agent passes and what the browser settled on; trim both before
-    /// comparing. Keep query strings — they often change page state.
     fn urls_equivalent(a: &str, b: &str) -> bool {
         let strip = |u: &str| -> String {
             let mut s = u.split('#').next().unwrap_or(u).to_string();
@@ -95,7 +89,6 @@ impl Tool for BrowserNavigateTool {
             _ => return Ok(ToolResult::error("'url' is required".into())),
         };
 
-        // Switch headless/headed mode if requested
         if let Some(headless) = input["headless"].as_bool() {
             self.manager.set_headless(headless).await;
         }
@@ -109,12 +102,6 @@ impl Tool for BrowserNavigateTool {
             Err(e) => return Ok(ToolResult::error(format!("Browser error: {e}"))),
         };
 
-        // Short-circuit when the agent re-navigates to the same URL it's
-        // already on. The 2026-05-23 09:04 logs show the agent calling
-        // browser_navigate to the SAME URL on iterations 1, 16, and 25
-        // — each one waiting 3s for network-idle and returning identical
-        // output. Treat it as the no-op it is and tell the agent to take
-        // a different action.
         if let Ok(Some(current)) = page.url().await
             && Self::urls_equivalent(&current, url)
         {
@@ -130,21 +117,10 @@ impl Tool for BrowserNavigateTool {
             return Ok(ToolResult::error(format!("Navigation failed: {e}")));
         }
 
-        // Reset the consecutive-identical screenshot counter — navigation
-        // is a page change, so any prior identical-capture streak is broken.
         self.manager
             .reset_identical_screenshot_count(context.session_id)
             .await;
 
-        // Wait for the navigation to settle. `wait_for_navigation()` only
-        // resolves on the CDP `load` event, which fires before paint and
-        // before any JS hydration completes — screenshots and clicks issued
-        // immediately after would land on a blank/half-rendered page (the
-        // observed "stuck on initial window" symptom). The
-        // `wait_for_network_almost_idle_with_timeout` helper from chromey
-        // (already proven in click.rs:87) waits until network requests
-        // settle, which correlates much more reliably with "page is
-        // interactable". 3s timeout matches the existing click flow.
         if let Err(e) = page
             .wait_for_network_almost_idle_with_timeout(std::time::Duration::from_secs(3))
             .await
@@ -174,7 +150,6 @@ impl Tool for BrowserNavigateTool {
             self.manager.drain_recent_events(),
         ));
 
-        // Auto-screenshot: give the model vision of the page after navigation
         self.manager
             .attach_screenshot(context.session_id, &mut result)
             .await;

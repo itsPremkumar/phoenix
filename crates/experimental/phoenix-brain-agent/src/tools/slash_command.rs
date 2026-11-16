@@ -1,20 +1,8 @@
-//! Slash Command Tool
-//!
-//! Lets the agent invoke any slash command programmatically — both built-in
-//! (/cd, /compact) and user-defined commands from commands.toml.
-//! New commands added via `config_manager add_command` are automatically available.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// The config section a provider id writes to.
-///
-/// Custom keys are checked first, matching `is_known_provider_name`, so a
-/// section the user declared themselves wins for its own name. Returns `None`
-/// for anything the registry does not know — the caller reports that rather
-/// than picking a section.
 pub(crate) fn section_for_provider(
     config: &crate::config::Config,
     provider: &str,
@@ -31,27 +19,6 @@ pub(crate) fn section_for_provider(
     crate::utils::providers::config_section(provider)
 }
 
-/// Resolve `/models <arg>` to the `(provider, model)` it targets.
-///
-/// A slash means `<provider>/<model>`, and the provider must be one the user
-/// has declared. No slash means the model applies to the active provider.
-///
-/// The prefix is checked against declared config sections rather than the
-/// registry of everything this software supports. `anthropic` is both a
-/// provider id and an OpenRouter vendor, so a registry check routes
-/// `anthropic/claude-sonnet-4` at a provider the user may never have set up.
-/// Asking whether THEY configured it resolves that: if they did, the prefix is
-/// what they meant; if they did not, this is an OpenRouter-style id and they
-/// are told to qualify it as `openrouter/anthropic/claude-sonnet-4`.
-///
-/// Matches `direct_model_switch`, the path a user's `/models` takes, whose
-/// error already promised "it must be a configured provider section".
-///
-/// There is no hardcoded provider ladder. The previous one tested six providers
-/// by name out of the twenty-two the registry knows, so a user on any of the
-/// other sixteen fell through to "first enabled custom provider" and had their
-/// model written into an unrelated section (#939). Anything unresolvable is an
-/// error naming the problem, never a guess.
 pub(crate) fn resolve_model_target(
     config: &crate::config::Config,
     arg: &str,
@@ -77,13 +44,6 @@ pub(crate) fn resolve_model_target(
     Ok((active, arg.to_string()))
 }
 
-/// Split a possibly multi-word `command` field into `(command, args)`.
-///
-/// Models sometimes pass `command='/goal debug the build'` with an empty
-/// `args` instead of `command='/goal'`, `args='debug the build'`. Since the
-/// dispatch matches the command verbatim, peel the first whitespace-delimited
-/// token as the command and fold any trailing words back into `args` (ahead of
-/// whatever was already there). Single-token commands pass through unchanged.
 pub(crate) fn normalize_command(raw_command: &str, raw_args: &str) -> (String, String) {
     let trimmed = raw_command.trim();
     let raw_args = raw_args.trim();
@@ -99,9 +59,6 @@ pub(crate) fn normalize_command(raw_command: &str, raw_args: &str) -> (String, S
         }
         None => (trimmed.to_string(), raw_args.to_string()),
     };
-    // Models repeatedly drop the leading `/` ("status", "models list"). The
-    // valid-command set is closed, so a nonempty missing-slash input maps
-    // unambiguously to one command — prepend instead of rejecting (#1167).
     if !command.is_empty() && !command.starts_with('/') {
         tracing::info!("slash_command: prepended '/' to '{}'", command);
         command.insert(0, '/');
@@ -112,8 +69,6 @@ pub(crate) fn normalize_command(raw_command: &str, raw_args: &str) -> (String, S
 pub struct SlashCommandTool;
 
 impl SlashCommandTool {
-    /// Run the doctor health check and return the result as plain text.
-    /// Used by channel commands to avoid going through the LLM.
     pub fn doctor_text() -> String {
         let config = match crate::config::Config::load() {
             Ok(c) => c,
@@ -123,7 +78,6 @@ impl SlashCommandTool {
         let version = env!("CARGO_PKG_VERSION");
         let mut lines = vec![format!("Health Check (v{version})"), String::new()];
 
-        // Check keys.toml validity
         let keys_path = crate::config::keys_path();
         if keys_path.exists() {
             match std::fs::read_to_string(&keys_path) {
@@ -138,7 +92,6 @@ impl SlashCommandTool {
         }
         lines.push(String::new());
 
-        // Check providers
         let providers = [
             ("anthropic", &config.providers.anthropic),
             ("openai", &config.providers.openai),
@@ -170,7 +123,6 @@ impl SlashCommandTool {
             }
         }
 
-        // Check channels
         lines.push(String::new());
         lines.push("Channels:".to_string());
         let ch = &config.channels;
@@ -190,7 +142,6 @@ impl SlashCommandTool {
             lines.push("  trello — enabled".to_string());
         }
 
-        // Voice config
         lines.push(String::new());
         lines.push(format!(
             "Voice: STT={}, TTS={}",
@@ -198,10 +149,8 @@ impl SlashCommandTool {
             config.voice_config().tts_enabled
         ));
 
-        // Approval policy
         lines.push(format!("Approval: {}", config.agent.approval_policy));
 
-        // Provider health
         lines.push(String::new());
         lines.push("Provider Health:".to_string());
         let health_state: crate::config::health::HealthState =
@@ -212,11 +161,6 @@ impl SlashCommandTool {
         if health_state.providers.is_empty() {
             lines.push("  (no data yet)".to_string());
         } else {
-            // Only show providers that have successfully handled at least one
-            // request (last_success) or are currently configured with a key.
-            // Keyless config stubs never make API calls so they never get here,
-            // but this filter also hides stale entries from providers whose
-            // keys were later removed.
             for (name, h) in &health_state.providers {
                 if h.last_success.is_none() {
                     continue;
@@ -230,17 +174,12 @@ impl SlashCommandTool {
             }
         }
 
-        // Memory embeddings (#1067). A broken embedding key never surfaced
-        // anywhere: search silently degrades to keyword-only FTS and keeps
-        // answering, so nothing in this report ever went red for it.
         lines.push(String::new());
         lines.push("Memory:".to_string());
         for line in crate::memory::doctor_lines() {
             lines.push(format!("  {line}"));
         }
 
-        // Config keys (#1725) — report unrecognized keys so the agent-side
-        // /doctor matches what the Telegram config alert already caught.
         lines.push(String::new());
         lines.push("Config:".to_string());
         {
@@ -271,7 +210,6 @@ impl SlashCommandTool {
             }
         }
 
-        // Last known good config
         let has_good = crate::config::opencrabs_home()
             .join("config.last_good.toml")
             .exists();
@@ -332,11 +270,6 @@ impl Tool for SlashCommandTool {
         let raw_command = input.get("command").and_then(|v| v.as_str()).unwrap_or("");
         let raw_args = input.get("args").and_then(|v| v.as_str()).unwrap_or("");
 
-        // Some models put the whole "/goal debug the build" into `command=`
-        // instead of using the separate `args` field. The dispatch below
-        // matches the command verbatim ("/goal"), so a multi-word command
-        // would fall through to handle_user_command and fail. Normalize first:
-        // peel the first token as the command, fold the rest into args.
         let (command, args) = normalize_command(raw_command, raw_args);
         let command = command.as_str();
         let args = args.as_str();
@@ -348,11 +281,6 @@ impl Tool for SlashCommandTool {
             )));
         }
 
-        // Setup commands: `/image`, `/voice`, `/channels` (channel-capable),
-        // `/brain`, `/workspace`, `/daemon` (TUI-only answers), plus the legacy
-        // `/onboard:<step>` spelling as a fallback (#1981). The TUI wizard is
-        // interactive; these text handlers write the same config so setup
-        // works over Telegram/Discord/etc.
         if let Some(step) = super::slash_onboard::setup_step_for(command) {
             return super::slash_onboard::dispatch(step, args);
         }
@@ -387,8 +315,6 @@ impl Tool for SlashCommandTool {
             )),
             "/goal" => self.handle_goal(args, context).await,
             "/profiles" => self.handle_profiles(context).await,
-            // Bare `/onboard` and an empty `/onboard:`; the step spellings are
-            // routed above (#889, #1981).
             c if c == "/onboard" || c.starts_with("/onboard:") => Ok(ToolResult::success(
                 "Onboarding wizard is a TUI-only interactive screen. \
                  However, you can read and modify all settings via config_manager \
@@ -400,12 +326,6 @@ impl Tool for SlashCommandTool {
                  in the input box to launch the floating voice-to-text tool."
                     .into(),
             )),
-            // Plan-lifecycle and session commands are driven by the user on the
-            // channel / TUI (and, for the plan itself, by the `plan` tool), not
-            // executable from this tool. They used to fall through to the
-            // "Unknown command" error arm even though they are real commands the
-            // model sees in use (#574); return actionable guidance instead, the
-            // same way /settings and /onboard do.
             "/plan" | "/execute" | "/discard" | "/show-plan" | "/showplan" | "/show_plan"
             | "/new" | "/clear" | "/cowork" | "/skills" => {
                 Ok(ToolResult::success(channel_command_guidance(command)))
@@ -415,9 +335,6 @@ impl Tool for SlashCommandTool {
     }
 }
 
-/// Actionable guidance for channel/TUI/plan commands this tool cannot execute
-/// directly, so the model gets a next step instead of an "Unknown command"
-/// error (#574).
 fn channel_command_guidance(command: &str) -> String {
     match command {
         "/plan" | "/execute" | "/discard" | "/show-plan" | "/showplan" | "/show_plan" => {
@@ -468,12 +385,10 @@ impl SlashCommandTool {
             Err(e) => return Ok(ToolResult::error(format!("Failed to resolve path: {}", e))),
         };
 
-        // Update runtime working directory
         if let Some(ref shared_wd) = context.shared_working_directory {
             *shared_wd.write().expect("working_directory lock poisoned") = canonical.clone();
         }
 
-        // Persist to session DB — that's the source of truth for per-session WD.
         let mut assigned_project: Option<String> = None;
         if let Some(ref svc_ctx) = context.service_context {
             let svc_ctx = svc_ctx.clone();
@@ -487,11 +402,6 @@ impl SlashCommandTool {
                         .update_session_working_directory(sid, Some(dir_str.clone()))
                         .await;
 
-                    // Auto-assign session to project if WD matches a known project dir (#220).
-                    // Through the shared matcher so this and the first-turn
-                    // link (#1445) cannot answer the same question differently,
-                    // and through the same git identity so /cd records the
-                    // remote it just proved (#1510).
                     let identity =
                         crate::services::project_match::resolve_directory_identity(&dir_str);
                     if let Ok(projects) = project_svc.list_projects().await
@@ -542,7 +452,6 @@ impl SlashCommandTool {
     fn handle_approve(&self, args: &str) -> Result<ToolResult> {
         let policy = args.trim();
         if policy.is_empty() {
-            // Read current policy
             return match crate::config::Config::load() {
                 Ok(cfg) => Ok(ToolResult::success(format!(
                     "Current approval policy: {}",
@@ -552,7 +461,6 @@ impl SlashCommandTool {
             };
         }
 
-        // Set policy
         match policy {
             "approve-only" | "auto-session" | "auto-always" => {
                 match crate::config::Config::write_key("agent", "approval_policy", policy) {
@@ -604,15 +512,12 @@ impl SlashCommandTool {
 
         let model_arg = args.trim();
 
-        // If a model name was provided, switch to it
         if !model_arg.is_empty() {
             let (provider_id, model) = match resolve_model_target(&config, model_arg) {
                 Ok(pair) => pair,
                 Err(e) => return Ok(ToolResult::error(e)),
             };
             let Some(section) = section_for_provider(&config, &provider_id) else {
-                // Reachable only if a provider is known but has no section —
-                // a registry gap. Name it rather than writing somewhere else.
                 return Ok(ToolResult::error(format!(
                     "Provider '{provider_id}' has no config section to write to. \
                      This is a provider-registry gap — please report it."
@@ -630,7 +535,6 @@ impl SlashCommandTool {
             };
         }
 
-        // No args — return current provider/model info
         let mut lines = Vec::new();
 
         let providers_info = [
@@ -662,7 +566,6 @@ impl SlashCommandTool {
             }
         }
 
-        // Custom providers
         if let Some(ref custom) = config.providers.custom {
             for (name, provider) in custom {
                 let status = if provider.enabled {
@@ -710,7 +613,6 @@ impl SlashCommandTool {
 
         let mut lines = vec!["Usage Stats".to_string(), String::new()];
 
-        // Current session
         match session_svc.get_session(session_id).await {
             Ok(Some(session)) => {
                 let name = session.title.as_deref().unwrap_or("Current Session");
@@ -725,7 +627,6 @@ impl SlashCommandTool {
             }
         }
 
-        // All-time stats
         lines.push(String::new());
         {
             use crate::shim::db::repository::UsageLedgerRepository;
@@ -754,8 +655,6 @@ impl SlashCommandTool {
             }
         }
 
-        // Decision reuse (#1648 PR3): per-tier counters, silent until
-        // something has been measured.
         {
             use crate::shim::db::repository::{DecisionCacheRepository, DecisionStatsRepository};
             let pool = session_svc.pool();
@@ -790,7 +689,6 @@ impl SlashCommandTool {
         let version = env!("CARGO_PKG_VERSION");
         let mut lines = vec![format!("Health Check (v{version})"), String::new()];
 
-        // Check keys.toml validity
         let keys_path = crate::config::keys_path();
         if keys_path.exists() {
             match std::fs::read_to_string(&keys_path) {
@@ -805,7 +703,6 @@ impl SlashCommandTool {
         }
         lines.push(String::new());
 
-        // Check providers
         let providers = [
             ("anthropic", &config.providers.anthropic),
             ("openai", &config.providers.openai),
@@ -837,7 +734,6 @@ impl SlashCommandTool {
             }
         }
 
-        // Check channels
         lines.push(String::new());
         lines.push("Channels:".to_string());
         let ch = &config.channels;
@@ -857,7 +753,6 @@ impl SlashCommandTool {
             lines.push("  trello — enabled".to_string());
         }
 
-        // Voice config
         lines.push(String::new());
         lines.push(format!(
             "Voice: STT={}, TTS={}",
@@ -865,7 +760,6 @@ impl SlashCommandTool {
             config.voice_config().tts_enabled
         ));
 
-        // Approval policy
         lines.push(format!("Approval: {}", config.agent.approval_policy));
 
         Ok(ToolResult::success(lines.join("\n")))
@@ -929,10 +823,8 @@ impl SlashCommandTool {
         let session_id = context.session_id;
         let trimmed = args.trim();
 
-        // Subcommands
         match trimmed.to_lowercase().as_str() {
             "" | "status" => {
-                // Show current goal
                 match goal_mgr.get_goal(session_id).await {
                     Ok(Some(goal)) => {
                         let elapsed = chrono::Utc::now()
@@ -971,7 +863,6 @@ impl SlashCommandTool {
                 Err(e) => Ok(ToolResult::error(format!("Failed to resume goal: {}", e))),
             },
             _ => {
-                // Set a new goal
                 let (max_turns, goal_text) = parse_goal_args(trimmed);
                 if goal_text.is_empty() {
                     return Ok(ToolResult::error(
@@ -1043,7 +934,6 @@ impl SlashCommandTool {
                     args,
                 ))),
                 _ => {
-                    // "prompt" action — return the prompt for the agent to execute
                     Ok(ToolResult::success(with_user_args(
                         format!(
                             "User command '{}' ({}): {}",
@@ -1057,10 +947,6 @@ impl SlashCommandTool {
             .into_iter()
             .find(|s| s.slash_name == command)
         {
-            // Skills are invoked by the same `/<name>` syntax as commands, but
-            // only commands.toml was consulted, so every skill reached the
-            // "Unknown command" arm (#889). `/servers` and `/channels` are
-            // skills on disk and failed for exactly this reason.
             Ok(ToolResult::success(with_user_args(
                 format!(
                     "Skill '{}' ({}): {}",
@@ -1069,7 +955,6 @@ impl SlashCommandTool {
                 args,
             )))
         } else {
-            // List available commands for context
             let available: Vec<String> = commands.iter().map(|c| c.name.clone()).collect();
             let builtin = [
                 "/cd",
@@ -1126,11 +1011,6 @@ fn parse_goal_args(args: &str) -> (Option<u32>, &str) {
     (None, s)
 }
 
-/// #1868: everything typed after the command name was dropped on the floor
-/// (`_args` in `handle_user_command`), so `/findfile *.rs` handed the agent
-/// the command prompt with none of the user's request attached. The agent
-/// gets both halves now: the rendered prompt and the args that qualify it.
-/// Empty input changes nothing.
 pub(crate) fn with_user_args(rendered: String, args: &str) -> String {
     let args = args.trim();
     if args.is_empty() {

@@ -1,15 +1,7 @@
-//! Error taxonomy shared by every Phoenix crate.
-//!
-//! The taxonomy exists so that callers can make policy decisions (retry, surface to a human,
-//! abort the run) without string matching. Every variant carries enough context to be
-//! actionable in a diagnostic bundle, and none of them embed credentials.
-
 use std::time::Duration;
 
-/// Result alias used across Phoenix.
 pub type Result<T, E = PhoenixError> = std::result::Result<T, E>;
 
-/// Broad failure class, used for metrics and retry decisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorClass {
     Configuration,
@@ -21,8 +13,6 @@ pub enum ErrorClass {
     Timeout,
     Cancelled,
     Permission,
-    /// Two writers tried to change the same versioned record; the caller must re-read
-    /// and retry. Distinct from `Permission`: the caller is allowed to do this.
     Conflict,
     ApprovalRequired,
     Tool,
@@ -34,7 +24,6 @@ pub enum ErrorClass {
 }
 
 impl ErrorClass {
-    /// Stable label for metrics and logs.
     pub fn as_str(&self) -> &'static str {
         match self {
             ErrorClass::Configuration => "configuration",
@@ -57,7 +46,6 @@ impl ErrorClass {
         }
     }
 
-    /// Whether retrying the identical operation could plausibly succeed.
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
@@ -69,7 +57,6 @@ impl ErrorClass {
     }
 }
 
-/// The canonical Phoenix error.
 #[derive(Debug, thiserror::Error)]
 pub enum PhoenixError {
     #[error("configuration error: {0}")]
@@ -107,8 +94,6 @@ pub enum PhoenixError {
     #[error("permission denied: {0}")]
     PermissionDenied(String),
 
-    /// An optimistic-concurrency precondition failed (stale version). The caller is
-    /// authorized, so this is a conflict rather than a permission error.
     #[error("conflict: {0}")]
     Conflict(String),
 
@@ -146,7 +131,6 @@ pub enum PhoenixError {
 }
 
 impl PhoenixError {
-    /// Classify the error for metrics and retry policy.
     pub fn class(&self) -> ErrorClass {
         match self {
             PhoenixError::Config(_) => ErrorClass::Configuration,
@@ -170,7 +154,6 @@ impl PhoenixError {
         }
     }
 
-    /// Whether the operation may be retried as-is.
     pub fn is_retryable(&self) -> bool {
         match self {
             PhoenixError::Provider { retryable, .. } => *retryable,
@@ -178,7 +161,6 @@ impl PhoenixError {
         }
     }
 
-    /// Suggested delay before a retry, when the upstream told us.
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
             PhoenixError::RateLimited { retry_after_ms, .. } => {
@@ -188,7 +170,6 @@ impl PhoenixError {
         }
     }
 
-    /// Whether the error is caused by the caller rather than the system.
     pub fn is_client_error(&self) -> bool {
         matches!(
             self.class(),
@@ -202,7 +183,6 @@ impl PhoenixError {
         )
     }
 
-    /// Short, secret-free message suitable for an API response body.
     pub fn public_message(&self) -> String {
         match self {
             PhoenixError::Storage(_) | PhoenixError::Internal(_) => {
@@ -212,7 +192,6 @@ impl PhoenixError {
         }
     }
 
-    /// Helper for provider failures.
     pub fn provider(provider: impl Into<String>, message: impl Into<String>) -> Self {
         PhoenixError::Provider {
             provider: provider.into(),
@@ -222,7 +201,6 @@ impl PhoenixError {
         }
     }
 
-    /// Helper for provider HTTP failures.
     pub fn provider_status(
         provider: impl Into<String>,
         message: impl Into<String>,

@@ -1,8 +1,3 @@
-//! Message bridge for browser-owned WebRTC data channels.
-//!
-//! Audio remains on WebRTC media tracks; this transport carries only protocol
-//! control messages and events between Rust and the browser data channel.
-
 use crate::providers::live::LiveTransport;
 use anyhow::Result;
 use async_trait::async_trait;

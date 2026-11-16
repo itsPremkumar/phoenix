@@ -1,28 +1,3 @@
-//! `browser_find` — find matching elements OR inventory all interactive
-//! elements on the current page, returning each with a stable
-//! `data-opencrabs-match` selector + text + tag + visibility so the
-//! agent can pick one and call `browser_click` against a selector it
-//! KNOWS is unique.
-//!
-//! Two modes share one serialization path:
-//! - **Search** (`pattern` supplied): enum matches for css / xpath /
-//!   text / aria, as before.
-//! - **Inventory** (`pattern` omitted): enumerate ALL visible
-//!   interactive elements (button, a[href], input, select, textarea,
-//!   [role=button/link/...], [tabindex], summary, contenteditable).
-//!   This exists so the agent has a text handle to click the moment it
-//!   lands on a page, instead of screenshotting to discover what is
-//!   clickable — the screenshot-discovery pattern that produced the
-//!   40 "Page is identical" loop failures on Aug 9 alone (#1022).
-//!
-//! Previously the agent had to compose `browser_eval` with hand-rolled
-//! JS (`Array.from(querySelectorAll...).map(...)`) then parse the
-//! returned JSON, then hand back a selector to `browser_click` — with
-//! three failure modes: JS syntax errors, non-unique selectors, and
-//! stale-ref races between the eval and the click. This tool does the
-//! enumeration server-side with a stable indexed selector so the
-//! click that follows is deterministic.
-
 use super::manager::BrowserManager;
 use super::shadow::deep_helpers_js;
 use crate::tools::error::Result;
@@ -95,13 +70,8 @@ impl Tool for BrowserFindTool {
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
-        // `pattern` is now optional: absent (or empty) means "inventory all
-        // visible interactive elements". A non-empty value keeps the original
-        // css/xpath/text/aria search behavior.
         let pattern = input["pattern"].as_str().filter(|p| !p.is_empty());
         let mode = input["mode"].as_str().unwrap_or("css");
-        // Inventory benefits from a larger default cap (more elements are
-        // interesting when you have no pattern), search keeps the old 20.
         let limit = input["limit"]
             .as_u64()
             .map(|l| l.clamp(1, 200) as usize)
@@ -116,13 +86,6 @@ impl Tool for BrowserFindTool {
             Err(e) => return Ok(ToolResult::error(format!("Browser error: {e}"))),
         };
 
-        // All enumeration runs server-side JS that collects a node array,
-        // then assigns each a `data-opencrabs-match` attribute so the
-        // returned selector (`[data-opencrabs-match="N"]`) is stable
-        // and unique for the next click/type turn. The attribute is
-        // cleared first to avoid leaking state across calls. Both the
-        // search and inventory scripts share that serialization step
-        // (`wrap_with_index`); only the node-collection expression differs.
         let enumerate_js = match pattern {
             Some(p) => build_find_js(mode, p, limit),
             None => build_inventory_js(limit),
@@ -140,9 +103,6 @@ impl Tool for BrowserFindTool {
             }
         };
 
-        // Inventory mode wraps its result as {items, collapsed, occluded};
-        // search mode carries the same shape with both counters at 0
-        // (#1191, #1187).
         let collapsed = usize::try_from(raw["collapsed"].as_u64().unwrap_or(0)).unwrap_or(0);
         let occluded = usize::try_from(raw["occluded"].as_u64().unwrap_or(0)).unwrap_or(0);
         let matches = raw["items"].as_array().cloned().unwrap_or_default();
@@ -159,11 +119,6 @@ impl Tool for BrowserFindTool {
         let formatted = format_matches(&matches);
         let count = matches.len();
 
-        // OOPIF inventory pass (#1190): cross-origin iframes are
-        // site-isolated; the enumeration above only saw the main frame.
-        // Run the same JS per frame page and namespace every element's
-        // index with the frame label (`f2:14`), so the model can both
-        // see frame membership and click/type through the prefix.
         let mut frame_sections: Vec<String> = Vec::new();
         let mut frame_total = 0usize;
         match self.manager.oopif_pages(context.session_id).await {
@@ -180,8 +135,6 @@ impl Tool for BrowserFindTool {
                     if fitems.is_empty() {
                         continue;
                     }
-                    // Namespace each selector: `[data-opencrabs-match="3"]`
-                    // → `f2:[data-opencrabs-match="3"]`.
                     let namespaced: Vec<Value> = fitems
                         .into_iter()
                         .map(|mut it| {
@@ -219,9 +172,6 @@ impl Tool for BrowserFindTool {
                         "{}\n\n{formatted}{frames_note}",
                         inventory_header(count, collapsed, occluded),
                     );
-                    // If we hit the cap there may be more elements we did not
-                    // show. Tell the model explicitly so it does not assume the
-                    // list is exhaustive (mirrors the read_file truncation note).
                     if count >= limit {
                         format!(
                             "{body}\n\n(Inventory capped at {limit} visible elements. \
@@ -237,17 +187,7 @@ impl Tool for BrowserFindTool {
     }
 }
 
-/// Wrap a node-collection expression (an IIFE returning an array of
-/// Elements) with the shared "clear stale match attributes, stamp a
-/// stable per-index `data-opencrabs-match`, serialize to
-/// `{selector, text, tag, visible}`" step. Both `build_find_js` and
-/// `build_inventory_js` route through here so the selectors the model
-/// passes back to `browser_click` are deterministic and identical in
-/// shape regardless of how the nodes were collected.
 fn wrap_with_index(nodes_expr: &str) -> String {
-    // The composed-tree helpers are spliced into THIS IIFE's scope, so
-    // the nested node-collection IIFE below closes over them and every
-    // mode gets shadow-DOM reach without a second wrapper.
     let helpers = deep_helpers_js();
     format!(
         r#"
@@ -292,20 +232,9 @@ fn wrap_with_index(nodes_expr: &str) -> String {
     )
 }
 
-/// Build the enumeration script for a given search mode. Each script ends by
-/// evaluating to an array of Elements, which `wrap_with_index` then indexes
-/// and serializes.
-///
-/// `pub(crate)` so tests can pin the generated JS shape.
 pub(crate) fn build_find_js(mode: &str, pattern: &str, limit: usize) -> String {
-    // JS-escape the pattern: double quotes only (single quotes are OK
-    // inside a double-quoted JS string literal; backslash needs escaping).
     let escaped = pattern.replace('\\', "\\\\").replace('"', "\\\"");
     let walker = match mode {
-        // XPath stays main-document only: the spec has no notion of a
-        // shadow boundary, so `document.evaluate` cannot cross one no
-        // matter how we call it. The tool description points at
-        // css/text/aria for web-component pages.
         "xpath" => format!(
             r#"
             (() => {{
@@ -338,7 +267,6 @@ pub(crate) fn build_find_js(mode: &str, pattern: &str, limit: usize) -> String {
             "#
         ),
         _ => format!(
-            // CSS default
             r#"
             (() => __ocQueryAll("{escaped}", {limit}))()
             "#
@@ -348,17 +276,6 @@ pub(crate) fn build_find_js(mode: &str, pattern: &str, limit: usize) -> String {
     wrap_with_index(&walker)
 }
 
-/// Build an inventory script that enumerates every VISIBLE interactive
-/// element on the page (up to `limit`), indexed and serialized exactly
-/// like a search result. Used when the agent has no `pattern` — the
-/// "I just landed, what can I click?" case that otherwise drives the
-/// screenshot-discovery loop (#1022).
-///
-/// The selector union is a fixed string (no user input), so it needs no
-/// escaping. We pre-filter to visible elements inside the collection so
-/// the index is not wasted on off-screen / `display:none` nodes.
-///
-/// `pub(crate)` so tests can pin the generated JS shape.
 pub(crate) fn build_inventory_js(limit: usize) -> String {
     let nodes_expr = format!(
         r#"(() => {{
@@ -455,11 +372,6 @@ textarea, summary, [role="button"], [role="link"], [role="checkbox"], \
     wrap_with_index(&nodes_expr)
 }
 
-/// Inventory header line (#1191, #1187): count, optional collapse note
-/// when nested duplicates were folded, optional occlusion note when
-/// candidates were hidden under opaque overlays, and the selector
-/// handoff instruction. Pure so tests can pin the wording without a
-/// live page.
 pub(crate) fn inventory_header(count: usize, collapsed: usize, occluded: usize) -> String {
     let mut s = format!(
         "{count} visible interactive element{} on this page",
@@ -488,9 +400,6 @@ fn format_matches(matches: &[Value]) -> String {
         let tag = m["tag"].as_str().unwrap_or("");
         let text = m["text"].as_str().unwrap_or("");
         let vis = m["visible"].as_bool().unwrap_or(false);
-        // `[shadow]` tells the model the element lives behind a shadow
-        // boundary, so it can reason about why a hand-written CSS
-        // selector for it would not resolve while the indexed one does.
         let shadow = m["shadow"].as_bool().unwrap_or(false);
         out.push_str(&format!(
             "  {i}. <{tag}>{vis_marker}{shadow_marker} {sel}\n     text: {text}\n",

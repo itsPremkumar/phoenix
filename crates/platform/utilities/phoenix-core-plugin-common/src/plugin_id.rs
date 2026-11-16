@@ -1,5 +1,3 @@
-//! Stable plugin identifier parsing and validation shared with the plugin cache.
-
 #[derive(Debug, thiserror::Error)]
 pub enum PluginIdError {
     #[error("{0}")]
@@ -47,7 +45,6 @@ impl PluginId {
     }
 }
 
-/// Validates a single path segment used in plugin IDs and cache layout.
 pub fn validate_plugin_segment(segment: &str, kind: &str) -> Result<(), String> {
     if segment.is_empty() {
         return Err(format!("invalid {kind}: must not be empty"));

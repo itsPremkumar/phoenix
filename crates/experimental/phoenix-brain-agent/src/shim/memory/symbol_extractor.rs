@@ -1,20 +1,8 @@
-//! Tree-sitter based symbol extraction for Rust source files.
-//!
-//! Parses `.rs` files into ASTs and extracts:
-//! - Function definitions (name, file, line range)
-//! - Function calls (caller → callee edges)
-//! - Struct/enum/trait definitions
-//! - impl blocks (trait implementations)
-//! - Use statements (imports)
-//!
-//! Feature-gated behind `code-graph`.
-
 #[cfg(feature = "code-graph")]
 use std::path::Path;
 #[cfg(feature = "code-graph")]
 use tree_sitter::{Node, Parser};
 
-/// A symbol extracted from source code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
     pub name: String,
@@ -47,7 +35,6 @@ impl std::fmt::Display for SymbolKind {
     }
 }
 
-/// A call edge: caller function calls callee function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallEdge {
     pub caller: String,
@@ -56,7 +43,6 @@ pub struct CallEdge {
     pub line: usize,
 }
 
-/// Extracts symbols and call graphs from Rust source files using tree-sitter.
 #[cfg(feature = "code-graph")]
 pub struct SymbolExtractor {
     parser: Parser,
@@ -71,7 +57,6 @@ impl SymbolExtractor {
         Ok(Self { parser })
     }
 
-    /// Parse a Rust file and extract all symbols and call edges.
     pub fn extract(
         &mut self,
         file_path: &Path,
@@ -90,7 +75,7 @@ impl SymbolExtractor {
             tree.root_node(),
             source,
             &file_path_str,
-            None, // no current function context at root
+            None,
             &mut symbols,
             &mut call_edges,
         );
@@ -122,7 +107,6 @@ impl SymbolExtractor {
                         end_line,
                     });
 
-                    // Recurse into function body with this function as context
                     for child in node.children(&mut node.walk()) {
                         self.extract_from_node(
                             child,
@@ -169,11 +153,6 @@ impl SymbolExtractor {
                 }
             }
             "impl_item" => {
-                // Extract impl block (trait implementation), then recurse:
-                // impl bodies contain `function_item` methods, and stopping
-                // here made every impl method in the codebase invisible to the
-                // symbols table (#1325 — `insert_symbol`, `query_callers_of`
-                // had edges but no symbol rows).
                 let impl_name = self.extract_impl_name(node, source);
                 symbols.push(Symbol {
                     name: impl_name,
@@ -194,7 +173,6 @@ impl SymbolExtractor {
                 }
             }
             "use_declaration" => {
-                // Extract import
                 let import_path = self.extract_use_path(node, source);
                 symbols.push(Symbol {
                     name: import_path,
@@ -205,11 +183,6 @@ impl SymbolExtractor {
                 });
             }
             "call_expression" => {
-                // Extract function call, then recurse: calls nest inside other
-                // calls' subtrees (receiver `.await.context()` chains, call
-                // arguments, method chains) and each nested call is its own
-                // edge (#1325 — `retry_db_operation(..).await.context(..)`
-                // dropped the inner edge when this arm stopped after handling).
                 if let (Some(caller), Some(callee)) =
                     (current_function, self.extract_callee(node, source))
                 {
@@ -232,7 +205,6 @@ impl SymbolExtractor {
                 }
             }
             _ => {
-                // Recurse into children
                 for child in node.children(&mut node.walk()) {
                     self.extract_from_node(
                         child,
@@ -258,7 +230,6 @@ impl SymbolExtractor {
     }
 
     fn extract_impl_name(&self, node: Node, source: &str) -> String {
-        // Try to extract "impl Trait for Type" or "impl Type"
         let mut result = String::from("impl");
         if let Some(type_node) = node.child_by_field_name("type") {
             let type_name = type_node.utf8_text(source.as_bytes()).unwrap_or("");
@@ -269,19 +240,12 @@ impl SymbolExtractor {
     }
 
     fn extract_use_path(&self, node: Node, source: &str) -> String {
-        // Extract the full use path (e.g., "std::collections::HashMap")
         node.child_by_field_name("argument")
             .map(|n| n.utf8_text(source.as_bytes()).unwrap_or("").to_string())
             .unwrap_or_else(|| "use".to_string())
     }
 
     fn extract_callee(&self, node: Node, source: &str) -> Option<String> {
-        // Extract the function being called.
-        // Receiver-qualified calls (`store.insert_symbol(..)`, `lines.push(..)`)
-        // are normalized to the bare method name (`insert_symbol`, `push`):
-        // the receiver is a local variable name that carries no lookup value,
-        // and callers-of queries search by bare method name. Module paths
-        // (`Arc::new`, `Vec::new`) keep their full path — no `.` receiver.
         let raw = node
             .child_by_field_name("function")
             .map(|n| n.utf8_text(source.as_bytes()).unwrap_or("").to_string())?;
@@ -289,10 +253,6 @@ impl SymbolExtractor {
             Some((_, method)) => method.to_string(),
             None => raw,
         };
-        // Skip enum-variant constructor noise: `Some(x)`, `Ok(x)`, `Err(e)`.
-        // tree-sitter cannot distinguish these from function calls
-        // syntactically, and they otherwise dominate the edge table
-        // (1278 + 698 edges of garbage in the 1383-file repo benchmark).
         if matches!(callee.as_str(), "Some" | "Ok" | "Err" | "None") {
             return None;
         }
@@ -300,15 +260,6 @@ impl SymbolExtractor {
     }
 }
 
-/// Extract symbols, call edges and imports from one Rust source file and
-/// store them in the symbol graph.
-///
-/// Called from the indexing chokepoint (`index::index_file_sync_keyed`) so
-/// every path that indexes content — cold external walk, periodic sweep,
-/// lazy refresh — populates the graph from one place. Creating a fresh
-/// `SymbolExtractor` per file is deliberate: the chokepoint is a free
-/// function with no state to carry a parser across calls, and parser
-/// construction is a cheap once-per-file allocation.
 #[cfg(feature = "code-graph")]
 pub(crate) fn extract_and_store(store: &super::db::Store, key: &str, body: &str) {
     let mut extractor = match SymbolExtractor::new() {
@@ -321,7 +272,6 @@ pub(crate) fn extract_and_store(store: &super::db::Store, key: &str, body: &str)
     let path = std::path::Path::new(key);
     match extractor.extract(path, body) {
         Ok((symbols, call_edges)) => {
-            // Definitions (everything except imports)
             for sym in symbols.iter().filter(|s| s.kind != SymbolKind::Import) {
                 if let Err(e) = store.insert_symbol(
                     &sym.name,
@@ -333,13 +283,11 @@ pub(crate) fn extract_and_store(store: &super::db::Store, key: &str, body: &str)
                     tracing::debug!("code-graph: insert_symbol {key} {}: {e}", sym.name);
                 }
             }
-            // Caller -> callee edges
             for edge in call_edges {
                 if let Err(e) = store.insert_call_edge(&edge.caller, &edge.callee, key, edge.line) {
                     tracing::debug!("code-graph: insert_call_edge {key} {}: {e}", edge.caller);
                 }
             }
-            // Imports tracked separately
             for sym in symbols.iter().filter(|s| s.kind == SymbolKind::Import) {
                 if let Err(e) = store.insert_import(&sym.name, key, sym.start_line) {
                     tracing::debug!("code-graph: insert_import {key} {}: {e}", sym.name);

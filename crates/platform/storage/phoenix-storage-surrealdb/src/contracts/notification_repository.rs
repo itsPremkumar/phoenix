@@ -1,5 +1,3 @@
-//! Owner-scoped operator notifications and delivery preferences repository.
-
 use crate::{NotificationPreferenceRow, NotificationRow};
 use async_trait::async_trait;
 use phoenix_core::Result;

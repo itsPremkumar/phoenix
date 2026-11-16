@@ -1,5 +1,3 @@
-//! SurrealDB persistence for the installation-level capability mesh.
-
 use crate::{
     CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow, CapabilityRepository,
 };

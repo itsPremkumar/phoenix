@@ -1,22 +1,3 @@
-//! This module defines the `Node` struct and its associated methods.
-//!
-//! `Node` represents a unit of data in the indexing process, containing metadata,
-//! the data chunk itself, and an optional vector representation.
-//!
-//! # Overview
-//!
-//! The `Node` struct is designed to encapsulate all necessary information for a single
-//! unit of data being processed in the indexing pipeline. It includes fields for an identifier,
-//! file path, data chunk, optional vector representation, and metadata.
-//!
-//! The struct provides methods to convert the node into an embeddable string format and to
-//! calculate a hash value for the node based on its path and chunk.
-//!
-//! # Usage
-//!
-//! The `Node` struct is used throughout the indexing pipeline to represent and process
-//! individual units of data. It is particularly useful in scenarios where metadata and data chunks
-//! need to be processed together.
 use std::{
     collections::HashMap,
     fmt::Debug,
@@ -30,49 +11,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Embedding, SparseEmbedding, metadata::Metadata};
 
-/// Helper trait for types that can be used as data chunks in a `Node`.
-/// For now always expects an owned value
-///
-/// A chunk must be able to yield its bytes, be cloned (not while streaming), and be sent across
-/// threads.
 pub trait Chunk: Clone + Send + Sync + Debug + AsRef<[u8]> + 'static {}
 impl<T> Chunk for T where T: Clone + Send + Sync + Debug + AsRef<[u8]> + 'static {}
 
-/// Represents a unit of data in the indexing process.
-///
-/// `Node` encapsulates all necessary information for a single unit of data being processed
-/// in the indexing pipeline. It includes fields for an identifier, file path, data chunk, optional
-/// vector representation, and metadata.
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq, Builder)]
 #[builder(setter(into, strip_option), build_fn(error = "anyhow::Error"))]
 pub struct Node<T: Chunk> {
-    /// File path associated with the node.
     #[builder(default)]
     pub path: PathBuf,
-    /// Data chunk contained in the node.
     pub chunk: T,
-    /// Optional vector representation of embedded data.
     #[builder(default)]
     pub vectors: Option<HashMap<EmbeddedField, Embedding>>,
-    /// Optional sparse vector representation of embedded data.
     #[builder(default)]
     pub sparse_vectors: Option<HashMap<EmbeddedField, SparseEmbedding>>,
-    /// Metadata associated with the node.
     #[builder(default)]
     pub metadata: Metadata,
-    /// Mode of embedding data Chunk and Metadata
     #[builder(default)]
     pub embed_mode: EmbedMode,
-    /// Size of the input this node was originally derived from in bytes
     #[builder(default)]
     pub original_size: usize,
-    /// Offset of the chunk relative to the start of the input this node was originally derived
-    /// from in bytes
     #[builder(default)]
     pub offset: usize,
-    /// Id of the first node this node was derived from. Set when a node is created via
-    /// [`Node::build_from_other`] (chunking, conversions) so derived nodes keep pointing at the
-    /// node that entered the pipeline.
     #[builder(default)]
     pub parent_id: Option<uuid::Uuid>,
 }
@@ -98,10 +57,6 @@ impl<T: Chunk> NodeBuilder<T> {
 }
 
 impl<T: Chunk> Debug for Node<T> {
-    /// Formats the node for debugging purposes.
-    ///
-    /// This method is used to provide a human-readable representation of the node when debugging.
-    /// The vector field is displayed as the number of elements in the vector if present.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Node")
             .field("id", &self.id())
@@ -138,10 +93,6 @@ impl<T: Chunk> Debug for Node<T> {
 }
 
 impl<T: Chunk> Node<T> {
-    /// Builds a new instance of `Node`, returning a `NodeBuilder`. Copies
-    /// over the fields from the provided `Node`.
-    ///
-    /// The new node points at the node that entered the pipeline via [`Node::parent_id`].
     pub fn build_from_other(node: &Node<T>) -> NodeBuilder<T> {
         NodeBuilder::default()
             .path(node.path.clone())
@@ -156,14 +107,10 @@ impl<T: Chunk> Node<T> {
             .to_owned()
     }
 
-    /// Creates a new instance of `NodeBuilder.`
     pub fn builder<VALUE: Chunk + Clone>() -> NodeBuilder<VALUE> {
         NodeBuilder::default()
     }
 
-    /// Creates a new instance of `Node` with the specified data chunk.
-    ///
-    /// The other fields are set to their default values.
     pub fn new(chunk: impl Into<String>) -> Node<String> {
         let chunk = chunk.into();
         let original_size = chunk.len();
@@ -195,18 +142,7 @@ impl<T: Chunk> Node<T> {
         self
     }
 
-    /// Retrieve the identifier of the node.
-    ///
-    /// Calculates the identifier of the node based on its path and chunk as bytes, returning a
-    /// UUID (v3).
-    ///
-    /// WARN: Does not memoize the id. Use sparingly.
     pub fn id(&self) -> uuid::Uuid {
-        // Calculate the identifier based on the path and chunk as bytes
-        // Upstream (swiftide 0.33.0) used `std::os::unix::ffi::OsStrExt::as_bytes`
-        // here, which only compiles on unix. `OsStr::as_encoded_bytes` is the stable,
-        // cross-platform equivalent: on unix it returns the very same bytes, on
-        // Windows the OS-encoded form, so node ids stay stable per platform.
         let bytes = [
             self.path.as_os_str().as_encoded_bytes(),
             self.chunk.as_ref(),
@@ -216,17 +152,12 @@ impl<T: Chunk> Node<T> {
         uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &bytes)
     }
 
-    /// Returns the id of the first node this node was derived from, if any.
     pub fn parent_id(&self) -> Option<uuid::Uuid> {
         self.parent_id
     }
 }
 
 impl Node<String> {
-    /// Derives nodes from chunks while retaining the first ancestor as their parent.
-    ///
-    /// Resolves the parent before removing the input text, then reuses the remaining
-    /// fields for every output without cloning the full input text.
     pub fn into_chunks(
         self,
         chunks: impl IntoIterator<Item = String>,
@@ -243,13 +174,7 @@ impl Node<String> {
         })
     }
 
-    /// Creates embeddable data depending on chosen `EmbedMode`.
-    ///
-    /// # Returns
-    ///
-    /// Embeddable data mapped to their `EmbeddedField`.
     pub fn as_embeddables(&self) -> Vec<(EmbeddedField, String)> {
-        // TODO: Cow and borrow the inner data + generic
         let mut embeddables = Vec::new();
 
         if self.embed_mode == EmbedMode::SingleWithMetadata || self.embed_mode == EmbedMode::Both {
@@ -269,16 +194,7 @@ impl Node<String> {
         embeddables
     }
 
-    /// Converts the node into an [`self::EmbeddedField::Combined`] type of embeddable.
-    ///
-    /// This embeddable format consists of the metadata formatted as key-value pairs, each on a new
-    /// line, followed by the data chunk.
-    ///
-    /// # Returns
-    ///
-    /// A string representing the embeddable format of the node.
     fn combine_chunk_with_metadata(&self) -> String {
-        // Metadata formatted by newlines joined with the chunk
         let metadata = self
             .metadata
             .iter()
@@ -297,9 +213,6 @@ impl Node<String> {
 }
 
 impl Hash for Node<String> {
-    /// Hashes the node based on its path and chunk.
-    ///
-    /// This method is used by the `calculate_hash` method to generate a hash value for the node.
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.path.hash(state);
         self.chunk.hash(state);
@@ -313,42 +226,30 @@ impl<T: Into<String>> From<T> for Node<String> {
     }
 }
 
-/// Embed mode of the pipeline.
 #[derive(Copy, Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub enum EmbedMode {
     #[default]
-    /// Embedding Chunk of data combined with Metadata.
     SingleWithMetadata,
-    /// Embedding Chunk of data and every Metadata separately.
     PerField,
-    /// Embedding Chunk of data and every Metadata separately and Chunk of data combined with
-    /// Metadata.
     Both,
 }
 
-/// Type of Embeddable stored in model.
 #[derive(
     Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash, strum_macros::Display, Debug,
 )]
 pub enum EmbeddedField {
     #[default]
-    /// Embeddable created from Chunk of data combined with Metadata.
     Combined,
-    /// Embeddable created from Chunk of data only.
     Chunk,
-    /// Embeddable created from Metadata.
-    /// String stores Metadata name.
     #[strum(to_string = "Metadata: {0}")]
     Metadata(String),
 }
 
 impl EmbeddedField {
-    /// Returns the name of the field when it would be a sparse vector
     pub fn sparse_field_name(&self) -> String {
         format!("{self}_sparse")
     }
 
-    /// Returns the name of the field when it would be a dense vector
     pub fn field_name(&self) -> String {
         format!("{self}")
     }
@@ -377,10 +278,8 @@ mod tests {
     #[test]
     fn test_debugging_node_with_utf8_char_boundary() {
         let node = Node::from("🦀".repeat(101));
-        // Single char
         let _ = format!("{node:?}");
 
-        // With invalid char boundary
         let node = Node::from("Jürgen".repeat(100));
         let _ = format!("{node:?}");
     }

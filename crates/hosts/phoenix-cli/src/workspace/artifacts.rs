@@ -1,8 +1,3 @@
-//! `phoenix artifacts PATH` — read the lineage of a file an agent produced.
-//!
-//! The lineage records every write of a path: the SHA-256 of the content that was written,
-//! the digest of the content that was there before, and the run and tool that wrote it.
-
 pub use anyhow::Context;
 use anyhow::Result;
 use phoenix_config::Config;

@@ -1,21 +1,13 @@
-//! Headless e2e for the `/plugins` command (TS `handlePluginsCommand` ->
-//! `showServiceCatalogPicker`): opens the external-services catalog view
-//! (the merged `/mcp` view) and an argument prefills the search field.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -39,7 +31,6 @@ impl MockSupervisor {
         }
     }
 
-    /// Serve one connection: the roster carries two catalog services.
     fn serve(self) {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
@@ -145,7 +136,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -179,8 +169,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// The daemon roster: two catalog services (the resolved `services` cards
-/// the catalog picker renders).
 fn roster_data(id: &str) -> Value {
     json!({
         "type": "response",

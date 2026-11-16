@@ -1,5 +1,3 @@
-//! Channels, webhooks, voice, and gateway routes.
-
 pub mod a2a;
 pub mod automations;
 pub mod browser;

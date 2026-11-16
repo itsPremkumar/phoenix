@@ -1,5 +1,3 @@
-//! Owner-scoped SurrealDB persistence for peer identities, invites, pairings and receipts.
-
 use crate::{engine::value, SurrealCoreStore};
 use crate::{
     peers::{scope_valid, SCOPE_TRANSCRIPT, TRANSPORT_STATE},
@@ -17,9 +15,6 @@ use surrealdb::types::{RecordId, SurrealValue};
 
 const ENCRYPTED_PEER_BEARER_PREFIX: &str = "phoenix-peer-bearer:v1:";
 
-/// Encrypt a retrievable outbound bearer before it is written to SurrealDB.
-/// The encryption key stays outside the database and the record context is
-/// authenticated as AAD so ciphertext cannot be swapped between pairings.
 fn encrypt_peer_bearer(owner_id: &str, peer_id: &str, token: &str) -> Result<String> {
     let encoded_key = std::env::var("PHOENIX_CREDENTIAL_KEY").map_err(|_| {
         PhoenixError::Unavailable(
@@ -66,8 +61,6 @@ fn encrypt_peer_bearer_with_key(
     ))
 }
 
-/// Decrypt an encrypted SurrealDB bearer. Legacy plaintext rows are handled by
-/// the caller and upgraded on read when the operator key is configured.
 fn decrypt_peer_bearer(owner_id: &str, peer_id: &str, stored: &str) -> Result<String> {
     let encoded = stored
         .strip_prefix(ENCRYPTED_PEER_BEARER_PREFIX)
@@ -184,7 +177,6 @@ mod peer_bearer_surreal_tests {
     fn ensure_test_key() {
         static SET_KEY: Once = Once::new();
         SET_KEY.call_once(|| {
-            // Test-only key material for this in-memory SurrealDB test.
             std::env::set_var(
                 "PHOENIX_CREDENTIAL_KEY",
                 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -302,17 +294,10 @@ struct Pairing {
     hide_from_ui: bool,
     paired_at: String,
     revoked_at: Option<String>,
-    /// Local authenticated user that owns peer conversations, if the pairing
-    /// was created by a signed-in user. Legacy pairings remain installation-local.
     #[serde(default)]
     conversation_owner_id: Option<String>,
-    /// SHA-256 digest of the shared inbound peer bearer. Its plaintext is never
-    /// stored in the inbound verification field or exposed through `PeerPairingRow`.
     #[serde(default)]
     inbound_token_hash: Option<String>,
-    /// The authenticated encrypted envelope for the outbound bearer. The
-    /// plaintext is decrypted only for the outbound transport and never mapped
-    /// into `PeerPairingRow`.
     #[serde(default)]
     outbound_token: Option<String>,
 }
@@ -1000,10 +985,6 @@ impl PeerRepository for SurrealPeerRepository {
         }
         let encrypted_bearer = encrypt_peer_bearer(&self.owner_id, peer_id, token)?;
         let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
-        // One write binds both halves of the shared bearer: the digest that authenticates
-        // this peer's inbound traffic, and the bearer itself, which this installation must
-        // present when it delivers outbound. Splitting them would allow a peer that can be
-        // authenticated but never called.
         let rows: Vec<Pairing> = self.core.engine().query_with(
             "UPDATE phoenix_peer_pairing SET inbound_token_hash=$digest, outbound_token=$bearer WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
             vec![
@@ -1044,7 +1025,6 @@ impl PeerRepository for SurrealPeerRepository {
             "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer AND state='paired' LIMIT 1;",
             vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.to_string()))],
         ).await.map_err(Self::err)?;
-        // A revoked pairing resolves to nothing: the credential dies with the pairing.
         let Some(stored) = rows.into_iter().next().and_then(|row| row.outbound_token) else {
             return Ok(None);
         };
@@ -1052,10 +1032,6 @@ impl PeerRepository for SurrealPeerRepository {
             return decrypt_peer_bearer(&self.owner_id, peer_id, &stored).map(Some);
         }
 
-        // Preserve existing installations that have not configured the external
-        // encryption key. Once the key is configured, upgrade legacy plaintext
-        // in place before returning the bearer. Conditional update prevents a
-        // concurrent rotation from causing the old value to be resurrected.
         if std::env::var_os("PHOENIX_CREDENTIAL_KEY").is_some() {
             let encrypted = encrypt_peer_bearer(&self.owner_id, peer_id, &stored)?;
             let upgraded: Vec<Pairing> = self.core.engine().query_with(

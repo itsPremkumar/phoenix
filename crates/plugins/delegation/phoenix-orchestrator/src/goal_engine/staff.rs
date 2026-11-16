@@ -1,22 +1,9 @@
-//! Staffing decisions: reuse the workforce that exists, create only what is
-//! missing, and rotate strategy on repairs.
-//!
-//! The selection logic is pure and unit-tested; the engine performs the
-//! durable bot and swarm operations around it.
-
 use std::collections::HashMap;
 
-/// One role and how many unassigned tasks want it.
 pub type RoleDemand = (String, usize);
 
-/// One active bot: id and role.
 pub type BotSlot<'a> = (&'a str, &'a str);
 
-/// Compute per-role creation deficits.
-///
-/// A role is covered by its active bots; only the uncovered remainder is
-/// created, bounded by the per-goal creation cap. Bots whose role the plan
-/// never asks for are never touched.
 pub fn staffing_deficits(
     required: &HashMap<String, usize>,
     active_bots: &[BotSlot<'_>],
@@ -36,10 +23,6 @@ pub fn staffing_deficits(
         }
     }
     if deficit_total > max_new_bots {
-        // Spread the creation budget: one bot at a time to the role with the
-        // largest remaining deficit (ties by role name), so one hungry role
-        // cannot consume the whole budget. The result is the capped
-        // allocation, whose total equals the budget.
         deficits.sort_by(|a, b| a.0.cmp(&b.0));
         let mut allocated: HashMap<String, usize> = HashMap::new();
         let mut remaining = deficits.clone();
@@ -75,8 +58,6 @@ pub fn staffing_deficits(
     deficits
 }
 
-/// The next discipline a repair round tries. A failed approach should not be
-/// retried by the same shape of specialist.
 pub fn rotate_role(role: &str) -> &'static str {
     match role {
         "coder" => "architect",
@@ -89,10 +70,6 @@ pub fn rotate_role(role: &str) -> &'static str {
     }
 }
 
-/// A deterministic, collision-safe bot name for an autopilot-created bot.
-///
-/// `goal_id` is a UUID-shaped string; the first segment keeps names short and
-/// stable across re-creations of the same role for the same goal.
 pub fn autopilot_bot_name(role: &str, goal_id: &str, index: usize) -> String {
     let goal_tag: String = goal_id
         .split('-')
@@ -104,7 +81,6 @@ pub fn autopilot_bot_name(role: &str, goal_id: &str, index: usize) -> String {
     format!("ap-{role}-{goal_tag}-{index}")
 }
 
-/// The swarm name for an autopilot goal.
 pub fn autopilot_swarm_name(goal_title: &str) -> String {
     let title: String = goal_title.chars().take(48).collect();
     format!("autopilot: {title}")

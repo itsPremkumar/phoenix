@@ -1,27 +1,13 @@
-//! The repository twin.
-//!
-//! A change that touches the working tree is a change nobody can take back once the
-//! agent has written it. The twin is a shadow copy of the tree: the change is applied
-//! there, the difference is reported, and the working tree is never touched.
-//!
-//! The copy is bounded. A tree that is larger than the bounds is copied in part and
-//! the report says so, because a preview that quietly left out half the tree would
-//! look like a clean result.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-/// The bounds of one twin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TwinLimits {
-    /// The maximum number of files that are copied.
     pub max_files: usize,
-    /// The maximum size of one file that is copied, in bytes.
     pub max_file_bytes: u64,
-    /// The maximum size of one changed file that is reported, in bytes.
     pub max_reported_bytes: u64,
 }
 
@@ -35,17 +21,13 @@ impl Default for TwinLimits {
     }
 }
 
-/// One proposed change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposedWrite {
-    /// The path, relative to the root of the tree.
     pub path: String,
-    /// The content the file would have.
     pub content: String,
 }
 
 impl ProposedWrite {
-    /// A new proposed write.
     pub fn new(path: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             path: path.into(),
@@ -54,19 +36,14 @@ impl ProposedWrite {
     }
 }
 
-/// What a change does to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
-    /// The file would be new.
     Added,
-    /// The file would be different.
     Modified,
-    /// The file would be gone.
     Removed,
 }
 
 impl ChangeKind {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ChangeKind::Added => "added",
@@ -76,39 +53,24 @@ impl ChangeKind {
     }
 }
 
-/// One change the twin found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TwinChange {
-    /// The path, relative to the root of the tree.
     pub path: String,
-    /// What the change does.
     pub kind: ChangeKind,
-    /// The content before the change, when the file was there.
     pub before: Option<String>,
-    /// The content after the change, when the file is there.
     pub after: Option<String>,
-    /// Whether the content was cut to fit the reporting bound.
     pub truncated: bool,
 }
 
-/// The twin's report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TwinReport {
-    /// The changes, in path order.
     pub changes: Vec<TwinChange>,
-    /// The files the twin could not copy.
     pub unreadable: Vec<String>,
-    /// Whether the copy stopped at the file bound.
     pub truncated: bool,
-    /// Whether the working tree was touched.
-    ///
-    /// It never is. The field is here so a reader of the report does not have to take
-    /// it on trust.
     pub working_tree_touched: bool,
 }
 
 impl TwinReport {
-    /// The JSON shape of the report.
     pub fn to_json(&self) -> Value {
         json!({
             "changes": self
@@ -129,7 +91,6 @@ impl TwinReport {
     }
 }
 
-/// The directories that are never copied.
 const SKIPPED_DIRECTORIES: &[&str] = &[
     "target",
     "node_modules",
@@ -146,10 +107,6 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
     "coverage",
 ];
 
-/// Preview a set of changes against a tree without touching it.
-///
-/// The changes are applied to a shadow copy and the difference between the copy and the
-/// real tree is reported. The real tree is read and never written.
 pub fn preview(
     root: &Path,
     writes: &[ProposedWrite],
@@ -166,24 +123,17 @@ pub fn preview(
         }
         shadow.report(root, limits)
     })();
-    // The shadow goes away whatever happened: it is a copy, and a copy left behind is
-    // a copy somebody might edit by mistake.
     let _ = shadow.cleanup();
     result
 }
 
-/// A shadow copy of a tree.
 pub struct Shadow {
-    /// Where the copy is.
     pub directory: PathBuf,
-    /// The files that could not be copied.
     pub unreadable: Vec<String>,
-    /// Whether the copy stopped at the file bound.
     pub truncated: bool,
 }
 
 impl Shadow {
-    /// Copy a tree into a temporary directory.
     pub fn create(root: &Path, limits: &TwinLimits) -> Result<Shadow, String> {
         let directory = std::env::temp_dir().join(format!(
             "phoenix-twin-{}-{}",
@@ -210,7 +160,6 @@ impl Shadow {
         })
     }
 
-    /// Write a file in the shadow.
     pub fn write(&self, path: &str, content: &str) -> Result<(), String> {
         let relative = safe_relative(path)?;
         let target = self.directory.join(&relative);
@@ -222,19 +171,16 @@ impl Shadow {
             .map_err(|error| format!("cannot write into the shadow: {error}"))
     }
 
-    /// Remove a file in the shadow.
     pub fn remove(&self, path: &str) -> Result<(), String> {
         let relative = safe_relative(path)?;
         let target = self.directory.join(&relative);
         match std::fs::remove_file(&target) {
             Ok(()) => Ok(()),
-            // A file that was never there is already gone.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(format!("cannot remove from the shadow: {error}")),
         }
     }
 
-    /// Compare the shadow with the real tree.
     pub fn report(&self, root: &Path, limits: &TwinLimits) -> Result<TwinReport, String> {
         let original = read_tree(root, limits)?;
         let shadow = read_tree(&self.directory, limits)?;
@@ -279,7 +225,6 @@ impl Shadow {
         })
     }
 
-    /// Delete the shadow.
     pub fn cleanup(&self) -> Result<(), String> {
         match std::fs::remove_dir_all(&self.directory) {
             Ok(()) => Ok(()),
@@ -288,17 +233,12 @@ impl Shadow {
     }
 }
 
-/// Resolve a path inside the shadow, refusing one that climbs out.
 fn safe_relative(path: &str) -> Result<PathBuf, String> {
     let trimmed = path.trim().replace('\\', "/");
     if trimmed.is_empty() {
         return Err("the path is empty".into());
     }
     let candidate = Path::new(&trimmed);
-    // A path that names a root is refused even where the platform calls it relative:
-    // `/etc/passwd` is absolute on one system and root-relative on another, and a
-    // caller that means an absolute path should be told so rather than have it
-    // quietly reinterpreted as one under the shadow.
     if candidate.is_absolute() || trimmed.starts_with('/') {
         return Err("the path must be relative to the root of the tree".into());
     }
@@ -311,7 +251,6 @@ fn safe_relative(path: &str) -> Result<PathBuf, String> {
     Ok(candidate.to_path_buf())
 }
 
-/// Copy a tree into the shadow.
 fn copy_tree(
     source: &Path,
     target: &Path,
@@ -364,7 +303,6 @@ fn copy_tree(
     Ok(())
 }
 
-/// Read a tree into a map of path to content.
 fn read_tree(root: &Path, limits: &TwinLimits) -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
     let mut count = 0usize;
@@ -372,7 +310,6 @@ fn read_tree(root: &Path, limits: &TwinLimits) -> Result<BTreeMap<String, String
     Ok(files)
 }
 
-/// Walk a tree, reading the files into the map.
 fn walk(
     root: &Path,
     directory: &Path,
@@ -418,7 +355,6 @@ fn walk(
     Ok(())
 }
 
-/// Cut a content to the reporting bound.
 fn cap(content: &str, limit: u64, truncated: &mut bool) -> String {
     if content.len() as u64 <= limit {
         return content.to_string();
@@ -431,7 +367,6 @@ fn cap(content: &str, limit: u64, truncated: &mut bool) -> String {
     content[..end].to_string()
 }
 
-/// The digest of a file's content, used to compare two trees cheaply.
 pub fn digest(content: &[u8]) -> String {
     let digest = Sha256::digest(content);
     let mut hex = String::with_capacity(16);
@@ -470,7 +405,6 @@ mod tests {
         assert_eq!(report.changes.len(), 1);
         assert_eq!(report.changes[0].kind, ChangeKind::Modified);
         assert!(!report.working_tree_touched);
-        // The real tree still holds the original.
         assert_eq!(
             std::fs::read_to_string(root.join("src/main.rs")).unwrap(),
             "fn main() {}\n"

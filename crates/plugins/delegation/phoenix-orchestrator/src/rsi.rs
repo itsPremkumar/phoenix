@@ -1,49 +1,20 @@
-//! The predictive RSI service: an advisory forecast with measured calibration.
-//!
-//! The service forecasts the outcome of the next run from what has happened so far, and
-//! then *measures* whether its forecasts were any good. A forecast that is never checked
-//! against an outcome is a guess with a decimal point.
-//!
-//! Three things are reported:
-//!
-//! * the **probability** the next run succeeds, from the observed wins and losses;
-//! * the **Brier score**, the mean squared error of the forecasts that were made;
-//! * the **calibration error**, how far the stated probabilities are from the observed
-//!   frequencies, and the **coverage**: how many forecasts were made at all.
-//!
-//! The service is advisory. It never changes what a run does, and a forecast that has not
-//! been checked against an outcome is reported as unproven rather than as good.
-
 use serde::{Deserialize, Serialize};
 
-/// One recorded forecast and the outcome that followed it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prediction {
-    /// The probability that was stated.
     pub predicted: f64,
-    /// Whether the run succeeded, once it was known.
     pub outcome: Option<bool>,
 }
 
-/// The forecast for the next run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forecast {
-    /// The probability that the next run succeeds, between zero and one.
     pub probability: f64,
-    /// How much the forecast rests on: `none`, `thin` or `established`.
     pub confidence: &'static str,
-    /// What the forecast was read from.
     pub basis: String,
-    /// The number of observations behind the forecast.
     pub observations: i64,
 }
 
 impl Forecast {
-    /// The probability that the next run succeeds.
-    ///
-    /// The estimate is the mean of a Beta posterior over the observed outcomes, with a
-    /// prior of one win and one loss: with no observations at all it says one half rather
-    /// than a confident zero or one.
     pub fn from_outcomes(wins: i64, losses: i64) -> Forecast {
         let wins = wins.max(0) as f64;
         let losses = losses.max(0) as f64;
@@ -63,42 +34,24 @@ impl Forecast {
     }
 }
 
-/// How well the forecasts were.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Calibration {
-    /// The mean squared error of the forecasts that were checked.
     pub brier: Option<f64>,
-    /// How far the stated probabilities are from the observed frequencies.
     pub calibration_error: Option<f64>,
-    /// How many forecasts were made.
     pub predictions: usize,
-    /// How many of them were checked against an outcome.
     pub resolved: usize,
-    /// The buckets the calibration was measured over.
     pub buckets: Vec<Bucket>,
 }
 
-/// One calibration bucket.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bucket {
-    /// The lower edge of the bucket.
     pub from: f64,
-    /// The upper edge of the bucket.
     pub to: f64,
-    /// How many forecasts fell in the bucket.
     pub count: usize,
-    /// The mean probability the bucket stated.
     pub mean_predicted: f64,
-    /// The observed success rate of the bucket.
     pub observed: f64,
 }
 
-/// Measure the forecasts against the outcomes.
-///
-/// The Brier score is the mean squared error; the calibration error is the mean distance
-/// between the probability a bucket stated and the rate it actually saw. A bucket with no
-/// observations is not counted, and a service with no checked forecasts reports `null`
-/// rather than a perfect score.
 pub fn calibrate(predictions: &[Prediction]) -> Calibration {
     let resolved: Vec<&Prediction> = predictions
         .iter()
@@ -228,9 +181,7 @@ mod tests {
                 outcome: Some(false),
             },
         ]);
-        // The forecasts are wrong half the time, and the score says so.
         assert_eq!(calibration.brier, Some(0.25));
-        // The bucket itself is honest: it stated 0.5 and saw 0.5.
         assert_eq!(calibration.buckets.len(), 1);
         assert_eq!(calibration.buckets[0].mean_predicted, 0.5);
         assert_eq!(calibration.buckets[0].observed, 0.5);

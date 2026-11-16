@@ -1,28 +1,3 @@
-//! The SurrealDB repository for the Phoenix Graph Engine.
-//!
-//! Every stage of graph engineering persists here: documents, text-unit
-//! chunks, entities, bi-temporal relations, claims, episode provenance
-//! (`graph_mentions`), Leiden communities and retrieval traces. The design
-//! brief and the algorithm survey live in `GRAPH_ENGINEERING.md` at the
-//! repository root.
-//!
-//! # What the engine gives the graph
-//!
-//! | Graph need | SurrealDB feature used here |
-//! |---|---|
-//! | Hybrid candidate generation | BM25 over `search_text` fused with an HNSW neighbour search by `search::rrf()`, inside the database |
-//! | Walking the graph | `in`/`out` endpoint indexes and set membership over record ids |
-//! | Episode provenance | `graph_mentions`, a relation from a chunk to every entity extracted from it |
-//! | Bi-temporal history | `valid_at`/`invalid_at`/`expired_at` columns; contradictions expire an edge, never delete it |
-//! | Audit | every retrieval writes a `graph_query_trace` row |
-//!
-//! # The record-id rule
-//!
-//! Record ids are never interpolated into a query string. Writes go through
-//! the SDK's `upsert` and bound `$id`/`$from`/`$to` parameters; reads alias
-//! `in`/`out` into plain strings with `record::id(...)` so no reserved word
-//! ever reaches a struct field.
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -36,7 +11,6 @@ use crate::schema::{
     GRAPH_MENTION_TABLE, GRAPH_RELATION_TABLE, GRAPH_RELATION_VECTOR_TABLE, GRAPH_TRACE_TABLE,
 };
 
-/// An ingested source document, as SurrealDB stores it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphDocumentRow {
     pub id: RecordId,
@@ -55,7 +29,6 @@ pub struct GraphDocumentRow {
     pub updated_at: Datetime,
 }
 
-/// A text unit, as SurrealDB stores it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphChunkRow {
     pub id: RecordId,
@@ -70,7 +43,6 @@ pub struct GraphChunkRow {
     pub created_at: Datetime,
 }
 
-/// An entity (graph node), as SurrealDB stores it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphEntityRow {
     pub id: RecordId,
@@ -92,15 +64,12 @@ pub struct GraphEntityRow {
     pub updated_at: Datetime,
 }
 
-/// A relation (graph edge) with its endpoints flattened to entity ids.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphRelationRow {
     pub relation_id: String,
     pub owner_id: String,
     pub workspace: String,
-    /// The subject entity id, the relation's `in` endpoint.
     pub from_entity: String,
-    /// The object entity id, the relation's `out` endpoint.
     pub to_entity: String,
     pub predicate: String,
     pub fact: String,
@@ -116,7 +85,6 @@ pub struct GraphRelationRow {
     pub updated_at: Datetime,
 }
 
-/// A claim (GraphRAG covariate), as SurrealDB stores it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphClaimRow {
     pub id: RecordId,
@@ -133,7 +101,6 @@ pub struct GraphClaimRow {
     pub created_at: Datetime,
 }
 
-/// A community, as SurrealDB stores it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GraphCommunityRow {
     pub id: RecordId,
@@ -153,7 +120,6 @@ pub struct GraphCommunityRow {
     pub updated_at: Datetime,
 }
 
-/// One fused hybrid-search candidate, as `search::rrf` returns it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct FusedGraphRow {
     pub id: String,
@@ -162,8 +128,6 @@ pub struct FusedGraphRow {
     pub distance: Option<f64>,
 }
 
-/// A derived vector row. One struct serves all three vector tables: only the
-/// key column matching the table carries a value.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct GraphVectorRow {
     id: RecordId,
@@ -177,51 +141,41 @@ struct GraphVectorRow {
     updated_at: Datetime,
 }
 
-/// A chunk provenance hit: the chunk id and how many seed entities mention it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MentionHitRow {
     pub chunk_id: String,
     pub weight: i64,
 }
 
-/// The shape of a count aggregate.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct CountRow {
     count: i64,
 }
 
-/// The scope every graph query is filtered by.
 #[derive(Debug, Clone)]
 pub struct GraphScope {
     pub owner_id: String,
     pub workspace: String,
 }
 
-/// The SurrealDB-backed graph store.
 #[derive(Clone)]
 pub struct SurrealGraphRepository {
     engine: SurrealEngine,
 }
 
 impl SurrealGraphRepository {
-    /// Wrap an opened engine. The schema is applied by the engine on open.
     pub fn from_engine(engine: SurrealEngine) -> Self {
         Self { engine }
     }
 
-    /// The underlying engine, for callers that need direct access.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
 
-    /// Confirm the datastore answers.
     pub async fn health(&self) -> SurrealResult<()> {
         self.engine.health_check().await
     }
 
-    // ------------------------------------------------------------ documents
-
-    /// Create or update a document record.
     pub async fn upsert_document(&self, row: GraphDocumentRow) -> SurrealResult<()> {
         let id = row.id.clone();
         let _: Option<GraphDocumentRow> =
@@ -236,7 +190,6 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// List the documents in a scope, newest first.
     pub async fn documents(
         &self,
         scope: &GraphScope,
@@ -256,7 +209,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Find a document by its content hash, for incremental re-ingest skips.
     pub async fn find_document_by_hash(
         &self,
         scope: &GraphScope,
@@ -278,7 +230,6 @@ impl SurrealGraphRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// Refresh a document's counters after a pipeline pass.
     pub async fn update_document_counts(
         &self,
         scope: &GraphScope,
@@ -306,9 +257,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    // --------------------------------------------------------------- chunks
-
-    /// Store a chunk and, when an embedding is given, its derived vector.
     pub async fn put_chunk(
         &self,
         row: GraphChunkRow,
@@ -343,7 +291,6 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// Fetch chunks by id.
     pub async fn chunks_by_ids(
         &self,
         scope: &GraphScope,
@@ -365,7 +312,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Fetch the chunks of one document, in order.
     pub async fn chunks_for_document(
         &self,
         scope: &GraphScope,
@@ -385,9 +331,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    // ------------------------------------------------------------- entities
-
-    /// Create or update an entity and, when an embedding is given, its vector.
     pub async fn upsert_entity(
         &self,
         row: GraphEntityRow,
@@ -422,7 +365,6 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// Look an entity up by its normalized name.
     pub async fn find_entity(
         &self,
         scope: &GraphScope,
@@ -444,7 +386,6 @@ impl SurrealGraphRepository {
         Ok(rows.into_iter().next())
     }
 
-    /// Fetch entities by id.
     pub async fn entities_by_ids(
         &self,
         scope: &GraphScope,
@@ -466,7 +407,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Every entity in a scope, for whole-graph analysis.
     pub async fn all_entities(&self, scope: &GraphScope) -> SurrealResult<Vec<GraphEntityRow>> {
         self.engine
             .query_with(
@@ -480,7 +420,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Patch an entity's derived metrics after an analysis pass.
     pub async fn update_entity_metrics(
         &self,
         scope: &GraphScope,
@@ -506,10 +445,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Search entities with BM25, optionally fused with a KNN vector search.
-    ///
-    /// The fusion happens inside the database: only the fused candidates cross
-    /// the wire.
     pub async fn search_entities_hybrid(
         &self,
         scope: &GraphScope,
@@ -547,9 +482,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    // ------------------------------------------------------------ relations
-
-    /// Create or update a relation edge with an explicit record id.
     pub async fn upsert_relation(
         &self,
         row: &GraphRelationRow,
@@ -610,7 +542,6 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// The active (non-expired) relations of a scope, for whole-graph analysis.
     pub async fn active_relations(
         &self,
         scope: &GraphScope,
@@ -618,8 +549,6 @@ impl SurrealGraphRepository {
         self.relations_where(scope, "expired_at = NONE", &[]).await
     }
 
-    /// The relations touching any of the given entities, including their full
-    /// bi-temporal history.
     pub async fn relations_touching(
         &self,
         scope: &GraphScope,
@@ -642,8 +571,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Every relation of one subject entity, expired ones included, for the
-    /// timeline view.
     pub async fn relations_of_entity(
         &self,
         scope: &GraphScope,
@@ -658,7 +585,6 @@ impl SurrealGraphRepository {
         .await
     }
 
-    /// Expire a relation. History stays readable; the edge stops matching.
     pub async fn expire_relation(
         &self,
         scope: &GraphScope,
@@ -677,7 +603,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Search relation facts with BM25, optionally fused with KNN.
     pub async fn search_relations_hybrid(
         &self,
         scope: &GraphScope,
@@ -715,7 +640,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Resolve fused relation candidates into full rows.
     pub async fn relations_by_ids(
         &self,
         scope: &GraphScope,
@@ -732,9 +656,6 @@ impl SurrealGraphRepository {
         .await
     }
 
-    // -------------------------------------------------------------- claims
-
-    /// Store a claim.
     pub async fn put_claim(&self, row: GraphClaimRow) -> SurrealResult<()> {
         let id = row.id.clone();
         let _: Option<GraphClaimRow> = self
@@ -747,7 +668,6 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// The claims of one entity, newest first.
     pub async fn claims_for_entity(
         &self,
         scope: &GraphScope,
@@ -770,9 +690,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    // ------------------------------------------------------------ mentions
-
-    /// Record that a chunk mentions an entity: the episode-provenance edge.
     pub async fn record_mention(
         &self,
         scope: &GraphScope,
@@ -799,12 +716,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// The chunks mentioning any of the given entities, ranked by how many
-    /// seed entities mention each chunk.
-    ///
-    /// The mention rows are read and aggregated in Rust: grouping on a
-    /// computed projection is not worth the SurrealQL dialect risk, and the
-    /// row count is bounded by the seed set.
     pub async fn chunks_for_entities(
         &self,
         scope: &GraphScope,
@@ -851,13 +762,6 @@ impl SurrealGraphRepository {
         Ok(hits)
     }
 
-    // --------------------------------------------------------- communities
-
-    /// Replace every community at one level of the hierarchy.
-    ///
-    /// Community detection is recomputed as a whole, so the level is written
-    /// atomically-by-replacement: the old level is removed, the new one and
-    /// its membership edges are inserted in one transaction.
     pub async fn replace_communities(
         &self,
         scope: &GraphScope,
@@ -914,7 +818,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// The communities at one level, ranked by size.
     pub async fn communities_at_level(
         &self,
         scope: &GraphScope,
@@ -934,7 +837,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    /// Search community titles and summaries with BM25.
     pub async fn search_communities(
         &self,
         scope: &GraphScope,
@@ -959,9 +861,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    // -------------------------------------------------------------- traces
-
-    /// Persist one retrieval's audit trace.
     pub async fn record_trace(
         &self,
         scope: &GraphScope,
@@ -989,9 +888,6 @@ impl SurrealGraphRepository {
             .await
     }
 
-    // --------------------------------------------------------------- stats
-
-    /// Row counts for every graph table in a scope.
     pub async fn stats(&self, scope: &GraphScope) -> SurrealResult<GraphStats> {
         let documents = self.count(scope, GRAPH_DOCUMENT_TABLE).await?;
         let chunks = self.count(scope, GRAPH_CHUNK_TABLE).await?;
@@ -1042,9 +938,6 @@ impl SurrealGraphRepository {
         Ok(rows.first().map(|row| row.count).unwrap_or(0))
     }
 
-    // -------------------------------------------------------------- shared
-
-    /// Write one derived vector row.
     async fn put_vector(
         &self,
         table: &'static str,
@@ -1079,8 +972,6 @@ impl SurrealGraphRepository {
         Ok(())
     }
 
-    /// The shared relation reader. `filter` is a trusted, code-owned fragment;
-    /// caller data only ever arrives through bound parameters.
     async fn relations_where(
         &self,
         scope: &GraphScope,
@@ -1104,7 +995,6 @@ impl SurrealGraphRepository {
     }
 }
 
-/// Scope-wide graph statistics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphStats {
     pub documents: i64,
@@ -1116,7 +1006,6 @@ pub struct GraphStats {
     pub communities: i64,
 }
 
-/// BM25-only entity search.
 const ENTITY_LEXICAL_SEARCH: &str = r#"
 LET $lex = (
     SELECT entity_id AS id, search::score(0) AS bm25
@@ -1128,7 +1017,6 @@ LET $lex = (
 RETURN search::rrf([$lex], $limit, 60);
 "#;
 
-/// BM25 + HNSW entity search, fused in-database.
 const ENTITY_HYBRID_SEARCH: &str = r#"
 LET $lex = (
     SELECT entity_id AS id, search::score(0) AS bm25
@@ -1147,7 +1035,6 @@ LET $vec = (
 RETURN search::rrf([$lex, $vec], $limit, 60);
 "#;
 
-/// BM25-only relation search.
 const RELATION_LEXICAL_SEARCH: &str = r#"
 LET $lex = (
     SELECT relation_id AS id, search::score(0) AS bm25
@@ -1159,7 +1046,6 @@ LET $lex = (
 RETURN search::rrf([$lex], $limit, 60);
 "#;
 
-/// BM25 + HNSW relation search, fused in-database.
 const RELATION_HYBRID_SEARCH: &str = r#"
 LET $lex = (
     SELECT relation_id AS id, search::score(0) AS bm25

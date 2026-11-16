@@ -1,21 +1,13 @@
-//! Message transforms (`swarms/structs/transforms.py` port): middle-out context
-//! compression applied per agent loop when a target token budget is exceeded.
-
 use serde::{Deserialize, Serialize};
 
 use crate::swarms::types::{estimate_tokens, ChatTurn, TurnRole};
 
-/// Transform configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransformConfig {
     pub enabled: bool,
-    /// Only `middle-out` is supported (parity with the default).
     pub method: String,
-    /// Token budget; when `None` the agent's context window is used.
     pub max_tokens: Option<u64>,
-    /// Keep the N most recent messages untouched.
     pub preserve_recent: usize,
-    /// Keep leading system messages untouched.
     pub preserve_system: bool,
 }
 
@@ -31,7 +23,6 @@ impl Default for TransformConfig {
     }
 }
 
-/// Result of applying transforms.
 #[derive(Debug, Clone)]
 pub struct TransformResult {
     pub messages: Vec<ChatTurn>,
@@ -40,8 +31,6 @@ pub struct TransformResult {
     pub was_compressed: bool,
 }
 
-/// Middle-out compression: keep system messages and the `preserve_recent` newest
-/// turns, truncate the middle until the budget fits.
 pub fn transform_messages(messages: Vec<ChatTurn>, config: &TransformConfig) -> TransformResult {
     let original_tokens: u64 = messages.iter().map(|m| estimate_tokens(&m.content)).sum();
     let Some(budget) = config.max_tokens.filter(|_| config.enabled) else {
@@ -77,7 +66,6 @@ pub fn transform_messages(messages: Vec<ChatTurn>, config: &TransformConfig) -> 
     let tail: Vec<ChatTurn> = messages[tail_start..].to_vec();
     let middle: Vec<ChatTurn> = messages[protected_head..tail_start].to_vec();
 
-    // Drop middle messages from the center outward until it fits.
     let mut middle = middle;
     while !middle.is_empty() {
         let current: u64 = head
@@ -92,7 +80,6 @@ pub fn transform_messages(messages: Vec<ChatTurn>, config: &TransformConfig) -> 
         let drop_index = middle.len() / 2;
         middle.remove(drop_index);
     }
-    // If still over budget, hard-truncate remaining middle contents.
     for index in 0..middle.len() {
         let current: u64 = head
             .iter()

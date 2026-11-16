@@ -1,10 +1,3 @@
-//! The arena routes.
-//!
-//! The arena runs one task through several strategies and keeps the best answer. The
-//! comparison is blind — the judge does not see which strategy produced an answer — and a
-//! tie is broken by a fixed rule, so the result never depends on the order the answers
-//! arrived in.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,47 +8,33 @@ use serde::Deserialize;
 
 use crate::AppState;
 
-/// The arena routes.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/arena/tournament", post(run_tournament))
 }
 
-/// The body of a tournament.
 #[derive(Debug, Deserialize)]
 pub struct TournamentRequest {
-    /// The task every strategy answered.
     pub task: String,
-    /// The strategies' answers.
     pub cards: Vec<CardRequest>,
-    /// The judge's score for each strategy.
     #[serde(default)]
     pub judgements: std::collections::BTreeMap<String, f64>,
-    /// The rules, when the caller narrows them.
     #[serde(default)]
     pub rules: Option<ArenaRulesRequest>,
 }
 
-/// One strategy's answer.
 #[derive(Debug, Deserialize)]
 pub struct CardRequest {
-    /// The strategy that produced the answer.
     pub strategy: String,
-    /// The answer.
     pub answer: String,
 }
 
-/// The rules of a tournament.
 #[derive(Debug, Deserialize)]
 pub struct ArenaRulesRequest {
-    /// The maximum number of rounds.
     pub max_rounds: Option<usize>,
-    /// The maximum number of strategies.
     pub max_strategies: Option<usize>,
-    /// The maximum number of characters of answer a judge sees.
     pub max_answer_chars: Option<usize>,
 }
 
-/// Run a tournament.
 async fn run_tournament(
     State(_state): State<AppState>,
     Json(body): Json<TournamentRequest>,

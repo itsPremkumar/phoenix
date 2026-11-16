@@ -1,8 +1,3 @@
-//! The `ipython` tool-call card: a fixed collapsed summary line (marker,
-//! language, preview, line counts, duration, error name), plus in expanded
-//! mode the full cell source and output. The top line never changes with
-//! expansion, so toggling detail never shifts the layout.
-
 mod output;
 
 use output::render_output;
@@ -25,13 +20,8 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_line};
 use crate::{Line, Span};
 
-/// The output continuation indent (TS `OUTPUT_INDENT`).
 const OUTPUT_INDENT: &str = "   ";
 
-/// The tool card status (TS `statusKind`).
-///
-/// This is the status of a *tool call* being rendered, not the status of a
-/// card on a board. The two used to share a name.
 enum ToolCardStatus {
     Queued,
     Running,
@@ -82,9 +72,6 @@ impl ToolCardStatus {
     }
 }
 
-/// Whether the cell's final result carries a still-running background
-/// shell: the summary line keeps animating — the card's rows must not
-/// cache.
 pub(crate) fn background_shell_running(card: &ToolCallCard) -> bool {
     if card.result_partial {
         return false;
@@ -102,8 +89,6 @@ fn cell_code(card: &ToolCallCard) -> &str {
         .unwrap_or_default()
 }
 
-/// Render the ipython cell card: the fixed summary line, then the expanded
-/// code and output rows when conversation detail is `all`.
 #[must_use]
 pub fn render(
     card: &ToolCallCard,
@@ -161,8 +146,6 @@ fn layout(
             code,
         )
     });
-    // TS renders the sent-message receipt rows even when the cell is
-    // collapsed; the body opens up only when expanded.
     if !detail.tool_output_expanded() {
         render_sent_agent_messages(lines, &details, false, theme, width);
         return;
@@ -170,12 +153,9 @@ fn layout(
     let has_code = render_code(lines, code, theme, width);
     render_sent_agent_messages(lines, &details, true, theme, width);
     render_output(card, &details, lines, has_code, show_images, theme, width);
-    // Image blocks render below the card when shown (TS adds these rows
-    // for every tool shell).
     lines.images(card.result.as_ref(), show_images, theme);
 }
 
-/// The fixed marker + summary line (TS `collapsedLine`).
 fn collapsed_line(
     card: &ToolCallCard,
     details: &IpythonDetails,
@@ -271,11 +251,6 @@ fn collapsed_line(
     truncate_line(&row, width, "")
 }
 
-/// A cell renders as bash when its executed `bash()` lines are at least
-/// `1/BASH_DOMINANCE_DIVISOR` of the cell's non-blank lines. 2 means the bash
-/// lines are at least as many as the remaining Python lines (B >= P - B):
-/// literal commands also appear in the cell source, so P - B estimates
-/// the non-bash Python.
 const BASH_DOMINANCE_DIVISOR: usize = 2;
 
 fn input_line_count(code: &str) -> usize {
@@ -297,7 +272,6 @@ pub(crate) struct BashCellStats {
     pub(crate) count: usize,
 }
 
-/// The bash stats of a settled ipython card that renders as bash.
 pub(crate) fn bash_dominated_stats(card: &ToolCallCard) -> Option<BashCellStats> {
     let code = cell_code(card).trim_end();
     let details = IpythonDetails::parse(&card.result.as_ref()?.details);
@@ -309,9 +283,6 @@ pub(crate) fn bash_dominated_stats(card: &ToolCallCard) -> Option<BashCellStats>
     })
 }
 
-/// `\u{2191}in \u{2193}out lines` (TS `lineCounts`): non-empty input
-/// lines; output from the structured fields (edits show the diff, so
-/// count zero).
 fn line_counts(card: &ToolCallCard, details: &IpythonDetails, code: &str) -> Option<String> {
     let input = input_line_count(code);
     let has_diffs = !details.diffs.is_empty();
@@ -365,7 +336,6 @@ fn line_counts(card: &ToolCallCard, details: &IpythonDetails, code: &str) -> Opt
     }
 }
 
-/// The text of the result's text blocks (TS `textFromBlocks`).
 fn text_from_blocks(card: &ToolCallCard) -> String {
     card.result
         .as_ref()
@@ -386,14 +356,10 @@ fn text_from_blocks(card: &ToolCallCard) -> String {
         .unwrap_or_default()
 }
 
-/// `True` when the line is a magic `!command` line (TS `MAGIC_LINE_PATTERN`).
 fn is_magic_line(statement: &str) -> bool {
     statement.trim_start().starts_with('!')
 }
 
-/// The expanded source rows (TS `renderCode`): the first line guttered
-/// `\u{2570}\u{2500}`, continuation lines indented; bash cells and magic
-/// lines render in bashMode, python lines syntax highlighted.
 fn render_code(lines: &mut RowOutput, code: &str, theme: &Theme, width: usize) -> bool {
     if code.is_empty() {
         add_wrapped(
@@ -452,9 +418,6 @@ fn render_code(lines: &mut RowOutput, code: &str, theme: &Theme, width: usize) -
     true
 }
 
-/// TS `renderSentAgentMessages`: one summary row per sent receipt, the
-/// `╰─`-guttered body only in the expanded view (the TS sent rows are
-/// the receipt summary alone).
 fn render_sent_agent_messages(
     lines: &mut RowOutput,
     details: &IpythonDetails,
@@ -474,8 +437,6 @@ fn render_sent_agent_messages(
         } else {
             AgentMessageDirection::Queued
         };
-        // TS: truncateToWidth(summary, max(1, width - 1), "…") then the
-        // one-space `addPlain` margin.
         lines.push(|| {
             let summary = crate::custom_message::render::agent_message_summary_line(
                 direction,
@@ -507,9 +468,6 @@ fn render_sent_agent_messages(
     }
 }
 
-/// One indented card row (TS `addWrapped`): the first wrapped row carries
-/// `prefix`, continuation rows the matching indent; each row truncates
-/// to the width.
 fn add_wrapped(lines: &mut RowOutput, prefix: &Line, body: &Line, width: usize) {
     let prefix_width: usize = prefix.iter().map(|s| str_width(&s.content)).sum();
     let available = width.saturating_sub(1 + prefix_width).max(1);

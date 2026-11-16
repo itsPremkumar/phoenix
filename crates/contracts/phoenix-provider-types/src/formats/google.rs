@@ -76,7 +76,6 @@ fn build_function_response_part(
     part
 }
 
-/// Convert internal Message format to Google's API message specification
 pub fn format_messages(messages: &[Message], nested_function_response_media: bool) -> Vec<Value> {
     let filtered: Vec<_> = messages
         .iter()
@@ -92,8 +91,6 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
         })
         .collect();
 
-    // Record names as we walk the conversation so a reused tool-call id
-    // resolves to the nearest preceding request, not a later overwrite.
     let mut tool_names: HashMap<&str, String> = HashMap::new();
 
     let active_loop_start_idx = filtered
@@ -113,8 +110,6 @@ pub fn format_messages(messages: &[Message], nested_function_response_media: boo
                 "model"
             };
             let include_signature = active_loop_start_idx.is_none_or(|start_idx| idx >= start_idx);
-            // Only the first model tool call in a turn is guaranteed to carry
-            // a signature for loop continuity.
             let mut needs_synthetic_for_first_model_tool_call =
                 include_signature && message.role != Role::User;
             let mut parts = Vec::new();
@@ -284,7 +279,6 @@ pub fn format_tools(tools: &[Tool]) -> Vec<Value> {
             parameters.insert("name".to_string(), json!(tool.name));
             parameters.insert("description".to_string(), json!(tool.description));
 
-            // Use parametersJsonSchema which supports full JSON Schema including $ref/$defs
             if tool
                 .input_schema
                 .get("properties")
@@ -403,21 +397,12 @@ pub fn response_to_message(response: Value) -> Result<Message> {
     Ok(Message::new(role, created, content))
 }
 
-/// Extract usage information from Google's API response
 pub fn get_usage(data: &Value) -> Result<Usage> {
     if let Some(usage_meta_data) = data.get("usageMetadata") {
         let input_tokens = usage_meta_data
             .get("promptTokenCount")
             .and_then(|v| v.as_u64())
             .map(|v| v as i32);
-        // `candidatesTokenCount` is the visible output; thinking models
-        // (Gemini 2.5/3) report reasoning tokens separately in
-        // `thoughtsTokenCount`, and per the API spec `totalTokenCount` =
-        // prompt + thoughts + candidates. Fold thoughts into `output_tokens` so
-        // the record reconciles (input + output == total) and cost, which
-        // Google bills at the output rate, is correct -- matching the OpenAI
-        // (completion_tokens includes reasoning) and Anthropic (output_tokens
-        // includes thinking) adapters.
         let candidates_tokens = usage_meta_data
             .get("candidatesTokenCount")
             .and_then(|v| v.as_u64());
@@ -434,7 +419,6 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
             .get("totalTokenCount")
             .and_then(|v| v.as_u64())
             .map(|v| v as i32);
-        // promptTokenCount already includes cachedContentTokenCount
         let cached_tokens = usage_meta_data
             .get("cachedContentTokenCount")
             .and_then(|v| v.as_u64())
@@ -446,7 +430,6 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
             "Failed to get usage data: {}",
             ProviderError::UsageError("No usage data found in response".to_string())
         );
-        // If no usage data, return None for all values
         Ok(Usage::new(None, None, None))
     }
 }
@@ -659,8 +642,6 @@ fn get_thinking_config(
                 include_thoughts: false,
             });
         }
-        // Gemini 2.5 Flash defaults to dynamic thinking; only an explicit budget
-        // of 0 turns it off. Other families can't be disabled, so leave them unset.
         if model_config
             .model_name
             .to_lowercase()
@@ -876,13 +857,6 @@ mod tests {
 
     #[test]
     fn test_get_usage_includes_thinking_tokens() {
-        // Gemini thinking models (2.5/3, the goose defaults) report reasoning
-        // tokens separately in `thoughtsTokenCount`, and per the API spec
-        // `totalTokenCount` = prompt + thoughts + candidates. `output_tokens`
-        // must include thoughts so the record reconciles (input + output ==
-        // total) and cost, which Google bills at the output rate, is correct --
-        // matching the OpenAI (completion_tokens includes reasoning) and
-        // Anthropic (output_tokens includes thinking) adapters.
         let data = json!({
             "usageMetadata": {
                 "promptTokenCount": 100,
@@ -1799,7 +1773,6 @@ data: [DONE]"#;
     fn test_get_thinking_config() {
         use crate::model::ModelConfig;
 
-        // Test 1: Gemini 3 model with low thinking effort
         let mut params = std::collections::HashMap::new();
         params.insert("thinking_effort".to_string(), serde_json::json!("low"));
         let mut config = ModelConfig::new("gemini-3-pro");
@@ -1827,7 +1800,6 @@ data: [DONE]"#;
             Some(ThinkingLevel::Low)
         ));
 
-        // Test 2: Gemini 3 model with high thinking effort
         let mut params = std::collections::HashMap::new();
         params.insert("thinking_effort".to_string(), serde_json::json!("high"));
         let mut config = ModelConfig::new("Gemini-3-Flash");

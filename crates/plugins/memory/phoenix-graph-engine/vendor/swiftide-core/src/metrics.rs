@@ -4,7 +4,6 @@ use metrics::{IntoLabels, Label, counter, describe_counter};
 
 static METRICS_INIT: OnceLock<bool> = OnceLock::new();
 
-/// Lazily describes all the metrics used in this module once
 pub fn lazy_init() {
     METRICS_INIT.get_or_init(|| {
         describe_counter!("swiftide.usage.prompt_tokens", "token usage for the prompt");
@@ -17,7 +16,6 @@ pub fn lazy_init() {
     });
 }
 
-/// Emits usage metrics for a language model
 pub fn emit_usage(
     model: &str,
     prompt_tokens: u64,

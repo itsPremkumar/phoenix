@@ -1,25 +1,16 @@
-//! Turning a policy plus a command into the exact process to spawn.
-//!
-//! [`wrap_command`] is the single containment seam used by every spawn site. It either returns a
-//! wrapped command (helper/bwrap/sandbox-exec plus environment) or an error; it never returns the
-//! original command, so a failed wrap can never execute unsandboxed.
-
 use std::path::PathBuf;
 
 use crate::policy::SandboxPolicy;
 use crate::proxy::env::proxy_env;
 use crate::{SandboxError, SANDBOX_POLICY_ENV};
 
-/// The process to spawn after wrapping, plus the environment additions the sandbox needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
-    /// Environment variables that must be added to (not merged from) the child environment.
     pub env: Vec<(String, String)>,
 }
 
-/// Wrap `program args...` for containment under `policy`.
 pub fn wrap_command(
     policy: &SandboxPolicy,
     program: &str,
@@ -43,16 +34,11 @@ pub fn wrap_command(
     #[cfg(windows)]
     {
         if !policy.network_access {
-            // The restricted-token backend limits filesystem writes but has no
-            // network isolation primitive. A deny-network request (including a
-            // proxy-only policy) must fail closed instead of passing through.
             return Err(SandboxError::Unenforceable(
                 "the Windows restricted-token sandbox cannot enforce deny-network or proxy-only policies; refusing to run without the requested network boundary".into(),
             ));
         }
         if !policy.deny_read.is_empty() {
-            // Mirrors Codex: the unelevated restricted token cannot make deny-read ACEs
-            // participate in access checks, so the request is refused instead of ignored.
             return Err(SandboxError::Unenforceable(
                 "windows unelevated restricted-token sandbox cannot enforce deny-read \
                  restrictions directly; refusing to run unsandboxed"
@@ -152,7 +138,6 @@ mod tests {
     fn windows_wrap_targets_the_helper_and_ships_the_policy() {
         let policy = SandboxPolicy::read_only();
         let Ok(command) = wrap_command(&policy, "cmd.exe", &["/c".into(), "echo hi".into()]) else {
-            // Without a built helper binary the wrap must fail closed, never pass through.
             return;
         };
         assert!(command.program.ends_with("phoenix-sandbox-run.exe"));

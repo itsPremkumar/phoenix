@@ -1,8 +1,3 @@
-//! Minimal async HTTP client plumbing for providers: one streaming HTTP request through a shared
-//! `reqwest` client (TS SDKs run `maxRetries: 0`). Aborts surface as [`ProviderError::Aborted`];
-//! HTTP failures as [`ProviderError::Http`]; request-send failures as
-//! [`ProviderError::Connection`].
-
 use std::sync::OnceLock;
 
 use tokio_util::sync::CancellationToken;
@@ -15,8 +10,6 @@ use crate::utils::stream_failure::{
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static H2_ALPN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-/// The HTTP/1.1 client every provider shares, pinned with `http1_only()` so that enabling the
-/// reqwest `http2` feature (bedrock) cannot change the transport of any other provider.
 fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         crate::utils_inner::tls::http_client_builder()
@@ -27,8 +20,6 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
-/// The TLS-ALPN client for bedrock https endpoints: HTTP/2 preferred (ALPN-negotiated), like the TS
-/// default transport; cleartext bedrock endpoints go through `providers/bedrock/h2.rs` instead.
 fn h2_alpn_client() -> &'static reqwest::Client {
     H2_ALPN_CLIENT.get_or_init(|| {
         crate::utils_inner::tls::http_client_builder()
@@ -38,32 +29,22 @@ fn h2_alpn_client() -> &'static reqwest::Client {
     })
 }
 
-/// The wire transport a request is issued with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
-    /// HTTP/1.1 (the default; all providers but bedrock https).
     Http1,
-    /// HTTP/2 preferred over TLS ALPN (bedrock https endpoints).
     H2Alpn,
 }
 
-/// An opened HTTP response: status, headers, and the byte stream.
 pub struct HttpResponse {
     pub status: u16,
     pub headers: std::collections::HashMap<String, String>,
     body: reqwest::Response,
     signal: Option<CancellationToken>,
-    /// Trailing bytes of a UTF-8 sequence split across body chunks, held until the rest arrives.
     utf8_tail: Vec<u8>,
-    /// The request's connection-error profile: body-read failures on the AWS http2 profile surface
-    /// the TS bedrock transport's mid-stream texts.
     pub(crate) connection: ConnectionErrorProfile,
 }
 
 impl HttpResponse {
-    /// Read the next text chunk from the body (None at end of stream). A UTF-8 sequence split
-    /// across body chunks is held until it completes; a sequence still incomplete at end of
-    /// stream yields one U+FFFD.
     pub async fn next_text(&mut self) -> Result<Option<String>, ProviderError> {
         loop {
             if self
@@ -121,7 +102,6 @@ impl HttpResponse {
         }
     }
 
-    /// Read the next raw byte chunk from the body (None at end of stream).
     pub async fn next_bytes(&mut self) -> Result<Option<Vec<u8>>, ProviderError> {
         if self
             .signal
@@ -148,9 +128,6 @@ impl HttpResponse {
         }
     }
 
-    /// Classify a body-read failure: the AWS bedrock http2 profile surfaces the TS transport's
-    /// mid-stream texts (the AWS SDK appends its deserialization hint); every other provider keeps
-    /// the generic body-read error.
     fn body_error(&self, error: &reqwest::Error) -> ProviderError {
         if let ConnectionErrorProfile::AwsHttp2 { .. } = self.connection {
             let failure = crate::utils_inner::h2_classify::classify_reqwest_error(error);
@@ -172,7 +149,6 @@ impl HttpResponse {
         })
     }
 
-    /// Read the entire body as text (for error responses and small payloads).
     pub async fn read_all_text(&mut self) -> Result<String, ProviderError> {
         let mut out = String::new();
         while let Some(chunk) = self.next_text().await? {
@@ -189,16 +165,11 @@ pub struct RequestOptions {
     pub body: Option<String>,
     pub signal: Option<CancellationToken>,
     pub timeout_ms: Option<u64>,
-    /// The provider family's connection-error shape (fixed texts, names, and error codes the TS
-    /// binary surfaces per SDK); the openai/anthropic `Sdk` default covers the Stainless-generated
-    /// SDK family.
     pub connection: ConnectionErrorProfile,
-    /// The wire transport (HTTP/1.1 by default; bedrock https requests use ALPN-negotiated HTTP/2).
     pub transport: Transport,
 }
 
 impl RequestOptions {
-    /// Request options with the openai/anthropic `Sdk` connection profile.
     pub fn new(method: reqwest::Method, url: String) -> Self {
         Self {
             method,
@@ -213,8 +184,6 @@ impl RequestOptions {
     }
 }
 
-/// Issue a request and return the response with a streaming body. No retries: retry ownership lives
-/// with the caller (agent layer), matching the TS `maxRetries: 0` client configuration.
 pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError> {
     let signal = request.signal.clone();
     if signal
@@ -232,11 +201,6 @@ pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }
-    // A JSON request body carries `content-type: application/json` —
-    // strict OpenAI-compatible frontends (self-hosted vLLM) validate the
-    // media type and 400 a label-less body. A caller-supplied label
-    // (bedrock's signed set, mistral's, a user's `model.headers`/
-    // options override) always wins.
     if request.body.is_some()
         && !request
             .headers
@@ -274,25 +238,16 @@ pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError
         (None, None) => send_future.await,
     };
 
-    // The TS SDKs surface request-send failures as their fixed connection error texts: the
-    // openai/anthropic SDK family throws `APIConnectionError` ("Connection error.") /
-    // `APIConnectionTimeoutError` ("Request timed out.") for every fetch failure; providers whose
-    // SDK appends the raw cause (mistral) or surfaces undici's raw text (codex, bedrock, google:
-    // "fetch failed") rewrite it at their catch site.
     let response = response.map_err(|error| {
         let kind = if error.is_timeout() {
             ConnectionErrorKind::Timeout
         } else if error.is_connect() {
             ConnectionErrorKind::Connect
         } else if matches!(request.connection, ConnectionErrorProfile::AwsHttp2 { .. }) {
-            // Pre-response http2 failure on the bedrock https transport: the h2 failure detail (no
-            // deserialization hint — no response yet).
             ConnectionErrorKind::H2Request(crate::utils_inner::h2_classify::classify_reqwest_error(
                 &error,
             ))
         } else {
-            // The peer closed or reset after the connection was established but before the response
-            // arrived (only distinguishable from refused connects on the AWS handler surfaces).
             ConnectionErrorKind::Reset
         };
         ProviderError::Connection(ProviderConnectionError {
@@ -320,8 +275,7 @@ pub async fn send(request: RequestOptions) -> Result<HttpResponse, ProviderError
     })
 }
 
-/// JSON POST helper used by non-streaming calls (OAuth token refresh, catalogs).
-#[allow(dead_code)] // token refresh/catalog fetches for upcoming providers
+#[allow(dead_code)]
 pub async fn post_json(
     url: &str,
     headers: Vec<(String, String)>,
@@ -351,8 +305,6 @@ pub async fn post_json(
 mod tests {
     use super::*;
 
-    /// Serve one plain-text body split across two writes. The second write is held until `hold`
-    /// fires, so the chunk boundary lands where the caller put it.
     async fn serve_split_body(
         first: Vec<u8>,
         second: Vec<u8>,
@@ -387,8 +339,6 @@ mod tests {
         addr
     }
 
-    /// A multi-byte character split across two body chunks decodes once, whole: the first chunk
-    /// ends inside 你, and the server sends the rest only after that chunk was read.
     #[tokio::test]
     async fn next_text_rejoins_a_multi_byte_character_split_across_body_chunks() {
         let (hold_tx, hold_rx) = tokio::sync::oneshot::channel();
@@ -410,8 +360,6 @@ mod tests {
         assert_eq!(text, "hi 你!");
     }
 
-    /// A body that ends inside a multi-byte character yields the valid text plus exactly one
-    /// U+FFFD at end of stream.
     #[tokio::test]
     async fn next_text_ends_a_torn_body_with_one_replacement_character() {
         let (hold_tx, hold_rx) = tokio::sync::oneshot::channel();

@@ -1,6 +1,3 @@
-//! Request-local cost constraints over the canonical model router and budget.
-//! No provider, run loop, usage sink, or durable ledger is duplicated here.
-
 use super::*;
 use phoenix_core::{BudgetTracker, CostReservation, ModelDescriptor};
 
@@ -11,9 +8,6 @@ pub(super) struct ScopedModelBudget {
 }
 
 impl ModelRouter {
-    /// Keep all existing parent constraints while attaching a host budget.
-    /// Auxiliary calls use the same accounted provider path, never an unpriced
-    /// auxiliary endpoint. Configured model fallbacks are checked individually.
     pub fn with_scoped_budget(mut self, budget: Arc<BudgetTracker>, run_id: String) -> Self {
         match &mut self.scoped_budget {
             Some(scope) => {
@@ -84,8 +78,6 @@ impl ModelRouter {
                         "a priced capped model requires a verified maximum context window".into(),
                     )
                 })?;
-            // Reserve the declared whole context window, not a guessed tokenizer
-            // estimate. Include the maximum requested output at the highest rate.
             let input_rate = pricing
                 .input_per_million
                 .max(pricing.cached_input_per_million.unwrap_or(0.0));
@@ -154,8 +146,6 @@ pub(super) fn release_failed_attempt(
     reservations: Vec<phoenix_core::CostReservation>,
     error: &PhoenixError,
 ) {
-    // A rate-limit or request rejection proves this attempt was not accepted.
-    // Timeouts, connection loss, 408 and 5xx do not prove a zero-cost outcome.
     if matches!(error, PhoenixError::RateLimited { .. } | PhoenixError::Provider { status: Some(400..=407 | 409..=499), .. })
         || error.is_client_error()
     {
@@ -163,7 +153,6 @@ pub(super) fn release_failed_attempt(
             reservation.release_unspent();
         }
     }
-    // Otherwise Drop retains a pessimistic, indeterminate debit.
 }
 
 #[cfg(test)]

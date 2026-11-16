@@ -1,8 +1,5 @@
-//! Invariant registry and runtime verification for governance.
-
 use phoenix_core::invariants::{InvariantCheck, InvariantRegistry};
 
-/// Build the registry of runtime safety checks.
 pub fn build_registry() -> InvariantRegistry {
     let mut registry = InvariantRegistry::new();
 

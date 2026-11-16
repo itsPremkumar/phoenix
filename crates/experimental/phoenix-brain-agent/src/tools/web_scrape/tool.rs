@@ -1,23 +1,3 @@
-//! The `web_scrape` tool: the thin orchestrator that wires the pipeline modules
-//! into a single agent-callable tool.
-//!
-//! It owns no scraping logic of its own. Each stage lives in its own module
-//! ([`super::ssrf`], [`super::fetch`], [`super::extract`], [`super::clean`],
-//! [`super::to_markdown`], [`super::sitemap`], [`super::export`]); this file
-//! only sequences them and shapes the result.
-//!
-//! Modes:
-//! - `readable` (default): fetch a page, isolate its main content, strip
-//!   structural noise, and return clean markdown with images kept as
-//!   `![alt](url)` references.
-//! - `raw`: same, but skip main-content isolation and convert the whole page.
-//! - `sitemap`: discover and crawl the site's sitemap into a URL list. With
-//!   `export`, every page in the sitemap is scraped and written to disk.
-//!
-//! With `export: true`, the produced markdown is also written under the
-//! session's project (or the active profile) via [`super::export`], so a scrape
-//! can be captured to disk without the agent pasting the whole document back.
-
 use super::super::error::{Result, ToolError};
 use super::super::ssrf;
 use super::super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -26,27 +6,16 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Largest markdown payload returned inline. Exports write the full document to
-/// disk regardless, so truncating the inline copy only bounds context, never
-/// loses data.
 const MAX_INLINE_BYTES: usize = 100_000;
 
-/// Hard ceiling on pages scraped during a `sitemap` + `export` crawl, so a large
-/// site can't fan a single call into thousands of fetches.
 const SITEMAP_EXPORT_HARD_CAP: usize = 100;
 
-/// Which extraction depth a page scrape uses.
 #[derive(Clone, Copy)]
 enum Mode {
-    /// Isolate the main content container before converting.
     Readable,
-    /// Convert the whole page after structural cleaning.
     Raw,
 }
 
-/// Native URL-to-markdown scraper. Holds an optional browser manager so it can
-/// escalate JavaScript-only pages to a headless render; without the `browser`
-/// feature it is a pure HTTP fetcher.
 #[derive(Default)]
 pub struct WebScrapeTool {
     #[cfg(feature = "browser")]
@@ -54,7 +23,6 @@ pub struct WebScrapeTool {
 }
 
 impl WebScrapeTool {
-    /// Attach a browser manager for JS-shell render escalation.
     #[cfg(feature = "browser")]
     pub fn with_browser(
         mut self,
@@ -64,8 +32,6 @@ impl WebScrapeTool {
         self
     }
 
-    /// Fetch a page's HTML, escalating to a headless render only when the static
-    /// fetch looks like an unrendered JavaScript shell and a browser is wired.
     async fn fetch_html(
         &self,
         url: &str,
@@ -89,8 +55,6 @@ impl WebScrapeTool {
         Ok(html)
     }
 
-    /// Run the full page pipeline: SSRF-validate, fetch, isolate (readable) or
-    /// keep (raw) the content, strip noise, absolutize URLs, convert to markdown.
     async fn scrape_markdown(
         &self,
         url: &str,
@@ -111,9 +75,6 @@ impl WebScrapeTool {
         Ok(clean::collapse_blank_lines(&markdown))
     }
 
-    /// `sitemap` mode. Without `export`, return the discovered page-URL list for
-    /// the agent to pick from. With `export`, scrape each page (bounded) and
-    /// write the markdown to the session's export directory.
     async fn run_sitemap(
         &self,
         url: &str,
@@ -123,13 +84,10 @@ impl WebScrapeTool {
         timeout: u64,
         context: &ToolExecutionContext,
     ) -> Result<ToolResult> {
-        // Root URL is SSRF-checked before we start touching robots.txt/sitemaps.
         if let Err(e) = ssrf::validate_url_resolved(url).await {
             return Ok(ToolResult::error(format!("web_scrape: {e}")));
         }
 
-        // A URL that already points at a sitemap is used directly; otherwise we
-        // auto-discover one from the site root.
         let sitemap_url = if url.to_ascii_lowercase().contains("sitemap") && url.ends_with(".xml") {
             url.to_string()
         } else {
@@ -161,7 +119,6 @@ impl WebScrapeTool {
             .with_metadata("url_count".into(), pages.len().to_string()));
         }
 
-        // Export: scrape each page up to the requested cap and write to disk.
         let dir = export::resolve_export_dir(session_id, context.service_context.as_ref()).await;
         let limit = max_pages.min(SITEMAP_EXPORT_HARD_CAP).min(pages.len());
         let mut written = 0usize;
@@ -254,9 +211,6 @@ impl Tool for WebScrapeTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        // Network only. Export writes are confined to the workspace scrapes
-        // directory (never a user-supplied path), so this stays approval-free
-        // like the other read-oriented web tools rather than gating every scrape.
         vec![ToolCapability::Network]
     }
 
@@ -281,7 +235,6 @@ impl Tool for WebScrapeTool {
             .and_then(|v| v.as_u64())
             .unwrap_or(20) as usize;
 
-        // Bound the per-request timeout so a slow site can't hang the agent.
         let timeout = context.timeout_secs.clamp(5, 120);
         let session_id = context.session_id;
 
@@ -340,7 +293,6 @@ impl Tool for WebScrapeTool {
     }
 }
 
-/// Truncate `s` to at most `max_bytes` on a UTF-8 char boundary.
 fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
     crate::utils::string::truncate_str(s, max_bytes)
 }

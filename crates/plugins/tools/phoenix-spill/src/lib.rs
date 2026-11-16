@@ -1,17 +1,3 @@
-//! Spill storage: a provider-neutral capability seam.
-//!
-//! Three roles live in this crate:
-//!
-//! * Service Definition - the [SpillStore] trait, the request vocabulary
-//!   ([SaveTextSpill], [SpillOwner], [SpillSource]) and the [SpillStoreHandle]
-//!   that carries an unsized provider through the SDK's sized service registry.
-//! * Service Provider - [LocalSpillStore], which writes under a private root in a
-//!   per-session directory with an exclusive owner-only create, plus
-//!   [SpillPlugin] (phoenix.spill) that mounts it.
-//! * Consumer - [SpillPolicy], mounted by [SpillPolicyPlugin]
-//!   (phoenix.spill.policy), which decides inline versus spilled text and degrades
-//!   to the inline result when storage fails.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,98 +8,66 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// The service name the provider registers and consumers resolve.
 pub const SPILL_SERVICE: &str = "spill.store";
-/// The policy service name.
 pub const SPILL_POLICY_SERVICE: &str = "spill.policy";
 
-/// Save-time storage namespace for a spilled artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpillOwner {
-    /// Session that produced the artifact. The backend groups storage under it.
     pub session_id: String,
 }
 
-/// Producer description. Descriptive only, never access control.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SpillSource {
-    /// A tool result, identified by the model-issued call id.
     Tool {
-        /// Tool whose result was spilled.
         tool_name: String,
-        /// Model-issued call id the result belongs to.
         call_id: String,
-        /// Short human label for the artifact.
         label: String,
     },
-    /// A captured projection of another session.
     SessionReference {
-        /// Captured source session.
         session_id: String,
-        /// Host-provided label.
         label: String,
     },
 }
 
-/// One request to persist text to a spill artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveTextSpill {
-    /// Storage namespace.
     pub owner: SpillOwner,
-    /// Producer description.
     pub source: SpillSource,
-    /// A naming hint. The backend sanitizes it to one safe path segment.
     pub suggested_name: String,
-    /// The full text to persist, verbatim.
     pub content: String,
 }
 
-/// A saved artifact: opaque locator, exact byte length, retrieval guidance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpillRef {
-    /// Opaque model-facing handle. Never parsed by consumers.
     pub locator: String,
-    /// Exact number of bytes persisted.
     pub bytes: usize,
-    /// How the model should retrieve the artifact.
     pub retrieval_hint: String,
 }
 
-/// A spill storage failure. Real failures reject; callers decide how to degrade.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SpillError {
-    /// The artifact could not be written.
     #[error("spill storage is unavailable: {0}")]
     Storage(String),
-    /// The request was empty or otherwise unusable.
     #[error("invalid spill request: {0}")]
     Invalid(String),
 }
 
-/// The spill storage seam. One operation: persist text and return its locator.
 #[async_trait]
 pub trait SpillStore: Send + Sync {
-    /// Persist the full content verbatim and return its reference.
     async fn save_text(&self, input: SaveTextSpill) -> Result<SpillRef, SpillError>;
 }
 
-/// Sized carrier for an unsized provider.
-///
-/// The SDK's service registry stores sized values, so the seam travels as this
-/// handle; consumers resolve the handle and call through it.
 #[derive(Clone)]
 pub struct SpillStoreHandle {
     store: Arc<dyn SpillStore>,
 }
 
 impl SpillStoreHandle {
-    /// Wrap one provider implementation.
     pub fn new(store: Arc<dyn SpillStore>) -> Self {
         Self { store }
     }
 
-    /// The wrapped provider.
     pub fn store(&self) -> &Arc<dyn SpillStore> {
         &self.store
     }
@@ -125,24 +79,20 @@ impl std::fmt::Debug for SpillStoreHandle {
     }
 }
 
-/// The local provider: a private root, a per-session directory, exclusive creates.
 #[derive(Debug, Clone)]
 pub struct LocalSpillStore {
     root: std::path::PathBuf,
 }
 
 impl LocalSpillStore {
-    /// Build a provider rooted at a directory the operator controls.
     pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
         Self { root: root.into() }
     }
 
-    /// The provider root.
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }
 
-    /// Reduce a caller hint to one safe path segment.
     pub fn sanitize_name(suggested: &str) -> String {
         let cleaned: String = suggested
             .chars()
@@ -167,7 +117,6 @@ impl LocalSpillStore {
         }
     }
 
-    /// A per-session directory name derived from the session id, never equal to it.
     fn session_directory(&self, session_id: &str) -> std::path::PathBuf {
         let digest = Sha256::digest(session_id.as_bytes());
         let hex = digest
@@ -237,32 +186,22 @@ impl SpillStore for LocalSpillStore {
     }
 }
 
-/// What the consumer decided about one result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpillOutcome {
-    /// The text fits the inline budget; return it unchanged.
     Inline {
-        /// The original text.
         content: String,
     },
-    /// The text was persisted; return the window plus the reference.
     Spilled {
-        /// Head-and-tail window to show the model.
         content: String,
-        /// Where the rest lives.
         reference: SpillRef,
     },
 }
 
-/// Inline budget and window shape, in approximate tokens (four bytes each).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpillPolicyConfig {
-    /// Results at or under this token budget stay inline.
     pub max_inline_tokens: usize,
-    /// Tokens kept from the head of a spilled result.
     pub head_tokens: usize,
-    /// Tokens kept from the tail of a spilled result.
     pub tail_tokens: usize,
 }
 
@@ -276,7 +215,6 @@ impl Default for SpillPolicyConfig {
     }
 }
 
-/// The consumer: preview, spill, or keep inline. Storage failure never fails a call.
 #[derive(Clone)]
 pub struct SpillPolicy {
     store: Option<Arc<dyn SpillStore>>,
@@ -290,17 +228,14 @@ impl std::fmt::Debug for SpillPolicy {
 }
 
 impl SpillPolicy {
-    /// Build a policy over an optional provider. Without one, everything stays inline.
     pub fn new(store: Option<Arc<dyn SpillStore>>, config: SpillPolicyConfig) -> Self {
         Self { store, config }
     }
 
-    /// Whether the text fits the inline budget.
     pub fn fits_inline(&self, content: &str) -> bool {
         approximate_tokens(content) <= self.config.max_inline_tokens
     }
 
-    /// Decide inline versus spilled for one result.
     pub async fn apply(
         &self,
         owner: SpillOwner,
@@ -342,7 +277,6 @@ impl SpillPolicy {
         }
     }
 
-    /// The head-and-tail window, cut on character boundaries.
     fn window(&self, content: &str) -> String {
         let head_budget = self.config.head_tokens.saturating_mul(4);
         let tail_budget = self.config.tail_tokens.saturating_mul(4);
@@ -353,22 +287,18 @@ impl SpillPolicy {
     }
 }
 
-/// Approximate token count: four bytes per token.
 pub fn approximate_tokens(content: &str) -> usize {
     content.len().div_ceil(4)
 }
 
-/// The provider plugin (phoenix.spill).
 pub struct SpillPlugin {
     manifest: PluginManifest,
     store: Arc<LocalSpillStore>,
 }
 
 impl SpillPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.spill";
 
-    /// Build the provider over an operator-chosen root.
     pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("tools", "spill"));
@@ -407,17 +337,14 @@ impl PhoenixPlugin for SpillPlugin {
     }
 }
 
-/// The consumer plugin (phoenix.spill.policy).
 pub struct SpillPolicyPlugin {
     manifest: PluginManifest,
     config: SpillPolicyConfig,
 }
 
 impl SpillPolicyPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.spill.policy";
 
-    /// Build the policy consumer.
     pub fn new(config: SpillPolicyConfig) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("tools", "spill"));
@@ -439,7 +366,6 @@ impl PhoenixPlugin for SpillPolicyPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // Declared dependency: a missing provider is misconfiguration, not a degraded mode.
         let handle = context
             .service::<SpillStoreHandle>(SPILL_SERVICE)
             .map_err(|error| format!("spill policy requires the spill provider: {error}"))?;

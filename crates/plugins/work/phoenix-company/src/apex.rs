@@ -1,5 +1,3 @@
-//! Apex executive loop and strategic deliberation.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

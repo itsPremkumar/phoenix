@@ -1,20 +1,3 @@
-//! The cognition service: the runtime's one handle on the superstructure.
-//!
-//! The subsystems in this crate are small, focused engines. The agent loop must
-//! not know their names — it knows three moments:
-//!
-//! * **before a step**, [`Self::cognition_context`] assembles the fenced
-//!   `<cognition-memory>` block: stream-scored records, graph expansion, profiles,
-//!   due cues, the mood note and the open unknowns, inside a byte budget;
-//! * **after a turn**, [`Self::on_turn_end`] ingests the episode — facts into the
-//!   graph, Zettel links, profile facts, cue checks, the affect update — and pays
-//!   the retrieval bandit for the lane the step actually used;
-//! * **at sleep**, [`Self::dream`] runs the maintenance sequence.
-//!
-//! Everything else (the sensory ring, the working set) hangs off the service as
-//! in-process state, keyed by agent, because a buffer is not a table and a table
-//! is not a buffer.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -49,14 +32,12 @@ fn validate_memory_type_switches(policies: &BTreeMap<String, bool>) -> Cognition
     Ok(())
 }
 
-/// The per-agent in-process state the service carries.
 #[derive(Default)]
 struct AgentState {
     sensory: HashMap<String, SensoryBuffer>,
     working: HashMap<String, WorkingSet>,
 }
 
-/// The cognition facade the runtime wires into the agent loop.
 #[derive(Clone)]
 pub struct CognitionService {
     repo: CognitionRepo,
@@ -70,10 +51,6 @@ pub struct CognitionService {
 }
 
 impl CognitionService {
-    /// Build the service over an open engine.
-    ///
-    /// The engine is shared with the rest of the SurrealDB backend; the cognition
-    /// tables were applied when the engine opened.
     pub fn new(
         engine: phoenix_storage_surrealdb::engine::SurrealEngine,
         config: phoenix_config::CognitionConfig,
@@ -92,8 +69,6 @@ impl CognitionService {
         }
     }
 
-    /// Apply the host's validated per-memory-type capture and retrieval controls.
-    /// Empty maps retain the historical enabled behavior for every type.
     pub fn with_memory_type_access_policies(
         self,
         capture_enabled: BTreeMap<String, bool>,
@@ -105,7 +80,6 @@ impl CognitionService {
         Ok(self)
     }
 
-    /// Update the access switches observed by this service and all its clones.
     pub fn update_memory_type_access_policies(
         &self,
         capture_enabled: BTreeMap<String, bool>,
@@ -142,35 +116,28 @@ impl CognitionService {
             .unwrap_or(true)
     }
 
-    /// Attach an embedder, for the relevance half of stream scoring.
     pub fn with_embedder(mut self, embedder: Option<Arc<dyn Embedder>>) -> Self {
         self.embedder = embedder;
         self
     }
 
-    /// Attach the LLM adapter the extraction/reflection/profile paths use.
     pub fn with_llm(mut self, llm: Option<Arc<dyn CognitionLlm>>) -> Self {
         self.llm = llm;
         self
     }
 
-    /// Whether the superstructure is switched on at all.
     pub fn enabled(&self) -> bool {
         self.config.enabled
     }
 
-    /// The cognition configuration in force.
     pub fn config(&self) -> &phoenix_config::CognitionConfig {
         &self.config
     }
 
-    /// The LLM adapter, when the runner left one.
     pub async fn llm(&self) -> Option<std::sync::Arc<dyn CognitionLlm>> {
         self.llm.clone()
     }
 
-    /// The tool-facing search: stream-scored durable records for one query,
-    /// rendered as a string. This is the body of the `memory_search` verb.
     pub async fn search_candidates_for_tools(
         &self,
         query: &str,
@@ -189,7 +156,6 @@ impl CognitionService {
         Ok(render_scored(&scored))
     }
 
-    /// The sensory ring's current stats: (waiting, dropped-since-creation).
     pub async fn sensory_stats(&self) -> (usize, i64) {
         let state = self.state.lock().await;
         match state.sensory.get(&self.agent_id) {
@@ -198,10 +164,6 @@ impl CognitionService {
         }
     }
 
-    /// Embed a non-empty query when an embedder is configured. An unconfigured
-    /// embedder is a supported lexical/importance-only mode; a configured but
-    /// failing embedder is an explicit error and is never represented as a
-    /// successful query with no semantic signal.
     async fn query_embedding(&self, query: &str) -> CognitionResult<Option<Vec<f32>>> {
         let Some(embedder) = self.embedder.as_ref() else {
             return Ok(None);
@@ -214,26 +176,14 @@ impl CognitionService {
         })
     }
 
-    /// The owner scope every statement is bound to.
     pub fn owner(&self) -> &OwnerScope {
         &self.owner
     }
 
-    /// The agent identifier used to scope in-process buffers and affect state.
     pub fn agent_id(&self) -> &str {
         &self.agent_id
     }
 
-    // ------------------------------------------------------------- the reader
-
-    /// Assemble the `<cognition-memory>` block for one step.
-    ///
-    /// The lanes are budgeted in a fixed order — graph expansion first (it is the
-    /// rarest signal), then the stream, then the thin standing blocks. Optional
-    /// profile, known-unknown, PPR and embedding enrichments are logged and skipped
-    /// on failure; failures in the primary stream query, graph neighborhood query,
-    /// or affect read are returned to the caller. Anything beyond the byte budget
-    /// is absent by design.
     pub async fn cognition_context(
         &self,
         query: &str,
@@ -245,10 +195,6 @@ impl CognitionService {
         let mut used = 0usize;
         let mut blocks: Vec<String> = Vec::new();
 
-        // The bandit picks this step's graph lane: one-hop, PPR, or none. The
-        // lexical/vector/hybrid arms describe the main retriever's own mode and are
-        // honored by skipping expansion here, so the bandit still learns which lane
-        // pays without the service duplicating the record store's retrieval.
         let mut lane = Strategy::Hybrid;
         if self.config.bandit {
             match crate::cognition_engine::bandit::select_strategy(
@@ -315,7 +261,6 @@ impl CognitionService {
             }
         }
 
-        // The memory stream: the recency x importance x relevance rerank.
         if self.config.stream_scoring {
             let candidates = self.stream_candidates(query, 64).await?;
             let query_embedding = match self.query_embedding(query).await {
@@ -333,7 +278,6 @@ impl CognitionService {
                 self.config.recency_half_life_days,
                 6,
             );
-            // Mood-congruent biasing: a light touch, and only when a mood exists.
             if self.config.affect {
                 if let Some(mood) = self.affect().await? {
                     let valences = HashMap::new();
@@ -352,7 +296,6 @@ impl CognitionService {
             }
         }
 
-        // The thin standing blocks: profile, cues, unknowns, mood.
         if self.config.profiles
             && self.retrieval_enabled(MemoryType::Parametric)
             && used + 256 < budget_bytes
@@ -491,19 +434,11 @@ impl CognitionService {
             .collect())
     }
 
-    /// The agent's current affect state, if any.
     pub async fn affect(&self) -> CognitionResult<Option<AffectState>> {
         crate::cognition_engine::affect::load(&self.repo, &self.owner.owner_id, &self.agent_id)
             .await
     }
 
-    // ------------------------------------------------------------- the writer
-
-    /// Ingest a completed turn.
-    ///
-    /// The episode text is distilled into every configured sink. Each sink is
-    /// fallible in isolation and logs rather than raising, because a turn that
-    /// succeeded must not be reported as failed because a memory subsystem hiccuped.
     pub async fn on_turn_end(
         &self,
         turn_ok: bool,
@@ -570,12 +505,6 @@ impl CognitionService {
         Ok(())
     }
 
-    /// Pay the bandit for the strategy the step used.
-    ///
-    /// The reward is coarse — "the turn went well and the lane had hits" — and it
-    /// is coarse on purpose: the bandit's job is to steer the rare lane choice, not
-    /// to grade retrieval quality, and a signal the runtime cannot honestly produce
-    /// would be worse than a coarse one it can.
     pub async fn reward_strategy(
         &self,
         strategy: Strategy,
@@ -598,9 +527,6 @@ impl CognitionService {
         .await
     }
 
-    // ------------------------------------------------------------- the sleeper
-
-    /// Run one dream (the sleep-time maintenance sequence).
     pub async fn dream(
         &self,
         episode_texts: &[(String, String)],
@@ -623,9 +549,6 @@ impl CognitionService {
         .await
     }
 
-    // ------------------------------------------------------------- the buffers
-
-    /// Push a raw perception into this agent's sensory ring.
     pub async fn sense(&self, text: &str, modality: &str, source: &str) {
         if !self.config.enabled
             || !self.config.sensory
@@ -643,7 +566,6 @@ impl CognitionService {
             .push(text, modality, source, now_ms, 0.3);
     }
 
-    /// Promote attended perceptions into the working set.
     pub async fn promote_sensory(
         &self,
         query_terms: &[String],
@@ -679,7 +601,6 @@ impl CognitionService {
         promoted
     }
 
-    /// Snapshot this agent's sensory ring durably.
     pub async fn snapshot_sensory(&self) -> CognitionResult<()> {
         if !self.capture_enabled(MemoryType::Sensory) {
             return Err(crate::cognition_engine::types::CognitionError::Record(
@@ -695,7 +616,6 @@ impl CognitionService {
         Ok(())
     }
 
-    /// Push one entry into this agent's working set, returning what was evicted.
     pub async fn work_push(&self, key: &str, text: &str, pinned: bool) -> Vec<WorkingEntry> {
         if !self.capture_enabled(MemoryType::Working) {
             return Vec::new();
@@ -708,7 +628,6 @@ impl CognitionService {
         working.push(key, text, pinned, self.config.working_budget_bytes)
     }
 
-    /// Render this agent's working set for a prompt.
     pub async fn work_render(&self, budget_bytes: usize) -> String {
         if !self.retrieval_enabled(MemoryType::Working) {
             return String::new();
@@ -720,7 +639,6 @@ impl CognitionService {
         }
     }
 
-    /// Persist this agent's working set.
     pub async fn work_save(&self) -> CognitionResult<()> {
         if !self.capture_enabled(MemoryType::Working) {
             return Err(crate::cognition_engine::types::CognitionError::Record(
@@ -737,18 +655,10 @@ impl CognitionService {
         }
     }
 
-    // ------------------------------------------------------------- the social
-
-    /// The swarm board facade, exposed for the orchestrator's tools.
     pub fn repo(&self) -> &CognitionRepo {
         &self.repo
     }
 
-    /// A copy of this service bound to another owner.
-    ///
-    /// The API builds one runner per request; the in-process buffers move with the
-    /// copy, so a scoped runner sees what the shared one buffered. The engine and
-    /// the configuration are shared, not reopened.
     pub fn scoped_to(&self, owner_id: &str) -> CognitionService {
         let mut copy = self.clone();
         copy.owner = OwnerScope {
@@ -759,12 +669,6 @@ impl CognitionService {
     }
 }
 
-/// Open a cognition service from the process configuration.
-///
-/// Returns `Ok(None)` when the superstructure is off. The engine is the same
-/// SurrealDB datastore the rest of the backend selected, opened once per process;
-/// the embedder is whatever the memory configuration already resolved, so semantic
-/// scoring works out of the box with the local hashing embedder.
 pub async fn service_from_config(
     config: &phoenix_config::Config,
     owner_id: &str,

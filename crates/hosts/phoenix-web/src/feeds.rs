@@ -1,34 +1,18 @@
-//! RSS, Atom and JSON feed parsing.
-//!
-//! The search engines that publish machine formats publish them precisely so that a
-//! program can read them without scraping a page, and the feed format is the same
-//! everywhere: a title, a link, a summary and a date. The parser here reads the four
-//! shapes that matter — RSS 2.0, RSS 1.0, Atom and JSON Feed — and ignores the rest.
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-/// One entry in a feed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeedEntry {
-    /// The entry's title.
     pub title: String,
-    /// The entry's link.
     pub link: String,
-    /// The entry's summary or description.
     pub summary: String,
-    /// The entry's full content, when the feed carries it.
     pub content: String,
-    /// The entry's author.
     pub author: String,
-    /// The entry's publication date, as the feed wrote it.
     pub published: String,
-    /// The entry's stable identifier.
     pub identifier: String,
 }
 
 impl FeedEntry {
-    /// The best text the entry offers.
     pub fn text(&self) -> &str {
         if !self.summary.trim().is_empty() {
             &self.summary
@@ -38,24 +22,14 @@ impl FeedEntry {
     }
 }
 
-/// A parsed feed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Feed {
-    /// The feed's title.
     pub title: String,
-    /// The feed's description.
     pub description: String,
-    /// The feed's home page.
     pub link: String,
-    /// The entries, in the order the feed listed them.
     pub entries: Vec<FeedEntry>,
 }
 
-/// Parse a feed from bytes.
-///
-/// The format is detected from the content, so a caller does not have to know whether the
-/// server answered with RSS or Atom. A document that is neither is an error rather than
-/// an empty feed, so a caller can tell "this is not a feed" from "this feed is empty".
 pub fn parse(bytes: &[u8]) -> Result<Feed, String> {
     let text = String::from_utf8_lossy(bytes);
     let trimmed = text.trim_start();
@@ -68,7 +42,6 @@ pub fn parse(bytes: &[u8]) -> Result<Feed, String> {
     Err("the document is neither XML nor JSON".into())
 }
 
-/// Parse a JSON Feed.
 fn parse_json_feed(text: &str) -> Result<Feed, String> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let mut feed = Feed {
@@ -94,7 +67,6 @@ fn parse_json_feed(text: &str) -> Result<Feed, String> {
     Ok(feed)
 }
 
-/// Read the first of several alternative keys.
 fn first_string(value: &serde_json::Value, keys: &[&str]) -> String {
     for key in keys {
         if let Some(text) = value.get(*key).and_then(serde_json::Value::as_str) {
@@ -106,7 +78,6 @@ fn first_string(value: &serde_json::Value, keys: &[&str]) -> String {
     String::new()
 }
 
-/// Read a string at a path of keys.
 fn string_at(value: &serde_json::Value, path: &[&str]) -> String {
     let mut current = value;
     for key in path {
@@ -118,7 +89,6 @@ fn string_at(value: &serde_json::Value, path: &[&str]) -> String {
     current.as_str().unwrap_or_default().to_string()
 }
 
-/// Parse an XML feed: RSS 2.0, RSS 1.0 or Atom.
 fn parse_xml_feed(text: &str) -> Result<Feed, String> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -138,8 +108,6 @@ fn parse_xml_feed(text: &str) -> Result<Feed, String> {
                 let name = crate::xml::local_name(event.name().as_ref());
                 if !root_seen {
                     root_seen = true;
-                    // Only the feed formats are feeds. An HTML page that happens to be
-                    // well-formed XML is not a feed, and a caller has to be able to tell.
                     if !matches!(name.as_str(), "rss" | "feed" | "rdf" | "channel") {
                         return Err(format!("the document is a `{name}`, not a feed"));
                     }
@@ -214,7 +182,6 @@ fn parse_xml_feed(text: &str) -> Result<Feed, String> {
     Ok(feed)
 }
 
-/// Whether an element's text is worth capturing.
 fn is_text_element(name: &str) -> bool {
     matches!(
         name,
@@ -235,7 +202,6 @@ fn is_text_element(name: &str) -> bool {
     )
 }
 
-/// Apply a self-closing element to an entry.
 fn apply_empty(entry: &mut FeedEntry, name: &str, event: &quick_xml::events::BytesStart) {
     if name != "link" {
         return;
@@ -255,7 +221,6 @@ fn apply_empty(entry: &mut FeedEntry, name: &str, event: &quick_xml::events::Byt
     }
 }
 
-/// Apply a text element to an entry.
 fn apply_text(entry: &mut FeedEntry, name: &str, value: &str) {
     let value = value.trim();
     if value.is_empty() {

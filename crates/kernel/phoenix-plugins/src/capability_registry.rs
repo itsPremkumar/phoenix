@@ -1,25 +1,10 @@
-﻿//! The capability registry.
-//!
-//! Several things in Phoenix are *providers*: the model providers, the memory providers, the
-//! web-search providers, the image generators, the speech tools, the context engines. Each
-//! one has the same shape ΓÇö a named implementation, a way to ask whether it is available, and
-//! a way to use it ΓÇö and each one is selected the same way.
-//!
-//! A registry is that shape, made generic. The point is not the genericity; it is that the
-//! *selection rule* is written once:
-//!
-//! - a provider is selected by name, and an unknown name is an error;
-//! - an explicit selection wins even when the provider is unavailable, so the operator
-//!   learns *why* it did not work instead of silently getting a different one;
-//! - a selection that names nothing falls back to the first available provider, in
-//!   registration order, so the answer is predictable.
+﻿
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use thiserror::Error;
 
-/// A provider failure.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RegistryError {
     #[error("no provider is registered for `{0}`")]
@@ -30,25 +15,17 @@ pub enum RegistryError {
     NoneAvailable,
 }
 
-/// Something the registry can hold.
 pub trait Provider: Send + Sync {
-    /// The provider's name.
     fn name(&self) -> &str;
 
-    /// Whether the provider can be used right now.
-    ///
-    /// The reason matters: a provider that is not available says *why*, so an operator who
-    /// selected it is told what is missing rather than being silently given another one.
     fn availability(&self) -> Result<(), String> {
         Ok(())
     }
 }
 
-/// A registry of providers.
 #[derive(Clone)]
 pub struct CapabilityRegistry<T: Provider> {
     providers: BTreeMap<String, Arc<T>>,
-    /// The order the providers were registered in, which is the fallback order.
     order: Vec<String>,
 }
 
@@ -62,15 +39,10 @@ impl<T: Provider> Default for CapabilityRegistry<T> {
 }
 
 impl<T: Provider> CapabilityRegistry<T> {
-    /// An empty registry.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register a provider.
-    ///
-    /// A provider of the same name replaces the earlier one, keeping its place in the
-    /// fallback order.
     pub fn register(&mut self, provider: Arc<T>) {
         let name = provider.name().to_string();
         if !self.order.contains(&name) {
@@ -79,31 +51,22 @@ impl<T: Provider> CapabilityRegistry<T> {
         self.providers.insert(name, provider);
     }
 
-    /// The registered names, in registration order.
     pub fn names(&self) -> Vec<String> {
         self.order.clone()
     }
 
-    /// The number of registered providers.
     pub fn len(&self) -> usize {
         self.providers.len()
     }
 
-    /// Whether nothing is registered.
     pub fn is_empty(&self) -> bool {
         self.providers.is_empty()
     }
 
-    /// The provider with a name.
     pub fn get(&self, name: &str) -> Option<&Arc<T>> {
         self.providers.get(name)
     }
 
-    /// The provider to use.
-    ///
-    /// A named selection is honoured even when the provider is unavailable, and the reason
-    /// is reported. A selection that names nothing falls back to the first available
-    /// provider in registration order.
     pub fn select(&self, name: Option<&str>) -> Result<&Arc<T>, RegistryError> {
         if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
             let Some(provider) = self.providers.get(name) else {
@@ -190,7 +153,6 @@ mod tests {
         registry.register(provider("b", false));
         let error = registry.select(Some("b")).unwrap_err();
         assert!(matches!(error, RegistryError::Unavailable { .. }));
-        // The message names the provider and the reason.
         assert!(error.to_string().contains("the key is not set"));
     }
 

@@ -1,4 +1,3 @@
-//! Exact count-only geometry for every transcript entry family.
 use super::AgentView;
 use crate::chat::ChatEntry;
 
@@ -7,7 +6,6 @@ impl AgentView {
         #[cfg(test)]
         super::layout::ENTRY_VISITS.with(|count| count.set(count.get() + 1));
         let entry = &self.chat[index];
-        // TS `precededByToolActivity` = the compact set.
         let preceded_by_tool = index > 0 && Self::is_compact_neighbor(&self.chat[index - 1]);
         let spacing = self.entry_spacing(index, entry, index == 0, preceded_by_tool);
         let detail = self.entry_detail(index);
@@ -29,7 +27,6 @@ impl AgentView {
                     )
             }
             ChatEntry::Assistant(message) => {
-                // Settled blocks replay from the entry's render cache.
                 let caches = self.md_caches.borrow();
                 let empty = crate::markdown::MarkdownBlockCache::default();
                 crate::chat::assistant_row_count(
@@ -75,9 +72,6 @@ impl AgentView {
                     )
             }
             ChatEntry::BashExecution(card) => {
-                // The card render is bounded (a 20-visual-line preview
-                // plus its chrome), so the exact count reuses the render
-                // instead of duplicating the wrap/preview/status logic.
                 let cancel_hint = self.editor.keybindings().key_text("tui.select.cancel");
                 usize::from(!card.suppress_leading_space)
                     + crate::bash_card::render_bash_execution(
@@ -145,9 +139,6 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    /// Arbitrary markdown soup: inline noise (wide, combining, emoji,
-    /// ZWJ, tabs), very long lines, and block starts (fences, tables,
-    /// lists, quotes, headings, links, OSC-8).
     fn markdown_text() -> impl Strategy<Value = String> {
         let line = prop_oneof![
             4 => "[a-z 界é\u{301}🙂\u{200d}*_`#>|\\-\\[\\]()\t]{0,40}",
@@ -208,9 +199,6 @@ mod tests {
             })
     }
 
-    /// Settled cards carry both instants (a stable `Took` row); unsettled
-    /// ones carry none, so no live elapsed text races count against paint.
-    /// Partial cards keep either both instants or none.
     fn tool_card() -> impl Strategy<Value = ToolCallCard> {
         let args = prop_oneof![
             Just(serde_json::json!({})),
@@ -382,8 +370,6 @@ mod tests {
             ..ProptestConfig::default()
         })]
 
-        // Every transcript entry counts exactly the rows it paints, at
-        // every detail level, including narrow widths.
         #[test]
         fn entry_rows_count_what_paint_draws(
             entries in prop::collection::vec(entry(), 1..8),
@@ -402,8 +388,6 @@ mod tests {
             }
             for (index, entry) in view.chat.iter().enumerate() {
                 let preceded = index > 0 && AgentView::is_compact_neighbor(&view.chat[index - 1]);
-                // Cold count, paint, warm count: streaming entries fill
-                // the render cache, and the second count replays it.
                 let cold = view.count_entry_rows(index, width);
                 prop_assert_eq!(
                     view.render_entry(index, entry, width, index == 0, preceded).len(),

@@ -1,20 +1,8 @@
-//! Redaction of credentials and sensitive payloads.
-//!
-//! Redaction is applied at the boundary where data leaves the process (logs, events, API
-//! responses, audit rows). Two mechanisms are combined:
-//!
-//! 1. **Known secrets** — every configured credential is registered, so an exact-value match is
-//!    replaced even when it appears in an unexpected place.
-//! 2. **Shape heuristics** — common token formats and `key = value` pairs, for secrets Phoenix
-//!    was never configured with (for example a token pasted into a prompt).
-
 use regex::Regex;
 use serde_json::Value;
 
-/// Placeholder used in place of redacted material.
 pub const REDACTED: &str = "[REDACTED]";
 
-/// A reusable redactor. Cheap to clone-by-reference; build once per process.
 #[derive(Clone)]
 pub struct Redactor {
     secrets: Vec<String>,
@@ -30,23 +18,15 @@ impl Default for Redactor {
 impl Redactor {
     pub fn new() -> Self {
         let raw_patterns = [
-            // OpenAI / Anthropic / generic provider keys.
             r"(?i)\bsk-[a-z0-9_\-]{12,}\b",
             r"(?i)\bsk-ant-[a-z0-9_\-]{12,}\b",
-            // GitHub.
             r"\bgh[pousr]_[A-Za-z0-9]{16,}\b",
             r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            // Slack.
             r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
-            // AWS access key id.
             r"\bAKIA[0-9A-Z]{16}\b",
-            // Google API key.
             r"\bAIza[0-9A-Za-z_\-]{30,}\b",
-            // Generic bearer tokens.
             r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]{10,}=*",
-            // key = value / key: value for credential-ish names.
             r#"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd)\b\s*[:=]\s*["']?([^\s"',;}]{6,})"#,
-            // PEM private key bodies.
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
         ];
         let patterns = raw_patterns
@@ -59,13 +39,10 @@ impl Redactor {
         }
     }
 
-    /// Register an exact secret value for literal replacement.
     pub fn register_secret(&mut self, secret: &str) {
         let trimmed = secret.trim();
-        // Ignore trivially short values: replacing every "a" would corrupt the text.
         if trimmed.len() >= 6 && !self.secrets.iter().any(|s| s == trimmed) {
             self.secrets.push(trimmed.to_string());
-            // Longest-first so a secret containing another secret is fully masked.
             self.secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
         }
     }
@@ -77,7 +54,6 @@ impl Redactor {
         self
     }
 
-    /// Redact a string.
     pub fn redact(&self, input: &str) -> String {
         if input.is_empty() {
             return String::new();
@@ -90,7 +66,6 @@ impl Redactor {
         }
         for pattern in &self.patterns {
             if pattern.as_str().contains("BEGIN") {
-                // Collapse the whole PEM body, not just the header line.
                 output = self.redact_pem(&output);
                 continue;
             }
@@ -104,12 +79,10 @@ impl Redactor {
             Some(idx) => idx,
             None => return input.to_string(),
         };
-        // No END marker: redact from the header to the end of the text.
         let end_marker = match input[begin..].find("-----END") {
             Some(rel) => begin + rel,
             None => return format!("{}{}", &input[..begin], REDACTED),
         };
-        // Skip the leading "-----" of the END line, then find its closing "-----".
         let closing = input[end_marker + 5..]
             .find("-----")
             .map(|offset| end_marker + 5 + offset + 5)
@@ -117,7 +90,6 @@ impl Redactor {
         format!("{}{}{}", &input[..begin], REDACTED, &input[closing..])
     }
 
-    /// Recursively redact all string values in a JSON document.
     pub fn redact_json(&self, value: &Value) -> Value {
         match value {
             Value::String(s) => Value::String(self.redact(s)),

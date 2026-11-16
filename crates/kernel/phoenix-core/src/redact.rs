@@ -1,13 +1,3 @@
-//! Redaction of secrets and private data.
-//!
-//! The same two things are redacted everywhere they can leak: an answer from a model and
-//! an answer from another agent. The helper lives in the core crate so that the model
-//! layer, the research layer and the agent layer all redact the same way.
-//!
-//! A redaction reports the *kind* of what was removed, never the value: a report that
-//! repeats the secret has turned one leak into two.
-
-/// The patterns that are redacted from an answer before it is aggregated.
 const SECRET_PATTERNS: &[(&str, &str)] = &[
     ("sk-", "an API key"),
     ("sk_live_", "an API key"),
@@ -23,15 +13,11 @@ const SECRET_PATTERNS: &[(&str, &str)] = &[
     ("eyJhbGciOi", "a JSON web token"),
 ];
 
-/// The patterns that look like private data.
 const PRIVATE_PATTERNS: &[(&str, &str)] = &[
     ("@", "an email address"),
     ("4111 1111 1111 1111", "a card number"),
 ];
 
-/// Redact the secrets and private data in one answer.
-///
-/// The redactions are reported by kind, never by value.
 pub fn redact(text: &str) -> (String, Vec<String>) {
     let mut out = text.to_string();
     let mut kinds = Vec::new();

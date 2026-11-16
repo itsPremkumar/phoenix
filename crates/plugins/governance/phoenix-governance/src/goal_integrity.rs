@@ -1,5 +1,3 @@
-//! Goal integrity and safety invariant checks.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

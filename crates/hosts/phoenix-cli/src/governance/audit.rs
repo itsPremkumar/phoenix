@@ -1,8 +1,3 @@
-//! `phoenix audit` — the durable audit stream.
-//!
-//! The stream is metadata only: it records that something happened and how it ended, never
-//! what was said. The cursor lets an operator read "everything since I last looked".
-
 use anyhow::Result;
 pub use phoenix_config::DatabaseEngine;
 use phoenix_config::{Config, ConfigError};
@@ -12,7 +7,6 @@ use std::sync::Arc;
 
 use crate::cli::{AuditArgs, AuditSubcommand};
 
-/// Run `phoenix audit`.
 pub async fn run(args: AuditArgs) -> Result<()> {
     let config = match Config::load() {
         Ok(config) => config,

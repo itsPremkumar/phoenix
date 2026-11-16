@@ -1,15 +1,3 @@
-//! Multi-company workspace.
-//!
-//! One scoped model for the five surfaces the operator sees: companies, bots,
-//! projects, boards and rooms. A company owns its bots, its projects, its board
-//! and its rooms; every read and every mutation is checked against that
-//! ownership, so two companies on one host cannot see each other's work.
-//!
-//! The company aggregate itself stays in phoenix-company: this crate provisions
-//! it from a blueprint, stores it through the existing repository seam, and adds
-//! the workspace surfaces around it. Cards and chat messages are the canonical
-//! phoenix-kanban and phoenix-messages types, not lookalikes.
-
 pub mod analytics;
 pub mod api;
 pub mod automation;
@@ -45,84 +33,54 @@ use thiserror::Error;
 
 use crate::automation::{Event, EventContext};
 
-/// The service name.
 pub const WORKSPACE_SERVICE: &str = "company.workspace";
-/// The tool name.
 pub const WORKSPACE_TOOL: &str = "workspace_ops";
-/// The sender id used for operator-authored messages.
 pub const HUMAN: &str = "human";
-/// Cards one bot may hold before the roster marks it overloaded.
 pub const BOT_CAPACITY: usize = 3;
-/// The sender id used by automation and other system records.
 pub const SYSTEM: &str = "system";
 
-/// Why a workspace operation was refused.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum WorkspaceError {
-    /// No company answers to that id or slug.
     #[error("company {0} is unknown")]
     UnknownCompany(String),
-    /// The slug is already taken.
     #[error("company {0} already exists")]
     DuplicateCompany(String),
-    /// The resource belongs to another company.
     #[error("{resource} {id} does not belong to company {company}")]
     ForeignResource {
-        /// Resource family.
         resource: &'static str,
-        /// Offending id.
         id: String,
-        /// Company that owns it.
         company: String,
     },
-    /// No bot answers to that id in this company.
     #[error("bot {0} is unknown in this company")]
     UnknownBot(String),
-    /// No project answers to that id in this company.
     #[error("project {0} is unknown in this company")]
     UnknownProject(String),
-    /// No room answers to that name in this company.
     #[error("room {0} is unknown in this company")]
     UnknownRoom(String),
-    /// No card answers to that id in this company.
     #[error("card {0} is unknown in this company")]
     UnknownCard(String),
-    /// A member may not perform the operation.
     #[error("member {member} may not {capability} in company {company}")]
     Denied {
-        /// Member id.
         member: String,
-        /// Capability label.
         capability: &'static str,
-        /// Company.
         company: String,
     },
-    /// No member answers to that id.
     #[error("member {0} is unknown in this company")]
     UnknownMember(String),
-    /// The column is full.
     #[error("column {column} is at its WIP limit of {limit}")]
     WipLimit {
-        /// Column id.
         column: String,
-        /// Configured limit.
         limit: usize,
     },
-    /// The card has unfinished blockers.
     #[error("card {card} is blocked by {blockers:?}")]
     Blocked {
-        /// Card id.
         card: String,
-        /// Unfinished blockers.
         blockers: Vec<String>,
     },
-    /// No automation rule answers to that id.
     #[error("automation rule {0} is unknown")]
     UnknownRule(String),
-    /// The request was malformed.
     #[error("invalid request: {0}")]
     Invalid(String),
-    /// The durable store failed.
     #[error("storage error: {0}")]
     Storage(String),
 }
@@ -131,22 +89,16 @@ pub(crate) fn storage(error: phoenix_core::PhoenixError) -> WorkspaceError {
     WorkspaceError::Storage(error.to_string())
 }
 
-/// What a bot is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotStatus {
-    /// Free to take work.
     Available,
-    /// Holding active cards.
     Working,
-    /// Waiting on a review.
     InReview,
-    /// Not accepting work.
     Offline,
 }
 
 impl BotStatus {
-    /// Parse a label.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "available" => Self::Available,
@@ -157,7 +109,6 @@ impl BotStatus {
         })
     }
 
-    /// A stable label.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Available => "available",
@@ -168,62 +119,34 @@ impl BotStatus {
     }
 }
 
-/// One employee agent in a company.
-///
-/// The employee is an *employment*: a role in a department, on a board. The
-/// agent itself is a bot profile, and `profile_id` says which one — so the
-/// bot that works here is the same bot the roster shows, with the same soul,
-/// the same capabilities and the same history.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bot {
-    /// Employment id.
     pub id: String,
-    /// The bot profile that is this employee.
-    ///
-    /// Older snapshots predate bot profiles, so this is optional; the
-    /// workspace creates the missing profile when it restores.
     #[serde(default)]
     pub profile_id: Option<String>,
-    /// Owning company.
     pub company_id: String,
-    /// Display name.
     pub name: String,
-    /// Role title.
     pub title: String,
-    /// Department id.
     pub department_id: String,
-    /// Department name.
     pub department_name: String,
-    /// Role id.
     pub role_id: String,
-    /// Capabilities the role brings.
     pub capabilities: Vec<String>,
-    /// Runtime state.
     pub status: BotStatus,
-    /// Cards currently assigned.
     pub active_cards: usize,
-    /// Derived utilisation, 0..=100.
     pub workload_percent: u8,
 }
 
-/// Where a project stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectStatus {
-    /// Scoped, not started.
     Planned,
-    /// In flight.
     Active,
-    /// In flight and blocked or late.
     AtRisk,
-    /// Delivered.
     Shipped,
-    /// Closed.
     Archived,
 }
 
 impl ProjectStatus {
-    /// Parse a label.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "planned" => Self::Planned,
@@ -235,7 +158,6 @@ impl ProjectStatus {
         })
     }
 
-    /// A stable label.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Planned => "planned",
@@ -247,210 +169,131 @@ impl ProjectStatus {
     }
 }
 
-/// One milestone inside a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Milestone {
-    /// Stable id.
     pub id: String,
-    /// What it is.
     pub title: String,
-    /// Done or not.
     pub done: bool,
 }
 
-/// One unit of work a company runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
-    /// Stable id.
     pub id: String,
-    /// Owning company.
     pub company_id: String,
-    /// Name.
     pub name: String,
-    /// One-line summary.
     pub summary: String,
-    /// Lifecycle state.
     pub status: ProjectStatus,
-    /// Accountable bot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_bot: Option<String>,
-    /// Milestones.
     pub milestones: Vec<Milestone>,
-    /// Creation time.
     pub created_at: DateTime<Utc>,
 }
 
-/// A chat room owned by a company.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompanyRoom {
-    /// Owning company.
     pub company_id: String,
-    /// The canonical room record.
     pub room: GroupRoom,
-    /// Messages, oldest first.
     pub messages: Vec<ChatMessage>,
 }
 
-/// One planned turn in a group session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupTurn {
-    /// Zero-based position.
     pub index: usize,
-    /// Bot id or human.
     pub speaker: String,
-    /// What this speaker is asked to answer.
     pub prompt: String,
-    /// What they said, once recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<String>,
 }
 
-/// A round-table conversation over a room.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupSession {
-    /// Stable id.
     pub id: String,
-    /// Owning company.
     pub company_id: String,
-    /// Room name.
     pub room: String,
-    /// What is being decided.
     pub agenda: String,
-    /// Ordered turns.
     pub turns: Vec<GroupTurn>,
-    /// open or concluded.
     pub status: String,
-    /// Final decision, once concluded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
 }
 
-/// A request to create a company.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvisionRequest {
-    /// Display name.
     pub name: String,
-    /// Blueprint key. Defaults to software_agency.
     #[serde(default)]
     pub blueprint: String,
-    /// Optional description overriding the blueprint tagline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tagline: Option<String>,
-    /// Optional autonomy tier recorded on the charter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autonomy_tier: Option<String>,
 }
 
-/// A request to edit a company's charter facts.
-///
-/// Only the fields the caller supplied change; the slug, archetype, and org
-/// structure stay as they are, because renaming a company is not the same as
-/// re-founding it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CompanyPatch {
-    /// New display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// New description/tagline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// New autonomy tier recorded on the charter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autonomy_tier: Option<String>,
 }
 
-/// A request to create a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewProject {
-    /// Name.
     pub name: String,
-    /// One-line summary.
     #[serde(default)]
     pub summary: String,
-    /// Accountable bot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_bot: Option<String>,
 }
 
-/// A request to create a card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewCard {
-    /// Title.
     pub title: String,
-    /// Optional detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Owning project, when the card belongs to one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
-    /// Assignee bot id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
-    /// Status label.
     #[serde(default)]
     pub status: String,
-    /// Priority label.
     #[serde(default)]
     pub priority: String,
 }
 
-/// Per-company counts for the company list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanySummary {
-    /// Company id.
     pub id: String,
-    /// Name.
     pub name: String,
-    /// Slug.
     pub slug: String,
-    /// Archetype key.
     pub archetype: String,
-    /// Lifecycle state.
     pub status: String,
-    /// Headcount.
     pub bots: usize,
-    /// Projects.
     pub projects: usize,
-    /// Cards on the board.
     pub cards: usize,
-    /// Cards that are not done.
     pub open_cards: usize,
-    /// Rooms.
     pub rooms: usize,
 }
 
-/// Everything one company surface needs at once.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceView {
-    /// The company aggregate.
     pub company: CompanySpec,
-    /// Roster.
     pub bots: Vec<Bot>,
-    /// Projects.
     pub projects: Vec<Project>,
-    /// The board, optionally filtered to one project.
     pub board: KanbanBoard,
-    /// Board metrics for the same cut.
     pub metrics: BoardMetrics,
-    /// Rooms without their messages.
     pub rooms: Vec<RoomSummary>,
 }
 
-/// A room without its transcript, for list views.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomSummary {
-    /// Room name.
     pub name: String,
-    /// Purpose.
     pub purpose: String,
-    /// Mode.
     pub mode: String,
-    /// Room kind, such as a group channel or a one-to-one chat.
     #[serde(default)]
     pub category: Option<String>,
-    /// Member count.
     pub members: usize,
-    /// Message count.
     pub messages: usize,
 }
 
@@ -471,33 +314,15 @@ struct WorkspaceState {
     sequence: u64,
 }
 
-/// The workspace service.
 pub struct CompanyWorkspace {
     repository: Arc<dyn CompanyPluginRepository>,
     state: Arc<Mutex<WorkspaceState>>,
     snapshots: Mutex<Option<Arc<dyn SnapshotStore>>>,
     snapshot_writes: Arc<tokio::sync::Mutex<()>>,
-    /// The bot service, when the host provides one.
-    ///
-    /// A company's employee is a bot profile. The workspace creates the profile
-    /// when it hires one, and links it, so the roster and the Bots view are the
-    /// same bot rather than two records that look alike.
     profiles: Mutex<Option<Arc<phoenix_bot::BotService>>>,
-    /// The canonical project repository, when the host provides one.
-    ///
-    /// Company projects are `phoenix_project` rows with `company_id` set, so
-    /// projects created in Company Workspace and projects in the Projects tab
-    /// share one durable store.
     project_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>>,
-    /// The canonical kanban repository, when the host provides one.
-    ///
-    /// Company boards are `company:{company_id}` scopes in the canonical `task`
-    /// table via `phoenix_kanban::KanbanRepository`, so cards created in Company
-    /// Workspace and cards in the Kanban tab share one durable store.
     kanban_repo: Mutex<Option<Arc<dyn phoenix_kanban::KanbanRepository>>>,
-    /// The canonical group graph repository, when the host provides one.
     group_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>>,
-    /// The canonical agent message repository, when the host provides one.
     message_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>>,
 }
 
@@ -508,7 +333,6 @@ impl std::fmt::Debug for CompanyWorkspace {
 }
 
 impl CompanyWorkspace {
-    /// Build a workspace over a company repository.
     pub fn new(repository: Arc<dyn CompanyPluginRepository>) -> Self {
         Self {
             repository,
@@ -523,7 +347,6 @@ impl CompanyWorkspace {
         }
     }
 
-    /// Give the workspace the canonical project repository.
     pub fn with_projects(
         &self,
         repo: Arc<dyn phoenix_storage_surrealdb::ProjectRepository>,
@@ -533,14 +356,12 @@ impl CompanyWorkspace {
         self
     }
 
-    /// Give the workspace the canonical kanban repository.
     pub fn with_kanban(&self, repo: Arc<dyn phoenix_kanban::KanbanRepository>) -> &Self {
         let mut slot = self.kanban_repo.lock().unwrap_or_else(|error| error.into_inner());
         *slot = Some(repo);
         self
     }
 
-    /// Give the workspace the canonical group graph and agent message repositories.
     pub fn with_groups(
         &self,
         groups: Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
@@ -579,7 +400,6 @@ impl CompanyWorkspace {
             .clone()
     }
 
-    /// Upsert one company project into the canonical `phoenix_project` table.
     pub async fn sync_project_row(
         &self,
         company_id: &str,
@@ -617,9 +437,6 @@ impl CompanyWorkspace {
             .map_err(|error| WorkspaceError::Storage(error.to_string()))
     }
 
-    /// Reconcile company projects with the canonical `phoenix_project` table:
-    /// push any snapshot-only projects to `phoenix_project`, and pull any
-    /// `phoenix_project` rows tagged with `company_id` into the workspace view.
     pub async fn sync_projects_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
         let Some(repo) = self.project_repo() else {
             return Ok(());
@@ -665,7 +482,6 @@ impl CompanyWorkspace {
         Ok(())
     }
 
-    /// Upsert one company card into the canonical `task` table on `company:{company_id}`.
     pub async fn sync_card_row(
         &self,
         company_id: &str,
@@ -684,9 +500,6 @@ impl CompanyWorkspace {
             .map_err(|error| WorkspaceError::Storage(error.to_string()))
     }
 
-    /// Reconcile a company's board with the canonical `task` table (`company:{company_id}`):
-    /// push snapshot-only cards to `phoenix-kanban` and pull/merge store cards into
-    /// the workspace view.
     pub async fn sync_board_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
         let Some(repo) = self.kanban_repo() else {
             return Ok(());
@@ -800,7 +613,6 @@ impl CompanyWorkspace {
         Ok(group)
     }
 
-    /// Persist one company room message into `phoenix_group` + `agent_message`.
     pub async fn sync_room_message(
         &self,
         company_id: &str,
@@ -867,7 +679,6 @@ impl CompanyWorkspace {
         Ok(())
     }
 
-    /// Reconcile company rooms and transcripts with `phoenix_group` and `agent_message`.
     pub async fn sync_rooms_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
         let (Some(groups), Some(messages)) = (self.group_repo(), self.message_repo()) else {
             return Ok(());
@@ -936,19 +747,16 @@ impl CompanyWorkspace {
         Ok(())
     }
 
-    /// Give the workspace the bot service it creates profiles with.
     pub fn with_profiles(&self, service: Arc<phoenix_bot::BotService>) -> &Self {
         let mut profiles = self.profiles.lock().unwrap_or_else(|error| error.into_inner());
         *profiles = Some(service);
         self
     }
 
-    /// The repository seam.
     pub fn repository(&self) -> Arc<dyn CompanyPluginRepository> {
         self.repository.clone()
     }
 
-    /// Resolve a company by id or slug.
     pub async fn resolve(&self, id_or_slug: &str) -> Result<CompanySpec, WorkspaceError> {
         if let Some(company) = self
             .repository
@@ -965,7 +773,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(id_or_slug.to_string()))
     }
 
-    /// Every company with its counts.
     pub async fn list_companies(&self) -> Result<Vec<CompanySummary>, WorkspaceError> {
         let companies = self.repository.list_companies().await.map_err(storage)?;
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -1000,7 +807,6 @@ impl CompanyWorkspace {
             .collect())
     }
 
-    /// Provision one company from a blueprint.
     pub async fn provision(
         &self,
         request: ProvisionRequest,
@@ -1222,8 +1028,6 @@ impl CompanyWorkspace {
             state.projects.insert(company_id.clone(), projects);
             state.rooms.insert(company_id.clone(), rooms);
         }
-        // Every employee of this company is a bot profile, so the roster and
-        // the Bots view are the same bots.
         self.ensure_profiles(&company_id).await?;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -1264,10 +1068,6 @@ impl CompanyWorkspace {
         Ok(company)
     }
 
-    /// Edit a company's charter facts in place.
-    ///
-    /// The repository row, the live state, and the durable snapshot all learn
-    /// about the edit, so a restart cannot resurrect the old name.
     pub async fn update_company(
         &self,
         id_or_slug: &str,
@@ -1316,12 +1116,6 @@ impl CompanyWorkspace {
         Ok(company)
     }
 
-    /// Delete a company outright.
-    ///
-    /// The repository row, the live state, and the durable snapshot all go, so
-    /// a deleted company cannot come back on the next restart. Projects and
-    /// cards that were pushed to the canonical stores stay there: they are
-    /// facts of their own tables, not of this snapshot.
     pub async fn delete_company(&self, id_or_slug: &str) -> Result<(), WorkspaceError> {
         let company = self.resolve(id_or_slug).await?;
         let company_id = company.company_id.clone();
@@ -1331,7 +1125,6 @@ impl CompanyWorkspace {
             .await
             .map_err(storage)?;
         if !deleted {
-            // The slug may answer where the id did not.
             self.repository
                 .delete_company(id_or_slug)
                 .await
@@ -1357,7 +1150,6 @@ impl CompanyWorkspace {
         Ok(())
     }
 
-    /// Everything one company surface needs.
     pub async fn workspace(
         &self,
         id_or_slug: &str,
@@ -1409,7 +1201,6 @@ impl CompanyWorkspace {
         })
     }
 
-    /// The roster of one company.
     pub fn bots(&self, company_id: &str) -> Result<Vec<Bot>, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -1419,7 +1210,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// Change a bot's runtime state.
     pub fn set_bot_status(
         &self,
         company_id: &str,
@@ -1439,7 +1229,6 @@ impl CompanyWorkspace {
         Ok(bot.clone())
     }
 
-    /// The projects of one company.
     pub fn projects(&self, company_id: &str) -> Result<Vec<Project>, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -1449,7 +1238,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// Add a project and its room.
     pub fn create_project(
         &self,
         company_id: &str,
@@ -1524,7 +1312,6 @@ impl CompanyWorkspace {
         Ok(project)
     }
 
-    /// The board, optionally filtered to one project.
     pub fn board(
         &self,
         company_id: &str,
@@ -1544,7 +1331,6 @@ impl CompanyWorkspace {
         Ok(board)
     }
 
-    /// Metrics for the board, optionally filtered to one project.
     pub fn board_metrics(
         &self,
         company_id: &str,
@@ -1553,7 +1339,6 @@ impl CompanyWorkspace {
         Ok(self.board(company_id, project)?.metrics())
     }
 
-    /// Add a card.
     pub fn create_card(
         &self,
         company_id: &str,
@@ -1642,7 +1427,6 @@ impl CompanyWorkspace {
         Ok(card)
     }
 
-    /// Move a card to another status.
     pub fn move_card(
         &self,
         company_id: &str,
@@ -1734,7 +1518,6 @@ impl CompanyWorkspace {
         Ok(moved)
     }
 
-    /// Assign a card to a bot in the same company.
     pub fn assign_card(
         &self,
         company_id: &str,
@@ -1767,7 +1550,6 @@ impl CompanyWorkspace {
         Ok(assigned)
     }
 
-    /// The rooms of one company.
     pub fn rooms(&self, company_id: &str) -> Result<Vec<CompanyRoom>, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -1777,7 +1559,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// One room with its transcript.
     pub fn room(&self, company_id: &str, name: &str) -> Result<CompanyRoom, WorkspaceError> {
         self.rooms(company_id)?
             .into_iter()
@@ -1785,9 +1566,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownRoom(name.to_string()))
     }
 
-    /// Open or create a company-scoped one-to-one room between the operator and one bot.
-    /// The stable room id makes retries idempotent and keeps direct messages inside the
-    /// owning company's snapshot and access boundary.
     pub fn direct_room(
         &self,
         company_id: &str,
@@ -1815,7 +1593,6 @@ impl CompanyWorkspace {
             .rooms
             .get_mut(company_id)
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-        // Another concurrent request may have opened the same room after the first check.
         if let Some(room) = rooms.iter().find(|entry| entry.room.name == room_name) {
             return Ok(room.clone());
         }
@@ -1839,7 +1616,6 @@ impl CompanyWorkspace {
         Ok(entry)
     }
 
-    /// Post one message.
     pub fn post_message(
         &self,
         company_id: &str,
@@ -1907,7 +1683,6 @@ impl CompanyWorkspace {
         Ok(message)
     }
 
-    /// Open a structured round-table over one room.
     pub fn start_group_session(
         &self,
         company_id: &str,
@@ -1972,7 +1747,6 @@ impl CompanyWorkspace {
         Ok(session)
     }
 
-    /// Record the next planned turn of a session.
     pub fn record_turn(
         &self,
         session_id: &str,
@@ -2024,7 +1798,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::Invalid(format!("session {session_id} is unknown")))
     }
 
-    /// Close a session with its decision.
     pub fn conclude_session(
         &self,
         session_id: &str,
@@ -2093,23 +1866,12 @@ impl CompanyWorkspace {
         Ok(concluded)
     }
 
-    /// Make sure every employee of a company is a bot profile.
-    ///
-    /// A company's employee *is* a bot profile: the same bot the roster shows,
-    /// with the same soul, the same capabilities and the same history. An
-    /// employee whose profile is missing gets one, and one whose profile
-    /// already exists is linked to it rather than duplicated.
-    ///
-    /// Without this, a company's roster and the Bots view are two lists of
-    /// bots that look alike and are not the same bots.
     pub async fn ensure_profiles(&self, company_id: &str) -> Result<(), WorkspaceError> {
         let service = {
             let profiles = self.profiles.lock().unwrap_or_else(|error| error.into_inner());
             profiles.clone()
         };
         let Some(service) = service else {
-            // Without a bot service the workspace still works; the roster is
-            // just a roster.
             return Ok(());
         };
         let bots = {
@@ -2127,8 +1889,6 @@ impl CompanyWorkspace {
             let Ok(name) = phoenix_core::normalize_bot_name(&bot.name) else {
                 continue;
             };
-            // A profile that already exists is the same bot: link it rather
-            // than making a second one with the same name.
             if let Ok(Some(profile)) = service.get_bot(&name).await {
                 linked.push((index, profile.id));
                 continue;
@@ -2186,7 +1946,6 @@ impl CompanyWorkspace {
         Ok(())
     }
 
-    /// Recompute card load and utilisation for every bot.
     fn recalculate_workload(&self, company_id: &str) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let counts: BTreeMap<String, usize> = state
@@ -2232,7 +1991,6 @@ fn parse_mode(value: &str) -> RoomMode {
     }
 }
 
-/// Lowercase, hyphenated, display-safe slug.
 pub fn slugify(name: &str) -> String {
     let mut slug = String::new();
     let mut last_dash = true;
@@ -2279,7 +2037,6 @@ fn bot_name(blueprint_key: &str, index: usize) -> String {
     }
 }
 
-/// An in-memory company repository for demos and tests.
 #[derive(Debug, Default)]
 pub struct InMemoryCompanyRepository {
     companies: Mutex<Vec<CompanySpec>>,
@@ -2289,7 +2046,6 @@ pub struct InMemoryCompanyRepository {
 }
 
 impl InMemoryCompanyRepository {
-    /// Build an empty repository.
     pub fn new() -> Self {
         Self::default()
     }
@@ -2413,28 +2169,20 @@ impl CompanyPluginRepository for InMemoryCompanyRepository {
     }
 }
 
-/// The plugin (phoenix.company.workspace).
 pub struct WorkspacePlugin {
     manifest: PluginManifest,
     workspace: Arc<CompanyWorkspace>,
 }
 
 impl WorkspacePlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.company.workspace";
 
-    /// Build the plugin over an in-memory company repository.
     pub fn new() -> Self {
         let repository = Arc::new(InMemoryCompanyRepository::new());
         let workspace = Arc::new(CompanyWorkspace::new(repository));
         Self::with_workspace(workspace)
     }
 
-    /// Build the plugin with durable snapshots on the host store.
-    ///
-    /// The bot service is how the workspace creates the bot profiles its
-    /// employees are. Without it a company's roster is a roster and nothing
-    /// more.
     pub fn with_store(
         store: phoenix_storage_surrealdb::Store,
         bots: Option<Arc<phoenix_bot::BotService>>,
@@ -2461,7 +2209,6 @@ impl WorkspacePlugin {
         Self::with_workspace(workspace)
     }
 
-    /// Build the plugin over an existing workspace.
     pub fn with_workspace(workspace: Arc<CompanyWorkspace>) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("work", "company_workspace"));
@@ -2483,7 +2230,6 @@ impl WorkspacePlugin {
         }
     }
 
-    /// The shared workspace.
     pub fn workspace(&self) -> Arc<CompanyWorkspace> {
         self.workspace.clone()
     }
@@ -2508,8 +2254,6 @@ impl PhoenixPlugin for WorkspacePlugin {
         context
             .register_tool(Arc::new(WorkspaceTool::new(self.workspace.clone())))
             .map_err(|error| error.to_string())?;
-        // The HTTP surface is part of what this plugin is for: a host that cannot
-        // mount it fails activation instead of reporting a healthy plugin.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
@@ -2526,13 +2270,11 @@ impl PhoenixPlugin for WorkspacePlugin {
     }
 }
 
-/// The model-facing tool.
 pub struct WorkspaceTool {
     workspace: Arc<CompanyWorkspace>,
 }
 
 impl WorkspaceTool {
-    /// Build the tool.
     pub fn new(workspace: Arc<CompanyWorkspace>) -> Self {
         Self { workspace }
     }
@@ -3096,57 +2838,38 @@ impl WorkspaceTool {
     }
 }
 
-/// One audit record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEntry {
-    /// When it happened.
     pub at: DateTime<Utc>,
-    /// Who did it.
     pub actor: String,
-    /// What happened.
     pub action: String,
-    /// What it happened to.
     pub subject: String,
-    /// Optional extra detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
 
-/// One automation effect that was applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedAction {
-    /// Rule family that produced it.
     pub rule: String,
-    /// The applied action, rendered.
     pub action: String,
 }
 
-/// Cross-company totals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DashboardTotals {
-    /// Companies.
     pub companies: usize,
-    /// Bots.
     pub bots: usize,
-    /// Projects.
     pub projects: usize,
-    /// Cards not done.
     pub open_cards: usize,
-    /// Rooms.
     pub rooms: usize,
 }
 
-/// The multi-company dashboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanyDashboard {
-    /// One row per company.
     pub companies: Vec<CompanySummary>,
-    /// Totals across every company.
     pub totals: DashboardTotals,
 }
 
 impl CompanyWorkspace {
-    /// Append one audit record.
     pub(crate) fn push_audit(
         &self,
         company_id: &str,
@@ -3172,7 +2895,6 @@ impl CompanyWorkspace {
         self.autosave(company_id);
     }
 
-    /// Apply every enabled rule that matches one event.
     pub(crate) fn emit(
         &self,
         company_id: &str,
@@ -3287,7 +3009,6 @@ impl CompanyWorkspace {
         Ok(card)
     }
 
-    /// The company operating envelope.
     pub fn policy(&self, company_id: &str) -> Result<CompanyPolicy, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -3297,7 +3018,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// Replace the operating envelope.
     pub fn set_policy(
         &self,
         company_id: &str,
@@ -3318,7 +3038,6 @@ impl CompanyWorkspace {
         Ok(policy)
     }
 
-    /// The company membership.
     pub fn members(&self, company_id: &str) -> Result<Vec<Member>, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -3328,7 +3047,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// Add one member.
     pub fn add_member(
         &self,
         company_id: &str,
@@ -3364,7 +3082,6 @@ impl CompanyWorkspace {
         Ok(member)
     }
 
-    /// Check one capability for one member.
     pub fn authorize(
         &self,
         company_id: &str,
@@ -3386,7 +3103,6 @@ impl CompanyWorkspace {
         Ok(member)
     }
 
-    /// The company WIP limits.
     pub fn wip_limits(&self, company_id: &str) -> Result<BTreeMap<String, usize>, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -3396,7 +3112,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// Set one column's WIP limit.
     pub fn set_wip_limit(
         &self,
         company_id: &str,
@@ -3430,7 +3145,6 @@ impl CompanyWorkspace {
         Ok(limits)
     }
 
-    /// Mark one card as blocking another.
     pub fn link_cards(
         &self,
         company_id: &str,
@@ -3474,7 +3188,6 @@ impl CompanyWorkspace {
         Ok(linked)
     }
 
-    /// The open cards held by one bot.
     pub fn cards_for_bot(
         &self,
         company_id: &str,
@@ -3494,7 +3207,6 @@ impl CompanyWorkspace {
             .collect())
     }
 
-    /// Move a card from one bot to another inside the same company.
     pub fn handoff(
         &self,
         company_id: &str,
@@ -3540,7 +3252,6 @@ impl CompanyWorkspace {
         Ok(card)
     }
 
-    /// Pick the best bot for a capability set, preferring the least loaded.
     pub fn best_match(&self, company_id: &str, required: &[String]) -> Result<Bot, WorkspaceError> {
         let bots = self.bots(company_id)?;
         bots.into_iter()
@@ -3558,7 +3269,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::Invalid("company has no bots".into()))
     }
 
-    /// The company automation rules.
     pub fn automation_rules(&self, company_id: &str) -> Result<AutomationRuleSet, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
@@ -3568,7 +3278,6 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
     }
 
-    /// Add one automation rule.
     pub fn add_rule(
         &self,
         company_id: &str,
@@ -3588,7 +3297,6 @@ impl CompanyWorkspace {
         Ok(set)
     }
 
-    /// Enable or disable one rule.
     pub fn set_rule_enabled(
         &self,
         company_id: &str,
@@ -3616,7 +3324,6 @@ impl CompanyWorkspace {
         Ok(set)
     }
 
-    /// Remove one rule.
     pub fn remove_rule(
         &self,
         company_id: &str,
@@ -3638,7 +3345,6 @@ impl CompanyWorkspace {
         Ok(set)
     }
 
-    /// The newest audit records for one company.
     pub fn audit_log(
         &self,
         company_id: &str,
@@ -3655,7 +3361,6 @@ impl CompanyWorkspace {
         Ok(newest)
     }
 
-    /// Measurements for one company.
     pub fn analytics(&self, company_id: &str) -> Result<CompanyAnalytics, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let board = state
@@ -3672,7 +3377,6 @@ impl CompanyWorkspace {
         ))
     }
 
-    /// Cross-company totals.
     pub async fn dashboard(&self) -> Result<CompanyDashboard, WorkspaceError> {
         let companies = self.list_companies().await?;
         let totals = DashboardTotals {
@@ -3685,7 +3389,6 @@ impl CompanyWorkspace {
         Ok(CompanyDashboard { companies, totals })
     }
 
-    /// Export one company as a portable bundle.
     pub async fn export(&self, id_or_slug: &str) -> Result<CompanyBundle, WorkspaceError> {
         let company = self.resolve(id_or_slug).await?;
         let company_id = company.company_id.clone();
@@ -3710,7 +3413,6 @@ impl CompanyWorkspace {
         })
     }
 
-    /// Import one bundle as a new company.
     pub async fn import(&self, bundle: CompanyBundle) -> Result<CompanySpec, WorkspaceError> {
         bundle.validate().map_err(WorkspaceError::Invalid)?;
         let mut company = bundle.company.clone();
@@ -3741,8 +3443,6 @@ impl CompanyWorkspace {
         company.updated_at = Utc::now();
         let company_id = company.company_id.clone();
 
-        // A copy carries new ids: the same card id in two companies would make
-        // every audit line and support request ambiguous.
         let suffix = format!("-c{attempt}");
         let mut bots = bundle.bots.clone();
         let bot_map: BTreeMap<String, String> = bots
@@ -3842,7 +3542,6 @@ impl CompanyWorkspace {
                 .insert(company_id.clone(), bundle.rules.clone());
         }
         self.recalculate_workload(&company_id);
-        // An imported company's employees are bot profiles too.
         self.ensure_profiles(&company_id).await?;
         self.push_audit(&company_id, SYSTEM, "company.imported", &company_id, None);
         self.save_now(&company_id).await?;
@@ -3850,7 +3549,6 @@ impl CompanyWorkspace {
         Ok(company)
     }
 
-    /// Clone a company's structure and policy under a new name.
     pub async fn clone_company(
         &self,
         source: &str,

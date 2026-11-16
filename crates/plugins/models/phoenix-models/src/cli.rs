@@ -1,30 +1,3 @@
-//! The CLI providers: a model reached through a command-line tool.
-//!
-//! Several coding agents ship a CLI that wraps a model the user already has access to:
-//! Claude Code, OpenCode, Codex. A Phoenix workspace can use them as a provider, which
-//! means the model is billed against the subscription the operator already pays for
-//! rather than against an API key.
-//!
-//! # The contract
-//!
-//! The CLI is spawned, the prompt goes in, and the answer comes out on stdout. There is
-//! no streaming in the HTTP sense: the CLI decides when to flush, and the whole answer
-//! arrives when it is done. That is a real difference from an API provider, and the
-//! implementation is honest about it — `stream` returns the whole answer as one chunk
-//! once the process exits.
-//!
-//! # The failures
-//!
-//! Three are common and all of them need a **clear** message, because the operator's
-//! first question is always "is the tool installed?":
-//!
-//! * the binary is not on the `PATH`;
-//! * the binary is there but refused the prompt (an expired subscription, a login that
-//!   has expired);
-//! * the binary took too long and was killed.
-//!
-//! The first is detected before the process is spawned, so it costs nothing.
-
 use std::process::Stdio;
 
 use async_trait::async_trait;
@@ -36,19 +9,14 @@ use phoenix_core::Usage;
 use crate::types::{ChatRequest, ChatResponse, ChatStream};
 use crate::ChatProvider;
 
-/// The CLIs a provider can be built on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CliFlavour {
-    /// Claude Code: `claude -p` reads the prompt from stdin and prints the answer.
     Claude,
-    /// OpenCode: `opencode run "<prompt>"` prints the answer.
     OpenCode,
-    /// Codex: `codex exec "<prompt>"` prints the answer.
     Codex,
 }
 
 impl CliFlavour {
-    /// The flavour, from its name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_ascii_lowercase().as_str() {
             "claude" | "claude_code" | "claude-code" => CliFlavour::Claude,
@@ -58,7 +26,6 @@ impl CliFlavour {
         })
     }
 
-    /// The flavour's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             CliFlavour::Claude => "claude",
@@ -67,7 +34,6 @@ impl CliFlavour {
         }
     }
 
-    /// The binary the flavour runs.
     pub fn binary(&self) -> &'static str {
         match self {
             CliFlavour::Claude => "claude",
@@ -76,7 +42,6 @@ impl CliFlavour {
         }
     }
 
-    /// The arguments that put the CLI into its non-interactive mode.
     pub fn arguments(&self, prompt: &str) -> Vec<String> {
         match self {
             CliFlavour::Claude => vec!["-p".to_string()],
@@ -85,13 +50,11 @@ impl CliFlavour {
         }
     }
 
-    /// Whether the prompt is written to stdin rather than passed as an argument.
     pub fn reads_stdin(&self) -> bool {
         matches!(self, CliFlavour::Claude)
     }
 }
 
-/// Why a CLI provider failed.
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
     #[error("the `{0}` command was not found on this machine; install it and make sure it is on the PATH")]
@@ -104,7 +67,6 @@ pub enum CliError {
     Empty { flavour: String },
 }
 
-/// A model reached through a command-line tool.
 pub struct CliProvider {
     id: String,
     flavour: CliFlavour,
@@ -114,7 +76,6 @@ pub struct CliProvider {
 }
 
 impl CliProvider {
-    /// A provider.
     pub fn new(
         id: impl Into<String>,
         flavour: CliFlavour,
@@ -131,11 +92,6 @@ impl CliProvider {
         }
     }
 
-    /// The prompt the CLI is given: the conversation rendered as text.
-    ///
-    /// A CLI has no notion of a structured request, so the messages are rendered. The
-    /// rendering keeps the roles, because a model that cannot tell a question from an
-    /// answer is not being asked a question.
     fn render_prompt(request: &ChatRequest) -> String {
         let mut parts: Vec<String> = Vec::new();
         for message in &request.messages {
@@ -151,8 +107,6 @@ impl CliProvider {
         if request.tools.is_empty() {
             return parts.join("\n\n");
         }
-        // The tool schemas go in as a description. The CLI's own model may or may not
-        // honour them, but it should at least be able to see them.
         let mut out = parts.join("\n\n");
         out.push_str("\n\nAvailable tools:\n");
         for tool in &request.tools {
@@ -164,7 +118,6 @@ impl CliProvider {
         out
     }
 
-    /// Run the CLI and return its answer.
     async fn run(&self, request: &ChatRequest) -> Result<String, CliError> {
         let prompt = Self::render_prompt(request);
         let mut command = Command::new(self.flavour.binary());
@@ -177,7 +130,6 @@ impl CliProvider {
         });
         command.stdout(Stdio::piped());
         command.stderr(Stdio::piped());
-        // The CLI must not read the operator's terminal: it is running unattended.
         command.kill_on_drop(true);
 
         let mut child = command.spawn().map_err(|error| {
@@ -214,7 +166,6 @@ impl CliProvider {
         })?;
 
         if !output.status.success() {
-            // The output was already collected by `wait_with_output`, so it is bytes.
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CliError::Failed {
                 flavour: self.flavour.as_str().to_string(),
@@ -262,8 +213,6 @@ impl ChatProvider for CliProvider {
     }
 
     async fn stream(&self, request: ChatRequest) -> phoenix_core::Result<ChatStream> {
-        // A CLI decides when to flush, so the answer arrives whole. The stream is one
-        // chunk, which is honest rather than pretending to be incremental.
         let answer = self.run(&request).await.map_err(to_provider_error)?;
         let chunk = crate::types::ChatChunk {
             delta_text: answer,
@@ -277,8 +226,6 @@ impl ChatProvider for CliProvider {
         _model: &str,
         _texts: &[String],
     ) -> phoenix_core::Result<Vec<Vec<f32>>> {
-        // A CLI provider has no embedding endpoint. The caller falls back to the
-        // keyword lane, which is why the fallback chain exists.
         Err(phoenix_core::PhoenixError::provider(
             self.id.clone(),
             "this provider has no embedding endpoint",
@@ -295,15 +242,10 @@ impl ChatProvider for CliProvider {
     }
 }
 
-/// Turn a CLI failure into a provider failure.
 fn to_provider_error(error: CliError) -> phoenix_core::PhoenixError {
     phoenix_core::PhoenixError::provider("cli", error.to_string())
 }
 
-/// The risk level of a CLI call.
-///
-/// A CLI runs with the operator's own permissions, which is more than an API call gets,
-/// so the risk is at least `External`.
 pub const CLI_RISK: RiskLevel = RiskLevel::External;
 
 #[cfg(test)]
@@ -355,8 +297,6 @@ mod tests {
             5,
             Vec::new(),
         );
-        // The binary is looked up before the process is spawned, so a missing tool costs
-        // nothing and says exactly what is wrong.
         let error = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -366,8 +306,6 @@ mod tests {
                     .run(&ChatRequest::new("model", vec![Message::user("hi")]))
                     .await
             });
-        // The test does not assert *which* failure happened: a machine with the CLI
-        // installed would succeed. It asserts that the failure is a clear one.
         if let Err(error) = error {
             let message = error.to_string();
             assert!(

@@ -1,25 +1,12 @@
-//! The `/mcp` view's parity harness: renders the fixture frames the TS side produces
-//! for the same input, so the two can be diffed line-for-line. Test/evidence tooling —
-//! never linked into the product.
-// Casts: terminal-layout arithmetic narrows structurally bounded values (screen
-// coordinates, byte counts, timestamps); guarded conversions would add panic paths the
-// bounds guarantee away.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Style gate only: flat render tables split cleanly per route.
 #![allow(clippy::too_many_lines)]
-// Style gate only: independent flag bits; a nested struct adds indirection without changing
-// the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// The futures are bounded by the surface's lifetime; boxing them would add an allocation to
-// the steady-state loop.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface; unwrap removals would ripple
-// through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::Read as _;

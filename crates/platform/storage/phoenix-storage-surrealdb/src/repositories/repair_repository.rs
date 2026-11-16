@@ -1,5 +1,3 @@
-//! Durable repair attempts and operator handoffs stored in native SurrealDB tables.
-
 use crate::{
     repair::{
         RepairAttempt, HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_ERROR, OUTCOME_FAILED,

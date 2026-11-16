@@ -118,8 +118,6 @@ where
         .collect()
 }
 
-/// Split a string into chunks that each fit within `max_width` display columns,
-/// respecting multi-column characters (CJK characters take 2 columns, etc.).
 pub fn split_by_display_width(s: &str, max_width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
     let mut chunks = Vec::new();
@@ -528,8 +526,6 @@ pub fn render_memory_tiles(
         let used_width = column_count * column_width + gap * column_count.saturating_sub(1);
         let leftover_width = usable_width.saturating_sub(used_width);
 
-        // Vertical centering: if this column arrangement has imbalanced columns,
-        // center shorter columns' tiles vertically within the available space.
         let max_col_height = *column_heights.iter().max().unwrap_or(&0);
         for (col_idx, col_height) in column_heights.iter().enumerate() {
             if *col_height < max_col_height {

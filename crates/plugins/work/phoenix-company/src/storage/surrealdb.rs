@@ -1,5 +1,3 @@
-//! SurrealDB storage adapter for Company OS.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::Store;
@@ -36,10 +34,6 @@ impl SurrealCompanyStore {
         }
     }
 
-    /// Load the persisted collections once.
-    ///
-    /// The in-process vectors are a cache; the primary store is the source of
-    /// truth. Hydration is idempotent and runs before every repository call.
     pub async fn hydrate(&self) -> Result<()> {
         use std::sync::atomic::Ordering;
         if self.hydrated.load(Ordering::Acquire) {
@@ -86,7 +80,6 @@ impl SurrealCompanyStore {
         }
     }
 
-    /// Seed a starter company so the frontend Companies view renders immediately.
     pub async fn ensure_seed_companies(&self) -> Result<()> {
         self.hydrate().await?;
         let mut list = self.companies.write().await;

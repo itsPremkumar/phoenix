@@ -10,7 +10,6 @@ use rmcp::object;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-/// Convert internal Message format to Snowflake's API message specification
 pub fn format_messages(messages: &[Message]) -> Vec<Value> {
     let mut snowflake_messages = Vec::new();
 
@@ -31,8 +30,6 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
                     text_content.push_str(&text.text);
                 }
                 MessageContentBlock::ToolRequest(_tool_request) => {
-                    // Skip tool requests in message formatting - tools are handled separately
-                    // through the tools parameter in the API request
                     continue;
                 }
                 MessageContentBlock::ToolResponse(tool_response) => {
@@ -66,15 +63,12 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
                 MessageContentBlock::ToolConfirmationRequest(_) => {}
                 MessageContentBlock::ActionRequired(_) => {}
                 MessageContentBlock::SystemNotification(_) | MessageContentBlock::Error(_) => {
-                    // Skip
                 }
                 MessageContentBlock::Thinking(_thinking) => {
-                    // Skip thinking for now
                 }
                 MessageContentBlock::RedactedThinking(_redacted) => {
-                    // Skip redacted thinking for now
                 }
-                MessageContentBlock::Image(_) => continue, // Snowflake doesn't support image content yet
+                MessageContentBlock::Image(_) => continue,
                 MessageContentBlock::Document(document) => {
                     if !text_content.is_empty() {
                         text_content.push('\n');
@@ -87,7 +81,6 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
             }
         }
 
-        // Add message if it has text content
         if !text_content.is_empty() {
             snowflake_messages.push(json!({
                 "role": role,
@@ -96,8 +89,6 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
         }
     }
 
-    // Only add default message if we truly have no messages at all
-    // This should be rare and only for edge cases
     if snowflake_messages.is_empty() {
         snowflake_messages.push(json!({
             "role": "user",
@@ -108,7 +99,6 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
     snowflake_messages
 }
 
-/// Convert internal Tool format to Snowflake's API tool specification
 pub fn format_tools(tools: &[Tool]) -> Vec<Value> {
     let mut unique_tools = HashSet::new();
     let mut tool_specs = Vec::new();
@@ -129,7 +119,6 @@ pub fn format_tools(tools: &[Tool]) -> Vec<Value> {
     tool_specs
 }
 
-/// Convert system message to Snowflake's API system specification
 pub fn format_system(system: &str) -> Value {
     json!({
         "role": "system",
@@ -137,7 +126,6 @@ pub fn format_system(system: &str) -> Value {
     })
 }
 
-/// Convert Snowflake's streaming API response to internal Message format
 pub fn parse_streaming_response(sse_data: &str) -> Result<Message> {
     let mut message = Message::assistant();
     let mut accumulated_text = String::new();
@@ -145,9 +133,7 @@ pub fn parse_streaming_response(sse_data: &str) -> Result<Message> {
     let mut tool_name: Option<String> = None;
     let mut tool_input = String::new();
 
-    // Parse each SSE event
     for line in sse_data.lines() {
-        // SSE spec allows both "data: value" and "data:value" (space after colon is optional)
         if !line.starts_with("data:") {
             continue;
         }
@@ -155,7 +141,7 @@ pub fn parse_streaming_response(sse_data: &str) -> Result<Message> {
         let json_str = line
             .strip_prefix("data: ")
             .or_else(|| line.strip_prefix("data:"))
-            .unwrap(); // Remove "data:" prefix
+            .unwrap();
         if json_str.trim().is_empty() || json_str.trim() == "[DONE]" {
             continue;
         }
@@ -194,12 +180,10 @@ pub fn parse_streaming_response(sse_data: &str) -> Result<Message> {
         }
     }
 
-    // Add accumulated text if any
     if !accumulated_text.is_empty() {
         message = message.with_text(accumulated_text);
     }
 
-    // Add tool use if complete
     if let Some((id, name)) = tool_use_id.zip(tool_name) {
         if !tool_input.is_empty() {
             let input_value = serde_json::from_str::<Value>(&tool_input)
@@ -207,7 +191,6 @@ pub fn parse_streaming_response(sse_data: &str) -> Result<Message> {
             let tool_call = CallToolRequestParams::new(name).with_arguments(object(input_value));
             message = message.with_tool_request(&id, Ok(tool_call));
         } else {
-            // Tool with no input - use empty object
             let tool_call = CallToolRequestParams::new(name).with_arguments(object!({}));
             message = message.with_tool_request(&id, Ok(tool_call));
         }
@@ -216,30 +199,25 @@ pub fn parse_streaming_response(sse_data: &str) -> Result<Message> {
     Ok(message)
 }
 
-/// Convert Snowflake's API response to internal Message format
 pub fn response_to_message(response: &Value) -> Result<Message> {
     let mut message = Message::assistant();
 
     let content_list = response.get("content_list").and_then(|cl| cl.as_array());
 
-    // Handle case where content_list is missing or empty
     let content_list = match content_list {
         Some(list) if !list.is_empty() => list,
         _ => {
-            // If no content_list or empty, check if there's a direct content field
             if let Some(direct_content) = response.get("content").and_then(|c| c.as_str()) {
                 if !direct_content.is_empty() {
                     message = message.with_text(direct_content.to_string());
                 }
                 return Ok(message);
             } else {
-                // Return empty assistant message for empty responses
                 return Ok(message);
             }
         }
     };
 
-    // Process all content items in the list
     for content in content_list {
         match content.get("type").and_then(|t| t.as_str()) {
             Some("text") => {
@@ -287,7 +265,6 @@ pub fn response_to_message(response: &Value) -> Result<Message> {
                 message = message.with_redacted_thinking(data);
             }
             _ => {
-                // Ignore unrecognized content types
             }
         }
     }
@@ -295,9 +272,7 @@ pub fn response_to_message(response: &Value) -> Result<Message> {
     Ok(message)
 }
 
-/// Extract usage information from Snowflake's API response
 pub fn get_usage(data: &Value) -> Result<Usage> {
-    // Extract usage data if available
     if let Some(usage) = data.get("usage") {
         let input_tokens = usage
             .get("input_tokens")
@@ -320,12 +295,10 @@ pub fn get_usage(data: &Value) -> Result<Usage> {
             "Failed to get usage data: {}",
             ProviderError::UsageError("No usage data found in response".to_string())
         );
-        // If no usage data, return None for all values
         Ok(Usage::new(None, None, None))
     }
 }
 
-/// Create a complete request payload for Snowflake's API
 pub fn create_request(
     model_config: &ModelConfig,
     system: &str,
@@ -335,21 +308,16 @@ pub fn create_request(
     let mut snowflake_messages = format_messages(messages);
     let system_spec = format_system(system);
 
-    // Add system message to the beginning of the messages
     snowflake_messages.insert(0, system_spec);
 
-    // Check if we have any messages to send
     if snowflake_messages.is_empty() {
         return Err(anyhow!("No valid messages to send to Snowflake API"));
     }
 
-    // Detect description generation requests and exclude tools to prevent interference
-    // with normal tool execution flow
     let is_description_request =
         system.contains("Reply with only a description in four words or less");
 
     let tool_specs = if is_description_request {
-        // For description generation, don't include any tools to avoid confusion
         format_tools(&[])
     } else {
         format_tools(tools)
@@ -361,7 +329,6 @@ pub fn create_request(
         "max_tokens": model_config.max_output_tokens(),
     });
 
-    // Add tools if present and not a description request
     if !tool_specs.is_empty() {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("tools".to_string(), json!(tool_specs));
@@ -412,7 +379,7 @@ mod tests {
 
         assert_eq!(usage.input_tokens, Some(12));
         assert_eq!(usage.output_tokens, Some(15));
-        assert_eq!(usage.total_tokens, Some(27)); // 12 + 15
+        assert_eq!(usage.total_tokens, Some(27));
 
         Ok(())
     }
@@ -451,7 +418,7 @@ mod tests {
 
         assert_eq!(usage.input_tokens, Some(15));
         assert_eq!(usage.output_tokens, Some(20));
-        assert_eq!(usage.total_tokens, Some(35)); // 15 + 20
+        assert_eq!(usage.total_tokens, Some(35));
 
         Ok(())
     }
@@ -543,7 +510,6 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
 
         let message = parse_streaming_response(sse_data)?;
 
-        // Should have both text and tool request
         assert_eq!(message.content.len(), 2);
 
         if let MessageContentBlock::Text(text) = &message.content[0] {
@@ -591,27 +557,23 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
 
         let request = create_request(&model_config, system, &messages, &tools)?;
 
-        // Check basic structure
         assert_eq!(request["model"], "claude-4-sonnet");
 
         let messages_array = request["messages"].as_array().unwrap();
-        assert_eq!(messages_array.len(), 2); // system + user message
+        assert_eq!(messages_array.len(), 2);
 
-        // First message should be system with simple content
         assert_eq!(messages_array[0]["role"], "system");
         assert_eq!(
             messages_array[0]["content"],
             "You are a helpful assistant that can use tools to get information."
         );
 
-        // Second message should be user with simple content
         assert_eq!(messages_array[1]["role"], "user");
         assert_eq!(
             messages_array[1]["content"],
             "What is the stock price of Nvidia?"
         );
 
-        // Tools should have tool_spec wrapper
         let tools_array = request["tools"].as_array().unwrap();
         assert_eq!(tools_array[0]["tool_spec"]["name"], "get_stock_price");
 
@@ -646,7 +608,6 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
 
         let message = response_to_message(&response)?;
 
-        // Should have both text and tool request content
         assert_eq!(message.content.len(), 2);
 
         if let MessageContentBlock::Text(text) = &message.content[0] {
@@ -689,7 +650,6 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
 
         let request = create_request(&model_config, system, &messages, &tools)?;
 
-        // Should not include tools for description requests
         assert!(request.get("tools").is_none());
 
         Ok(())
@@ -699,7 +659,6 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
     fn test_message_formatting_skips_tool_requests() {
         use crate::conversation::message::Message;
 
-        // Create a conversation with text, tool requests, and tool responses
         let tool_call = CallToolRequestParams::new("calculator")
             .with_arguments(object!({"expression": "2 + 2"}));
 
@@ -713,7 +672,6 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
 
         let spec = format_messages(&messages);
 
-        // Should only have 3 messages - the tool request should be skipped
         assert_eq!(spec.len(), 3);
         assert_eq!(spec[0]["role"], "user");
         assert_eq!(spec[0]["content"], "Calculate 2 + 2");
@@ -722,7 +680,6 @@ data: {"id":"a9537c2c-2017-4906-9817-2456168d89fa","model":"claude-sonnet-4-2025
         assert_eq!(spec[2]["role"], "user");
         assert_eq!(spec[2]["content"], "Thanks!");
 
-        // Verify no tool request content is in the message history
         for message in &spec {
             let content = message["content"].as_str().unwrap();
             assert!(!content.contains("Using tool:"));

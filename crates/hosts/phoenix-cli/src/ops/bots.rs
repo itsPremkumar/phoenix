@@ -1,13 +1,3 @@
-//! `phoenix bots` — the bot fleet, from the terminal.
-//!
-//! The slash-command catalogue has said "the bot roster" for a while, with no
-//! command behind it. A bot that only exists in a database and a browser tab
-//! is not something an operator can work with, so the roster gets a command.
-//!
-//! Every fact here comes from the bot crate's own service, which is the one
-//! implementation. The command does not read the rows itself, so it cannot
-//! drift from what the panel shows.
-
 use anyhow::Result;
 use phoenix_bot::BotService;
 use serde_json::json;
@@ -15,7 +5,6 @@ use std::sync::Arc;
 
 use crate::cli::{BotsArgs, BotsSubcommand};
 
-/// Run `phoenix bots`.
 pub async fn run(args: BotsArgs) -> Result<()> {
     let config = phoenix_config::Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false).await?;

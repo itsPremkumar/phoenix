@@ -1,5 +1,3 @@
-//! In-memory [`SwarmsStore`] — ephemeral backend for tests and short-lived runs.
-
 use super::*;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -15,8 +13,6 @@ struct MemoryState {
     event_seq: u64,
 }
 
-/// Thread-safe ephemeral store. Keyword memory scoring matches the SurrealDB
-/// backend so tests exercise the same retrieval semantics.
 #[derive(Debug, Default)]
 pub struct MemorySwarmsStore {
     state: Mutex<MemoryState>,
@@ -28,7 +24,6 @@ impl MemorySwarmsStore {
     }
 }
 
-/// Tokenized keyword-overlap score in [0, 1] shared by both backends.
 pub(crate) fn keyword_score(text: &str, query: &str) -> f64 {
     let lowered_text = text.to_lowercase();
     let lowered_query = query.to_lowercase();

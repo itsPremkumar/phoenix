@@ -1,5 +1,3 @@
-//! Goal acceptance, assessment, durable job, and delivery record types.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -99,7 +97,6 @@ pub trait JobRepository: Send + Sync {
         error: Option<&str>,
     ) -> phoenix_core::Result<bool>;
     async fn list(&self, state: Option<&str>, limit: usize) -> phoenix_core::Result<Vec<Job>>;
-    /// Returns the existing receipt and `true` on a repeated run/kind identity.
     async fn record_delivery(
         &self,
         run_id: phoenix_core::RunId,

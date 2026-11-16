@@ -1,5 +1,3 @@
-//! SurrealDB adapter for versioned plan evolution.
-
 use crate::plan_evolution::{
     is_dag_acyclic, PlanChangeSet, PlanEdge, PlanEvolutionRepository, PlanRevision,
 };
@@ -137,7 +135,6 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
             .next()
             .ok_or_else(|| PhoenixError::Invalid(format!("no plan revision {revision_id}")))?;
 
-        // Reconstruct the full DAG by replaying applied revisions plus this delta.
         let applied: Vec<PlanRevisionRecord> = self
             .engine
             .query_with(

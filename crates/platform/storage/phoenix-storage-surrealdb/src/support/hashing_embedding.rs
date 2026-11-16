@@ -1,5 +1,3 @@
-//! Stable hashing-v1 vectors used by the built-in local retrieval index.
-
 #[derive(Debug, Clone)]
 pub struct HashingEmbedding {
     dimensions: usize,
@@ -34,7 +32,6 @@ impl HashingEmbedding {
         hash
     }
 
-    /// Preserve the existing vector format and normalization exactly.
     pub fn embed_sync(&self, text: &str) -> Vec<f32> {
         let mut vector = vec![0_f32; self.dimensions];
         let lowered = text.to_lowercase();

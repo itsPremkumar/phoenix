@@ -1,14 +1,3 @@
-//! The per-user tool permission routes.
-//!
-//! The gate matrix says what a capability requires at each origin. These routes are how
-//! *one user* narrows it for themselves: "I want to be asked before this tool runs",
-//! or "do not run this tool for me at all".
-//!
-//! An override can only ever **narrow**. The operator's matrix is the ceiling, and a
-//! user cannot permit something the operator forbids. That is enforced where the
-//! decision is made rather than where the override is written, because the operator's
-//! policy can change under an override that was written earlier.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -21,7 +10,6 @@ use phoenix_storage_surrealdb::ToolPermissionRow;
 
 use crate::AppState;
 
-/// The tool permission routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/tools/permissions", get(list).post(set))
@@ -31,24 +19,14 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Body of `POST /api/tools/permissions`.
 #[derive(Debug, Deserialize)]
 pub struct SetRequest {
-    /// The capability the override covers.
     pub capability: String,
-    /// The requirement to install: `ungated`, `gated_unless_granted`, `forbidden`,
-    /// `ask` or `allow`.
     pub requirement: String,
-    /// The exact call the override covers, when it covers one.
     #[serde(default)]
     pub fingerprint: Option<String>,
 }
 
-/// The requirements a user may install.
-///
-/// The list is closed. An unrecognised word is a configuration error rather than a
-/// silent fallback: a typo that became "ask" would hide a permission the user meant
-/// to forbid.
 fn parse_requirement(value: &str) -> Option<phoenix_security::trust::GateRequirement> {
     Some(match value.trim().to_ascii_lowercase().as_str() {
         "ungated" => phoenix_security::trust::GateRequirement::Ungated,

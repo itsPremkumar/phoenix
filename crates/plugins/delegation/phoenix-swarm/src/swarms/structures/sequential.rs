@@ -1,8 +1,3 @@
-//! `SequentialWorkflow` (`swarms/structs/sequential_workflow.py` port): agents run
-//! in declaration order, chained through an internal [`AgentRearrange`] with an
-//! optional drift-detection judge that reruns the pipeline when the final output
-//! scores below the drift threshold.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::Result;
@@ -16,7 +11,6 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// A sequential pipeline of agents.
 pub struct SequentialWorkflow {
     ctx: SwarmContext,
     name: String,
@@ -24,8 +18,6 @@ pub struct SequentialWorkflow {
     max_loops: usize,
     output_type: OutputType,
     team_awareness: bool,
-    /// Drift detection: judge scores the final output against the task; below
-    /// `drift_threshold` the pipeline reruns (up to `drift_max_retries`).
     drift_detection: bool,
     drift_threshold: f64,
     drift_max_retries: usize,
@@ -47,8 +39,6 @@ impl SequentialWorkflow {
         drift_threshold: f64,
         drift_max_retries: usize,
     ) -> Self {
-        // Parity: the Python class delegates to an internal AgentRearrange whose
-        // flow is the agents' names joined with " -> ".
         Self {
             ctx,
             name: name.into(),
@@ -63,7 +53,6 @@ impl SequentialWorkflow {
         }
     }
 
-    /// The implicit flow string ("A -> B -> C").
     pub fn sequential_flow(&self) -> String {
         self.agents
             .iter()
@@ -137,7 +126,6 @@ impl SequentialWorkflow {
                     .map(str::to_owned)
                     .unwrap_or_else(|| output.to_string());
                 let Some(score) = self.score_drift(task, &final_text).await else {
-                    // Unparseable judge output: skip drift handling (parity).
                     break;
                 };
                 if score >= self.drift_threshold {

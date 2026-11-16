@@ -1,18 +1,12 @@
-//! Sandbox policy: what a contained child may do.
-
 use std::path::PathBuf;
 
 use phoenix_core::ProcessSandboxMode;
 
-/// The requested containment scope, mirroring the CLI's `--sandbox` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxScope {
-    /// No writes anywhere; reads stay available.
     ReadOnly,
-    /// Writes are confined to the configured workspace roots.
     WorkspaceWrite,
-    /// No containment (the operator asked for it explicitly).
     DangerFullAccess,
 }
 
@@ -23,7 +17,6 @@ impl Default for SandboxScope {
 }
 
 impl SandboxScope {
-    /// Parse the kebab-case scope used by configuration and the CLI.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "read-only" => Some(Self::ReadOnly),
@@ -34,39 +27,24 @@ impl SandboxScope {
     }
 }
 
-/// The local proxy a sandboxed child is told to use. Addresses are already bound; the caller is
-/// responsible for keeping the listener alive for as long as the child runs.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProxySettings {
-    /// `http://127.0.0.1:PORT` of the Phoenix proxy.
     pub http_url: String,
-    /// `socks5h://127.0.0.1:PORT` when a SOCKS listener exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socks_url: Option<String>,
-    /// Whether loopback/private destinations are reachable directly.
     #[serde(default)]
     pub allow_local_binding: bool,
 }
 
-/// A fully resolved containment policy for one child process tree.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SandboxPolicy {
     pub scope: SandboxScope,
-    /// Roots the child may write (empty for [`SandboxScope::ReadOnly`]).
     pub writable_roots: Vec<PathBuf>,
-    /// Paths the child may not read even though they are otherwise readable.
     pub deny_read: Vec<PathBuf>,
-    /// Whether outbound network access is allowed without the local proxy.
     pub network_access: bool,
-    /// Hosts allowed through the local proxy when network access is restricted.
     pub allowed_hosts: Vec<String>,
-    /// Proxy the child should route through, when one is running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxySettings>,
-    /// Whether the backend applies a syscall filter (Linux: `bwrap --seccomp`).
-    ///
-    /// The filter is on by default: it is the last line of defence when a namespace is
-    /// escaped or a bind is misconfigured.
     #[serde(default = "default_seccomp")]
     pub seccomp: bool,
 }
@@ -76,15 +54,12 @@ fn default_seccomp() -> bool {
 }
 
 impl Default for SandboxPolicy {
-    /// The uncontained default. Configuration always builds an explicit policy; this exists so
-    /// registries and tests can carry a policy field without opting into containment.
     fn default() -> Self {
         Self::unrestricted()
     }
 }
 
 impl SandboxPolicy {
-    /// The uncontained policy: what `trusted_local` (and `danger-full-access`) already means.
     pub fn unrestricted() -> Self {
         Self {
             scope: SandboxScope::DangerFullAccess,
@@ -97,7 +72,6 @@ impl SandboxPolicy {
         }
     }
 
-    /// A read-only containment policy.
     pub fn read_only() -> Self {
         Self {
             scope: SandboxScope::ReadOnly,
@@ -110,7 +84,6 @@ impl SandboxPolicy {
         }
     }
 
-    /// A workspace-write containment policy over `roots`.
     pub fn workspace_write(roots: Vec<PathBuf>) -> Self {
         let mut writable_roots: Vec<PathBuf> = Vec::new();
         for root in roots {
@@ -129,18 +102,14 @@ impl SandboxPolicy {
         }
     }
 
-    /// Whether this policy requires an OS backend to be honest about itself.
     pub fn requires_backend(&self, mode: ProcessSandboxMode) -> bool {
         mode == ProcessSandboxMode::OsEnforced && self.scope != SandboxScope::DangerFullAccess
     }
 
-    /// Whether any containment applies at all.
     pub fn is_contained(&self) -> bool {
         self.scope != SandboxScope::DangerFullAccess
     }
 
-    /// Whether the child may write anywhere under `root`. Used by the Windows helper and by
-    /// tests; path comparison is textual after canonicalization at policy build time.
     pub fn allows_write(&self, root: &std::path::Path) -> bool {
         match self.scope {
             SandboxScope::DangerFullAccess => true,
@@ -152,7 +121,6 @@ impl SandboxPolicy {
         }
     }
 
-    /// Reject policies the platform cannot enforce *instead of* silently weakening them.
     pub fn validate(&self) -> Result<(), crate::SandboxError> {
         use crate::SandboxError;
         if self.scope != SandboxScope::WorkspaceWrite {

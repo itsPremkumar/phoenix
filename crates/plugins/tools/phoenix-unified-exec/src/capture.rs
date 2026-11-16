@@ -1,15 +1,3 @@
-//! Bounded one-shot process capture.
-//!
-//! [`run`] spawns a command, drains stdout and stderr concurrently, and enforces a wall-clock
-//! timeout. Unlike a plain `child.wait()` joined with unbounded readers, it returns promptly
-//! after the direct child exits even when a backgrounded grandchild still holds the pipes open:
-//! output is drained for a short grace period and then the pipe handles are dropped.
-//!
-//! Portions of this module are adapted from Terax AI
-//! (`src-tauri/src/modules/proc/capture.rs`), commit
-//! `5502f826a6476556182ddbe1466ec2ba94c0fd47`, licensed under Apache-2.0. See
-//! `THIRD_PARTY_NOTICES.md`.
-
 use std::io;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -19,15 +7,11 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::process::ProcessTree;
 
-/// How long output may keep arriving after the direct child exited normally.
 pub const EXITED_DRAIN_GRACE: Duration = Duration::from_millis(750);
-/// How long output may keep arriving after the child was killed on timeout.
 pub const KILLED_DRAIN_GRACE: Duration = Duration::from_millis(500);
-/// How long to wait for the direct child to be reaped after a timeout kill.
 const KILLED_WAIT: Duration = Duration::from_secs(2);
 const READ_BUFFER: usize = 16 * 1024;
 
-/// Per-stream byte caps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub stdout: usize,
@@ -35,7 +19,6 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// Split one combined budget between the two streams.
     pub fn shared(total: usize) -> Self {
         let stdout = total / 2;
         Self {
@@ -45,7 +28,6 @@ impl Limits {
     }
 }
 
-/// The result of a bounded one-shot run.
 #[derive(Debug, Default)]
 pub struct Captured {
     pub stdout: Vec<u8>,
@@ -58,8 +40,6 @@ pub struct Captured {
 }
 
 impl Captured {
-    /// Whether the direct child exited successfully. A signal termination has no code and is
-    /// therefore a failure.
     pub fn success(&self) -> bool {
         !self.timed_out && self.exit_code == Some(0)
     }
@@ -71,11 +51,6 @@ struct Sink {
     truncated: bool,
 }
 
-/// Run `command`, capture up to `limits` bytes per stream, and wait at most `timeout`.
-///
-/// The caller configures program, arguments, working directory and environment. This function
-/// owns stdin/stdout/stderr, process-group creation, timeout handling and process-tree cleanup.
-/// A backgrounded grandchild that inherits the pipes cannot pin the caller past the drain grace.
 pub async fn run(
     mut command: tokio::process::Command,
     timeout: Duration,
@@ -88,8 +63,6 @@ pub async fn run(
         .kill_on_drop(true);
     #[cfg(unix)]
     {
-        // A pipe child is not a session leader, so make it the leader of a fresh group. The
-        // group lets a timeout kill every descendant rather than only the direct child.
         command.process_group(0);
     }
 
@@ -137,15 +110,11 @@ pub async fn run(
                 tree.terminate();
             }
             let _ = child.start_kill();
-            // Reap the direct child so the session does not leave a zombie behind. The tree
-            // kill has already signalled the descendants; the wait is bounded anyway.
             let _ = tokio::time::timeout(KILLED_WAIT, child.wait()).await;
             None
         }
     };
 
-    // The direct child is gone, but a grandchild may still inherit the pipe. Drain what is
-    // already in flight for a short, bounded window, then drop the readers.
     let grace = if timed_out {
         KILLED_DRAIN_GRACE
     } else {
@@ -161,8 +130,6 @@ pub async fn run(
         stdout_task.abort();
         stderr_task.abort();
     }
-    // On Windows dropping the job handle now kills any background descendant that kept the
-    // pipes alive. On Unix the group is left alone after a normal exit by design.
     drop(tree);
 
     let (stdout, stdout_truncated) = take_sink(&stdout_sink);

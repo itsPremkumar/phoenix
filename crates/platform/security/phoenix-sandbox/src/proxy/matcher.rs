@@ -1,17 +1,5 @@
-//! Allowlist matching for proxy destinations.
-//!
-//! Grammar (a bounded subset of Codex's domain patterns):
-//!
-//! * `example.com` — exact host.
-//! * `*.example.com` — single-label subdomains.
-//! * `**.example.com` — the apex plus any-depth subdomains.
-//! * `*` and `?` inside a label match within that label only.
-//!
-//! Deny wins over allow in callers; this module only decides allowlist membership.
-
 use regex::Regex;
 
-/// A compiled allowlist.
 #[derive(Debug, Clone)]
 pub struct HostMatcher {
     regex: Option<Regex>,
@@ -19,7 +7,6 @@ pub struct HostMatcher {
 }
 
 impl Default for HostMatcher {
-    /// The default matcher is empty, and an empty matcher matches nothing.
     fn default() -> Self {
         HostMatcher {
             regex: None,
@@ -29,7 +16,6 @@ impl Default for HostMatcher {
 }
 
 impl HostMatcher {
-    /// Compile `patterns`. An empty list matches nothing (default deny).
     pub fn new(patterns: &[String]) -> Result<Self, String> {
         if patterns.is_empty() {
             return Ok(Self {
@@ -53,12 +39,10 @@ impl HostMatcher {
         })
     }
 
-    /// Whether the compiled allowlist contains no patterns at all.
     pub fn is_empty(&self) -> bool {
         self.empty
     }
 
-    /// Whether `host` (optionally `host:port`) is allowed.
     pub fn allows(&self, host: &str) -> bool {
         let Some(regex) = &self.regex else {
             return false;
@@ -67,11 +51,6 @@ impl HostMatcher {
     }
 }
 
-/// The allow and deny lists of the network policy.
-///
-/// Deny wins over allow. That ordering is the whole point of having a denylist: a
-/// host that is both allowed and denied is denied, and the operator who writes a
-/// `forbidden` network rule must never have it overridden by a broader allow.
 #[derive(Debug, Clone, Default)]
 pub struct NetworkHosts {
     allow: HostMatcher,
@@ -79,7 +58,6 @@ pub struct NetworkHosts {
 }
 
 impl NetworkHosts {
-    /// Compile the two lists.
     pub fn new(allowed: &[String], denied: &[String]) -> Result<Self, String> {
         Ok(NetworkHosts {
             allow: HostMatcher::new(allowed)?,
@@ -87,7 +65,6 @@ impl NetworkHosts {
         })
     }
 
-    /// Whether `host` may be reached.
     pub fn allows(&self, host: &str) -> bool {
         if self.deny.allows(host) {
             return false;
@@ -95,13 +72,11 @@ impl NetworkHosts {
         self.allow.allows(host)
     }
 
-    /// Whether the deny list is empty.
     pub fn has_no_denials(&self) -> bool {
         self.deny.is_empty()
     }
 }
 
-/// Lowercase, strip brackets, a trailing dot and any `:port` suffix.
 pub fn normalize_host(host: &str) -> String {
     let mut value = host.trim().to_ascii_lowercase();
     if value.starts_with('[') {
@@ -110,7 +85,6 @@ pub fn normalize_host(host: &str) -> String {
             return value;
         }
     }
-    // Strip a port only when the remainder is not itself an IPv6 literal.
     if let Some((head, tail)) = value.rsplit_once(':') {
         if !head.contains(':') && tail.chars().all(|c| c.is_ascii_digit()) && !tail.is_empty() {
             value = head.to_string();
@@ -126,7 +100,6 @@ fn compile_pattern(pattern: &str) -> Result<String, String> {
     if pattern == "*" {
         return Ok(".*".into());
     }
-    // Bracketed IPv6 literals are matched against the normalized (unbracketed) host.
     let pattern = if pattern.starts_with('[') && pattern.ends_with(']') && pattern.len() > 2 {
         &pattern[1..pattern.len() - 1]
     } else {
@@ -139,8 +112,6 @@ fn compile_pattern(pattern: &str) -> Result<String, String> {
             '*' => {
                 if chars.peek() == Some(&'*') {
                     chars.next();
-                    // `**` spans labels: zero or more `label.` prefixes, so `**.example.com`
-                    // matches the apex and every subdomain depth.
                     if chars.peek() == Some(&'.') {
                         chars.next();
                     }
@@ -218,7 +189,6 @@ mod tests {
         )
         .unwrap();
         assert!(hosts.allows("example.com"));
-        // The host is on both lists, and the denial wins.
         assert!(!hosts.allows("api.example.com"));
         assert!(!hosts.allows("other.example.com"));
         assert!(!hosts.has_no_denials());

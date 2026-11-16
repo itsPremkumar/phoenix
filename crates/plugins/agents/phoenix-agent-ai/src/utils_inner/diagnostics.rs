@@ -1,10 +1,6 @@
-//! Structured diagnostics attached to assistant messages on failures and recoveries; the types are
-//! the shared [`AssistantMessageDiagnostic`] / [`DiagnosticErrorInfo`] from `phoenix-agent-types`.
-
 pub use crate::types::{AssistantMessage, AssistantMessageDiagnostic, DiagnosticErrorInfo};
 
 #[must_use]
-// Epoch millis fit u64 for ~584 million years; the u128 duration's millis are the timestamp's convention.
 #[allow(clippy::cast_possible_truncation)]
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -26,7 +22,6 @@ pub fn create_assistant_message_diagnostic(
     }
 }
 
-/// Append a diagnostic to a message, preserving existing entries.
 pub fn append_assistant_message_diagnostic(
     message: &mut AssistantMessage,
     diagnostic: AssistantMessageDiagnostic,

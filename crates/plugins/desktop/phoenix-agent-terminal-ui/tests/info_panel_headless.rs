@@ -1,22 +1,13 @@
-//! Headless e2e for the read-only inline info panel (operator directive
-//! 2026-09-26): the flooding client commands (`/context`, `/session`,
-//! `/system-prompt`, `/logs`, `/changelog`, `/hotkeys`, `/list`) open the
-//! docked panel; ESC closes it; `?` types into the editor (guide removed).
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -41,8 +32,6 @@ impl MockSupervisor {
         }
     }
 
-    /// Serve one connection: the info commands' daemon fetches all land in the default arm's
-    /// empty-data success.
     fn serve(self) {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
@@ -157,7 +146,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -274,55 +262,43 @@ fn wait_gone(needle: &str) -> HeadlessStep {
     }
 }
 
-/// The panel's key hint (the shared docked-panel grammar): the scroll keys and the close key.
 const PANEL_HINT: &str = "Esc close";
 
-/// Every flooding command opens the read-only info panel inline, ESC closes it, and the transcript
-/// gains nothing; `?` types into the editor instead of mounting the removed guide.
 #[test]
 fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
     let steps = vec![
-        // `/context`: the tree opens the panel (its `Tokens` section is panel-only content).
         submit("/context"),
         wait_render("Tokens"),
         key(KeyCode::Down),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // `/session`: the Session Info rows.
         submit("/session"),
         wait_render("Session Info"),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // `/system-prompt`: the unbounded document, paged by the panel.
         submit("/system-prompt"),
         wait_render("chars)"),
         key(KeyCode::PageDown),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // `/logs`: the client-side directory listing.
         submit("/logs"),
         wait_render("Directory:"),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // `/changelog`: the What's New title rides the panel.
         submit("/changelog"),
         wait_render("What's New"),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // `/hotkeys`: the guide's rows ride the panel; End jumps to the guide's bottom.
         submit("/hotkeys"),
         wait_render("Move cursor / browse history"),
         key(KeyCode::End),
         wait_render("mouse click on link"),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // `/list`: the live-sessions listing (the mock answers an empty roster).
         submit("/list"),
         wait_render("live sessions:"),
         key(KeyCode::Esc),
         wait_gone(PANEL_HINT),
-        // The removed `?` command: with an empty editor the key types a literal `?`; Esc clears the
-        // editor.
         key(KeyCode::Char('?')),
         key(KeyCode::Esc),
     ];
@@ -334,13 +310,10 @@ fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
         rendered.contains("\u{2191}/\u{2193} scroll \u{b7} Esc close"),
         "the panel hint rendered:\n{rendered}"
     );
-    // End put the guide's last rows on screen (the first window never shows them).
     assert!(
         rendered.contains("mouse click on link"),
         "the End key jumped the panel to the guide's bottom:\n{rendered}"
     );
-    // The `?` quick-shortcut guide never mounted anywhere in the run: the `?` press typed editor
-    // text instead.
     assert!(
         !rendered.contains("full reference"),
         "the removed ? guide must never mount:\n{rendered}"
@@ -350,8 +323,6 @@ fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
         "the removed ? guide's vocabulary is gone:\n{rendered}"
     );
 
-    // The transcript after every panel closed: the editor dock and none of the panel content (the
-    // operator's no-flooding directive).
     let last = frames.last().expect("frames");
     assert!(
         last.contains("Collapsed mode ("),

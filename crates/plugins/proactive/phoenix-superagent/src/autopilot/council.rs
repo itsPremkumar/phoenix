@@ -1,9 +1,3 @@
-//! Multi-Agent Independent Council & Cross-Examination Protocol.
-//!
-//! Provides adversarial check-and-balance verification for high-stakes tasks,
-//! critical code mutations, and security-sensitive operations. Multiple autonomous
-//! personas examine proposals independently and vote or critique before execution.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +25,7 @@ pub struct CouncilOpinion {
     pub reviewer_id: String,
     pub role: CouncilRole,
     pub verdict: CouncilVerdict,
-    pub confidence_score: f32, // 0.0 to 1.0
+    pub confidence_score: f32,
     pub critique: String,
     pub conditions: Vec<String>,
     pub created_at: DateTime<Utc>,
@@ -43,7 +37,7 @@ pub struct CouncilReviewSession {
     pub task_id: String,
     pub proposal_summary: String,
     pub opinions: Vec<CouncilOpinion>,
-    pub required_consensus_threshold: f32, // e.g. 0.75
+    pub required_consensus_threshold: f32,
     pub final_verdict: Option<CouncilVerdict>,
     pub resolved_at: Option<DateTime<Utc>>,
 }
@@ -69,7 +63,6 @@ impl CouncilReviewSession {
         self.opinions.push(opinion);
     }
 
-    /// Evaluates all gathered opinions against consensus criteria.
     pub fn evaluate_verdict(&mut self) -> CouncilVerdict {
         if self.opinions.is_empty() {
             let v = CouncilVerdict::RequestRevision;

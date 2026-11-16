@@ -1,13 +1,3 @@
-//! The ticket worker: how a bot takes a card, does the work, and proves it.
-//!
-//! This is a worker loop over the board. It used to be called the
-//! "super-agent", which is also the name of a different crate — the one that
-//! takes work in from Slack and GitHub and decides what to do with it. Two
-//! different things with one name is how a reader ends up in the wrong file.
-//!
-//! So this is the ticket worker, and that is what it does: claim a ready
-//! card, run the executor, and hand back a report the host can verify.
-
 pub mod kanban_dispatch;
 pub mod report_verification;
 pub mod worker_loop;
@@ -173,7 +163,6 @@ mod tests {
         let service = Arc::new(KanbanService::new(repo));
         let dispatcher = KanbanCardDispatcher::new(service.clone(), "main", "phoenix.proactive");
 
-        // Shadow card is refused
         let shadow_card = make_card(true);
         let shadow_ctx =
             DispatchContext::new("run-failed:mig4", "run_failed", "suggest", 80.0, 2, true);
@@ -182,12 +171,10 @@ mod tests {
             .await
             .is_err());
 
-        // Suggest + priority 80 -> Ready + Urgent
         let card = make_card(false);
         let ctx = DispatchContext::new("run-failed:mig4", "run_failed", "suggest", 80.0, 2, false);
         dispatcher.dispatch(&card, &ctx).await.unwrap();
 
-        // Ask + priority 40 -> Approval + Medium
         let ctx_ask = DispatchContext::new("approval:1", "approval_waiting", "ask", 40.0, 2, false);
         dispatcher.dispatch(&card, &ctx_ask).await.unwrap();
 
@@ -258,7 +245,6 @@ mod tests {
         assert_eq!(cards[0].status, CardStatus::Review);
         assert_eq!(cards[0].progress, Some(1.0));
 
-        // Verify feedback was recorded on the engine's sensitivity model
         for _ in 0..5 {
             engine
                 .record_feedback(
@@ -278,7 +264,6 @@ mod tests {
         let repo = Arc::new(InMemoryKanbanRepo::default());
         let service = Arc::new(KanbanService::new(repo));
 
-        // Create an unassigned Ready card
         service
             .create_card(
                 "main",
@@ -301,7 +286,6 @@ mod tests {
             },
         });
 
-        // With claim_unassigned: false, worker skips the unassigned card
         let strict_worker = TicketWorker::new(
             service.clone(),
             TicketWorkerConfig {
@@ -316,7 +300,6 @@ mod tests {
         );
         assert!(!strict_worker.work_next().await.unwrap());
 
-        // With claim_unassigned: true, worker claims it and moves Failed -> Blocked
         let open_worker = TicketWorker::new(
             service.clone(),
             TicketWorkerConfig {

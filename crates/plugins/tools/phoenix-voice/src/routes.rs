@@ -1,5 +1,3 @@
-//! Voice HTTP routes and session ticket handlers for Phoenix Voice.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -42,20 +40,16 @@ impl VoiceTickets {
         format!("{:x}", Sha256::digest(token.as_bytes()))
     }
 
-    /// Scale the ticket lifetime; a zero lifetime issues immediately expired tickets.
     pub fn with_lifetime(mut self, lifetime: Duration) -> Self {
         self.lifetime = lifetime;
         self
     }
 
-    /// Scale how many live tickets the store accepts before refusing issuance.
     pub fn with_capacity(mut self, capacity: usize) -> Self {
         self.capacity = capacity;
         self
     }
 
-    /// Whether the raw token string sits in the store. Tickets are kept as digests, so a
-    /// `true` means a plaintext token leaked into the store; tests assert this stays false.
     pub fn contains_plaintext(&self, token: &str) -> bool {
         self.entries
             .lock()
@@ -97,7 +91,6 @@ impl VoiceTickets {
         Some(ticket.principal)
     }
 
-    /// A provided ticket is authoritative; invalid/replayed tickets do not fall back to cookies.
     pub fn resolve(
         &self,
         uri: &axum::http::Uri,

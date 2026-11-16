@@ -1,28 +1,3 @@
-//! The `brain_*` schema, applied on every store open.
-//!
-//! Every statement is idempotent (`IF NOT EXISTS`), so re-opening an
-//! existing datastore is cheap and never destroys data.
-//!
-//! Wave 1 defines the tables the ported code touches plus the tables the
-//! Wave-2 memory-engine port will write:
-//!
-//! | Table | Replaces (SQLite) | Writers |
-//! |---|---|---|
-//! | `brain_goal_state` | `goal_state` | goal manager (Wave 1, ported) |
-//! | `brain_session_flag`-style session columns | `sessions` columns | session service direct SQL (Wave 1, ported; full session rows in Wave 2) |
-//! | `brain_document` | `documents` | memory engine index path (Wave 2) |
-//! | `brain_chunk_vector` | `content_vectors` + `vectors_vec` | memory engine embedder (Wave 2) |
-//!
-//! `brain_chunk_vector` is deliberately denormalized (it carries the
-//! document's `collection`/`path`/`title`/`active` next to the chunk), which
-//! turns the old three-table join into one scan — the same shape the old
-//! vector search computed in SQL. There is no vector index on purpose: the
-//! embedder dimension is configurable, and the search is a bounded linear
-//! scan with cosine computed in Rust, exactly as before. When the embedder
-//! dimension is pinned, Wave 2 adds an HNSW index and switches the scan to
-//! a served KNN query.
-
-/// Schema statements for one datastore.
 pub const SCHEMA: &str = r#"
 DEFINE TABLE IF NOT EXISTS brain_goal_state SCHEMAFULL PERMISSIONS FULL;
 DEFINE FIELD IF NOT EXISTS session_id ON TABLE brain_goal_state TYPE string;

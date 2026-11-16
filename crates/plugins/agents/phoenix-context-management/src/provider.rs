@@ -1,6 +1,3 @@
-//! Provider-level compaction: retry a completion that overflowed the context
-//! window against a compacted history instead of surfacing the error.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -13,8 +10,6 @@ use phoenix_provider_types::model::ModelConfig;
 use crate::model::ProviderModel;
 use crate::templates::Templates;
 
-/// Wraps a provider so a `ContextLengthExceeded` response triggers compaction
-/// and one retry with the summary standing in for the prior history.
 pub struct CompactingProvider {
     inner: Arc<dyn Provider>,
     templates: Templates,

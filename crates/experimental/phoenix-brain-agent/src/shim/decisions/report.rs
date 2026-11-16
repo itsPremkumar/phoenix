@@ -1,14 +1,3 @@
-//! Decision accounting renderers (#1648, PR3).
-//!
-//! The release-day kill rule ("evaluate til next release if we keep or
-//! not") only works if the numbers are visible without opening SQLite, so
-//! `/usage` grows a decisions block and Mission Control gains the same
-//! counters. This module is pure formatting: counters in, markdown out.
-//!
-//! Silence rule: no counters, no block. The feature being unused must not
-//! add noise to a dashboard nobody asked a question about; the block
-//! appears exactly when there is evidence to show.
-
 use crate::shim::config::{DecisionMode, DecisionTierConfig};
 use crate::shim::db::repository::DecisionStats;
 use std::collections::BTreeMap;
@@ -29,13 +18,6 @@ fn pct(part: i64, whole: i64) -> String {
     }
 }
 
-/// Per-tier lines for the usage surfaces. `stats` are the persisted call
-/// counters, `cached_rows` the per-tier `decision_cache` row counts, and
-/// `tiers` the live `[decisions.tiers]` config (a tier with counters but no
-/// config line renders "(unconfigured)", which is precisely the stale state
-/// the promotion review needs to catch).
-///
-/// Returns `None` when there is nothing measured yet (kill-rule silence).
 pub fn render_usage_lines(
     stats: &[DecisionStats],
     cached_rows: &[(String, i64)],
@@ -64,9 +46,6 @@ pub fn render_usage_lines(
             live_pct = pct(s.live_hit, s.calls),
         ));
     }
-    // The avoided-call estimate: each live hit skipped a model round-trip.
-    // Token math would need the decision calls in the usage ledger, which
-    // shadow-mode deliberately does not add; call count is the honest unit.
     let total_live: i64 = stats.iter().map(|s| s.live_hit).sum();
     lines.push(format!(
         "- est. model calls avoided (live hits): {total_live}"
@@ -74,8 +53,6 @@ pub fn render_usage_lines(
     Some(lines)
 }
 
-/// Mission Control /channel-report variant: the same data as one markdown
-/// block for the rich renderers. Silent under the same rule.
 pub fn render_usage_block(
     stats: &[DecisionStats],
     cached_rows: &[(String, i64)],

@@ -1,14 +1,3 @@
-//! Process lifecycle helpers shared by Phoenix entry points, plus the
-//! application-level runtime family: the former `phoenix-roaming` (peer-to-peer
-//! roaming transport), `phoenix-update-core` (self-update),
-//! `phoenix-install-context` (installation discovery) and `phoenix-build-info`
-//! (build metadata) crates now live here as [`roaming`], [`update_core`],
-//! [`install_context`] and [`build_info`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`,
-//! next-list N2); the old crate names remain as compatibility shims.
-//! `phoenix-environments` stays its own crate: `phoenix-config` consumes it and
-//! this crate depends on `phoenix-config`, so absorbing it here would create a
-//! package cycle.
-
 pub mod absolute_path;
 pub mod apply;
 pub mod build_info;
@@ -25,15 +14,12 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-/// The server did not finish draining within the configured shutdown grace period.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 #[error("service did not shut down within {grace:?}")]
 pub struct ShutdownTimeout {
     pub grace: Duration,
 }
 
-/// Race a service future against a shutdown signal, then give the service a bounded
-/// period to drain after its cancellation token is cancelled.
 pub async fn supervise<F, S>(
     service: F,
     shutdown_signal: S,
@@ -58,7 +44,6 @@ where
     }
 }
 
-/// Wait for Ctrl+C on every platform and SIGTERM on Unix.
 pub async fn shutdown_signal() {
     #[cfg(unix)]
     {

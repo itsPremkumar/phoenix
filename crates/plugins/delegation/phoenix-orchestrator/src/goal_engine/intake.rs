@@ -1,11 +1,3 @@
-//! Goal intake: the recon and decomposition stages.
-//!
-//! Recon runs one tool-using agent turn that grounds a `GoalBrief` in live
-//! research. Decomposition runs one tool-less planner turn that turns the
-//! goal plus the brief into a task DAG. Both fence the goal content as
-//! untrusted data, and the plan is cycle-proven before a single row is
-//! written — the write-time check the one-shot API planner never had.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -13,12 +5,9 @@ use phoenix_core::PhoenixError;
 
 use super::capability::CapabilityManifest;
 
-/// The largest goal description the engine will echo into a prompt, in bytes.
 const MAX_GOAL_ECHO_BYTES: usize = 8 * 1024;
-/// The largest single text field in a parsed brief or plan item.
 const MAX_FIELD_BYTES: usize = 4 * 1024;
 
-/// A bounded research brief the recon turn produces.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GoalBrief {
     #[serde(default)]
@@ -35,7 +24,6 @@ pub struct GoalBrief {
     pub research_notes: String,
 }
 
-/// One planned task from the decomposition turn.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedTaskSpec {
     pub key: String,
@@ -50,12 +38,10 @@ pub struct PlannedTaskSpec {
     pub acceptance: String,
     #[serde(default)]
     pub priority: i64,
-    /// The key of the parent task, for subtasks.
     #[serde(default)]
     pub parent: Option<String>,
 }
 
-/// The decomposition turn's output.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannerOutput {
     #[serde(default)]
@@ -63,7 +49,6 @@ pub struct PlannerOutput {
     pub tasks: Vec<PlannedTaskSpec>,
 }
 
-/// Why a plan was rejected. The message is safe to persist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanDefect(pub String);
 
@@ -86,7 +71,6 @@ fn fenced_untrusted(title: &str, description: Option<&str>) -> String {
     )
 }
 
-/// The recon prompt: one tool-using turn that grounds the goal.
 pub fn recon_prompt(
     title: &str,
     description: Option<&str>,
@@ -120,7 +104,6 @@ pub fn recon_prompt(
     )
 }
 
-/// The decomposition prompt: one tool-less planner turn.
 pub fn plan_prompt(
     title: &str,
     description: Option<&str>,
@@ -151,7 +134,6 @@ pub fn plan_prompt(
     )
 }
 
-/// Pull the model's text out of a message row's parts array.
 pub fn extract_text(parts_json: &str) -> String {
     let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(parts_json) else {
         return String::new();
@@ -162,17 +144,14 @@ pub fn extract_text(parts_json: &str) -> String {
         .collect::<String>()
 }
 
-/// Strip code fences and surrounding prose, then parse the JSON object.
 pub fn parse_loose_json(text: &str) -> Result<Value, PlanDefect> {
     let trimmed = text.trim();
     let candidates = [
         Some(trimmed.to_string()),
-        // A ```json fence around the object.
         trimmed
             .strip_prefix("```json")
             .and_then(|rest| rest.strip_suffix("```"))
             .map(str::to_string),
-        // The outermost braces, whatever prose surrounds them.
         {
             let start = trimmed.find('{');
             let end = trimmed.rfind('}');
@@ -224,7 +203,6 @@ fn bounded_list(value: &Value, what: &str) -> Result<Vec<String>, PlanDefect> {
         .collect()
 }
 
-/// Parse the recon turn's response into a brief.
 pub fn parse_brief(text: &str) -> Result<GoalBrief, PlanDefect> {
     let value = parse_loose_json(text)?;
     Ok(GoalBrief {
@@ -261,7 +239,6 @@ pub fn parse_brief(text: &str) -> Result<GoalBrief, PlanDefect> {
     })
 }
 
-/// Parse the planner turn's response into tasks.
 pub fn parse_plan(text: &str) -> Result<PlannerOutput, PlanDefect> {
     let value = parse_loose_json(text)?;
     let tasks_value = value
@@ -353,9 +330,6 @@ pub fn parse_plan(text: &str) -> Result<PlannerOutput, PlanDefect> {
     Ok(PlannerOutput { summary, tasks })
 }
 
-/// Validate a parsed plan before anything is persisted: unique keys, known
-/// dependencies, no dependency cycles (proven by Kahn layering), acyclic
-/// parent chains, and role names within the allowlist.
 pub fn validate_plan(plan: &PlannerOutput) -> Result<(), PlanDefect> {
     let mut seen = std::collections::HashSet::new();
     for task in &plan.tasks {
@@ -387,7 +361,6 @@ pub fn validate_plan(plan: &PlannerOutput) -> Result<(), PlanDefect> {
             }
         }
     }
-    // Parent chains must terminate: walk each chain with a step budget.
     for task in &plan.tasks {
         let mut current = task.parent.as_deref();
         let mut steps = 0;
@@ -406,7 +379,6 @@ pub fn validate_plan(plan: &PlannerOutput) -> Result<(), PlanDefect> {
                 .and_then(|candidate| candidate.parent.as_deref());
         }
     }
-    // Kahn layering proves the dependency graph acyclic.
     let mut remaining_deps: std::collections::HashMap<&str, usize> = plan
         .tasks
         .iter()
@@ -455,7 +427,6 @@ pub fn validate_plan(plan: &PlannerOutput) -> Result<(), PlanDefect> {
     Ok(())
 }
 
-/// Render the persisted plan JSON (the same shape the API planner writes).
 pub fn plan_json(plan: &PlannerOutput) -> Result<String, PhoenixError> {
     let value = json_plan(plan)?;
     serde_json::to_string(&value)

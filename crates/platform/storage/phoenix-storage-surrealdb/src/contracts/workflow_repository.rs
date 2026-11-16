@@ -1,5 +1,3 @@
-//! Durable workflow plans, execution journals, and trigger repository contract.
-
 use crate::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,

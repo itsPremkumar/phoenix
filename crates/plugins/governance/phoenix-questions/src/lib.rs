@@ -1,14 +1,3 @@
-//! Structured user questions (phoenix.interaction.questions).
-//!
-//! A tool that needs a human decision calls [QuestionBroker::ask] and awaits the
-//! answer. A UI surface resolves the same broker through the service registry,
-//! lists pending questions, and answers one by id. Approval prompts are a
-//! different seam: this one asks about work, not about permission.
-//!
-//! Failing closed is deliberate. With no surface connected, or no answer inside
-//! the wait budget, the call fails with a message the model can act on instead
-//! of blocking forever.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,80 +12,54 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::sync::oneshot;
 
-/// The tool name.
 pub const ASK_TOOL: &str = "ask_user_question";
-/// The broker service name.
 pub const QUESTIONS_SERVICE: &str = "questions.broker";
-/// Default wait budget.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
-/// Smallest and largest option lists a question may offer.
 pub const MIN_OPTIONS: usize = 2;
-/// Largest option list.
 pub const MAX_OPTIONS: usize = 8;
 
-/// One selectable answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionOption {
-    /// User-facing label; also the value the model receives back.
     pub label: String,
-    /// Optional help text rendered under the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
-/// One question awaiting an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskQuestionRequest {
-    /// The question text.
     pub question: String,
-    /// Short heading for the card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
-    /// The offered choices.
     pub options: Vec<QuestionOption>,
-    /// Whether more than one option may be selected.
     #[serde(default)]
     pub multi_select: bool,
-    /// Whether the answerer may type an answer that is not one of the options.
     #[serde(default)]
     pub allow_custom: bool,
 }
 
-/// What the human decided.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
-    /// Selected option labels, in the order the human chose them.
     #[serde(default)]
     pub selected: Vec<String>,
-    /// Free-text answer, when the surface accepted one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom: Option<String>,
 }
 
-/// One question as a UI surface sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingQuestion {
-    /// Broker id the surface answers with.
     pub id: String,
-    /// The question.
     pub request: AskQuestionRequest,
-    /// Seconds already spent waiting.
     pub waited_seconds: u64,
 }
 
-/// Why a question could not be answered.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum QuestionError {
-    /// The question was malformed.
     #[error("invalid question: {0}")]
     Invalid(String),
-    /// Nobody answered inside the wait budget.
     #[error("no answer within {seconds}s; the user surface may not be connected. Ask again later or continue with an explicit assumption.")]
     Timeout {
-        /// The wait budget in seconds.
         seconds: u64,
     },
-    /// The question id is unknown, already answered, or was cancelled.
     #[error("question {0} is not pending")]
     Unknown(String),
 }
@@ -107,7 +70,6 @@ struct Pending {
     opened_at: std::time::Instant,
 }
 
-/// The answer broker.
 #[derive(Default)]
 pub struct QuestionBroker {
     pending: Mutex<HashMap<String, Pending>>,
@@ -120,12 +82,10 @@ impl std::fmt::Debug for QuestionBroker {
 }
 
 impl QuestionBroker {
-    /// Build an empty broker.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Ask and wait for an answer.
     pub async fn ask(
         &self,
         request: AskQuestionRequest,
@@ -163,7 +123,6 @@ impl QuestionBroker {
         }
     }
 
-    /// Answer a pending question.
     pub fn answer(&self, id: &str, answer: Answer) -> Result<(), QuestionError> {
         let pending = {
             let mut pending = self
@@ -180,12 +139,10 @@ impl QuestionBroker {
             .map_err(|_| QuestionError::Unknown(id.to_string()))
     }
 
-    /// Drop a pending question without answering it.
     pub fn cancel(&self, id: &str) -> bool {
         self.remove(id).is_some()
     }
 
-    /// Every question still waiting, oldest first.
     pub fn pending(&self) -> Vec<PendingQuestion> {
         let pending = self
             .pending
@@ -238,13 +195,11 @@ fn validate(request: &AskQuestionRequest) -> Result<(), QuestionError> {
     Ok(())
 }
 
-/// The model-facing tool.
 pub struct AskUserQuestionTool {
     broker: Arc<QuestionBroker>,
 }
 
 impl AskUserQuestionTool {
-    /// Build the tool over the shared broker.
     pub fn new(broker: Arc<QuestionBroker>) -> Self {
         Self { broker }
     }
@@ -373,17 +328,14 @@ impl PhoenixTool for AskUserQuestionTool {
     }
 }
 
-/// The plugin (phoenix.interaction.questions).
 pub struct QuestionPlugin {
     manifest: PluginManifest,
     broker: Arc<QuestionBroker>,
 }
 
 impl QuestionPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.interaction.questions";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("interaction", "questions"));
@@ -401,7 +353,6 @@ impl QuestionPlugin {
         }
     }
 
-    /// The shared broker, for a host-side question surface.
     pub fn broker(&self) -> Arc<QuestionBroker> {
         self.broker.clone()
     }

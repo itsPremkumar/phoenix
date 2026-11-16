@@ -1,15 +1,8 @@
-//! Usage ledger repository over `brain_usage_ledger` — append-only.
-//!
-//! The ledger records what ACTUALLY served each request (provider/model
-//! pair passed in by the caller, #807/#705), and it deliberately survives
-//! session deletion: it is the cumulative spend history, never deleted.
-
 use chrono::Utc;
 
 use crate::shim::db::repository::encode_time;
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// Append-only spend history over `brain_usage_ledger`.
 pub struct UsageLedgerRepository {
     pool: BrainStore,
 }
@@ -19,8 +12,6 @@ impl UsageLedgerRepository {
         Self { pool }
     }
 
-    /// Append one served-request row. `cache_read_tokens` is `None` when the
-    /// turn reported no cache usage — a different fact from zero.
     #[allow(clippy::too_many_arguments)]
     pub async fn record(
         &self,

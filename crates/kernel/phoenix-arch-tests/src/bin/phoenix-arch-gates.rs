@@ -1,11 +1,3 @@
-//! `phoenix-arch-gates`: run the architecture ratchets G2–G6.
-//!
-//! The gates compare the workspace against committed baselines. A violation the
-//! baseline does not know fails the run; reality that shrank is reported so the
-//! baseline can be lowered. Updating the baselines is a deliberate act, so it is a
-//! separate flag: `--update-baselines` records current reality, everything else
-//! checks against it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
@@ -165,7 +157,6 @@ fn update_baselines(
     }
     println!("  G8: {} crate(s) have no consumer", unreachable.len());
 
-    // The shared names that still break their decision. Each collapse lowers this.
     let vocabulary = root.join(gates::VOCABULARY_MANIFEST);
     let Ok(decisions) = gates::vocabulary_decisions(&vocabulary) else {
         eprintln!("could not read the shared-vocabulary manifest");
@@ -183,7 +174,6 @@ fn update_baselines(
         baseline.names.len()
     );
 
-    // The public symbols the bot crate publishes that nothing reaches.
     let reachability = gates::bot_reachability_findings(&root);
     let reachability_baseline = gates::BotReachabilityBaseline {
         names: reachability
@@ -202,7 +192,6 @@ fn update_baselines(
         reachability_baseline.names.len()
     );
 
-    // The second stores the tree still has. Each collapse lowers this.
     let stores = gates::concern_store_findings(&root);
     let store_baseline = gates::StoreBaseline {
         findings: stores.clone(),
@@ -215,7 +204,6 @@ fn update_baselines(
         store_baseline.findings.len()
     );
 
-    // The second vocabularies the tree still has. Each collapse lowers this.
     let vocabularies = gates::concern_vocabulary_findings(&root);
     let vocabulary_baseline = gates::VocabularyOfStoresBaseline {
         findings: vocabularies.clone(),
@@ -231,8 +219,6 @@ fn update_baselines(
         vocabulary_baseline.findings.len()
     );
 
-    // The crate index is generated from the manifest, so it cannot go stale the
-    // way a hand-written index does.
     let owners = root.join("crates").join("OWNERS.toml");
     match gates::declared_crates(&owners) {
         Ok(declared) => {
@@ -250,10 +236,6 @@ fn update_baselines(
     ExitCode::SUCCESS
 }
 
-/// Write the crate index from the owners manifest.
-///
-/// The index is a view, not a source: it is written from the manifest so that it
-/// cannot disagree with it.
 fn write_crate_index(
     root: &std::path::Path,
     declared: &[phoenix_arch_tests::gates::CrateDeclaration],
@@ -370,9 +352,6 @@ fn check_baselines(
     for finding in gates::unreachable_crate_findings(&baseline, &unreachable) {
         violations.push(finding.to_string());
     }
-    // Every crate without a consumer has to be declared, with a reason. A crate
-    // that nothing mounts is a feature that was written and never wired in;
-    // deleting it loses that work, so the list is explicit.
     let manifest = root.join("crates").join("kernel").join("phoenix-arch-tests");
     match gates::declared_unwired(&manifest.join(gates::UNWIRED_MANIFEST)) {
         Ok(declared) => {
@@ -386,8 +365,6 @@ fn check_baselines(
         }
     }
 
-    // Every crate says what it is: a row in the owners manifest, with a role, a
-    // status, a concern and an owner.
     let owners = root.join("crates").join("OWNERS.toml");
     match gates::declared_crates(&owners) {
         Ok(declared) => {
@@ -404,9 +381,6 @@ fn check_baselines(
         }
     }
 
-    // Every shared type name has a decision, and a `same` decision means only
-    // the owner declares it. The baseline records the names that still break
-    // theirs, so a collapse lowers it and a new copy fails.
     let vocabulary = root.join(gates::VOCABULARY_MANIFEST);
     let Ok(decisions) = gates::vocabulary_decisions(&vocabulary) else {
         eprintln!("could not read the shared-vocabulary manifest");
@@ -423,32 +397,22 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
-    // The bot's vocabulary has one owner. Every word a bot is made of is
-    // declared by exactly one crate, and a second copy of one is a second bot
-    // that does not know it is a copy.
     for finding in gates::bot_vocabulary_findings(&root) {
         violations.push(finding.to_string());
     }
 
-    // A bot's numbers are measurements. A constant standing in for one is a
-    // number the operator cannot trust.
     for finding in gates::bot_fact_findings(&root) {
         violations.push(finding.to_string());
     }
 
-    // Every capability the bot plugin advertises has a route behind it.
     for finding in gates::bot_capability_findings(&root) {
         violations.push(finding.to_string());
     }
 
-    // One owner label. A store opened under one owner and asked for under
-    // another makes the row invisible to the turn that asks for it.
     for finding in gates::owner_label_findings(&root) {
         violations.push(finding.to_string());
     }
 
-    // The bot crate publishes nothing that nothing reaches. The baseline holds
-    // the symbols that are still dead, and each removal takes one out.
     let reachability = gates::bot_reachability_findings(&root);
     let Ok(reachability_baseline) = load_baseline::<gates::BotReachabilityBaseline>(
         &baselines.join("g15-bot-reachability.json"),
@@ -460,8 +424,6 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
-    // One store per concern. The schema's own fields say where a concern's data
-    // lives; a second table with the same marker fields is a second store.
     let stores = gates::concern_store_findings(&root);
     let Ok(store_baseline) = load_baseline::<gates::StoreBaseline>(
         &baselines.join("g18-concern-stores.json"),
@@ -469,8 +431,6 @@ fn check_baselines(
     ) else {
         return ExitCode::from(2);
     };
-    // One vocabulary per concern. Two enums that both carry a concern's whole
-    // state set are two vocabularies for one thing.
     let vocabularies = gates::concern_vocabulary_findings(&root);
     let Ok(vocabulary_baseline) = load_baseline::<gates::VocabularyOfStoresBaseline>(
         &baselines.join("g19-concern-vocabularies.json"),

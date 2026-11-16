@@ -526,8 +526,6 @@ impl PermissionsApp {
         let result = loop {
             terminal.draw(|frame| self.render(frame))?;
 
-            // De-sugared let-chain (`poll()? && let Event::Key(key) = read()?`)
-            // so the crate compiles under edition 2021.
             let key_event = if event::poll(Duration::from_millis(100))? {
                 match event::read()? {
                     Event::Key(key) => Some(key),
@@ -873,28 +871,6 @@ pub fn run_permissions() -> Result<()> {
     app.run()
 }
 
-// ---------------------------------------------------------------------------
-// Local shims for `jcode-base` / `jcode-core`
-//
-// Upstream this crate imported `jcode_base::safety` and
-// `jcode_core::util::truncate_str`. Neither foundation crate is part of the
-// ported set, so minimal equivalents live here.
-//
-// Inferences (documented because the upstream sources were not available):
-//   * `PermissionRequest` carries exactly the fields this TUI reads: `id`,
-//     `action`, `description`, `rationale`, `urgency` (High/Normal/Low),
-//     `created_at` (RFC3339/epoch), `wait`, and an optional free-form JSON
-//     `context` from which `review`/`details` objects are extracted.
-//   * The file IPC layout is reconstructed as `<base>/pending/*.json` for
-//     requests and `<base>/decisions/<id>.json` for recorded decisions, where
-//     `<base>` is `$PHOENIX_PERMISSIONS_DIR` or `<home>/.phoenix/permissions`.
-//   * `expire_dead_session_requests` needs session liveness tracking that
-//     belonged to the missing foundation crate, so it is a no-op here.
-//   * `truncate_str` truncates to at most `max_len` bytes without splitting a
-//     UTF-8 character, consistent with the byte-length checks at its call site.
-// ---------------------------------------------------------------------------
-
-/// Minimal reimplementation of the `jcode_base::safety` surface this crate used.
 pub mod safety {
     use anyhow::{Context, Result};
     use chrono::{DateTime, TimeZone, Utc};
@@ -902,7 +878,6 @@ pub mod safety {
     use std::fs;
     use std::path::PathBuf;
 
-    /// How urgently the user needs to see a pending request.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Urgency {
         High,
@@ -910,7 +885,6 @@ pub mod safety {
         Low,
     }
 
-    /// A pending permission request, as rendered by the permissions TUI.
     #[derive(Clone, Debug)]
     pub struct PermissionRequest {
         pub id: String,
@@ -919,9 +893,7 @@ pub mod safety {
         pub rationale: String,
         pub urgency: Urgency,
         pub created_at: DateTime<Utc>,
-        /// True when the requesting agent is blocked waiting on this decision.
         pub wait: bool,
-        /// Arbitrary context object; the TUI reads `review` / `details` from it.
         pub context: Option<Value>,
     }
 
@@ -996,7 +968,6 @@ pub mod safety {
         })
     }
 
-    /// File-backed safety store used by the permissions TUI.
     pub struct SafetySystem {
         pending: PathBuf,
         decisions: PathBuf,
@@ -1017,15 +988,10 @@ pub mod safety {
             }
         }
 
-        /// Expire requests whose requester session is no longer alive.
-        /// Session liveness tracking lived in the missing foundation crate, so
-        /// this implementation never reports expirations.
         pub fn expire_dead_session_requests(&self, _source: &str) -> Result<Vec<String>> {
             Ok(Vec::new())
         }
 
-        /// Load all pending permission requests, oldest first. Unparsable files
-        /// are skipped rather than failing the whole listing.
         pub fn pending_requests(&self) -> Vec<PermissionRequest> {
             let mut requests = Vec::new();
             let Ok(entries) = fs::read_dir(&self.pending) else {
@@ -1053,17 +1019,11 @@ pub mod safety {
             requests
         }
 
-        /// Directory decisions are written to (exposed for tests/debugging).
         pub fn decisions_dir(&self) -> &std::path::Path {
             &self.decisions
         }
     }
 
-    /// Record a permission decision and drop the matching pending request file.
-    ///
-    /// The pending file is matched by its stem or by the `id` field in its
-    /// JSON body; the decision is persisted as JSON even when no pending file
-    /// matched, so late-arriving requests can still observe it.
     pub fn record_permission_via_file(
         id: &str,
         approved: bool,
@@ -1119,10 +1079,7 @@ pub mod safety {
     }
 }
 
-/// Minimal reimplementation of the `jcode_core::util` helper this crate used.
 pub mod util {
-    /// Truncate `s` to at most `max_len` bytes without splitting a UTF-8
-    /// character.
     pub fn truncate_str(s: &str, max_len: usize) -> &str {
         if s.len() <= max_len {
             return s;

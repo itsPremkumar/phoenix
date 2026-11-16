@@ -1,9 +1,3 @@
-//! Durable MCP task submission and polling service.
-//!
-//! The service owns the remote lifecycle boundary while persistence remains behind
-//! `McpTaskRepository`. It never accepts an owner identity from MCP tool arguments: callers
-//! supply the owner stamped by Phoenix's authenticated agent runtime.
-
 use super::{
     McpTaskDriverRegistry, McpTaskNotificationDispatchError, McpTaskNotificationRuntime,
     McpTaskReference, McpTaskSnapshot, McpTaskStatus, McpTaskSubmission, McpTaskSubmitRequest,
@@ -25,7 +19,6 @@ const MAX_POLL_AFTER_SECONDS: u64 = 86_400;
 const INPUT_REQUIRED_POLL_SECONDS: u64 = 60;
 const MAX_NOTIFICATION_ATTEMPTS: u32 = 5;
 
-/// Runtime policy for the durable remote task worker.
 #[derive(Debug, Clone)]
 pub struct McpTaskServiceConfig {
     pub poll_interval: Duration,
@@ -34,7 +27,6 @@ pub struct McpTaskServiceConfig {
     pub max_backoff: Duration,
 }
 
-/// Serialized host configuration for enabling and bounding the MCP task worker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct McpTaskServiceSettings {
@@ -43,7 +35,6 @@ pub struct McpTaskServiceSettings {
     pub lease_seconds: u64,
     pub max_concurrent_polls: usize,
     pub max_poll_backoff_seconds: u64,
-    /// Mark tracking degraded after this many consecutive remote poll failures.
     pub tracking_degraded_after_errors: u32,
 }
 
@@ -105,7 +96,6 @@ impl Default for McpTaskServiceConfig {
     }
 }
 
-/// Submits remote MCP tasks and reconciles their lifecycle independently of agent turns.
 pub struct McpTaskService {
     repository: Arc<dyn McpTaskRepository>,
     drivers: McpTaskDriverRegistry,
@@ -137,20 +127,15 @@ impl McpTaskService {
         })
     }
 
-    /// Attach the Phoenix Agent-run delivery adapter. Without it, terminal task
-    /// updates remain available in the durable in-app inbox and the notification
-    /// queue is not claimed.
     pub fn with_notification_runtime(self, runtime: Arc<dyn McpTaskNotificationRuntime>) -> Self {
         self.set_notification_runtime(runtime);
         self
     }
 
-    /// Attach the host Agent runtime after Phoenix has composed its API state.
     pub fn set_notification_runtime(&self, runtime: Arc<dyn McpTaskNotificationRuntime>) {
         *self.notification_runtime.write() = Some(runtime);
     }
 
-    /// Submit external work and durably store its remote handle before returning.
     pub async fn submit(&self, request: McpTaskSubmitRequest) -> Result<McpTaskRow, String> {
         request.validate()?;
         let driver = self
@@ -286,8 +271,6 @@ impl McpTaskService {
         Ok(task)
     }
 
-    /// Submit only when this server's registered driver declares the requested tool as its
-    /// asynchronous submit endpoint. A non-matching tool remains an ordinary MCP call.
     pub async fn submit_configured_tool(
         &self,
         tool_name: &str,
@@ -346,7 +329,6 @@ impl McpTaskService {
         }
     }
 
-    /// Execute one bounded cycle. It can be called directly by a host scheduler or worker.
     pub async fn run_once(self: &Arc<Self>) -> Result<(), String> {
         let owners = self
             .repository
@@ -722,7 +704,6 @@ impl McpTaskService {
         chrono::Duration::seconds(seconds.min(i64::MAX as u64) as i64)
     }
 
-    /// Run until the host's shutdown token is cancelled. The first reconciliation is immediate.
     pub fn start(self: Arc<Self>, shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             loop {

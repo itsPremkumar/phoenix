@@ -1,5 +1,3 @@
-//! Populate rust-i18n from static entries with a bounded initialization stack.
-
 use std::borrow::Cow;
 
 type Messages = &'static [(&'static str, &'static str)];
@@ -30,9 +28,6 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
-                // Construct a fresh backend even if another test already
-                // initialized the global one. This catches catalog growth
-                // reintroducing an oversized initialization frame.
                 let backend = new();
                 assert_eq!(backend.available_locales().len(), LOCALES.len());
                 for (locale, entries) in LOCALES {

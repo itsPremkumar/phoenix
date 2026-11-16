@@ -14,9 +14,6 @@ pub fn run(args: SkillsArgs) -> Result<()> {
     match args.command {
         SkillsSubcommand::List => println!("{}", serde_json::to_string_pretty(&library.list()?)?),
         SkillsSubcommand::Catalogue => {
-            // The bundled catalogue is shipped with the binary, so it is listed
-            // separately from the managed library: a managed skill is the operator's
-            // own, and a bundled one is Phoenix's.
             let catalogue: Vec<serde_json::Value> = phoenix_skills::bundled_skills()
                 .into_iter()
                 .map(|skill| {

@@ -1,12 +1,3 @@
-//! The summary hierarchy: recall with a resolution knob.
-//!
-//! One flat summary either covers everything or fits the budget — never both.
-//! The hierarchy gives recall a resolution: L0 anchors episodes, L1 nodes roll
-//! up episodes inside a time window, L2 nodes roll up L1s per thread, and L3 is
-//! the lifetime distillation. Recall prefers the *highest* resolution that fits
-//! the remaining context budget, so a byte-tight prompt gets the L3 paragraph
-//! and a roomy one gets the L1 detail. Dream rollups keep the tree current.
-
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
@@ -16,11 +7,6 @@ fn tokens(text: &str) -> i64 {
     (text.len() as i64) / 4 + 1
 }
 
-/// Roll a set of sources into one L1 window node.
-///
-/// The content is the extractive join — one bullet per source, trimmed —
-/// unless a model distills it. Either way the node carries the sources it
-/// covers, so a reader can always descend.
 pub async fn rollup_window(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -64,7 +50,6 @@ pub async fn rollup_window(
     .await
 }
 
-/// Roll L1 nodes up into an L2 node.
 pub async fn rollup_level(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -115,7 +100,6 @@ pub async fn rollup_level(
     .await
 }
 
-/// The lifetime distillation: one L3 node over the newest L1/L2 nodes.
 pub async fn distill(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -129,7 +113,6 @@ pub async fn distill(
     Ok(Some(node))
 }
 
-/// Full-text search over the tree.
 pub async fn search(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -194,11 +177,6 @@ pub async fn search(
         .collect())
 }
 
-/// Render the tree at the highest resolution that fits the budget.
-///
-/// L3 first (one paragraph), then L2, then L1 detail — the walk stops when the
-/// budget is spent, which is exactly the "prefer the highest resolution that
-/// fits" rule.
 pub fn render(nodes: &[HierarchyNode], budget_bytes: usize) -> String {
     let mut out = String::new();
     for level in [3, 2, 1] {

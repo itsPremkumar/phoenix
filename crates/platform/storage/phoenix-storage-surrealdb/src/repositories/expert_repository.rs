@@ -1,5 +1,3 @@
-//! SurrealDB persistence for the installation-level expert routing catalog.
-
 use crate::{ExpertCatalogRow, ExpertRepository};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};

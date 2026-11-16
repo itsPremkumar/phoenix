@@ -1,5 +1,3 @@
-//! Errors returned by the shared Codex HTTP transport.
-
 use crate::client::HttpError;
 use crate::retry_after::RetryAfter;
 use http::HeaderMap;
@@ -33,7 +31,6 @@ pub enum TransportError {
 }
 
 impl TransportError {
-    /// Returns retry advice captured when this error response arrived.
     pub fn retry_after(&self) -> Option<RetryAfter> {
         match self {
             Self::Http { retry_after, .. } => *retry_after,

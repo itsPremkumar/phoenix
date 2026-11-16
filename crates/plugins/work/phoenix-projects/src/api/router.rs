@@ -1,5 +1,3 @@
-//! Router builder for Projects plugin API.
-
 use axum::{
     routing::{get, post},
     Router,
@@ -14,7 +12,6 @@ use super::handlers::{
 };
 use crate::services::ProjectService;
 
-/// Builds the axum router for `phoenix.projects.core`.
 pub fn create_projects_router(service: Arc<ProjectService>) -> Router {
     let state = ProjectsApiState { service };
 

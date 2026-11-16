@@ -122,8 +122,6 @@ pub struct EvolutionRegistry {
 }
 
 impl EvolutionRegistry {
-    /// Open the registry on a SurrealDB store at `path` (or `:memory:`),
-    /// applying the schema and sweeping stale runs.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, RegistryError> {
         let path = path.as_ref();
         let endpoint = if path.as_os_str().is_empty() || path == Path::new(":memory:") {

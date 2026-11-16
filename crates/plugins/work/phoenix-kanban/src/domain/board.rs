@@ -1,5 +1,3 @@
-//! Kanban Board domain aggregate.
-
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

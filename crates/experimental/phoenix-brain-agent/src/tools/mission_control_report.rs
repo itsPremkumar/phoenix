@@ -1,12 +1,3 @@
-//! Mission Control Report Tool
-//!
-//! Renders the full Mission Control snapshot (analytics, activity feed,
-//! inbox proposals, schedule) as a Markdown report the agent can send
-//! through whatever channel it is on. Same data as the TUI Mission
-//! Control view, exposed as a shareable report. No secrets, no message
-//! content, nothing leaves the machine unless the agent chooses to send
-//! the report.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::mission_control::types::{McActivity, McAnalytics, McInboxItem, McScheduleItem};
@@ -17,7 +8,6 @@ use crate::shim::db::Pool;
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Generates a shareable mission control report from local stats.
 pub struct MissionControlReportTool {
     pool: Pool,
 }
@@ -69,7 +59,6 @@ impl Tool for MissionControlReportTool {
     }
 }
 
-/// Level icon for activity feed entries.
 fn activity_icon(level: &crate::mission_control::types::McActivityLevel) -> &'static str {
     use crate::mission_control::types::McActivityLevel;
     match level {
@@ -80,7 +69,6 @@ fn activity_icon(level: &crate::mission_control::types::McActivityLevel) -> &'st
     }
 }
 
-/// Icon for inbox item kinds.
 fn inbox_icon(kind: &crate::mission_control::types::McInboxKind) -> &'static str {
     use crate::mission_control::types::McInboxKind;
     match kind {
@@ -90,13 +78,10 @@ fn inbox_icon(kind: &crate::mission_control::types::McInboxKind) -> &'static str
     }
 }
 
-/// Icon for schedule item kinds.
 fn schedule_icon(item: &McScheduleItem) -> &'static str {
     if item.awaiting_user { "⏸️" } else { "⏰" }
 }
 
-/// Render a full Mission Control snapshot as channel-friendly Markdown.
-/// Pure, so it is unit-testable without a database.
 pub(crate) fn render_markdown(
     a: &McAnalytics,
     activity: &[McActivity],
@@ -111,13 +96,8 @@ pub(crate) fn render_markdown(
         0.0
     };
 
-    // Markdown blocks (heading / table) joined with blank lines. Authored as
-    // ATX headings + GFM tables so Telegram's native rich renderer turns them
-    // into real bordered tables (not `<pre>` ASCII grids); the HTML fallback
-    // still renders them readably.
     let mut blocks: Vec<String> = vec!["# 🦀 Mission Control".to_string()];
 
-    // ── Analytics ────────────────────────────────────────────────────
     blocks.push("## 📊 Analytics".to_string());
     blocks.push(
         md_table(
@@ -178,9 +158,6 @@ pub(crate) fn render_markdown(
         }
     };
 
-    // Decision-reuse counters (#1648 PR3). Silent when nothing has been
-    // measured: an unused feature must not clutter the report, and an
-    // empty section on release day is itself the cut signal.
     table_section(
         "Decision cache",
         &["Tier", "Calls", "Would-hit", "Live-hit"],
@@ -273,7 +250,6 @@ pub(crate) fn render_markdown(
             .collect(),
     );
 
-    // ── Inbox (RSI proposals) ────────────────────────────────────────
     if !inbox.is_empty() {
         let rows: Vec<Vec<String>> = inbox
             .iter()
@@ -293,7 +269,6 @@ pub(crate) fn render_markdown(
         );
     }
 
-    // ── Activity feed ────────────────────────────────────────────────
     if !activity.is_empty() {
         let rows: Vec<Vec<String>> = activity
             .iter()
@@ -316,7 +291,6 @@ pub(crate) fn render_markdown(
         blocks.push(md_table(&["When", "Detail"], &rows).trim_end().to_string());
     }
 
-    // ── Schedule (cron jobs) ─────────────────────────────────────────
     if !schedule.is_empty() {
         let rows: Vec<Vec<String>> = schedule
             .iter()

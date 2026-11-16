@@ -1,24 +1,8 @@
-//! Goal Manage Tool — self-goaling (#307).
-//!
-//! Exposes the session goal system (`crate::goal`) to the model itself,
-//! not just the human-typed `/goal` slash command. With this the agent can set
-//! an objective it works toward across turns: after each turn the post-turn
-//! judge (`evaluate_after_turn`, wired unconditionally in the tool loop)
-//! evaluates whether the goal is met and, if not, injects a continuation prompt
-//! so the loop keeps going until the goal is satisfied or the turn budget runs
-//! out. That lets the agent drive its own test / review / fix cycles.
-//!
-//! This is a pure wrapper over `GoalManager`; it stores no state (all goal
-//! state lives in the `goal_state` table keyed by `session_id`) and needs no
-//! changes to the judge — the judge activates on any active goal row regardless
-//! of whether a tool or the slash command created it.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Tool letting the agent set and manage its own session goal.
 pub struct GoalManageTool;
 
 #[async_trait]
@@ -65,8 +49,6 @@ impl Tool for GoalManageTool {
     }
 
     fn requires_approval_for_input(&self, _input: &Value) -> bool {
-        // Goal state is session-local and bounded by the turn budget (no external
-        // side effects), so managing it never needs approval.
         false
     }
 

@@ -1,35 +1,3 @@
-//! Injectable Slack Web API work source (plan §5.D D2 — the chat-channel
-//! analog of the GitHub/GitLab adapters). No credentials, HTTP client, or
-//! database are constructed here; the host supplies a [`SlackTransport`]
-//! returning plain `serde_json::Value` payloads shaped like Slack Web API
-//! responses (`{"ok": true, "messages": [...]}`).
-//!
-//! Poll model: per configured channel, `conversations.history` since the
-//! channel watermark (the `oldest` cursor value). Bot-authored messages (the
-//! `bot` flag or the configured bot user itself) are never work triggers.
-//! A top-level message (`thread_ts` absent, or `thread_ts == ts`) is the
-//! thread parent case → kind `slack_message` anchored at its own `ts`. A
-//! reply row (`thread_ts != ts`) triggers a full `conversations.replies` read
-//! of the parent thread → kind `slack_reply`, grouped under the parent's ts.
-//! The transport owns what surfaces in history: pure thread replies a history
-//! page never shows are observed whenever a reply row (or a host-merged
-//! equivalent) appears in the stream.
-//!
-//! Mention detection is boundary-safe over Slack's `<@U123>` and
-//! `<@U123|name>` token forms: `<@U1234>` is not a mention of `U123`, and
-//! `<!here>`/`<!channel>` workspace pings never address the agent. Text
-//! normalization replaces `<@U…>` tokens with `@display_name` (bare ids are
-//! resolved through `users.info` via a per-round memoized cache) and
-//! unescapes `&amp;`/`&lt;`/`&gt;`.
-//!
-//! Cursor `{version, channels: {id: last_ts}}` — one watermark per channel,
-//! advanced to the newest observed `ts` only on a fully clean round; per-step
-//! transport failures are soft (like the GitLab adapter) and keep the cursor.
-//! Cross-round re-observation of the same message is harmless: trigger ids
-//! are deterministic (`ids::key(&["slack", team, ts, channel])`), so intake
-//! deduplicates by construction (plan §5.C C3). Trigger text is bounded to
-//! the 4,000-character budget (plan D4).
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -43,76 +11,50 @@ use crate::sources::{
     Trigger, Trust, WorkSource,
 };
 
-/// Configured channels per instance; a history page is bounded per response.
 const MAX_CHANNELS: usize = 64;
 const MAX_BATCH: usize = 200;
 const MAX_TRIGGERS: usize = 500;
 const MAX_TEXT: usize = 4_000;
 
-/// The I/O seam of the Slack adapter: every method returns a plain
-/// [`Value`] shaped like the corresponding Slack Web API response
-/// (`{"ok": true, ...}`). Transport error strings are deliberately not
-/// propagated verbatim by the adapter — they can contain provider data.
 #[async_trait::async_trait]
 pub trait SlackTransport: Send + Sync {
-    /// `conversations.history` — newest-first channel messages at or after
-    /// the optional `oldest` watermark.
     async fn conversations_history(
         &self,
         channel: &str,
         oldest: Option<&str>,
     ) -> Result<Value, String>;
-    /// `conversations.replies` — oldest-first messages of one thread
-    /// (`thread_ts` included as the first row), at or after `oldest`.
     async fn conversations_replies(
         &self,
         channel: &str,
         thread_ts: &str,
         oldest: Option<&str>,
     ) -> Result<Value, String>;
-    /// `conversations.info` — channel metadata (`{"ok":true,"channel":{...}}`).
     async fn conversations_info(&self, channel: &str) -> Result<Value, String>;
-    /// `users.info` — user metadata for display-name resolution.
     async fn users_info(&self, user: &str) -> Result<Value, String>;
-    /// `auth.test` — workspace/bot identity validation.
     async fn auth_test(&self) -> Result<Value, String>;
-    /// The workspace team id this transport is bound to; part of every
-    /// deterministic trigger id and the source instance id.
     fn team_id(&self) -> &str;
 }
 
-/// One observed channel (`{"id": "C123", "name": "general"}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlackChannelCfg {
-    /// Slack channel id (`C…`); part of thread keys and trigger ids.
     #[serde(default)]
     pub id: String,
-    /// Human display name (`general`), surfaced in trigger metadata only.
     #[serde(default)]
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlackSourceCfg {
-    /// The channels this instance observes. An empty list disables the source.
     #[serde(default)]
     pub channels: Vec<SlackChannelCfg>,
-    /// The agent's own Slack user id (`U…`); its messages are skipped and
-    /// `<@…>` mentions of it produce [`Addressing::Mention`].
     #[serde(default)]
     pub bot_user_id: String,
-    /// Suggested poll cadence in seconds (clamped to 1..=3600 by the runner).
     #[serde(default = "default_poll")]
     pub poll_seconds: u64,
-    /// Observe the channel's whole stream. When off, only messages that
-    /// explicitly mention the bot are emitted.
     #[serde(default = "default_on")]
     pub observe_mentions: bool,
-    /// Observe thread replies. When off, reply rows never trigger a thread
-    /// read and no `slack_reply` triggers are produced.
     #[serde(default = "default_on")]
     pub observe_replies: bool,
-    /// Users allowed to address the agent on this source (proposed policy).
     #[serde(default)]
     pub allowed_users: Vec<String>,
 }
@@ -139,9 +81,6 @@ impl Default for SlackSourceCfg {
 struct SlackCursor {
     #[serde(default = "cursor_version")]
     version: u8,
-    /// Per-channel watermark: the newest message `ts` observed on a clean
-    /// round. Watermarks are compared numerically (`parse_ts`), never as
-    /// strings, and round-trip as the transport's original `ts` text.
     #[serde(default)]
     channels: BTreeMap<String, String>,
 }
@@ -153,16 +92,11 @@ pub struct SlackSource {
     cfg: SlackSourceCfg,
     transport: Arc<dyn SlackTransport>,
     policy: SourcePolicyPart,
-    /// The transport's team id (`T…`), captured once; thread keys and ids
-    /// are stable for the life of the instance.
     team: String,
     source_id: String,
 }
 
 impl SlackSource {
-    /// Build a source over an injectable transport. The instance id is
-    /// `slack-<team>` and the default policy proposes the configured bot user
-    /// as a bot identity plus the configured allowed users.
     pub fn new(transport: Arc<dyn SlackTransport>, cfg: SlackSourceCfg) -> Self {
         let team = transport.team_id().to_string();
         let mut policy = SourcePolicyPart {
@@ -189,22 +123,15 @@ impl SlackSource {
         }
     }
 
-    /// Replace the default proposed policy part.
     pub fn with_policy(mut self, policy: SourcePolicyPart) -> Self {
         self.policy = policy;
         self
     }
 
-    /// The suggested poll cadence, clamped to the runner's bounds.
     pub fn poll_interval_hint(&self) -> Option<u64> {
         Some(self.cfg.poll_seconds.clamp(1, 3600))
     }
 
-    /// The scope row for one configured channel: the row label is the channel
-    /// id (free-form per the [`ScopeRule`] contract) and visibility follows
-    /// the observe switches — `observe_mentions` decides whether the
-    /// channel's whole stream is observed, `observe_replies` whether threads
-    /// are watched.
     pub fn channel_scope(&self, channel: &SlackChannelCfg) -> ScopeRule {
         let configured = !channel.id.trim().is_empty();
         ScopeRule {
@@ -214,11 +141,6 @@ impl SlackSource {
         }
     }
 
-    /// Validate the transport identity and channel configuration before
-    /// polling: `auth.test` must succeed with the expected team and bot user,
-    /// and every configured channel must resolve through `conversations.info`.
-    /// Transport error details are deliberately not propagated (they can
-    /// contain provider data), mirroring the other adapters.
     pub async fn verify(&self) -> Result<(), String> {
         let auth = self
             .transport
@@ -262,10 +184,6 @@ impl SlackSource {
         Ok(())
     }
 
-    /// Resolve one user's display name through `users.info`, memoized for the
-    /// current poll round. Unresolvable users (transport miss, `ok:false`,
-    /// empty names) fall back to their raw id — also memoized, so a failing
-    /// lookup is retried at most once per round.
     async fn resolve_display_name(
         &self,
         user: &str,
@@ -300,9 +218,6 @@ impl SlackSource {
         resolved
     }
 
-    /// Normalize one message's text for the trigger envelope: every
-    /// `<@U…>` token becomes `@display_name` (bare ids resolved through the
-    /// per-round cache first), then `&amp;`/`&lt;`/`&gt;` are unescaped.
     async fn normalized_text(&self, raw: &str, cache: &mut HashMap<String, String>) -> String {
         for id in bare_mention_ids(raw) {
             self.resolve_display_name(&id, cache).await;
@@ -310,9 +225,6 @@ impl SlackSource {
         render_text(raw, cache)
     }
 
-    /// Build the trigger envelope for one Slack message. The deterministic id
-    /// is `ids::key(&["slack", team, message_ts, channel])` and the thread key
-    /// is `slack:<channel>:<thread_ts|ts>`.
     #[allow(clippy::too_many_arguments)]
     fn message_trigger(
         &self,
@@ -395,9 +307,6 @@ impl SlackSource {
         let mut error: Option<String> = None;
         let mut next_watermarks = cursor.channels.clone();
         for channel in &self.cfg.channels {
-            // The pre-round watermark bounds both the history read and the
-            // thread reads of this round, so a reply row observed in history
-            // stays inside the replies window.
             let watermark = cursor.channels.get(&channel.id).map(String::as_str);
             let history = match self
                 .transport
@@ -425,8 +334,6 @@ impl SlackSource {
             }
             let mut max_ts = watermark.and_then(parse_ts);
             let mut max_raw = watermark.map(str::to_string);
-            // Slack returns history newest first; emit triggers in stream
-            // (oldest first) order.
             for message in messages.iter().rev() {
                 let Some(ts) = message.get("ts").and_then(Value::as_str) else {
                     error.get_or_insert(format!(
@@ -442,8 +349,6 @@ impl SlackSource {
                     ));
                     continue;
                 }
-                // Skip decisions never hold back the watermark: a clean round
-                // advances past bot chatter and filtered messages alike.
                 bump_watermark(&mut max_ts, &mut max_raw, ts);
                 if message.get("bot").and_then(Value::as_bool).unwrap_or(false)
                     || (!self.cfg.bot_user_id.is_empty()
@@ -459,10 +364,6 @@ impl SlackSource {
                     .and_then(Value::as_str)
                     .filter(|thread| parse_ts(thread).is_some())
                 {
-                    // A reply row: the whole thread is read so a reply never
-                    // loses its siblings. The row itself is emitted too and
-                    // collapses onto the same deterministic id when the thread
-                    // page also contains it.
                     Some(parent) if parent != ts => {
                         if !self.cfg.observe_replies {
                             continue;
@@ -511,9 +412,6 @@ impl SlackSource {
                                 "Slack thread replies batch exceeds {MAX_BATCH} messages"
                             ));
                         }
-                        // conversations.replies returns messages oldest first,
-                        // the parent row included; the parent is emitted from
-                        // history, never from this page.
                         for reply in reply_messages {
                             let Some(reply_ts) = reply.get("ts").and_then(Value::as_str) else {
                                 error.get_or_insert(format!(
@@ -555,7 +453,6 @@ impl SlackSource {
                             );
                         }
                     }
-                    // Top-level message, or the thread parent itself.
                     _ => {
                         if !visible {
                             continue;
@@ -584,8 +481,6 @@ impl SlackSource {
         if triggers.len() > MAX_TRIGGERS {
             return Err("Slack poll exceeds its output bound".into());
         }
-        // A fully clean round advances every touched watermark; any soft
-        // error keeps the previous cursor so the window is retried whole.
         if let Some(error) = error {
             return Ok(PollResult {
                 triggers,
@@ -602,15 +497,6 @@ impl SlackSource {
     }
 }
 
-/// Boundary-safe Slack user-mention detection used for
-/// [`Addressing::Mention`] (case-insensitive, mirroring the GitHub adapter's
-/// `@login` rules but over Slack's token grammar).
-///
-/// `<@{bot_user_id}>` and `<@{bot_user_id}|name>` match only when the id
-/// inside the token is exactly the bot id: the character after the matched id
-/// must be `>` or `|`, so `<@U1234>` is *not* a mention of `U123`. The
-/// workspace pings `<!here>` and `<!channel>` and channel links never match,
-/// and an empty body or bot id never matches.
 fn mention_detection(body: &str, bot_user_id: &str) -> Addressing {
     if body.is_empty() || bot_user_id.is_empty() {
         return Addressing::None;
@@ -622,21 +508,15 @@ fn mention_detection(body: &str, bot_user_id: &str) -> Addressing {
     while let Some(offset) = hay[start..].find(&needle) {
         let at = start + offset;
         let end = at + needle.len();
-        // The token must close (or start naming the user) right after the id.
         let closed = end < bytes.len() && (bytes[end] == b'>' || bytes[end] == b'|');
         if closed {
             return Addressing::Mention;
         }
-        // Advance past the `@` (ASCII, so `at + 1` is a char boundary).
         start = at + 1;
     }
     Addressing::None
 }
 
-/// The Slack user ids referenced by bare `<@U…>` mention tokens in `raw`, in
-/// first-appearance order. Tokens carrying `|name` resolve inline and need no
-/// lookup; scanning is anchored on ASCII `<@`/`>` bytes, so it is
-/// UTF-8-boundary safe.
 fn bare_mention_ids(raw: &str) -> Vec<String> {
     let mut ids = Vec::new();
     let mut search = raw;
@@ -660,16 +540,11 @@ fn bare_mention_ids(raw: &str) -> Vec<String> {
     ids
 }
 
-/// Replace every `<@U…>` token with `@name` — the inline `|name` when present,
-/// otherwise the memoized display name, else the raw id — then unescape Slack
-/// HTML entities. Non-mention tokens (`<#C…|…>`, `<url|label>`, `<!here>`) are
-/// left untouched.
 fn render_text(raw: &str, names: &HashMap<String, String>) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut search = raw;
     while let Some(at) = search.find("<@") {
         let Some(close) = search[at + 2..].find('>') else {
-            // Unterminated token: keep the remainder verbatim.
             break;
         };
         out.push_str(&search[..at]);
@@ -692,18 +567,12 @@ fn render_text(raw: &str, names: &HashMap<String, String>) -> String {
     unescape_entities(&out)
 }
 
-/// Unescape the HTML entities Slack embeds in message text. `&lt;`/`&gt;`
-/// run before `&amp;` so an escaped escape (`&amp;lt;`) unescapes exactly once.
 fn unescape_entities(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")
 }
 
-/// Parse a Slack message timestamp (`"1700000000.000100"`) into
-/// `(seconds, microseconds)` for exact ordering without float precision loss.
-/// Fraction digits beyond microseconds are truncated; anything that is not
-/// `digits[.digits]` is invalid.
 fn parse_ts(ts: &str) -> Option<(u64, u32)> {
     let (secs, frac) = match ts.split_once('.') {
         Some((secs, frac)) => (secs, frac),
@@ -723,8 +592,6 @@ fn parse_ts(ts: &str) -> Option<(u64, u32)> {
     Some((secs, micros))
 }
 
-/// Convert a Slack `ts` into epoch milliseconds for [`Trigger::at`]
-/// (`0` — the serde-default sentinel — only for malformed input).
 fn ts_ms(ts: &str) -> Option<i64> {
     let (secs, micros) = parse_ts(ts)?;
     let secs = i64::try_from(secs).ok()?;
@@ -732,8 +599,6 @@ fn ts_ms(ts: &str) -> Option<i64> {
         .checked_add(i64::from(micros / 1000))
 }
 
-/// Track the newest observed `ts` of a round, keeping the transport's
-/// original `ts` text so the cursor round-trips byte-for-byte.
 fn bump_watermark(max_ts: &mut Option<(u64, u32)>, max_raw: &mut Option<String>, ts: &str) {
     if let Some(parsed) = parse_ts(ts) {
         if max_ts.is_none_or(|current| parsed > current) {
@@ -743,14 +608,10 @@ fn bump_watermark(max_ts: &mut Option<(u64, u32)>, max_raw: &mut Option<String>,
     }
 }
 
-/// Read a top-level string field from a payload (empty when absent/mistyped).
 fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// Deduplicate within one round: history rows, the reply row itself, and the
-/// thread page can all observe the same message, which carries one
-/// deterministic id.
 fn push(triggers: &mut Vec<Trigger>, seen: &mut BTreeSet<String>, trigger: Trigger) {
     if seen.insert(trigger.id.clone()) {
         triggers.push(trigger);
@@ -829,10 +690,6 @@ mod tests {
     const TS2: &str = "1700000001.000200";
     const TS3: &str = "1700000002.000300";
 
-    /// Map-backed transport: a missing key *is* the error knob, mirroring the
-    /// Slack Web API shapes. `history` pages are stored newest-first and
-    /// `replies` pages oldest-first, exactly like the real endpoints; the
-    /// `oldest` watermark is honored with exclusive semantics (`ts > oldest`).
     struct FakeSlackTransport {
         team: String,
         auth_ok: bool,
@@ -985,7 +842,6 @@ mod tests {
 
     #[tokio::test]
     async fn bot_self_messages_are_skipped_but_still_advance_the_watermark() {
-        // Flagged bot message.
         let mut bot = message(TS1, "U999", "automated note");
         bot["bot"] = json!(true);
         let t = FakeSlackTransport {
@@ -1002,7 +858,6 @@ mod tests {
             "the bot message still advances the watermark"
         );
 
-        // The configured bot user's own echo (no flag) is skipped too.
         let t = FakeSlackTransport {
             history: [(
                 CH.to_string(),
@@ -1053,7 +908,6 @@ mod tests {
             assert_eq!(t.thread_key, ThreadKey(format!("slack:{CH}:{TS1}")));
             assert_eq!(t.addressed, Addressing::None);
         }
-        // The watermark covers the fetched replies, so a repoll is silent.
         let second = s
             .poll(&PollCtx {
                 cursor: r.next_cursor,
@@ -1123,7 +977,6 @@ mod tests {
             .await;
         assert!(second.triggers.is_empty(), "watermark-suppressed repoll");
         assert!(second.poll_error.is_none());
-        // A broken round (history miss = error knob) keeps the cursor.
         let broken = SlackSource::new(Arc::new(FakeSlackTransport::default()), cfg());
         let r = broken
             .poll(&PollCtx {
@@ -1372,7 +1225,6 @@ mod tests {
         assert_eq!(part.allowed[0].id, "U111");
         assert_eq!(part.allowed[0].display_name, None);
 
-        // An unknown team exposes no routing environment at all.
         let t = FakeSlackTransport {
             team: String::new(),
             ..Default::default()
@@ -1434,7 +1286,6 @@ mod tests {
             .await;
         assert_eq!(r.triggers.len(), 1);
         assert_eq!(r.triggers[0].addressed, Addressing::Mention);
-        // A clean round advances past the skipped chatter too.
         let c: SlackCursor = serde_json::from_str(r.next_cursor.as_ref().unwrap()).unwrap();
         assert_eq!(c.channels.get(CH).map(String::as_str), Some(TS1));
     }
@@ -1501,8 +1352,6 @@ mod tests {
         .poll(&PollCtx::default())
         .await;
         assert_eq!(c.triggers[0].source_id, "slack-T999");
-        // The deterministic id carries the team; the thread key is scoped by
-        // Slack channel-id uniqueness (C ids are workspace-unique).
         assert_ne!(a.triggers[0].id, c.triggers[0].id);
         assert_eq!(a.triggers[0].thread_key, c.triggers[0].thread_key);
     }

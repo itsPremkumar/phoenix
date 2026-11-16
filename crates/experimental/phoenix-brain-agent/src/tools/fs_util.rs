@@ -1,8 +1,3 @@
-//! Filesystem utilities for brain tools.
-//!
-//! Provides atomic file write operations to prevent in-place truncation
-//! and file corruption while processes may be executing scripts or reading files.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::fs;
@@ -35,14 +30,9 @@ impl<'a> Drop for TempFileGuard<'a> {
     }
 }
 
-/// Atomically write `content` to `path` using a sibling temporary file and rename.
-///
-/// If `path` already exists, its file permissions are preserved on the replaced file.
-/// Writes and flushes to disk before atomically replacing the destination via `fs::rename`.
 pub async fn atomic_write_file(path: &Path, content: &[u8]) -> Result<(), ToolError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
 
-    // Capture existing permissions if the target file exists
     let existing_permissions = if fs::try_exists(path).await.unwrap_or(false) {
         fs::metadata(path).await.ok().map(|m| m.permissions())
     } else {

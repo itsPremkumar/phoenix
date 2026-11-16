@@ -1,8 +1,3 @@
-//! Standard Phoenix Event Envelope.
-//!
-//! Wraps raw events from SurrealDB changefeeds, webhooks, and local watchers
-//! into a strongly-typed, traceable, and idempotent structure.
-
 use chrono::{DateTime, Utc};
 use phoenix_core::RiskLevel;
 use serde::{Deserialize, Serialize};
@@ -10,7 +5,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventActor {
-    pub actor_type: String, // 'user' | 'agent' | 'system' | 'connector'
+    pub actor_type: String,
     pub id: String,
 }
 

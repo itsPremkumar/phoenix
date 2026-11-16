@@ -1,17 +1,6 @@
-//! The #755 output-budget wire pins: the request body's output budget
-//! carries an explicitly configured `maxTokens` unchanged, a catalog
-//! value stays capped at the default 32000 ceiling, and a model with no
-//! declared max output sends no budget field at all (issue #755's
-//! captured bodies; the TS fix PR's `max-tokens.test.ts` behavior, pinned
-//! at the provider wire instead of the option assembly).
-
 use super::*;
 use std::sync::{Arc, Mutex};
 
-/// The reporter's model (issue #755: a vLLM-served GLM configured in
-/// models.json with `"maxTokens": 131072` and the OpenAI-completions
-/// compat the captured bodies show). The `maxTokensExplicit` flag is what
-/// the models.json parse attaches to a configured value.
 fn glm_model(max_tokens: u64, explicit: bool) -> Value {
     json!({
         "id": "glm-5.2", "name": "GLM 5.2", "api": "openai-completions",
@@ -26,8 +15,6 @@ fn glm_model(max_tokens: u64, explicit: bool) -> Value {
     })
 }
 
-/// Serve one SSE response body for the provider's POST, capturing the raw
-/// request bytes it sent (the issue's logging-proxy capture, in-process).
 async fn serve_sse_capturing(body: String) -> (SocketAddr, Arc<Mutex<Vec<u8>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -74,7 +61,6 @@ async fn serve_sse_capturing(body: String) -> (SocketAddr, Arc<Mutex<Vec<u8>>>) 
     (addr, captured)
 }
 
-/// One SSE body ending in the terminal marker, over `chunks`.
 fn sse_body(chunks: &[Value]) -> String {
     use std::fmt::Write as _;
     let mut body = String::new();
@@ -85,7 +71,6 @@ fn sse_body(chunks: &[Value]) -> String {
     body
 }
 
-/// The captured POST body as JSON (the request head stripped).
 fn request_body_json(request: &[u8]) -> Value {
     let text = String::from_utf8_lossy(request);
     let (_, body) = text
@@ -94,8 +79,6 @@ fn request_body_json(request: &[u8]) -> Value {
     serde_json::from_str(body).expect("the captured request body is JSON")
 }
 
-/// Stream one minimal completion against `model` and return the JSON body
-/// the provider put on the wire.
 async fn wire_body_for(model: Value) -> Value {
     let body = sse_body(&[json!({
         "id": "m", "object": "chat.completion.chunk", "model": model["id"],
@@ -106,9 +89,6 @@ async fn wire_body_for(model: Value) -> Value {
     let mut model = model;
     model["baseUrl"] = json!(format!("http://{addr}"));
     let model: Model = serde_json::from_value(model).unwrap();
-    // The product path: the daemon's stream call goes through the SIMPLE
-    // provider entry (`build_base_options` fills the per-model default
-    // output budget there), so this is the request shape a real turn sends.
     let simple = crate::types::SimpleStreamOptions {
         base: crate::types::StreamOptions {
             api_key: Some("test".into()),
@@ -140,27 +120,18 @@ async fn wire_body_for(model: Value) -> Value {
 
 #[tokio::test]
 async fn an_explicitly_configured_max_tokens_reaches_the_wire_unchanged() {
-    // Issue #755's exact configuration: a models.json entry asking for
-    // `"maxTokens": 131072`. The configured cap reaches the provider
-    // unchanged — the captured body must not show the silent 32000.
     let body = wire_body_for(glm_model(131_072, true)).await;
     assert_eq!(body["max_tokens"], json!(131_072));
 }
 
 #[tokio::test]
 async fn a_catalog_model_stays_capped_at_the_default_output_ceiling() {
-    // The untouched default: a catalog model's declared maxTokens is a
-    // ceiling the request clamps to 32000 (TS `DEFAULT_MAX_OUTPUT_TOKENS`)
-    // — most catalog models declare far more than a turn needs, so their
-    // request size must not change.
     let body = wire_body_for(glm_model(131_072, false)).await;
     assert_eq!(body["max_tokens"], json!(32_000));
 }
 
 #[tokio::test]
 async fn a_model_without_max_tokens_sends_no_output_budget() {
-    // A model that declares no max output (0) sends neither budget field:
-    // the provider defaults server-side.
     let body = wire_body_for(glm_model(0, false)).await;
     assert!(body.get("max_tokens").is_none());
     assert!(body.get("max_completion_tokens").is_none());

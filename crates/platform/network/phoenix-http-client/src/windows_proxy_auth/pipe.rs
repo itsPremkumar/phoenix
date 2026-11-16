@@ -1,6 +1,3 @@
-//! Adapts an authenticated tunnel to reqwest's Windows named-pipe connector.
-//! Each listener serves one proxy and destination; only an accepted connection can outlive it.
-
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
@@ -37,8 +34,6 @@ impl Drop for ProxyPipe {
     }
 }
 
-/// Called only on a confirmed proxy CONNECT 407. A pipe cannot route an arbitrary URL:
-/// reqwest sends TLS first, so the pipe must already know its proxy and destination.
 pub(crate) async fn pipe_for(
     proxy_url: &str,
     target: &Url,
@@ -50,7 +45,6 @@ pub(crate) async fn pipe_for(
     } else {
         WindowsProxyTls::Default
     };
-    // Surface auth failure before reqwest starts TLS on the pipe and obscures the error.
     let upstream =
         connect_with_timeout(proxy_url, target, proxy_tls.clone(), connect_timeout).await?;
     let id = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
@@ -69,8 +63,6 @@ pub(crate) async fn pipe_for(
         let mut next = first;
         let mut first_upstream = Some(upstream);
         while next.connect().await.is_ok() {
-            // Always prepare the next instance before serving this connection.
-            // Reqwest opens pipes without retrying ERROR_PIPE_BUSY.
             let mut accepted = next;
             let Ok(server) = ServerOptions::new()
                 .reject_remote_clients(true)

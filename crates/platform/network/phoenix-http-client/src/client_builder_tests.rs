@@ -55,7 +55,6 @@ async fn custom_ca_fallback_preserves_builder_configuration() {
     );
 }
 
-/// A server cannot keep a connection reusable after the caller requests closure.
 #[tokio::test]
 async fn connection_close_prevents_reuse_when_server_ignores_it()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -70,7 +69,6 @@ async fn connection_close_prevents_reuse_when_server_ignores_it()
         while !headers.ends_with(b"\r\n\r\n") {
             headers.push(stream.read_u8().await?);
         }
-        // Deliberately ignore the request's Connection: close header.
         let response = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n";
         stream.write_all(response).await?;
         let mut byte = [0];

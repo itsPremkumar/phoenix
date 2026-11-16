@@ -1,5 +1,3 @@
-//! Lifecycle and HTTP isolation tests over the real shared SurrealDB engine.
-
 use super::*;
 use phoenix_plugins::{PluginActivation, PluginHost};
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,15 +199,6 @@ async fn multi_project_activation_without_host_authorization_is_refused() {
     assert!(host.tools().is_empty());
 }
 
-// ---------------------------------------------------------------------------
-// D3 data-level scoping (plan §5.D D3): the storage rows behind the
-// Workspace → Projects → Sources → Threads spine. The plugin-level isolation
-// above proves the composition; these tests prove the records.
-// ---------------------------------------------------------------------------
-
-/// `(local, proj-alpha, proj-beta)` repositories over one shared engine, all
-/// applying the schema. `local` is the installation-default compatibility
-/// scope (`SuperagentRepository::new`); alpha/beta are project-scoped.
 async fn scoped_repo_trio() -> (
     SuperagentRepository,
     SuperagentRepository,
@@ -287,10 +276,6 @@ fn d3_retrospective(ticket_id: &str) -> crate::retrospective::RetrospectiveRecor
     }
 }
 
-/// The same logical ticket id is only visible to the project that owns it:
-/// every existing read (point, list, retrospective) is scope-filtered, for
-/// the owning project, a sibling project, and the installation-local
-/// compatibility scope.
 #[tokio::test]
 async fn a_projects_ticket_retrospective_and_trigger_reads_are_invisible_to_other_projects() {
     let (local, alpha, beta) = scoped_repo_trio().await;
@@ -307,7 +292,6 @@ async fn a_projects_ticket_retrospective_and_trigger_reads_are_invisible_to_othe
         .await
         .unwrap();
 
-    // proj-alpha sees exactly its own records, stamped with its project key.
     assert!(alpha.get_ticket("shared-ticket").await.unwrap().is_some());
     assert_eq!(alpha.list_open_tickets().await.unwrap().len(), 1);
     assert_eq!(alpha.list_triggers(10).await.unwrap().len(), 1);
@@ -320,8 +304,6 @@ async fn a_projects_ticket_retrospective_and_trigger_reads_are_invisible_to_othe
     assert_eq!(retrospective.workspace, "local");
     assert_eq!(alpha.list_retrospectives(10, None).await.unwrap().len(), 1);
 
-    // proj-beta — and the installation-local scope — see none of them, even
-    // under the same logical ids.
     for other in [&beta, &local] {
         assert!(other.get_ticket("shared-ticket").await.unwrap().is_none());
         assert!(other.list_open_tickets().await.unwrap().is_empty());
@@ -339,10 +321,6 @@ async fn a_projects_ticket_retrospective_and_trigger_reads_are_invisible_to_othe
     }
 }
 
-/// Records written without an explicit project land in the `local`
-/// compatibility scope: every `superagent_*` table's row carries
-/// `workspace = "local"`, `project = "local"` (plus the derived `scope_id`),
-/// and a project-scoped repository never reads them.
 #[tokio::test]
 async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
     use crate::durable_store::DurableStore;
@@ -353,9 +331,6 @@ async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
     let (local, _alpha, beta) = scoped_repo_trio().await;
     let now = chrono::Utc::now().to_rfc3339();
 
-    // One probe row per superagent_* table, written through the repository
-    // paths that exist (the unscoped `local` repo), plus the durability
-    // spine's effect queue and receipt rows.
     local
         .upsert_source(&crate::domain::model::Source {
             id: "d3-source".into(),
@@ -417,9 +392,6 @@ async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
         .await
         .unwrap();
     let store = DurableStore::new(local.engine().clone());
-    // The receipt extension columns (`destination`, `receipt_id`, `purpose`,
-    // `seq`) live in the spine DDL, not the base schema — apply it before the
-    // spine writes, exactly like a deployment does.
     store.apply_schema().await.expect("spine schema");
     Effects::new(store.clone())
         .enqueue("d3-kind", "d3-effect", serde_json::json!({"probe": true}))
@@ -500,10 +472,6 @@ async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
         })
         .await
         .unwrap();
-    // The runtime binding has no cheap repository path (it requires a sealed
-    // authority and an active assignment); its probe row is written directly
-    // and omits the scope columns on purpose, exercising the schema's
-    // `DEFAULT 'local'` clause.
     local
         .engine()
         .execute_with(
@@ -524,7 +492,6 @@ async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
         .await
         .unwrap();
 
-    // Every row carries the local compatibility keys on its physical columns.
     #[derive(serde::Deserialize)]
     struct D3Stamp {
         #[serde(default)]
@@ -574,7 +541,6 @@ async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
         }
     }
 
-    // And a project-scoped repository reads none of the unscoped records.
     assert!(beta.get_ticket("d3-ticket").await.unwrap().is_none());
     assert!(beta.list_open_tickets().await.unwrap().is_empty());
     assert!(beta
@@ -584,9 +550,6 @@ async fn every_unscoped_record_lands_in_the_local_compatibility_scope() {
         .is_none());
 }
 
-/// The schema is a migration, not a bootstrap: applying the superagent DDL
-/// and the durability spine's DDL a second time is a no-op and the
-/// twice-applied schema still serves scoped writes and reads.
 #[tokio::test]
 async fn superagent_schema_applies_twice_and_stays_idempotent() {
     let (_local, alpha, _beta) = scoped_repo_trio().await;
@@ -604,7 +567,6 @@ async fn superagent_schema_applies_twice_and_stays_idempotent() {
         .await
         .expect("second application of the spine schema");
 
-    // The twice-applied schema still serves project-scoped traffic.
     alpha
         .create_ticket(&d3_ticket("post-migration"))
         .await

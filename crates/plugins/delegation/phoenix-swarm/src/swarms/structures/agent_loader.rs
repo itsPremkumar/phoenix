@@ -1,9 +1,3 @@
-//! `AgentLoader` (`swarms/structs/agent_loader.py` port): build [`SwarmAgent`]s
-//! from declarative files. Supported: Claude-Code-style markdown (YAML frontmatter
-//! + body = system prompt), JSON, and CSV (name/model/prompt columns). YAML files
-//! load if they are actually JSON (YAML is a JSON superset); raw YAML requires the
-//! host to pre-convert.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::llm::SwarmLlm;
@@ -11,7 +5,6 @@ use crate::swarms::types::OutputType;
 use serde::Deserialize;
 use std::sync::Arc;
 
-/// Declarative agent config (mirrors `AgentConfig` with its aliases).
 #[derive(Debug, Clone, Deserialize)]
 pub struct AgentConfig {
     #[serde(default, alias = "name")]
@@ -46,7 +39,6 @@ fn default_output_type() -> String {
     "str-all-except-first".to_owned()
 }
 
-/// Build one agent from a config.
 pub fn agent_from_config(
     config: &AgentConfig,
     llm: Arc<dyn SwarmLlm>,
@@ -76,8 +68,6 @@ pub fn agent_from_config(
     builder.build()
 }
 
-/// Parse Claude-Code-style markdown: `---` fenced YAML frontmatter with metadata,
-/// then the markdown body becomes the system prompt.
 pub fn parse_markdown(content: &str) -> Result<AgentConfig> {
     let trimmed = content.trim();
     if !trimmed.starts_with("---") {
@@ -91,7 +81,6 @@ pub fn parse_markdown(content: &str) -> Result<AgentConfig> {
         .ok_or_else(|| SwarmsError::Parse("frontmatter not terminated with '---'".into()))?;
     let frontmatter = &rest[..end];
     let body = rest[end + 3..].trim().to_owned();
-    // Frontmatter is name: value lines (a JSON-safe subset of YAML).
     let mut name = String::new();
     let mut description = String::new();
     let mut model_name = String::new();
@@ -125,7 +114,6 @@ pub fn parse_markdown(content: &str) -> Result<AgentConfig> {
     })
 }
 
-/// Load a single agent from a markdown file.
 pub async fn load_agent_from_markdown(
     path: &std::path::Path,
     llm: Arc<dyn SwarmLlm>,
@@ -138,7 +126,6 @@ pub async fn load_agent_from_markdown(
     Ok(agent_from_config(&config, llm, default_model))
 }
 
-/// Load many agents from markdown files.
 pub async fn load_agents_from_markdown(
     paths: &[std::path::PathBuf],
     llm: Arc<dyn SwarmLlm>,
@@ -151,7 +138,6 @@ pub async fn load_agents_from_markdown(
     Ok(agents)
 }
 
-/// Load agents from a JSON file (array of configs or a single config).
 pub async fn load_agents_from_json(
     path: &std::path::Path,
     llm: Arc<dyn SwarmLlm>,
@@ -178,7 +164,6 @@ pub async fn load_agents_from_json(
         .collect())
 }
 
-/// Load agents from CSV with `name,model,prompt,description` columns.
 pub async fn load_agents_from_csv(
     path: &std::path::Path,
     llm: Arc<dyn SwarmLlm>,

@@ -1,14 +1,8 @@
-//! The voice and browser tools.
-//!
-//! Both are *opt-in*: they reach outside the process, and a workspace that has not
-//! asked for them should not see them advertised.
-
 use std::path::PathBuf;
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
-/// The catalog entry for the transcriber.
 pub fn transcribe_spec() -> ToolSpec {
     ToolSpec::new(
         "transcribe_audio",
@@ -37,7 +31,6 @@ pub fn transcribe_spec() -> ToolSpec {
     .with_categories(&["voice"])
 }
 
-/// The catalog entry for the synthesiser.
 pub fn synthesize_spec() -> ToolSpec {
     ToolSpec::new(
         "synthesize_speech",
@@ -66,7 +59,6 @@ pub fn synthesize_spec() -> ToolSpec {
     .with_categories(&["voice"])
 }
 
-/// The catalog entry for the browser.
 pub fn browser_spec() -> ToolSpec {
     ToolSpec::new(
         "browser",
@@ -98,7 +90,6 @@ pub fn browser_spec() -> ToolSpec {
     .with_categories(&["browser", "web"])
 }
 
-/// Transcribe an audio file.
 pub async fn execute_transcribe(chain: &phoenix_voice::SttChain, audio: &PathBuf) -> ToolOutput {
     match chain.transcribe(audio).await {
         Ok(text) => {
@@ -109,7 +100,6 @@ pub async fn execute_transcribe(chain: &phoenix_voice::SttChain, audio: &PathBuf
     }
 }
 
-/// Synthesise speech into a file.
 pub async fn execute_synthesize(
     chain: &phoenix_voice::TtsChain,
     text: &str,
@@ -135,7 +125,6 @@ pub async fn execute_synthesize(
     }
 }
 
-/// Drive the browser.
 pub async fn execute_browser(browser: &phoenix_browser::Browser, arguments: &Value) -> ToolOutput {
     let action = arguments
         .get("action")

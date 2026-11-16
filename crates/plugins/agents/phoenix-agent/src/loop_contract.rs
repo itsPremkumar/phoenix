@@ -1,17 +1,3 @@
-//! The replaceable agent-loop contract.
-//!
-//! Consumers must be able to start, observe and cancel a bounded agent turn without naming
-//! [`crate::AgentRunner`]: the concrete loop is one provider of this contract, and a host can
-//! mount a different one (or a test double) behind the same typed service. The contract depends
-//! only on the domain vocabulary of `phoenix-core` and this crate's own stream events — never on
-//! an HTTP framework, a model provider, or the SurrealDB storage layer.
-//!
-//! The surface is sized by the call sites that exist today, not by the runner's full builder
-//! surface: `execute_turn` (serve, automations, app-server, exec), `execute_turn_stream`
-//! (app-server, exec, tui — with an optional caller token), and `request_run_cancellation`
-//! (serve and friends). Construction-time `with_*` configuration stays with the host
-//! composition, which builds the concrete runner before this plugin ever activates.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -23,30 +9,17 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AgentRunner, AgentStreamEvent};
 
-/// The stable service name under which the canonical provider registers the loop.
-///
-/// Consumers fetch by this name — through [`AGENT_LOOP_SERVICE_KEY`] — so a composition can
-/// swap the provider without touching a single call site.
 pub const AGENT_LOOP_SERVICE: &str = "phoenix.agent.loop";
 
-/// Typed fetch key for the loop service, pinning the service name and its Rust type together.
 pub const AGENT_LOOP_SERVICE_KEY: ServiceKey<AgentLoopService> =
     ServiceKey::new(AGENT_LOOP_SERVICE);
 
-/// One bounded agent turn: a prompt on a thread, with options a caller actually passes today.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentTurnRequest {
-    /// The conversation thread the turn extends. The runner persists into this thread.
     pub thread_id: ThreadId,
-    /// The user's prompt for this turn.
     pub content: String,
-    /// Optional attachments (images, files) beside the text. Empty means text-only.
     pub attachments: Vec<ContentPart>,
-    /// An optional caller-owned cancellation signal propagated through model and tool calls.
-    ///
-    /// A host handle, not wire data: a request rebuilt from its serialized form starts
-    /// uncancelled, and the durable `request_run_cancellation` path stays available.
     #[serde(skip)]
     pub cancellation: Option<CancellationToken>,
 }
@@ -62,38 +35,21 @@ impl Default for AgentTurnRequest {
     }
 }
 
-/// The terminal result of one completed agent turn.
-///
-/// The final assistant message, projected off the persisted record: the fields consumers
-/// actually read (the content parts and the run id, which ties the answer to cancellation
-/// and audit) without binding the contract to a storage row type.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentTurnOutput {
-    /// The persisted assistant message identifier.
     pub message_id: String,
-    /// The thread the turn ran in, as the caller addressed it.
     pub thread_id: String,
-    /// The run this turn executed under; the handle `request_run_cancellation` takes.
     pub run_id: Option<String>,
-    /// The message content parts as JSON, exactly the persisted wire shape.
     pub parts: String,
 }
 
-/// The replaceable agent-loop contract: start, observe, cancel.
-///
-/// Every method is `&self` because a loop provider is shared state — admission control,
-/// registries and in-process cancellation live behind it. Implementations must be
-/// [`Send`] + [`Sync`] so one provider can serve concurrent turns.
 #[async_trait]
 pub trait AgentLoop: Send + Sync {
-    /// Whether this provider honors the trusted host-scoped turn contract.
     fn supports_scoped_turns(&self) -> bool {
         false
     }
 
-    /// Execute with inherited workspace, bot, budget and invocation constraints.
-    /// A provider without this contract must refuse, never use an unscoped turn.
     async fn execute_scoped_turn(
         &self,
         _request: crate::ScopedAgentTurnRequest,
@@ -103,31 +59,16 @@ pub trait AgentLoop: Send + Sync {
         ))
     }
 
-    /// Execute one bounded user turn and return the final assistant message.
     async fn execute_turn(&self, request: AgentTurnRequest) -> Result<AgentTurnOutput>;
 
-    /// Execute one bounded user turn while forwarding provider deltas and tool progress
-    /// through a bounded channel. The terminal [`AgentStreamEvent::Completed`] or
-    /// [`AgentStreamEvent::Error`] always arrives on the channel.
     fn execute_turn_stream(&self, request: AgentTurnRequest) -> mpsc::Receiver<AgentStreamEvent>;
 
-    /// Request cancellation durably, then signal the in-process run if it is active.
     async fn request_run_cancellation(&self, run_id: RunId) -> Result<()>;
 }
 
-/// The typed service wrapper registered under [`AGENT_LOOP_SERVICE`].
-///
-/// A named wrapper (rather than a bare `Arc<dyn AgentLoop>`) keeps the erased trait object
-/// out of `TypeId` collisions and mirrors the established service-record pattern.
 #[derive(Clone)]
 pub struct AgentLoopService(pub Arc<dyn AgentLoop>);
 
-/// The canonical provider plugin: it registers the concrete [`AgentRunner`] under the
-/// agent-loop contract.
-///
-/// The plugin owns no loop state of its own. The host composition builds the configured
-/// runner (repositories, middleware, approvals) and hands the finished instance here, so
-/// activation is a single reversible registration.
 pub struct AgentRunnerPlugin {
     manifest: PluginManifest,
     agent_loop: Arc<dyn AgentLoop>,
@@ -146,7 +87,6 @@ impl AgentRunnerPlugin {
             "agent.turn.scoped".into(),
             "agent.run.cancel".into(),
         ]);
-        // Registration is the plugin's whole job, so the request is the whole permission.
         manifest
             .requested_permissions
             .insert("services.register".into());
@@ -173,12 +113,6 @@ impl phoenix_plugins::PhoenixPlugin for AgentRunnerPlugin {
     }
 }
 
-/// The adapter from the concrete loop to the contract.
-///
-/// Each method forwards to the entry point the existing call sites use, so a consumer moved
-/// onto the contract gets exactly the behavior it had. The buffered and streaming paths
-/// differ inside the runner (the buffered one drives the goal loop), which is why the
-/// contract carries both instead of deriving one from the other.
 #[async_trait]
 impl AgentLoop for AgentRunner {
     fn supports_scoped_turns(&self) -> bool {
@@ -220,10 +154,6 @@ impl AgentLoop for AgentRunner {
                 request.content,
                 cancellation,
             ),
-            // The attachments streaming entry point does not accept an external token yet,
-            // so the caller's token cannot be forwarded on this path. The run stays
-            // cancellable through `request_run_cancellation`, the durable route every
-            // operator surface already uses.
             (false, cancellation) => {
                 let _ = cancellation;
                 self.execute_turn_stream_with_attachments(
@@ -249,7 +179,6 @@ mod tests {
     use std::collections::BTreeSet;
     use std::sync::Mutex;
 
-    /// A minimal stand-in loop that records what it was asked and answers from nothing.
     struct MockLoop {
         requests: Mutex<Vec<AgentTurnRequest>>,
     }
@@ -309,8 +238,6 @@ mod tests {
     #[tokio::test]
     async fn a_mock_loop_round_trips_through_a_plugin_host_typed() {
         let mock = MockLoop::new();
-        // Any plugin can carry the contract; the shared-service adapter registers the
-        // existing wrapper without bespoke plugin code.
         let plugin = SharedServicePlugin::new(
             "phoenix.test.loop_provider",
             "1.0.0",
@@ -345,7 +272,6 @@ mod tests {
         assert_eq!(output.run_id.as_deref(), Some("run_mock"));
         assert_eq!(mock.recorded(), 1);
 
-        // The same name fetched under the wrong type is a mismatch, not a silent hit.
         assert!(host.service::<String>(AGENT_LOOP_SERVICE).is_err());
         service
             .0
@@ -430,8 +356,6 @@ mod tests {
         let mut host = PluginHost::new();
         set.mount(&mut host).await.unwrap();
 
-        // The concrete runner is reachable through the contract key, and shutting the host
-        // down reverses the registration so nothing outlives the composition.
         host.service::<AgentLoopService>(AGENT_LOOP_SERVICE)
             .expect("the real runner registers under the contract");
         host.shutdown().await.unwrap();

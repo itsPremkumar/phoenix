@@ -1,10 +1,3 @@
-//! `phoenix exec` — one non-interactive agent turn with Codex-style behavior.
-//!
-//! Prompt intake, JSONL event names, and the `<stdin>` block follow the Codex CLI semantics;
-//! persistence, policy, and provider routing reuse Phoenix's persisted run lifecycle. Sessions
-//! can be continued (`exec resume`) or branched (`exec fork`) through the thread store, and
-//! `--output-schema` validates the final message against a bounded JSON Schema subset.
-
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,10 +20,8 @@ use crate::cli::{
 use crate::setup;
 use crate::usage::StoreUsageSink;
 
-/// Run one non-interactive turn. Returns the process exit code.
 pub async fn run(args: ExecArgs) -> Result<i32> {
     reject_unsupported(&args)?;
-    // `--worktree` runs the turn in a dedicated checkout, isolated from the main tree.
     let mut created_worktree: Option<PathBuf> = None;
     if let Some(name) = args.worktree.as_deref() {
         let path = crate::worktree::create_for_run(name)?;
@@ -61,8 +52,6 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
 
     let mut config = if args.ignore_user_config {
         if args.profile.is_some() || !args.config_overrides.is_empty() {
-            // `--ignore-user-config` means "defaults only"; layering a profile or overrides
-            // on built-in defaults would silently invent a configuration document.
             bail!("--profile and -c/--config need a configuration file; drop --ignore-user-config");
         }
         Config::default()
@@ -74,8 +63,6 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
             overrides: args.config_overrides.clone(),
         })?
     };
-    // Local OSS providers (`--oss`, `--local-provider`) synthesize a keyless provider preset
-    // (and its default model) before model selection runs.
     let local_provider = if let Some(provider) = args.local_provider {
         Some(provider.as_str())
     } else if args.oss {
@@ -95,7 +82,6 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
         let resolved = match (local_provider, config.resolve_model_id(model)) {
             (_, Some(id)) => id,
             (Some(provider), None) => config.ensure_local_model(provider, model)?,
-            // Unknown names are reported by `validate()` with the configured model list.
             (None, None) => model.to_string(),
         };
         config.default_model = Some(resolved);
@@ -132,7 +118,6 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
         bail!("configuration is invalid after command-line overrides: {details}");
     }
 
-    // Fail fast on a broken schema before any session state changes.
     let output_schema = load_output_schema(args.output_schema.as_deref())?;
     let audit = security_overrides(&args);
 
@@ -174,17 +159,11 @@ async fn dispatch(
     }
 }
 
-/// Flags that Phoenix parses for CLI compatibility but cannot honor yet must fail loudly instead
-/// of silently changing the requested behavior.
 fn reject_unsupported(args: &ExecArgs) -> Result<()> {
     let _ = args;
     Ok(())
 }
 
-/// Load the `-i/--image` attachments as inline image parts.
-///
-/// Only image media types are accepted and each file is bounded; a non-image or an oversized
-/// file is an error rather than a silent drop.
 fn load_images(paths: &[PathBuf]) -> Result<Vec<phoenix_core::ContentPart>> {
     const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
     let mut parts = Vec::new();
@@ -223,14 +202,6 @@ fn load_images(paths: &[PathBuf]) -> Result<Vec<phoenix_core::ContentPart>> {
     Ok(parts)
 }
 
-/// Map Codex-style sandbox/bypass flags onto Phoenix security settings. Phoenix only ever
-/// *tightens* here: `read_only` stays authoritative and tool policy, path jails and executable
-/// allowlists are never bypassed by a command-line flag.
-///
-/// `read-only` and `workspace-write` select the OS-enforced backend (`os_enforced`) with the
-/// matching scope; a host without a backend rejects the configuration instead of running the
-/// command unsandboxed. `danger-full-access` is the one flag that explicitly asks for *less*
-/// containment: it falls back to `trusted_local` and is recorded in the run audit trail.
 fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
     if args.bypass_approvals_and_sandbox {
         eprintln!(
@@ -278,7 +249,6 @@ fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
     }
 }
 
-/// Security-relevant CLI overrides that must leave a per-run audit trail.
 fn security_overrides(args: &ExecArgs) -> Vec<String> {
     let mut overrides = Vec::new();
     if matches!(args.sandbox, Some(SandboxMode::DangerFullAccess)) {
@@ -293,11 +263,6 @@ fn security_overrides(args: &ExecArgs) -> Vec<String> {
     overrides
 }
 
-/// Apply the session posture a run asked for.
-///
-/// The mode is written to the session rather than held in the process, so it survives
-/// the turn and applies to the next one too. A resumed session keeps the posture it
-/// already had; a flag overrides it.
 async fn apply_session_posture(args: &ExecArgs, store: &Store, thread_id: ThreadId) -> Result<()> {
     if let Some(mode) = args.permission_mode {
         store
@@ -313,11 +278,6 @@ async fn apply_session_posture(args: &ExecArgs, store: &Store, thread_id: Thread
     Ok(())
 }
 
-/// Apply the posture a *new* session starts with.
-///
-/// A configuration file that names a mode the session may not start in is reported
-/// rather than ignored: an operator who wrote `bypassPermissions` in a settings file
-/// and got `default` would have no way to tell.
 async fn apply_configured_posture(
     config: &Config,
     store: &Store,
@@ -361,9 +321,6 @@ pub(crate) async fn open_store(
     Ok((store, cleanup_path))
 }
 
-/// Export the run's usage as OTLP metrics when an endpoint is configured.
-///
-/// The export is best-effort: a failure is logged and the run continues.
 async fn export_metrics(config: &Config, run_id: &str, usage: &UsageTotals) {
     let endpoint = config.observability.otlp_endpoint.trim();
     if endpoint.is_empty() {
@@ -392,7 +349,6 @@ async fn export_metrics(config: &Config, run_id: &str, usage: &UsageTotals) {
     }
 }
 
-/// Best-effort removal of an ephemeral database.
 fn remove_database_files(path: &Path) {
     for _ in 0..20 {
         if !path.exists() {
@@ -476,9 +432,6 @@ async fn fork_session(
     }
 }
 
-/// Run `exec review`: collect a bounded review context with git, then run one review turn on a
-/// fresh thread. Resolving the target and building the prompt is shared with nothing else; the
-/// turn itself is the ordinary exec pipeline so `--json`, sandboxing and output flags all apply.
 async fn review_session(
     args: &ExecArgs,
     config: &Config,
@@ -489,8 +442,6 @@ async fn review_session(
 ) -> Result<i32> {
     let target = review_target(review)?;
     let target = match target {
-        // Custom instructions follow the shared prompt intake: `-` reads stdin, and piped
-        // stdin is appended as a `<stdin>` block.
         ReviewTarget::Custom { instructions } => ReviewTarget::Custom {
             instructions: resolve_prompt(Some(&instructions))?,
         },
@@ -516,8 +467,6 @@ async fn review_session(
     .await
 }
 
-/// Map review flags onto a target. clap enforces the flag conflicts; this selects the mode and
-/// reproduces Codex's guidance when none was given.
 fn review_target(review: &ReviewArgs) -> Result<ReviewTarget> {
     if review.uncommitted {
         Ok(ReviewTarget::Uncommitted)
@@ -537,9 +486,6 @@ fn review_target(review: &ReviewArgs) -> Result<ReviewTarget> {
     }
 }
 
-/// Codex interprets the first positional of `resume` as the prompt when `--last` is present and
-/// no second positional was given. clap cannot express that conditional meaning, so it is
-/// reinterpreted here.
 fn split_resume_positionals(resume: &ResumeArgs) -> (Option<String>, Option<String>) {
     if resume.last && resume.prompt.is_none() {
         (None, resume.session_id.clone())
@@ -596,7 +542,6 @@ async fn resolve_thread(
 
 fn workspace_matches(thread: &ThreadRow, workspace: Option<&str>) -> bool {
     let (Some(stored), Some(current)) = (thread.workspace.as_deref(), workspace) else {
-        // Sessions without a recorded workspace stay visible everywhere.
         return true;
     };
     let stored = normalize_workspace(stored);
@@ -624,8 +569,6 @@ fn parse_thread_id(thread: &ThreadRow) -> Result<ThreadId> {
         .with_context(|| format!("stored thread id `{}` is invalid", thread.id))
 }
 
-/// Copy every persisted message into a fresh thread. Copies receive new ids and drop the run
-/// link; the source thread is never touched.
 pub(crate) async fn copy_thread_messages(
     store: &Store,
     source: ThreadId,
@@ -690,10 +633,7 @@ async fn execute_turn(
     audit: Vec<String>,
 ) -> Result<i32> {
     let usage_sink = Arc::new(StoreUsageSink::new(store.clone()));
-    // The posture the run asked for is written to the session before the turn starts,
-    // so the very first decision of the turn is made under it.
     apply_session_posture(args, &store, thread_id).await?;
-    // The provider capture is opt-in and always redacted.
     let capture = phoenix_models::build_capture(config);
     let models = match capture.as_ref() {
         Some((sink, redactor)) => phoenix_models::ModelRouter::build_with_capture(
@@ -742,15 +682,9 @@ async fn execute_turn(
     let reviewer = setup::guardian_approval_reviewer(config, &models);
     let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
         .with_auto_review(args.approve_for_me);
-    // `AgentRunner::new` resolves the stateful-agent service from the plugin-host runtime
-    // services installed by `build_tooling`; do not open a second database connection here.
-    // The cognition service is resolved from the same plugin host as the tool registry;
-    // an explicit plugin disable or failed service construction is never bypassed here.
     if let Some(reviewer) = reviewer {
         agent = agent.with_approval_reviewer(reviewer);
     }
-    // The editor's context is optional and untrusted; a missing or broken file is an
-    // error the operator sees, not a silent omission.
     if let Some(path) = &args.ide_context {
         let context =
             crate::ide_context::read_file(path).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -778,8 +712,6 @@ async fn execute_turn(
     let mut final_text: Option<String> = None;
     let mut tool_arguments: HashMap<String, Value> = HashMap::new();
 
-    // Codex parity: Ctrl-C interrupts the active turn (repeated signals are idempotent), and
-    // background exec sessions survive the interruption.
     let (interrupt_tx, mut interrupt_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -798,7 +730,6 @@ async fn execute_turn(
                         Some(Ok(run_id)) => {
                             let _ = agent.request_run_cancellation(run_id).await;
                         }
-                        // The run has not started yet; cancel it as soon as it does.
                         _ => interrupt_pending = true,
                     }
                 } else {
@@ -846,7 +777,6 @@ async fn execute_turn(
                 arguments,
                 ..
             } => {
-                // Codex emits file changes only once they complete.
                 if !matches!(tool.as_str(), "fs_write" | "fs_mkdir" | "fs_copy") {
                     let item = tool_item(&call_id, &tool, &arguments, None);
                     output.tool_started(&item);
@@ -879,8 +809,6 @@ async fn execute_turn(
             }
             AgentStreamEvent::ContextFragments { .. } => {}
             AgentStreamEvent::Completed { message_id, run_id } => {
-                // The final assistant message is the source of truth; streamed deltas can span
-                // intermediate tool-call steps and are only a live approximation.
                 let text = match final_message_text(&store, thread_id, &message_id).await {
                     Some(text) if !text.is_empty() => text,
                     _ => std::mem::take(&mut streamed),
@@ -906,8 +834,6 @@ async fn execute_turn(
             }
             AgentStreamEvent::Error { message, cancelled } => {
                 if cancelled {
-                    // Codex parity: an interrupted turn prints `turn interrupted`, emits no
-                    // turn event, and exits 0.
                     output.cancelled();
                     return Ok(0);
                 }
@@ -933,8 +859,6 @@ async fn execute_turn(
     }
 }
 
-/// Persist the CLI overrides that shaped this run. Audit failures abort the turn: a security
-/// override without its record must not silently pass.
 async fn append_audit_event(store: &Store, run_id: &str, overrides: &[String]) -> Result<()> {
     store
         .append_event(&EventRow {
@@ -1036,9 +960,6 @@ fn message_text(row: &MessageRow) -> String {
     out
 }
 
-// Prompt intake (Codex-compatible): a positional prompt, `-` for forced stdin, or piped stdin
-// appended to the prompt as a `<stdin>` block.
-
 fn resolve_prompt(prompt_arg: Option<&str>) -> Result<String> {
     match prompt_arg {
         Some(prompt) if prompt != "-" => {
@@ -1101,8 +1022,6 @@ fn prompt_with_stdin_context(prompt: &str, stdin_text: &str) -> String {
     combined
 }
 
-/// Decode piped prompt bytes. Windows shells can emit BOM-prefixed UTF-16; mirror Codex's
-/// handling so `Get-Content | phoenix exec` works, and reject encodings Phoenix cannot trust.
 fn decode_prompt_bytes(input: &[u8]) -> Result<String, String> {
     if input.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
         return Err("prompt uses unsupported UTF-32LE encoding".into());
@@ -1140,9 +1059,6 @@ fn decode_utf16(
         .collect();
     String::from_utf16(&units).map_err(|_| format!("prompt is not valid {encoding}"))
 }
-
-// JSONL event model. Names and field shapes follow Codex's `codex exec --json` stream so that
-// existing parsers can adopt Phoenix with minimal changes.
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
@@ -1196,7 +1112,6 @@ enum ExecItemDetails {
         error: Option<ExecErrorBody>,
         status: McpToolCallStatus,
     },
-    /// Codex's web-search item: the query and the results the model will read.
     WebSearch {
         query: String,
         results: Vec<WebSearchResult>,
@@ -1225,7 +1140,6 @@ enum CommandExecutionStatus {
     InProgress,
     Completed,
     Failed,
-    /// The call was rejected before running (policy or operator denial), matching Codex.
     Declined,
 }
 
@@ -1283,7 +1197,6 @@ struct ExecErrorBody {
     message: String,
 }
 
-/// One tool completion, carrying the machine-readable payload when the tool produced one.
 struct ToolCompletion {
     is_error: bool,
     status: ToolCallStatus,
@@ -1291,9 +1204,6 @@ struct ToolCompletion {
     structured: Option<Value>,
 }
 
-/// Codex's command-execution item statuses: a call rejected before running is `declined`, and
-/// the item schema has no aborted state, so an interrupted call reports failed with its aborted
-/// output.
 fn command_execution_status(status: ToolCallStatus) -> CommandExecutionStatus {
     match status {
         ToolCallStatus::Completed => CommandExecutionStatus::Completed,
@@ -1302,7 +1212,6 @@ fn command_execution_status(status: ToolCallStatus) -> CommandExecutionStatus {
     }
 }
 
-/// Patch items follow Codex's `PatchApplyStatus`, which only has completed/failed.
 fn patch_apply_status(status: ToolCallStatus) -> PatchApplyStatus {
     match status {
         ToolCallStatus::Completed => PatchApplyStatus::Completed,
@@ -1368,8 +1277,6 @@ fn tool_item(
             }
         }
         "fs_mkdir" => {
-            // A directory creation is a workspace change, so it is published as a file
-            // change rather than a generic tool call.
             let path = completion
                 .and_then(|completion| completion.structured.as_ref())
                 .and_then(|structured| structured.get("path"))
@@ -1385,8 +1292,6 @@ fn tool_item(
             }
         }
         "fs_copy" => {
-            // A copy creates a new tree at the destination; the destination is the path
-            // the change is reported under.
             let path = completion
                 .and_then(|completion| completion.structured.as_ref())
                 .and_then(|structured| structured.get("destination"))
@@ -1402,13 +1307,6 @@ fn tool_item(
             }
         }
         "apply_patch" => {
-            // Codex publishes the parsed patch as the file-change list when the item starts
-            // and keeps it for the completed item, so a failed apply still lists the
-            // attempt. Phoenix follows that for the start event and prefers the committed
-            // delta reported by the tool when a later hunk failed, which keeps the
-            // completed list confined to changes that actually landed. Moves map onto a
-            // plain `update` entry carrying the source path; the exec item shape is the
-            // shared Codex one, so no extra fields are exposed here.
             let planned = apply_patch_changes(arguments);
             let changes = completion
                 .and_then(|completion| completion.structured.as_ref())
@@ -1512,9 +1410,6 @@ fn tool_item(
     ExecItem { id, details }
 }
 
-/// Planned file-change list for an `apply_patch` invocation, parsed from the patch text so
-/// the started and completed exec items carry the same Codex-shaped catalogue even before
-/// the tool reports back. Unparseable patches yield an empty list.
 fn apply_patch_changes(arguments: &Value) -> Vec<FileUpdateChange> {
     arguments
         .get("patch")
@@ -1613,7 +1508,6 @@ fn command_output_text(completion: &ToolCompletion) -> String {
     }
 }
 
-/// Human-readable vs JSONL output for one exec run.
 struct ExecOutput {
     json: bool,
     color: bool,
@@ -1789,9 +1683,6 @@ impl ExecOutput {
         }
     }
 
-    /// Print the accumulated turn diff to stderr when it changed and is non-empty, like Codex.
-    /// Empty updates (an inexact patch invalidated tracking) only update the remembered text,
-    /// so a later restored diff renders again. JSONL output carries no turn-diff item.
     fn turn_diff(&mut self, unified_diff: &str) {
         if self.json {
             return;
@@ -1825,7 +1716,6 @@ impl ExecOutput {
         self.human_error(message);
     }
 
-    /// An interrupted turn: Codex prints `turn interrupted`, emits no turn event, and exits 0.
     fn cancelled(&mut self) {
         if self.json {
             return;
@@ -1839,7 +1729,6 @@ impl ExecOutput {
         self.dim_line("turn interrupted");
     }
 
-    /// Stream-level unrecoverable error (no turn context), matching Codex's `error` event.
     fn stream_error(&mut self, message: &str) {
         if self.json {
             emit_json(&ExecEvent::Error {
@@ -1914,10 +1803,8 @@ mod tests {
     #[test]
     fn prompt_bytes_follow_codex_bom_handling() {
         assert_eq!(decode_prompt_bytes(b"hello").unwrap(), "hello");
-        // UTF-16LE BOM + "hi"
         let utf16le = [0xFF, 0xFE, b'h', 0x00, b'i', 0x00];
         assert_eq!(decode_prompt_bytes(&utf16le).unwrap(), "hi");
-        // UTF-16BE BOM + "hi"
         let utf16be = [0xFE, 0xFF, 0x00, b'h', 0x00, b'i'];
         assert_eq!(decode_prompt_bytes(&utf16be).unwrap(), "hi");
         assert!(decode_prompt_bytes(&[0xFF, 0xFE, 0x00, 0x00, 0x00]).is_err());
@@ -2030,8 +1917,6 @@ mod tests {
             r#"{"type":"item.completed","item":{"id":"call_3","type":"file_change","changes":[{"path":"sub/a.txt","kind":"add"}],"status":"completed"}}"#
         );
 
-        // A directory creation and a copy are workspace changes too, so they are published
-        // as file-change items rather than generic tool calls.
         let made = ToolCompletion {
             is_error: false,
             status: ToolCallStatus::Completed,
@@ -2069,8 +1954,6 @@ mod tests {
             r#"{"type":"item.completed","item":{"id":"call_6","type":"file_change","changes":[{"path":"b","kind":"add"}],"status":"completed"}}"#
         );
 
-        // apply_patch publishes the parsed patch as its file-change list at start, matching
-        // Codex; moves map onto the source path, so the `move_to` addition stays internal.
         let patch = concat!(
             "*** Begin Patch\n",
             "*** Add File: sub/new.txt\n",
@@ -2116,7 +1999,6 @@ mod tests {
             r#"{"type":"item.completed","item":{"id":"call_4","type":"file_change","changes":[{"path":"sub/new.txt","kind":"add"},{"path":"moved-from.txt","kind":"update"},{"path":"gone.txt","kind":"delete"}],"status":"completed"}}"#
         );
 
-        // A failing apply with no committed delta keeps the planned list and fails the item.
         let failed_patch =
             "*** Begin Patch\n*** Update File: note.txt\n@@\n-missing\n+never\n*** End Patch";
         let patch_failed = ToolCompletion {
@@ -2137,7 +2019,6 @@ mod tests {
             r#"{"type":"item.completed","item":{"id":"call_5","type":"file_change","changes":[{"path":"note.txt","kind":"update"}],"status":"failed"}}"#
         );
 
-        // A partially applied patch reports only the changes that landed.
         let partial = ToolCompletion {
             is_error: true,
             status: ToolCallStatus::Failed,
@@ -2158,7 +2039,6 @@ mod tests {
             r#"{"type":"item.completed","item":{"id":"call_6","type":"file_change","changes":[{"path":"sub/new.txt","kind":"add"}],"status":"failed"}}"#
         );
 
-        // An unparseable patch has no planned changes to publish.
         let started = tool_item(
             "call_7",
             "apply_patch",
@@ -2171,7 +2051,6 @@ mod tests {
             r#"{"type":"item.started","item":{"id":"call_7","type":"file_change","changes":[],"status":"in_progress"}}"#
         );
 
-        // A command rejected before running reports Codex's `declined` status.
         let command_args = json!({"program": "cargo", "args": ["test", "--workspace"]});
         let denied = ToolCompletion {
             is_error: true,
@@ -2186,8 +2065,6 @@ mod tests {
             r#"{"type":"item.completed","item":{"id":"call_8","type":"command_execution","command":"cargo test --workspace","aggregated_output":"tool call was denied by the operator","exit_code":null,"status":"declined"}}"#
         );
 
-        // Codex's item schema has no aborted state: an interrupted call reports failed with the
-        // Codex abort output.
         let aborted = ToolCompletion {
             is_error: true,
             status: ToolCallStatus::Aborted,
@@ -2262,14 +2139,12 @@ mod tests {
         apply_security_flags(&mut config, &exec_args(Some(SandboxMode::ReadOnly), false));
         assert!(config.security.read_only);
 
-        // workspace-write cannot re-enable writes once read_only is set.
         apply_security_flags(
             &mut config,
             &exec_args(Some(SandboxMode::WorkspaceWrite), false),
         );
         assert!(config.security.read_only);
 
-        // danger-full-access does not grant bypass by itself.
         apply_security_flags(
             &mut config,
             &exec_args(Some(SandboxMode::DangerFullAccess), false),
@@ -2311,22 +2186,18 @@ mod tests {
             prompt: prompt.map(str::to_string),
         };
 
-        // `resume --last "fix this"` treats the positional as the prompt.
         let (session, prompt) = split_resume_positionals(&resume(Some("fix this"), true, None));
         assert_eq!(session, None);
         assert_eq!(prompt.as_deref(), Some("fix this"));
 
-        // `resume --last` alone has neither.
         let (session, prompt) = split_resume_positionals(&resume(None, true, None));
         assert_eq!(session, None);
         assert_eq!(prompt, None);
 
-        // Explicit session id plus prompt is untouched.
         let (session, prompt) = split_resume_positionals(&resume(Some("thr_1"), false, Some("go")));
         assert_eq!(session.as_deref(), Some("thr_1"));
         assert_eq!(prompt.as_deref(), Some("go"));
 
-        // `resume --last thr_1` keeps the id when a second positional follows.
         let (session, prompt) = split_resume_positionals(&resume(Some("thr_1"), true, Some("go")));
         assert_eq!(session.as_deref(), Some("thr_1"));
         assert_eq!(prompt.as_deref(), Some("go"));
@@ -2374,7 +2245,6 @@ mod tests {
             }
         );
 
-        // No mode at all: Codex's guidance message.
         let error = review_target(&review(false, None, None, None, None)).unwrap_err();
         assert!(
             error.to_string().contains("Specify --uncommitted"),
@@ -2384,14 +2254,12 @@ mod tests {
 
     #[test]
     fn unsupported_flags_fail_loudly() {
-        // `--image` and `-c/--config` are implemented now, so nothing is rejected outright.
         let mut args = exec_args(None, false);
         args.images.push(PathBuf::from("shot.png"));
         assert!(reject_unsupported(&args).is_ok());
         let mut args = exec_args(None, false);
         args.config_overrides.push("model=x".into());
         assert!(reject_unsupported(&args).is_ok());
-        // --output-schema is implemented and must no longer be rejected.
         assert!(reject_unsupported(&exec_args(None, false)).is_ok());
     }
 
@@ -2414,11 +2282,9 @@ mod tests {
             other => panic!("expected an image part, got {other:?}"),
         }
 
-        // A non-image file is rejected instead of being dropped.
         let text = dir.path().join("notes.txt");
         std::fs::write(&text, "hello").unwrap();
         assert!(load_images(&[text]).is_err());
-        // A missing file is an error too.
         assert!(load_images(&[dir.path().join("missing.png")]).is_err());
     }
 
@@ -2503,7 +2369,6 @@ mod tests {
             .create_thread(alpha, Some("alpha work"), Some("C:\\workspace\\a"))
             .await
             .unwrap();
-        // datetime('now') has second precision; separate the threads so --last is deterministic.
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         let beta = ThreadId::new();
         store
@@ -2511,7 +2376,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Prefixed id and bare uuid both resolve.
         let by_id = resolve_thread(&store, Some(&alpha.to_string()), false, true)
             .await
             .unwrap();
@@ -2521,20 +2385,16 @@ mod tests {
             .unwrap();
         assert_eq!(by_uuid.id, alpha.to_string());
 
-        // Title lookup.
         let by_title = resolve_thread(&store, Some("beta work"), false, true)
             .await
             .unwrap();
         assert_eq!(by_title.id, beta.to_string());
 
-        // --last with --all picks the newest session.
         let last = resolve_thread(&store, None, true, true).await.unwrap();
         assert_eq!(last.id, beta.to_string());
 
-        // Without --all, sessions are filtered to this workspace, which matches neither.
         assert!(resolve_thread(&store, None, true, false).await.is_err());
 
-        // Unknown references fail with a clear error.
         assert!(resolve_thread(&store, Some("missing"), false, true)
             .await
             .is_err());

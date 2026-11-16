@@ -1,42 +1,20 @@
-//! Judgment: the decision about what a signal deserves.
-//!
-//! Three judges exist, and they are three because they answer for three different
-//! failures. **Policy** decided without any model: the signal's kind and severity
-//! alone determine the verdict, and its account of itself is short. **Heuristic**
-//! reads the signal's context and the learned sensitivity and maps them through a
-//! fixed table — cheap, inspectable, and the default. **Model** asks the configured
-//! LLM for a verdict and a draft, and is optional.
-//!
-//! The safety rule is structural, not prompt-shaped: whatever the model returns, the
-//! engine clamps it. A model verdict can lower a severity, never raise one. A model
-//! proposal is clamped to its kind's tier ceiling when it becomes a [`Proposal`]. A
-//! verdict of `Act` that the policy cannot honour becomes `Ask` — a card, not an
-//! action. The model advises; the structure decides.
-
 use crate::evidence::{EvidenceItem, EvidenceTrail};
 use crate::feedback::SensitivityModel;
 use crate::item::{Proposal, ProposalKind, Proposals, ReversibilityTier};
 use crate::signal::{Severity, Signal, SignalKind};
 use serde::{Deserialize, Serialize};
 
-/// What judgment decided a signal deserves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
-    /// Nothing the user needs. The signal is recorded and the brief may mention it.
     Ignore,
-    /// Keep it quiet: a card the user sees when they look, no notification.
     Note,
-    /// A card with a proposal, worth looking at soon.
     Suggest,
-    /// A card asking for permission or a decision.
     Ask,
-    /// Execute the proposal now, within the autonomous bounds.
     Act,
 }
 
 impl Verdict {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Verdict::Ignore => "ignore",
@@ -47,7 +25,6 @@ impl Verdict {
         }
     }
 
-    /// Parse the wire name, refusing everything else.
     pub fn parse(value: &str) -> Option<Verdict> {
         match value {
             "ignore" => Some(Verdict::Ignore),
@@ -60,20 +37,15 @@ impl Verdict {
     }
 }
 
-/// Who produced the judgment, recorded on the item so the user can see it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Judge {
-    /// The signal's kind and severity alone.
     Policy,
-    /// The fixed heuristic table.
     Heuristic,
-    /// The configured model, clamped by the structure.
     Model,
 }
 
 impl Judge {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Judge::Policy => "policy",
@@ -83,33 +55,18 @@ impl Judge {
     }
 }
 
-/// The outcome of judgment.
 #[derive(Debug, Clone)]
 pub struct Judgment {
-    /// What the signal deserves.
     pub verdict: Verdict,
-    /// The severity to write on the card. Never above the signal's own.
     pub severity: Severity,
-    /// The headline.
     pub title: String,
-    /// The body.
     pub body: String,
-    /// Why the judgment reached this — the account of itself the user reads.
     pub rationale: String,
-    /// The proposals, already clamped to their kind ceilings.
     pub proposals: Proposals,
-    /// Who decided.
     pub judged_by: Judge,
-    /// The evidence trail the judgment stands on. Never empty: a judgment
-    /// without evidence is a hunch, and hunches do not become cards.
     pub evidence: EvidenceTrail,
 }
 
-/// The model-backed judge as the host provides it.
-///
-/// The engine hands over a fully-assembled prompt and expects the model's reply —
-/// the whole reply, fences and all. Parsing, clamping and the fallback to the
-/// heuristic stay inside this crate, where they can be tested.
 pub type ModelCall = std::sync::Arc<
     dyn Fn(
             String,
@@ -119,7 +76,6 @@ pub type ModelCall = std::sync::Arc<
         + Sync,
 >;
 
-/// The JSON shape the model is asked for.
 #[derive(Debug, Deserialize)]
 struct ModelVerdict {
     verdict: String,
@@ -135,7 +91,6 @@ struct ModelVerdict {
     proposals: Vec<ModelProposal>,
 }
 
-/// The JSON shape of one model proposal.
 #[derive(Debug, Deserialize)]
 struct ModelProposal {
     kind: String,
@@ -147,17 +102,9 @@ struct ModelProposal {
     args: serde_json::Value,
 }
 
-/// The heuristic judge.
 pub struct HeuristicJudge;
 
 impl HeuristicJudge {
-    /// Judge a signal from its kind, its context and what has been learned.
-    ///
-    /// The table is small on purpose. Repetition is the one feature it weighs: a
-    /// failing run seen for the first time is a suggestion, the third card about
-    /// the same failing run asks for a decision, because by then the user's real
-    /// choices are "fix it", "mute it" or "let it keep failing" — all of which are
-    /// decisions.
     pub fn judge(signal: &Signal, sensitivity: &SensitivityModel, repeat_count: u32) -> Judgment {
         let weight = sensitivity.weight(signal.kind);
         let mut judgment = match signal.kind {
@@ -348,8 +295,6 @@ impl HeuristicJudge {
             }
         };
         if weight >= 1.3 && judgment.verdict == Verdict::Note {
-            // A kind the user consistently accepts has earned the bump from a quiet
-            // note to a suggestion.
             judgment.verdict = Verdict::Suggest;
             judgment
                 .rationale
@@ -399,9 +344,6 @@ impl HeuristicJudge {
     }
 }
 
-/// The evidence any judgment about a signal starts with: the signal itself,
-/// weighted by its severity. The trail grows as watches, insights and
-/// predictions reinforce it.
 fn evidence_for_signal(signal: &Signal) -> EvidenceTrail {
     let mut trail = EvidenceTrail::new();
     let weight = match signal.severity {
@@ -418,12 +360,6 @@ fn evidence_for_signal(signal: &Signal) -> EvidenceTrail {
     trail
 }
 
-/// Build the prompt the model judge receives.
-///
-/// The prompt carries the signal, the sensitivity the agent has learned, the recent
-/// history so the model does not re-raise what was already declined, and the rules
-/// it is bound by. The rules are restated in the prompt for the model's benefit and
-/// enforced in code regardless of what the model says.
 pub fn build_model_prompt(
     signal: &Signal,
     sensitivity: &SensitivityModel,
@@ -439,9 +375,6 @@ pub fn build_model_prompt(
     )
 }
 
-/// The full prompt, including what the engine has come to believe about the
-/// installation. The insights are context for the model's advice only — the
-/// structural clamps run in code afterwards, whatever the model says.
 pub fn build_model_prompt_with_context(
     signal: &Signal,
     sensitivity: &SensitivityModel,
@@ -490,7 +423,6 @@ pub fn build_model_prompt_with_context(
     )
 }
 
-/// A one-line account of what has been learned, for the prompt.
 fn sensitivity_summary(sensitivity: &SensitivityModel) -> String {
     if sensitivity.kinds.is_empty() {
         return "(no decisions recorded yet)".into();
@@ -505,11 +437,6 @@ fn sensitivity_summary(sensitivity: &SensitivityModel) -> String {
     parts.join("; ")
 }
 
-/// Parse the model's reply into a clamped judgment.
-///
-/// Anything the model may not do — raise a severity, propose an unknown kind, end
-/// in `act` for an ineligible kind — is clamped or refused here, and the fallback
-/// for an unparseable reply is the heuristic judgment, never silence.
 pub fn parse_model_verdict(
     reply: &str,
     signal: &Signal,
@@ -524,16 +451,12 @@ pub fn parse_model_verdict(
     let Some(verdict) = Verdict::parse(&parsed.verdict) else {
         return fallback;
     };
-    // The model may quiet a signal, never raise it.
     let severity = parsed
         .severity
         .as_deref()
         .and_then(Severity::parse)
         .map(|severity| severity.min(signal.severity))
         .unwrap_or(signal.severity);
-    // An `act` for an ineligible kind becomes an `ask`. The eligibility check runs
-    // again in the engine against the operator's autonomous mode; this is the
-    // model-side half of the clamp.
     let verdict = if verdict == Verdict::Act && !signal.kind.autonomous_eligible() {
         Verdict::Ask
     } else {
@@ -599,7 +522,6 @@ fn kind_label(kind: ProposalKind) -> &'static str {
     }
 }
 
-/// Strip one Markdown fence, tolerating prose the model added around the JSON.
 fn strip_fences(reply: &str) -> String {
     let trimmed = reply.trim();
     if let Some(start) = trimmed.find('{') {
@@ -684,8 +606,6 @@ mod tests {
             ]
         })
         .to_string();
-        // RunCompleted is not autonomous-eligible and the model tried to raise
-        // the severity to urgent over an Info signal. Both are clamped.
         let judgment = parse_model_verdict(
             &reply,
             &signal(SignalKind::RunCompleted),

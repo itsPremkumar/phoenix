@@ -1,7 +1,3 @@
-//! Axum HTTP Router for `phoenix.graph.engine` Plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.graph.engine/v1/*`.
-
 use axum::http::StatusCode;
 use axum::{
     extract::{Query, State},

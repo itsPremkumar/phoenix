@@ -1,5 +1,3 @@
-//! Model helpers: cost calculation over the shared model types.
-
 use phoenix_agent_types::JsNumber;
 
 pub use phoenix_agent_types::ai::thinking_levels::{
@@ -15,7 +13,6 @@ pub struct CostOverrides {
     pub cache_write: Option<f64>,
 }
 
-/// Compute and write the cost breakdown in place on `usage.cost`.
 pub fn calculate_cost(model: &Model, usage: &mut Usage, overrides: Option<&CostOverrides>) {
     usage.cost = calculate_cost_values(model, usage, overrides);
 }
@@ -29,7 +26,6 @@ pub fn calculate_cost_values(
     let cache_write_cost = overrides
         .and_then(|overrides| overrides.cache_write)
         .unwrap_or_else(|| model.cost.cache_write.as_f64());
-    // Token counts sit far below f64's 2^53 exact-integer range; the cost math is f64 by design.
     #[allow(clippy::cast_precision_loss)]
     let input = (model.cost.input.as_f64() / 1_000_000.0) * usage.input as f64;
     #[allow(clippy::cast_precision_loss)]

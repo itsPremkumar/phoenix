@@ -1,7 +1,3 @@
-//! Axum router for `phoenix.channels.core` plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.channels.core/v1/*`.
-
 use axum::{
     response::{IntoResponse, Response},
     routing::get,

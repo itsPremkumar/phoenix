@@ -1,80 +1,26 @@
-//! The Letta layer's own tables, expressed in SurrealQL.
-//!
-//! Phoenix's storage crate owns the core schema — threads, messages, runs, memory
-//! records. This module owns the tables the Letta layer adds, and nothing else. The
-//! two sets live in the same database and never collide: the tables here are named
-//! for what they hold, and the core's tables are named for what they hold too.
-//!
-//! # Why this layer owns its own schema
-//!
-//! The core schema is being ported from SQLite one repository at a time, and that
-//! port is somebody else's work. A layer that added its tables to the core schema
-//! would be editing a file that is being edited right now, and the two changes would
-//! collide on every merge.
-//!
-//! SurrealDB does not need them to be in one place. A table is a table wherever it is
-//! declared, and the engine enforces the same rules on all of them. So this layer
-//! declares what it needs, applies it on open, and leaves the core alone.
-//!
-//! # Idempotence
-//!
-//! Every statement is written so that applying it to an existing database is a
-//! no-op. The schema is applied on every open, and applying it must never destroy
-//! data.
-//!
-//! # Record identity
-//!
-//! A memory block is identified by the triple *(owner, scope, label)*, and nothing
-//! else. The record id is a digest of that triple, so a block can be fetched directly
-//! without a scan, and two owners never collide on the same label. The triple is
-//! also stored as fields, because a query that filters on it must not have to
-//! re-derive it from the id.
-
-/// The analyzer used by the full-text indexes.
-///
-/// It is the same analyzer the core schema declares: `blank` and `class` tokenize,
-/// `lowercase` and `ascii` fold. Declaring it again is safe — `IF NOT EXISTS` makes
-/// the statement a no-op when the core has already created it — and it means the
-/// layer works even when it is opened against a database the core has not touched.
 pub const ANALYZER: &str = "phoenix_prose";
 
-/// The vector dimension Phoenix's local embedder produces.
 pub const EMBEDDING_DIMENSION: usize = 384;
 
-/// The table holding memory blocks.
 pub const BLOCK_TABLE: &str = "memory_block";
-/// The table holding the revision history of a memory block.
 pub const BLOCK_REVISION_TABLE: &str = "memory_block_revision";
-/// The table holding the projected memory filesystem.
 pub const MEMFS_FILE_TABLE: &str = "memfs_file";
-/// The table holding the commit history of the memory repository.
 pub const MEMFS_COMMIT_TABLE: &str = "memfs_commit";
-/// The table holding subagent definitions.
 pub const SUBAGENT_TABLE: &str = "subagent_definition";
-/// The table holding custom command definitions.
 pub const COMMAND_TABLE: &str = "command_definition";
-/// The table holding the searchable projection of a message.
 pub const MESSAGE_SEARCH_TABLE: &str = "message_search";
-/// The table holding the embedding of a message.
 pub const MESSAGE_SEARCH_VECTOR_TABLE: &str = "message_search_vector";
-/// The table holding a dreaming run.
 pub const DREAM_RUN_TABLE: &str = "dream_run";
-/// The table holding a proposal a dreaming run produced.
 pub const DREAM_PROPOSAL_TABLE: &str = "dream_proposal";
-/// The table holding an installed mod.
 pub const MOD_TABLE: &str = "mod_manifest";
-/// The table holding the mod event ledger.
 pub const MOD_EVENT_TABLE: &str = "mod_event";
 
-/// The statements that create the schema, in dependency order.
 pub const SCHEMA: &[&str] = &[
-    // ---------------------------------------------------------------- analyzers
     r#"
     DEFINE ANALYZER IF NOT EXISTS phoenix_prose
         TOKENIZERS blank, class
         FILTERS lowercase, ascii
     "#,
-    // ------------------------------------------------------------- memory blocks
     r#"
     DEFINE TABLE IF NOT EXISTS memory_block SCHEMAFULL
         CHANGEFEED 7d
@@ -95,7 +41,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_block_scope ON TABLE memory_block FIELDS owner_id, scope;
     DEFINE INDEX IF NOT EXISTS memory_block_label ON TABLE memory_block FIELDS owner_id, scope, label;
     "#,
-    // ------------------------------------------------------- block revision history
     r#"
     DEFINE TABLE IF NOT EXISTS memory_block_revision SCHEMAFULL
         CHANGEFEED 30d
@@ -113,7 +58,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_block_revision_lookup
         ON TABLE memory_block_revision FIELDS owner_id, scope, label, version;
     "#,
-    // ------------------------------------------------------- the memory filesystem
     r#"
     DEFINE TABLE IF NOT EXISTS memfs_file SCHEMAFULL
         CHANGEFEED 7d
@@ -144,7 +88,6 @@ pub const SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS memfs_commit_lookup ON TABLE memfs_commit FIELDS owner_id, scope, created_at;
     "#,
-    // ------------------------------------------------------------ subagent definitions
     r#"
     DEFINE TABLE IF NOT EXISTS subagent_definition SCHEMAFULL
         CHANGEFEED 30d
@@ -169,7 +112,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS subagent_definition_scope
         ON TABLE subagent_definition FIELDS owner_id, scope, name;
     "#,
-    // ---------------------------------------------------------- command definitions
     r#"
     DEFINE TABLE IF NOT EXISTS command_definition SCHEMAFULL
         CHANGEFEED 30d
@@ -188,7 +130,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS command_definition_scope
         ON TABLE command_definition FIELDS owner_id, scope, name;
     "#,
-    // -------------------------------------------------------------- message search
     r#"
     DEFINE TABLE IF NOT EXISTS message_search SCHEMAFULL
         CHANGEFEED 7d
@@ -237,7 +178,6 @@ pub const SCHEMA: &[&str] = &[
         FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // ------------------------------------------------------------------- dreaming
     r#"
     DEFINE TABLE IF NOT EXISTS dream_run SCHEMAFULL
         CHANGEFEED 30d
@@ -276,7 +216,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS dream_proposal_run ON TABLE dream_proposal FIELDS run_id, state;
     DEFINE INDEX IF NOT EXISTS dream_proposal_scope ON TABLE dream_proposal FIELDS owner_id, scope, state;
     "#,
-    // ----------------------------------------------------------------------- mods
     r#"
     DEFINE TABLE IF NOT EXISTS mod_manifest SCHEMAFULL
         CHANGEFEED 30d
@@ -313,7 +252,6 @@ pub const SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// Every statement, in the order they must be applied.
 pub fn all_statements() -> Vec<&'static str> {
     SCHEMA.to_vec()
 }

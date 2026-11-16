@@ -1,18 +1,3 @@
-//! Structural noise removal for `web_scrape`, genericized from insight_forge's
-//! `html_content_cleaner`.
-//!
-//! insight_forge's cleaner was tuned for one Portuguese SMB site: it dropped
-//! lines containing `FORMULÁRIO`, `Nome:`, `Telefone:`, `Privacidade`, and so
-//! on. Those string matches would delete legitimate content on an arbitrary
-//! site, so none of them survive here. What remains is language-agnostic and
-//! structural: remove `<script>`/`<style>` blocks and inline event handlers
-//! (their source otherwise leaks as body text), strip HTML comments, decode the
-//! common entities, and tidy whitespace.
-//!
-//! Image and link URLs are never touched. The whole point of the tool is that
-//! images survive as markdown references the agent can vision on demand, so
-//! there is deliberately no URL-stripping phase here.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -31,9 +16,6 @@ static INLINE_WS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]{2,}").un
 static HTML_ENTITY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&[a-zA-Z]+;|&#[0-9]+;|&#x[0-9a-fA-F]+;").unwrap());
 
-/// Remove script/style blocks, inline event handlers, and HTML comments from
-/// `html`. Structural only: real element text is untouched, and no `src`/`href`
-/// is rewritten or removed.
 pub fn strip_noise(html: &str) -> String {
     let mut out = SCRIPT_BLOCK.replace_all(html, "").to_string();
     out = STYLE_BLOCK.replace_all(&out, "").to_string();
@@ -42,16 +24,10 @@ pub fn strip_noise(html: &str) -> String {
     out
 }
 
-/// Collapse three-or-more consecutive newlines to a single blank-line separator
-/// and trim the ends. Run on converted markdown to tidy the spacing left around
-/// removed blocks.
 pub fn collapse_blank_lines(text: &str) -> String {
     BLANK_LINES.replace_all(text.trim(), "\n\n").to_string()
 }
 
-/// Decode the handful of HTML entities that actually show up in body text.
-/// Unknown entities collapse to a space rather than being left as raw `&…;`
-/// noise.
 pub fn decode_html_entities(text: &str) -> String {
     HTML_ENTITY
         .replace_all(text, |caps: &regex::Captures| {
@@ -69,10 +45,6 @@ pub fn decode_html_entities(text: &str) -> String {
         .to_string()
 }
 
-/// Reduce `html` to plain text: strip noise, drop every remaining tag, decode
-/// entities, NFC-normalize, collapse inline whitespace, and drop blank lines.
-/// Used for the `text` output format; the markdown path uses the htmd converter
-/// instead.
 pub fn to_plain_text(html: &str) -> String {
     let stripped = strip_noise(html);
     let no_tags = HTML_TAG.replace_all(&stripped, " ").to_string();

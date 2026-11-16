@@ -1,8 +1,3 @@
-//! Durable Workflow DAG Engine.
-//!
-//! Provides write-ahead state transitions, worker lease tracking with 30s TTL,
-//! idempotency guarantees, and checkpoint recovery across agent crashes.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,8 +37,8 @@ impl WorkerLease {
 
 pub struct DurableWorkflowManager {
     tasks: HashMap<String, TaskNode>,
-    leases: HashMap<String, WorkerLease>, // Task ID -> Lease
-    idempotency_registry: HashMap<String, String>, // Idempotency Key -> Task ID
+    leases: HashMap<String, WorkerLease>,
+    idempotency_registry: HashMap<String, String>,
 }
 
 impl Default for DurableWorkflowManager {
@@ -61,10 +56,8 @@ impl DurableWorkflowManager {
         }
     }
 
-    /// Submits a new task node with an idempotency guarantee.
     pub fn submit_task(&mut self, mut task: TaskNode) -> Result<String, String> {
         if let Some(existing_task_id) = self.idempotency_registry.get(&task.idempotency_key) {
-            // Already submitted! Return existing task ID safely.
             return Ok(existing_task_id.clone());
         }
 
@@ -76,7 +69,6 @@ impl DurableWorkflowManager {
         Ok(task_id)
     }
 
-    /// Acquires an exclusive lease on a ready task for an agent worker.
     pub fn acquire_task_lease(
         &mut self,
         task_id: &str,
@@ -108,7 +100,6 @@ impl DurableWorkflowManager {
         Ok(lease)
     }
 
-    /// Sends a heartbeat to extend the worker's active lease.
     pub fn heartbeat(
         &mut self,
         task_id: &str,
@@ -128,7 +119,6 @@ impl DurableWorkflowManager {
         Ok(())
     }
 
-    /// Records a durable checkpoint during task execution.
     pub fn checkpoint_task(&mut self, task_id: &str, snapshot: Value) -> Result<(), String> {
         let task = self
             .tasks
@@ -140,7 +130,6 @@ impl DurableWorkflowManager {
         Ok(())
     }
 
-    /// Completes a task successfully and releases the worker lease.
     pub fn complete_task(&mut self, task_id: &str) -> Result<(), String> {
         let task = self
             .tasks
@@ -153,7 +142,6 @@ impl DurableWorkflowManager {
         Ok(())
     }
 
-    /// Reaps expired leases from stalled or killed workers.
     pub fn reap_stalled_tasks(&mut self) -> Vec<String> {
         let mut expired_tasks = Vec::new();
 

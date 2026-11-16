@@ -1,5 +1,3 @@
-//! Assistant compatibility mappings over Phoenix conversations and runs.
-
 use crate::assistants::{AssistantCompatRow, CompatRunRow, CompatThreadRow};
 use async_trait::async_trait;
 use phoenix_core::Result;

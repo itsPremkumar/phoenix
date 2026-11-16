@@ -1,20 +1,3 @@
-//! The generic webhook channel.
-//!
-//! This is the cheapest way to add a channel that is not one of the built-in ones. An
-//! operator points a service at `POST /api/channels/webhook/{channel_id}`, Phoenix runs
-//! the message as a turn, and the reply is posted back to a configured URL.
-//!
-//! It is not a consolation prize. A webhook channel is enough for a chat system, an
-//! issue tracker, a CI system or a home-automation service, and it costs one adapter
-//! instead of a provider's whole API surface.
-//!
-//! # The signature
-//!
-//! The request body is signed with an HMAC-SHA256 over the raw body, using the
-//! channel's secret. The header is `X-Phoenix-Signature: sha256=<hex>`. A request
-//! without a valid signature is refused **before** the body is read, so a stranger
-//! cannot make the agent do work.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -25,20 +8,16 @@ use sha2::Sha256;
 use crate::manager::{ChannelAdapter, ChannelError, ChannelHealth, ChannelTarget};
 use crate::{DeliveryReceipt, InboundMessage, OutboundMessage};
 
-/// The signature header.
 pub const SIGNATURE_HEADER: &str = "x-phoenix-signature";
 
-/// The generic webhook adapter.
 pub struct WebhookAdapter {
     id: String,
     secret: String,
-    /// Where the reply is posted.
     callback_url: Option<String>,
     client: reqwest::Client,
 }
 
 impl WebhookAdapter {
-    /// Build an adapter.
     pub fn new(
         id: impl Into<String>,
         secret: impl Into<String>,
@@ -52,7 +31,6 @@ impl WebhookAdapter {
         }
     }
 
-    /// The signature of a body.
     pub fn sign(&self, body: &[u8]) -> String {
         let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes())
             .expect("an HMAC key accepts any length");
@@ -60,10 +38,6 @@ impl WebhookAdapter {
         format!("sha256={:x}", mac.finalize().into_bytes())
     }
 
-    /// Whether a signature matches a body.
-    ///
-    /// The comparison is constant-time: a timing difference would leak the expected
-    /// signature one byte at a time.
     pub fn verify(&self, body: &[u8], signature: &str) -> bool {
         let expected = self.sign(body);
         let provided = signature.trim();
@@ -81,8 +55,6 @@ impl WebhookAdapter {
 #[async_trait]
 impl ChannelAdapter for WebhookAdapter {
     fn id(&self) -> &'static str {
-        // The id is dynamic, so the trait's `&'static str` cannot carry it. The manager
-        // keys the adapter by the configured id instead.
         "webhook"
     }
 
@@ -156,9 +128,6 @@ impl ChannelAdapter for WebhookAdapter {
     }
 }
 
-/// Parse a webhook body into an inbound message.
-///
-/// The body is `{"chat_id": "...", "text": "...", "sender_id": "..."}`.
 pub fn parse_body(channel: &str, body: &Value) -> Option<InboundMessage> {
     let chat_id = body
         .get("chat_id")
@@ -212,7 +181,6 @@ pub fn parse_body(channel: &str, body: &Value) -> Option<InboundMessage> {
     })
 }
 
-/// The adapter, ready to register.
 pub fn adapter(
     id: impl Into<String>,
     secret: impl Into<String>,
@@ -263,7 +231,6 @@ mod tests {
         assert!(matches!(health, ChannelHealth::Unavailable { .. }));
     }
 
-    /// A tiny blocking helper, so the test does not need an async runtime.
     fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

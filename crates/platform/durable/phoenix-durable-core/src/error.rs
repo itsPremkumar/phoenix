@@ -1,5 +1,3 @@
-//! Error types for the durable harness.
-
 use thiserror::Error;
 
 #[derive(Debug, Error)]

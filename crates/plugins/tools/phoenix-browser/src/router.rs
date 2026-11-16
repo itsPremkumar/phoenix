@@ -1,8 +1,3 @@
-//! Browser Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Browser automation:
-//! `/api/plugins/phoenix.browser.core/v1/*`
-
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};

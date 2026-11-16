@@ -1,10 +1,3 @@
-//! Phoenix domain core.
-//!
-//! This crate is intentionally dependency-light: it contains identifiers, errors, messages,
-//! model descriptors, execution state machines, budgets, events and tool contracts. It has no
-//! knowledge of HTTP, SQL, providers or UI, which keeps the dependency graph acyclic and makes
-//! the domain testable in isolation.
-
 pub mod agent;
 pub mod audit;
 pub mod budget;
@@ -46,12 +39,10 @@ pub use workforce::{
     MAX_MESSAGE_CHARS,
 };
 
-/// Sink for execution events. Implementations must be non-blocking and must not panic.
 pub trait EventSink: Send + Sync + 'static {
     fn emit(&self, event: PhoenixEvent);
 }
 
-/// Sink that discards everything. Useful for tests and for headless workers that do not record.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopEventSink;
 
@@ -59,5 +50,4 @@ impl EventSink for NoopEventSink {
     fn emit(&self, _event: PhoenixEvent) {}
 }
 
-/// Crate version, surfaced by the health endpoint.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -1,7 +1,3 @@
-//! Lifecycle-owned WorkSource polling over the existing durable source cursor.
-//! No listener, credentials, or parallel database are owned here. A failed
-//! poll's triggers are ignored, and a failed intake never advances the cursor.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -54,7 +50,6 @@ impl SourceRegistration {
         let mut config = self.config.clone();
         config["scope_observes_all"] = json!(scope.observes_all);
         config["admission_cells"] = json!(part.cells);
-        // Allowed-user proposals are not automatically merged into host policy.
         let source = Source {
             id: self.source.id().into(),
             kind: self.kind.clone(),
@@ -69,8 +64,6 @@ impl SourceRegistration {
         coordinator.repo().upsert_source(&source).await
     }
 
-    /// One bounded real poll -> gate -> eval/worker-input -> cursor pass.
-    /// Return the number of source triggers processed, not a delivery claim.
     pub async fn run_once(&self, coordinator: &SuperagentCoordinator) -> Result<usize, String> {
         let Some(source) = coordinator.repo().get_source(self.source.id()).await? else {
             return Err("source was not initialized".into());

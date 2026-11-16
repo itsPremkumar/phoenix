@@ -1,17 +1,3 @@
-//! The goal-driven autopilot.
-//!
-//! Once a goal is enrolled, this engine drives it end to end: a tool-using
-//! recon turn grounds a brief, a tool-less planner turn decomposes the goal
-//! into a cycle-checked task DAG, staffing reuses or creates bots and starts
-//! a swarm, and the supervision loop watches the scheduler — repairing
-//! exhausted tasks with rotated strategy, completing the goal when its own
-//! integrity contract is satisfied, and failing honestly when the repair
-//! budget is spent.
-//!
-//! The engine never executes a task itself and never widens a tool or
-//! permission surface. Execution stays with the task scheduler and the agent
-//! runtime; the engine only feeds and watches them. Every loop is bounded.
-
 pub mod capability;
 pub mod intake;
 pub mod staff;
@@ -35,12 +21,9 @@ use phoenix_agent::AgentRunner;
 use phoenix_storage_surrealdb::autopilot::{stage_is_terminal, AutopilotGoalRow};
 use supervise::{GoalObservation, SupervisionAction, SupervisionPolicy, TaskObservation};
 
-/// The most recon + planning rounds one goal may consume before it fails.
 const MAX_INTAKE_ATTEMPTS: i64 = 4;
-/// The most staffing retries before the engine continues without staffing.
 const MAX_STAFFING_ATTEMPTS: i64 = 3;
 
-/// Everything the engine needs, built once at serve time.
 pub struct GoalEngineParams {
     pub config: Config,
     pub store: Arc<Store>,
@@ -49,12 +32,10 @@ pub struct GoalEngineParams {
     pub conversations: Arc<dyn ConversationRepository>,
     pub contracts: Option<Arc<dyn GoalContractRepository>>,
     pub agent: AgentRunner,
-    /// The tool names the registry serves; captured at build time.
     pub tool_names: Vec<String>,
     pub toolsets: Vec<String>,
 }
 
-/// One goal's staffing outcome, for events and status.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct StaffingReport {
     pub reused_bots: Vec<String>,
@@ -64,7 +45,6 @@ pub struct StaffingReport {
     pub note: Option<String>,
 }
 
-/// Rollup the API status route serves.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EngineStatus {
     pub running: bool,
@@ -85,7 +65,6 @@ pub struct GoalEngine {
     tool_names: Vec<String>,
     toolsets: Vec<String>,
     manifest: Mutex<Option<(CapabilityManifest, std::time::Instant)>>,
-    /// Consecutive same-observation ticks per goal, for stall detection.
     idle_ticks: Mutex<HashMap<String, (u32, String)>>,
     status: Mutex<EngineStatus>,
 }
@@ -126,8 +105,6 @@ impl GoalEngine {
         }
     }
 
-    /// Enroll an existing goal. The goal must be draft or planning with no
-    /// tasks yet — the engine owns planning from a clean slate.
     pub async fn enroll(
         &self,
         goal_id: &str,
@@ -154,19 +131,16 @@ impl GoalEngine {
         self.store.autopilot_enroll(goal_id, owner_id, mode).await
     }
 
-    /// Stop driving a goal. The goal itself is untouched.
     pub async fn unenroll(&self, goal_id: &str) -> Result<()> {
         self.store.autopilot_unenroll(goal_id).await
     }
 
-    /// The current engine status and every enrollment row.
     pub async fn status(&self) -> EngineStatus {
         let mut status = self.status.lock().await.clone();
         status.goals = self.store.autopilot_list(200).await.unwrap_or_default();
         status
     }
 
-    /// The capability manifest, refreshed at most every 60 seconds.
     pub async fn capabilities(&self) -> Result<CapabilityManifest> {
         let mut cached = self.manifest.lock().await;
         if let Some((manifest, collected_at)) = cached.as_ref() {
@@ -185,16 +159,12 @@ impl GoalEngine {
         Ok(manifest)
     }
 
-    /// Run one supervision tick. Errors are logged and surfaced in the
-    /// status, never fatal: the loop outlives a bad tick.
     pub async fn tick(&self) {
         let mut status = self.status.lock().await;
         status.ticks += 1;
         status.last_tick_at = Some(chrono::Utc::now().to_rfc3339());
         drop(status);
 
-        // The fleet kill switch freezes the engine exactly like it freezes
-        // task claims: no stage advances until it is disengaged.
         match self.store.kill_switch_active().await {
             Ok(true) => {
                 let mut status = self.status.lock().await;
@@ -235,7 +205,6 @@ impl GoalEngine {
         status.last_tick_note = None;
     }
 
-    /// Spawn the engine loop under a cancellation token.
     pub fn spawn(self: &Arc<Self>, cancellation: CancellationToken) -> tokio::task::JoinHandle<()> {
         let engine = Arc::clone(self);
         let tick_seconds = self.config.autonomy.tick_seconds.clamp(2, 600);
@@ -256,7 +225,6 @@ impl GoalEngine {
         })
     }
 
-    /// Advance one goal by at most one stage transition.
     async fn drive_goal(&self, row: &AutopilotGoalRow) -> Result<()> {
         match row.stage.as_str() {
             "enrolled" | "recon" => self.run_recon(row).await,
@@ -297,7 +265,6 @@ impl GoalEngine {
         })
     }
 
-    /// Run one agent turn on a fresh thread and return its text.
     async fn run_turn(&self, title: &str, prompt: &str, with_tools: bool) -> Result<String> {
         let thread_id = ThreadId::new();
         self.conversations
@@ -312,7 +279,6 @@ impl GoalEngine {
         Ok(intake::extract_text(&answer.parts))
     }
 
-    /// Recon stage: ground the goal into a brief.
     async fn run_recon(&self, row: &AutopilotGoalRow) -> Result<()> {
         let goal = self.goal(row).await?;
         let manifest = self.capabilities().await?;
@@ -355,7 +321,6 @@ impl GoalEngine {
         }
     }
 
-    /// Decomposition stage: plan, prove acyclicity, persist.
     async fn run_decomposition(&self, row: &AutopilotGoalRow) -> Result<()> {
         let goal = self.goal(row).await?;
         let manifest = self.capabilities().await?;
@@ -403,7 +368,6 @@ impl GoalEngine {
         }
     }
 
-    /// Persist a validated plan as task rows and dependency edges.
     async fn persist_plan(&self, goal_id: GoalId, plan: &intake::PlannerOutput) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339();
         let mut key_to_id: HashMap<&str, TaskId> = HashMap::new();
@@ -459,7 +423,6 @@ impl GoalEngine {
             .await
     }
 
-    /// An intake stage failure: count it, retry or fail the goal.
     async fn note_intake_failure(
         &self,
         row: &AutopilotGoalRow,
@@ -488,8 +451,6 @@ impl GoalEngine {
         }
     }
 
-    /// Staffing: reuse or create bots for the plan's roles, start a swarm,
-    /// and (in autonomous mode) activate the goal.
     async fn staff_and_activate(&self, row: &AutopilotGoalRow) -> Result<()> {
         let goal_id = GoalId::from_str(&row.goal_id)
             .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
@@ -510,8 +471,6 @@ impl GoalEngine {
             let report = self.staff_goal(row, &goal, plan_summary.as_deref()).await;
             tracing::info!(goal = %row.goal_id, report = ?report, "autopilot staffing");
         }
-        // In supervised mode the operator activates; only autonomous mode
-        // crosses the activation line itself.
         if row.mode == "autonomous" && goal.state != "active" {
             self.tasks
                 .update_goal_state(goal_id, GoalState::Active)
@@ -531,7 +490,6 @@ impl GoalEngine {
             .await
     }
 
-    /// Build the staffing report for one goal.
     async fn staff_goal(
         &self,
         row: &AutopilotGoalRow,
@@ -601,7 +559,6 @@ impl GoalEngine {
                 created.push(bot.id.clone());
             }
         }
-        // The swarm members are the active bots that cover the plan's roles.
         let mut members: Vec<(String, Option<String>)> = active_bots
             .iter()
             .filter(|bot| required.contains_key(&bot.role))
@@ -657,7 +614,6 @@ impl GoalEngine {
         })
     }
 
-    /// The supervision stage: watch the graph and act on the decision.
     async fn supervise_goal(&self, row: &AutopilotGoalRow) -> Result<()> {
         let goal_id = GoalId::from_str(&row.goal_id)
             .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
@@ -716,7 +672,6 @@ impl GoalEngine {
         }
     }
 
-    /// Mark a goal complete, gated by its own integrity contract.
     async fn complete_goal(&self, row: &AutopilotGoalRow, goal_id: GoalId) -> Result<()> {
         if let Some(contracts) = &self.contracts {
             let integrity = contracts.check_goal_integrity(goal_id).await?;
@@ -745,8 +700,6 @@ impl GoalEngine {
             .await
     }
 
-    /// One repair round: insert rotated-strategy repair tasks and re-route
-    /// dependents around the dead tasks.
     async fn repair(
         &self,
         row: &AutopilotGoalRow,
@@ -763,8 +716,6 @@ impl GoalEngine {
                 Err(_) => None,
             };
             let Some(failed) = failed else { continue };
-            // Strategy rotation: the repair tries the next discipline in line,
-            // and runs as a fresh pending task the scheduler can claim.
             let repair_role = staff::rotate_role(failed.role.as_deref().unwrap_or("general"));
             let repair_id = TaskId::new();
             let now = chrono::Utc::now().to_rfc3339();
@@ -805,7 +756,6 @@ impl GoalEngine {
                 ..Default::default()
             };
             self.tasks.insert_task(&repair).await?;
-            // Everything that waited on the dead task now waits on the repair.
             for (dependent, depends_on) in &edges {
                 if depends_on != failed_id {
                     continue;
@@ -838,8 +788,6 @@ impl GoalEngine {
             .await
     }
 
-    /// Stall detection: an unchanged task-graph observation for too long gets
-    /// flagged; the first change clears the flag.
     async fn track_idle(
         &self,
         row: &AutopilotGoalRow,
@@ -866,7 +814,6 @@ impl GoalEngine {
             }
         };
         if changed {
-            // Progress resumed: clear a stall flag if one is showing.
             if row.stage == "stalled" {
                 return self
                     .store
@@ -907,22 +854,18 @@ mod tests {
 
     #[test]
     fn staffing_deficits_respect_existing_bots_and_caps() {
-        // Two coder tasks, one active coder bot: deficit one.
         let required = [("coder".to_string(), 2usize)].into_iter().collect();
         let active = vec![("bot-1", "coder"), ("bot-2", "reviewer")];
         let deficits = staff::staffing_deficits(&required, &active, 8);
         assert_eq!(deficits, vec![("coder".to_string(), 1)]);
 
-        // No active bots at all: deficit equals demand.
         let deficits = staff::staffing_deficits(&required, &[], 8);
         assert_eq!(deficits, vec![("coder".to_string(), 2)]);
 
-        // Surplus bots: nothing to create.
         let active = vec![("bot-1", "coder"), ("bot-2", "coder"), ("bot-3", "coder")];
         let deficits = staff::staffing_deficits(&required, &active, 8);
         assert!(deficits.is_empty());
 
-        // The per-goal creation cap bounds the deficit.
         let deficits = staff::staffing_deficits(&required, &[], 1);
         assert_eq!(deficits, vec![("coder".to_string(), 1)]);
     }
@@ -937,7 +880,6 @@ mod tests {
 
     #[tokio::test]
     async fn status_roundtrip_defaults() {
-        // The pure-status path without a store: engine internals only.
         let status = EngineStatus {
             running: true,
             ticks: 0,

@@ -1,18 +1,6 @@
-//! Typed Workflow IR and validation for Phoenix.
-//!
-//! This crate deliberately stops at the Rust-owned IR boundary. Runtime tool
-//! exposure, worktree application, replay, and model execution are layered on
-//! top only after their cancellation and evidence semantics are proven.
-
 pub mod protocol_shim;
 
 mod elevation;
-/// Setup-time Fleet composition: a suggestion schema with no runtime authority.
-///
-/// Deliberately **not** re-exported from the crate root. The setup wizard uses
-/// it by its explicit module path
-/// (`phoenix_workflow::fleet_composition::…`), keeping the advisory boundary
-/// visible instead of making the schema look like runtime Fleet authority.
 pub mod fleet_composition;
 pub mod fleet_exact;
 pub mod fleet_preflight;
@@ -86,8 +74,6 @@ pub use role_resolve::{
     resolve_workflow_agent, validate_role_token,
 };
 
-/// Default hard ceiling on total agents a Fleet-shaped Workflow plan may launch.
-/// Zero leaves the total number of agents uncapped.
 pub const DEFAULT_FLEET_WORKFLOW_MAX_AGENTS: usize = 0;
 pub const DEFAULT_FLEET_WORKFLOW_MAX_DEPTH: usize = 0;
 
@@ -127,8 +113,6 @@ pub struct WorkflowSpec {
     pub model_policy: ModelPolicy,
     #[serde(default)]
     pub promotion_policy: PromotionPolicy,
-    /// Workflow-owned role gates and handoffs (#4179). Fleet supplies roles;
-    /// gate semantics stay attached to the Workflow definition.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gates: Vec<GateSpec>,
     #[serde(default)]
@@ -199,18 +183,8 @@ pub struct LeafSpec {
     pub prompt: String,
     #[serde(default)]
     pub agent_type: AgentType,
-    /// Fleet role this step should run as (e.g. `scout`, `implementer`).
-    /// Resolved via the fleet roster at dispatch time (#4177). Preferred
-    /// identity field for workflow steps; `profile` remains an explicit
-    /// AgentProfile override. Provider/model live on [`ModelPolicy`] as
-    /// optional overrides — they are **not** required identity fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-    /// Named Fleet roster profile this agent should run as. Resolved against
-    /// the saved Fleet roster at dispatch time; unknown names fail validation
-    /// before any spawn. When set, role/model/loadout defaults come from the
-    /// roster member; explicit fields on this spec override the profile.
-    /// Precedence over `role` when both are set (#4177 / #4111).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     #[serde(default)]
@@ -219,8 +193,6 @@ pub struct LeafSpec {
     pub isolation: IsolationMode,
     #[serde(default)]
     pub file_scope: Vec<String>,
-    /// Optional child working directory, repository-relative like
-    /// `task({cwd})`. Disambiguates multi-repo workspaces (#6232).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default)]
@@ -307,8 +279,6 @@ pub struct PermissionSpec {
     pub allow_write: bool,
     #[serde(default)]
     pub allow_network: bool,
-    /// Expose no tools to the child. This is distinct from an empty
-    /// `allowed_tools` list, which preserves the role's default tool surface.
     #[serde(default)]
     pub deny_all_tools: bool,
     #[serde(default)]
@@ -535,10 +505,6 @@ pub struct Task {
 pub type WorkflowTask = Task;
 pub type WorkflowRole = AgentType;
 
-/// The workflow wire's agent type. The serialized spellings are the canonical
-/// Phoenix role vocabulary (founder, 2026-09-02); the pre-rename JS
-/// spellings stay accepted as aliases so checked-in and saved workflows keep
-/// compiling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentType {
@@ -572,24 +538,13 @@ pub enum TaskMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum IsolationMode {
-    /// Runtime chooses isolation.
-    ///
-    /// Parallel write-capable children resolve to [`IsolationMode::Worktree`]
-    /// so concurrent writers do not collide in the parent checkout. Explicit
-    /// [`IsolationMode::Shared`] is the plan-level same-worktree override.
     #[default]
     Auto,
-    /// Share the parent checkout (same-worktree).
     Shared,
-    /// Dedicated git worktree / branch.
     Worktree,
 }
 
 impl IsolationMode {
-    /// Resolve [`IsolationMode::Auto`] for a leaf.
-    ///
-    /// When `parallel_write` is true (leaf is write-capable inside a parallel
-    /// branch), Auto becomes Worktree. Otherwise Auto becomes Shared.
     #[must_use]
     pub fn resolve(self, parallel_write: bool) -> Self {
         match self {
@@ -599,26 +554,17 @@ impl IsolationMode {
         }
     }
 
-    /// Whether the resolved mode provisions a dedicated worktree.
     #[must_use]
     pub fn wants_worktree(self, parallel_write: bool) -> bool {
         matches!(self.resolve(parallel_write), Self::Worktree)
     }
 }
 
-/// A leaf is write-capable when it can mutate the workspace.
-///
-/// Authority comes from the declared mode and permissions, not the agent's
-/// role identity. In particular, an implementer may be deliberately confined
-/// to a read-only verification task. Used by workflow lowering to decide the
-/// default isolation for parallel children (#4120).
 #[must_use]
 pub fn leaf_is_write_capable(spec: &LeafSpec) -> bool {
     spec.mode == TaskMode::ReadWrite || spec.permissions.allow_write
 }
 
-/// Effective worktree flag for a leaf given whether it is being lowered inside
-/// a parallel branch.
 #[must_use]
 pub fn leaf_wants_worktree(spec: &LeafSpec, parallel: bool) -> bool {
     let parallel_write = parallel && leaf_is_write_capable(spec);
@@ -644,10 +590,8 @@ pub struct BranchResult {
 pub struct LeafResult {
     pub leaf_id: String,
     pub task_id: String,
-    /// Fleet role the leaf was declared to run as, if any (#4177).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-    /// Fleet roster profile the leaf was declared to run as, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     pub status: WorkflowRunStatus,
@@ -659,7 +603,6 @@ pub struct LeafResult {
     pub output: Option<String>,
     #[serde(default)]
     pub artifacts: Vec<String>,
-    /// Post-hoc validation failure for the leaf's structured response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_error: Option<String>,
 }
@@ -682,8 +625,6 @@ impl WorkflowUsage {
             .map(|(input, output)| input.saturating_add(output))
     }
 
-    /// Add two independently observed usage receipts. A field remains known
-    /// only when both contributors reported it; `Some(0)` is still observed.
     pub(crate) fn add_assign(&mut self, other: Self) {
         self.input_tokens = sum_reported(self.input_tokens, other.input_tokens);
         self.output_tokens = sum_reported(self.output_tokens, other.output_tokens);
@@ -1163,8 +1104,6 @@ impl MockWorkflowExecutor {
         {
             return MockLeafOutcome {
                 status: WorkflowRunStatus::BudgetExceeded,
-                // The leaf was rejected before execution, so zero usage is a
-                // known observation rather than missing provider telemetry.
                 usage: WorkflowUsage {
                     input_tokens: Some(0),
                     output_tokens: Some(0),
@@ -1651,10 +1590,8 @@ pub struct BranchTournament {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TournamentOrdering {
-    /// Historical behavior: choose the cheapest passing branch, then score.
     #[default]
     CostThenScore,
-    /// Quality-first behavior for explicitly configured evaluation workflows.
     ScoreThenCost,
 }
 
@@ -1977,8 +1914,6 @@ fn validate_workflow_references(
     Ok(())
 }
 
-// Token rule only. Roster membership is resolved by the dispatcher (tui crate)
-// at spawn time; this crate never sees the saved Fleet roster.
 fn validate_leaf_profile(leaf: &str, profile: &str) -> Result<(), WorkflowExecutionError> {
     let invalid = profile.is_empty()
         || profile
@@ -2195,8 +2130,6 @@ fn scope_overlaps(left: &str, right: &str) -> bool {
     left_path.starts_with(right_path) || right_path.starts_with(left_path)
 }
 
-/// Normalize the suffix-glob spelling accepted by declarative workflow
-/// `file_scope` into the concrete directory root enforced at runtime.
 #[must_use]
 pub fn normalize_file_scope_root(scope: &str) -> String {
     let trimmed = scope.trim().trim_start_matches("./").trim_end_matches('/');
@@ -2612,7 +2545,6 @@ mod tests {
                 serde_json::from_value(serde_json::json!(legacy)).expect("legacy alias must parse");
             assert_eq!(parsed, expected, "alias {legacy}");
         }
-        // Canonical spellings parse and round-trip back as themselves.
         for (canonical, expected) in [
             ("implement", AgentType::Implementer),
             ("test", AgentType::Verifier),
@@ -2634,16 +2566,15 @@ mod tests {
     fn isolation_auto_defaults_parallel_write_to_worktree() {
         assert_eq!(IsolationMode::default(), IsolationMode::Auto);
         assert_eq!(
-            IsolationMode::Auto.resolve(/* parallel_write */ true),
+            IsolationMode::Auto.resolve( true),
             IsolationMode::Worktree
         );
         assert_eq!(
-            IsolationMode::Auto.resolve(/* parallel_write */ false),
+            IsolationMode::Auto.resolve( false),
             IsolationMode::Shared
         );
-        // Explicit shared is the approved same-worktree override.
         assert_eq!(
-            IsolationMode::Shared.resolve(/* parallel_write */ true),
+            IsolationMode::Shared.resolve( true),
             IsolationMode::Shared
         );
         assert!(IsolationMode::Worktree.wants_worktree(false));
@@ -2687,9 +2618,7 @@ mod tests {
         write.mode = TaskMode::ReadWrite;
         write.agent_type = AgentType::Implementer;
         assert!(leaf_is_write_capable(&write));
-        // Parallel write-capable + Auto → worktree by default.
         assert!(leaf_wants_worktree(&write, true));
-        // Sequential write-capable stays shared unless isolation is worktree.
         assert!(!leaf_wants_worktree(&write, false));
 
         write.isolation = IsolationMode::Shared;
@@ -2847,7 +2776,6 @@ mod tests {
         assert_eq!(minimal.permissions, PermissionSpec::default());
         assert_eq!(minimal.model_policy, ModelPolicy::default());
 
-        // Pre-profile leaf IR stays parseable and profile-less leaves omit the key.
         let legacy_leaf: LeafSpec = serde_json::from_str(r#"{"id":"scan","prompt":"scan safely"}"#)
             .expect("parse pre-profile leaf ir");
         assert_eq!(legacy_leaf.profile, None);
@@ -3247,7 +3175,6 @@ mod tests {
         assert!(json.contains("\"role\":\"scout\""));
         let parsed: LeafSpec = serde_json::from_str(&json).expect("parse");
         assert_eq!(parsed.role.as_deref(), Some("scout"));
-        // Provider/model are optional overrides, not required identity fields.
         assert_eq!(parsed.model_policy.provider, None);
         assert_eq!(parsed.model_policy.model, None);
         assert_eq!(parsed.model_policy, ModelPolicy::default());
@@ -3513,10 +3440,6 @@ mod tests {
             ],
         })]);
 
-        // First leaf uses 600 tokens (300 in + 300 out); after the second leaf
-        // (500 tokens) the running total is 1100, exceeding the 1000-token
-        // global cap, so the third leaf hits the exhausted budget and halts the
-        // run.
         let mut executor = MockWorkflowExecutor::new()
             .with_max_leaf_tokens(1000)
             .with_leaf_outcome(
@@ -3538,11 +3461,6 @@ mod tests {
         let execution = executor.run(&workflow).expect("mock workflow should run");
 
         assert_eq!(execution.status, WorkflowRunStatus::BudgetExceeded);
-        // Leaves 1+2 consume 1100 tokens, exhausting the 1000-token global cap.
-        // The third leaf is attempted, sees the budget already exceeded, and is
-        // recorded as BudgetExceeded — the same boundary-leaf behaviour used by
-        // step budgets (max_leaf_steps). The budget outcome carries no tokens,
-        // so total usage stays at 1100.
         assert_eq!(execution.leaf_results.len(), 3);
         assert_eq!(
             execution.leaf_results[0].status,
@@ -3623,7 +3541,6 @@ mod tests {
             ],
         })]);
 
-        // The leaf outcome uses 800 tokens which exceeds the per-leaf cap of 500.
         let mut executor = MockWorkflowExecutor::new().with_leaf_outcome(
             "expensive-scan",
             MockLeafOutcome::succeeded("scan done").with_usage(WorkflowUsage {
@@ -3662,7 +3579,6 @@ mod tests {
         assert_eq!(parsed, budget);
         assert!(json.contains("\"max_tokens\":50000"));
 
-        // Default (all None) round-trips without the field present.
         let default_json =
             serde_json::to_string(&BudgetSpec::default()).expect("serialize default");
         let parsed_default: BudgetSpec =

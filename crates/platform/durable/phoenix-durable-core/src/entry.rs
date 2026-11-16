@@ -1,13 +1,5 @@
-//! Transcript entries — immutable records appended only by commits.
-
 use serde::{Deserialize, Serialize};
 
-/// One immutable transcript record.
-///
-/// `kind` is `"px.user"`, `"px.assistant"`, `"px.tool_result"`, `"px.system"`,
-/// `"px.reset"`, `"px.compaction"`, or a custom kind (which must not start
-/// with `px.`). Custom display kinds may carry `model_content` so the model
-/// still sees meaningful text.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Entry {
     pub id: String,
@@ -20,7 +12,6 @@ pub struct Entry {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EntryData {
-    /// An admitted input (or a write that carries model-visible content).
     User {
         content: String,
         #[serde(default)]
@@ -28,8 +19,6 @@ pub enum EntryData {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
     },
-    /// A model response, possibly with tool calls. `aborted` marks partial
-    /// answers retained from interrupted requests.
     Assistant {
         content: String,
         #[serde(default)]
@@ -41,12 +30,10 @@ pub enum EntryData {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<serde_json::Value>,
     },
-    /// A committed tool outcome.
     ToolResult {
         tool_call_id: String,
         tool_name: String,
         task_id: String,
-        /// The model-facing output text.
         output: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         structured: Option<serde_json::Value>,
@@ -55,27 +42,20 @@ pub enum EntryData {
         #[serde(default)]
         interrupted: bool,
     },
-    /// Positional prompt/tools delta — only the change is re-sent, keeping
-    /// provider prompt caches warm.
     System {
-        /// What changed: e.g. `tools`, `sections`, `instructions`.
         about: String,
         detail: serde_json::Value,
     },
-    /// Context reset marker; older entries are retained but invisible.
     Reset {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
-    /// Compaction summary replacing the covered older entries.
     Compaction {
         summary: String,
         covers: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
-    /// Free-form display entry. `kind` on the Entry must not start with `px.`;
-    /// `model_content` is what the model sees instead (optional).
     Custom {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_content: Option<String>,
@@ -88,7 +68,6 @@ pub struct ToolCallRecord {
     pub id: String,
     pub name: String,
     pub arguments: serde_json::Value,
-    /// The `px.tool` task that owns the execution, once spawned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
 }
@@ -110,7 +89,6 @@ impl Entry {
     pub const RESET: &str = "px.reset";
     pub const COMPACTION: &str = "px.compaction";
 
-    /// The text the model should see for this entry (None = skip entirely).
     pub fn model_text(&self) -> Option<String> {
         match &self.data {
             EntryData::User {
@@ -153,7 +131,7 @@ impl Entry {
             } else {
                 output.clone()
             }),
-            EntryData::System { .. } => None, // positional; handled by prompt assembly
+            EntryData::System { .. } => None,
             EntryData::Reset { .. } => None,
             EntryData::Compaction { summary, .. } => Some(summary.clone()),
             EntryData::Custom { model_content, .. } => model_content.clone(),

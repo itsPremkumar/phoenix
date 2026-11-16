@@ -1,7 +1,3 @@
-//! Phoenix Projects Plugin (`phoenix.projects.core`).
-//!
-//! Enterprise Project OS, Multi-Agent Collaboration, Crew Operations, and Living Specs Plugin.
-
 pub mod api;
 pub mod domain;
 pub mod files_tool;
@@ -25,8 +21,6 @@ use std::sync::Arc;
 pub struct ProjectsPlugin {
     manifest: PluginManifest,
     service: Option<Arc<ProjectService>>,
-    /// The host's allowed workspace roots; the project files tool is jailed
-    /// to them. Empty means the tool refuses file work until roots exist.
     file_roots: Vec<std::path::PathBuf>,
     file_read_only: bool,
 }
@@ -64,16 +58,11 @@ impl ProjectsPlugin {
         }
     }
 
-    /// Give the project files tool its allowed workspace roots.
-    ///
-    /// Called by the host with `[security] workspace_roots`; the tool refuses
-    /// file work until at least one root is configured.
     pub fn with_file_roots(mut self, roots: Vec<std::path::PathBuf>) -> Self {
         self.file_roots = roots;
         self
     }
 
-    /// Mirror the host's read_only posture for file writes.
     pub fn with_file_read_only(mut self, read_only: bool) -> Self {
         self.file_read_only = read_only;
         self
@@ -364,8 +353,6 @@ impl PhoenixPlugin for ProjectsPlugin {
                 "local",
                 self.file_read_only,
             )));
-            // The project board's HTTP surface is plugin-owned and required; a host that
-            // cannot mount it fails this activation instead of hiding the surface.
             context
                 .register_required_route(
                     format!("/api/plugins/{}/v1", Self::ID),

@@ -1,16 +1,3 @@
-//! User-facing proposal review tool.
-//!
-//! Lists, applies, or rejects proposals filed by the autonomous RSI loop
-//! (via `rsi_propose`). Apply paths reuse the same plumbing as
-//! `tool_manage` `add` (DynamicToolLoader::add_tool) and `config_manager`
-//! `add_command` (CommandLoader::add_command), so an applied proposal
-//! is byte-for-byte equivalent to one the agent had typed in itself.
-//!
-//! When the user says "show me what RSI proposed" or "implement those
-//! proposals", the agent calls this. No approval prompt — by design:
-//! the user already triggered this verbally, and the audit trail under
-//! `~/.opencrabs/rsi/applied/` and `rejected/` retains everything.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::CommandLoader;
@@ -38,8 +25,6 @@ impl RsiProposalsTool {
     }
 
     fn store(&self) -> ProposalsStore {
-        // Always recompute against the actual rsi dir — keeps the tool
-        // honest against profile switches that move opencrabs_home().
         ProposalsStore::with_dir(self.brain_path.join("rsi"))
     }
 
@@ -90,8 +75,6 @@ impl RsiProposalsTool {
             return Err(format!("No tool proposal with id '{id}'"));
         };
 
-        // Hand off to the same loader tool_manage uses — proposals never
-        // get a special install path.
         if let Err(e) =
             DynamicToolLoader::add_tool(&self.tools_path, proposal.def.clone(), &self.registry)
         {
@@ -132,13 +115,6 @@ impl RsiProposalsTool {
         ))
     }
 
-    /// Install a proposed skill by writing
-    /// `<brain_path>/skills/<name>/SKILL.md` with YAML frontmatter
-    /// (name + description) wrapping the proposed body. Refuses to
-    /// overwrite an existing skill so a user who already wrote a
-    /// `<name>` skill manually doesn't have it silently replaced by
-    /// an RSI proposal that picked the same slug — they get an error
-    /// and can reject the proposal instead.
     pub(crate) fn apply_skill(&self, id: &str) -> std::result::Result<String, String> {
         let store = self.store();
         let Some(proposal) = store
@@ -162,8 +138,6 @@ impl RsiProposalsTool {
             return Err(format!("create skill dir {}: {e}", skill_dir.display()));
         }
 
-        // Mirror the format documented in TOOLS.md: YAML frontmatter
-        // with `name` + `description`, then the multi-line body.
         let contents = format!(
             "---\nname: {}\ndescription: {}\n---\n\n{}\n",
             proposal.skill.name,
@@ -318,10 +292,6 @@ impl Tool for RsiProposalsTool {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        // Apply paths can register new shell tools — same capability surface
-        // as tool_manage. We mark it but don't require approval (the user
-        // already asked for "implement proposed", and individual proposed
-        // tools carry their own `requires_approval` for runtime calls).
         vec![ToolCapability::ExecuteShell]
     }
 
@@ -402,8 +372,6 @@ impl Tool for RsiProposalsTool {
                     return Ok(ToolResult::success(report));
                 }
 
-                // Specific id: try tool first, then command. The id prefix
-                // (`prop_tool_...` vs `prop_cmd_...`) tells us which.
                 if id.starts_with("prop_tool_") {
                     match self.apply_tool(&id) {
                         Ok(msg) => Ok(ToolResult::success(msg)),
@@ -415,7 +383,6 @@ impl Tool for RsiProposalsTool {
                         Err(e) => Ok(ToolResult::error(e)),
                     }
                 } else {
-                    // Unknown prefix — try each kind, bail if none match.
                     match self.apply_tool(&id) {
                         Ok(msg) => Ok(ToolResult::success(msg)),
                         Err(_) => match self.apply_command(&id) {

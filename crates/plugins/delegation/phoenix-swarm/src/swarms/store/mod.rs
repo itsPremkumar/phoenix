@@ -1,11 +1,3 @@
-//! Durable storage contract for the swarms layer.
-//!
-//! Everything agents and structures persist — agent configs, conversation
-//! snapshots, swarm runs with event logs, artifacts, and long-term memory rows —
-//! goes through [`SwarmsStore`]. Two backends ship: [`memory::MemorySwarmsStore`]
-//! (tests, ephemeral) and [`surrealdb::SurrealSwarmsStore`] (production; embedded
-//! `mem://` or a remote endpoint, or Phoenix's shared primary database).
-
 pub mod memory;
 #[cfg(feature = "surrealdb")]
 pub mod surrealdb;
@@ -19,7 +11,6 @@ use serde_json::Value;
 
 use crate::swarms::error::Result;
 
-/// Lifecycle state of a swarm run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
@@ -43,7 +34,6 @@ impl RunState {
     }
 }
 
-/// A persisted agent configuration (`AgentLoader` / marketplace equivalent).
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentRecord {
@@ -62,7 +52,6 @@ pub struct AgentRecord {
     pub updated_at: String,
 }
 
-/// A persisted conversation snapshot.
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversationRecord {
@@ -75,7 +64,6 @@ pub struct ConversationRecord {
     pub updated_at: String,
 }
 
-/// One execution of a structure (the `swarm_runs` ledger).
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SwarmRunRecord {
@@ -92,7 +80,6 @@ pub struct SwarmRunRecord {
     pub finished_at: Option<String>,
 }
 
-/// An event inside a run (director orders, worker results, votes, ...).
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunEventRecord {
@@ -105,7 +92,6 @@ pub struct RunEventRecord {
     pub created_at: String,
 }
 
-/// A produced artifact (files, reports, CSV exports).
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArtifactRecord {
@@ -118,7 +104,6 @@ pub struct ArtifactRecord {
     pub created_at: String,
 }
 
-/// A long-term memory row.
 #[cfg_attr(feature = "surrealdb", derive(::surrealdb::types::SurrealValue))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryRecord {
@@ -130,26 +115,21 @@ pub struct MemoryRecord {
     pub created_at: String,
 }
 
-/// Persistence contract (async, shared, backend-agnostic).
 #[async_trait]
 pub trait SwarmsStore: Send + Sync + std::fmt::Debug {
-    /// Create tables/indexes. Idempotent.
     async fn migrate(&self) -> Result<()>;
 
-    // Agents
     async fn put_agent(&self, agent: &AgentRecord) -> Result<()>;
     async fn get_agent(&self, agent_id: &str) -> Result<Option<AgentRecord>>;
     async fn find_agent_by_name(&self, name: &str) -> Result<Option<AgentRecord>>;
     async fn list_agents(&self) -> Result<Vec<AgentRecord>>;
     async fn delete_agent(&self, agent_id: &str) -> Result<()>;
 
-    // Conversations
     async fn put_conversation(&self, conversation: &ConversationRecord) -> Result<()>;
     async fn get_conversation(&self, conversation_id: &str) -> Result<Option<ConversationRecord>>;
     async fn list_conversations(&self, limit: usize) -> Result<Vec<ConversationRecord>>;
     async fn delete_conversation(&self, conversation_id: &str) -> Result<()>;
 
-    // Runs
     async fn put_run(&self, run: &SwarmRunRecord) -> Result<()>;
     async fn update_run(
         &self,
@@ -166,18 +146,13 @@ pub trait SwarmsStore: Send + Sync + std::fmt::Debug {
         limit: usize,
     ) -> Result<Vec<SwarmRunRecord>>;
 
-    // Run events
     async fn append_run_event(&self, event: &RunEventRecord) -> Result<()>;
     async fn list_run_events(&self, run_id: &str, limit: usize) -> Result<Vec<RunEventRecord>>;
 
-    // Artifacts
     async fn put_artifact(&self, artifact: &ArtifactRecord) -> Result<()>;
     async fn list_artifacts(&self, run_id: &str) -> Result<Vec<ArtifactRecord>>;
 
-    // Long-term memory
     async fn put_memory(&self, memory: &MemoryRecord) -> Result<()>;
-    /// Keyword-scored retrieval; backends may add vector search. `score` is filled
-    /// per hit (0.0-1.0).
     async fn search_memory(
         &self,
         agent_name: Option<&str>,
@@ -191,7 +166,6 @@ pub fn now_string() -> String {
     Utc::now().to_rfc3339()
 }
 
-// Re-exports for callers that want the concrete backends.
 pub use memory::MemorySwarmsStore;
 #[cfg(feature = "surrealdb")]
 pub use surrealdb::SurrealSwarmsStore;

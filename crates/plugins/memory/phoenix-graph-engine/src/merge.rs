@@ -1,23 +1,11 @@
-//! Merge-upsert semantics, after LightRAG.
-//!
-//! Re-extracting a document or ingesting an overlapping one must never rebuild
-//! the graph: entities are keyed by their normalized name and *merged* —
-//! descriptions are deduplicated and appended, source-chunk lists accumulate,
-//! counters bump. Relations are keyed by `(subject, predicate, object)` and
-//! accumulate the same way.
-
 use phoenix_storage_surrealdb::{GraphEntityRow, GraphRelationRow};
 
 use crate::types::ExtractedRelation;
 
-/// The maximum description lines kept on one entity.
 const MAX_DESCRIPTION_LINES: usize = 8;
-/// The maximum source chunks tracked by one entity.
 const MAX_SOURCE_CHUNKS: usize = 64;
-/// The maximum fact sentences kept on one relation.
 const MAX_FACTS: usize = 8;
 
-/// Lowercase, strip punctuation, collapse whitespace: the entity key.
 pub fn normalize_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut last_space = true;
@@ -33,7 +21,6 @@ pub fn normalize_name(name: &str) -> String {
     out.trim().to_string()
 }
 
-/// The merged entity values, ready to persist.
 pub struct MergedEntity {
     pub name: String,
     pub entity_type: String,
@@ -42,7 +29,6 @@ pub struct MergedEntity {
     pub source_count: i64,
 }
 
-/// Merge one extraction into an entity's stored state.
 pub fn merge_entity(
     existing: Option<&GraphEntityRow>,
     name: &str,
@@ -96,7 +82,6 @@ pub fn merge_entity(
     }
 }
 
-/// The merged relation values, ready to persist.
 pub struct MergedRelation {
     pub predicate: String,
     pub fact: String,
@@ -107,7 +92,6 @@ pub struct MergedRelation {
     pub source_count: i64,
 }
 
-/// Merge one extraction into a relation's stored state.
 pub fn merge_relation(
     existing: Option<&GraphRelationRow>,
     incoming: &ExtractedRelation,
@@ -175,7 +159,6 @@ mod tests {
     fn entity_merge_accumulates_descriptions_and_chunks() {
         let merged = merge_entity(None, "Phoenix", "project", "first fact", "c1");
         assert_eq!(merged.source_count, 1);
-        // Build a stored row from the first merge.
         let row = GraphEntityRow {
             id: surrealdb::types::RecordId::new("graph_entity", "x"),
             entity_id: "x".into(),

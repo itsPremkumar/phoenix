@@ -1,5 +1,3 @@
-//! SurrealDB persistence for the ordered mod policy chain and its operator ledger.
-
 use crate::{
     mods::{
         ModAuditEntry, ModHold, ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE, HOLD_APPROVED,

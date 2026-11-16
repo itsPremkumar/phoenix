@@ -1,9 +1,3 @@
-//! The adaptive surfaces: the proposals, the contrast, the transfer tests and the
-//! parallel exploration.
-//!
-//! These are the harness's decisions. They are deterministic: the same inputs give the
-//! same answers, and every answer says which rule produced it.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -18,7 +12,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The adaptive routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/adaptive/proposals", post(check_proposals))
@@ -27,56 +20,41 @@ pub fn router() -> Router<AppState> {
         .route("/api/adaptive/parallel", post(run_parallel))
 }
 
-/// The body of a proposal check.
 #[derive(Debug, Deserialize)]
 pub struct ProposalRequest {
-    /// The two proposals.
     pub pair: ProposalPair,
-    /// The observation the pair is judged against.
     #[serde(default)]
     pub observation: Option<String>,
 }
 
-/// The body of a contrast.
 #[derive(Debug, Deserialize)]
 pub struct ContrastRequest {
-    /// The comparison.
     #[serde(flatten)]
     pub input: ContrastInput,
 }
 
-/// The body of a transfer check.
 #[derive(Debug, Deserialize)]
 pub struct TransferRequest {
-    /// The cases of the suite.
     pub cases: Vec<TransferCase>,
-    /// The tasks that were held out for the final comparison.
     #[serde(default)]
     pub held_out: Vec<String>,
 }
 
-/// The body of a parallel run.
 #[derive(Debug, Deserialize)]
 pub struct ParallelRequest {
-    /// The labels of the probes.
     pub labels: Vec<String>,
-    /// How many probes may run at once.
     #[serde(default)]
     pub max_concurrency: Option<usize>,
-    /// How many probes there may be in all.
     #[serde(default)]
     pub max_probes: Option<usize>,
 }
 
-/// The query for the transfer check.
 #[derive(Debug, Deserialize)]
 pub struct NowQuery {
-    /// The time the check runs at, in seconds since the epoch.
     #[serde(default)]
     pub now: Option<i64>,
 }
 
-/// Check the two bounded proposals.
 async fn check_proposals(
     State(_state): State<AppState>,
     Json(body): Json<ProposalRequest>,
@@ -96,7 +74,6 @@ async fn check_proposals(
     .into_response()
 }
 
-/// Run the eight-question contrast.
 async fn run_contrast(
     State(_state): State<AppState>,
     Json(body): Json<ContrastRequest>,
@@ -105,7 +82,6 @@ async fn run_contrast(
     Json(json!({"data": report})).into_response()
 }
 
-/// Check that a transfer suite really transfers.
 async fn check_transfer(
     State(_state): State<AppState>,
     Query(query): Query<NowQuery>,
@@ -116,10 +92,6 @@ async fn check_transfer(
     Json(json!({"data": report.to_json()})).into_response()
 }
 
-/// Run the probes concurrently, each in its own workspace.
-///
-/// The route runs the probes itself; the probes are the labels. The route reports what
-/// each probe produced, in the order the labels were given.
 async fn run_parallel(
     State(state): State<AppState>,
     Json(body): Json<ParallelRequest>,

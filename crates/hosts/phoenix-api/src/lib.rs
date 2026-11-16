@@ -1,4 +1,3 @@
-//! HTTP API and embedded Phoenix workspace.
 #![allow(
     dead_code,
     unused_variables,
@@ -16,7 +15,6 @@ pub mod server;
 
 pub use plugin::ApiPlugin;
 
-// Domain plugin re-exports:
 pub use phoenix_memory::cognition_engine::{self as cognition_plugin, CognitionPlugin};
 pub use phoenix_company::{self as company_plugin, CompanyPlugin};
 pub use phoenix_evolution::{self as evolution_plugin, EvolutionPlugin};
@@ -63,15 +61,11 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::AuthService;
 
-/// Shared services available to every route.
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) store: Store,
-    /// Priority-aware bounded host-job execution admission.
     pub(crate) background_job_dispatcher: background_jobs::BackgroundJobDispatcher,
-    /// Bounded accepted queue for background jobs waiting for an execution slot.
     pub(crate) background_job_queue_admission: std::sync::Arc<tokio::sync::Semaphore>,
-    /// Live cancellation handles for host jobs in this server process.
     pub(crate) background_job_cancellations: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
     >,
@@ -79,216 +73,130 @@ pub struct AppState {
     pub(crate) agent: AgentRunner,
     pub(crate) tools: ToolRegistry,
     pub(crate) voice_tickets: routes::voice_session::VoiceTickets,
-    /// The shared host-telemetry sampler behind the `/api/system/*` routes.
-    ///
-    /// One sampler serves every request, so the history ring buffer accumulates
-    /// across polls instead of restarting per call, and a burst of concurrent
-    /// reads reuses a pass younger than a second rather than re-enumerating the
-    /// process table once per read.
     pub(crate) vitals_sampler: std::sync::Arc<tokio::sync::Mutex<phoenix_vitals::Sampler>>,
     pub(crate) plugin_statuses: Vec<PluginStatus>,
-    /// Live health checker over the instances mounted by the plugin host, when supplied.
     pub(crate) plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
-    /// Whether the host supplied a mounted core memory service for this API composition.
     pub(crate) memory_plugin_available: bool,
     pub(crate) memory: MemoryService,
-    /// The outbound-message channel fleet, shared across channel routes and the
-    /// webhook adapter. Behind a lock because adapters reconnect and mutate config.
     pub(crate) channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
     pub(crate) a2a_cards: routes::a2a::CardRegistry,
     pub(crate) council_cases: routes::council::CouncilRegistry,
-    /// Durable SurrealDB-backed ledger for every Alpha-parity capability.
     pub(crate) capability_ledger:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
-    /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
-    /// Owner-scoped artifact lineage backend from the selected persistence engine.
     pub(crate) artifact_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
-    /// SurrealDB-only durable file-write intent and conflict inspection backend.
     pub(crate) file_intent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
-    /// SurrealDB-only versioned plan evolution during execution.
     pub(crate) plan_evolution_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
-    /// SurrealDB-only goal assessment and hill-climbing ledger.
     pub(crate) assessment_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
-    /// SurrealDB-only declared file/artifact scope registry and enforcement.
     pub(crate) scope_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
-    /// SurrealDB-only isolated worktree tracking and integration.
     pub(crate) worktree_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
-    /// SurrealDB-only durable session snapshots and import adapters.
     pub(crate) session_snapshot_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>>,
-    /// SurrealDB-only provider diagnostics and routing.
     pub(crate) provider_diagnostics_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProviderDiagnosticsRepository>>,
-    /// SurrealDB-only persistent run recovery and reconciliation.
     pub(crate) run_recovery_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>>,
-    /// SurrealDB-only background/overnight run control.
     pub(crate) overnight_run_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>>,
     pub(crate) company_os_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
-    /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository>>,
-    /// Optional cross-session registry and message backend.
     pub(crate) cross_session_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>>,
-    /// Optional owner-scoped session search backed by the selected database.
     pub(crate) session_search_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>>,
-    /// Optional context-window archive backend shared with the agent runtime.
     pub(crate) context_window_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ContextWindowRepository>>,
-    /// Optional backend for run status and replayable event journals.
     pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
-    /// Optional backend for persisted model-routing decisions.
     pub(crate) routing_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
-    /// Optional owner-scoped durable goal/task repository.
     pub(crate) task_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
-    /// Owner-scoped durable records for remote ordinary-MCP tasks.
     pub(crate) mcp_task_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
-    /// Optional primary-database backend for war-room records and transcripts.
     pub(crate) war_room_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
-    /// True only when the durable MCP task poll/cancel worker is started.
     pub(crate) mcp_task_worker_available: bool,
-    /// True only when the host started the agent task worker that advances
-    /// durable swarm-assigned goal tasks.
     pub(crate) task_worker_available: bool,
-    /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
     pub(crate) delegation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
-    /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub(crate) swarm_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
-    /// Optional backend for workforce direct and swarm messages.
     pub(crate) agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
-    /// Optional backend for workforce bot settings and routines.
     pub(crate) bot_config_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
-    /// Optional backend for adopted and managed subagent records.
     pub(crate) managed_subagent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
-    /// Optional owner-scoped goal loop repository shared with agent turns.
     pub(crate) goal_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
-    /// Optional owner-scoped goal contract and evidence repository.
     pub(crate) goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
-    /// Optional owner-scoped write-ahead tool invocation ledger.
     pub(crate) tool_ledger_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
-    /// Owner-scoped approval lifecycle backend shared with the agent runtime.
     pub(crate) approval_repository:
         std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>,
-    /// Owner-scoped access checks and resource claims, shared with route handlers.
     pub(crate) ownership_repository:
         std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
-    /// Optional backend-neutral provider usage ledger.
     pub(crate) usage_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
-    /// Optional backend for the cursor-addressable audit stream.
     pub(crate) audit_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
-    /// Optional persistence for scheduled jobs and occurrence records.
     pub(crate) scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>>,
-    /// Optional owner-scoped backend for cron API jobs and their run history.
     pub(crate) cron_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
-    /// Optional backend for owner-scoped operator notifications and preferences.
     pub(crate) notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
-    /// Optional backend for installation-level benchmarks and operator credential requests.
     pub(crate) operations_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
-    /// Optional persistence for repair attempts and human handoffs.
     pub(crate) repair_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
-    /// Optional persistence for emergency-stop sentinels.
     pub(crate) estop_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
-    /// Optional backend for mod policy rules, holds and audit records.
     pub(crate) mod_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository>>,
-    /// Optional backend for installed-skill metadata and curation records.
     pub(crate) skill_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
-    /// Optional persistence for OpenAI-compatible assistant API mappings and resources.
     pub(crate) assistant_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
-    /// Persistence for the native self-evolution experiment/candidate/version lifecycle.
     pub(crate) evolution_repository:
         std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>,
-    /// Optional backend for capability profiles, records and compositions.
     pub(crate) capability_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
-    /// Durable learning ledger, decision cache, and key/value belief backend.
     pub(crate) learning_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
-    /// Durable workflow plans, runs, events, triggers and quarantine records.
     pub(crate) workflow_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
-    /// Optional backend for nested group parent links and message relays.
     pub(crate) group_graph_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
-    /// Optional owner-scoped backend for project CRUD.
     pub(crate) project_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
-    /// SurrealDB-backed proactive candidate agenda.
     pub(crate) proactive_candidate_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
-    /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
     pub(crate) peer_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
-    /// Live process status for the lifecycle-managed Alpha-compatible UDP peer responder.
     pub(crate) peer_discovery_runtime:
         std::sync::Arc<routes::parity::peer_discovery::PeerDiscoveryRuntime>,
-    /// Bounded admission for explicitly enabled peer-originated agent turns.
     pub(crate) peer_agent_turn_admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
-    /// Wake the durable batch recovery loop immediately after a tool submits work.
     pub(crate) subagent_batch_recovery_notify: std::sync::Arc<tokio::sync::Notify>,
-    /// Health checks for the selected primary database.
     pub(crate) health_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
-    /// Optional persistence for the turn scorecards.
     pub(crate) scorecard_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
-    /// The goal-driven autopilot, when `[autonomy] enabled` is set.
     pub(crate) autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
-    /// The universal provider abstraction.
-    ///
-    /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
-    /// the configured cloud and local models, the circuit breaker and the usage accounting
-    /// with the agent runtime.
     pub(crate) models: ModelRouter,
-    /// Identity and authorization.
     pub(crate) auth: AuthService,
-    /// The persisted automation scheduler.
     pub(crate) automations: phoenix_scheduler::automations::AutomationService,
-    /// The provider traffic capture, when one is enabled.
     pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
-    /// The stateful-agent layer, when it is enabled.
-    ///
-    /// It is optional because it opens its own store and its own memory
-    /// repository. An installation that did not turn it on does not get one, and
-    /// the routes that need it answer "unavailable" rather than pretending.
     pub(crate) letta: Option<phoenix_memory::letta::LettaService>,
-    /// The graph-engineering engine, when it is enabled.
-    ///
-    /// Optional for the same reason: an installation that did not turn it on
-    /// does not get one, and `/api/graph/*` answers `501` rather than pretending.
     pub(crate) graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
 }
 
@@ -312,7 +220,6 @@ impl AppState {
         }
     }
 
-    /// The scheduler, built over the injected durable repository when available.
     pub(crate) fn scheduler(&self) -> phoenix_scheduler::Scheduler {
         let config = phoenix_scheduler::SchedulerConfig {
             max_parallel_jobs: self.config.scheduler.max_parallel_jobs.max(1),
@@ -327,10 +234,6 @@ impl AppState {
         }
     }
 
-    /// The session token presented by the caller, if any.
-    ///
-    /// A browser sends it in the session cookie; a script sends it in the `Authorization`
-    /// header.
     pub fn session_token(&self, headers: &HeaderMap) -> Option<String> {
         if let Some(cookie) = self.cookie_value(headers, self.auth.cookie_name()) {
             if !cookie.is_empty() {
@@ -389,12 +292,6 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    /// The bot service: the one place that knows what a bot is and what can be
-    /// done to one.
-    ///
-    /// The host used to hold that knowledge itself, in two thousand lines of
-    /// route handlers. It asks the bot crate now, and the bot crate is the only
-    /// implementation.
     pub(crate) fn bot_service(&self) -> std::sync::Arc<phoenix_bot::BotService> {
         let repository = std::sync::Arc::new(
             phoenix_bot::SurrealBotStore::new(self.bots())
@@ -502,7 +399,6 @@ impl AppState {
         self.group_graph()
     }
 
-    /// Read one cookie from the request headers.
     fn cookie_value(&self, headers: &HeaderMap, name: &str) -> Option<String> {
         let raw = headers.get(header::COOKIE)?.to_str().ok()?;
         for part in raw.split(';') {
@@ -517,10 +413,6 @@ impl AppState {
     }
 }
 
-/// Request-local API state with memory storage bound to the authenticated owner.
-///
-/// Memory routes use this extractor so a database backend with native owner fields can
-/// enforce isolation in every query, including search and graph traversal.
 #[derive(Clone)]
 pub(crate) struct ScopedAppState(AppState);
 
@@ -576,17 +468,9 @@ impl FromRequestParts<AppState> for ScopedAppState {
 }
 
 pub(crate) fn memory_owner_for_principal(principal: &Principal) -> String {
-    // The static service token and local unauthenticated mode operate on the
-    // single local workspace. Human sessions and PATs get a stable user owner ID.
-    // The canonical mapping is owned by the agent family's run surface plugin.
     phoenix_agent::runs_surface::owner_scope_for_principal(principal)
 }
 
-/// The resolved identity of the caller.
-///
-/// This extractor never fails: an unauthenticated request yields the anonymous principal, and
-/// route-level permission checks decide whether that is acceptable. Routes that need an
-/// authenticated caller use [`crate::RequireAuth`] instead.
 impl FromRequestParts<AppState> for Principal {
     type Rejection = std::convert::Infallible;
 
@@ -602,7 +486,6 @@ impl FromRequestParts<AppState> for Principal {
     }
 }
 
-/// Extractor that rejects a request without an authenticated principal.
 #[derive(Debug, Clone, Copy)]
 pub struct RequireAuth;
 
@@ -625,7 +508,6 @@ impl<S: Send + Sync> FromRequestParts<S> for RequireAuth {
     }
 }
 
-/// Construct the local HTTP transport and delegate turns to the Rust agent runtime.
 pub fn router(
     store: Store,
     config: Config,
@@ -635,7 +517,6 @@ pub fn router(
     router_with_plugin_status(store, config, model_router, tools, Vec::new())
 }
 
-/// Construct the local HTTP transport and include the immutable plugin snapshot from startup.
 pub fn router_with_plugin_status(
     store: Store,
     config: Config,
@@ -653,11 +534,6 @@ pub fn router_with_plugin_status(
     )
 }
 
-/// Construct the local HTTP transport with the automation service the scheduler uses.
-///
-/// The service carries the executor, so `POST /api/automations/{id}/run` really runs the job
-/// instead of recording a skipped run. The server passes the same service the scheduler loop
-/// ticks with, so there is exactly one view of the schedule.
 pub fn router_with_automations(
     store: Store,
     config: Config,
@@ -743,192 +619,116 @@ pub fn router_with_automations(
     )
 }
 
-/// The optional services the routes need beyond the core runtime.
 #[derive(Clone, Default)]
 pub struct Extras {
-    /// Durable SurrealDB-backed ledger for the Alpha-parity capabilities.
     pub capability_ledger: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
-    /// Independently authenticated route surfaces contributed by mounted plugins.
-    ///
-    /// These routers are merged after the core API's auth middleware has been applied,
-    /// because a plugin may have a distinct credential contract (for example, short-lived
-    /// worker credentials). Each contribution must enforce its own authentication and
-    /// authorization; the shared CORS and panic boundary still wrap the final application.
     pub plugin_routes: Vec<PluginApiRoutes>,
-    /// Merged live health checker for linked plugins and external process transports.
-    /// Failed startup inventory entries have no live instance and therefore no health row.
     pub plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
-    /// The automation service the scheduler uses.
     pub automations: Option<phoenix_scheduler::automations::AutomationService>,
-    /// The provider traffic capture, when one is enabled.
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
-    /// The stateful-agent layer, when it is enabled.
     pub letta: Option<phoenix_memory::letta::LettaService>,
-    /// The graph-engineering engine, when it is enabled.
     pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
-    /// The memory service mounted by the active plugin host. When supplied, API routes and the
-    /// agent runner share this exact lifecycle-managed service instance.
     pub memory_service: Option<std::sync::Arc<MemoryService>>,
-    /// Optional memory repository shared by API routes and the agent runtime.
     pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>>,
-    /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository>>,
-    /// Optional backend for cross-session presence and messaging.
     pub cross_session_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>>,
-    /// Optional owner-scoped session search backend.
     pub session_search_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>>,
-    /// Optional backend for model context window archives.
     pub context_window_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ContextWindowRepository>>,
-    /// Optional backend for run status and replayable event journals.
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
-    /// Optional backend for persisted model-routing decisions.
     pub routing_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
-    /// Optional backend for agent profile and delegation target reads.
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
     pub delegation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
-    /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
-    /// Optional backend for workforce direct and swarm messages.
     pub agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
-    /// Optional backend for workforce bot settings and routines.
     pub bot_config_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
-    /// Optional backend for adopted and managed subagent records.
     pub managed_subagent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
-    /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
-    /// Optional owner-scoped store for external MCP task handles.
     pub mcp_task_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
-    /// Optional primary-database backend for war-room records and transcripts.
     pub war_room_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
-    /// Host lifecycle reports whether the MCP task worker is running.
     pub mcp_task_worker_available: bool,
-    /// Host lifecycle reports whether the durable agent task worker is running.
     pub task_worker_available: bool,
-    /// Optional owner-scoped goal loop repository shared with agent turns.
     pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
-    /// Optional owner-scoped goal contract and evidence repository.
     pub goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
-    /// Optional owner-scoped write-ahead tool invocation ledger.
     pub tool_ledger_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
-    /// Optional backend for approval creation, decisions and one-time consumption.
     pub approval_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>>,
-    /// Optional backend for accounts, sessions and personal access tokens.
     pub identity_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::IdentityRepository>>,
-    /// Optional backend for owner checks and account resource claims.
     pub ownership_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>>,
-    /// Optional backend for provider usage observations and aggregates.
     pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
-    /// Optional backend for the cursor-addressable audit stream.
     pub audit_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
-    /// The durable agent harness (`phoenix.durable` plugin), when enabled.
-    /// Mounts the `/api/durable/*` REST + SSE surface.
     pub durable: Option<phoenix_durable_api::DurableState>,
-    /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>>,
-    /// Optional owner-scoped backend for cron API jobs and their run history.
     pub cron_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
-    /// Optional owner-scoped notification inbox backend.
     pub notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
-    /// Optional backend for installation-level benchmarks and operator credential requests.
     pub operations_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
-    /// Optional persistence for repair attempts and human handoffs.
     pub repair_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
-    /// Optional persistence for emergency-stop sentinels.
     pub estop_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
-    /// Optional backend for mod policy rules, holds and audit records.
     pub mod_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository>>,
-    /// Optional backend for installed-skill metadata and curation records.
     pub skill_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
-    /// Optional persistence for OpenAI-compatible assistant API mappings and resources.
     pub assistant_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
-    /// Optional backend for self-evolution experiments, evaluations, candidates and versions.
     pub evolution_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>>,
-    /// Optional backend for capability profiles, records and compositions.
     pub capability_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
-    /// Optional backend for feedback, decisions, and persisted beliefs.
     pub learning_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
-    /// Durable workflow persistence backend.
     pub workflow_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
-    /// Optional backend for nested group parent links and message relays.
     pub group_graph_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
-    /// Optional backend for owner-scoped project CRUD.
     pub project_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
-    /// SurrealDB-backed proactive candidate agenda.
     pub proactive_candidate_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
-    /// Optional owner-scoped peer network persistence.
     pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
-    /// Health checks for the selected primary database.
     pub health_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
-    /// Optional backend for the turn scorecards. Without one the SQLite store
-    /// facade records them.
     pub scorecard_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
-    /// The goal-driven autopilot, when `[autonomy] enabled` is set.
     pub autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
-    /// Owner-scoped artifact lineage backend.
     pub artifact_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
-    /// SurrealDB-only file write reservations and conflict detection.
     pub file_intent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
-    /// SurrealDB-only versioned plan evolution during execution.
     pub plan_evolution_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
-    /// SurrealDB-only goal assessment and hill-climbing ledger.
     pub assessment_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
-    /// SurrealDB-only declared file/artifact scope registry and enforcement.
     pub scope_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
-    /// SurrealDB-only isolated worktree tracking and integration.
     pub worktree_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
-    /// SurrealDB-only durable session snapshots and import adapters.
     pub session_snapshot_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>>,
-    /// SurrealDB-only provider diagnostics and routing.
     pub provider_diagnostics_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProviderDiagnosticsRepository>>,
-    /// SurrealDB-only persistent run recovery and reconciliation.
     pub run_recovery_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>>,
-    /// SurrealDB-only background/overnight run control.
     pub overnight_run_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>>,
-    /// Company documents and append-only ticks use SurrealDB when configured.
     pub company_os_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
 }
 
-/// A named API surface owned by a plugin.
 #[derive(Clone)]
 pub struct PluginApiRoutes {
     plugin_id: String,
@@ -937,8 +737,6 @@ pub struct PluginApiRoutes {
 }
 
 impl PluginApiRoutes {
-    /// Create a plugin API contribution. The router must already have its state bound and
-    /// must enforce the plugin's own authentication and authorization policy.
     pub fn new(
         plugin_id: impl Into<String>,
         namespace: impl Into<String>,
@@ -983,11 +781,6 @@ impl PluginApiRoutes {
         &self.namespace
     }
 
-    /// Adopt a route contribution made through the kernel's `api.routes` seam.
-    ///
-    /// The plugin owns its router and contributed it during activation; the host keeps mount
-    /// authority and re-validates the identity and namespace here, so a surface that reached
-    /// this host through any other path still passes the same rules.
     pub fn from_contribution(
         contribution: phoenix_plugins::ApiRouteContribution,
     ) -> Result<Self, String> {
@@ -1007,7 +800,6 @@ impl PluginApiRoutes {
 }
 
 impl Extras {
-    /// Register one route surface per plugin identity.
     pub fn register_plugin_routes(&mut self, routes: PluginApiRoutes) -> Result<(), String> {
         if routes.plugin_id == "phoenix.durable" {
             return Err("plugin id phoenix.durable is reserved by the durable API adapter".into());
@@ -1044,7 +836,6 @@ impl Extras {
     }
 }
 
-/// Construct the local HTTP transport with every optional service.
 pub fn router_with_extras(
     store: Store,
     config: Config,
@@ -1060,10 +851,6 @@ pub fn router_with_extras(
         .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)
         .max(background_job_capacity);
     let plugin_routes = std::mem::take(&mut extras.plugin_routes);
-    // Surfaces that enforce their own credential scheme (the durable API adapter, the Swarm
-    // worker API) are merged after the shared middleware exactly where they were before;
-    // every other contribution is nested into the core router before the shared auth and
-    // security-header layers, so it passes the same authentication as host-owned routes.
     let (self_authed_routes, plugin_routes): (Vec<PluginApiRoutes>, Vec<PluginApiRoutes>) =
         plugin_routes
             .into_iter()
@@ -1089,9 +876,6 @@ pub fn router_with_extras(
         .unwrap_or_else(|error| {
             panic!("failed to register the SurrealDB bot journal tool: {error}")
         });
-    // The group chat tool is registered by the group chat plugin, under its
-    // own plugin id. A host that registers it too is a second owner of one
-    // surface.
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
     }
@@ -1138,8 +922,6 @@ pub fn router_with_extras(
         base_memory
             .with_redactor(memory_redactor)
             .with_configured_policy(&config.memory)
-            // The embedder the configuration names makes the semantic half of hybrid
-            // retrieval work; the local embedder is the fallback when none is configured.
             .with_embedder(phoenix_memory::embedder_for(&config))
     };
     let approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository> =
@@ -1164,9 +946,6 @@ pub fn router_with_extras(
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let state_ownership_repository = ownership_repository.clone();
-    // Legacy API constructors have no plugin inventory and retain their historical memory
-    // capability. Once a host supplies an inventory, the core memory plugin's active state is
-    // authoritative for every memory HTTP route.
     let memory_plugin_available = if plugin_statuses.is_empty() {
         true
     } else {
@@ -1193,9 +972,6 @@ pub fn router_with_extras(
             memory_plugin_available,
             require_memory_plugin,
         ));
-    // The shared authentication policy, built once so every surface the host serves — its
-    // own routes and every plugin-contributed one — sits behind the identical middleware.
-    // The layer is cloned per surface; the policy itself has exactly one definition.
     let auth_middleware = {
         let static_token = api_token.as_ref().map(|token| token.expose().to_string());
         let middleware_auth = auth_for_middleware.clone();
@@ -1226,7 +1002,6 @@ pub fn router_with_extras(
     };
     let app = Router::new()
         .route("/api/health", get(health))
-        // Alpha also exposes the probes at the root; same handler, no second implementation.
         .route("/health", get(health))
         .route("/api/providers/diagnostics", get(provider_diagnostics))
         .route("/api/live", get(live))
@@ -1394,17 +1169,6 @@ pub fn router_with_extras(
         .merge(memory_routes)
         .merge(workforce::router())
         .layer(auth_middleware.clone());
-    // Serve the Vite production build (dist/) when it is available, so the
-    // runtime can host the UI itself. Otherwise fall back to the legacy
-    // redirect to a separately running frontend (dev workflow).
-    //
-    // The default candidates cover the two layouts an operator actually has:
-    // the repository checkout (`frontend/dist` relative to the working
-    // directory) and the packaged installation (`%APPDATA%\phoenix\frontend\dist`,
-    // where the Windows installer copies the built UI). A gateway launched from
-    // `%APPDATA%\phoenix\bin` without the env var would otherwise always fall
-    // through to the redirect and point the tray at a frontend that is not
-    // running.
     let frontend_dir = frontend_directory();
     let app = if std::path::Path::new(&frontend_dir)
         .join("index.html")
@@ -1414,7 +1178,6 @@ pub fn router_with_extras(
     } else {
         app.route("/", get(frontend_redirect))
     };
-    // Production security headers on every response.
     let app = app.layer(middleware::from_fn(security_headers));
     let app_state = AppState {
         store: store.clone(),
@@ -1434,8 +1197,6 @@ pub fn router_with_extras(
         config: config.clone(),
         autopilot: extras.autopilot,
         agent: {
-            // The stateful-agent layer rides the agent runner, so the agent
-            // sees its own memory blocks and the transcript search tool.
             let runner =
                 AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
             let runner = if extras.memory_service.is_none() && memory_plugin_available {
@@ -1493,9 +1254,6 @@ pub fn router_with_extras(
             };
             let runner = match extras.scorecard_repository.clone() {
                 Some(repository) => runner.with_scorecard_repository(repository),
-                // No SurrealDB scorecard store injected: scorecards are
-                // judged but not recorded (fail-closed), never rerouted
-                // to another store.
                 None => runner,
             };
             let runner = match extras.letta.clone() {
@@ -1604,11 +1362,8 @@ pub fn router_with_extras(
     routes::parity::peer_discovery::start_responder(app_state.clone());
     routes::parity::peer_discovery::start_mdns(app_state.clone());
     routes::subagent_batches::start_recovery(app_state);
-    // The durable agent harness mounts its own /api/durable/* surface.
     let mut self_authed_routes = self_authed_routes;
     if let Some(durable) = extras.durable {
-        // Preserve the existing durable API mount while migrating its composition
-        // through the same named route-contribution boundary used by other plugins.
         self_authed_routes.push(PluginApiRoutes {
             plugin_id: "phoenix.durable".into(),
             namespace: "/api/durable".into(),
@@ -1616,18 +1371,6 @@ pub fn router_with_extras(
         });
     }
 
-    // Plugin route surfaces come exclusively from the composition: a lifecycle-managed
-    // plugin contributes its surface through the kernel's `api.routes` seam during
-    // activation, and `extras` carries the surfaces the active PluginHost collected. The
-    // API host never constructs plugin instances (or fresh plugin state) of its own, so a
-    // disabled or absent plugin leaves no silently mounted surface behind.
-    //
-    // Each contributed surface is wrapped in the same shared authentication policy and the
-    // same security-header policy the host's own routes sit behind, then nested under its
-    // namespace. A contribution mounted outside these layers would answer without the
-    // host's credentials — the parity gap this wrapping exists to prevent. Surfaces that
-    // enforce their own credential scheme (durable adapter, Swarm worker API) are merged
-    // without the shared layers, exactly where they were before the seam.
     let app = plugin_routes.into_iter().fold(app, |app, contribution| {
         let surface = contribution
             .router
@@ -1644,13 +1387,6 @@ pub fn router_with_extras(
         ))
 }
 
-/// Turn a panicking request handler into a failed request.
-///
-/// Without this layer a panic in a handler ends the request and takes the connection
-/// with it: the client sees a dropped socket rather than an answer, and the reason is
-/// in a log nobody is reading. With it, the client gets a `500` and the reason is
-/// still in the log. The process keeps running either way — that is the point of the
-/// supervisor — but a failed request is a much better failure than a dropped one.
 fn handle_panic(panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
     let detail = if let Some(message) = panic.downcast_ref::<&str>() {
         (*message).to_string()
@@ -1768,10 +1504,6 @@ mod plugin_api_route_tests {
 
 #[cfg(test)]
 mod plugin_route_seam_e2e_tests {
-    //! End to end: a plugin contributes a route surface through the kernel seam, the host
-    //! mounts it, and the surface answers requests under exactly the credentials and
-    //! headers the host's own routes answer under. A plugin left out of the composition
-    //! leaves no surface behind.
 
     use super::{Extras, PluginApiRoutes};
     use axum::{routing::get, Router};
@@ -1809,8 +1541,6 @@ mod plugin_route_seam_e2e_tests {
 
     async fn application(extras: Extras) -> Router {
         let mut config = phoenix_config::Config::default();
-        // Multi-operator mode, so a surface that escaped the shared auth layer would be
-        // observable as an anonymous 200 instead of a 401.
         config.auth.enabled = true;
         config.server.api_token = Some(phoenix_security::Secret::new(API_TOKEN));
         let repositories =
@@ -1852,7 +1582,6 @@ mod plugin_route_seam_e2e_tests {
     #[tokio::test]
     async fn a_contributed_surface_answers_under_the_host_credential_policy_and_a_disabled_plugin_leaves_nothing(
     ) {
-        // 1. Composition: the plugin mounts through a real PluginHost and contributes.
         let mut host = phoenix_plugins::PluginHost::new();
         let config = BTreeMap::from([(
             "phoenix.test.seam".into(),
@@ -1869,7 +1598,6 @@ mod plugin_route_seam_e2e_tests {
             phoenix_plugins::PluginState::Active
         );
 
-        // 2. Mount: the host adopts the contribution exactly like serve composition does.
         let mut extras = Extras::default();
         for contribution in host.route_contributions() {
             extras
@@ -1878,8 +1606,6 @@ mod plugin_route_seam_e2e_tests {
         }
         let app = application(extras).await;
 
-        // 3. The surface requires the same bearer credential as the host's own routes and
-        //    carries the host's security headers: it is inside the shared middleware.
         assert_eq!(
             probe(&app, None).await.status(),
             axum::http::StatusCode::UNAUTHORIZED
@@ -1896,8 +1622,6 @@ mod plugin_route_seam_e2e_tests {
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["plugin"], "phoenix.test.seam");
 
-        // 4. A plugin that is not in the composition leaves no surface: its namespace is 404
-        //    with credentials, not a silently mounted default.
         let request = axum::http::Request::get("/api/plugins/phoenix.test.disabled/v1/probe")
             .header(
                 axum::http::header::AUTHORIZATION,
@@ -1950,7 +1674,6 @@ mod plugin_route_seam_e2e_tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("outside its own"));
-        // The failed activation rolled back: no surface and no healthy plugin remains.
         assert!(host.route_contributions().is_empty());
         assert_eq!(
             host.statuses()[0].state,
@@ -1959,7 +1682,6 @@ mod plugin_route_seam_e2e_tests {
     }
 }
 
-/// Resolve the caller's principal and enforce the configured access policy.
 async fn authenticate(
     headers: HeaderMap,
     mut request: axum::extract::Request,
@@ -1971,10 +1693,6 @@ async fn authenticate(
     voice_tickets: routes::voice_session::VoiceTickets,
     browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
 ) -> Response {
-    // Keep the static app and CORS preflight reachable; all API operations still require auth.
-    // A nested plugin surface sees its namespace stripped from `uri().path()`, while the
-    // policy here (API enforcement, probe exemptions, public routes, ownership) reasons about
-    // the path the client asked for — which nest preserves in the OriginalUri extension.
     let path = request
         .extensions()
         .get::<axum::extract::OriginalUri>()
@@ -1982,14 +1700,9 @@ async fn authenticate(
         .unwrap_or_else(|| request.uri().path().to_owned());
     let is_api = path.starts_with("/api/");
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
-    // The liveness and readiness probes answer without a credential, so the supervisor
-    // and a load balancer can ask them without holding a secret.
     let is_probe = is_unauthenticated_probe_route(&path);
 
     let cookies = parse_cookies(&headers);
-    // Cookie-authenticated mutations need a real, explicitly trusted browser
-    // Origin. A bearer credential remains authoritative for native clients.
-    // Comparing only Origin to Host would allow DNS-rebinding a loopback host.
     if cookies.contains_key(auth.cookie_name())
         && auth::bearer_token(&headers).is_none()
         && !matches!(
@@ -2041,7 +1754,6 @@ async fn authenticate(
     };
 
     if is_api && !is_preflight {
-        // The public authentication endpoints must stay reachable before an account exists.
         if !is_public_auth_route(&path) && !is_probe {
             let authenticated = principal.is_authenticated();
             if auth_enabled && !authenticated {
@@ -2053,8 +1765,6 @@ async fn authenticate(
                 return response;
             }
             if !auth_enabled && !static_token.is_empty() && !authenticated {
-                // Single-operator mode with a configured static token: the token is the only
-                // accepted credential.
                 let mut response =
                     api_error(StatusCode::UNAUTHORIZED, "valid bearer token required");
                 response.headers_mut().insert(
@@ -2064,9 +1774,6 @@ async fn authenticate(
                 return response;
             }
 
-            // Ownership: a resource owned by another account is neither readable nor writable
-            // here. A resource that does not exist is left to the handler, which answers `404`
-            // for a well-formed identifier and `400` for a malformed one.
             match ownership::check(ownership_repository.as_ref(), &principal, &path).await {
                 ownership::OwnershipVerdict::Allowed => {}
                 ownership::OwnershipVerdict::Forbidden => {
@@ -2090,7 +1797,6 @@ async fn authenticate(
     next.run(request).await
 }
 
-/// Routes that must stay reachable without an account.
 fn is_public_auth_route(path: &str) -> bool {
     matches!(
         path,
@@ -2101,10 +1807,6 @@ fn is_public_auth_route(path: &str) -> bool {
             | "/api/v1/auth/providers"
             | "/api/v1/auth/roles"
             | "/api/v1/auth/logout"
-            // Cross-installation peer transport has its own pairing bearer.
-            // These routes must be reachable before a remote peer can possess
-            // a Phoenix account or browser session; each mutating route performs
-            // its own peer-token validation before accepting data.
             | "/.well-known/agent-card.json"
             | "/.well-known/agent.json"
             | "/api/peer-network/card"
@@ -2114,13 +1816,6 @@ fn is_public_auth_route(path: &str) -> bool {
     )
 }
 
-/// The routes that answer without a credential.
-///
-/// A liveness probe and a readiness probe are asked by the thing that keeps the
-/// service alive — the supervisor, a load balancer, a container runtime — and that
-/// thing frequently has no credential to give. Neither route says anything about the
-/// work Phoenix does: one reports that the process is running, the other reports
-/// whether the database answers. Neither names a model, a thread or a secret.
 fn is_unauthenticated_probe_route(path: &str) -> bool {
     matches!(path, "/api/live" | "/api/ready")
 }
@@ -2142,12 +1837,6 @@ fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
     cookies
 }
 
-/// The address the operator UI listens on.
-///
-/// The runtime serves no frontend of its own. The Next.js application in
-/// `apps/frontend` is the only one, and it reaches this process through its own
-/// `/api` relay, so `GET /` points the browser at it rather than rendering a
-/// second console that would have to be kept in step with the real one.
 fn frontend_url() -> String {
     std::env::var("PHOENIX_FRONTEND_URL")
         .ok()
@@ -2156,12 +1845,6 @@ fn frontend_url() -> String {
         .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
 }
 
-/// Where the runtime looks for a built UI to host itself.
-///
-/// `PHOENIX_FRONTEND_DIR` wins, then the checkout-relative `frontend/dist`,
-/// then the packaged installation's copy. The first candidate that holds an
-/// `index.html` is the one the gateway serves; when none does, the caller
-/// falls back to the dev-server redirect.
 fn frontend_directory() -> String {
     let mut candidates: Vec<String> = Vec::new();
     if let Ok(value) = std::env::var("PHOENIX_FRONTEND_DIR") {
@@ -2196,7 +1879,6 @@ fn frontend_directory() -> String {
         .unwrap_or_else(|| "frontend/dist".to_string())
 }
 
-/// Add production security headers to every response.
 async fn security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -2212,15 +1894,9 @@ async fn security_headers(request: Request, next: Next) -> Response {
             .parse()
             .unwrap(),
     );
-    // HSTS only when served over HTTPS; harmless otherwise but skip to avoid
-    // breaking local HTTP dev.
     response
 }
 
-/// Send `/` to the operator UI.
-///
-/// A redirect, not a page: the runtime is an API, and the one frontend is the
-/// Next.js app. `Location` is the whole answer the caller needs.
 async fn frontend_redirect() -> Response {
     (
         StatusCode::TEMPORARY_REDIRECT,
@@ -2236,7 +1912,6 @@ async fn health(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Secret-free snapshot of configured model/provider capability and routing metadata.
 async fn provider_diagnostics(State(state): State<AppState>) -> Response {
     let configured = state
         .config
@@ -2269,20 +1944,10 @@ async fn provider_diagnostics(State(state): State<AppState>) -> Response {
     Json(json!({"data": data, "default_model": state.config.default_model})).into_response()
 }
 
-/// The liveness probe.
-///
-/// The route answers as long as the process is running and able to serve a request. It
-/// touches nothing else on purpose: a liveness probe that depends on the database
-/// restarts a healthy process because a disk was busy.
 async fn live() -> Response {
     Json(json!({"status": "ok"})).into_response()
 }
 
-/// The readiness probe.
-///
-/// The route answers `200` when the process can actually do its job, and `503` when it
-/// cannot. The supervisor reads the difference: a server that is alive but not ready is
-/// a server that is starting up or is broken, and both are worth knowing about.
 async fn ready(State(state): State<AppState>) -> Response {
     match state.database_health().await {
         Ok(()) => {
@@ -2292,12 +1957,6 @@ async fn ready(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The resource vitals.
-///
-/// The route reports what the machine is doing: the free disk, the memory, the
-/// processor load and whether this process is still there. It is the same information
-/// the supervisor watches, made available over HTTP for a deployment that is observed
-/// from outside.
 async fn vitals(State(state): State<AppState>) -> Response {
     let database = state.config.database.url.clone();
     let watched = std::path::Path::new(&database)
@@ -2472,9 +2131,6 @@ async fn model_detail(
     }
 }
 
-/// Read model metadata saved through the shared provider settings UI. These records
-/// are owner-scoped in the capability ledger; runtime availability describes whether a
-/// supported adapter, endpoint, and owner/operator credential are available for a run.
 async fn saved_provider_models(
     state: &AppState,
     principal: &Principal,
@@ -2652,25 +2308,14 @@ async fn list_tools(State(state): State<AppState>) -> Json<Value> {
     Json(phoenix_tools::router::tools_json(&state.tools))
 }
 
-/// The catalogue as the model sees it: the operator's toolset selection applied, and the tool
-/// search bridge applied on top.
-///
-/// The registry's own list and the model's list differ when a toolset narrows the catalogue
-/// or when the bridge hides the deferrable tools, so both are reported together.
 async fn list_visible_tools(State(state): State<AppState>) -> Json<Value> {
     Json(phoenix_tools::router::visible_tools_json(&state.tools))
 }
 
-/// The toolset groups and which tools each one contributes.
 async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
     Json(phoenix_tools::router::toolsets_json(&state.tools))
 }
 
-/// The scheduled jobs that run unattended.
-///
-/// These are the *scheduler's* jobs — the ones `phoenix jobs` creates and the
-/// `cronjob_manage` tool drives. The tracked jobs a run hands off live at `/api/jobs`,
-/// because that is the path the reference contract names.
 async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Json<Value> {
     let scheduler = state
         .scheduler()
@@ -2681,7 +2326,6 @@ async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Json<
     }
 }
 
-/// The durable occurrence history for one scheduled job.
 async fn list_scheduled_job_runs(
     State(state): State<AppState>,
     principal: Principal,
@@ -2709,7 +2353,6 @@ async fn list_scheduled_job_runs(
     }
 }
 
-/// Create a scheduled job.
 async fn create_job(
     State(state): State<AppState>,
     principal: Principal,
@@ -2756,7 +2399,6 @@ async fn create_job(
     }
 }
 
-/// The goal loops of a thread.
 async fn list_goal_loops(
     State(state): State<AppState>,
     principal: Principal,
@@ -2776,7 +2418,6 @@ async fn list_goal_loops(
     }
 }
 
-/// Start a goal loop on a thread.
 async fn create_goal_loop(
     State(state): State<AppState>,
     principal: Principal,
@@ -2829,13 +2470,7 @@ async fn create_goal_loop(
     }
 }
 
-/// The evaluation harnesses, run against the live system.
-///
-/// The harnesses are not unit tests: they measure properties nobody can see from the
-/// outside. Running them on demand is how a regression is caught before a user finds it.
 async fn run_evals(State(state): State<AppState>) -> Json<Value> {
-    // The tool-search harness: every tool the registry knows about must be either visible
-    // to the model or findable through the bridge.
     let catalogue: Vec<String> = state
         .tools
         .specs()
@@ -2865,12 +2500,6 @@ async fn run_evals(State(state): State<AppState>) -> Json<Value> {
     ))
 }
 
-/// The learning graph: the skills and memories the agent has accumulated, and how they
-/// relate.
-/// Search the agent's own past conversations.
-///
-/// The mode is inferred from the query string: a `query` searches, a `session_id` reads,
-/// a `session_id` with `around_message_id` scrolls, and no arguments browse.
 async fn search_sessions(
     State(state): State<AppState>,
     principal: Principal,
@@ -2897,7 +2526,6 @@ async fn search_sessions(
     }
 }
 
-/// The query parameters of a session search.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct SessionSearchParams {
     pub query: Option<String>,
@@ -2922,8 +2550,6 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"data": graph}))
 }
 
-/// Return the startup plugin inventory plus a live, bounded health result per mounted plugin.
-/// The legacy `data` field remains unchanged; health is an additive sibling field.
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
     let (health, health_available, seams, seams_available) = match state.plugin_health_checker {
         Some(checker) => (
@@ -2966,8 +2592,6 @@ async fn list_agents(State(state): State<AppState>, principal: Principal) -> Res
             "execution_enabled": state.config.orchestrator.enable_subagents,
             "tool_permissions": "inherited from the host tool policy; the role grants none",
         })).collect::<Vec<_>>(),
-        // Keep Phoenix's built-in role catalogue intact and add Alpha's custom-agent
-        // collection as an additive field for the shared frontend contract.
         "agents": custom_agents,
         "max_concurrency": state.config.orchestrator.max_concurrency,
     }))
@@ -3079,7 +2703,6 @@ async fn create_memory(
         Err(PhoenixError::Invalid(message)) => return api_error(StatusCode::BAD_REQUEST, message),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
-    // The creator owns the memory.
     if !state.memory_repository_injected {
         if let Some(owner) = resolve_owner(&state, &principal).await {
             if let Err(error) = state
@@ -3136,7 +2759,6 @@ struct UsageQuery {
     limit: Option<usize>,
 }
 
-/// Provider consumption: totals plus the most recent observations, optionally scoped to a run.
 async fn list_usage(
     State(state): State<AppState>,
     principal: Principal,
@@ -3150,9 +2772,6 @@ async fn list_usage(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
         },
     };
-    // A usage record belongs to the run that incurred it, so the principal's own runs
-    // decide which records it may see. A record with no run is provider-level and is
-    // hidden from a user, because there is nothing to attribute it to.
     let owned_runs = owned_ids(
         &state,
         &principal,
@@ -3199,7 +2818,6 @@ async fn list_usage(
     let records: Vec<_> = records
         .into_iter()
         .filter(|record| match &owned_runs {
-            // The machine identity sees everything.
             None => true,
             Some(ids) => record
                 .run_id
@@ -3218,11 +2836,6 @@ struct RoutingQuery {
     limit: Option<usize>,
 }
 
-/// Routing decisions taken by the capability-aware router, newest first.
-///
-/// Each record names the candidates that were considered and how the choice was made, so an
-/// operator can review whether the router sent work to the right specialist. The task itself is
-/// stored as a digest only.
 async fn list_routing_decisions(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<RoutingQuery>,
@@ -3238,10 +2851,6 @@ async fn list_routing_decisions(
     }
 }
 
-/// The write-ahead tool invocation ledger of one run.
-///
-/// A `pending` row that survived a restart is reported as `indeterminate`: the call may already
-/// have taken effect outside the process, so it is never replayed automatically.
 async fn list_run_tool_invocations(
     State(state): State<AppState>,
     principal: Principal,
@@ -3285,7 +2894,6 @@ struct ToolEffectReconciliationRequest {
     evidence: Option<Value>,
 }
 
-/// Append an owner-scoped human review of an indeterminate external tool effect.
 async fn create_tool_effect_reconciliation(
     State(state): State<AppState>,
     principal: Principal,
@@ -3358,7 +2966,6 @@ async fn create_tool_effect_reconciliation(
     }
 }
 
-/// List append-only reconciliation decisions for one owner-scoped tool call.
 async fn list_tool_effect_reconciliations(
     State(state): State<AppState>,
     principal: Principal,
@@ -3406,7 +3013,6 @@ async fn list_tool_effect_reconciliations(
     }
 }
 
-/// Execution history for one thread, newest first.
 async fn list_thread_runs(
     State(state): State<AppState>,
     principal: Principal,
@@ -3471,8 +3077,6 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
             .list_active_runs()
             .await
     } else {
-        // Preserve the legacy Store behavior when the API has no repository injected.
-        // The normal SQLite compatibility path still applies the established ownership view.
         let owned = owned_ids(
             &state,
             &principal,
@@ -3491,7 +3095,6 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
     }
 }
 
-/// Owner-scoped active run recovery view assembled from the selected durable journal.
 async fn run_recovery_snapshot(State(state): State<AppState>, principal: Principal) -> Response {
     let Some(repository) = state.run_repository.as_ref() else {
         return api_error(
@@ -3570,7 +3173,6 @@ async fn cancel_run(
     }
 }
 
-/// Cancel a run only when it belongs to the requested, owner-scoped thread.
 async fn cancel_thread_run(
     State(state): State<AppState>,
     principal: Principal,
@@ -3617,7 +3219,6 @@ async fn cancel_thread_run(
     }
 }
 
-/// Resume an interrupted run only after verifying its owning thread and account.
 async fn resume_thread_run(
     State(state): State<AppState>,
     principal: Principal,
@@ -3740,8 +3341,6 @@ async fn list_resumable_approvals(State(state): State<AppState>, principal: Prin
 struct ApprovalDecisionInput {
     allow: bool,
     note: Option<String>,
-    /// `once` (default) decides exactly this call; `session` also records an in-memory
-    /// session grant for the approved keys.
     scope: Option<String>,
 }
 
@@ -3982,8 +3581,6 @@ async fn stream_run_events(
     let query_cursor = headers
         .get("x-phoenix-event-cursor")
         .and_then(|value| value.to_str().ok());
-    // The stream itself (cursor validation, replay loop, terminal-state stop)
-    // is plugin-owned response construction shared with the plugin surface.
     phoenix_agent::runs_surface::run_events_stream_response(
         repository,
         id,
@@ -3993,8 +3590,6 @@ async fn stream_run_events(
     .await
 }
 
-/// Join the durable run event stream after verifying the run belongs to the
-/// requested owner-scoped thread. GET observes; POST preserves Alpha's join verb.
 async fn stream_thread_run(
     State(state): State<AppState>,
     principal: Principal,
@@ -4040,8 +3635,6 @@ struct ThreadRunStreamControl {
     wait: Option<u8>,
 }
 
-/// The POST join surface also supports Alpha's interrupt action. Rollback is
-/// rejected until Phoenix can restore the exact run checkpoint semantics.
 async fn control_thread_run_stream(
     State(state): State<AppState>,
     principal: Principal,
@@ -4099,7 +3692,6 @@ async fn control_thread_run_stream(
     }
     match control.action.as_deref() {
         Some("interrupt") => {
-            // The action-specific permission was checked before resolving the run.
         }
         Some("rollback") => {
             return api_error(
@@ -4160,7 +3752,6 @@ async fn list_threads(State(state): State<AppState>, principal: Principal) -> Re
     }
     match state.store.list_threads(200).await {
         Ok(rows) => {
-            // A principal only sees the threads it owns.
             let owned = owned_ids(
                 &state,
                 &principal,
@@ -4178,11 +3769,6 @@ async fn list_threads(State(state): State<AppState>, principal: Principal) -> Re
     }
 }
 
-/// The ids of a resource family that the principal owns.
-///
-/// Returns `None` when the principal is not a user and therefore sees every resource. A user
-/// always gets an explicit list: a lookup failure yields an empty list, so a storage error
-/// hides resources rather than exposing them.
 async fn owned_ids(
     state: &AppState,
     principal: &Principal,
@@ -4204,22 +3790,12 @@ async fn owned_ids(
     }
 }
 
-/// The owner to stamp on a newly created resource.
-///
-/// A user owns what it creates. The machine identity owns nothing, but in a single-operator
-/// installation the operator's own automation acts on behalf of the sole owner account, so its
-/// resources are attributed there rather than left unclaimed.
 async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<String> {
     if principal.can_own_resources() {
         return Some(principal.id.to_string());
     }
     match state.auth.identity().list_users().await {
         Ok(users) if users.len() == 1 => Some(users[0].id.to_string()),
-        // A single-operator installation that has never created an account still
-        // has exactly one workspace, and every local record already lives under
-        // it. Refusing this mode left the proactive inbox unreachable on a
-        // default install: the surface answered 403 while every other route
-        // worked from the same local operator.
         Ok(users) if users.is_empty() && !state.auth.is_enabled() => {
             Some(memory_owner_for_principal(principal))
         }
@@ -4238,7 +3814,6 @@ async fn list_goals(State(state): State<AppState>, principal: Principal) -> Resp
     }
     match state.store.list_goals(200).await {
         Ok(rows) => {
-            // A principal only sees the goals it owns.
             let owned = owned_ids(
                 &state,
                 &principal,
@@ -4303,7 +3878,6 @@ async fn create_goal(
     }
     match state.store.insert_goal(&goal).await {
         Ok(()) => {
-            // The creator owns the goal.
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
                     .ownership_repository
@@ -4472,12 +4046,6 @@ async fn list_goal_tasks(
     }
 }
 
-/// Analyze the currently persisted task DAG for a goal.
-///
-/// The report includes the conditional branch edges with their persisted decision, the critical
-/// path, the tasks that can run right now and the tasks that can no longer run because every
-/// incoming branch was rejected. Route predicates remain an execution concern: they select a
-/// branch and never grant capabilities.
 async fn analyze_persisted_goal_plan(
     State(state): State<AppState>,
     principal: Principal,
@@ -4545,8 +4113,6 @@ struct TaskQuery {
     limit: Option<usize>,
 }
 
-/// Cross-goal task queue, filtered by lifecycle state. Defaults to the operator review queue
-/// (`verifying`), which is where parked tasks wait for accept/reject decisions.
 async fn list_tasks(
     State(state): State<AppState>,
     principal: Principal,
@@ -5035,11 +4601,6 @@ async fn apply_goal_flow(
     apply_goal_plan(State(state), principal, Path(raw_id), Json(plan)).await
 }
 
-/// The projection and the lint of a goal's plan.
-///
-/// The projection is computed from the persisted plan with no model call: the operator
-/// sees the same numbers every time they ask. The lint says whether the plan may be
-/// registered as it stands.
 async fn project_goal_plan(
     State(state): State<AppState>,
     principal: Principal,
@@ -5420,8 +4981,6 @@ async fn apply_goal_plan(
         Ok(value) => value,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "plan could not be serialized"),
     };
-    // SurrealDB stores the executable task graph and goal plan in one bounded
-    // owner-scoped transaction. Keep hierarchical metadata inside that same cap.
     if plan_metadata.is_some() && plan_json.len() > 60 * 1024 {
         return api_error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -5819,9 +5378,6 @@ struct TaskReviewRequest {
     reviewer: Option<String>,
 }
 
-/// Close an operator review of a task parked in `verifying`. Acceptance completes the task with
-/// its recorded result; rejection schedules a bounded retry or fails an exhausted task. The
-/// decision, reviewer, reason and evidence are journaled as a `task.review_resolved` event.
 async fn resolve_goal_task(
     State(state): State<AppState>,
     principal: Principal,
@@ -5965,7 +5521,6 @@ async fn create_thread(
         .await
     {
         Ok(()) => {
-            // The creator owns the thread.
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
                     .ownership_repository
@@ -6038,24 +5593,18 @@ struct NewThreadRun {
     model: Option<String>,
     #[serde(default)]
     context: Option<Value>,
-    /// Alpha's run envelope: `{ configurable: { model_name, reasoning_effort, ... } }`.
     #[serde(default)]
     config: Option<Value>,
-    /// Alpha's flat spelling for the reasoning-effort override.
     #[serde(default)]
     reasoning_effort: Option<String>,
-    /// Alpha's server-owned delegation switch for this run.
     #[serde(default)]
     autonomous: Option<bool>,
-    /// Alpha's replay fork point. Present means a replay request.
     #[serde(default)]
     checkpoint: Option<Value>,
-    /// Alpha's replay metadata.
     #[serde(default)]
     metadata: Option<Value>,
 }
 
-/// Normalize Alpha-compatible thread input forms and apply the same limits to every run path.
 fn thread_run_content(input: &NewThreadRun) -> Result<String, Response> {
     let content = input
         .content
@@ -6077,12 +5626,6 @@ fn thread_run_content(input: &NewThreadRun) -> Result<String, Response> {
     Ok(content)
 }
 
-/// The per-run options a thread run accepts.
-///
-/// Alpha's envelope is `config.configurable`; Phoenix's older spellings are a
-/// top-level `model` and `context.model_name`. Both are read, and an option this
-/// build cannot honour is refused by name rather than silently ignored — the UI
-/// must not believe a setting took effect when it did not.
 #[derive(Default)]
 struct RunSettings {
     model: Option<String>,
@@ -6162,9 +5705,6 @@ fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response>
                             settings.reasoning_effort = Some(effort.to_owned());
                         }
                         "is_plan_mode" => {
-                            // Alpha toggles plan mode per run. Phoenix's execution mode is a
-                            // durable operator setting, so an explicit `true` is refused
-                            // instead of quietly running in `work` mode.
                             if value.as_bool().unwrap_or(true) {
                                 return Err(api_error(
                                     StatusCode::NOT_IMPLEMENTED,
@@ -6202,10 +5742,6 @@ fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response>
     Ok(settings)
 }
 
-/// Build a run-local agent configured for the caller, assistant and optional model.
-///
-/// A bot selection is resolved from the caller's owner-scoped roster and passed through
-/// the same specialization path as delegation; it cannot widen host tools or permissions.
 async fn agent_for_run(
     state: &AppState,
     principal: &Principal,
@@ -6265,8 +5801,6 @@ async fn agent_for_run(
         }
         agent = agent.with_model_override(model).map_err(phoenix_error)?;
     }
-    // Per-run options are applied last: they are the caller's explicit request for
-    // this run, and the runner can only narrow what the operator granted.
     agent = agent
         .with_reasoning_effort(reasoning_effort.map(str::to_owned))
         .map_err(phoenix_error)?;
@@ -6274,10 +5808,6 @@ async fn agent_for_run(
     Ok(agent)
 }
 
-/// Resolve an owner-saved model into a per-run router without changing shared server state.
-/// A dynamic endpoint must use a Phoenix adapter profile, a catalog-declared OpenAI-compatible
-/// adapter, or the explicit custom OpenAI-compatible provider; its DNS answers are pinned only
-/// after the shared egress policy accepts them.
 async fn saved_model_runtime(
     state: &AppState,
     principal: &Principal,
@@ -6604,9 +6134,6 @@ async fn saved_model_runtime(
     Ok(None)
 }
 
-/// Start a durable background run from the thread-scoped Alpha API surface.
-/// The response is returned after the run is admitted; clients observe it through
-/// the existing durable run event stream without tying execution to the request.
 async fn start_thread_run(
     State(state): State<AppState>,
     principal: Principal,
@@ -6703,7 +6230,6 @@ async fn start_thread_run(
     }
 }
 
-/// Execute a thread turn synchronously and return its durable terminal run state.
 async fn wait_thread_run(
     State(state): State<AppState>,
     principal: Principal,
@@ -6848,7 +6374,6 @@ async fn add_message(
             "content must be non-empty and at most 64 KiB",
         );
     }
-    // The messages that were queued for this thread are delivered with this turn.
     let queued = if let Some(repository) = state.conversation_repository.as_ref() {
         repository
             .scoped_to(&memory_owner_for_principal(&principal))
@@ -6966,12 +6491,6 @@ fn thread_json(row: phoenix_storage_surrealdb::ThreadRow) -> Value {
     json!({"id":row.id,"title":row.title,"workspace":row.workspace,"created_at":row.created_at,"updated_at":row.updated_at})
 }
 
-// The message transcript contract is owned by the agent family's run surface
-// plugin; the host adapters import `message_json` from `phoenix_agent::runs_surface`.
-
-/// Restore tool outcomes from the execution ledger, never from result prose or
-/// the enclosing run's terminal state. Both repositories are owner-scoped and
-/// each receipt must match the message's thread, run, call and tool identity.
 pub(crate) async fn messages_with_tool_receipts(
     state: &AppState,
     principal: &Principal,
@@ -7063,14 +6582,10 @@ pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
         PhoenixError::PermissionDenied(_) | PhoenixError::ApprovalRequired { .. } => {
             StatusCode::FORBIDDEN
         }
-        // The caller may perform this write, but the record moved underneath it. 409 is
-        // the status a client can act on: re-read, then retry. Reporting 403 here would
-        // make a concurrent edit look like a missing permission.
         PhoenixError::Conflict(_) => StatusCode::CONFLICT,
         PhoenixError::BudgetExhausted(_) => StatusCode::TOO_MANY_REQUESTS,
         PhoenixError::Config(_) | PhoenixError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         PhoenixError::Provider { .. } | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
-        // RateLimited is handled above so callers receive a standards-based retry hint.
         PhoenixError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
@@ -7171,9 +6686,6 @@ mod tests {
 
     #[tokio::test]
     async fn the_router_is_built_without_a_route_collision() {
-        // A route that answers the same path as another route makes the router panic
-        // when it is built, and the server dies on startup. The panic is loud, but it
-        // is loud at the worst possible moment, so the construction is a test.
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let config = Config::default();
@@ -7205,7 +6717,6 @@ mod tests {
             );
         }
 
-        // The vitals report names the machine, so it keeps the credential.
         let vitals = app
             .clone()
             .oneshot(Request::get("/api/vitals").body(Body::empty()).unwrap())
@@ -7216,12 +6727,6 @@ mod tests {
 
     #[tokio::test]
     async fn the_command_catalog_lists_every_family_and_dispatches_the_new_ones() {
-        // The catalog the frontend palette reads must advertise the full
-        // command set with `has_handler`/`executable` true, and a two-token
-        // spelling must reach the native handler through the family remap —
-        // not a 404 "unknown command" and not a 501 "no handler". The
-        // fixture has no goal/scheduled-job repositories, so the handlers
-        // answer their honest failure verdict instead of pretending.
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
@@ -7297,8 +6802,6 @@ mod tests {
             .unwrap()
         };
 
-        // `/loop start` joins through the family remap and reaches the
-        // goal-loop create handler.
         let response = execute(
             app.clone(),
             json!({
@@ -7317,14 +6820,11 @@ mod tests {
             "the fixture has no goal repository, so the handler must refuse honestly"
         );
 
-        // Bare `/loop` defaults to the read-only status handler.
         let response = execute(app.clone(), json!({"command": "/loop"})).await;
         let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(outcome["command"], "/loop status");
 
-        // `/schedule list` reaches the schedule family; `/schedule */15 * * * * list`
-        // stays a create payload, never misread as a listing.
         let response = execute(app.clone(), json!({"command": "/schedule list"})).await;
         let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -7522,7 +7022,6 @@ mod tests {
         assert!(body.contains("run-test"), "{body}");
         assert!(body.contains("verified result"), "{body}");
 
-        // Exercise the exact payload shape used by the frontend scheduled form.
         let response = app
             .clone()
             .oneshot(
@@ -7577,7 +7076,6 @@ mod tests {
             "the API queues work instead of forging a running row"
         );
 
-        // Owner B cannot trigger Owner A's job via API.
         let response = app
             .clone()
             .oneshot(
@@ -7590,7 +7088,6 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
-        // Scoped repository also fences queue_scheduled_job_now across owners.
         assert!(
             !repository
                 .scoped_to(&owner_b_id.to_string())
@@ -7600,7 +7097,6 @@ mod tests {
             "owner B cannot queue owner A's job"
         );
 
-        // Exercise cron normalization with the frontend payload format.
         let response = app
             .clone()
             .oneshot(
@@ -7634,7 +7130,6 @@ mod tests {
             "cron fields must be persisted for worker execution"
         );
 
-        // Preview cron route returns expected upcoming occurrences.
         let response = app
             .clone()
             .oneshot(
@@ -7727,7 +7222,6 @@ mod tests {
             phoenix_core::RunState::Ready.as_str()
         );
 
-        // A scoped decision records the session scope; unknown scopes are rejected.
         store
             .transition_run_state(run, phoenix_core::RunState::Running)
             .await
@@ -8478,8 +7972,6 @@ mod tests {
         plugins.register(plugin).unwrap();
         let mut activation = phoenix_plugins::PluginActivation::default();
         activation.grants.insert("services.register".to_string());
-        // The graph plugin's manifest declares its panel HTTP surface; the host grants
-        // exactly what the manifest requests.
         activation.grants.insert("routes.register".to_string());
         plugins
             .configure(phoenix_graph_engine::GraphPlugin::ID, activation)
@@ -8945,7 +8437,6 @@ mod tests {
             .await
             .unwrap();
 
-        // A task that is not parked cannot be resolved.
         let response = app
             .clone()
             .oneshot(
@@ -8971,7 +8462,6 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
 
-        // Unknown decisions are rejected before any state change.
         let response = app
             .clone()
             .oneshot(
@@ -8984,7 +8474,6 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
-        // Park the pending task through its worker, then accept it.
         let claim = store
             .claim_next_task("api-review-worker", 1, 60)
             .await
@@ -9045,7 +8534,6 @@ mod tests {
             .unwrap();
         assert_eq!(review.worker_id.as_deref(), Some("operator-7"));
 
-        // Rejecting an exhausted task fails it with the reviewer's reason.
         let response = app
             .clone()
             .oneshot(
@@ -9075,7 +8563,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The cross-goal review queue surfaces exactly the parked task.
         let response = app
             .clone()
             .oneshot(
@@ -9127,7 +8614,6 @@ mod tests {
             "acceptance criteria were not demonstrated"
         );
 
-        // Rejecting without a reason is a bad request.
         let response = app
             .oneshot(
                 Request::post(format!("/api/goals/{goal_id}/tasks/{rejected_id}/resolve"))
@@ -9417,7 +8903,6 @@ mod tests {
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
 
-        // A plan with a conditional branch: the source task selects one of two targets.
         let goal_id = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -9494,7 +8979,6 @@ mod tests {
             )
             .await
             .unwrap();
-        // A swarm may only start once the goal is active.
         store
             .update_goal_state(goal_id, phoenix_core::GoalState::Active)
             .await
@@ -9528,7 +9012,6 @@ mod tests {
             .unwrap()
             .contains("contains:continue"));
 
-        // The swarm graph is scoped to the swarm's own task assignment.
         let bot = store
             .create_bot(
                 "graph-worker",
@@ -9597,7 +9080,6 @@ mod tests {
             .iter()
             .any(|edge| edge["condition"] == "contains:continue"));
 
-        // Routing decisions are reviewable without exposing the task text.
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
         let run_id = RunId::new();
@@ -9636,7 +9118,6 @@ mod tests {
         assert_eq!(decisions["data"][0]["method"], "model");
         assert_eq!(decisions["data"][0]["task_digest"], "digest");
 
-        // The write-ahead tool ledger of a run is inspectable.
         store
             .begin_tool_invocation(run_id, "call-1", "fs_write", "digest-of-arguments", false)
             .await
@@ -9736,8 +9217,6 @@ mod tests {
         assert_eq!(patched["data"]["version"], 2);
         assert_eq!(patched["data"]["department"], "qa");
 
-        // Preset assignment is a typed view over the existing metadata field. It validates the
-        // preset catalog, preserves unrelated metadata and clears only its own metadata key.
         let metadata_patch = app
             .clone()
             .oneshot(wf_request(
@@ -9822,10 +9301,6 @@ mod tests {
             wf_json(revisions).await["data"].as_array().unwrap().len(),
             1
         );
-        // The metadata patch and the two preset writes above each bump the bot version,
-        // so a hardcoded base_version would assert against a precondition the test
-        // itself has already invalidated. Read the current version: that is the contract
-        // a real client follows, and it is what makes the 409 path meaningful below.
         let current = app
             .clone()
             .oneshot(
@@ -9844,7 +9319,6 @@ mod tests {
             "the writes above must have advanced the version"
         );
 
-        // A stale version must be refused as a conflict, not as a permission error.
         let stale = app.clone().oneshot(wf_request("POST", format!("/api/bots/{bot_id}/profile/proposals"), json!({
             "base_version": current_version - 1, "proposed_soul": "A useful prompt", "rationale": "Stale precondition"
         }))).await.unwrap();
@@ -9953,7 +9427,6 @@ mod tests {
         assert!(kinds.contains(&"bot.paused".to_string()));
         assert!(kinds.contains(&"bot.resumed".to_string()));
 
-        // The kill switch requires a reason to engage and round-trips.
         let missing_reason = app
             .clone()
             .oneshot(wf_request(
@@ -10105,7 +9578,6 @@ mod tests {
         assert_eq!(inbox["data"].as_array().unwrap().len(), 0);
         assert_eq!(inbox["unread_count"], 0);
 
-        // Unknown recipients are a 404; a non-recipient cannot update delivery state.
         let missing = app
             .clone()
             .oneshot(wf_request(
@@ -10235,8 +9707,6 @@ mod tests {
         assert_eq!(started["data"]["state"], "running");
         assert_eq!(started["assigned_tasks"], 2);
 
-        // A goal can gain tasks after this swarm's assignment snapshot. Swarm views must remain
-        // scoped to the assignment relation instead of leaking the whole goal's work list.
         store
             .insert_task(&TaskRow {
                 id: TaskId::new().to_string(),
@@ -10277,10 +9747,6 @@ mod tests {
         let detail = wf_json(detail).await;
         assert_eq!(detail["members"].as_array().unwrap().len(), 1);
         assert_eq!(detail["members"][0]["name"], "wave");
-        // Alpha's detail document is the plan itself, so `tasks` is the task map
-        // the shared UI reads. The aggregate that used to occupy that key moved
-        // to `task_summary` with its shape unchanged, and the previous
-        // projection still travels under `data`.
         assert_eq!(detail["status"], "running");
         assert_eq!(detail["tasks"].as_object().unwrap().len(), 2);
         assert_eq!(detail["progress"]["total"], 2);
@@ -10401,8 +9867,6 @@ mod tests {
         assert_eq!(accepted.reasoning_effort.as_deref(), Some("high"));
         assert_eq!(accepted.autonomous, Some(true));
 
-        // `is_plan_mode: false` is the default posture and is accepted; `true`
-        // asks for a per-run execution mode Phoenix does not have.
         let plan_mode = requested_run_settings(&NewThreadRun {
             assistant_id: None,
             content: None,
@@ -10417,7 +9881,6 @@ mod tests {
         });
         assert!(plan_mode.is_err());
 
-        // A replay fork is refused instead of being silently run as a fresh turn.
         let replay = requested_run_settings(&NewThreadRun {
             assistant_id: None,
             content: None,
@@ -10459,20 +9922,17 @@ mod tests {
             .as_array()
             .expect("registries are listed");
         assert!(!registries.is_empty());
-        // The tool registry is readable and empty, so it reports a zero.
         let tools = registries
             .iter()
             .find(|registry| registry["registry"] == "tools")
             .expect("the tool registry is reported");
         assert_eq!(tools["count"], 0);
-        // A readable registry reports its real count, even when that count is zero.
         let bots = registries
             .iter()
             .find(|registry| registry["registry"] == "bots")
             .expect("the bot registry is reported");
         assert_eq!(bots["count"], 0);
         assert_eq!(bots["health"], "degraded");
-        // A registry that could not be read reports null, never zero, and says so.
         for registry in registries {
             if registry["count"].is_null() {
                 assert_eq!(
@@ -10520,7 +9980,6 @@ mod tests {
             format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
         };
 
-        // A wrong signature is refused before the body is read.
         let response = app
             .clone()
             .oneshot(
@@ -10534,7 +9993,6 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-        // An event the operator did not enable is acknowledged and ignored.
         let response = app
             .clone()
             .oneshot(
@@ -10552,7 +10010,6 @@ mod tests {
                 .unwrap();
         assert_eq!(body["started"], false);
 
-        // A verified, enabled event is durably admitted with stable thread/run IDs.
         let response = app
             .clone()
             .oneshot(
@@ -10572,7 +10029,6 @@ mod tests {
         assert_eq!(body["started"], true);
         assert!(body["thread_id"].as_str().is_some());
 
-        // GitHub retries keep the same delivery ID and do not start duplicate work.
         let response = app
             .oneshot(
                 Request::post("/api/webhooks/github")
@@ -10615,7 +10071,6 @@ mod tests {
         let goal: Value = serde_json::from_slice(&body).unwrap();
         let goal_id = goal["id"].as_str().unwrap();
 
-        // A task with acceptance criteria and one without.
         for payload in [
             r#"{"title":"Read the sources","acceptance":"the sources are read"}"#,
             r#"{"title":"Write the fix"}"#,
@@ -10647,7 +10102,6 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
         assert_eq!(body["projection"]["task_count"], 2);
-        // The task without acceptance criteria refuses the plan.
         assert_eq!(body["refused"], true);
         let lint = body["lint"].as_array().expect("the lint is reported");
         assert!(lint.iter().any(|finding| {
@@ -10703,7 +10157,6 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         let task_id = tasks[0]["id"].as_str().unwrap();
 
-        // Complete both tasks; the batch becomes completed.
         for task in tasks.iter() {
             let id = task["id"].as_str().unwrap();
             let response = app
@@ -10765,7 +10218,6 @@ mod tests {
         let room_id = body["data"]["id"].as_str().unwrap();
         assert_eq!(body["data"]["state"], "open");
 
-        // A supporting contribution meets the "any" quorum and closes the room.
         let response = app
             .clone()
             .oneshot(

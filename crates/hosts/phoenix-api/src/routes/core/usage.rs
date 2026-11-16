@@ -1,8 +1,3 @@
-//! The usage dashboard route.
-//!
-//! The dashboard answers the question a token bill raises: *what was the money spent
-//! on?* The answer is the usage per model, per day, and per kind of work.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -18,20 +13,16 @@ use phoenix_observability::{
 
 use crate::AppState;
 
-/// The usage routes.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/usage/dashboard", get(dashboard))
 }
 
-/// The query of `GET /api/usage/dashboard`.
 #[derive(Debug, Deserialize)]
 pub struct DashboardQuery {
-    /// `today`, `week`, `month` or `all`.
     #[serde(default)]
     pub period: Option<String>,
 }
 
-/// The dashboard.
 async fn dashboard(State(state): State<AppState>, Query(query): Query<DashboardQuery>) -> Response {
     let period = query
         .period
@@ -91,7 +82,6 @@ async fn dashboard(State(state): State<AppState>, Query(query): Query<DashboardQ
         })
         .collect();
 
-    // The categories: each session is classified, and the tokens are rolled up.
     let mut categories: Vec<CategoryUsage> = Vec::new();
     for session in &sessions {
         let classification = classify(&session.text);
@@ -151,7 +141,6 @@ async fn dashboard(State(state): State<AppState>, Query(query): Query<DashboardQ
     Json(structured).into_response()
 }
 
-/// The categories the dashboard reports, for the UI.
 pub fn categories() -> Vec<&'static str> {
     SessionCategory::all()
         .iter()

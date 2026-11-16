@@ -1,12 +1,6 @@
-//! Provider-independent request/response types.
-//!
-//! These types are deliberately close to the intersection of the major provider APIs rather than
-//! to any single vendor, so that adding an adapter never changes the agent loop.
-
 use phoenix_core::{FinishReason, Message, Result as PResult, ToolCall, ToolSpec, Usage};
 use serde::{Deserialize, Serialize};
 
-/// How the model should spend reasoning effort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningEffort {
@@ -37,7 +31,6 @@ impl ReasoningEffort {
     }
 }
 
-/// Tool selection policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolChoice {
@@ -47,7 +40,6 @@ pub enum ToolChoice {
     Tool(String),
 }
 
-/// Structured output request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ResponseFormat {
@@ -59,10 +51,8 @@ pub enum ResponseFormat {
     },
 }
 
-/// A normalized chat completion request.
 #[derive(Debug, Clone, Default)]
 pub struct ChatRequest {
-    /// Upstream model name (already resolved through the model registry).
     pub model: String,
     pub messages: Vec<Message>,
     #[allow(clippy::type_complexity)]
@@ -75,7 +65,6 @@ pub struct ChatRequest {
     pub reasoning_effort: Option<ReasoningEffort>,
     pub response_format: Option<ResponseFormat>,
     pub stream: bool,
-    /// Free-form provider parameters forwarded verbatim (never guessed, only configured).
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -104,7 +93,6 @@ impl ChatRequest {
     }
 }
 
-/// A normalized chat completion response.
 #[derive(Debug, Clone)]
 pub struct ChatResponse {
     pub content: String,
@@ -114,7 +102,6 @@ pub struct ChatResponse {
     pub usage: Usage,
     pub model: String,
     pub latency_ms: u64,
-    /// Raw provider finish/stop string, retained for diagnostics.
     pub raw_finish: Option<String>,
 }
 
@@ -124,23 +111,19 @@ impl ChatResponse {
     }
 }
 
-/// Streaming delta.
 #[derive(Debug, Clone, Default)]
 pub struct ChatChunk {
     pub delta_text: String,
     pub delta_reasoning: String,
-    /// Accumulated tool-call delta. `index` identifies the call across chunks.
     pub tool_call_index: Option<usize>,
     pub tool_call_id: Option<String>,
     pub tool_call_name: Option<String>,
     pub tool_call_arguments_delta: Option<String>,
     pub finish_reason: Option<FinishReason>,
     pub raw_finish: Option<String>,
-    /// Usage is typically emitted in the final chunk (requires `stream_options.include_usage`).
     pub usage: Option<Usage>,
 }
 
-/// A model discovered from a provider's endpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpstreamModel {
     pub id: String,
@@ -148,12 +131,9 @@ pub struct UpstreamModel {
     pub owned_by: Option<String>,
     #[serde(default)]
     pub context_window: Option<u32>,
-    /// Capabilities are only populated when the provider publishes them; otherwise every flag
-    /// stays `NotVerified` and the UI must say so.
     #[serde(default)]
     pub capabilities: Vec<String>,
 }
 
-/// Type of a boxed streaming response.
 pub type ChatStream =
     std::pin::Pin<Box<dyn futures_util::Stream<Item = PResult<ChatChunk>> + Send + 'static>>;

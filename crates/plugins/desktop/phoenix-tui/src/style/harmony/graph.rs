@@ -1,55 +1,19 @@
-//! Adjacency- and area-aware palette structure, derived from real frames.
-//!
-//! # Why a graph
-//!
-//! The criteria in [`super`] measure colors in isolation (each role against the
-//! background) or in a hand-listed set of pairs. That misses the two things a
-//! reader actually reacts to:
-//!
-//! 1. **Which colors touch.** Two roles can be far apart in Oklab and still
-//!    clash, or sit adjacent all over the screen and never be compared by a
-//!    fixed pair list. The pairs that matter are the ones that *co-occur*.
-//! 2. **How much screen each color covers.** A role painting 28 cells dominates
-//!    the impression; a role painting 2 barely registers. Scoring all roles
-//!    equally lets a palette look monotone while scoring well, which is exactly
-//!    what happened to a generated light palette: six of its seven
-//!    highest-area roles landed within 2 degrees of hue 115, and no existing
-//!    criterion noticed.
-//!
-//! So this module models a palette as a weighted graph: nodes are roles carrying
-//! screen area, edges are measured adjacency between roles. That turns "do these
-//! colors interact well" into a question about the graph rather than about
-//! individually inspected colors.
-//!
-//! # Where the graph comes from
-//!
-//! Node weights and edges are *measured*, not declared: `phoenix-tui` renders real
-//! frames and records which roles occupy neighbouring cells, and the resulting
-//! counts are checked in as [`DEFAULT_TOPOLOGY`]. Declaring adjacency by hand
-//! would encode what someone thinks the UI looks like; measuring it encodes what
-//! it does look like.
-
 use crate::style::harmony::Oklab;
 use crate::style::palette::{ALL_ROLES, Palette, Role};
 
-/// One role's share of the rendered frame, in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeWeight {
     pub role: Role,
-    /// Foreground cells painted with this role across the sampled frames.
     pub cells: u32,
 }
 
-/// Two roles observed in neighbouring cells, with how often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Edge {
     pub left: Role,
     pub right: Role,
-    /// Times these roles appeared adjacent across the sampled frames.
     pub touches: u32,
 }
 
-/// A measured layout: how much area each role covers and which roles touch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Topology {
     pub nodes: Vec<NodeWeight>,
@@ -57,12 +21,10 @@ pub struct Topology {
 }
 
 impl Topology {
-    /// Total sampled foreground area.
     pub fn total_cells(&self) -> u32 {
         self.nodes.iter().map(|node| node.cells).sum()
     }
 
-    /// A role's fraction of the sampled area, 0.0 if it never appeared.
     pub fn area_fraction(&self, role: Role) -> f32 {
         let total = self.total_cells();
         if total == 0 {
@@ -74,7 +36,6 @@ impl Topology {
             .map_or(0.0, |node| node.cells as f32 / total as f32)
     }
 
-    /// Build a topology from per-role cell counts and adjacency counts.
     pub fn from_counts(
         nodes: impl IntoIterator<Item = (Role, u32)>,
         edges: impl IntoIterator<Item = (Role, Role, u32)>,
@@ -95,9 +56,6 @@ impl Topology {
         }
     }
 
-    /// Fallback used when no measurement is available: every role equally
-    /// weighted, no adjacency. Deliberately inert, so a caller without real
-    /// data gets the old role-centric behavior rather than a fabricated layout.
     pub fn uniform() -> Self {
         Self {
             nodes: ALL_ROLES
@@ -110,15 +68,6 @@ impl Topology {
     }
 }
 
-/// The topology measured from phoenix's own rendered frames.
-///
-/// Regenerate with
-/// `cargo test -p phoenix-tui --lib print_measured_palette_topology -- --ignored --nocapture`
-/// after UI changes that shift how much area each role paints.
-///
-/// The distribution is the point: `dim` covers 77% of painted cells while every
-/// semantic role covers under 1%. Any scoring that weights roles equally is
-/// therefore describing a screen nobody sees.
 pub fn default_topology() -> Topology {
     Topology::from_counts(
         [
@@ -141,24 +90,12 @@ pub fn default_topology() -> Topology {
     )
 }
 
-/// How concentrated the *visible* color is around a single hue, 0.0 to 1.0.
-///
-/// This is the circular mean resultant length over chromatic roles, weighted by
-/// screen area: 1.0 means every colored pixel shares one hue (a monotone wash),
-/// 0.0 means hues are spread evenly around the wheel.
-///
-/// Area weighting is the entire point. phoenix's default palette measures 0.10
-/// here while a generated palette that scored *higher* on every existing
-/// criterion measured 0.36, because its high-area roles had collapsed onto one
-/// hue. Unweighted hue analysis cannot see that difference.
 pub fn hue_concentration(palette: &Palette, topology: &Topology) -> f32 {
     let mut x = 0.0f32;
     let mut y = 0.0f32;
     let mut weight = 0.0f32;
     for node in &topology.nodes {
         let lab = Oklab::from_rgb(palette.rgb(node.role));
-        // Neutrals carry no hue, so including them would dilute the measure
-        // toward 0 and hide a genuine collapse.
         if lab.chroma() < NEUTRAL_CHROMA {
             continue;
         }
@@ -174,18 +111,8 @@ pub fn hue_concentration(palette: &Palette, topology: &Topology) -> f32 {
     ((x * x + y * y).sqrt() / weight).clamp(0.0, 1.0)
 }
 
-/// Below this chroma a color reads as gray and carries no usable hue.
 const NEUTRAL_CHROMA: f32 = 0.04;
 
-/// Area-weighted mean chroma: how colorful the screen actually is.
-///
-/// Pairs with [`hue_concentration`] to tell apart two very different palettes
-/// that both concentrate on one hue. Dracula measures 0.94 concentration but
-/// 0.091 area chroma, so its dominant color is a *saturated* violet and the
-/// screen reads as deliberately tinted. A generated olive palette measured 0.93
-/// concentration with 0.022 area chroma, so its dominant color was a desaturated
-/// olive-gray and the screen read as a drab wash. Concentration alone cannot
-/// distinguish those; concentration plus chroma can.
 pub fn area_chroma(palette: &Palette, topology: &Topology) -> f32 {
     let mut chroma = 0.0f32;
     let mut weight = 0.0f32;
@@ -196,13 +123,6 @@ pub fn area_chroma(palette: &Palette, topology: &Topology) -> f32 {
     if weight <= 0.0 { 0.0 } else { chroma / weight }
 }
 
-/// Perceptual separation between roles that actually touch on screen, weighted
-/// by how often they touch.
-///
-/// Returns the area-weighted mean distance and the worst offending edge. Unlike
-/// the fixed `MUST_DISTINGUISH` list, this covers whatever the UI really places
-/// side by side, so a new widget that puts two similar roles next to each other
-/// is caught without anyone remembering to add a pair.
 pub fn adjacent_separation(
     palette: &Palette,
     topology: &Topology,
@@ -251,17 +171,12 @@ mod tests {
         let topology = Topology::from_counts([(Role::User, 30), (Role::Ai, 10)], []);
         assert!((topology.area_fraction(Role::User) - 0.75).abs() < 1e-6);
         assert!((topology.area_fraction(Role::Ai) - 0.25).abs() < 1e-6);
-        // A role that never rendered contributes nothing.
         assert_eq!(topology.area_fraction(Role::Error), 0.0);
     }
 
-    /// The measure that the old criteria could not express: a palette whose
-    /// large-area roles share a hue must score high concentration even when its
-    /// small-area roles are spread out.
     #[test]
     fn hue_concentration_sees_area_weighted_collapse() {
         let mut palette = Palette::default();
-        // Three big roles all olive, one tiny role far away in hue.
         palette.set(Role::User, (110, 120, 40));
         palette.set(Role::Ai, (120, 130, 45));
         palette.set(Role::Warning, (115, 125, 42));
@@ -292,18 +207,12 @@ mod tests {
             "three same-hue roles covering the screen should read as monotone, got {collapsed_score:.2}"
         );
 
-        // The same four colors, but now the odd-hue role owns nearly all of the
-        // area. That is also a single-hue screen, so it must also read as
-        // concentrated: the measure follows *area*, not the number of roles.
-        // (This is the case a role-counting metric gets backwards, reporting
-        // "3 of 4 roles agree" regardless of what the user actually sees.)
         let spread_score = hue_concentration(&palette, &spread);
         assert!(
             spread_score > 0.9,
             "one dominant hue is still monotone, got {spread_score:.2}"
         );
 
-        // And a genuinely mixed screen must read as spread.
         let mixed = Topology::from_counts(
             [
                 (Role::User, 25),
@@ -326,8 +235,6 @@ mod tests {
         let mut palette = Palette::default();
         palette.set(Role::User, (200, 60, 60));
         palette.set(Role::Dim, (128, 128, 128));
-        // A huge neutral area must not dilute the hue reading, or a gray-heavy
-        // UI would always look "spread" no matter how monotone its accents are.
         let topology = Topology::from_counts([(Role::User, 5), (Role::Dim, 500)], []);
         assert!(hue_concentration(&palette, &topology) > 0.95);
     }
@@ -346,8 +253,6 @@ mod tests {
 
     #[test]
     fn adjacent_separation_is_neutral_without_measured_edges() {
-        // No adjacency data must not be reported as a failure; it is an absence
-        // of evidence, so the score is perfect and there is no offender.
         let palette = Palette::default();
         let (mean, worst) = adjacent_separation(&palette, &Topology::uniform());
         assert_eq!(mean, 1.0);
@@ -358,9 +263,9 @@ mod tests {
     fn adjacent_separation_weights_frequent_contacts_more() {
         let mut palette = Palette::default();
         palette.set(Role::User, (100, 140, 200));
-        palette.set(Role::Ai, (104, 143, 203)); // clashing pair
+        palette.set(Role::Ai, (104, 143, 203));
         palette.set(Role::Success, (60, 200, 90));
-        palette.set(Role::Error, (220, 70, 70)); // well separated pair
+        palette.set(Role::Error, (220, 70, 70));
 
         let rare_clash = Topology::from_counts(
             [

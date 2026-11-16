@@ -1,115 +1,57 @@
-//! Mandates: the immutable authorization granted at accept time
-//! (plan §5.A A4) and the capability tokens they carry (A6).
-//!
-//! Everything the execution phase may do traces to an immutable [`Mandate`]
-//! made when the gate admitted the trigger and the assessment accepted it. Only
-//! three operations change a mandate: accept creates it, a person's stop
-//! withdraws it, failed revalidation revokes it — this module holds the pure
-//! data model; the lifecycle lives with the coordinator and its durable store.
-//!
-//! The model can only ever *narrow* authority: the assessment *proposes* a
-//! [`Capabilities`] set and [`Capabilities::clamp`] intersects it with the
-//! policy maximum, so the result is always within both the proposal and the
-//! policy (and within the proposal alone, from the proposal's point of view).
-
 use serde::{Deserialize, Serialize};
 
-/// Why a trigger was admitted. One canonical definition lives in the gate and
-/// is re-exported here so mandates and decisions share the type.
 pub use crate::gate::Basis;
 
-/// How strong the authorization behind a mandate is.
-///
-/// `Inferred` mandates came from the assessment layer judging a candidate;
-/// they carry no more authority than an `Explicit` one at runtime, but record
-/// a weaker provenance for audits and revalidation (an inferred mandate needs
-/// `auto` mode plus still-enabled rules to resume; see plan A4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Strength {
-    /// The gate admitted the trigger explicitly (allowed sender addressed the
-    /// agent, follow-up on a live thread, or an `explicit` cell).
     Explicit,
-    /// The assessment accepted an inferred candidate against policy rules.
     #[default]
     Inferred,
 }
 
-/// One filesystem path the mandate may touch, as a glob.
-///
-/// Globs are evaluated inside the ticket workdir only (plan A6); `write`
-/// grants mutations, `false` grants read-only access.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct PathSpec {
-    /// Glob pattern relative to the ticket workdir (e.g. `src/**`).
     #[serde(default)]
     pub glob: String,
-    /// Whether mutations under this glob are authorized.
     #[serde(default)]
     pub write: bool,
 }
 
-/// One egress host the mandate may contact. Deny-by-default: a host not
-/// listed here is refused by the sandbox egress policy.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct HostSpec {
-    /// Hostname or IP literal (e.g. `api.github.com`).
     #[serde(default)]
     pub host: String,
-    /// Port constraint; `None` allows any port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
 }
 
-/// Machine-checkable authority carried by a mandate (plan §5.A A6).
-///
-/// Enforcement is two-sided — the tool layer checks before each call and the
-/// sandbox enforces underneath — and every exercise is audited as
-/// `capability.exercised`. This struct is only the model.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct Capabilities {
-    /// Filesystem paths inside the ticket workdir; deny-by-default.
     #[serde(default)]
     pub fs: Vec<PathSpec>,
-    /// Egress allowlist; deny-by-default.
     #[serde(default)]
     pub net: Vec<HostSpec>,
-    /// Shell command allowlist (prefix-matched by the enforcement layer).
     #[serde(default)]
     pub shell_allow: Vec<String>,
-    /// Shell command blocklist; wins over the allowlist.
     #[serde(default)]
     pub shell_block: Vec<String>,
-    /// Whether the mandate may open pull requests.
     #[serde(default)]
     pub scm_open_pr: bool,
-    /// Whether the mandate may comment on SCM resources.
     #[serde(default)]
     pub scm_comment: bool,
-    /// Whether the mandate may merge. Host-audited; a `true` here with
-    /// `merge_requires_approval` still requires a person's approval (A7).
     #[serde(default)]
     pub scm_merge: bool,
-    /// Whether exercising the merge right requires a prior person approval.
     #[serde(default)]
     pub merge_requires_approval: bool,
-    /// Named secret refs resolved at use-time from the OS keyring; never
-    /// secret bytes (AGENTS.md: keep secrets in the OS secret store).
     #[serde(default)]
     pub secret_refs: Vec<String>,
-    /// Maximum model turns per ticket.
     #[serde(default)]
     pub max_turns: u32,
-    /// Maximum wall-clock time per ticket, in milliseconds.
     #[serde(default)]
     pub max_wall_ms: u64,
-    /// Maximum tool/model spend per ticket, in the platform's spend unit;
-    /// `None` means no cap was set. Budget enforcement itself is
-    /// host-enforced (plan §3); this is the requested ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_cap: Option<u64>,
-    /// Delegation is explicit, bounded authority, not an automatic escape from
-    /// an exhausted ticket budget. Descendants inherit every other constraint.
     #[serde(default)]
     pub delegation: DelegationGrant,
 }
@@ -150,30 +92,6 @@ impl DelegationGrant {
 }
 
 impl Capabilities {
-    /// Clamp `proposed` capabilities to the policy maximum `max`.
-    ///
-    /// The result can only **narrow**; it never widens either side:
-    ///
-    /// * `fs` — a proposed path survives only when some policy glob covers it
-    ///   (see [`glob_covers`]); its `write` right is kept only if a covering
-    ///   policy path also grants write.
-    /// * `net` — a proposed host survives only when a policy entry covers it:
-    ///   same host, and the proposal's port constraint must be no wider than
-    ///   the policy's (a pinned policy port rejects port-less proposals).
-    /// * `shell_allow` — intersected with the policy allowlist.
-    /// * `shell_block` — unioned with the policy blocklist (a command blocked
-    ///   by either side stays blocked).
-    /// * `scm_open_pr` / `scm_comment` / `scm_merge` — AND-ed.
-    /// * `merge_requires_approval` — OR-ed: approval is required if either
-    ///   side requires it (AND-ing would *drop* a requirement and widen
-    ///   authority).
-    /// * `secret_refs` — intersected with the policy's named refs.
-    /// * budgets — per-dimension minimum; for `spend_cap`, `None` means
-    ///   unlimited, so the result is capped whenever either side caps.
-    ///
-    /// Empty allow-side collections (`fs`, `net`, `shell_allow`,
-    /// `secret_refs`) mean "nothing allowed" (deny-by-default), not "anything
-    /// allowed".
     pub fn clamp(proposed: Capabilities, max: &Capabilities) -> Capabilities {
         let fs = proposed
             .fs
@@ -218,8 +136,6 @@ impl Capabilities {
             merge_requires_approval: proposed.merge_requires_approval
                 || max.merge_requires_approval,
             secret_refs,
-            // A zero budget is the legacy "unset/unlimited" sentinel, not
-            // a zero-sized grant. Taking min(0, finite) would REMOVE a cap.
             max_turns: finite_min_u64(proposed.max_turns.into(), max.max_turns.into()) as u32,
             max_wall_ms: finite_min_u64(proposed.max_wall_ms, max.max_wall_ms),
             spend_cap,
@@ -236,9 +152,6 @@ fn finite_min_u64(a: u64, b: u64) -> u64 {
     }
 }
 
-/// Conservative, segment-aware containment. A single `*` never grants
-/// descendant directories, and an invalid relative glob never survives the
-/// clamp. Ambiguous wildcard intersections are dropped rather than widened.
 fn glob_covers(max_glob: &str, proposed_glob: &str) -> bool {
     let valid = |glob: &str| {
         !glob.is_empty()
@@ -280,7 +193,6 @@ fn glob_covers(max_glob: &str, proposed_glob: &str) -> bool {
     maximum.len() == proposed.len()
 }
 
-/// Keep a proposed path only when a policy path covers it, narrowing `write`.
 fn clamp_path(proposed: PathSpec, max: &[PathSpec]) -> Option<PathSpec> {
     let mut covered = false;
     let mut policy_allows_write = false;
@@ -299,7 +211,6 @@ fn clamp_path(proposed: PathSpec, max: &[PathSpec]) -> Option<PathSpec> {
     })
 }
 
-/// Whether a proposed host is covered by the policy egress allowlist.
 fn host_covered(proposed: &HostSpec, max: &[HostSpec]) -> bool {
     max.iter().any(|policy| {
         policy
@@ -307,49 +218,27 @@ fn host_covered(proposed: &HostSpec, max: &[HostSpec]) -> bool {
             .trim()
             .eq_ignore_ascii_case(proposed.host.trim())
             && match (proposed.port, policy.port) {
-                // The policy allows any port: any proposal for this host fits.
                 (_, None) => true,
-                // The proposal pins a port the policy also pins (or allows).
                 (Some(p), Some(policy_port)) => p == policy_port,
-                // The proposal wants every port but the policy pins one: the
-                // proposal is wider, so it is dropped.
                 (None, Some(_)) => false,
             }
     })
 }
 
-/// The immutable authorization for one ticket (plan §5.A A4).
-///
-/// Created at accept time, withdrawn by a person's stop, revoked by failed
-/// revalidation. An ended ticket keeps its mandate; a human message on its
-/// thread resumes the work under the same mandate after revalidation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct Mandate {
-    /// Policy version (hash of rules, accept modes, and source parts) at
-    /// accept time. Model/router/concurrency changes never invalidate
-    /// in-flight work, so only policy content lives here.
     #[serde(default)]
     pub version: String,
-    /// The admission strength the mandate was created with.
     #[serde(default)]
     pub strength: Strength,
-    /// Why the trigger was admitted (shared with the gate).
     #[serde(default)]
     pub basis: Basis,
-    /// What the work may touch — human-readable; machine-checkable authority
-    /// lives in [`Mandate::capabilities`].
     #[serde(default)]
     pub scope: String,
-    /// Matched policy rules; their instructions ride with the ticket.
     #[serde(default)]
     pub rules: Vec<String>,
-    /// The source-local actor that requested the work, never mapped across
-    /// sources. Owned string: the mandate is durable, the gate's `ActorRef`
-    /// is a borrowed intake view.
     #[serde(default)]
     pub actor: String,
-    /// Machine-checkable authority, clamped to the policy maximum at accept
-    /// time (A6).
     #[serde(default)]
     pub capabilities: Capabilities,
 }
@@ -372,7 +261,6 @@ mod tests {
         }
     }
 
-    /// A policy maximum that is strict in every dimension.
     fn policy_max() -> Capabilities {
         Capabilities {
             fs: vec![path("src/**", true), path("docs/*.md", false)],
@@ -458,18 +346,11 @@ mod tests {
             delegation: Default::default(),
         };
         let clamped = Capabilities::clamp(proposed.clone(), &policy_max());
-        // Every granted right is still granted, nothing new appears.
         assert_eq!(clamped.fs, vec![path("src/lib/**", false)]);
         assert_eq!(clamped.net, vec![host("api.example.com", Some(443))]);
         assert_eq!(clamped.shell_allow, vec!["cargo"]);
         assert!(clamped.shell_block.contains(&"rm -rf".to_string()));
         assert!(!clamped.scm_open_pr && !clamped.scm_merge);
-        // The policy maximum DOES require approval for merges
-        // (`policy_max().merge_requires_approval == true`) even though this
-        // proposal does not. Clamp can only narrow, and an approval
-        // requirement is a restriction: requirements union (OR) exactly like
-        // the shell_block blocklist above — AND-ing it away would widen
-        // authority. Only grants may shrink; requirements never do.
         assert!(
             clamped.merge_requires_approval,
             "a policy-side approval requirement survives clamping even when the proposal did not ask for it"
@@ -569,7 +450,6 @@ mod tests {
             "any-port proposal under an any-port policy survives; a port-less \
              proposal against a pinned policy port is dropped"
         );
-        // An empty policy allowlist allows nothing.
         let clamped = Capabilities::clamp(
             Capabilities {
                 net: vec![host("api.github.com", None)],
@@ -600,7 +480,6 @@ mod tests {
         assert_eq!(clamped.max_turns, 20);
         assert_eq!(clamped.max_wall_ms, 100_000);
         assert_eq!(clamped.spend_cap, Some(1_000));
-        // A proposal tighter than the policy stays as proposed.
         let clamped = Capabilities::clamp(
             Capabilities {
                 max_turns: 5,
@@ -641,8 +520,6 @@ mod tests {
         assert!(clamped.shell_block.contains(&"shutdown".to_string()));
     }
 
-    /// Every serde field carries a default: a stored record missing fields
-    /// (e.g. written before `spend_cap` existed) still deserializes.
     #[test]
     fn serde_roundtrip_with_missing_fields() {
         let partial: Capabilities = serde_json::from_value(serde_json::json!({
@@ -696,7 +573,6 @@ mod tests {
 
     #[test]
     fn basis_is_shared_with_the_gate() {
-        // The mandate module re-exports the gate's single canonical Basis.
         let basis: Basis = crate::gate::Basis::FollowUp;
         assert_eq!(basis, Basis::FollowUp);
     }

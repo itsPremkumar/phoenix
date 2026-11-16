@@ -1,10 +1,3 @@
-//! SurrealDB-backed [`SwarmsStore`].
-//!
-//! Mirrors `phoenix-swarm/src/storage/surrealdb.rs`: records are stored natively
-//! (SurrealDB understands serde), keyed as `table:<id>`, written with idempotent
-//! `UPSERT ... RETURN AFTER`, and schema tables are defined SCHEMALESS with lookup
-//! indexes in `migrate()`. A schema-version marker refuses newer databases.
-
 #![cfg(feature = "surrealdb")]
 
 use super::{
@@ -28,11 +21,8 @@ struct SchemaVersionRecord {
     version: u32,
 }
 
-/// SurrealDB store over `Any` engine (embedded `mem://` by default, `ws://` remote,
-/// or Phoenix's shared primary database via [`SurrealSwarmsStore::from_shared_database`]).
 pub struct SurrealSwarmsStore {
     db: Surreal<Any>,
-    /// Prefix used only when sharing Phoenix's primary database.
     table_prefix: &'static str,
 }
 
@@ -78,7 +68,6 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 }
 
 impl SurrealSwarmsStore {
-    /// In-memory embedded SurrealDB (development path).
     pub async fn connect_memory(namespace: &str) -> Result<Self> {
         let db = surrealdb::engine::any::connect("mem://")
             .await
@@ -91,7 +80,6 @@ impl SurrealSwarmsStore {
         })
     }
 
-    /// Remote SurrealDB server over WebSocket (`ws://host:8000`).
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<Self> {
         let db = surrealdb::engine::any::connect(endpoint)
             .await
@@ -104,8 +92,6 @@ impl SurrealSwarmsStore {
         })
     }
 
-    /// Share Phoenix's primary SurrealDB handle; records are prefixed
-    /// `phoenix_swarms_` to avoid colliding with other tables.
     pub fn from_shared_database(db: Surreal<Any>) -> Self {
         Self {
             db,
@@ -184,7 +170,6 @@ impl SwarmsStore for SurrealSwarmsStore {
                 .map_err(surr)?;
             resp.check().map_err(surr)?;
         }
-        // Lookup indexes.
         let indexes = [
             ("agent", "name"),
             ("conversation", "run_id"),

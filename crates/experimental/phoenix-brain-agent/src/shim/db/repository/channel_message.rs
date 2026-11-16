@@ -1,10 +1,6 @@
-//! Channel message repository over `brain_channel_message` — the durable
-//! per-channel message trail `channel_search` queries.
-
 use surrealdb::types::SurrealValue;
 use chrono::Utc;
 use crate::shim::db::store::{optional, value, BrainStore};
-/// One channel message row.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct ChannelMessageRow {
     pub channel: String,
@@ -14,7 +10,6 @@ pub struct ChannelMessageRow {
     pub topic_id: Option<i64>,
     pub created_at: String,
 }
-/// Channel message trail over `brain_channel_message`.
 pub struct ChannelMessageRepository {
     pool: BrainStore,
 }
@@ -22,7 +17,6 @@ impl ChannelMessageRepository {
     pub fn new(pool: BrainStore) -> Self {
         Self { pool }
     }
-    /// Record one channel message.
     pub async fn record(
         &self,
         channel: &str,
@@ -50,7 +44,6 @@ impl ChannelMessageRepository {
             .map_err(|e| format!("channel message record failed: {e}"))?;
         Ok(())
     }
-    /// The newest messages of a chat, optionally filtered to a topic.
     pub async fn recent(
         &self,
         channel: &str,
@@ -95,7 +88,6 @@ impl ChannelMessageRepository {
             .map_err(|e| format!("channel message decode failed: {e}"))?;
         Ok(rows)
     }
-    /// The newest messages of a chat matching a content substring.
     pub async fn search(
         &self,
         channel: &str,

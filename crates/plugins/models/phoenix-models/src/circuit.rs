@@ -1,10 +1,3 @@
-//! Circuit breaker for provider calls.
-//!
-//! A breaker opens after `threshold` consecutive failures and stays open for `cooldown`, after
-//! which a single probe is allowed. While open, callers fail fast instead of piling onto an
-//! already-failing dependency. This is the retry/backoff counterpart: the breaker decides
-//! *whether* to attempt a call at all; the router decides *how* to retry and fall back.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,7 +18,6 @@ struct Inner {
     cooldown: Duration,
 }
 
-/// A small, fast circuit breaker safe for shared use across the runtime.
 #[derive(Clone)]
 pub struct CircuitBreaker {
     inner: Arc<Mutex<Inner>>,
@@ -43,7 +35,6 @@ impl CircuitBreaker {
         }
     }
 
-    /// Run `f`, recording success or failure and tripping the breaker as needed.
     pub async fn call<F, Fut, T>(&self, f: F) -> Result<T>
     where
         F: FnOnce() -> Fut,
@@ -62,7 +53,6 @@ impl CircuitBreaker {
         result
     }
 
-    /// Whether a call may proceed right now.
     pub fn allow(&self) -> bool {
         let mut g = self.inner.lock();
         match g.state {
@@ -96,7 +86,6 @@ impl CircuitBreaker {
         }
     }
 
-    /// Force the breaker into the open state (used by health checks / manual quarantine).
     pub fn trip(&self) {
         let mut g = self.inner.lock();
         g.state = State::Open {
@@ -129,11 +118,9 @@ mod tests {
         };
         let _ = cb.call(|| fail()).await;
         let _ = cb.call(|| fail()).await;
-        // Now open: should fail fast without calling the function.
         let r = cb.call(|| fail()).await;
         assert!(r.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-        // Wait out the cooldown; a probe should be allowed and succeed.
         tokio::time::sleep(Duration::from_millis(15)).await;
         let ok = cb.call(|| async { Ok::<(), PhoenixError>(()) }).await;
         assert!(ok.is_ok());

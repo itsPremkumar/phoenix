@@ -1,11 +1,3 @@
-//! Room messages live in `agent_message`, and the old documents move once.
-//!
-//! The group graph used to keep a room's transcript in `phoenix_group_document`
-//! rows with `domain = 'message'`, outside the owner-scoped message table. The
-//! repository now reads and writes `agent_message`; this test proves that a
-//! datastore written by the old code is migrated on open and is not migrated
-//! twice.
-
 use std::path::Path;
 
 use phoenix_storage_surrealdb::{
@@ -72,8 +64,6 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
             .await
             .unwrap();
 
-        // Exactly what the old repository wrote: a document whose payload is
-        // the serialized `GroupMessageRow`.
         engine
             .execute_with(
                 "CREATE $id SET record_id = $record_id, domain = 'message', group_id = $group, key1 = $from, key2 = NONE, key3 = NONE, status = $status, order_num = NONE, created_at = $created, payload = $payload;",
@@ -98,7 +88,6 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
         engine.shutdown().await.unwrap();
     }
 
-    // Opening the datastore again applies the schema: the message moves.
     let engine = SurrealEngine::open(&config).await.unwrap();
     let repositories = SurrealRepositories::from_engine(engine.clone(), OWNER);
     let messages = repositories
@@ -112,7 +101,6 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
     assert_eq!(messages[0].from_bot, legacy.from_bot);
     assert_eq!(messages[0].group_id, legacy.group_id);
 
-    // A new message goes to the same table, and a second open moves nothing.
     let mut echo = legacy_message();
     echo.id = "new-message-2".into();
     echo.content = "after the table existed".into();
@@ -135,7 +123,6 @@ async fn a_legacy_group_message_is_migrated_once_and_read_from_agent_message() {
     assert_eq!(messages.len(), 2, "both messages are one transcript");
     assert_eq!(messages[1].content, "after the table existed");
 
-    // Reopen once more: the new message survives, still only once.
     engine.shutdown().await.unwrap();
     let engine = SurrealEngine::open(&config).await.unwrap();
     let repositories = SurrealRepositories::from_engine(engine.clone(), OWNER);

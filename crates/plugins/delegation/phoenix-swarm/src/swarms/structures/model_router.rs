@@ -1,7 +1,3 @@
-//! `ModelRouter` (`swarms/structs/model_router.py` port): a structured routing
-//! call picks the best model/provider for the task (with rationale), then the
-//! task executes on the chosen model through the same LLM backend.
-
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::Result;
 use crate::swarms::llm::{request_json, LlmRequest};
@@ -11,14 +7,11 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Provider considerations baked into the routing prompt (condensed from
-/// `model_router_system_prompt`).
 const ROUTING_SYSTEM_PROMPT: &str = "You are a model router. Given a task, choose the best model for it. \
 Consider: OpenAI models for general reasoning and tool use, Anthropic Claude for long-form analysis and code, \
 Google Gemini for multimodal and long context, Groq for latency-critical workloads, and Mistral for cost-efficient EU-hosted inference. \
 Respond only through the select_model function.";
 
-/// One routing decision.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ModelDecision {
     pub model: String,
@@ -28,11 +21,9 @@ pub struct ModelDecision {
     pub rationale: String,
 }
 
-/// Pick-then-execute model routing.
 pub struct ModelRouter {
     ctx: SwarmContext,
     name: String,
-    /// Candidate models offered to the router (empty = the LLM decides freely).
     candidates: Vec<String>,
     max_loops: usize,
     output_type: OutputType,
@@ -57,7 +48,6 @@ impl ModelRouter {
         }
     }
 
-    /// Ask the router which model should handle the task.
     pub async fn select_model(&self, task: &str) -> Result<ModelDecision> {
         let schema = json!({
             "type": "object",

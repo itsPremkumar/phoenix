@@ -1,5 +1,3 @@
-//! Durable recipe execution and step checkpoint record types.
-
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

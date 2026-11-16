@@ -1,5 +1,3 @@
-//! Phoenix provider-usage contract backed by SurrealDB.
-
 use crate::usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
 use crate::{UsageDashboardData, UsageRecord, UsageRepository, UsageTotals};
 use async_trait::async_trait;

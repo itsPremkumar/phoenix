@@ -1,20 +1,3 @@
-//! Typed event seams contributed by plugins.
-//!
-//! DeepSeek Harness separates three dispatch kinds, and the distinction is load-bearing rather
-//! than stylistic:
-//!
-//! * **Broadcast** — a fact happened; every listener observes it. One listener's failure cannot
-//!   hide the fact from the others.
-//! * **Waterfall** — a decision is in flight; listeners may rewrite it, and the chain continues
-//!   only if the listener explicitly delegates. A listener that returns without delegating has
-//!   *intercepted*, which is a decision the host reports rather than guesses at.
-//! * **Serial** — ordered delivery with no delegation concept at all; used where interception
-//!   would be meaningless.
-//!
-//! Everything here is bounded: listener count per event, event count, and a wall-clock budget
-//! for one publish. A listener that panics, fails, or hangs is reported by plugin id; it never
-//! takes the publishing plugin down with it.
-
 use std::{
     any::{Any, TypeId},
     collections::BTreeMap,
@@ -28,38 +11,23 @@ use serde::Serialize;
 
 use crate::PluginError;
 
-/// Default ceiling on listeners for one event type.
 pub const MAX_LISTENERS_PER_EVENT: usize = 128;
-/// Default ceiling on distinct event types with listeners.
 pub const MAX_EVENTS: usize = 256;
-/// Default wall-clock budget for one publish.
 pub const DEFAULT_PUBLISH_BUDGET: Duration = Duration::from_millis(2_000);
 
-/// How an event reaches its listeners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Dispatch {
-    /// Observe-only; every listener runs and failures are collected.
     Broadcast,
-    /// Interceptable; the chain continues only when a listener delegates.
     Waterfall,
-    /// Ordered delivery with no delegation concept.
     Serial,
 }
 
-/// An event type a plugin may observe.
-///
-/// `NAME` is the stable wire name used in diagnostics, so two types must not share one.
 pub trait PluginEvent: Send + Sync + 'static {
     const NAME: &'static str;
     const DISPATCH: Dispatch;
 }
 
-/// Delegation control handed to a waterfall listener.
-///
-/// The default is "do not delegate": a listener has to state that the chain should continue.
-/// This is what makes interception explicit instead of an accident of forgetting to call
-/// something.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Forward {
     proceeded: bool,
@@ -70,7 +38,6 @@ impl Forward {
         Self { proceeded: false }
     }
 
-    /// Let the next listener (or the host's own operation) see the event.
     pub fn proceed(&mut self) {
         self.proceeded = true;
     }
@@ -82,11 +49,8 @@ impl Forward {
 
 #[async_trait]
 pub trait EventHandler<E: PluginEvent>: Send + Sync {
-    /// The contributing plugin. Attribution is required so unmount can remove exactly its
-    /// listeners and so failures name an owner.
     fn plugin_id(&self) -> &str;
 
-    /// Delivery order; ties are broken by plugin id so the sequence is deterministic.
     fn order(&self) -> i32 {
         0
     }
@@ -94,7 +58,6 @@ pub trait EventHandler<E: PluginEvent>: Send + Sync {
     async fn handle(&self, event: &mut E, forward: &mut Forward) -> Result<(), String>;
 }
 
-/// One listener as an operator sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ListenerDescriptor {
     pub event: &'static str,
@@ -102,7 +65,6 @@ pub struct ListenerDescriptor {
     pub order: i32,
 }
 
-/// One listener that failed or exceeded its budget during a publish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ListenerFailure {
     pub plugin: String,
@@ -110,17 +72,12 @@ pub struct ListenerFailure {
     pub message: String,
 }
 
-/// What happened during one publish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PublishOutcome {
     pub event: &'static str,
     pub dispatch: Dispatch,
-    /// Listeners that returned successfully. A listener that ran and failed is counted in
-    /// `failures`, not here, so the two numbers always sum to the listeners reached.
     pub delivered: usize,
-    /// True when the chain reached its end (or, for broadcast/serial, every listener ran).
     pub completed: bool,
-    /// The plugin that stopped a waterfall by not delegating.
     pub intercepted_by: Option<String>,
     pub failures: Vec<ListenerFailure>,
 }
@@ -130,14 +87,11 @@ impl PublishOutcome {
         self.failures.is_empty() && self.intercepted_by.is_none()
     }
 
-    /// The effective decision: the host proceeds only when nothing intercepted and nothing
-    /// failed. A failed listener is never treated as silent approval.
     pub fn may_proceed(&self) -> bool {
         self.completed && self.failures.is_empty() && self.intercepted_by.is_none()
     }
 }
 
-/// Host ceilings for the bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EventLimits {
     pub max_listeners_per_event: usize,
@@ -170,8 +124,6 @@ struct Listener<E: PluginEvent> {
     handler: Arc<dyn EventHandler<E>>,
 }
 
-// A derived `Clone` would require `E: Clone`, which no event type promises: the listener holds
-// no `E`, only an erased handler and its attribution.
 impl<E: PluginEvent> Clone for Listener<E> {
     fn clone(&self) -> Self {
         Self {
@@ -231,10 +183,6 @@ impl<E: PluginEvent> ListenerSet for TypedListeners<E> {
     }
 }
 
-/// A host-owned registry of plugin-contributed listeners.
-///
-/// Subscribe and unmount are write operations; publish snapshots the listener list under a read
-/// lock and then runs plugin code with no lock held.
 pub struct EventBus {
     sets: RwLock<BTreeMap<TypeId, Arc<dyn ListenerSet>>>,
     limits: EventLimits,
@@ -262,8 +210,6 @@ impl EventBus {
         })
     }
 
-    /// Attach a listener. Duplicate plugin registrations are intentional and allowed: a plugin
-    /// may observe several stages of the same event.
     pub fn subscribe<E: PluginEvent>(
         &self,
         handler: Arc<dyn EventHandler<E>>,
@@ -321,7 +267,6 @@ impl EventBus {
         Ok(())
     }
 
-    /// Remove every listener contributed by one plugin. Called by the host on unmount.
     pub fn unsubscribe_plugin(&self, plugin: &str) -> usize {
         let mut removed = 0;
         let mut sets = self.sets.write().unwrap_or_else(|error| error.into_inner());
@@ -343,11 +288,6 @@ impl EventBus {
         removed
     }
 
-    /// Publish one event to every listener of its type.
-    ///
-    /// The budget bounds the whole publish. A listener that exceeds it is reported as a failure
-    /// and the publish stops: continuing after an unknown-latency listener would let one plugin
-    /// extend an agent turn without limit.
     pub async fn publish<E: PluginEvent>(&self, event: &mut E, budget: Duration) -> PublishOutcome {
         let mut outcome = PublishOutcome {
             event: E::NAME,
@@ -375,7 +315,6 @@ impl EventBus {
             match outcome_result {
                 Ok(Ok(Ok(()))) => {
                     outcome.delivered += 1;
-                    // Only a waterfall can be stopped by a listener's silence.
                     if matches!(E::DISPATCH, Dispatch::Waterfall) && !forward.did_proceed() {
                         outcome.intercepted_by = Some(listener.plugin.clone());
                         outcome.completed = false;
@@ -388,9 +327,6 @@ impl EventBus {
                         event: E::NAME,
                         message,
                     });
-                    // A failed waterfall stage cannot be skipped without changing the decision
-                    // the host is about to make, so it stops the chain. Broadcast and serial
-                    // delivery continue: the fact still reaches the remaining observers.
                     if matches!(E::DISPATCH, Dispatch::Waterfall) {
                         outcome.completed = false;
                         break;
@@ -424,7 +360,6 @@ impl EventBus {
         outcome
     }
 
-    /// Every listener, sorted by event name then plugin, for status endpoints.
     pub fn inventory(&self) -> Vec<ListenerDescriptor> {
         let sets = self.sets.read().unwrap_or_else(|error| error.into_inner());
         let mut all: Vec<ListenerDescriptor> =
@@ -438,12 +373,10 @@ impl EventBus {
         all
     }
 
-    /// The number of listeners currently attached to one event type.
     pub fn listener_count<E: PluginEvent>(&self) -> usize {
         self.snapshot::<E>().len()
     }
 
-    /// The event types that currently have listeners.
     pub fn event_names(&self) -> Vec<&'static str> {
         let sets = self.sets.read().unwrap_or_else(|error| error.into_inner());
         let mut names: Vec<&'static str> = sets.values().map(|set| set.event_name()).collect();
@@ -604,7 +537,6 @@ mod tests {
         assert!(outcome.is_clean());
         assert!(outcome.may_proceed());
         assert_eq!(outcome.delivered, 2);
-        // Order is (order, plugin id), not registration order.
         assert_eq!(event.steps, vec!["a.plugin", "b.plugin"]);
     }
 
@@ -696,13 +628,10 @@ mod tests {
         let mut event = TurnFinished { seen: seen.clone() };
         let outcome = bus.publish(&mut event, DEFAULT_PUBLISH_BUDGET).await;
 
-        // Both observers ran; one of them failed. `delivered` counts the successful return and
-        // the failure is reported separately rather than hidden.
         assert_eq!(outcome.delivered, 1);
         assert_eq!(outcome.failures.len(), 1);
         assert_eq!(outcome.failures[0].plugin, "a.fails");
         assert_eq!(seen.load(Ordering::SeqCst), 2);
-        // A broadcast has no decision to approve, so a failed observer does not block the fact.
         assert!(outcome.completed);
     }
 
@@ -724,7 +653,6 @@ mod tests {
         assert_eq!(bus.unsubscribe_plugin("leaver"), 2);
         assert_eq!(bus.listener_count::<TurnDecision>(), 1);
         assert_eq!(bus.listener_count::<TurnFinished>(), 0);
-        // An emptied event type disappears from the inventory.
         assert_eq!(bus.event_names(), vec!["agent/pre-step"]);
         assert_eq!(bus.inventory().len(), 1);
         assert_eq!(bus.inventory()[0].plugin, "keeper");

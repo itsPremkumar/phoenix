@@ -1,22 +1,13 @@
-//! Headless e2e for the click/touch grammar: a mock supervisor serves a mixed activity run,
-//! and the harness feeds byte-identical SGR pairs through the same decode-and-dispatch path
-//! a terminal's clicks take. A plain click toggles the card it lands on (operator directive
-//! 2026-09-26), places the caret, or moves a `/model` picker row.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -24,8 +15,6 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-/// Mouse tracking is process-global state, so the headless runs serialize (each asserts on the
-/// tracking-active branch it drives).
 static RUN_LOCK: Mutex<()> = Mutex::new(());
 
 fn run_lock() -> MutexGuard<'static, ()> {
@@ -42,8 +31,6 @@ use phoenix_agent_terminal_ui::interactive::{
 use phoenix_agent_types::ai::Model;
 use serde_json::{json, Value};
 
-/// The SGR left press / release pair a real terminal sends with ?1002+?1006 tracking active
-/// (one-based screen cells).
 fn press(col: usize, row: usize) -> String {
     format!("\x1b[<0;{col};{row}M")
 }
@@ -54,8 +41,6 @@ fn release(col: usize, row: usize) -> String {
 
 struct MockSupervisor {
     listener: UnixListener,
-    /// The catalog the picker's background `get_model_catalog` refresh answers with: the mock must
-    /// serve the same models the run opened with, or the refresh would empty the picker's list.
     catalog: Vec<Model>,
 }
 
@@ -195,8 +180,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: eight ipython calls around a received agent message and hidden thinking
-/// — every call renders as its own card (the 2026-09-28 undo of the condensed-run summary block).
 fn attach_data(id: &str) -> Value {
     let tool_call = |index: usize| {
         json!({
@@ -330,7 +313,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// One catalog model (the picker rows' identity).
 fn model(id: &str, name: &str) -> Model {
     serde_json::from_value(serde_json::json!({
         "id": id, "name": name, "api": "openai-completions", "provider": "prime-inference",
@@ -380,8 +362,6 @@ fn options(socket: PathBuf, catalog: Vec<Model>) -> InteractiveOptions {
     }
 }
 
-/// Run the headless plan and return the captured frames. Holds the run lock: mouse tracking is
-/// process-global.
 fn run_plan(steps: Vec<HeadlessStep>, catalog: Vec<Model>) -> Vec<String> {
     let _guard = run_lock();
     std::env::remove_var("TMUX");
@@ -409,7 +389,6 @@ fn run_plan(steps: Vec<HeadlessStep>, catalog: Vec<Model>) -> Vec<String> {
     outcome.frames
 }
 
-/// The last frame holding a needle and its (row, column) — the coordinates a click targets.
 fn locate(frames: &[String], needle: &str) -> Option<(usize, usize, usize)> {
     frames
         .iter()
@@ -423,8 +402,6 @@ fn locate(frames: &[String], needle: &str) -> Option<(usize, usize, usize)> {
         .next_back()
 }
 
-/// A click on a tool card expands the card's own output (operator directive 2026-09-26); the
-/// chat opens at the collapsed overview level (operator directive 2026-09-28).
 #[test]
 fn a_click_on_a_card_expands_it() {
     let frames = run_plan(
@@ -438,7 +415,6 @@ fn a_click_on_a_card_expands_it() {
         Vec::new(),
     );
     let (_, row, col) = locate(&frames, "print(7)").expect("the card renders before the click");
-    // The SGR report's cells are one-based.
     let click = HeadlessStep::Mouse(press(col + 1, row + 1));
     let release = HeadlessStep::Mouse(release(col + 1, row + 1));
     let frames = run_plan(
@@ -450,8 +426,6 @@ fn a_click_on_a_card_expands_it() {
             },
             click,
             release,
-            // The card's own output body renders (the `╰─` gutter row only appears with tool output
-            // expanded).
             HeadlessStep::WaitRender {
                 needle: "\u{2570}\u{2500} print(7)".to_string(),
                 timeout_ms: 5_000,
@@ -535,7 +509,6 @@ fn a_second_click_on_a_card_collapses_back() {
     );
 }
 
-/// One click toggles exactly the clicked component (TS per-component `expanded`).
 #[test]
 fn a_click_toggles_only_the_clicked_component() {
     let frames = run_plan(
@@ -551,7 +524,6 @@ fn a_click_toggles_only_the_clicked_component() {
     let (_, agent_row, agent_col) =
         locate(&frames, "\u{2193} fleet").expect("the agent-message header renders");
     let (_, card_row, card_col) = locate(&frames, "print(5)").expect("the tool card renders");
-    // Run A: the click lands on the agent-message notice's header row.
     let frames = run_plan(
         vec![
             HeadlessStep::WaitIdle { timeout_ms: 30_000 },
@@ -561,8 +533,6 @@ fn a_click_toggles_only_the_clicked_component() {
             },
             HeadlessStep::Mouse(press(agent_col + 1, agent_row + 1)),
             HeadlessStep::Mouse(release(agent_col + 1, agent_row + 1)),
-            // The notice's own body opens (the `╰─` gutter row only renders with the notice
-            // expanded).
             HeadlessStep::WaitRender {
                 needle: "\u{2570}\u{2500} steering note".to_string(),
                 timeout_ms: 5_000,
@@ -585,7 +555,6 @@ fn a_click_toggles_only_the_clicked_component() {
         !last.contains("before the message"),
         "the thinking blocks stay hidden - the level never moved: {last}"
     );
-    // Run B: the click lands on the `print(5)` card (its own sent-message receipt).
     let frames = run_plan(
         vec![
             HeadlessStep::WaitIdle { timeout_ms: 30_000 },
@@ -618,7 +587,6 @@ fn a_click_toggles_only_the_clicked_component() {
     );
 }
 
-/// Buttonless motion reports flow through the same decode-and-dispatch path.
 #[test]
 fn hover_motion_reports_do_not_disturb_the_click_grammar() {
     let frames = run_plan(
@@ -640,8 +608,6 @@ fn hover_motion_reports_do_not_disturb_the_click_grammar() {
                 needle: "print(7)".to_string(),
                 timeout_ms: 5_000,
             },
-            // Hover motions across the card row and the plain rows around it (the `?1003` any-event
-            // reports the real terminal sends with the hover affordance active).
             motion(col + 1, row),
             motion(col + 1, row + 1),
             motion(3, 1),
@@ -680,8 +646,6 @@ fn a_click_in_the_prompt_bar_places_the_caret() {
         ],
         Vec::new(),
     );
-    // `world`'s first cell is the clicked one: the caret lands in front of the word, so the insert
-    // splits `hello ` from `world`.
     let (_, row, col) = locate(&frames, "world").expect("the draft renders");
     let click = HeadlessStep::Mouse(press(col + 1, row + 1));
     let release = HeadlessStep::Mouse(release(col + 1, row + 1));
@@ -710,7 +674,6 @@ fn a_click_in_the_prompt_bar_places_the_caret() {
     );
 }
 
-/// The clicked row carries the `›` marker, exactly like the arrows.
 #[test]
 fn a_click_selects_a_model_picker_row() {
     let catalog = vec![model("mock-1", "Mock One"), model("mock-2", "Mock Two")];
@@ -738,7 +701,6 @@ fn a_click_selects_a_model_picker_row() {
             },
             click,
             release,
-            // Hold until the frame shows the marker on the clicked row.
             HeadlessStep::WaitRender {
                 needle: "\u{203a} Mock Two".to_string(),
                 timeout_ms: 5_000,

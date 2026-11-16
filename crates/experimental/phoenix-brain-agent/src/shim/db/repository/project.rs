@@ -1,5 +1,3 @@
-//! Project repository over `brain_project`.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 
@@ -8,7 +6,6 @@ use crate::shim::db::repository::session::SessionRow;
 use crate::shim::db::repository::{encode_time, parse_time};
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// The engine row for one project (string timestamps).
 #[derive(SurrealValue)]
 struct ProjectRow {
     record_id: String,
@@ -32,7 +29,6 @@ impl ProjectRow {
     }
 }
 
-/// Reads and writes for `brain_project` and the session→project assignment.
 pub struct ProjectRepository {
     pool: BrainStore,
 }
@@ -42,7 +38,6 @@ impl ProjectRepository {
         Self { pool }
     }
 
-    /// Insert a project row.
     pub async fn create(&self, project: &Project) -> Result<(), String> {
         self.pool
             .db()
@@ -65,7 +60,6 @@ impl ProjectRepository {
         Ok(())
     }
 
-    /// One project by id, if present.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<Project>, String> {
         let mut response = self
             .pool
@@ -82,7 +76,6 @@ impl ProjectRepository {
         Ok(rows.into_iter().map(ProjectRow::into_model).next())
     }
 
-    /// The project with exactly this name, if any.
     pub async fn find_by_name(&self, name: &str) -> Result<Option<Project>, String> {
         let mut response = self
             .pool
@@ -99,7 +92,6 @@ impl ProjectRepository {
         Ok(rows.into_iter().map(ProjectRow::into_model).next())
     }
 
-    /// Every project, newest first.
     pub async fn list_all(&self) -> Result<Vec<Project>, String> {
         let mut response = self
             .pool
@@ -115,7 +107,6 @@ impl ProjectRepository {
         Ok(rows.into_iter().map(ProjectRow::into_model).collect())
     }
 
-    /// Persist every field of the given project.
     pub async fn update(&self, project: &Project) -> Result<(), String> {
         self.pool
             .db()
@@ -136,8 +127,6 @@ impl ProjectRepository {
         Ok(())
     }
 
-    /// Delete the project row. Sessions keep their `project_id` — history
-    /// is not silently reassigned by a deletion.
     pub async fn delete(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -150,7 +139,6 @@ impl ProjectRepository {
         Ok(())
     }
 
-    /// Assign a session to a project.
     pub async fn assign_session(
         &self,
         session_id: Uuid,
@@ -172,7 +160,6 @@ impl ProjectRepository {
         Ok(())
     }
 
-    /// Clear a session's project assignment.
     pub async fn unassign_session(&self, session_id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -189,7 +176,6 @@ impl ProjectRepository {
         Ok(())
     }
 
-    /// Set the repository remote only when the project has none yet.
     pub async fn set_repo_remote_if_none(
         &self,
         id: Uuid,
@@ -211,7 +197,6 @@ impl ProjectRepository {
         Ok(())
     }
 
-    /// Sessions assigned to a project, newest first.
     pub async fn find_sessions_by_project(
         &self,
         project_id: Uuid,
@@ -234,7 +219,6 @@ impl ProjectRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).collect())
     }
 
-    /// Sessions with no project assignment, newest first.
     pub async fn find_unassigned_sessions(&self) -> Result<Vec<Session>, String> {
         let mut response = self
             .pool
@@ -253,7 +237,6 @@ impl ProjectRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).collect())
     }
 
-    /// How many sessions belong to the project.
     pub async fn count_sessions(&self, project_id: Uuid) -> Result<i64, String> {
         self.count_related(
             "SELECT count() AS total FROM brain_session WHERE project_id = $id GROUP ALL;",
@@ -263,7 +246,6 @@ impl ProjectRepository {
         .await
     }
 
-    /// How many tracked files the project's sessions hold.
     pub async fn count_files(&self, project_id: Uuid) -> Result<i64, String> {
         self.count_related(
             "SELECT count() AS total FROM brain_file WHERE session_id IN \

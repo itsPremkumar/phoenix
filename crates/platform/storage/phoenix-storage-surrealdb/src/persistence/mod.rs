@@ -1,9 +1,4 @@
-//! Phoenix Persistence Engine (`persistence.*`)
 #![allow(unused_imports, dead_code)]
-//!
-//! Provides write-ahead execution journaling, deterministic workflow checkpoints,
-//! idempotency ledgers, crash recovery coordination, and hierarchical supervision
-//! with exponential backoff and automatic plugin quarantine.
 
 pub mod backup;
 pub mod checkpoint;

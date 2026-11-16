@@ -1,5 +1,3 @@
-//! Mod policy matching, hold records, and decision audit types.
-
 pub const ACTION_HOLD: &str = "hold";
 
 pub const ACTION_DENY: &str = "deny";

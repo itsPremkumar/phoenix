@@ -1,16 +1,9 @@
-//! Conversation message model shared by providers, storage and the API.
-//!
-//! Content is modelled as a list of parts rather than a bare string so that multimodal input
-//! and tool results share one representation. Providers translate parts to their own wire
-//! format; the domain never depends on a provider's JSON shape.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::MessageId;
 
-/// Who produced a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -31,13 +24,10 @@ impl Role {
     }
 }
 
-/// One piece of message content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
-    /// Plain text.
     Text { text: String },
-    /// An image supplied by URL (fetched by the provider) or by inline base64 data.
     Image {
         media_type: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,7 +35,6 @@ pub enum ContentPart {
         #[serde(skip_serializing_if = "Option::is_none")]
         data_base64: Option<String>,
     },
-    /// A document/file reference. Providers that cannot ingest files receive a text stand-in.
     File {
         media_type: String,
         name: String,
@@ -59,7 +48,6 @@ impl ContentPart {
         ContentPart::Text { text: text.into() }
     }
 
-    /// Approximate textual projection, used for token estimation and text-only providers.
     pub fn as_text(&self) -> Option<&str> {
         match self {
             ContentPart::Text { text } => Some(text),
@@ -68,12 +56,10 @@ impl ContentPart {
     }
 }
 
-/// A tool invocation requested by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
-    /// Raw JSON arguments exactly as produced by the model. Never trusted before validation.
     pub arguments: Value,
 }
 
@@ -87,7 +73,6 @@ impl ToolCall {
     }
 }
 
-/// A single conversation message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: MessageId,
@@ -127,7 +112,6 @@ impl Message {
         Self::new(Role::Assistant, text)
     }
 
-    /// Assistant message that requests tools.
     pub fn assistant_tool_calls(calls: Vec<ToolCall>, preface: impl Into<String>) -> Self {
         let text = preface.into();
         Self {
@@ -145,7 +129,6 @@ impl Message {
         }
     }
 
-    /// Tool result message correlated to a call.
     pub fn tool_result(
         call_id: impl Into<String>,
         name: impl Into<String>,
@@ -162,7 +145,6 @@ impl Message {
         }
     }
 
-    /// Concatenated text of all text parts.
     pub fn text(&self) -> String {
         let mut out = String::new();
         for part in &self.parts {
@@ -182,8 +164,6 @@ impl Message {
             .any(|p| matches!(p, ContentPart::Image { .. }))
     }
 
-    /// Rough token estimate. Deliberately conservative (4 chars/token) and documented as an
-    /// estimate — real counts come from provider usage reports when available.
     pub fn estimated_tokens(&self) -> u64 {
         let text_chars: usize = self
             .parts

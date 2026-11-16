@@ -1,14 +1,3 @@
-//! The lifecycle event journal.
-//!
-//! Every state change, route report, progress note, verdict and close reason a
-//! run produces is appended to an event journal keyed by the run id. The journal
-//! is what makes a run reconstructable: recovery replays it, the API streams it,
-//! and operators audit it. Events are small, bounded and serde-tagged so any
-//! transport (SSE, JSONL, a SurrealDB table) can carry them unchanged.
-//!
-//! [`EventSink`] is the port. The in-memory sink serves tests and non-durable
-//! modes; a durable sink wraps the run store's event table.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
@@ -16,57 +5,42 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{SubagentError, SubagentResult};
 
-/// One append-only lifecycle event of one run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SubagentEvent {
-    /// The spawn request was accepted and the run record persisted.
     Created {
         run_id: String,
         preset: Option<String>,
         role: Option<String>,
         strategy: String,
     },
-    /// A route was resolved for the run (the same report a child result carries).
     Routed {
         run_id: String,
         route: serde_json::Value,
     },
-    /// The budget intersected cleanly and the toolset was narrowed.
     Authorized { run_id: String },
-    /// The run holds a concurrency permit and is about to execute.
     Started { run_id: String },
-    /// A bounded progress note from the executor or the heartbeat.
     Progress { run_id: String, note: String },
-    /// The executor returned; verification is judging the result.
     Verifying { run_id: String },
-    /// A verifier reached a verdict.
     Verified {
         run_id: String,
         approved: bool,
         score: f64,
         reasons: Vec<String>,
     },
-    /// The run finished successfully.
     Completed { run_id: String, summary: String },
-    /// The run failed.
     Failed {
         run_id: String,
         error: String,
         class: String,
     },
-    /// A cancellation was applied (own, cascade, or close).
     Cancelled { run_id: String, by: String },
-    /// A finished or stopped run was taken up again.
     Resumed { run_id: String },
-    /// A run was parked by an operator or a policy.
     Paused { run_id: String, reason: String },
-    /// The run's history was sealed.
     Closed { run_id: String },
 }
 
 impl SubagentEvent {
-    /// The run the event belongs to.
     pub fn run_id(&self) -> &str {
         match self {
             SubagentEvent::Created { run_id, .. }
@@ -85,7 +59,6 @@ impl SubagentEvent {
         }
     }
 
-    /// The stable event kind, for filters and audit queries.
     pub fn kind(&self) -> &'static str {
         match self {
             SubagentEvent::Created { .. } => "created",
@@ -105,7 +78,6 @@ impl SubagentEvent {
     }
 }
 
-/// One journal entry: the event plus its sequence number and timestamp.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JournalEntry {
     pub seq: u64,
@@ -113,15 +85,10 @@ pub struct JournalEntry {
     pub event: SubagentEvent,
 }
 
-/// The port every journal backend implements. Appends are ordered per run;
-/// reads return the entries in sequence order.
 #[async_trait::async_trait]
 pub trait EventSink: Send + Sync {
-    /// Append one event and return its sequence number.
     async fn append(&self, event: SubagentEvent) -> SubagentResult<u64>;
-    /// The journal of one run, in order.
     async fn list(&self, run_id: &str) -> SubagentResult<Vec<JournalEntry>>;
-    /// The journal of one run after a sequence number (replay support).
     async fn list_after(&self, run_id: &str, after_seq: u64) -> SubagentResult<Vec<JournalEntry>> {
         Ok(self
             .list(run_id)
@@ -132,8 +99,6 @@ pub trait EventSink: Send + Sync {
     }
 }
 
-/// The in-memory journal: a bounded per-run buffer. The oldest entries fall off
-/// when the cap is hit, so a chatty run cannot grow the process without bound.
 #[derive(Clone)]
 pub struct InMemoryEventSink {
     entries: Arc<RwLock<BTreeMap<String, Vec<JournalEntry>>>>,
@@ -142,7 +107,6 @@ pub struct InMemoryEventSink {
 }
 
 impl InMemoryEventSink {
-    /// A sink holding up to `capacity` entries per run.
     pub fn new(capacity: usize) -> Self {
         Self {
             entries: Arc::new(RwLock::new(BTreeMap::new())),
@@ -151,7 +115,6 @@ impl InMemoryEventSink {
         }
     }
 
-    /// How many entries one run's journal currently holds.
     pub fn len_for(&self, run_id: &str) -> usize {
         self.entries
             .read()
@@ -205,7 +168,6 @@ impl EventSink for InMemoryEventSink {
     }
 }
 
-/// A no-op sink for runtimes that persist events only in the run store.
 pub struct NullEventSink;
 
 #[async_trait::async_trait]

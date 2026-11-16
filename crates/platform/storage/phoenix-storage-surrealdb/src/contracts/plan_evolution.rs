@@ -1,5 +1,3 @@
-//! Versioned execution-plan changes and owner-scoped repository contract.
-
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};

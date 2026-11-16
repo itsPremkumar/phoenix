@@ -1,9 +1,3 @@
-//! Conservative outbound proxy selection for resolver-aware HTTP clients.
-//!
-//! When enabled, platform system discovery is tried first, explicit environment
-//! proxies are the fallback, and the final fallback is a direct connection.
-//! When disabled, callers retain the existing reqwest builder behavior.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
@@ -37,21 +31,11 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
-/// Coarse semantic bucket for the HTTP or WebSocket client being constructed.
-///
-/// This is not the selected proxy route or a concrete endpoint. It labels the
-/// product path that owns the client so proxy-resolution diagnostics can
-/// distinguish auth, API, WebSocket, and miscellaneous traffic without exposing
-/// endpoint details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientRouteClass {
-    /// Login, token refresh/revoke, PAT, and agent identity auth traffic.
     Auth,
-    /// First-party API traffic that is not part of the auth flow.
     Api,
-    /// WebSocket traffic.
     WebSocket,
-    /// Call sites without a more specific route class.
     Other,
 }
 
@@ -66,7 +50,6 @@ impl fmt::Display for ClientRouteClass {
     }
 }
 
-/// Coarse failure class for route selection errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteFailureClass {
     ProxyResolutionUnavailable,
@@ -92,52 +75,30 @@ impl fmt::Display for RouteFailureClass {
     }
 }
 
-/// Resolved outbound proxy behavior for HTTP clients.
-///
-/// Callers must choose a policy explicitly so omitting feature resolution cannot silently select
-/// legacy behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboundProxyPolicy {
-    /// Preserve reqwest's built-in proxy behavior.
     ReqwestDefault,
-    /// Resolve system/PAC/WPAD settings, then environment settings, then direct routing.
     RespectSystemProxy,
 }
 
-/// Privacy-safe macOS system proxy configuration for one outbound destination.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacosSystemProxyConfiguration {
-    /// A PAC script or automatic proxy-discovery route applies to the destination.
     Automatic,
-    /// An explicitly configured HTTP or HTTPS proxy applies.
     Manual,
-    /// macOS selected a direct connection for the destination.
     Direct,
-    /// The destination or system proxy settings could not be inspected.
     Unavailable,
 }
 
-/// Inspects macOS proxy configuration without executing PAC scripts or exposing proxy URLs.
 #[cfg(target_os = "macos")]
 pub fn macos_system_proxy_configuration(request_url: &str) -> MacosSystemProxyConfiguration {
     macos::configuration(request_url)
 }
 
-/// Resolved proxy route for a concrete outbound destination.
-///
-/// `TransportDefault` preserves the underlying transport behavior only when system-proxy support
-/// is disabled. When system resolution is enabled, environment and direct fallbacks are resolved
-/// explicitly so the transport cannot repeat system discovery. Proxy URLs and no-proxy settings
-/// are intentionally redacted from `Debug` output because they may contain credentials or private
-/// hostnames.
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub enum OutboundProxyRoute {
-    /// Preserve the underlying transport's existing proxy behavior.
     TransportDefault,
-    /// Connect directly and bypass transport-level proxy discovery.
     Direct,
-    /// Connect through the selected proxy URL.
     Proxy {
         url: String,
         no_proxy: Option<String>,
@@ -158,11 +119,6 @@ impl fmt::Debug for OutboundProxyRoute {
     }
 }
 
-/// Builds route-specific HTTP clients using one resolved outbound proxy policy.
-///
-/// Construct this once from the effective application configuration and carry it with the
-/// session or component that owns outbound requests. Individual request paths should supply only
-/// their destination and route class rather than resolving feature state themselves.
 #[derive(Clone)]
 pub struct HttpClientFactory {
     outbound_proxy_policy: OutboundProxyPolicy,
@@ -200,7 +156,6 @@ impl fmt::Debug for HttpClientFactory {
 }
 
 impl HttpClientFactory {
-    /// Creates a factory from the outbound proxy policy resolved by the application.
     pub const fn new(outbound_proxy_policy: OutboundProxyPolicy) -> Self {
         Self {
             outbound_proxy_policy,
@@ -210,7 +165,6 @@ impl HttpClientFactory {
         }
     }
 
-    /// Carries the account/configuration owner's application policy into every transport.
     pub fn with_network_policy(mut self, policy: NetworkPolicy) -> Self {
         self.network_policy = policy;
         self
@@ -220,14 +174,11 @@ impl HttpClientFactory {
         &self.network_policy
     }
 
-    /// Changes the route policy while retaining the configured cookies and network policy.
     pub fn with_outbound_proxy_policy(mut self, policy: OutboundProxyPolicy) -> Self {
         self.outbound_proxy_policy = policy;
         self
     }
 
-    /// Allows bootstrap callers to retry through the system proxy when their request is safe
-    /// to replay. This does not change routing or enable retries for ordinary HTTP requests.
     pub fn with_system_proxy_fallback(mut self) -> Self {
         self.system_proxy_fallback = true;
         self
@@ -238,7 +189,6 @@ impl HttpClientFactory {
             && self.outbound_proxy_policy == OutboundProxyPolicy::ReqwestDefault
     }
 
-    /// Adds process-scoped cookies to requests made by ChatGPT cookie-store clients.
     pub fn with_chatgpt_cookies(mut self, cookies: impl IntoIterator<Item = HeaderValue>) -> Self {
         let cookies = cookies.into_iter().collect::<Vec<_>>();
         self.chatgpt_cookie_store =
@@ -246,7 +196,6 @@ impl HttpClientFactory {
         self
     }
 
-    /// Returns whether ChatGPT cookie-store clients have additional configured cookies.
     pub fn has_chatgpt_cookies(&self) -> bool {
         self.chatgpt_cookie_store.is_some()
     }
@@ -255,18 +204,10 @@ impl HttpClientFactory {
         self.chatgpt_cookie_store.clone()
     }
 
-    /// Returns the outbound proxy policy used for clients built by this factory.
     pub const fn outbound_proxy_policy(&self) -> OutboundProxyPolicy {
         self.outbound_proxy_policy
     }
 
-    /// Resolves the proxy route for a concrete destination.
-    ///
-    /// WebSocket schemes are resolved through their HTTP equivalents so platform PAC and system
-    /// proxy APIs apply the same policy to `ws`/`wss` and `http`/`https` destinations. When system
-    /// resolution is unavailable, explicit environment settings are resolved before falling back
-    /// to a direct route. Ordered PAC candidates are collapsed to one route on Windows and macOS;
-    /// later proxy or `DIRECT` candidates are not retried after a connection failure.
     pub fn resolve_proxy_route(&self, request_url: &str) -> OutboundProxyRoute {
         resolve_proxy_route(
             &ProcessEnv,
@@ -276,7 +217,6 @@ impl HttpClientFactory {
         )
     }
 
-    /// Resolves the proxy route for a concrete destination without blocking a Tokio worker.
     pub async fn resolve_proxy_route_async(
         &self,
         request_url: String,
@@ -303,8 +243,6 @@ impl HttpClientFactory {
                 .map_err(io::Error::other)?;
             let factory = self.clone();
             tokio::task::spawn_blocking(move || {
-                // Keep the permit with the blocking task: cancelling the caller must not allow a
-                // second PAC/WinHTTP lookup to start while this one is still running.
                 let _permit = permit;
                 factory.resolve_proxy_route(&request_url)
             })
@@ -420,7 +358,6 @@ fn proxy_resolution_url(request_url: &str) -> Cow<'_, str> {
     }
 }
 
-/// Error while building a resolver-aware reqwest client.
 #[derive(Debug, Error)]
 pub enum BuildRouteAwareHttpClientError {
     #[error(transparent)]
@@ -443,7 +380,6 @@ impl From<BuildRouteAwareHttpClientError> for io::Error {
     }
 }
 
-/// Builds a reqwest client with the resolved route and shared CA handling.
 pub(crate) fn build_reqwest_client_for_route(
     builder: reqwest::ClientBuilder,
     route_class: ClientRouteClass,
@@ -559,9 +495,6 @@ fn resolve_system_proxy_with(
         return decision;
     }
 
-    // Keep cache misses single-flight. Platform PAC/WPAD APIs are synchronous, so async callers
-    // run this work on the blocking pool; serializing misses prevents concurrent requests from
-    // consuming an unbounded number of blocking workers while system lookup is pending.
     let decision = resolve_platform_system_proxy(request_url, origin);
     insert_system_proxy_cache_entry(&mut cache, &cache_key, decision.clone(), Instant::now());
     decision
@@ -598,8 +531,6 @@ static SYSTEM_PROXY_CACHE: OnceLock<Mutex<HashMap<String, CachedSystemProxyDecis
 
 fn cached_system_proxy_decision(request_url: &str) -> Option<SystemProxyDecision> {
     let cache = SYSTEM_PROXY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    // Platform resolution holds this mutex. Let contended async callers wait in the resolver
-    // lane instead of blocking their executor while checking the cache.
     let mut cache = cache.try_lock().ok()?;
     let key = system_proxy_cache_key(request_url);
     cached_system_proxy_decision_from_cache(&mut cache, &key, Instant::now())
@@ -626,10 +557,6 @@ fn cache_system_proxy_decision(request_url: &str, decision: SystemProxyDecision)
     }
 }
 
-/// Primes one proxy decision for cross-crate integration tests.
-///
-/// This is public only so tests in HTTP-client consumers can exercise system-proxy routing
-/// deterministically on every supported platform.
 pub fn cache_system_proxy_route_for_test(request_url: &str, proxy_url: String) {
     cache_system_proxy_decision(request_url, SystemProxyDecision::Proxy { url: proxy_url });
 }
@@ -667,7 +594,6 @@ fn insert_system_proxy_cache_entry(
 }
 
 fn system_proxy_cache_key(request_url: &str) -> String {
-    // Keep URL-specific PAC decisions without retaining the raw routed URL.
     let mut hasher = Sha256::new();
     hasher.update(b"system-proxy-cache-v1\0");
     hasher.update(request_url.as_bytes());

@@ -1,31 +1,13 @@
-//! What a user turn is asking for.
-//!
-//! A turn is evaluated once, at the top of the turn, and the evaluation is what the rest
-//! of the turn acts on. Evaluating again later — per step, per tool call — is how a
-//! system ends up dispatching work it was never asked for: the word "verify" appears
-//! in a file name, in a quoted error, in the middle of a paragraph, and each of those
-//! mentions is read as a request to verify.
-//!
-//! So the evaluation distinguishes a *demand* from a *mention*. "Check that the build
-//! passes" asks for a check. "the check that the build passes is broken" mentions one.
-
-/// What the turn is asking for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnIntent {
-    /// The turn asks for work to be done.
     Directive,
-    /// The turn asks a question.
     Question,
-    /// The turn asks for something to be checked.
     Verification,
-    /// The turn mentions something without asking for anything.
     Incidental,
-    /// The turn asks about the agent itself.
     Meta,
 }
 
 impl TurnIntent {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             TurnIntent::Directive => "directive",
@@ -37,31 +19,20 @@ impl TurnIntent {
     }
 }
 
-/// The evaluation of one turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnDirective {
-    /// What the turn is asking for.
     pub intent: TurnIntent,
-    /// Whether a verification should be dispatched for this turn.
-    ///
-    /// This is the difference between a turn that names a check and a turn that asks for
-    /// one. Only the second dispatches anything.
     pub dispatch_verification: bool,
-    /// Why the evaluation came out this way.
     pub reason: String,
-    /// The words the evaluation acted on.
     pub evidence: Vec<String>,
 }
 
-/// The words that ask for a check.
 const VERIFICATION_VERBS: &[&str] = &[
     "verify", "check", "confirm", "prove", "validate", "ensure", "recheck",
 ];
 
-/// The words that ask for a check without naming it as a verb.
 const VERIFICATION_PHRASES: &[&str] = &["make sure", "double check", "double-check"];
 
-/// The politeness that can come before the request.
 const POLITE_PREFIXES: &[&str] = &[
     "please ",
     "could you ",
@@ -74,7 +45,6 @@ const POLITE_PREFIXES: &[&str] = &[
     "go ahead and ",
 ];
 
-/// The words that make a mention incidental rather than a demand.
 const INCIDENTAL_MARKERS: &[&str] = &[
     "failed",
     "failure",
@@ -96,7 +66,6 @@ const INCIDENTAL_MARKERS: &[&str] = &[
     "are",
 ];
 
-/// The verbs that open a directive.
 const DIRECTIVE_VERBS: &[&str] = &[
     "add",
     "write",
@@ -129,13 +98,11 @@ const DIRECTIVE_VERBS: &[&str] = &[
     "benchmark",
 ];
 
-/// The words that open a question.
 const QUESTION_WORDS: &[&str] = &[
     "what", "why", "how", "when", "where", "which", "who", "is", "are", "does", "do", "can",
     "could", "should", "would",
 ];
 
-/// The questions that ask about the agent itself.
 const META_MARKERS: &[&str] = &[
     "who are you",
     "what are you",
@@ -146,7 +113,6 @@ const META_MARKERS: &[&str] = &[
     "are you an ai",
 ];
 
-/// Strip the politeness that can come before the request.
 fn strip_polite(sentence: &str) -> &str {
     let mut current = sentence.trim_start();
     loop {
@@ -164,7 +130,6 @@ fn strip_polite(sentence: &str) -> &str {
     }
 }
 
-/// The first word of a sentence, lowercased.
 fn first_word(sentence: &str) -> String {
     sentence
         .split_whitespace()
@@ -173,7 +138,6 @@ fn first_word(sentence: &str) -> String {
         .to_lowercase()
 }
 
-/// Whether the sentence mentions a check without asking for one.
 fn is_incidental(sentence: &str) -> bool {
     let lower = sentence.to_lowercase();
     INCIDENTAL_MARKERS
@@ -181,7 +145,6 @@ fn is_incidental(sentence: &str) -> bool {
         .any(|marker| lower.contains(marker))
 }
 
-/// Whether the sentence asks for a check.
 fn is_verification_demand(sentence: &str) -> Option<String> {
     let stripped = strip_polite(sentence);
     let lower = stripped.to_lowercase();
@@ -199,10 +162,6 @@ fn is_verification_demand(sentence: &str) -> Option<String> {
     None
 }
 
-/// Evaluate one user turn.
-///
-/// The evaluation is a reading of the words, not a guess about the user. It is made once
-/// per turn and the answer is what the turn acts on.
 pub fn evaluate(content: &str) -> TurnDirective {
     let trimmed = content.trim();
     if trimmed.is_empty() {
@@ -224,8 +183,6 @@ pub fn evaluate(content: &str) -> TurnDirective {
         };
     }
 
-    // A sentence is separated at a period that is followed by a space, at a newline and
-    // at a semicolon. Splitting on every period would cut a file name in half.
     let sentences: Vec<&str> = trimmed
         .split('\n')
         .flat_map(|line| line.split(". "))
@@ -234,9 +191,6 @@ pub fn evaluate(content: &str) -> TurnDirective {
         .filter(|sentence| !sentence.is_empty())
         .collect();
 
-    // A demand is a demand even when the sentence also mentions a failure, as long as
-    // the check is asked for at the head of the sentence. The incidental markers are
-    // only consulted for a mention that is not at the head.
     for sentence in &sentences {
         if let Some(evidence) = is_verification_demand(sentence) {
             let head = first_word(strip_polite(sentence));
@@ -257,7 +211,6 @@ pub fn evaluate(content: &str) -> TurnDirective {
         }
     }
 
-    // The turn mentions a check but does not ask for one.
     let mentions: Vec<String> = sentences
         .iter()
         .filter(|sentence| is_incidental(sentence))
@@ -279,7 +232,6 @@ pub fn evaluate(content: &str) -> TurnDirective {
         };
     }
 
-    // A question.
     if trimmed.ends_with('?') {
         return TurnDirective {
             intent: TurnIntent::Question,
@@ -298,7 +250,6 @@ pub fn evaluate(content: &str) -> TurnDirective {
         };
     }
 
-    // A directive.
     for verb in DIRECTIVE_VERBS {
         if head == *verb {
             return TurnDirective {

@@ -1,6 +1,3 @@
-//! The expert panel, the subagent presets, the live-source plane and the structural
-//! search and rewrite.
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,7 +12,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The expert and source routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/experts", get(list_experts).post(add_expert))
@@ -28,57 +24,41 @@ pub fn router() -> Router<AppState> {
         .route("/api/ast-grep/search", post(search_ast))
 }
 
-/// The query for the panel.
 #[derive(Debug, Deserialize)]
 pub struct PanelQuery {
-    /// The task to route.
     #[serde(default)]
     pub task: Option<String>,
 }
 
-/// The body of an expert.
 #[derive(Debug, Deserialize)]
 pub struct ExpertRequest {
-    /// The expert.
     #[serde(flatten)]
     pub expert: Expert,
 }
 
-/// The body of a routing request.
 #[derive(Debug, Deserialize)]
 pub struct RouteRequest {
-    /// The task to route.
     pub task: String,
 }
 
-/// The body of a plan request.
 #[derive(Debug, Deserialize)]
 pub struct PlanRequest {
-    /// The query.
     pub query: String,
-    /// The operator's allowlist.
     #[serde(default)]
     pub allowlist: Vec<String>,
-    /// The most sources the query may reach.
     #[serde(default)]
     pub max_fan_out: Option<usize>,
 }
 
-/// The body of a search.
 #[derive(Debug, Deserialize)]
 pub struct SearchRequest {
-    /// The pattern to look for.
     pub pattern: String,
-    /// The path to search, relative to the workspace root.
     #[serde(default)]
     pub path: Option<String>,
-    /// The replacement to write. Without one the search only reads.
     #[serde(default)]
     pub replacement: Option<String>,
 }
 
-/// Resolve the lifecycle-managed panel. Routers assembled without the standard host retain the
-/// historic default catalog for embedding and compatibility tests.
 async fn panel_service(
     state: &AppState,
 ) -> Result<std::sync::Arc<phoenix_agent::experts::ExpertPanelService>, Response> {
@@ -109,7 +89,6 @@ async fn panel_service(
     Ok(service)
 }
 
-/// The experts of the panel.
 async fn list_experts(State(state): State<AppState>, Query(query): Query<PanelQuery>) -> Response {
     let panel_service = match panel_service(&state).await {
         Ok(service) => service,
@@ -135,7 +114,6 @@ async fn list_experts(State(state): State<AppState>, Query(query): Query<PanelQu
     Json(json!({"data": data})).into_response()
 }
 
-/// Add an expert to the panel.
 async fn add_expert(State(state): State<AppState>, Json(body): Json<ExpertRequest>) -> Response {
     let service = match panel_service(&state).await {
         Ok(service) => service,
@@ -150,7 +128,6 @@ async fn add_expert(State(state): State<AppState>, Json(body): Json<ExpertReques
     }
 }
 
-/// Take an expert off the panel.
 async fn remove_expert(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -168,7 +145,6 @@ async fn remove_expert(
     }
 }
 
-/// Route a task to the experts that match it.
 async fn route_task(State(state): State<AppState>, Json(body): Json<RouteRequest>) -> Response {
     let service = match panel_service(&state).await {
         Ok(service) => service,
@@ -189,7 +165,6 @@ async fn route_task(State(state): State<AppState>, Json(body): Json<RouteRequest
     .into_response()
 }
 
-/// The subagent presets.
 async fn list_presets(State(state): State<AppState>) -> Response {
     let mut presets: Vec<serde_json::Value> = state
         .agent
@@ -211,9 +186,6 @@ async fn list_presets(State(state): State<AppState>) -> Response {
             })
         })
         .collect();
-    // Compatibility for API states assembled directly in tests or embedding applications
-    // without any plugin inventory. A composed host's active catalog is authoritative, even
-    // when it intentionally contains no preset contributions.
     if presets.is_empty() && state.plugin_statuses.is_empty() {
         presets = PRESETS
             .iter()
@@ -234,7 +206,6 @@ async fn list_presets(State(state): State<AppState>) -> Response {
     Json(json!({"data": presets})).into_response()
 }
 
-/// The active, non-secret subagent extension catalog used by this agent runtime.
 async fn list_subagent_extensions(State(state): State<AppState>) -> Response {
     let data = state
         .agent
@@ -254,8 +225,6 @@ async fn list_subagent_extensions(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// Preserve the existing API representation while the internal plugin contract keeps prompt
-/// text and its guidance as separate fields.
 fn expanded_preset_soul(preset: &phoenix_agent::SubagentPresetDefinition) -> String {
     let mut soul = preset.soul.clone();
     if !preset.guidelines.is_empty() {
@@ -269,7 +238,6 @@ fn expanded_preset_soul(preset: &phoenix_agent::SubagentPresetDefinition) -> Str
     soul
 }
 
-/// The catalogue of live sources.
 async fn list_sources(State(_state): State<AppState>) -> Response {
     let sources: Vec<serde_json::Value> = agent_eye::CATALOG
         .iter()
@@ -285,7 +253,6 @@ async fn list_sources(State(_state): State<AppState>) -> Response {
     Json(json!({"data": sources})).into_response()
 }
 
-/// Plan a live-source query.
 async fn plan_sources(State(_state): State<AppState>, Json(body): Json<PlanRequest>) -> Response {
     let config = AgentEyeConfig {
         allowlist: body.allowlist,
@@ -295,7 +262,6 @@ async fn plan_sources(State(_state): State<AppState>, Json(body): Json<PlanReque
     Json(json!({"data": plan})).into_response()
 }
 
-/// Search the workspace structurally, and rewrite what it finds.
 async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchRequest>) -> Response {
     let pattern = match ast_grep::parse_pattern(&body.pattern) {
         Ok(pattern) => pattern,
@@ -342,7 +308,6 @@ async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchReques
     }
 }
 
-/// Read the matches of a pattern under a path.
 fn read_matches(
     target: &std::path::Path,
     pattern: &ast_grep::Pattern,

@@ -1,11 +1,3 @@
-//! Plugin-host boundary for Phoenix's cognition superstructure.
-//!
-//! The cognition modules remain one coherent service over the shared SurrealDB engine.
-//! A root plugin publishes the compatibility facade, and operation-focused plugins expose
-//! typed retrieval, context, capture, graph, maintenance, coordination, working-memory,
-//! and tool interfaces. Every capability shares the same repository and agent-local state;
-//! none opens another database or creates a parallel memory authority.
-
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -113,8 +105,6 @@ impl CognitionPlugin {
         &self.service
     }
 
-    /// Compose the cognition facade and operation-focused capabilities over one shared
-    /// service, repository, SurrealDB engine, and in-process agent state.
     pub fn builtin_plugins(
         service: CognitionService,
     ) -> Result<Vec<std::sync::Arc<dyn PhoenixPlugin>>, phoenix_plugins::PluginError> {
@@ -349,7 +339,6 @@ impl CognitionPlugin {
     }
 }
 
-/// Read-only context assembly operation exposed as a typed plugin service.
 #[derive(Clone)]
 pub struct CognitionContextCapability(CognitionService);
 
@@ -371,7 +360,6 @@ impl CognitionContextCapability {
     }
 }
 
-/// Explicit completed-turn ingestion capability.
 #[derive(Clone)]
 pub struct CognitionCaptureCapability(CognitionService);
 
@@ -397,7 +385,6 @@ impl CognitionCaptureCapability {
     }
 }
 
-/// Sleep-time consolidation and cognition maintenance capability.
 #[derive(Clone)]
 pub struct CognitionDreamCapability(CognitionService);
 
@@ -418,7 +405,6 @@ impl CognitionDreamCapability {
     }
 }
 
-/// Agent-local sensory and working-memory operations sharing one cognition state.
 #[derive(Clone)]
 pub struct CognitionWorkingCapability(CognitionService);
 
@@ -456,7 +442,6 @@ impl CognitionWorkingCapability {
     }
 }
 
-/// Memory-stream search capability intended for tools and agent harnesses.
 #[derive(Clone)]
 pub struct CognitionSearchCapability(CognitionService);
 
@@ -470,7 +455,6 @@ impl CognitionSearchCapability {
     }
 }
 
-/// Bi-temporal knowledge-graph ingestion and retrieval operations.
 #[derive(Clone)]
 pub struct CognitionGraphCapability(CognitionService);
 
@@ -546,7 +530,6 @@ impl CognitionGraphCapability {
     }
 }
 
-/// Cue-triggered prospective memory operations.
 #[derive(Clone)]
 pub struct CognitionProspectiveCapability(CognitionService);
 
@@ -576,7 +559,6 @@ impl CognitionProspectiveCapability {
     }
 }
 
-/// Scoped, revisioned swarm-blackboard access.
 #[derive(Clone)]
 pub struct CognitionBlackboardCapability(CognitionService);
 
@@ -658,7 +640,6 @@ impl CognitionBlackboardCapability {
     }
 }
 
-/// Durable snapshots exchanged between parent and child agents.
 #[derive(Clone)]
 pub struct CognitionHandoffCapability(CognitionService);
 
@@ -717,7 +698,6 @@ impl CognitionHandoffCapability {
     }
 }
 
-/// Subject-profile distillation and retrieval.
 #[derive(Clone)]
 pub struct CognitionProfileCapability(CognitionService);
 
@@ -780,7 +760,6 @@ impl CognitionProfileCapability {
     }
 }
 
-/// Known-unknown tracking and memory self-health reporting.
 #[derive(Clone)]
 pub struct CognitionMetamemoryCapability(CognitionService);
 
@@ -838,7 +817,6 @@ impl CognitionMetamemoryCapability {
     }
 }
 
-/// Persisted affect state and mood update operations.
 #[derive(Clone)]
 pub struct CognitionAffectCapability(CognitionService);
 
@@ -864,7 +842,6 @@ impl CognitionAffectCapability {
     }
 }
 
-/// Adaptive retrieval-arm selection and outcome feedback.
 #[derive(Clone)]
 pub struct CognitionBanditCapability(CognitionService);
 
@@ -917,7 +894,6 @@ impl CognitionBanditCapability {
     }
 }
 
-/// Personalized PageRank expansion over the owner's graph.
 #[derive(Clone)]
 pub struct CognitionHippoCapability(CognitionService);
 
@@ -939,7 +915,6 @@ impl CognitionHippoCapability {
     }
 }
 
-/// Label-propagation community detection and persistence.
 #[derive(Clone)]
 pub struct CognitionCommunitiesCapability(CognitionService);
 
@@ -967,7 +942,6 @@ impl CognitionCommunitiesCapability {
     }
 }
 
-/// Search and roll-up operations for hierarchical memory summaries.
 #[derive(Clone)]
 pub struct CognitionHierarchyCapability(CognitionService);
 
@@ -1003,7 +977,6 @@ impl CognitionHierarchyCapability {
     }
 }
 
-/// Model-assisted reflection-tree growth over supplied episode summaries.
 #[derive(Clone)]
 pub struct CognitionReflectionCapability(CognitionService);
 
@@ -1031,7 +1004,6 @@ impl CognitionReflectionCapability {
     }
 }
 
-/// Ebbinghaus forgetting sweep for the owner's active memory records.
 #[derive(Clone)]
 pub struct CognitionForgettingCapability(CognitionService);
 
@@ -1052,7 +1024,6 @@ impl CognitionForgettingCapability {
     }
 }
 
-/// Procedural-skill learning, lookup, and outcome-driven lifecycle management.
 #[derive(Clone)]
 pub struct CognitionSkillsCapability(CognitionService);
 
@@ -1134,7 +1105,6 @@ impl CognitionSkillsCapability {
     }
 }
 
-/// One-step coordinator for sensory promotion, working-set residency and durable spill.
 #[derive(Clone)]
 pub struct CognitionMemoryOsCapability(CognitionService);
 
@@ -1158,7 +1128,6 @@ impl CognitionMemoryOsCapability {
     }
 }
 
-/// Bounded causal-graph traversal over the current owner's knowledge graph.
 #[derive(Clone)]
 pub struct CognitionCausalityCapability(CognitionService);
 
@@ -1230,7 +1199,6 @@ impl CognitionCausalityCapability {
     }
 }
 
-/// A-MEM/Zettelkasten note linking and neighbor evolution.
 #[derive(Clone)]
 pub struct CognitionZettelCapability(CognitionService);
 
@@ -1274,7 +1242,6 @@ impl CognitionZettelCapability {
     }
 }
 
-/// Query-aware context compression with the configured model adapter when available.
 #[derive(Clone)]
 pub struct CognitionCompressionCapability(CognitionService);
 
@@ -1285,7 +1252,6 @@ impl CognitionCompressionCapability {
     }
 }
 
-/// Versioned import/export of the durable cognition subset.
 #[derive(Clone)]
 pub struct CognitionPortableCapability(CognitionService);
 
@@ -1303,7 +1269,6 @@ impl CognitionPortableCapability {
     }
 }
 
-/// Model-callable memory operations bound to the service's owner scope.
 #[derive(Clone)]
 pub struct CognitionToolsCapability(CognitionService);
 
@@ -1320,7 +1285,6 @@ impl CognitionToolsCapability {
     }
 }
 
-/// Owner-scoped collaborator models and trust/reliability observations.
 #[derive(Clone)]
 pub struct CognitionToMindCapability(CognitionService);
 

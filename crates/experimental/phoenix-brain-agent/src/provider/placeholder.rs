@@ -1,14 +1,7 @@
-//! Placeholder Provider
-//!
-//! A stub provider used when no real provider is configured.
-//! Allows the app to start and show onboarding.
-
 use async_trait::async_trait;
 
 use crate::provider::{LLMRequest, LLMResponse, Provider, ProviderStream, Result};
 
-/// A placeholder provider that returns an error when used.
-/// Used when no real provider is configured so the app can start and show onboarding.
 pub struct PlaceholderProvider;
 
 #[async_trait]

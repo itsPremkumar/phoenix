@@ -1,5 +1,3 @@
-//! Domain Event Notice Dispatcher and Human Follow-up Relays.
-
 use serde_json::json;
 use std::sync::Arc;
 use tracing::info;
@@ -16,7 +14,6 @@ impl EventNoticeDispatcher {
         Self { outbox }
     }
 
-    /// Emits a completion notice to the ticket's originating channels.
     pub async fn emit_ticket_completed_notice(
         &self,
         ticket: &Ticket,
@@ -45,7 +42,6 @@ impl EventNoticeDispatcher {
         Ok(())
     }
 
-    /// Relays an attention question to channel as an interactive card.
     pub async fn emit_attention_question_card(
         &self,
         ticket: &Ticket,

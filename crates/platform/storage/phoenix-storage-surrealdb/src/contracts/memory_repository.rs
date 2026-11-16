@@ -1,12 +1,8 @@
-//! Owner-scoped memory lifecycle, knowledge tiers, retrieval, and review contract.
-
 use crate::*;
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 
-// Optional operations fail visibly until an actual backend implements them.
-// The macro emits the whole trait before async-trait transforms its methods.
 macro_rules! memory_contract {
     ($($name:ident ($($arguments:tt)*) -> $output:ty;)*) => {
         #[async_trait]
@@ -24,16 +20,8 @@ macro_rules! memory_contract {
                 )))
             })*
 
-            /// The canonical agent-memory substrate sharing this repository's
-            /// engine, when the backend has one. `None` on backends that do not
-            /// own a SurrealDB engine (the SQLite compat store and test doubles),
-            /// so callers can degrade visibly instead of opening a second store.
             fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> { None }
-            /// The authenticated owner bound to this repository, when the
-            /// backend tracks one (`Some("local")` or the caller's principal).
             fn repository_owner_id(&self) -> Option<&str> { None }
-            /// Write one typed record through the canonical substrate while
-            /// deriving its owner from this repository's authenticated scope.
             async fn remember_substrate_record(
                 &self, request: &crate::memory_substrate::RememberRequest,
             ) -> Result<String> {
@@ -44,15 +32,9 @@ macro_rules! memory_contract {
             async fn insert_canonical_memory_row(&self, row: &MemoryRow) -> Result<()> {
                 self.insert_memory_record(row, "").await
             }
-            /// Soft-forget one record in the canonical substrate (`state =
-            /// 'forgotten'`, `valid_until = time::now()`) under this
-            /// repository's bound owner. Returns `Ok(None)` when the backend
-            /// does not host a canonical substrate.
             async fn forget_substrate_record(&self, record_id: &str) -> Result<Option<bool>> {
                 Ok(None)
             }
-            /// Record a recall trace edge (`session -> recalled -> memory_item`)
-            /// under this repository's bound owner.
             async fn trace_substrate_recall(
                 &self,
                 record_id: &str,
@@ -62,8 +44,6 @@ macro_rules! memory_contract {
             ) -> Result<bool> {
                 Ok(false)
             }
-            /// Replace the current thread's rolling context using the owner
-            /// bound to this repository.
             async fn replace_working_context_record(
                 &self,
                 thread_id: &str,
@@ -73,8 +53,6 @@ macro_rules! memory_contract {
                     "this memory repository does not provide the canonical working-memory writer".into(),
                 ))
             }
-            /// Run native substrate recall through the repository's owner
-            /// boundary. Request owner fields are not authorization inputs.
             async fn recall_substrate_records(
                 &self, query: &crate::memory_substrate::RecallQuery,
             ) -> Result<Option<Vec<crate::memory_substrate::RecallHit>>> {

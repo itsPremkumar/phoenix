@@ -1,31 +1,13 @@
-//! The credential scanner.
-//!
-//! A template that leaves Phoenix carries whatever the bot held: an API key, a token, a
-//! password. The scanner is the door at both ends of a transfer — it runs on the way out
-//! and on the way in.
-//!
-//! Two rules shape what it reports:
-//!
-//! * A finding names the **field** and the **kind** of secret, never the value. A report
-//!   that repeats the secret has turned one leak into two.
-//! * A finding that cannot be resolved is still a finding. The scanner does not guess
-//!   whether a value is a real credential: an operator decides.
-
 use serde::Serialize;
 
-/// One detected secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SecretFinding {
-    /// The path of the field the secret was found in, for example `bot.soul`.
     pub field: String,
-    /// The kind of secret, for example `an API key`.
     pub kind: &'static str,
-    /// The line the value was found on, when the value was a line of text.
     pub line: Option<usize>,
 }
 
 impl SecretFinding {
-    /// The report of a finding, without the value.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "field": self.field,
@@ -35,7 +17,6 @@ impl SecretFinding {
     }
 }
 
-/// The patterns the scanner recognises, and the kind each one is.
 const PATTERNS: &[(&str, &str)] = &[
     ("sk-", "an API key"),
     ("sk_live_", "an API key"),
@@ -51,7 +32,6 @@ const PATTERNS: &[(&str, &str)] = &[
     ("eyJhbGciOi", "a JSON web token"),
 ];
 
-/// The field names that hold a secret by their name alone.
 const SECRET_FIELD_NAMES: &[&str] = &[
     "password",
     "passwd",
@@ -65,17 +45,12 @@ const SECRET_FIELD_NAMES: &[&str] = &[
     "credentials",
 ];
 
-/// Scan a JSON value for secrets.
-///
-/// The scan walks the value and reports the *path* of every field that holds something
-/// that looks like a credential. The value itself never appears in the finding.
 pub fn scan_json(value: &serde_json::Value) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     walk(value, &mut String::new(), &mut findings);
     findings
 }
 
-/// Walk a JSON value, reporting the path of every secret it holds.
 fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretFinding>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -85,7 +60,6 @@ fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretF
                     path.push('.');
                 }
                 path.push_str(key);
-                // A field that says it holds a secret is reported whatever its value is.
                 if SECRET_FIELD_NAMES
                     .iter()
                     .any(|name| key.to_lowercase().replace('-', "_").contains(name))
@@ -127,7 +101,6 @@ fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretF
     }
 }
 
-/// Scan a text for secrets, one finding per line.
 pub fn scan_text(text: &str, field: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -145,17 +118,13 @@ pub fn scan_text(text: &str, field: &str) -> Vec<SecretFinding> {
     findings
 }
 
-/// The report of a scan: the findings, without any value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanReport {
-    /// The findings.
     pub findings: Vec<SecretFinding>,
-    /// Whether the transfer may go ahead.
     pub clean: bool,
 }
 
 impl ScanReport {
-    /// The report of a scan.
     pub fn new(findings: Vec<SecretFinding>) -> Self {
         Self {
             clean: findings.is_empty(),
@@ -163,7 +132,6 @@ impl ScanReport {
         }
     }
 
-    /// The report as JSON.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "clean": self.clean,

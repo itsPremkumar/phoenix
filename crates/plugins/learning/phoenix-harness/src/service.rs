@@ -1,8 +1,3 @@
-//! The service both front ends call.
-//!
-//! The CLI and the HTTP API work through this one surface, so the two cannot disagree about
-//! what a run requires, what a selection produced, or what a lesson looked like.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,37 +12,21 @@ use crate::report::{self, Namespace, Summary, TaskResult};
 use crate::spec::BenchmarkAdapter;
 use crate::tree::HarnessTree;
 
-/// The settings one harnessing run uses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessRunSettings {
-    /// The width or the depth of the recursion.
     pub k: usize,
-    /// The modes to run.
     pub modes: Vec<String>,
-    /// How many replicates each candidate and final is rolled. One is the published
-    /// method's budget; more separate a good edit from a lucky rollout, at `3k` extra
-    /// rollouts per extra probe.
     #[serde(default = "default_probes")]
     pub probes: usize,
-    /// The spend ceiling of one task. When the ledger reaches it, the remaining phases
-    /// fall back instead of spending, and the mode is recorded `capped`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_usd: Option<f64>,
-    /// The seed.
     pub seed: Option<i64>,
-    /// The tag.
     pub tag: String,
-    /// The split of the benchmark.
     pub split: String,
-    /// The only domains to run.
     pub only_domains: Vec<String>,
-    /// The only tasks to run.
     pub only_tasks: Vec<String>,
-    /// The largest number of tasks per domain.
     pub max_tasks: Option<usize>,
-    /// Where the runs live.
     pub runs_root: PathBuf,
-    /// Where the libraries live.
     pub library_root: PathBuf,
 }
 
@@ -75,7 +54,6 @@ impl Default for HarnessRunSettings {
 }
 
 impl HarnessRunSettings {
-    /// Validate the settings.
     pub fn validate(&self) -> Result<()> {
         if self.k < 1 {
             return Err(crate::error::HarnessError::Config(
@@ -98,7 +76,6 @@ impl HarnessRunSettings {
         Ok(())
     }
 
-    /// The modes as the on-disk tokens.
     pub fn mode_tokens(&self) -> Result<Vec<&'static str>> {
         self.modes
             .iter()
@@ -107,7 +84,6 @@ impl HarnessRunSettings {
     }
 }
 
-/// The service the CLI and the API share.
 pub struct HarnessService {
     adapter: Arc<dyn BenchmarkAdapter>,
     proposer: Arc<dyn Proposer>,
@@ -117,7 +93,6 @@ pub struct HarnessService {
 }
 
 impl HarnessService {
-    /// Build the service.
     pub fn new(
         adapter: Arc<dyn BenchmarkAdapter>,
         proposer: Arc<dyn Proposer>,
@@ -132,46 +107,32 @@ impl HarnessService {
         }
     }
 
-    /// Give selection and reflection their own channel.
-    ///
-    /// The reference method's channel table carries a separate `selector` role, and the
-    /// blind chooser is a different job from the editor: a smaller or a different model
-    /// often does it better. When no selector is attached, the proposer serves both roles.
     pub fn with_selector(mut self, selector: Arc<dyn Proposer>) -> Self {
         self.selector = Some(selector);
         self
     }
 
-    /// The selector the service uses, when one is attached.
     pub fn selector(&self) -> Option<&Arc<dyn Proposer>> {
         self.selector.as_ref()
     }
 
-    /// Attach the store the run record is written to.
-    ///
-    /// Without a store the run still works and still writes its files, but nothing is
-    /// recorded in the database, so the HTTP surface has nothing to read.
     pub fn with_store(mut self, store: Arc<phoenix_storage_surrealdb::Store>) -> Self {
         self.store = Some(store);
         self
     }
 
-    /// The store the run record is written to, when there is one.
     pub fn store(&self) -> Option<&Arc<phoenix_storage_surrealdb::Store>> {
         self.store.as_ref()
     }
 
-    /// The settings in force.
     pub fn settings(&self) -> &HarnessRunSettings {
         &self.settings
     }
 
-    /// The adapter in force.
     pub fn adapter(&self) -> &Arc<dyn BenchmarkAdapter> {
         &self.adapter
     }
 
-    /// The namespace of one mode.
     pub fn namespace(&self, mode: &str) -> Namespace {
         Namespace {
             benchmark: self.adapter.spec().name.clone(),
@@ -183,7 +144,6 @@ impl HarnessService {
         }
     }
 
-    /// The library of one mode and one domain.
     pub fn library(&self, mode: &str, domain: &str) -> Library {
         Library::new(
             self.settings.library_root.join(mode),
@@ -192,7 +152,6 @@ impl HarnessService {
         )
     }
 
-    /// The base harness tree this benchmark starts from.
     pub fn base_harness(&self) -> HarnessTree {
         crate::tree::read_tree(
             self.adapter.substrate().surface(),
@@ -201,7 +160,6 @@ impl HarnessService {
         )
     }
 
-    /// Run one task.
     pub async fn run_task(&self, task_id: &str) -> Result<TaskResult> {
         self.settings.validate()?;
         let modes = self.settings.mode_tokens()?;
@@ -233,10 +191,6 @@ impl HarnessService {
         Ok(result)
     }
 
-    /// Write the run record to the store.
-    ///
-    /// The harness *tree* stays on disk -- a row is the wrong shape for a tree -- and the
-    /// database holds the record of which tree was adopted, why, and what it taught.
     pub async fn persist(&self, result: &TaskResult) -> Result<()> {
         let Some(store) = &self.store else {
             return Ok(());
@@ -312,8 +266,6 @@ impl HarnessService {
                 .await
                 .map_err(|error| HarnessError::Storage(error.to_string()))?;
 
-            // The lesson is stored only when it is complete: a lesson without evidence is a
-            // guess, and a guess in the library poisons every later task that reads it.
             let Some(experience) = experience else {
                 continue;
             };
@@ -352,11 +304,6 @@ impl HarnessService {
         Ok(())
     }
 
-    /// Run a whole sweep.
-    ///
-    /// The run's identity is committed to the runs directory first: a sweep that would mix
-    /// two configurations' caches is refused before the first rollout is paid for, not
-    /// discovered afterwards. The sweep record is written under `_sweeps/` when it finishes.
     pub async fn run_sweep(&self) -> Result<serde_json::Value> {
         self.settings.validate()?;
         let modes = self.settings.mode_tokens()?;
@@ -402,7 +349,6 @@ impl HarnessService {
         Ok(record)
     }
 
-    /// Write the finished sweep's record under `_sweeps/`, stamped with the time.
     fn write_sweep_record(&self, record: &serde_json::Value) -> Result<()> {
         let directory = self.settings.runs_root.join("_sweeps");
         std::fs::create_dir_all(&directory)?;
@@ -415,7 +361,6 @@ impl HarnessService {
         Ok(())
     }
 
-    /// The proposer channel's kind, as the identity records it.
     fn proposer_channel(&self) -> String {
         self.adapter
             .spec()
@@ -425,7 +370,6 @@ impl HarnessService {
             .unwrap_or_else(|| "phoenix".to_string())
     }
 
-    /// The model the proposer resolves to, as the identity records it.
     fn proposer_model(&self) -> String {
         self.proposer.as_ref().model_id().unwrap_or_else(|| {
             self.adapter
@@ -437,7 +381,6 @@ impl HarnessService {
         })
     }
 
-    /// The model the selector resolves to, when one is attached and differs.
     fn selector_model(&self) -> String {
         match &self.selector {
             None => self.proposer_model(),
@@ -445,7 +388,6 @@ impl HarnessService {
         }
     }
 
-    /// The task stream the settings resolve to.
     pub fn task_stream(&self) -> Result<BTreeMap<String, Vec<String>>> {
         report::task_stream(
             self.adapter.as_ref(),
@@ -457,7 +399,6 @@ impl HarnessService {
         )
     }
 
-    /// The selection records of every task that has one.
     pub fn selections(&self) -> Result<Vec<serde_json::Value>> {
         let mut out = Vec::new();
         let runs_root = &self.settings.runs_root;
@@ -498,11 +439,6 @@ impl HarnessService {
         Ok(out)
     }
 
-    /// Judge every selection and summarise the result.
-    ///
-    /// The rows are merged into `judged.json` under the base namespace before they are
-    /// summarised, so a re-judge accumulates instead of overwriting: a failed re-judge never
-    /// erases a grade an earlier session already paid for.
     pub fn judge(&self) -> Result<(Vec<Scored>, Vec<Summary>)> {
         let selections = self.selections()?;
         let rows = judge_selections(self.adapter.clone(), &selections);
@@ -516,11 +452,6 @@ impl HarnessService {
         Ok((merged, summaries))
     }
 
-    /// Retract every adopted entry whose grade came in below its own base rollouts.
-    ///
-    /// A library that can only grow will keep a measured regression as if it were knowledge:
-    /// the entry is dropped from the domain and the retraction is recorded in
-    /// `REGRESSIONS.md`, so the next task neither inherits the lesson nor loses the history.
     fn retract_regressions(&self, rows: &[Scored]) -> Result<()> {
         let mut base_fracs: BTreeMap<String, Vec<f64>> = BTreeMap::new();
         for row in rows {
@@ -575,10 +506,6 @@ impl HarnessService {
         Ok(())
     }
 
-    /// Judge the base rollouts the summaries record, into `base_judged.json`.
-    ///
-    /// A sweep's claim is that its adapted harness beats the base one; the base's own grades
-    /// are what make that claim checkable.
     pub fn judge_bases(&self) -> Result<Vec<Scored>> {
         let summaries = self.summaries()?;
         let rows = crate::judge::judge_bases(self.adapter.as_ref(), &summaries);
@@ -590,7 +517,6 @@ impl HarnessService {
         Ok(merged)
     }
 
-    /// Every summary.json under the runs root, verbatim.
     fn summaries(&self) -> Result<Vec<serde_json::Value>> {
         let mut out = Vec::new();
         if !self.settings.runs_root.is_dir() {
@@ -613,7 +539,6 @@ impl HarnessService {
         Ok(out)
     }
 
-    /// Where one judged file lives: under the base namespace's run directory.
     fn judged_path(&self, name: &str) -> PathBuf {
         self.settings
             .runs_root
@@ -621,7 +546,6 @@ impl HarnessService {
             .join(name)
     }
 
-    /// The library index of one mode and one domain.
     pub fn library_index(&self, mode: &str, domain: &str) -> Result<PathBuf> {
         self.library(mode, domain).rebuild_index()
     }

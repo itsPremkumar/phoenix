@@ -1,35 +1,3 @@
-//! Per-type retrieval presets and the recall adapter (plan
-//! `docs/MEMORY_TYPES_IMPLEMENTATION_PLAN.md` §per-type read paths + Wave 5 #4).
-//!
-//! The substrate (`phoenix-storage-surrealdb`) is the only owner of durable memory
-//! rows; every read path in this module is a *preset over one hybrid recall*, never
-//! a second retrieval system. The design rule is the plan's: "existing plugins become
-//! strategies — weight presets, writers, and jobs over the substrate."
-//!
-//! # The documented substrate contract this module pins to
-//!
-//! The hybrid-recall substrate (the engine-side `recall_hybrid`) exposes:
-//!
-//! ```text
-//! RecallQuery    { owner, workspace, project, query_text, query_vector: Vec<f32>,
-//!                  limit, weights: RecallWeights, graph_depth, include_uncertain: bool }
-//! RecallWeights  { vector: f32, text: f32, graph: f32 }   // defaults 0.6 / 0.3 / 0.1
-//! RecallHit      { record_id, text, score: f32, pillar, category,
-//!                  source: Option<String>, at: Option<String>, graph_context: Vec<String> }
-//! ```
-//!
-//! The older generic recall types remain for compatibility callers. The canonical
-//! SurrealDB path now sends category, about, validity-window, uncertainty and
-//! confidence constraints into `memory_substrate::recall_hybrid`; adapter-side
-//! filtering remains only for backends that do not expose that capability.
-//!
-//! # What the presets may express
-//!
-//! The per-type read paths use **documented query fields** ([`RecallQuery::category`], [`RecallQuery::about`],
-//! [`RecallQuery::valid_from`]/[`RecallQuery::valid_until`], [`RecallQuery::order`])
-//! The SurrealDB backend applies category/subject/time filters before candidate
-//! generation; the adapter retains a compatibility filter/order for legacy backends.
-
 use serde::{Deserialize, Serialize};
 
 use crate::storage_backend::memory_substrate::{
@@ -40,20 +8,10 @@ use crate::storage_backend::{HybridRecallHit, HybridRecallQuery, MemoryRepositor
 use crate::service::{Embedder, MemoryService, SearchHit};
 use crate::types::MemoryType;
 
-// ---------------------------------------------------------------------------
-// The documented contract (thin local projection; see the module docs)
-// ---------------------------------------------------------------------------
-
-/// How much each recall signal contributes. Documented defaults: vector `0.6`,
-/// text `0.3`, graph `0.1`; the substrate normalizes before blending, so only the
-/// ratios matter.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RecallWeights {
-    /// Weight of the embedding-similarity signal.
     pub vector: f32,
-    /// Weight of the full-text (BM25) signal.
     pub text: f32,
-    /// Weight of the graph-connectivity signal.
     pub graph: f32,
 }
 
@@ -68,21 +26,18 @@ impl Default for RecallWeights {
 }
 
 impl RecallWeights {
-    /// The all-text preset: no similarity, no graph.
     pub const TEXT_ONLY: RecallWeights = RecallWeights {
         vector: 0.0,
         text: 1.0,
         graph: 0.0,
     };
 
-    /// The graph-first preset the [`MemoryStrategy::Graph`] preset uses.
     pub const GRAPH_FIRST: RecallWeights = RecallWeights {
         vector: 0.2,
         text: 0.2,
         graph: 0.6,
     };
 
-    /// The problem-KNN preset the [`MemoryStrategy::Case`] preset uses.
     pub const VECTOR_ONLY: RecallWeights = RecallWeights {
         vector: 1.0,
         text: 0.0,
@@ -90,79 +45,46 @@ impl RecallWeights {
     };
 }
 
-/// The order a preset wants its hits in.
-///
-/// The substrate's blended score is the default ([`RecallOrder::Relevance`]); the
-/// other orders are the per-type read paths' explicit orderings (W1.1 recency,
-/// W2.3 salience, W1.4 success ratio, W3.4 coverage). The adapter applies them
-/// over the signals it has; the substrate applies them natively once its query
-/// grows an order field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RecallOrder {
-    /// By the hybrid blend's score, best first (the substrate's own order).
     #[default]
     Relevance,
-    /// By when the record landed, newest first (working, episodic).
     Recency,
-    /// By how much the record deserves attention (affective).
     Salience,
-    /// By the procedure's success ratio (procedural).
     SuccessRatio,
-    /// By the end of the range a summary covers, newest first (summaries).
     Coverage,
 }
 
-/// One hybrid recall request — the documented substrate contract plus the
-/// documented per-type extension fields (see the module docs).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecallQuery {
-    /// The owner whose records may be returned. Always applied.
     #[serde(default)]
     pub owner: String,
-    /// The workspace whose records may be returned. Empty means unfiltered.
     #[serde(default)]
     pub workspace: String,
-    /// The project whose records may be returned. Empty means unfiltered. The
-    /// project axis is substrate-side tenancy; the local adapter keeps the
-    /// handle's owner scope until the substrate stamps projects.
     #[serde(default)]
     pub project: String,
-    /// The text the full-text half searches for. Blank disables that half.
     #[serde(default)]
     pub query_text: String,
-    /// The embedding the similarity half searches with. Empty disables that half.
     #[serde(default)]
     pub query_vector: Vec<f32>,
-    /// How many hits to return.
     #[serde(default = "default_recall_limit")]
     pub limit: usize,
-    /// How much each signal counts.
     #[serde(default)]
     pub weights: RecallWeights,
-    /// How many graph hops the context walks (1..=3).
     #[serde(default = "default_graph_depth")]
     pub graph_depth: u8,
-    /// Whether records the reconciler marked uncertain may be returned.
     #[serde(default)]
     pub include_uncertain: bool,
 
-    // ---- documented per-type axes (see module docs) ----
-    /// The canonical category the read path scopes to (`context`, `episodic`,
-    /// `knowledge`, `procedural`, `instructions`, `case`, `summary`, …).
     #[serde(default)]
     pub category: Option<String>,
-    /// The subject key the read path scopes to (`about = 'alice'`, the summary
-    /// level, the semantic about-key).
     #[serde(default)]
     pub about: Option<String>,
-    /// The earliest instant a hit may carry (the episodic time window).
     #[serde(default)]
     pub valid_from: Option<String>,
-    /// The latest instant a hit may carry (the episodic/prospective window).
     #[serde(default)]
     pub valid_until: Option<String>,
-    /// The order the read path wants its hits in.
     #[serde(default)]
     pub order: RecallOrder,
 }
@@ -176,8 +98,6 @@ fn default_graph_depth() -> u8 {
 }
 
 impl RecallQuery {
-    /// A recall with the documented defaults: hybrid weights, limit 10, graph
-    /// depth 1, uncertain records excluded.
     pub fn new(owner: &str, query_text: &str) -> Self {
         RecallQuery {
             owner: owner.to_string(),
@@ -198,49 +118,27 @@ impl RecallQuery {
     }
 }
 
-/// One recalled record, best first in the caller's result vector — the documented
-/// substrate hit shape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecallHit {
-    /// Phoenix's own identifier for the memory record.
     pub record_id: String,
-    /// The record's text.
     pub text: String,
-    /// The blended score in `[0, 1]`. Higher is better.
     pub score: f32,
-    /// The trust stream the record belongs to (`authoritative`, `experiential`,
-    /// `elaboration`, `reflection`, `consolidation`).
     pub pillar: String,
-    /// The record's canonical category (`context`, `episodic`, `knowledge`, …).
     pub category: String,
-    /// Where the record came from (its `source_kind`).
     pub source: Option<String>,
-    /// When the record landed.
     pub at: Option<String>,
-    /// The neighbouring record ids reached through the graph, `graph_depth` hops.
     pub graph_context: Vec<String>,
 }
 
-/// The sort signals the adapter computes for one hit while applying an order.
-///
-/// A plain tuple rather than extra fields on [`RecallHit`] — the documented hit
-/// contract stays untouched and the ordering stays testable.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SortKey {
-    /// When the record landed (RFC 3339; string order sorts instants).
     pub at: Option<String>,
-    /// How much the record deserves attention.
     pub salience: f32,
-    /// `success / (success + failure)` for a procedure; `0.0` elsewhere.
     pub success_ratio: f32,
-    /// The blended relevance score.
     pub score: f32,
-    /// The end of the range a summary covers (RFC 3339).
     pub covers_to: Option<String>,
 }
 
-/// Compare two sort signals under one order. Pure and total: ties always fall
-/// back to the relevance score, so the same input yields the same order.
 pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let primary = match order {
@@ -259,7 +157,6 @@ pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ord
     primary.then_with(|| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal))
 }
 
-/// Sort `(item, key)` pairs under one order, best first. Pure.
 pub fn order_hits<T, F>(order: RecallOrder, items: &mut [(T, SortKey)], mut key: F)
 where
     F: FnMut(&(T, SortKey)) -> SortKey,
@@ -267,9 +164,6 @@ where
     items.sort_by(|a, b| compare_by(order, &key(a), &key(b)));
 }
 
-/// `true` when an instant falls inside a window; a missing bound is unbounded and
-/// an unparseable instant is kept (permissive: a recall must not silently drop
-/// records because one timestamp is malformed).
 pub fn within_window(
     at: &Option<String>,
     valid_from: &Option<String>,
@@ -295,11 +189,6 @@ pub fn within_window(
     from_ok && until_ok
 }
 
-// ---------------------------------------------------------------------------
-// The pillar / category projections
-// ---------------------------------------------------------------------------
-
-/// The trust stream a record belongs to. Mirrors the substrate's five pillars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pillar {
     Authoritative,
@@ -320,8 +209,6 @@ impl Pillar {
         }
     }
 
-    /// Parse a pillar string; unknown values fall back to `experiential` (the
-    /// pillar an agent's own conversation-produced records belong to).
     pub fn parse(value: &str) -> Pillar {
         match value {
             "authoritative" => Pillar::Authoritative,
@@ -333,11 +220,6 @@ impl Pillar {
     }
 }
 
-/// Project a record's `source_kind` onto its pillar (pure).
-///
-/// Uploaded documents are asserted ground truth (`authoritative`); the substrate
-/// writers stamp `elaboration`/`reflection`/`consolidation` on the lifecycle jobs'
-/// outputs; everything an agent or a person said stays `experiential`.
 pub fn pillar_of(source_kind: &str) -> Pillar {
     match source_kind {
         "upload" | "document" | "authoritative" => Pillar::Authoritative,
@@ -348,12 +230,6 @@ pub fn pillar_of(source_kind: &str) -> Pillar {
     }
 }
 
-/// Project a record's memory type onto the plan's canonical category string (pure).
-///
-/// The plan's read paths name categories the record store keys on: `context`
-/// (W1.1), `episodic` (W1.2), `knowledge` (W1.3), `procedural` (W1.4),
-/// `instructions` (W2.1), `summary` (W3.4), `case` (W3.5). The local taxonomy's
-/// fine-grained types map onto them as shown.
 pub fn category_of(memory_type: MemoryType) -> &'static str {
     match memory_type {
         MemoryType::Working | MemoryType::ShortTerm | MemoryType::Sensory => "context",
@@ -379,14 +255,6 @@ pub fn category_of(memory_type: MemoryType) -> &'static str {
     }
 }
 
-/// Parse a category (or memory-type) string onto the local record type a
-/// `memory_remember` write uses. Accepts the plan's canonical category names and
-/// every [`MemoryType`] wire name.
-///
-/// The substrate-only categories have documented local stand-ins until the
-/// substrate grows them: `case` writes an `event` record (W3.5's outcome-bearing
-/// row), `identity` a `parametric` profile record, `uncertainty` a `reflective`
-/// record (the reconciler's explicit-not-blended row).
 pub fn parse_category(value: &str) -> Option<MemoryType> {
     let lowered = value.trim().to_lowercase();
     match lowered.as_str() {
@@ -403,43 +271,21 @@ pub fn parse_category(value: &str) -> Option<MemoryType> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The strategies
-// ---------------------------------------------------------------------------
-
-/// The per-type retrieval presets (plan §Wave-1/2/3 read paths).
-///
-/// Every preset is a **pure function** over a base query: it scopes the read
-/// path, weights the signals, and states the order — it never invents an owner,
-/// a scope, or a query text, and it never mutates its input. An axis a preset
-/// does not apply is left exactly as the base carried it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryStrategy {
-    /// W1.1 — the active context: `context` records by recency, no vector needed.
     Working,
-    /// W1.2 — verbatim experience: `episodic` records inside a time window.
     Episodic,
-    /// W1.3 — distilled facts: `knowledge` records, hybrid recall, about-keyed.
     Semantic,
-    /// W1.4 — validated how-to: `procedural` records ordered by success ratio.
     Procedural,
-    /// W2.1 — intentions: `instructions` records surfaced by their window, **not**
-    /// by similarity.
     Prospective,
-    /// W2.3 — importance weighting: salience-sorted.
     Affective,
-    /// W2.4 — per-person models: `about = person` scoped recall.
     Social,
-    /// W3.5 — "have I seen this before?": problem-embedding KNN.
     Case,
-    /// W3.4 — hierarchical summaries: the level key + coverage ordering.
     Summary,
-    /// W3.1 — entity graph: graph-first weights, deeper traversal.
     Graph,
 }
 
 impl MemoryStrategy {
-    /// Every strategy, in plan order.
     pub const ALL: &'static [MemoryStrategy] = &[
         MemoryStrategy::Working,
         MemoryStrategy::Episodic,
@@ -453,7 +299,6 @@ impl MemoryStrategy {
         MemoryStrategy::Graph,
     ];
 
-    /// The stable wire name (the strategy a trace or a panel row records).
     pub fn as_str(&self) -> &'static str {
         match self {
             MemoryStrategy::Working => "working",
@@ -469,7 +314,6 @@ impl MemoryStrategy {
         }
     }
 
-    /// Parse a strategy name; unknown values are rejected rather than coerced.
     pub fn parse(value: &str) -> Option<MemoryStrategy> {
         MemoryStrategy::ALL
             .iter()
@@ -477,20 +321,15 @@ impl MemoryStrategy {
             .find(|strategy| strategy.as_str() == value)
     }
 
-    /// Shape `base` into this strategy's read path (pure; see the variant docs).
     pub fn preset(&self, base: &RecallQuery) -> RecallQuery {
         let mut query = base.clone();
         match self {
-            // W1.1: hybrid preset {category: 'context', order: recency} — the
-            // plan is explicit that the working read path needs no vector.
             MemoryStrategy::Working => {
                 query.category = Some("context".into());
                 query.query_vector.clear();
                 query.weights = RecallWeights::TEXT_ONLY;
                 query.order = RecallOrder::Recency;
             }
-            // W1.2: episodic records inside the base's time window, newest first;
-            // the text half leads because verbatim spans are searched, not matched.
             MemoryStrategy::Episodic => {
                 query.category = Some("episodic".into());
                 query.weights = RecallWeights {
@@ -500,16 +339,12 @@ impl MemoryStrategy {
                 };
                 query.order = RecallOrder::Recency;
             }
-            // W1.3: knowledge records; the about-key (base.about) scopes the
-            // reconciliation lookup; the documented hybrid weights stand.
             MemoryStrategy::Semantic => {
                 query.category = Some("knowledge".into());
                 query.weights = RecallWeights::default();
                 query.order = RecallOrder::Relevance;
                 query.include_uncertain = false;
             }
-            // W1.4: procedures rank by their success ratio; the task description
-            // still has to find them, so text leads and similarity supports.
             MemoryStrategy::Procedural => {
                 query.category = Some("procedural".into());
                 query.weights = RecallWeights {
@@ -519,8 +354,6 @@ impl MemoryStrategy {
                 };
                 query.order = RecallOrder::SuccessRatio;
             }
-            // W2.1: prospective memory is surfaced by its window, **not** by
-            // similarity — the vector half is off and the vector weight is zero.
             MemoryStrategy::Prospective => {
                 query.category = Some("instructions".into());
                 query.query_vector.clear();
@@ -528,8 +361,6 @@ impl MemoryStrategy {
                 query.order = RecallOrder::Recency;
                 query.include_uncertain = false;
             }
-            // W2.3: the affect preset sorts by salience; the signals still blend
-            // so that a recall stays a recall rather than becoming a full scan.
             MemoryStrategy::Affective => {
                 query.weights = RecallWeights {
                     vector: 0.5,
@@ -538,8 +369,6 @@ impl MemoryStrategy {
                 };
                 query.order = RecallOrder::Salience;
             }
-            // W2.4: social recall is `about = person` scoped; graph edges help
-            // because per-person facts hang off person/mention edges.
             MemoryStrategy::Social => {
                 query.weights = RecallWeights {
                     vector: 0.4,
@@ -548,15 +377,11 @@ impl MemoryStrategy {
                 };
                 query.order = RecallOrder::Relevance;
             }
-            // W3.5: "have I seen this before?" is KNN on the problem embedding —
-            // the vector half is the read path.
             MemoryStrategy::Case => {
                 query.category = Some("case".into());
                 query.weights = RecallWeights::VECTOR_ONLY;
                 query.order = RecallOrder::Relevance;
             }
-            // W3.4: summaries are found by the level key (base.about) and ordered
-            // by what they cover.
             MemoryStrategy::Summary => {
                 query.category = Some("summary".into());
                 query.weights = RecallWeights {
@@ -566,8 +391,6 @@ impl MemoryStrategy {
                 };
                 query.order = RecallOrder::Coverage;
             }
-            // W3.1: graph-first weights with the deepest traversal the substrate
-            // allows; the "what relates to X" walk leads.
             MemoryStrategy::Graph => {
                 query.weights = RecallWeights::GRAPH_FIRST;
                 query.graph_depth = 3;
@@ -577,8 +400,6 @@ impl MemoryStrategy {
         query
     }
 
-    /// Select the next strategy preset for `owner` using UCB1 over the durable
-    /// `"_retrieval_bandit"` blackboard section, incrementing `pulls` immediately.
     pub async fn select_adaptive(
         substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
         owner: &str,
@@ -601,10 +422,8 @@ impl MemoryStrategy {
     }
 }
 
-/// Blackboard section reserved for adaptive UCB1 retrieval arm statistics.
 pub const RETRIEVAL_BANDIT_SECTION: &str = "_retrieval_bandit";
 
-/// Durable UCB1 statistics for one [`MemoryStrategy`] arm.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AdaptiveBanditArm {
     #[serde(default)]
@@ -617,10 +436,6 @@ pub struct AdaptiveBanditArm {
     pub reward_sq: f64,
 }
 
-/// Pure UCB1 selection over [`MemoryStrategy::ALL`] arms.
-///
-/// Cold arms (`pulls <= 0` or missing) win in [`MemoryStrategy::ALL`] order;
-/// warm arms maximize `mean_reward + c * sqrt(ln(total_pulls) / pulls)`.
 pub fn ucb1_strategy(arms: &[AdaptiveBanditArm], c: f64) -> MemoryStrategy {
     let total: i64 = arms.iter().map(|arm| arm.pulls.max(0)).sum();
     for strategy in MemoryStrategy::ALL {
@@ -650,7 +465,6 @@ pub fn ucb1_strategy(arms: &[AdaptiveBanditArm], c: f64) -> MemoryStrategy {
     best
 }
 
-/// Load the owner's durable UCB1 retrieval bandit arms from the canonical blackboard.
 pub async fn load_adaptive_bandit(
     substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
     owner: &str,
@@ -692,8 +506,6 @@ async fn save_adaptive_bandit(
         .await;
 }
 
-/// Record reward feedback for a [`MemoryStrategy`] recall outcome and return
-/// the updated arm statistics.
 pub async fn record_strategy_feedback(
     substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
     owner: &str,
@@ -727,14 +539,6 @@ pub async fn record_strategy_feedback(
     Ok(updated)
 }
 
-// ---------------------------------------------------------------------------
-// Substrate bridges (delete when the extended shapes land)
-// ---------------------------------------------------------------------------
-
-/// Bridge the substrate's current hit shape ([`HybridRecallHit`]) onto the
-/// documented surface. The fields the substrate does not stamp yet (`pillar`,
-/// `category`) come in from the caller's row-level projection; when the
-/// substrate's extended shapes land, this bridge becomes a field-for-field move.
 pub fn hit_from_substrate(hit: HybridRecallHit, pillar: &str, category: &str) -> RecallHit {
     RecallHit {
         record_id: hit.record_id,
@@ -748,9 +552,6 @@ pub fn hit_from_substrate(hit: HybridRecallHit, pillar: &str, category: &str) ->
     }
 }
 
-/// Bridge the documented query onto the substrate's current query shape. The
-/// new substrate query carries the per-type filters. The legacy query bridge
-/// remains for compatibility callers that have no substrate capability.
 pub fn query_to_substrate(query: &RecallQuery) -> HybridRecallQuery {
     let mut substrate =
         HybridRecallQuery::new(&query.owner, &query.query_text, query.query_vector.clone());
@@ -789,51 +590,28 @@ fn query_to_memory_substrate(query: &RecallQuery, embedding: Vec<f32>) -> Substr
     }
 }
 
-// ---------------------------------------------------------------------------
-// The adapter
-// ---------------------------------------------------------------------------
-
-/// The recall port the memory tools call: one hybrid recall per query, scoped by
-/// the owner the handle carries.
-///
-/// The default implementation ([`MemoryServiceRecaller`]) runs against the
-/// [`MemoryService`]'s repository — the native one-query recall when the backend
-/// has one (`MemoryRepository::has_native_memory_recall`), the
-/// keyword-plus-salience search otherwise. When the substrate's `recall_hybrid`
-/// engine handle lands, its implementation replaces the native arm; the
-/// preset/extension layer above does not change.
 #[async_trait::async_trait]
 pub trait StrategyRecaller: Send + Sync {
-    /// Run one recall. The returned hits are best first for the query's order.
     async fn recall(&self, query: &RecallQuery) -> Result<Vec<RecallHit>, String>;
 }
 
-/// The [`StrategyRecaller`] over a (owner-scoped) [`MemoryService`].
 #[derive(Clone)]
 pub struct MemoryServiceRecaller {
     service: MemoryService,
 }
 
 impl MemoryServiceRecaller {
-    /// Build the adapter over a service view. Pass a `for_owner`-scoped service —
-    /// the owner boundary is the handle's, never a query field a caller could set.
     pub fn new(service: MemoryService) -> Self {
         MemoryServiceRecaller { service }
     }
 
-    /// The service view the adapter reads through.
     pub fn service(&self) -> &MemoryService {
         &self.service
     }
 }
 
-/// The uncertainty ceiling above which a record counts as contested when a query
-/// excludes uncertain records. The substrate applies its own reconciliation gate
-/// once its query carries `include_uncertain`.
 const UNCERTAIN_CEILING: f64 = 0.9;
 
-/// How many of the top hits get their one-hop graph context attached (bounded: a
-/// recall must not turn into a graph walk).
 const GRAPH_CONTEXT_ATTACH_LIMIT: usize = 8;
 
 #[async_trait::async_trait]
@@ -846,8 +624,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
         let scope = (!query.workspace.trim().is_empty()).then_some(query.workspace.as_str());
         let repository = self.service.repository();
 
-        // The similarity half's embedding: the caller's vector, or the service
-        // embedder's embedding of the text when the caller sent none.
         let embedding: Option<Vec<f32>> = if query.query_vector.is_empty() {
             if query.query_text.trim().is_empty() {
                 None
@@ -874,10 +650,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
         let mut uncertain: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
 
-        // The native arm: the backend's one-query recall (RRF over BM25 + HNSW on
-        // the SurrealDB store). `Ok(None)` — the trait default — is the "no native
-        // recall" capability signal and the fallback arm runs instead; an `Err` is
-        // a storage failure and surfaces.
         let substrate_query =
             query_to_memory_substrate(query, embedding.clone().unwrap_or_default());
         let native_substrate = repository
@@ -939,9 +711,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
                         });
                     }
                 }
-                // The fallback arm: the service's keyword-plus-salience search,
-                // semantically reranked when the service carries an embedder. A text
-                // query is required here — there is no local vector index to KNN.
                 _ => {
                     if query.query_text.trim().is_empty() {
                         return Err(
@@ -979,9 +748,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
             }
         }
 
-        // The extension axes, honored adapter-side until the substrate query
-        // grows them: the uncertain gate, the category and about scope, and the
-        // episodic / prospective time window.
         if !query.include_uncertain {
             hits.retain(|hit| !uncertain.get(&hit.record_id).copied().unwrap_or(false));
         }
@@ -1025,8 +791,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
             hits.retain(|hit| within_window(&hit.at, &query.valid_from, &query.valid_until));
         }
 
-        // Ordering: the adapter's sort signals; the substrate applies its own
-        // order natively once its query grows the field.
         let mut keyed: Vec<(RecallHit, SortKey)> = hits
             .into_iter()
             .map(|hit| {
@@ -1042,8 +806,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
             .collect();
         order_hits(query.order, &mut keyed, |(_, key)| key.clone());
 
-        // The graph context: the hit's outgoing edges (one hop locally; the
-        // substrate stamps the full walk once its hits carry it). Bounded.
         if query.graph_depth >= 1 {
             for (hit, _) in keyed.iter_mut().take(GRAPH_CONTEXT_ATTACH_LIMIT) {
                 if let Ok(edges) = self.service.links(&hit.record_id).await {
@@ -1077,7 +839,6 @@ impl StrategyRecaller for MemoryServiceRecaller {
     }
 }
 
-/// `success / (success + failure)`, `0.0` when nothing was ever attempted (pure).
 fn success_ratio_of(success_count: i64, failure_count: i64) -> f64 {
     if success_count + failure_count > 0 {
         success_count as f64 / (success_count + failure_count) as f64
@@ -1086,15 +847,9 @@ fn success_ratio_of(success_count: i64, failure_count: i64) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Unit tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ---- presets ------------------------------------------------------------
 
     fn base() -> RecallQuery {
         let mut query = RecallQuery::new("owner-1", "how does the deploy work");
@@ -1114,7 +869,6 @@ mod tests {
             "the working read path needs no vector"
         );
         assert_eq!(query.weights, RecallWeights::TEXT_ONLY);
-        // The preset never invents or drops scoping.
         assert_eq!(query.owner, "owner-1");
         assert_eq!(query.workspace, "ws");
         assert_eq!(query.limit, 7);
@@ -1191,7 +945,6 @@ mod tests {
             social.weights.graph > RecallWeights::default().graph,
             "social recall leans on person edges"
         );
-        // Semantic keeps the documented hybrid weights and excludes uncertain records.
         let semantic = MemoryStrategy::Semantic.preset(&base());
         assert_eq!(semantic.weights, RecallWeights::default());
         assert!(!semantic.include_uncertain);
@@ -1205,19 +958,14 @@ mod tests {
             let _ = strategy.preset(&original);
         }
         assert_eq!(original, snapshot, "a preset must not mutate its base");
-        // Every strategy round-trips through its wire name.
         for strategy in MemoryStrategy::ALL {
             assert_eq!(MemoryStrategy::parse(strategy.as_str()), Some(*strategy));
         }
         assert_eq!(MemoryStrategy::parse("vibes"), None);
     }
 
-    // ---- ordering and windows (pure) ----------------------------------------
-
     #[test]
     fn ordering_sorts_by_the_requested_signal_then_falls_back_to_relevance() {
-        // The window and category/pillar projections are pure too; asserted here
-        // alongside the ordering so the adapter's local rules have one home.
         assert!(within_window(
             &Some("2026-01-04T00:00:00Z".into()),
             &Some("2026-01-01T00:00:00Z".into()),
@@ -1228,7 +976,6 @@ mod tests {
             &Some("2026-01-01T00:00:00Z".into()),
             &Some("2026-01-08T00:00:00Z".into())
         ));
-        // Missing bounds are unbounded; malformed instants are kept.
         assert!(within_window(
             &None,
             &Some("2026-01-01T00:00:00Z".into()),

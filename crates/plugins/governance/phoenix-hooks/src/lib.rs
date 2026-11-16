@@ -1,117 +1,54 @@
-//! Hooks executed around tool calls, turns and the session.
-//!
-//! A hook is a bounded allowlisted command that receives a JSON payload on stdin and may
-//! return a JSON decision on stdout. Hook failures are reported, never fatal: a broken hook
-//! must not take a run down.
-//!
-//! The event catalogue matches the one Claude Code exposes, so a hook an operator has
-//! already written keeps working. The names are the contract: `PreToolUse`,
-//! `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart` and the rest.
-//!
-//! Two rules shape the whole module:
-//!
-//! * A hook may *block* the thing it observes, but only at the points where blocking
-//!   means something. A `PostToolUse` hook that says "no" cannot un-run the tool.
-//! * A hook that fails is reported. The run continues, because a broken hook is a
-//!   configuration problem and not a reason to lose the work.
-
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The lifecycle point a hook reacts to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HookEvent {
-    // ---- once per session --------------------------------------------------
-    /// The session is starting or resuming.
     SessionStart,
-    /// The session is ending.
     SessionEnd,
-    /// The runtime is preparing itself (`--init`, `--maintenance`).
     Setup,
 
-    // ---- once per turn -----------------------------------------------------
-    /// The user submitted a prompt.
     UserPromptSubmit,
-    /// The prompt was expanded before it was sent.
     UserPromptExpansion,
-    /// The agent is about to finish its turn.
     Stop,
-    /// The turn ended in failure.
     StopFailure,
-    /// A delegated child started.
     SubagentStart,
-    /// A delegated child stopped.
     SubagentStop,
-    /// A teammate went idle.
     TeammateIdle,
-    /// A task was created.
     TaskCreated,
-    /// A task was completed.
     TaskCompleted,
 
-    // ---- around a tool call ------------------------------------------------
-    /// A tool is about to run.
     PreToolUse,
-    /// A tool ran and succeeded.
     PostToolUse,
-    /// A tool ran and failed.
     PostToolUseFailure,
-    /// A batch of tool calls finished.
     PostToolBatch,
-    /// A tool call needs a human decision.
     PermissionRequest,
-    /// A tool call was refused.
     PermissionDenied,
 
-    // ---- around the model --------------------------------------------------
-    /// The model is about to be called.
     PreModelRequest,
-    /// The model answered.
     PostModelRequest,
-    /// The model is about to be swapped.
     PreModelSwitch,
-    /// The model was swapped.
     PostModelSwitch,
 
-    // ---- around the context ------------------------------------------------
-    /// The context is about to be compacted.
     PreCompact,
-    /// The context was compacted.
     PostCompact,
 
-    // ---- the rest ----------------------------------------------------------
-    /// The runtime wants the operator's attention.
     Notification,
-    /// The configuration changed.
     ConfigChange,
-    /// The working directory changed.
     CwdChanged,
-    /// A file changed.
     FileChanged,
-    /// A worktree was created.
     WorktreeCreate,
-    /// A worktree was removed.
     WorktreeRemove,
-    /// Instructions were loaded into the context.
     InstructionsLoaded,
-    /// A message is about to be shown to the operator.
     MessageDisplay,
-    /// The runtime asked the operator something.
     Elicitation,
-    /// The operator answered.
     ElicitationResult,
-    /// The turn ended.
-    ///
-    /// Phoenix's own name for the end of a turn, kept so a configuration written for the
-    /// older catalogue still fires.
     PostTurn,
 }
 
 impl HookEvent {
-    /// The wire name. It is the name written in a settings file.
     pub fn as_str(self) -> &'static str {
         match self {
             HookEvent::SessionStart => "session_start",
@@ -152,10 +89,6 @@ impl HookEvent {
         }
     }
 
-    /// Parse an event name.
-    ///
-    /// The comparison is case-insensitive and ignores the separators, so a name written
-    /// `PreToolUse`, `pre_tool_use` and `pre-tool-use` are the same event.
     pub fn parse(value: &str) -> Option<Self> {
         let normalized = value.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         Some(match normalized.as_str() {
@@ -198,10 +131,6 @@ impl HookEvent {
         })
     }
 
-    /// Whether the event may block the action it observes.
-    ///
-    /// Blocking only means something where the action has not happened yet, or where the
-    /// action is "finish the turn" and the agent may be told to carry on.
     pub fn is_blocking(self) -> bool {
         matches!(
             self,
@@ -213,11 +142,6 @@ impl HookEvent {
         )
     }
 
-    /// The default time the event's callbacks may run.
-    ///
-    /// The bounds are the ones Claude Code uses: most events get ten minutes, the
-    /// interactive ones get half a minute, and the shutdown one gets a second and a half
-    /// because the process is on its way out.
     pub fn default_timeout_ms(self) -> u64 {
         match self {
             HookEvent::UserPromptSubmit
@@ -231,23 +155,16 @@ impl HookEvent {
     }
 }
 
-/// One configured hook.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookConfig {
-    /// Event this hook reacts to.
     pub event: HookEvent,
-    /// Allowlisted executable name.
     pub command: String,
-    /// Literal arguments.
     #[serde(default)]
     pub args: Vec<String>,
-    /// Only these tool names may trigger the hook (empty means every tool).
     #[serde(default)]
     pub tools: Vec<String>,
-    /// Whether a non-zero exit code blocks the call (pre-tool hooks only).
     #[serde(default)]
     pub blocking: bool,
-    /// Milliseconds the hook may run.
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
 }
@@ -256,24 +173,15 @@ fn default_timeout_ms() -> u64 {
     5_000
 }
 
-/// What a hook decided.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookDecision {
-    /// Continue.
     Allow,
-    /// Block the call (pre-tool hooks only).
     Deny(String),
-    /// Continue, with extra context for the agent.
-    ///
-    /// The context is not a decision: it rides the next model request without changing
-    /// what the agent is allowed to do.
     Context(String),
-    /// The hook failed; the run continues but the failure is reported.
     Failed(String),
 }
 
 impl HookDecision {
-    /// The reason the hook blocked, when it blocked.
     pub fn denial(&self) -> Option<&str> {
         match self {
             HookDecision::Deny(reason) => Some(reason),
@@ -281,7 +189,6 @@ impl HookDecision {
         }
     }
 
-    /// The extra context the hook supplied, when it supplied any.
     pub fn additional_context(&self) -> Option<&str> {
         match self {
             HookDecision::Context(context) => Some(context),
@@ -290,7 +197,6 @@ impl HookDecision {
     }
 }
 
-/// What a hook returned.
 #[derive(Debug, Error)]
 pub enum HookError {
     #[error("hook command must be allowlisted")]
@@ -301,13 +207,6 @@ pub enum HookError {
     Timeout,
 }
 
-/// Run one hook with the given JSON payload and interpret its decision.
-///
-/// A hook exits 0 to allow, and may print `{"decision":"block","reason":"..."}` to
-/// block. It may also print
-/// `{"hookSpecificOutput":{"additionalContext":"..."}}` to add context without deciding
-/// anything. Any other failure is reported as [`HookDecision::Failed`] so the caller can
-/// log it and continue.
 pub fn run_hook(
     hook: &HookConfig,
     allowlist: &[String],
@@ -325,7 +224,6 @@ pub fn run_hook(
     let mut stdout_pipe = child.stdout.take();
     if let Some(stdin) = child.stdin.as_mut() {
         let body = serde_json::to_vec(payload).unwrap_or_default();
-        // A hook that does not read stdin must not fail the hook.
         let _ = stdin.write_all(&body);
         let _ = stdin.flush();
     }
@@ -355,12 +253,10 @@ pub fn run_hook(
     }
     match serde_json::from_str::<serde_json::Value>(trimmed) {
         Ok(value) => Ok(interpret(value)),
-        // A hook that prints something that is not JSON does not block.
         Err(_) => Ok(HookDecision::Allow),
     }
 }
 
-/// Interpret what a hook printed.
 fn interpret(value: serde_json::Value) -> HookDecision {
     let decision = value
         .get("decision")
@@ -377,8 +273,6 @@ fn interpret(value: serde_json::Value) -> HookDecision {
             .to_string();
         return HookDecision::Deny(reason);
     }
-    // The context is additive: it never turns into a decision, so a hook that only
-    // supplies context is allowed to say so.
     let context = value
         .get("hookSpecificOutput")
         .and_then(|specific| specific.get("additionalContext"))
@@ -493,7 +387,6 @@ mod tests {
         assert!(HookEvent::Stop.is_blocking());
         assert!(HookEvent::SubagentStop.is_blocking());
         assert!(HookEvent::PreCompact.is_blocking());
-        // A hook that runs after the fact cannot un-run it.
         assert!(!HookEvent::PostToolUse.is_blocking());
         assert!(!HookEvent::PostModelRequest.is_blocking());
         assert!(!HookEvent::Notification.is_blocking());

@@ -1,11 +1,3 @@
-//! HTTP & WebSocket Management Endpoints for Phoenix Graph Explorer & Canvas.
-//!
-//! Provides backend endpoints for:
-//! - Interactive Graph Explorer (Neighborhood expansion, entity details, paths)
-//! - Workflow Canvas (DAG status, CPM critical path, worker leases)
-//! - Proactive Inbox (Contradiction alerts, dependency unblocks, drift reports)
-//! - Graph of Thoughts (Visualization of branching, merging, and critique loops)
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -53,7 +45,6 @@ impl GraphPanelApi {
         }
     }
 
-    /// 1. Graph Explorer: Expands neighborhood around an entity
     pub async fn get_neighborhood(
         &self,
         workspace: &str,
@@ -116,7 +107,6 @@ impl GraphPanelApi {
         Ok(serde_json::to_value(resp).unwrap_or_default())
     }
 
-    /// 2. Workflow Canvas: Evaluates Critical Path Method (CPM)
     pub async fn get_cpm_schedule(
         &self,
         task_nodes: Value,
@@ -148,7 +138,6 @@ impl GraphPanelApi {
         Ok(json!(cpm))
     }
 
-    /// 3. Proactive Inbox: Surfaces contradiction alerts & unblocked tasks
     pub async fn get_proactive_inbox(&self) -> Result<Value, String> {
         let watcher = self.proactive_watcher.read().await;
         let pending = watcher.pending_suggestions();
@@ -164,7 +153,6 @@ impl GraphPanelApi {
         Ok(serde_json::to_value(resp).unwrap_or_default())
     }
 
-    /// 4. Source Drift Check
     pub async fn check_source_drift(
         &self,
         source_id: &str,
@@ -175,7 +163,6 @@ impl GraphPanelApi {
         Ok(json!(report))
     }
 
-    /// 5. Graph of Thoughts: Visualizes deliberation graph
     pub async fn get_thought_graph(&self, goal_id: &str) -> Result<Value, String> {
         let graphs = self.got_graphs.read().await;
         if let Some(graph) = graphs.get(goal_id) {

@@ -1,11 +1,3 @@
-//! The capability manifest: what this Phoenix installation can actually do,
-//! right now.
-//!
-//! Every planning prompt embeds this snapshot, so plans are grounded in the
-//! system's real reach — enabled tools, configured models, specialist roles,
-//! execution capacity — instead of asking a blind model to imagine them. The
-//! same manifest is exposed at `GET /api/self/capabilities`.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -14,15 +6,12 @@ use serde_json::{json, Value};
 use phoenix_config::Config;
 use phoenix_storage_surrealdb::BotRepository;
 
-/// One specialist role and how much workforce is behind it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoleCapacity {
     pub role: String,
-    /// Bots currently in `active` state with this role.
     pub active_bots: usize,
 }
 
-/// A configured model the router can actually reach.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub name: String,
@@ -31,27 +20,20 @@ pub struct ModelEntry {
     pub context_window: Option<u64>,
 }
 
-/// What the planner needs to know about this installation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilityManifest {
-    /// Tool names the registry currently serves.
     pub tools: Vec<String>,
-    /// Toolset group names, when the registry exposes them.
     pub toolsets: Vec<String>,
     pub models: Vec<ModelEntry>,
     pub roles: Vec<String>,
     pub role_capacity: Vec<RoleCapacity>,
-    /// The scheduler's parallel task ceiling.
     pub max_task_concurrency: usize,
     pub subagents_enabled: bool,
     pub guardian_enabled: bool,
     pub collaboration: String,
     pub delegation_depth: u8,
-    /// Whether the deep-research engine is enabled.
     pub deep_research_enabled: bool,
-    /// Whether live web tools (search/extract) are in the registry.
     pub web_tools_enabled: bool,
-    /// Whether the workspace filesystem tools are in the registry.
     pub filesystem_tools_enabled: bool,
     pub memory_enabled: bool,
     pub letta_enabled: bool,
@@ -62,11 +44,6 @@ pub struct CapabilityManifest {
 }
 
 impl CapabilityManifest {
-    /// Collect the manifest from the live runtime.
-    ///
-    /// `tool_names` are the names the registry currently serves (the engine
-    /// receives them from the caller so this module does not need to own a
-    /// registry handle). `bots` is the active bot roster.
     pub fn collect(
         config: &Config,
         tool_names: Vec<String>,
@@ -166,12 +143,10 @@ impl CapabilityManifest {
         }
     }
 
-    /// The JSON view the API serves.
     pub fn to_json(&self) -> Value {
         serde_json::to_value(self).unwrap_or_else(|_| json!({"error": "manifest not serializable"}))
     }
 
-    /// The prompt section every recon and planning turn embeds.
     pub fn to_prompt_section(&self) -> String {
         let tools = if self.tools.is_empty() {
             "(none)".to_string()

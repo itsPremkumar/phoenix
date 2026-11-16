@@ -1,9 +1,3 @@
-//! Durability: a fresh repository instance rehydrates rooms and messages.
-//!
-//! The plugin used to write its rooms and transcripts to key/value blobs. Those
-//! blobs are the fixture: a fresh store reads them through the tables, so this
-//! test covers both the migration and the restart path.
-
 use phoenix_messages::{
     ChatMessage, GroupRoom, MessagesPluginRepository, RoomActivity, SurrealMessagesStore,
 };
@@ -14,8 +8,6 @@ async fn rooms_and_messages_are_read_back_from_the_store() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::new(&directory.path().join("messages.db")).unwrap();
 
-    // 1. A store written by the previous version: one room and one message in
-    //    the key/value area, with the features a message can carry.
     let legacy_room = GroupRoom::new("legacy-room", vec!["coder".into(), "reviewer".into()]);
     let mut legacy_message =
         ChatMessage::new("legacy-1", "coder", "hello before the tables", "text")
@@ -38,7 +30,6 @@ async fn rooms_and_messages_are_read_back_from_the_store() {
         .await
         .unwrap();
 
-    // 2. The plugin reads through the tables; the first read migrates.
     let writer = SurrealMessagesStore::new(store.clone());
     let rooms = writer.list_rooms().await.unwrap();
     assert!(rooms.iter().any(|room| room.name == "legacy-room"));
@@ -52,7 +43,6 @@ async fn rooms_and_messages_are_read_back_from_the_store() {
         Some(&vec!["reviewer".to_owned()])
     );
 
-    // 3. New writes go to the same tables.
     writer
         .save_room(&GroupRoom::new(
             "durable-room",
@@ -83,7 +73,6 @@ async fn rooms_and_messages_are_read_back_from_the_store() {
         .unwrap();
     drop(writer);
 
-    // 4. A fresh repository instance sees exactly the same conversation.
     let reader = SurrealMessagesStore::new(store);
     let rooms = reader.list_rooms().await.unwrap();
     assert!(rooms.iter().any(|room| room.name == "durable-room"));

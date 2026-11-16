@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-/// Visual state for a session rectangle in the workspace map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceSessionVisualState {
     #[default]
@@ -12,7 +11,6 @@ pub enum WorkspaceSessionVisualState {
     Detached,
 }
 
-/// A single session in a Niri-style horizontal workspace strip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceSessionTile {
     pub session_id: String,
@@ -35,11 +33,9 @@ impl WorkspaceSessionTile {
     }
 }
 
-/// A logical workspace row. Sessions are ordered left-to-right.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorkspaceRow {
     pub sessions: Vec<WorkspaceSessionTile>,
-    /// Last focused session index within this row.
     pub last_focused: Option<usize>,
 }
 
@@ -64,8 +60,6 @@ impl WorkspaceRow {
         }
     }
 
-    /// Insert a session to the right of the currently focused session.
-    /// If nothing is focused yet, append to the end.
     pub fn insert_right_of_focus(&mut self, tile: WorkspaceSessionTile) -> usize {
         let insert_at = self
             .focused_index()
@@ -99,10 +93,6 @@ impl WorkspaceRow {
     }
 }
 
-/// A full Niri-style session workspace model.
-///
-/// Horizontal movement happens within a row. Vertical movement switches rows,
-/// restoring the remembered focus for that workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorkspaceMapModel {
     rows: BTreeMap<i32, WorkspaceRow>,
@@ -228,13 +218,11 @@ impl WorkspaceMapModel {
         self.current_row_mut().move_focus_right()
     }
 
-    /// Move to the workspace above the current one, creating it if needed.
     pub fn move_up(&mut self) {
         self.current_workspace += 1;
         self.rows.entry(self.current_workspace).or_default();
     }
 
-    /// Move to the workspace below the current one, creating it if needed.
     pub fn move_down(&mut self) {
         self.current_workspace -= 1;
         self.rows.entry(self.current_workspace).or_default();
@@ -247,9 +235,6 @@ impl WorkspaceMapModel {
             .collect()
     }
 
-    /// Returns visible rows centered on the current workspace.
-    ///
-    /// Empty rows are omitted unless the row is the current workspace.
     pub fn visible_rows(&self, max_rows: usize) -> Vec<VisibleWorkspaceRow> {
         if max_rows == 0 {
             return Vec::new();

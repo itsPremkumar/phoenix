@@ -1,8 +1,3 @@
-//! [`EvolveTool`]: the `evolve` tool surface, the single-flight guard and
-//! the dispatch across install methods (pre-built binary, cargo install,
-//! source build). The strategies themselves live in `via_binary_download`
-//! and `via_cargo_install`.
-
 use super::super::error::Result;
 use super::super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use super::release_check::{GITHUB_API, diagnose_releases_latest_status, has_platform_asset};
@@ -21,17 +16,9 @@ impl EvolveTool {
     }
 }
 
-/// Set while a real (non-check-only) evolve is downloading/swapping the binary.
-/// Prevents two evolves — e.g. a manual `evolve` and the background
-/// auto-updater — from running at once and clobbering each other's temp binary
-/// (observed on a VPS: concurrent runs collided on the shared temp path, one
-/// failing with ETXTBSY mid-write, the other with ENOENT after the sibling
-/// deleted it).
 static EVOLVE_IN_PROGRESS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// RAII guard that clears [`EVOLVE_IN_PROGRESS`] when an evolve finishes,
-/// however it returns.
 struct EvolveInProgressGuard;
 
 impl Drop for EvolveInProgressGuard {
@@ -90,10 +77,6 @@ impl Tool for EvolveTool {
         let sid = context.session_id;
         let install_method = InstallMethod::detect();
 
-        // Single-flight: a real evolve downloads and swaps the binary. If one is
-        // already running, don't start a second — concurrent runs race on the
-        // temp binary and both fail. `check_only` runs are read-only, so they're
-        // exempt. The guard clears the flag on every return path.
         let _evolve_guard = if check_only {
             None
         } else if EVOLVE_IN_PROGRESS
@@ -118,7 +101,6 @@ impl Tool for EvolveTool {
             Some(EvolveInProgressGuard)
         };
 
-        // Emit progress
         if let Some(ref cb) = self.progress {
             cb(
                 sid,
@@ -132,7 +114,6 @@ impl Tool for EvolveTool {
             );
         }
 
-        // Fetch latest release info from GitHub
         let client = reqwest::Client::new();
         tracing::info!(
             target: "evolve",
@@ -217,7 +198,6 @@ impl Tool for EvolveTool {
         let latest_tag = release["tag_name"].as_str().unwrap_or("unknown");
         let latest_version = latest_tag.strip_prefix('v').unwrap_or(latest_tag);
 
-        // Compare versions
         if latest_version == current_version {
             return Ok(ToolResult::success(format!(
                 "Already on the latest version (v{}).",
@@ -225,8 +205,6 @@ impl Tool for EvolveTool {
             )));
         }
 
-        // For pre-built binary installs, verify the platform asset exists
-        // before reporting the update as available (release may still be building).
         if matches!(install_method, InstallMethod::PrebuiltBinary)
             && !has_platform_asset(&release, latest_tag)
         {
@@ -251,7 +229,6 @@ impl Tool for EvolveTool {
             )));
         }
 
-        // Dispatch based on install method
         match install_method {
             InstallMethod::Source(_) => {
                 return Ok(ToolResult::success(format!(

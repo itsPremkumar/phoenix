@@ -18,8 +18,6 @@ fn client_text_rows_wrap_and_pad_to_the_width() {
         vec![raw_span("  ")],
         vec![dim("prefix "), raw_span("wide 界 words words")],
     ];
-    // Sane terminal widths (at a degenerate width-1 terminal a wide glyph
-    // cannot fit a row, so exact-width padding is a width-2+ property).
     for width in [7, 23, 80] {
         let rendered = render_client_text(&rows, &theme, width);
         assert!(!rendered.is_empty(), "the leading spacer always renders");
@@ -111,7 +109,6 @@ fn logs_rows_match_ts_shape() {
 #[test]
 fn system_prompt_header_counts_utf16_units() {
     let rows = plain(&system_prompt_header_rows("héllo \u{1f44d}"));
-    // 5 chars + space + the surrogate-pair thumbs-up = 8 UTF-16 units.
     assert_eq!(rows, vec!["System Prompt (8 chars)"]);
 }
 
@@ -267,12 +264,8 @@ fn context_tree_full_shape_matches_ts() {
             "Current: 1,250,000 / 131,072 (95.4%)",
         ]
     );
-    // The per-model breakdown STAYS OFF here: the two billed children
-    // without buckets would leave lines that do not add up to the displayed
-    // total — a partial breakdown degrades to the plain TS totals.
 }
 
-/// The operator's cost question end to end.
 #[test]
 fn context_tree_shows_per_model_costs_across_a_switch() {
     let tree = json(
@@ -361,8 +354,6 @@ fn context_bar_color_follows_the_percent() {
     assert_eq!(bar.color, Some(ThemeColor::Warning));
 }
 
-/// The runner usages are deliberately unsorted, so a leaked ranking
-/// would reorder the rows.
 #[test]
 fn context_tree_ten_rows_render_the_full_shape() {
     let tree = json(
@@ -469,9 +460,6 @@ fn context_tree_ten_rows_render_the_full_shape() {
     );
 }
 
-/// A fleet tree over the budget: the `...` summary row's spend fills
-/// the token and cost cells, so the table still adds up, and the
-/// trailing totals still cover all 13 rows.
 #[test]
 fn context_tree_collapses_over_the_budget_to_top_usage_rows() {
     let tree = json(
@@ -727,9 +715,6 @@ fn context_tree_all_renders_every_row() {
     );
 }
 
-/// The ranking is pure spend: an orchestrator that offloaded everything
-/// to 10 scouts falls out of its own top rows; the utilization bar
-/// leaves the table with it.
 #[test]
 fn context_tree_collapse_can_fold_the_root_into_the_summary() {
     let tree = json(
@@ -869,8 +854,6 @@ fn client_text_wraps_long_rows_at_the_content_width() {
 
 #[test]
 fn js_to_fixed_matches_the_js_rounding() {
-    // Half-away-from-zero on the decimal expansion (Rust's {:.1} would round 0.25 to 0.2; JS
-    // toFixed gives 0.3).
     assert_eq!(js_to_fixed(0.25, 1), "0.3");
     assert_eq!(js_to_fixed(0.5, 1), "0.5");
     assert_eq!(js_to_fixed(1.005, 2), "1.00");

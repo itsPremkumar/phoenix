@@ -1,5 +1,3 @@
-//! Owner-scoped project CRUD persistence on SurrealDB.
-
 use crate::{ProjectRepository, ProjectRow};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};

@@ -1,9 +1,3 @@
-//! SubAgentManager — tracks all spawned child agents.
-//!
-//! Shared across the 5 subagent tools via `Arc<SubAgentManager>`.
-//! Each child agent has its own session, cancel token, output channel,
-//! and input channel for mid-execution messaging.
-
 use std::collections::HashMap;
 use std::sync::RwLock;
 use tokio::sync::mpsc;
@@ -11,13 +5,6 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// State of a spawned sub-agent.
-///
-/// `AwaitingInput` is the "round complete, paused for follow-up" state.
-/// Without it, `wait_agent` couldn't distinguish "still working" from
-/// "done with this round, output ready" — both looked like `Running`,
-/// so `handle.await` always timed out (sub-agent task only terminates
-/// on input channel close or cancel, never on round boundary).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubAgentState {
     Running,
@@ -27,81 +14,37 @@ pub enum SubAgentState {
     Cancelled,
 }
 
-/// A spawned child agent.
 pub struct SubAgent {
-    /// Unique identifier for this child
     pub id: String,
 
-    /// Human-readable label (from the prompt summary)
     pub label: String,
 
-    /// Session ID the child operates on
     pub session_id: Uuid,
 
-    /// Session that spawned this child (#1183). The manager is process-global
-    /// (one instance wired into every channel agent), so without this field a
-    /// per-session surface — the Telegram settle card — cannot tell which
-    /// children belong to the chat that just settled. Drives
-    /// [`SubAgentManager::alive_counts_for`]. Not the child's session: that
-    /// one is fresh per agent and nothing is listening on it.
     pub parent_session_id: Uuid,
 
-    /// Whether this child was spawned with a read-restricted tool registry.
-    ///
-    /// Frozen for the agent's lifetime (#1173): resume must rebuild the same
-    /// restriction, never widen it. External code should query via the
-    /// manager's `get_read_only` instead of reaching through the lock.
     pub read_only: bool,
 
-    /// Whether this child was spawned with workspace brain files pre-injected (#145).
-    ///
-    /// Frozen for the agent's lifetime: resume re-attaches system brain when true.
     pub include_brain: bool,
 
-    /// Whether this child may spawn further sub-agents or background tasks
-    /// (#1195). Frozen for the agent's lifetime like [`SubAgent::read_only`]:
-    /// enforcement live-queries the manager by the caller's session id, so
-    /// resumes inherit the restriction without rebuilding anything. Plan
-    /// workers are spawned with this false (worker purity); root sessions
-    /// are never registered here and are always unrestricted.
     pub allow_nested: bool,
 
-    /// Current state
     pub state: SubAgentState,
 
-    /// Cancel token — fire to terminate the child
     pub cancel_token: CancellationToken,
 
-    /// Join handle for the background task (None after awaited)
     pub join_handle: Option<JoinHandle<()>>,
 
-    /// Send follow-up input to the running child
     pub input_tx: Option<mpsc::UnboundedSender<String>>,
 
-    /// Final output collected from the child (set on completion)
     pub output: Option<String>,
 
-    /// Timestamp when spawned
     pub spawned_at: chrono::DateTime<chrono::Utc>,
 
-    /// How many `wait_agent` calls are currently blocked on this agent.
-    ///
-    /// Decides whether a finished agent pushes its result into the parent
-    /// session. A waiter already receives the output as its own tool result,
-    /// so pushing as well would deliver it twice; with no waiter there is
-    /// nothing to receive it and the output would otherwise be dropped
-    /// (#1036). Read and written only under the manager's write lock, so the
-    /// terminal transition and the decision cannot interleave.
     pub waiters: usize,
 }
 
 impl SubAgent {
-    /// Canonical construction: identity plus fresh running state (#1197
-    /// review DRY). Per-spawn variation (`read_only`, `allow_nested`,
-    /// handles, tokens) is overridden at the call site via struct-update
-    /// syntax, so adding a field means touching this one place instead of
-    /// once per construction site - the failure mode that turned every
-    /// flag addition into a repo-wide fixture sweep.
     pub fn new(
         id: impl Into<String>,
         label: impl Into<String>,
@@ -127,25 +70,21 @@ impl SubAgent {
     }
 }
 
-/// Manages all sub-agents for a parent agent instance.
 pub struct SubAgentManager {
     agents: RwLock<HashMap<String, SubAgent>>,
 }
 
 impl SubAgentManager {
-    /// Create a new empty manager.
     pub fn new() -> Self {
         Self {
             agents: RwLock::new(HashMap::new()),
         }
     }
 
-    /// Generate a short agent ID (first 8 chars of a UUID).
     pub fn generate_id() -> String {
         Uuid::new_v4().to_string()[..8].to_string()
     }
 
-    /// Register a new sub-agent.
     pub fn insert(&self, agent: SubAgent) {
         let id = agent.id.clone();
         self.agents
@@ -154,7 +93,6 @@ impl SubAgentManager {
             .insert(id, agent);
     }
 
-    /// Get a clone of the agent's state.
     pub fn get_state(&self, id: &str) -> Option<SubAgentState> {
         self.agents
             .read()
@@ -163,10 +101,6 @@ impl SubAgentManager {
             .map(|a| a.state.clone())
     }
 
-    /// Get the agent's read-only grant (#1173).
-    ///
-    /// `None` = no such agent; `Some(true)` = restricted for life, including
-    /// every resume; `Some(false)` = full (minus always-excluded) registry.
     pub fn get_read_only(&self, id: &str) -> Option<bool> {
         self.agents
             .read()
@@ -175,7 +109,6 @@ impl SubAgentManager {
             .map(|a| a.read_only)
     }
 
-    /// Whether the agent was spawned with workspace brain files pre-injected (#145).
     pub fn get_include_brain(&self, id: &str) -> Option<bool> {
         self.agents
             .read()
@@ -184,10 +117,6 @@ impl SubAgentManager {
             .map(|a| a.include_brain)
     }
 
-    /// May the agent operating on `session_id` spawn further sub-agents or
-    /// background tasks? (#1195) Unregistered sessions (roots, main chats)
-    /// are always unrestricted; registered children answer from their frozen
-    /// `allow_nested` grant.
     pub fn nesting_allowed_for_session(&self, session_id: Uuid) -> bool {
         self.agents
             .read()
@@ -198,7 +127,6 @@ impl SubAgentManager {
             .unwrap_or(true)
     }
 
-    /// Get the agent's output if completed.
     pub fn get_output(&self, id: &str) -> Option<String> {
         self.agents
             .read()
@@ -207,7 +135,6 @@ impl SubAgentManager {
             .and_then(|a| a.output.clone())
     }
 
-    /// Get the input sender for a running agent.
     pub fn get_input_tx(&self, id: &str) -> Option<mpsc::UnboundedSender<String>> {
         self.agents
             .read()
@@ -216,7 +143,6 @@ impl SubAgentManager {
             .and_then(|a| a.input_tx.clone())
     }
 
-    /// Cancel a running or paused agent.
     pub fn cancel(&self, id: &str) -> bool {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         if let Some(agent) = agents.get_mut(id)
@@ -233,13 +159,11 @@ impl SubAgentManager {
         false
     }
 
-    /// Take the join handle (for awaiting completion).
     pub fn take_join_handle(&self, id: &str) -> Option<JoinHandle<()>> {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         agents.get_mut(id).and_then(|a| a.join_handle.take())
     }
 
-    /// Update output for a running agent without changing state.
     pub fn update_output(&self, id: &str, output: String) {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         if let Some(agent) = agents.get_mut(id) {
@@ -247,9 +171,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Mark the agent as paused, waiting for a follow-up input. Pairs with
-    /// `mark_running_again` when input arrives. Only transitions from
-    /// `Running`; no-op if the agent already terminated.
     pub fn mark_awaiting_input(&self, id: &str) {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         if let Some(agent) = agents.get_mut(id)
@@ -259,7 +180,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Flip back to Running when follow-up input has been consumed.
     pub fn mark_running_again(&self, id: &str) {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         if let Some(agent) = agents.get_mut(id)
@@ -269,12 +189,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Register a `wait_agent` call as blocked on `id`.
-    ///
-    /// Paired with [`Self::leave_wait`]. Taken before the first state check so
-    /// an agent finishing during the wait still sees the waiter and skips the
-    /// push. Returns false when no such agent exists, so the caller does not
-    /// leave a decrement outstanding.
     pub fn enter_wait(&self, id: &str) -> bool {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         match agents.get_mut(id) {
@@ -286,7 +200,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Release a wait registered by [`Self::enter_wait`].
     pub fn leave_wait(&self, id: &str) {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         if let Some(agent) = agents.get_mut(id) {
@@ -294,14 +207,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Update agent state and output after completion.
-    ///
-    /// Returns whether the result should be pushed into the parent session:
-    /// true when nobody is waiting on this agent, since then no tool result
-    /// will ever carry the output and it would simply be dropped. The check
-    /// happens under the same write lock as the transition, so a `wait_agent`
-    /// arriving concurrently either registers first (and we do not push) or
-    /// arrives after and reads the finished state directly.
     pub fn mark_completed(&self, id: &str, output: String) -> bool {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         match agents.get_mut(id) {
@@ -315,12 +220,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Mark the child completed AND deliver its final output to the spawning
-    /// session in one step - the single completion path for every spawner
-    /// (#1197 review DRY). Delivery fires only when nobody is collecting via
-    /// `wait_agent` ([`Self::mark_completed`]'s bool): a waiter reads the
-    /// result inline, and pushing anyway would duplicate it in the parent
-    /// chat. Returns whether the result was delivered.
     pub fn complete_and_deliver(
         &self,
         id: &str,
@@ -340,9 +239,6 @@ impl SubAgentManager {
         should_push
     }
 
-    /// Update agent state after failure. Returns whether to push, on the same
-    /// terms as [`Self::mark_completed`]: a failure nobody is waiting on is
-    /// still a result the parent needs.
     pub fn mark_failed(&self, id: &str, error: String) -> bool {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         match agents.get_mut(id) {
@@ -355,7 +251,6 @@ impl SubAgentManager {
         }
     }
 
-    /// Re-register a completed agent for resumption (new handle/token/channels).
     pub fn prepare_resume(
         &self,
         id: &str,
@@ -378,7 +273,6 @@ impl SubAgentManager {
         false
     }
 
-    /// Set the join handle after spawning a resume task.
     pub fn set_join_handle(&self, id: &str, handle: JoinHandle<()>) {
         let mut agents = self.agents.write().expect("subagent manager lock poisoned");
         if let Some(agent) = agents.get_mut(id) {
@@ -386,7 +280,6 @@ impl SubAgentManager {
         }
     }
 
-    /// List all agents with their states.
     pub fn list(&self) -> Vec<(String, String, SubAgentState)> {
         self.agents
             .read()
@@ -396,17 +289,6 @@ impl SubAgentManager {
             .collect()
     }
 
-    /// List agents belonging to one parent session (#191).
-    ///
-    /// Mirrors [`Self::alive_counts_for`] for the same reason: the manager is
-    /// process-global (one instance wired into every channel agent), so an
-    /// unfiltered [`Self::list`] reports another chat's fan-out as this chat's
-    /// in-flight work. A surface that frames those rows as *the caller's*
-    /// sub-agents then makes a lane adopt — or, worse, silently suppress —
-    /// work that is not its own.
-    ///
-    /// Unlike `alive_counts_for`, terminal agents ARE included: a caller
-    /// asking what it spawned wants its finished children too.
     pub fn list_for_parent(&self, parent_session_id: Uuid) -> Vec<(String, String, SubAgentState)> {
         self.agents
             .read()
@@ -417,13 +299,6 @@ impl SubAgentManager {
             .collect()
     }
 
-    /// Alive-agent counts for one parent session (#1183): `(working,
-    /// awaiting)` — children mid-round (`Running`) vs parked at a round
-    /// boundary with output ready to collect (`AwaitingInput`). Terminal
-    /// agents never count, and neither do children spawned by OTHER sessions:
-    /// the settle card is per-chat while the manager is process-global, so an
-    /// unfiltered count would report another chat's fan-out as this chat's
-    /// pending work.
     pub fn alive_counts_for(&self, parent_session_id: Uuid) -> (usize, usize) {
         self.agents
             .read()
@@ -437,7 +312,6 @@ impl SubAgentManager {
             })
     }
 
-    /// Check if an agent exists.
     pub fn exists(&self, id: &str) -> bool {
         self.agents
             .read()
@@ -445,7 +319,6 @@ impl SubAgentManager {
             .contains_key(id)
     }
 
-    /// Get the session_id for a sub-agent (needed for resume).
     pub fn get_session_id(&self, id: &str) -> Option<Uuid> {
         self.agents
             .read()
@@ -454,8 +327,6 @@ impl SubAgentManager {
             .map(|a| a.session_id)
     }
 
-    /// Get the label for a sub-agent (needed for result delivery on paths
-    /// other than spawn — #1197).
     pub fn get_label(&self, id: &str) -> Option<String> {
         self.agents
             .read()
@@ -464,8 +335,6 @@ impl SubAgentManager {
             .map(|a| a.label.clone())
     }
 
-    /// Get the parent session for a sub-agent (needed for result delivery
-    /// on resume/team completion — #1197).
     pub fn get_parent_session_id(&self, id: &str) -> Option<Uuid> {
         self.agents
             .read()
@@ -474,7 +343,6 @@ impl SubAgentManager {
             .map(|a| a.parent_session_id)
     }
 
-    /// Remove a terminated agent from tracking.
     pub fn remove(&self, id: &str) -> Option<SubAgent> {
         self.agents
             .write()
@@ -482,12 +350,6 @@ impl SubAgentManager {
             .remove(id)
     }
 
-    /// Format running/paused sub-agents as a compaction preamble block.
-    ///
-    /// Returns `None` when there are no non-terminal agents. The block is
-    /// appended to the compaction summary so the post-compaction agent can
-    /// still call `wait_agent`, `send_input`, `resume_agent`, and
-    /// `close_agent` on them (#936).
     pub fn format_running_for_compaction(&self) -> Option<String> {
         let active: Vec<(String, String, SubAgentState, Uuid)> = {
             let agents = self.agents.read().expect("subagent manager lock poisoned");

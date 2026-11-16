@@ -1,8 +1,3 @@
-//! The subagent batch routes.
-//!
-//! A batch is a durable group of subagent tasks. It is created as one unit, its progress
-//! is observable, and a task can finish without losing the rest of the batch.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,7 +10,6 @@ use std::str::FromStr;
 
 use crate::AppState;
 
-/// The batch routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -33,52 +27,37 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The body of a batch.
 #[derive(Debug, Deserialize)]
 pub struct CreateBatchRequest {
-    /// The prompts the batch runs.
     pub prompts: Vec<String>,
-    /// The goal the batch belongs to.
     #[serde(default)]
     pub goal_id: Option<String>,
-    /// The budget, as JSON.
     #[serde(default)]
     pub budget: Option<serde_json::Value>,
 }
 
-/// The body of a task update.
 #[derive(Debug, Deserialize)]
 pub struct TaskUpdateRequest {
-    /// The state of the task: `running`, `completed`, `failed` or `cancelled`.
     pub state: String,
-    /// The result, for a completed task.
     #[serde(default)]
     pub result: Option<String>,
-    /// The error, for a failed task.
     #[serde(default)]
     pub error: Option<String>,
 }
 
-/// The body of a batch state update.
 #[derive(Debug, Deserialize)]
 pub struct BatchStateRequest {
-    /// The state of the batch.
     pub state: String,
-    /// The worker that claimed it.
     #[serde(default)]
     pub worker_id: Option<String>,
 }
 
-/// The query for the batch list.
 #[derive(Debug, Deserialize)]
 pub struct BatchQuery {
-    /// Only the batches in this state.
     state: Option<String>,
-    /// The maximum number of batches to return.
     limit: Option<usize>,
 }
 
-/// Create a batch.
 async fn create_batch(
     State(state): State<AppState>,
     Json(body): Json<CreateBatchRequest>,
@@ -105,7 +84,6 @@ async fn create_batch(
     }
 }
 
-/// The batches.
 async fn list_batches(State(state): State<AppState>, Query(query): Query<BatchQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match state
@@ -121,7 +99,6 @@ async fn list_batches(State(state): State<AppState>, Query(query): Query<BatchQu
     }
 }
 
-/// The tasks of a batch.
 async fn batch_tasks(
     State(state): State<AppState>,
     Path(batch_id): Path<String>,
@@ -150,7 +127,6 @@ async fn batch_tasks(
     }
 }
 
-/// Update one task of a batch.
 async fn update_batch_task(
     State(state): State<AppState>,
     Path((batch_id, task_id)): Path<(String, String)>,
@@ -203,7 +179,6 @@ async fn update_batch_task(
     }
 }
 
-/// Update the state of a batch.
 async fn update_batch_state(
     State(state): State<AppState>,
     Path(batch_id): Path<String>,
@@ -220,7 +195,6 @@ async fn update_batch_state(
     }
 }
 
-/// The JSON shape of a batch.
 fn batch_json(batch: &phoenix_storage_surrealdb::batches::SubagentBatch) -> Value {
     json!({
         "id": batch.id,
@@ -237,7 +211,6 @@ fn batch_json(batch: &phoenix_storage_surrealdb::batches::SubagentBatch) -> Valu
     })
 }
 
-/// The JSON shape of a task.
 fn task_json(task: &phoenix_storage_surrealdb::batches::SubagentBatchTask) -> Value {
     json!({
         "id": task.id,

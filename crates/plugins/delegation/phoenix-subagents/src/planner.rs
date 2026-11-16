@@ -1,98 +1,56 @@
-//! The assignment planner: given tasks and available specialists, decide who
-//! takes what.
-//!
-//! The default planner is the expert panel's philosophy, generalized: routing
-//! is deterministic, explainable and refuse-happy. A task that matches no
-//! specialist is routed to nobody, because a specialist who is chosen for no
-//! reason is worse than no specialist — the caller sees the miss and names a
-//! preset or role itself.
-//!
-//! [`SubagentPlanner`] is the port; [`KeywordPanelPlanner`] is the linked
-//! default. A planner never grants permissions: it selects among candidates the
-//! host already authorized.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-/// One task the planner may assign.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedTask {
-    /// The task's position in the batch.
     pub index: usize,
-    /// What the task must achieve.
     pub goal: String,
-    /// An explicitly requested specialist, which wins over any scoring.
     #[serde(default)]
     pub requested_preset: Option<String>,
     #[serde(default)]
     pub requested_role: Option<String>,
 }
 
-/// One candidate specialist the planner may pick.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
-    /// The preset id the candidate runs as.
     pub preset: String,
-    /// The role the preset runs as.
     pub role: String,
-    /// The domain the candidate works in, e.g. `"research"`.
     pub domain: String,
-    /// The things the candidate is good at, e.g. `["citations", "sources"]`.
     pub strengths: Vec<String>,
-    /// How urgently the candidate answers when it matches at all: a higher
-    /// priority wins before any word score, so a task naming an audit reaches
-    /// the security reviewer before a faster, weaker match.
     #[serde(default)]
     pub priority: u8,
 }
 
-/// One assignment decision, with the reasoning attached.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assignment {
-    /// The task's index in the batch.
     pub index: usize,
-    /// The preset chosen, or `None` when the planner routes to nobody.
     pub preset: Option<String>,
-    /// The words that matched, for the explainable report.
     pub matched_words: Vec<String>,
-    /// The score behind the choice (word overlap + priority), for the report.
     pub score: u64,
-    /// Why the assignment was made (or not made), one human-readable line.
     pub reason: String,
 }
 
-/// The planner port. Implementations must be deterministic for a given input:
-/// the same tasks and candidates always produce the same assignments.
 #[async_trait]
 pub trait SubagentPlanner: Send + Sync {
-    /// Assign every task to at most one candidate. Assigning `preset: None`
-    /// routes the task to nobody, which callers treat as a per-task refusal.
     fn assign(&self, tasks: &[PlannedTask], candidates: &[Candidate]) -> Vec<Assignment>;
 
-    /// The planner's stable short name.
     fn planner_name(&self) -> &str {
         "planner"
     }
 }
 
-/// The deterministic keyword panel: a task goes to the candidate whose domain
-/// and strengths name the most of the task's words, with priority breaking
-/// ties in favour of the more urgent specialist. Words are lowercased; matches
-/// are whole-word so `"code"` does not match `"codesmith"`.
 pub struct KeywordPanelPlanner;
 
 impl KeywordPanelPlanner {
-    /// Filler words that never route a task on their own.
     const STOPWORDS: &[&str] = &[
         "the", "and", "for", "that", "with", "what", "was", "not", "are", "from", "this", "its",
         "has", "have", "into", "your", "you", "how", "about", "when", "which", "their", "them",
         "then", "than", "only", "also", "been", "were", "will", "would", "could", "should",
     ];
 
-    /// The task's words, lowercased, deduplicated and stopword-free.
     fn task_words(goal: &str) -> Vec<String> {
         let mut words: Vec<String> = goal
             .split(|c: char| !c.is_alphanumeric())
@@ -105,7 +63,6 @@ impl KeywordPanelPlanner {
         words
     }
 
-    /// The words of `goal` that appear in `vocabulary` as whole words.
     fn matches(goal: &str, vocabulary: &str) -> Vec<String> {
         let vocab: Vec<String> = vocabulary
             .split(|c: char| !c.is_alphanumeric())
@@ -117,7 +74,6 @@ impl KeywordPanelPlanner {
             .collect()
     }
 
-    /// The candidate's full vocabulary: domain plus strengths plus preset id.
     fn vocabulary(candidate: &Candidate) -> String {
         let mut parts = vec![candidate.domain.clone(), candidate.preset.clone()];
         parts.extend(candidate.strengths.iter().cloned());
@@ -130,7 +86,6 @@ impl SubagentPlanner for KeywordPanelPlanner {
     fn assign(&self, tasks: &[PlannedTask], candidates: &[Candidate]) -> Vec<Assignment> {
         let mut assignments = Vec::with_capacity(tasks.len());
         for task in tasks {
-            // An explicit request wins without scoring: the caller knew.
             if let Some(preset) = task
                 .requested_preset
                 .as_deref()
@@ -152,7 +107,6 @@ impl SubagentPlanner for KeywordPanelPlanner {
                 if matched.is_empty() {
                     continue;
                 }
-                // Priority answers first; word overlap breaks ties.
                 let score = u64::from(candidate.priority) * 1_000_000 + matched.len() as u64;
                 let better = match &best {
                     None => true,

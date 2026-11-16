@@ -1,5 +1,3 @@
-//! send_input tool — sends follow-up input to a running child agent.
-
 use super::manager::{SubAgentManager, SubAgentState};
 use crate::tools::error::{Result, ToolError};
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -7,7 +5,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Tool that sends input to a running sub-agent.
 pub struct SendInputTool {
     manager: Arc<SubAgentManager>,
 }
@@ -65,7 +62,6 @@ impl Tool for SendInputTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidInput("'text' is required".into()))?;
 
-        // Check agent exists and is running
         match self.manager.get_state(agent_id) {
             None => {
                 return Ok(ToolResult::error(format!(
@@ -73,9 +69,6 @@ impl Tool for SendInputTool {
                     agent_id
                 )));
             }
-            // AwaitingInput is the intended target — the sub-agent paused
-            // at a round boundary and is literally waiting for this call.
-            // Running also accepts (a mid-round message queues up).
             Some(SubAgentState::Running) | Some(SubAgentState::AwaitingInput) => {}
             Some(state) => {
                 let hint = if matches!(state, SubAgentState::Completed) {
@@ -90,7 +83,6 @@ impl Tool for SendInputTool {
             }
         }
 
-        // Send via the input channel
         if let Some(tx) = self.manager.get_input_tx(agent_id) {
             tx.send(text.to_string()).map_err(|_| {
                 ToolError::Execution(format!(

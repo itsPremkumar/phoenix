@@ -1,8 +1,3 @@
-//! Owns agent state, the steering/follow-up message queues, event listeners,
-//! and the active-run lifecycle. The low-level loop comes from
-//! [`crate::agent_loop`]; every event the loop emits is reduced into state here
-//! and then awaited by listeners in subscription order.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -35,16 +30,12 @@ pub enum AgentContinueErrorCode {
     NothingToContinue,
 }
 
-/// Model that serves the LLM requests of a routed run, with per-request
-/// fields clamped for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentModelOverride {
     pub model: Model,
     pub thinking_level: ThinkingLevel,
 }
 
-/// Typed precondition failure from [`Agent::continue_run`], so callers
-/// classify by code instead of message text.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct AgentContinueError {
@@ -83,9 +74,6 @@ pub struct AgentInitialState {
     pub messages: Option<Vec<AgentMessage>>,
 }
 
-/// Options for constructing an [`Agent`]. The loop's request surface
-/// (temperature, max tokens, reasoning, session id, API key) is carried by
-/// [`crate::agent_loop::AgentLoopConfig`] / [`crate::stream::StreamRequestOptions`].
 #[derive(Default)]
 pub struct AgentOptions {
     pub initial_state: AgentInitialState,
@@ -101,11 +89,8 @@ pub struct AgentOptions {
     pub steering_mode: Option<QueueMode>,
     pub follow_up_mode: Option<QueueMode>,
     pub session_id: Option<String>,
-    /// The transport every request of this agent asks for (TS `AgentOptions.transport`).
     pub transport: Option<crate::types::Transport>,
     pub tool_execution: Option<ToolExecutionMode>,
-    /// Heartbeat cadence for in-flight tool calls; `None` keeps the 60s
-    /// default tick.
     pub tool_progress: Option<ToolProgressCadence>,
 }
 
@@ -196,8 +181,6 @@ impl PendingMessageQueue {
     }
 }
 
-/// One queued batch's text preview: the text of the batch's user
-/// messages (text parts concatenated).
 fn batch_preview(batch: &[AgentMessage]) -> String {
     batch
         .iter()
@@ -224,8 +207,6 @@ fn batch_preview(batch: &[AgentMessage]) -> String {
         .join(" ")
 }
 
-/// One or a batch of messages queued through `steer`/`followUp`.
-// Boxing both arms would complicate every call site for no memory benefit.
 #[allow(clippy::large_enum_variant)]
 pub enum AgentMessageBatch {
     Single(AgentMessage),
@@ -283,23 +264,15 @@ type AgentEventListener = Arc<
     dyn Fn(AgentEvent, AbortSignal) -> crate::BoxFut<'static, anyhow::Result<()>> + Send + Sync,
 >;
 
-/// Rewrites one `MessageEnd` row just before it lands in agent state and
-/// before listeners see the event: the session engine installs it to
-/// apply rows parked ahead of their landing message (late
-/// `agent_message.send` receipts), so live state and the persistence
-/// listener's row both carry the rewrite.
 pub type MessageEndTransformFn =
     Arc<dyn Fn(AgentMessage) -> crate::BoxFut<'static, AgentMessage> + Send + Sync>;
 
-/// Unsubscribe handle: dropping it does NOT unsubscribe; call
-/// [`Subscription::unsubscribe`] explicitly to remove the listener.
 pub struct Subscription {
     agent: Option<Arc<AgentInner>>,
     id: u64,
 }
 
 impl Subscription {
-    /// Remove the listener this handle owns.
     pub async fn unsubscribe(mut self) {
         if let Some(agent) = self.agent.take() {
             agent.remove_listener(self.id).await;
@@ -316,18 +289,14 @@ struct Shared {
 struct ActiveRun {
     controller: AbortController,
     idle_tx: watch::Sender<bool>,
-    /// Model serving the run when it started; failures stay attributed to it.
     model: Model,
 }
 
 struct AgentInner {
-    /// Serializes state reduction and listener delivery without holding the
-    /// state lock across callbacks that may read or restore that state.
     event_delivery: tokio::sync::Mutex<()>,
     shared: tokio::sync::Mutex<Shared>,
     steering_queue: Mutex<PendingMessageQueue>,
     follow_up_queue: Mutex<PendingMessageQueue>,
-    /// Active-run bookkeeping. A plain mutex: never held across awaits.
     run: Mutex<Option<ActiveRun>>,
     convert_to_llm: ConvertToLlmFn,
     transform_context: Option<TransformContextFn>,
@@ -337,16 +306,8 @@ struct AgentInner {
     after_tool_call: Option<AfterToolCallFn>,
     should_stop_after_turn: Option<ShouldStopAfterTurnFn>,
     should_stop_before_turn: Option<ShouldStopBeforeTurnFn>,
-    /// The natural-turn-end continuation hook: settable after construction so the session engine
-    /// can install it. A plain mutex: cloned at run-config build, never held across an await.
     get_continuation_messages: Mutex<Option<GetContinuationMessagesFn>>,
-    /// The `MessageEnd` landing transform: settable after construction so
-    /// the session engine can install it. A plain mutex: cloned at event
-    /// processing entry, never held across an await.
     message_end_transform: Mutex<Option<MessageEndTransformFn>>,
-    /// Per-run model override; the owner sets it right before starting a routed run and clears it
-    /// before the next dispatch. A plain mutex: read at run-config build, never held across an
-    /// await.
     model_override: Mutex<Option<AgentModelOverride>>,
     session_id: Option<String>,
     transport: Option<crate::types::Transport>,
@@ -373,9 +334,6 @@ impl AgentInner {
         let _delivery = self.event_delivery.lock().await;
         let message_end_transform = self.message_end_transform.lock().unwrap().clone();
         let mut shared = self.shared.lock().await;
-        // The landing transform rewrites a `MessageEnd` row under the same
-        // shared lock as the state push: the row lands in state and reaches
-        // every listener exactly once, already rewritten.
         let event = match (event, message_end_transform) {
             (AgentEvent::MessageEnd { message }, Some(transform)) => AgentEvent::MessageEnd {
                 message: transform(message).await,
@@ -436,9 +394,6 @@ impl AgentInner {
     async fn handle_run_failure(self: &Arc<Self>, error: &anyhow::Error, aborted: bool) {
         let failure_message = {
             let shared = self.shared.lock().await;
-            // The model that served the run when it started tags its
-            // failures; a mid-run override change cannot re-attribute an
-            // in-flight request to a model that never saw it.
             let model = self
                 .run
                 .lock()
@@ -490,7 +445,6 @@ impl AgentInner {
                 .error_message
                 .clone_from(&failure_message.error_message);
         }
-        // TS swallows listener errors on the failure path (`.catch(() => undefined)`).
         let _ = self
             .process_events(AgentEvent::MessageStart {
                 message: AgentMessage::Standard(crate::types::Message::Assistant(
@@ -588,9 +542,6 @@ impl AgentInner {
     {
         let controller = AbortController::new();
         let (idle_tx, _idle_rx) = watch::channel(false);
-        // The run's model-override snapshot, read once: a concurrent
-        // `set_model_override` cannot split the run's model from its request fields.
-        // Read before the run lock: the shared lock awaits, a std guard must never ride it.
         let run_override: Option<AgentModelOverride> = self.model_override.lock().unwrap().clone();
         let run_model = {
             let shared = self.shared.lock().await;
@@ -650,8 +601,6 @@ impl AgentInner {
             .await
     }
 
-    /// The same run, firing `started` once the run registers; the caller
-    /// returns while this run settles on its own.
     async fn run_prompt_messages_with_start_signal(
         self: &Arc<Self>,
         messages: Vec<AgentMessage>,
@@ -721,8 +670,6 @@ impl AgentInner {
         .await
     }
 
-    /// Drains queued steering/follow-up messages as a run. Returns whether
-    /// a run was started.
     async fn run_queued_messages(self: &Arc<Self>) -> anyhow::Result<bool> {
         let queued_steering = self.steering_queue.lock().unwrap().drain();
         if !queued_steering.is_empty() {
@@ -812,10 +759,6 @@ impl Agent {
         Agent { inner }
     }
 
-    /// Subscribe to agent lifecycle events.
-    ///
-    /// Listener futures are awaited in subscription order; a failing listener
-    /// fails the run. The agent becomes idle only after all listeners finish.
     pub async fn subscribe<F>(&self, listener: F) -> Subscription
     where
         F: Fn(AgentEvent, AbortSignal) -> crate::BoxFut<'static, anyhow::Result<()>>
@@ -834,8 +777,6 @@ impl Agent {
         }
     }
 
-    /// Unsubscribe by the id returned from [`Agent::subscribe`] (for callers
-    /// not holding a [`Subscription`] guard).
     pub async fn unsubscribe(&self, id: u64) {
         let mut shared = self.inner.shared.lock().await;
         shared
@@ -843,7 +784,6 @@ impl Agent {
             .retain(|(listener_id, _)| *listener_id != id);
     }
 
-    /// The session identity every request of this agent carries.
     #[must_use]
     pub fn session_id(&self) -> Option<&str> {
         self.inner.session_id.as_deref()
@@ -876,16 +816,12 @@ impl Agent {
         self.inner.shared.lock().await.state.thinking_level = level;
     }
 
-    /// Set the model and the requested reasoning level in ONE state-lock
-    /// acquisition: the loop snapshots both fields together, so a turn
-    /// admitted mid-switch can never observe the new model with the old level.
     pub async fn set_model_and_thinking_level(&self, model: Model, thinking_level: ThinkingLevel) {
         let mut shared = self.inner.shared.lock().await;
         shared.state.model = model;
         shared.state.thinking_level = thinking_level;
     }
 
-    /// Per-run model override: `None` returns to the session model.
     pub fn set_model_override(&self, model_override: Option<AgentModelOverride>) {
         *self
             .inner
@@ -910,8 +846,6 @@ impl Agent {
         self.inner.shared.lock().await.state.messages = messages;
     }
 
-    /// Append rows to the transcript under ONE state lock (the atomic
-    /// form of the `state()` + `set_messages` read-modify-write).
     pub async fn append_messages(&self, messages: Vec<AgentMessage>) {
         self.inner
             .shared
@@ -922,70 +856,36 @@ impl Agent {
             .extend(messages);
     }
 
-    /// Mutate the transcript under ONE state lock (the atomic form of the
-    /// `state()` + `set_messages` read-modify-write).
     pub async fn mutate_messages(&self, mutate: impl FnOnce(&mut Vec<AgentMessage>)) {
         mutate(&mut self.inner.shared.lock().await.state.messages);
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` mutex is poisoned.
     #[must_use]
     pub fn steering_mode(&self) -> QueueMode {
         self.inner.steering_queue.lock().unwrap().mode
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` mutex is poisoned.
     pub fn set_steering_mode(&self, mode: QueueMode) {
         self.inner.steering_queue.lock().unwrap().mode = mode;
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `follow_up_queue` mutex is poisoned.
     #[must_use]
     pub fn follow_up_mode(&self) -> QueueMode {
         self.inner.follow_up_queue.lock().unwrap().mode
     }
 
-    /// Install or replace the natural-turn-end continuation hook: the embedding that owns the
-    /// goal/autonomous continuation policy wires it after the agent exists. `None` uninstalls the
-    /// hook.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `get_continuation_messages` mutex is poisoned.
     pub fn set_continuation_hook(&self, hook: Option<GetContinuationMessagesFn>) {
         *self.inner.get_continuation_messages.lock().unwrap() = hook;
     }
 
-    /// Install or replace the `MessageEnd` landing transform: the owner that
-    /// parks rows ahead of their landing message (the session engine's
-    /// late-receipt seam) wires it after the agent exists. `None` uninstalls
-    /// the transform.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `message_end_transform` mutex is poisoned.
     pub fn set_message_end_transform(&self, transform: Option<MessageEndTransformFn>) {
         *self.inner.message_end_transform.lock().unwrap() = transform;
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `follow_up_queue` mutex is poisoned.
     pub fn set_follow_up_mode(&self, mode: QueueMode) {
         self.inner.follow_up_queue.lock().unwrap().mode = mode;
     }
 
-    /// Queue a message batch to be injected after the current assistant turn finishes.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` mutex is poisoned.
     pub fn steer(&self, message: impl Into<AgentMessageBatch>) {
         self.inner
             .steering_queue
@@ -994,11 +894,6 @@ impl Agent {
             .enqueue(message.into());
     }
 
-    /// Queue a message batch to run only after the agent would otherwise stop.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `follow_up_queue` mutex is poisoned.
     pub fn follow_up(&self, message: impl Into<AgentMessageBatch>) {
         self.inner
             .follow_up_queue
@@ -1007,27 +902,14 @@ impl Agent {
             .enqueue(message.into());
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` mutex is poisoned.
     pub fn clear_steering_queue(&self) {
         self.inner.steering_queue.lock().unwrap().clear();
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `follow_up_queue` mutex is poisoned.
     pub fn clear_follow_up_queue(&self) {
         self.inner.follow_up_queue.lock().unwrap().clear();
     }
 
-    /// Previews of the queued steering batches (TS
-    /// `getSteeringMessagePreviews`): one text preview per queued batch,
-    /// in queue order.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` mutex is poisoned.
     #[must_use]
     pub fn steering_previews(&self) -> Vec<String> {
         self.inner
@@ -1040,11 +922,6 @@ impl Agent {
             .collect()
     }
 
-    /// Previews of the queued follow-up batches: one text preview per queued batch, in queue order.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `follow_up_queue` mutex is poisoned.
     #[must_use]
     pub fn follow_up_previews(&self) -> Vec<String> {
         self.inner
@@ -1057,9 +934,6 @@ impl Agent {
             .collect()
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` or `follow_up_queue` mutex is poisoned.
     pub fn remove_queued_messages(
         &self,
         predicate: impl Fn(&AgentMessage) -> bool,
@@ -1076,17 +950,12 @@ impl Agent {
         removed
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `steering_queue` or `follow_up_queue` mutex is poisoned.
     #[must_use]
     pub fn has_queued_messages(&self) -> bool {
         self.inner.steering_queue.lock().unwrap().has_items()
             || self.inner.follow_up_queue.lock().unwrap().has_items()
     }
 
-    /// The loop's provider stream function (the side-thread clone passes the
-    /// same function to its own loop).
     #[must_use]
     pub fn stream_fn(&self) -> Option<&StreamFn> {
         self.inner.stream_fn.as_ref()
@@ -1097,20 +966,12 @@ impl Agent {
         self.inner.current_signal()
     }
 
-    /// # Panics
-    ///
-    /// Panics if the `run` mutex is poisoned.
     pub fn abort(&self) {
         if let Some(run) = self.inner.run.lock().unwrap().as_ref() {
             run.controller.abort();
         }
     }
 
-    /// Resolve when the current run and all awaited event listeners have finished.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `run` mutex is poisoned.
     pub async fn wait_for_idle(&self) {
         let idle_rx = {
             let run = self.inner.run.lock().unwrap();
@@ -1124,8 +985,6 @@ impl Agent {
                 return;
             }
             if idle_rx.changed().await.is_err() {
-                // The active run slot was taken (finished) without a final
-                // notification; treat as idle.
                 return;
             }
         }
@@ -1144,15 +1003,6 @@ impl Agent {
         self.clear_steering_queue();
     }
 
-    /// Run the loop with a new prompt.
-    ///
-    /// # Errors
-    ///
-    /// Errors when a run is already active, or with the started run's failure.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `run` mutex is poisoned.
     pub async fn prompt(&self, input: impl Into<AgentPromptInput>) -> anyhow::Result<()> {
         if self.inner.run.lock().unwrap().is_some() {
             anyhow::bail!(
@@ -1163,16 +1013,6 @@ impl Agent {
         self.inner.run_prompt_messages(messages, false).await
     }
 
-    /// Admit the prompt, return once its run registers, and let the run
-    /// settle on its own; later failures ride the events, not this result.
-    ///
-    /// # Errors
-    ///
-    /// Errors when a run is already active, or the run refuses to start after admission.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `run` mutex is poisoned.
     pub async fn prompt_until_accepted(
         &self,
         input: impl Into<AgentPromptInput>,
@@ -1194,8 +1034,6 @@ impl Agent {
                 let _ = failed_tx.send(error);
             }
         });
-        // A dropped start signal means the run refused to start before its
-        // executor ran; the failure channel carries the refusal.
         if started_rx.await.is_ok() {
             return Ok(());
         }
@@ -1204,18 +1042,6 @@ impl Agent {
             .expect("a dropped start signal answers with the refusal"))
     }
 
-    /// Continue from the current context.
-    ///
-    /// Downcast failures with `error.downcast_ref::<AgentContinueError>()`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`AgentContinueError`] in `anyhow::Error`: `Busy` or
-    /// `NothingToContinue`; queued-message errors propagate too.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `run` mutex is poisoned.
     pub async fn continue_run(&self) -> anyhow::Result<()> {
         if self.inner.run.lock().unwrap().is_some() {
             return Err(anyhow::Error::new(AgentContinueError::new(
@@ -1257,8 +1083,6 @@ impl Agent {
         self.inner.run_continuation().await
     }
 
-    /// The loop's event sink for external embedding: forwards events through
-    /// this agent's listener processing (the TS class keeps this private).
     #[must_use]
     pub fn event_sink(self: &Arc<Self>) -> AgentEventSink {
         let inner = Arc::clone(&self.inner);
@@ -1540,9 +1364,6 @@ mod tests {
             }
         }
 
-        // The initial pair matches the writer's first target pair, so a
-        // reader that samples before the writer's first update observes
-        // a consistent state, not the boot default.
         let agent = Arc::new(Agent::new(AgentOptions {
             initial_state: AgentInitialState {
                 model: Some(model("model-a")),

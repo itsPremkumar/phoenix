@@ -1,8 +1,3 @@
-//! Dynamic Backpressure and Resource Quota Monitor.
-//!
-//! Continuously measures host RAM pressure, CPU load, and disk IOPS.
-//! Dynamically throttles or pauses background batch work to protect interactive UI tasks.
-
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +20,7 @@ pub struct DynamicBackpressureController {
 
 impl Default for DynamicBackpressureController {
     fn default() -> Self {
-        Self::new(85.0) // 85% RAM watermark threshold
+        Self::new(85.0)
     }
 }
 
@@ -43,7 +38,6 @@ impl DynamicBackpressureController {
         }
     }
 
-    /// Updates observed vitals and evaluates backpressure state.
     pub async fn report_vitals(&self, memory_percent: f64, cpu_percent: f64) {
         let under_pressure = memory_percent >= self.high_memory_watermark;
         self.is_throttled.store(under_pressure, Ordering::SeqCst);
@@ -62,7 +56,6 @@ impl DynamicBackpressureController {
         }
     }
 
-    /// Returns whether background batch tasks should currently pause or yield.
     pub fn should_throttle_batch(&self) -> bool {
         self.is_throttled.load(Ordering::Relaxed)
     }

@@ -1,5 +1,3 @@
-//! SurrealDB routing decision repository.
-
 use crate::repositories::core::RoutingDecisionRecord;
 use crate::SurrealCoreStore;
 use crate::{RoutingDecision, RoutingDecisionRow, RoutingMethod, RoutingRepository};

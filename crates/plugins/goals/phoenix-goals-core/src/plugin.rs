@@ -1,19 +1,9 @@
-//! Lifecycle owner for the canonical `goals.core` service.
-
 use std::sync::Arc;
 
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 use crate::service::{RepositoryGoalsService, GOALS_SERVICE};
 
-/// Registers the canonical `goals.core` service implementation with the host.
-///
-/// There is exactly one provider for the `goals.core` seam. The plugin owns no durable
-/// state of its own: it delegates to the repositories the host already opened, so a
-/// composition without this plugin simply has no goals service and consumers surface
-/// that as an explicit degraded state rather than a silent fallback. The concrete
-/// provider type is registered (the kernel's service registry is sized), while consumers
-/// program against the [`crate::service::GoalsService`] trait it implements.
 pub struct GoalsPlugin {
     manifest: PluginManifest,
     service: Arc<RepositoryGoalsService>,

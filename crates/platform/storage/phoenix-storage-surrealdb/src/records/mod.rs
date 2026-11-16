@@ -1,5 +1,3 @@
-//! Shared persistence record types, owned by the single storage crate.
-
 mod pending_memory_proposal;
 pub use pending_memory_proposal::PendingMemoryProposal;
 

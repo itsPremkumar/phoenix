@@ -1,13 +1,3 @@
-//! Text-unit chunking.
-//!
-//! GraphRAG's "text units" and LightRAG's chunks are the same thing: the
-//! atomic passage an extraction reads and a retrieval returns as evidence.
-//! The chunker prefers paragraph boundaries, falls back to sentence
-//! boundaries, and never splits mid-word. Token counts are the usual
-//! words-times-four-thirds approximation — precise enough for budgeting
-//! without a tokenizer dependency.
-
-/// One text unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chunk {
     pub ordinal: usize,
@@ -15,12 +5,9 @@ pub struct Chunk {
     pub token_estimate: usize,
 }
 
-/// The default target size of one chunk, in approximate tokens.
 pub const DEFAULT_CHUNK_TOKENS: usize = 256;
-/// The default overlap between neighbouring chunks, in approximate tokens.
 pub const DEFAULT_CHUNK_OVERLAP: usize = 48;
 
-/// Split `text` into overlapping chunks of roughly `target_tokens` tokens.
 pub fn chunk_text(text: &str, target_tokens: usize, overlap_tokens: usize) -> Vec<Chunk> {
     let target_tokens = target_tokens.max(32);
     let overlap_tokens = overlap_tokens.min(target_tokens / 2);
@@ -41,7 +28,6 @@ pub fn chunk_text(text: &str, target_tokens: usize, overlap_tokens: usize) -> Ve
         for piece in pieces {
             let piece_words = count_words(&piece);
             if piece_words > target_words {
-                // A single piece over budget: flush, then split it by words.
                 flush(&mut chunks, &mut buffer, &mut buffer_words, overlap_words);
                 for part in split_by_words(&piece, target_words, overlap_words) {
                     chunks.push(part);
@@ -82,8 +68,6 @@ fn flush(
         return;
     }
     chunks.push(buffer.join("\n"));
-    // Carry the tail of the flushed buffer into the next chunk, so a fact that
-    // straddles a boundary appears whole in at least one chunk.
     let mut kept: Vec<String> = Vec::new();
     let mut kept_words = 0usize;
     let mut index = buffer.len();
@@ -169,7 +153,6 @@ mod tests {
             "expected many chunks, got {}",
             chunks.len()
         );
-        // No word is ever lost, including across boundaries.
         let joined = chunks
             .iter()
             .map(|c| c.text.as_str())
@@ -177,7 +160,6 @@ mod tests {
             .join(" ");
         assert!(joined.contains("word0"));
         assert!(joined.contains("word1999"));
-        // With overlap the tail of one chunk reappears at the head of the next.
         let tail_word = chunks[0]
             .text
             .split_whitespace()

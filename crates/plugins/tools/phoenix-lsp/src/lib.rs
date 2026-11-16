@@ -1,13 +1,3 @@
-//! Language server seam (phoenix.lsp).
-//!
-//! Navigation is a capability, not a subprocess: the tool keeps one stable schema
-//! and a provider answers it. Swapping a stdio language server for a remote one
-//! changes the provider, never the model-facing contract.
-//!
-//! With no provider registered the tool returns LSP_UNAVAILABLE instead of
-//! changing its schema, so a deployment that omits language servers still has a
-//! predictable tool list.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -19,29 +9,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-/// The service name.
 pub const LSP_SERVICE: &str = "lsp.service";
-/// The tool name.
 pub const LSP_TOOL: &str = "lsp";
-/// The structured error code for a missing provider.
 pub const UNAVAILABLE_CODE: &str = "LSP_UNAVAILABLE";
 
-/// What the caller wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LspOperation {
-    /// Where is this symbol defined.
     Definition,
-    /// Who references this symbol.
     References,
-    /// What does the language server say about this position.
     Hover,
-    /// Symbols in one file.
     Symbols,
 }
 
 impl LspOperation {
-    /// Parse a caller label.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "definition" => Self::Definition,
@@ -52,7 +33,6 @@ impl LspOperation {
         })
     }
 
-    /// A stable label.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Definition => "definition",
@@ -63,64 +43,44 @@ impl LspOperation {
     }
 }
 
-/// One source location.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspLocation {
-    /// File path.
     pub path: String,
-    /// One-based line.
     pub line: u32,
-    /// One-based column.
     pub column: u32,
 }
 
-/// One navigation query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspQueryRequest {
-    /// Operation.
     pub operation: LspOperation,
-    /// File path.
     pub path: String,
-    /// One-based line.
     pub line: u32,
-    /// One-based column.
     pub column: u32,
 }
 
-/// The provider's answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspQueryResult {
-    /// Locations, for definition and references.
     #[serde(default)]
     pub locations: Vec<LspLocation>,
-    /// Text, for hover and symbols.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
 }
 
-/// Why a query failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum LspError {
-    /// No provider is selected.
     #[error("LSP_UNAVAILABLE: no language server provider is registered")]
     Unavailable,
-    /// The named provider does not exist.
     #[error("LSP_UNAVAILABLE: provider {0} is not registered")]
     UnknownProvider(String),
-    /// The provider failed.
     #[error("language server query failed: {0}")]
     Query(String),
 }
 
-/// A language server provider.
 pub trait LspProvider: Send + Sync {
-    /// Provider name.
     fn name(&self) -> &str;
-    /// Answer one query.
     fn query(&self, request: &LspQueryRequest) -> Result<LspQueryResult, LspError>;
 }
 
-/// The provider registry.
 #[derive(Default)]
 pub struct LspService {
     providers: Mutex<BTreeMap<String, std::sync::Arc<dyn LspProvider>>>,
@@ -134,12 +94,10 @@ impl std::fmt::Debug for LspService {
 }
 
 impl LspService {
-    /// Build an empty service.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register one provider.
     pub fn register(&self, provider: std::sync::Arc<dyn LspProvider>) -> Result<(), LspError> {
         let name = provider.name().to_string();
         let mut providers = self
@@ -155,7 +113,6 @@ impl LspService {
         Ok(())
     }
 
-    /// Select the active provider.
     pub fn select(&self, name: &str) -> Result<(), LspError> {
         let providers = self
             .providers
@@ -171,7 +128,6 @@ impl LspService {
         Ok(())
     }
 
-    /// The active provider name.
     pub fn active_name(&self) -> Option<String> {
         self.active
             .lock()
@@ -179,7 +135,6 @@ impl LspService {
             .clone()
     }
 
-    /// Answer one query through the active provider.
     pub fn query(&self, request: &LspQueryRequest) -> Result<LspQueryResult, LspError> {
         let active = self.active_name().ok_or(LspError::Unavailable)?;
         let providers = self
@@ -193,13 +148,11 @@ impl LspService {
     }
 }
 
-/// The tool.
 pub struct LspTool {
     service: std::sync::Arc<LspService>,
 }
 
 impl LspTool {
-    /// Build the tool.
     pub fn new(service: std::sync::Arc<LspService>) -> Self {
         Self { service }
     }
@@ -278,17 +231,14 @@ impl PhoenixTool for LspTool {
     }
 }
 
-/// The plugin (phoenix.lsp).
 pub struct LspPlugin {
     manifest: PluginManifest,
     service: std::sync::Arc<LspService>,
 }
 
 impl LspPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.lsp";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("tools", "lsp"));
@@ -306,7 +256,6 @@ impl LspPlugin {
         }
     }
 
-    /// The shared service.
     pub fn service(&self) -> std::sync::Arc<LspService> {
         self.service.clone()
     }

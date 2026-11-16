@@ -1,239 +1,83 @@
-//! The Phoenix schema, expressed in SurrealQL.
-//!
-//! This module is the single definition of what Phoenix's SurrealDB data looks like,
-//! and it is the *only* place a table or an index is declared. Everything else in this
-//! crate reads these names.
-//!
-//! # How the schema is organised
-//!
-//! Phoenix's data falls into four groups, and each gets the SurrealDB feature that
-//! suits it best rather than being forced into one shape.
-//!
-//! | Group | Tables | SurrealDB feature it uses |
-//! |---|---|---|
-//! | The durable record | `memory_item`, `thread`, `message`, `run`, `goal`, `task`, … | `DEFINE TABLE … SCHEMAFULL` with `DEFINE FIELD … TYPE` and `ASSERT` |
-//! | The knowledge graph | `memory_rel` | Record links and `RELATE`, so the graph is a first-class traversal rather than a join |
-//! | The derived indexes | `memory_vector` | A separate table carrying the HNSW index, so the embedding model can change without touching the record |
-//! | The event journal | `run_event`, `audit_event` | `CHANGEFEED`, so a change can be replayed by versionstamp rather than by re-reading a table |
-//!
-//! # Two rules the schema follows
-//!
-//! 1. **A record's identity is a string Phoenix already has.** Phoenix uses UUIDs
-//!    everywhere, so the record id is `table:uuid` and no id is ever re-minted.
-//! 2. **The vector lives apart from the record.** The record is authoritative; the
-//!    vector is derived and can be rebuilt. This is the same rule Phoenix already
-//!    applies to its full-text index, and it is why `memory_vector` can carry a
-//!    `HNSW` index at a fixed dimension without the record being coupled to an
-//!    embedding model.
-//!
-//! # Idempotence
-//!
-//! Every statement is written so that applying the schema to an existing database is a
-//! no-op. `apply_schema` is called on every open, so it must never destroy data.
-//!
-//! The cost of that guarantee is that `IF NOT EXISTS` also means a *changed* definition
-//! never reaches a datastore that already has the old one. Editing an event, a field or
-//! an index here changes new datastores only. A change to an existing definition needs
-//! an explicit `DEFINE … OVERWRITE` (or a `REMOVE` followed by a `DEFINE`) applied once
-//! by a migration, and the migration must be recorded so that it does not run twice.
-//! Until that migration mechanism exists, treat this file as append-only: add
-//! definitions freely, and change an existing one only alongside a migration.
-//!
-//! # Record ids
-//!
-//! Phoenix's identifiers are UUIDs, and a UUID contains hyphens. A hyphen is also
-//! SurrealQL's graph arrow, so `memory_item:6f1c…-…` does not parse: the parser reads
-//! the hyphen as the start of a relation. The escape is `⟨…⟩` or backticks.
-//!
-//! **The implementation therefore never writes a record id into a query string.** It
-//! uses the SDK's typed entry points, `db.create((table, id))` and
-//! `db.upsert((table, id))`, and the `RecordId` type, all of which escape correctly. A
-//! hand-built SurrealQL string with an interpolated id is a bug waiting to happen.
-
-/// The vector dimension Phoenix's local embedder produces.
-///
-/// The hashing embedder defaults to 384 dimensions, and the HNSW index is declared at
-/// that size. A different embedding model is a different deployment and gets its own
-/// index.
 pub const EMBEDDING_DIMENSION: usize = 384;
 
-/// Phoenix's current SurrealDB schema revision. Increment when an explicit
-/// migration changes an already-created definition; additive `IF NOT EXISTS`
-/// changes remain compatible with existing databases.
 pub const SCHEMA_REVISION: u32 = 1;
 
-/// The record id of a memory record.
 pub const MEMORY_TABLE: &str = "memory_item";
-/// The table carrying the derived vectors.
 pub const MEMORY_VECTOR_TABLE: &str = "memory_vector";
-/// The table carrying the knowledge-graph edges.
 pub const MEMORY_RELATION_TABLE: &str = "memory_rel";
-/// The table carrying a retrieval trace.
 pub const MEMORY_TRACE_TABLE: &str = "memory_recall_trace";
-/// The table carrying a pending consolidation proposal.
 pub const MEMORY_PROPOSAL_TABLE: &str = "memory_proposal";
-/// The table carrying a detected contradiction.
 pub const MEMORY_CONFLICT_TABLE: &str = "memory_conflict";
-/// The trace-layer relation (`session -> recalled -> memory_item`): one retrieval
-/// event, recorded as a graph edge the ranker and the decay job can count. Part of
-/// the agent-memory substrate (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §2.2).
 pub const MEMORY_RECALLED_EDGE_TABLE: &str = "recalled";
-/// The reconciliation relation (`memory_item -> uncertain_about -> memory_item`):
-/// an uncertainty record's edge to each of the conflicting assertions it links.
-/// Part of the agent-memory substrate (plan §2.3, the reconciliation pillar).
 pub const MEMORY_UNCERTAIN_EDGE_TABLE: &str = "uncertain_about";
-/// The substrate's association relation (`memory_item -> linked_to ->
-/// memory_item`, plan §2.2): the `elaborates`/`contradicts`/`supports`/
-/// `derives_from` edges the substrate recall walks as its graph signal.
 pub const MEMORY_LINKED_EDGE_TABLE: &str = "linked_to";
-/// The substrate's corroboration provenance relation (`memory_item ->
-/// corroborated_by -> memory_item`, plan §2.3): one edge per corroborating
-/// agent's provenance record, carrying `by_agent` — corroboration is never a
-/// merge, so the provenance stays countable per distinct agent.
 pub const MEMORY_CORROBORATION_EDGE_TABLE: &str = "corroborated_by";
-/// The trace-layer endpoint table for retrieval sessions. It stays intentionally
-/// empty: the `recalled` relation only needs the table to exist so the engine can
-/// type the edge's `in` ids; a session record itself is never written.
 pub const SESSION_TABLE: &str = "session";
-/// The table carrying a pending consolidation plan and its review state.
 pub const MEMORY_CONSOLIDATION_TABLE: &str = "memory_consolidation";
-/// The table holding engine and schema metadata.
 pub const META_TABLE: &str = "phoenix_meta";
-/// The cross-session presence registry.
 pub const SESSION_PEER_TABLE: &str = "session_peer";
-/// Durable messages exchanged between Phoenix sessions.
 pub const SESSION_MESSAGE_TABLE: &str = "session_message";
-/// User-owned Phoenix projects.
 pub const PROJECT_TABLE: &str = "phoenix_project";
-/// Owner-scoped installation identities participating in the peer network.
 pub const PEER_IDENTITY_TABLE: &str = "phoenix_peer_identity";
-/// Owner-scoped single-use peer invitations.
 pub const PEER_INVITE_TABLE: &str = "phoenix_peer_invite";
-/// Owner-scoped peer pairing state.
 pub const PEER_PAIRING_TABLE: &str = "phoenix_peer_pairing";
-/// Owner-scoped message delivery receipts.
 pub const PEER_RECEIPT_TABLE: &str = "phoenix_peer_receipt";
-/// Durable feedback evidence collected by the learning endpoints.
 pub const LEARNING_FEEDBACK_TABLE: &str = "learning_feedback";
-/// Deterministic tool decision cache.
 pub const LEARNING_DECISION_TABLE: &str = "learning_decision";
-/// Legacy key/value beliefs exposed by the learning endpoints.
 pub const LEARNING_BELIEF_TABLE: &str = "learning_belief";
 
-// ---- the cognition superstructure (see docs/MEMORY_MATRIX_PLAN.md) -------
-/// The bi-temporal entity knowledge graph: entity nodes.
 pub const MEMORY_ENTITY_TABLE: &str = "memory_entity";
-/// The bi-temporal entity knowledge graph: typed fact edges between entities.
 pub const MEMORY_FACT_TABLE: &str = "memory_fact";
-/// The reflection tree grown from consolidated episodes.
 pub const MEMORY_REFLECTION_TABLE: &str = "memory_reflection";
-/// A label-propagation community over the fact graph.
 pub const MEMORY_COMMUNITY_TABLE: &str = "memory_community";
-/// A distilled entity/user/bot/project profile.
 pub const MEMORY_PROFILE_TABLE: &str = "memory_profile";
-/// One agent's current affect (mood) state.
 pub const MEMORY_AFFECT_TABLE: &str = "memory_affect_state";
-/// A swarm's shared blackboard.
 pub const MEMORY_BLACKBOARD_TABLE: &str = "memory_blackboard";
-/// Per-strategy retrieval bandit statistics.
 pub const MEMORY_BANDIT_TABLE: &str = "memory_bandit";
-/// Usefulness feedback for one recall trace.
 pub const MEMORY_FEEDBACK_TABLE: &str = "memory_recall_feedback";
-/// A known unknown: something the agent knows it does not know.
 pub const MEMORY_UNKNOWN_TABLE: &str = "memory_unknown";
-/// A fired prospective-memory cue match.
 pub const MEMORY_CUE_HIT_TABLE: &str = "memory_cue_hit";
-/// A durable snapshot of the in-process sensory ring buffer.
 pub const MEMORY_SENSORY_TABLE: &str = "memory_sensory_snapshot";
-/// One page of an agent's paged working set.
 pub const MEMORY_WORKING_PAGE_TABLE: &str = "memory_working_page";
-/// A memory snapshot handed from one agent to another.
 pub const MEMORY_HANDOFF_TABLE: &str = "memory_handoff";
-/// The Voyager-style procedural skill library (phase 2).
 pub const MEMORY_SKILL_TABLE: &str = "memory_skill";
-/// Multi-resolution summary tree nodes (phase 2).
 pub const MEMORY_HIERARCHY_TABLE: &str = "memory_hierarchy";
-/// Theory-of-mind models between agents (phase 2).
 pub const MEMORY_AGENT_MODEL_TABLE: &str = "memory_agent_model";
-/// The confidence-calibration ledger (phase 2).
 pub const MEMORY_CALIBRATION_TABLE: &str = "memory_calibration";
-/// The fact-invalidation audit sink written by the schema event (phase 2).
 pub const MEMORY_FACT_EVENT_TABLE: &str = "memory_fact_event";
-/// The owner-scoped parametric registry: model/version/training provenance, kept
-/// explicitly apart from retrievable records so Phoenix never queries learned
-/// weights as if they were ordinary rows (roadmap §4.3).
 pub const MEMORY_PARAMETRIC_REGISTRY_TABLE: &str = "memory_parametric_registry";
 
-// ---------------------------------------------------------- the graph engine
-//
-// The Phoenix Graph Engine (see `GRAPH_ENGINEERING.md`) stores every stage of
-// graph engineering here: documents, text-unit chunks, entities, bi-temporal
-// relations, claims, communities and retrieval traces. Vectors live apart
-// from their records, in the derived `graph_*_vec` tables, per the schema's
-// standing rule.
-
-/// An ingested source document.
 pub const GRAPH_DOCUMENT_TABLE: &str = "graph_document";
-/// A text unit — the atomic chunk an extraction reads.
 pub const GRAPH_CHUNK_TABLE: &str = "graph_chunk";
-/// The derived vector table over chunk text.
 pub const GRAPH_CHUNK_VECTOR_TABLE: &str = "graph_chunk_vec";
-/// A knowledge-graph entity (node).
 pub const GRAPH_ENTITY_TABLE: &str = "graph_entity";
-/// The derived vector table over entity name + description.
 pub const GRAPH_ENTITY_VECTOR_TABLE: &str = "graph_entity_vec";
-/// A knowledge-graph relation (edge), a SurrealDB relation table.
 pub const GRAPH_RELATION_TABLE: &str = "graph_rel";
-/// The derived vector table over relation facts.
 pub const GRAPH_RELATION_VECTOR_TABLE: &str = "graph_rel_vec";
-/// A claim (GraphRAG covariate) attached to the graph.
 pub const GRAPH_CLAIM_TABLE: &str = "graph_claim";
-/// Episode provenance: which chunk mentions which entity.
 pub const GRAPH_MENTION_TABLE: &str = "graph_mentions";
-/// A Leiden community at one level of the hierarchy.
 pub const GRAPH_COMMUNITY_TABLE: &str = "graph_community";
-/// Community membership, a SurrealDB relation table.
 pub const GRAPH_MEMBER_TABLE: &str = "graph_member";
-/// The retrieval audit trail.
 pub const GRAPH_TRACE_TABLE: &str = "graph_query_trace";
 
-/// The analyzer used by the memory and session full-text indexes.
-///
-/// `blank` and `class` tokenize on whitespace and on word classes, and `lowercase` and
-/// `ascii` fold case. The analyzer definitions are centralized here and compiled
-/// against the workspace-pinned SurrealDB 4 engine; the CJK tokenizers are behind the
-/// crate's `cjk` feature and are used by the session index, where the corpus is mixed script.
 pub const ANALYZER: &str = "phoenix_prose";
 
-/// The statements that create the schema, in dependency order.
-///
-/// The order matters: a table must exist before a field or an index refers to it.
 pub const SCHEMA: &[&str] = &[
-    // ---------------------------------------------------------------- analyzers
     r#"
     DEFINE ANALYZER IF NOT EXISTS phoenix_prose
         TOKENIZERS blank, class
         FILTERS lowercase, ascii
     "#,
-    // The stem-matching analyzer behind the hybrid recall's full-text half
-    // (`crates/platform/storage/phoenix-storage-surrealdb/src/recall.rs`). It shares
-    // the prose tokenizers but stems each token with Snowball, so `recalling` and
-    // `recalled` both hit `recall` under BM25. English is the corpus language of the
-    // memory content the recall serves today; a different corpus language is a new
-    // analyzer, not a change to this one (analyzers are append-only like the rest of
-    // the schema).
     r#"
     DEFINE ANALYZER IF NOT EXISTS memory_text_analyzer
         TOKENIZERS blank, class
         FILTERS lowercase, snowball(english)
     "#,
-    // ------------------------------------------------------------------- meta
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_meta SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS key ON TABLE phoenix_meta TYPE string;
     DEFINE FIELD IF NOT EXISTS value ON TABLE phoenix_meta TYPE option<string>;
     "#,
-    // ---------------------------------------------- cross-session messaging
     r#"
     DEFINE TABLE IF NOT EXISTS session_peer SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE session_peer TYPE string;
@@ -264,7 +108,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS session_message_inbox ON TABLE session_message COLUMNS to_session_id, created_at;
     DEFINE INDEX IF NOT EXISTS session_message_status ON TABLE session_message COLUMNS to_session_id, status;
     "#,
-    // Additive owner scoping and model-history receipts for existing inboxes.
     r#"
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_peer TYPE string DEFAULT 'local-user';
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_message TYPE string DEFAULT 'local-user';
@@ -273,7 +116,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX OVERWRITE session_peer_name ON TABLE session_peer COLUMNS owner_id, name UNIQUE;
     DEFINE INDEX IF NOT EXISTS session_message_owner_inbox ON TABLE session_message COLUMNS owner_id, to_session_id, status;
     "#,
-    // ------------------------------------------------------------- projects
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_project SCHEMAFULL CHANGEFEED 30d;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project TYPE string;
@@ -292,7 +134,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS phoenix_project_owner_name ON TABLE phoenix_project COLUMNS owner_id, name UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_project_owner_created ON TABLE phoenix_project COLUMNS owner_id, created_at;
     "#,
-    // -------------------------------------------------------------- peer network
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_peer_identity SCHEMAFULL CHANGEFEED 30d;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_identity TYPE string;
@@ -342,7 +183,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_peer_receipt TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS phoenix_peer_receipt_owner_message_peer ON TABLE phoenix_peer_receipt COLUMNS owner_id, message_id, to_peer_id UNIQUE;
     "#,
-    // ---------------------------------------------------------- memory records
     r#"
     DEFINE TABLE IF NOT EXISTS memory_item SCHEMAFULL
         CHANGEFEED 7d
@@ -401,8 +241,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS search_text ON TABLE memory_item TYPE string
         VALUE string::concat(content, ' ', summary, ' ', array::join(tags, ' '));
     "#,
-    // Cognitive memory tiers are canonical Phoenix records with tier-specific
-    // fields. Keep their source tables and identities intact during migration.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_episodic SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_episodic TYPE string;
@@ -492,7 +330,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_prospective_scope ON TABLE memory_prospective FIELDS owner_id, scope, state;
     DEFINE INDEX IF NOT EXISTS memory_prospective_proactive_due_v2 ON TABLE memory_prospective FIELDS owner_id, state, due_at;
     "#,
-    // The full-text index over the record's prose.
     r#"
     DEFINE INDEX IF NOT EXISTS memory_item_fts
         ON TABLE memory_item
@@ -501,26 +338,12 @@ pub const SCHEMA: &[&str] = &[
         BM25
         HIGHLIGHTS;
     "#,
-    // The scope and type indexes, for the tree view and the typed listings.
     r#"
     DEFINE INDEX IF NOT EXISTS memory_item_scope ON TABLE memory_item FIELDS scope, memory_type;
     DEFINE INDEX IF NOT EXISTS memory_item_owner ON TABLE memory_item FIELDS owner_id;
     DEFINE INDEX IF NOT EXISTS memory_item_key ON TABLE memory_item FIELDS scope, key;
     DEFINE INDEX IF NOT EXISTS memory_item_expiry ON TABLE memory_item FIELDS expires_at;
     "#,
-    // The hybrid recall's own full-text half (`src/recall.rs`, integration plan §4
-    // Play 1 + Play 7). It is a *second* search index, deliberately distinct from
-    // `memory_item_fts` above: that one ranks `search_text` (content + summary +
-    // tags) with the `phoenix_prose` analyzer for the RRF recall, this one ranks the
-    // record's `content` alone with the stemming `memory_text_analyzer`, so the two
-    // recalls rank different corpora with different tokenizers and never pick up each
-    // other's index. The match predicate `content @0@ $q` in the recall resolves to
-    // this index because it is the only full-text index on `content`.
-    //
-    // `project` is the additive half of the workspace/project tenancy stamp the
-    // recall filters on. Records written before the stamp exist carry `NONE`, which
-    // the recall's `($project = NONE OR project = $project)` predicate treats as
-    // "unfiltered", so legacy records stay readable.
     r#"
     DEFINE FIELD IF NOT EXISTS project ON TABLE memory_item TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS memory_item_text_search
@@ -529,40 +352,6 @@ pub const SCHEMA: &[&str] = &[
         FULLTEXT ANALYZER memory_text_analyzer
         BM25;
     "#,
-    // ----------------------------- the agent-memory substrate (plan M1) -------
-    //
-    // `docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §2: the canonical record is the
-    // EXISTING `memory_item` table, extended in place with the Agent-Memory pillar /
-    // category / tri-temporal model. Every addition is `IF NOT EXISTS` idempotent, so
-    // a datastore created before this block keeps working untouched:
-    //
-    // * `pillar`   — the trust stream the record belongs to (SurrealDB's five
-    //   pillars). Legacy rows carry NONE, which the recall treats as "unclassified"
-    //   rather than as a filter miss.
-    // * `category` — the canonical memory category (episodic|identity|knowledge|
-    //   context|instructions|uncertainty). `uncertainty` is the reconciliation
-    //   category: a conflict is *stored*, never silently blended (plan §2.3).
-    // * `trust`    — the stream trust weight the plan's recall blend consumes.
-    // * `confidence` already exists on this table (`number DEFAULT 0` with a
-    //   `0..=1` ASSERT); the substrate keeps it and its calibration floor is applied
-    //   by the writer (`crate::memory_substrate`), which always stamps the value
-    //   explicitly — so no `OVERWRITE` of the existing definition is needed.
-    // * `asserted_at` / `valid_until` — the remaining tri-temporal stamps. They use
-    //   this table's house datetime type (like `valid_from`/`valid_to` already on
-    //   the table) so the engine compares them against `time::now()` natively; the
-    //   API layer in `crate::memory_substrate` speaks RFC3339 strings and parses
-    //   them at the boundary. `valid_from` already exists (datetime) and is reused.
-    // * `supersedes` — the forward tri-temporal chain (new record -> the record it
-    //   replaces). The existing `superseded_by` string stays the backward pointer;
-    //   writers keep both in step.
-    // * `source_span` — the verbatim episodic span (plan §2.1).
-    // * `about` — the optional subject key reconciliation matches on (plan §2.3:
-    //   "same subject, different content").
-    //
-    // The lifecycle `state` enum gains the two substrate states: `uncertain` (the
-    // calibration gate / reconciliation records) and `forgotten` (the soft forget:
-    // a record is never deleted, plan §2.4 Forgetter). The `OVERWRITE` only
-    // *extends* the allowed set — every previously valid state stays valid.
     r#"
     DEFINE FIELD IF NOT EXISTS pillar ON TABLE memory_item TYPE string DEFAULT 'experiential'
         ASSERT $value IN [
@@ -591,21 +380,12 @@ pub const SCHEMA: &[&str] = &[
             'uncertain','forgotten','derived'
         ];
     "#,
-    // The substrate read paths: the pillar/category/state composite behind the
-    // recall's substrate filters, and the `valid_until` index behind the
-    // "what is still true" predicate. Reversible with REMOVE INDEX IF EXISTS.
     r#"
     DEFINE INDEX IF NOT EXISTS memory_item_substrate
         ON TABLE memory_item FIELDS owner_id, pillar, category, state;
     DEFINE INDEX IF NOT EXISTS memory_item_valid_until
         ON TABLE memory_item FIELDS valid_until;
     "#,
-    // The trace layer (plan §2.2): retrievals are graph edges, not log lines.
-    // `session -> recalled -> memory_item` carries the query text, the hit's rank
-    // and the moment; the count of a record's recent incoming edges is its
-    // reinforcement signal, and the count of records with none past their half-life
-    // is the Forgetter job's decay input. The `session` table is defined only so the
-    // relation's `in` endpoint is typed; sessions themselves are not stored here.
     r#"
     DEFINE TABLE IF NOT EXISTS session SCHEMAFULL PERMISSIONS NONE;
     DEFINE TABLE IF NOT EXISTS recalled TYPE RELATION IN session OUT memory_item
@@ -618,9 +398,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS recalled_out ON TABLE recalled FIELDS out, at;
     DEFINE INDEX IF NOT EXISTS recalled_in ON TABLE recalled FIELDS in;
     "#,
-    // Reconciliation edges (plan §2.3): an uncertainty record points at EACH of the
-    // conflicting assertions it links (`supersedes` stays NONE on it — a conflict
-    // replaces nothing).
     r#"
     DEFINE TABLE IF NOT EXISTS uncertain_about TYPE RELATION IN memory_item OUT memory_item
         PERMISSIONS NONE;
@@ -630,7 +407,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS uncertain_about_out ON TABLE uncertain_about FIELDS out;
     DEFINE INDEX IF NOT EXISTS uncertain_about_in ON TABLE uncertain_about FIELDS in;
     "#,
-    // ------------------------------------------------------- the vector table
     r#"
     DEFINE TABLE IF NOT EXISTS memory_vector SCHEMAFULL
         CHANGEFEED 7d
@@ -650,11 +426,6 @@ pub const SCHEMA: &[&str] = &[
         FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // -------------------------------------------------- the knowledge graph
-    //
-    // The edge table is a native SurrealDB relation with typed endpoints. It remains
-    // schemaless so SurrealDB owns `in` and `out`, while Phoenix declares its edge
-    // properties normally.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_rel TYPE RELATION IN memory_item OUT memory_item;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_rel TYPE string DEFAULT 'related';
@@ -670,7 +441,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_rel_out ON TABLE memory_rel FIELDS out, kind;
     DEFINE INDEX IF NOT EXISTS memory_rel_in ON TABLE memory_rel FIELDS in, kind;
     "#,
-    // ------------------------------------------------------ retrieval traces
     r#"
     DEFINE TABLE IF NOT EXISTS memory_recall_trace SCHEMAFULL
         CHANGEFEED 3d
@@ -692,7 +462,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_recall_trace_scope ON TABLE memory_recall_trace FIELDS scope;
     DEFINE INDEX IF NOT EXISTS memory_recall_trace_created ON TABLE memory_recall_trace FIELDS created_at;
     "#,
-    // ------------------------------------------------- consolidation proposals
     r#"
     DEFINE TABLE IF NOT EXISTS memory_proposal SCHEMAFULL
         PERMISSIONS NONE;
@@ -710,7 +479,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_proposal TYPE datetime;
     DEFINE FIELD IF NOT EXISTS proposal_json ON TABLE memory_proposal TYPE option<string>;
     "#,
-    // ---------------------------------------------------------- contradictions
     r#"
     DEFINE TABLE IF NOT EXISTS memory_conflict SCHEMAFULL
         PERMISSIONS NONE;
@@ -734,7 +502,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_conflict_scope_status ON TABLE memory_conflict FIELDS scope, status;
     DEFINE INDEX IF NOT EXISTS memory_conflict_owner_scope ON TABLE memory_conflict FIELDS owner_id, scope;
     "#,
-    // ------------------------------------------------ consolidation lifecycle
     r#"
     DEFINE TABLE IF NOT EXISTS memory_consolidation SCHEMAFULL
         PERMISSIONS NONE;
@@ -771,9 +538,6 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_consolidation_event_scope
         ON TABLE memory_consolidation_event FIELDS scope, created_at;
     "#,
-    // ------------------------------------------------------ memory policy data
-    // These Phoenix-specific records use SurrealDB's native typed tables and indexes.
-    // Rust owns policy decisions; the database remains authoritative for storage.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_preference SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS preference_id ON TABLE memory_preference TYPE string;
@@ -894,19 +658,7 @@ pub const SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// The cognition superstructure: the bi-temporal knowledge graph, the reflection
-/// tree, communities, profiles, the swarm blackboard, the retrieval bandit, the
-/// affect state, the metamemory registry and the handoff/working/sensory stores.
-///
-/// Everything here follows the storage rule: SurrealDB is the authoritative store.
-/// The algorithms Phoenix runs over these tables (personalized PageRank, community
-/// detection, the bandit, the decay schedulers) live in `phoenix-cognition` because
-/// SurrealQL cannot express them; the *state* they produce is always written back
-/// into these tables.
 pub const COGNITION_SCHEMA: &[&str] = &[
-    // ------------------------------------------------------------ functions
-    // The decay and scoring math runs inside the engine so a rerank crosses the
-    // wire once. All four are pure; Phoenix passes its own weights and clocks.
     r#"
     DEFINE FUNCTION IF NOT EXISTS fn::memory::recency($observed: datetime, $half_life_days: number) {
         RETURN math::pow(0.5, (time::unix(time::now()) - time::unix($observed)) / 86400.0 / $half_life_days);
@@ -927,7 +679,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         RETURN $score * (1.0 - $bias + $bias * (1.0 - math::abs($item_valence - $mood_valence) / 2.0));
     };
     "#,
-    // --------------------------------------------------- entity knowledge graph
     r#"
     DEFINE TABLE IF NOT EXISTS memory_entity SCHEMAFULL
         CHANGEFEED 30d
@@ -961,10 +712,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_entity FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // The fact edge: a bi-temporal assertion between two entities. Event time is
-    // `t_valid`/`t_invalid` (when the fact was true in the world); ingestion time is
-    // `observed_at` (when the agent learned it). A fact is never deleted: it is
-    // invalidated, so the graph keeps its history.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_fact TYPE RELATION IN memory_entity OUT memory_entity SCHEMAFULL
         CHANGEFEED 30d
@@ -989,7 +736,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_fact_tvalid ON TABLE memory_fact FIELDS t_valid;
     DEFINE INDEX IF NOT EXISTS memory_fact_scope ON TABLE memory_fact FIELDS owner_id, scope;
     "#,
-    // --------------------------------------------------------- reflection tree
     r#"
     DEFINE TABLE IF NOT EXISTS memory_reflection SCHEMAFULL
         CHANGEFEED 30d
@@ -1017,7 +763,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_reflection FIELDS statement
         FULLTEXT ANALYZER phoenix_prose BM25;
     "#,
-    // ------------------------------------------------------------- communities
     r#"
     DEFINE TABLE IF NOT EXISTS memory_community SCHEMAFULL
         CHANGEFEED 30d
@@ -1034,7 +779,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS computed_at ON TABLE memory_community TYPE datetime;
     DEFINE INDEX IF NOT EXISTS memory_community_scope ON TABLE memory_community FIELDS owner_id, scope, computed_at;
     "#,
-    // ---------------------------------------------------------------- profiles
     r#"
     DEFINE TABLE IF NOT EXISTS memory_profile SCHEMAFULL
         CHANGEFEED 30d
@@ -1061,7 +805,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_profile FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // ------------------------------------------------------------ affect state
     r#"
     DEFINE TABLE IF NOT EXISTS memory_affect_state SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_affect_state TYPE string;
@@ -1078,7 +821,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_affect_state TYPE datetime;
     DEFINE INDEX IF NOT EXISTS memory_affect_agent ON TABLE memory_affect_state FIELDS owner_id, agent_id UNIQUE;
     "#,
-    // ---------------------------------------------------------- swarm blackboard
     r#"
     DEFINE TABLE IF NOT EXISTS memory_blackboard SCHEMAFULL
         CHANGEFEED 30d
@@ -1110,7 +852,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_blackboard FIELDS content
         FULLTEXT ANALYZER phoenix_prose BM25;
     "#,
-    // --------------------------------------------------- agent coordination board
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_board_message SCHEMAFULL
         CHANGEFEED 30d
@@ -1131,7 +872,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS phoenix_board_message_task ON TABLE phoenix_board_message FIELDS task_id;
     DEFINE INDEX IF NOT EXISTS phoenix_board_message_created ON TABLE phoenix_board_message FIELDS created_at;
     "#,
-    // -------------------------------------------------------- retrieval bandit
     r#"
     DEFINE TABLE IF NOT EXISTS memory_bandit SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_bandit TYPE string;
@@ -1160,7 +900,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_recall_feedback_trace ON TABLE memory_recall_feedback FIELDS trace_id;
     DEFINE INDEX IF NOT EXISTS memory_recall_feedback_scope ON TABLE memory_recall_feedback FIELDS owner_id, scope, created_at;
     "#,
-    // -------------------------------------------------------------- metamemory
     r#"
     DEFINE TABLE IF NOT EXISTS memory_unknown SCHEMAFULL
         CHANGEFEED 30d
@@ -1181,7 +920,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_unknown TYPE datetime;
     DEFINE INDEX IF NOT EXISTS memory_unknown_state ON TABLE memory_unknown FIELDS owner_id, scope, state;
     "#,
-    // ------------------------------------------------------- prospective cues
     r#"
     DEFINE TABLE IF NOT EXISTS memory_cue_hit SCHEMAFULL
         CHANGEFEED 7d
@@ -1199,7 +937,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_cue_hit_prospective ON TABLE memory_cue_hit FIELDS prospective_id;
     DEFINE INDEX IF NOT EXISTS memory_cue_hit_scope ON TABLE memory_cue_hit FIELDS owner_id, scope, matched_at;
     "#,
-    // --------------------------------------------- sensory snapshot / working pages
     r#"
     DEFINE TABLE IF NOT EXISTS memory_sensory_snapshot SCHEMAFULL
         CHANGEFEED 7d
@@ -1231,7 +968,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_working_page_task
         ON TABLE memory_working_page FIELDS owner_id, agent_id, task_id, page_no UNIQUE;
     "#,
-    // ------------------------------------------------------------- handoffs
     r#"
     DEFINE TABLE IF NOT EXISTS memory_handoff SCHEMAFULL
         CHANGEFEED 30d
@@ -1251,10 +987,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_handoff_to ON TABLE memory_handoff FIELDS to_agent, state;
     DEFINE INDEX IF NOT EXISTS memory_handoff_scope ON TABLE memory_handoff FIELDS owner_id, scope, created_at;
     "#,
-    // ------------------------------------------- phase 2: the skill library
-    // Voyager-style procedural memory: skills move candidate -> active -> retired
-    // driven by their own outcome ledger, and are looked up by BM25 over the
-    // name/description and by HNSW over the description embedding.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_skill SCHEMAFULL
         CHANGEFEED 30d
@@ -1285,9 +1017,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_skill FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // ------------------------------------ phase 2: multi-resolution summaries
-    // L0 episodes -> L1 window rollups -> L2 thread -> L3 lifetime distillation.
-    // Recall prefers the highest resolution that fits the remaining budget.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_hierarchy SCHEMAFULL
         CHANGEFEED 30d
@@ -1314,9 +1043,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_hierarchy FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // ------------------------------------ phase 2: theory-of-mind agent models
-    // One agent's model of another: a trust EMA over a reliability ledger, so a
-    // swarm's routing decisions are grounded in observed collaboration history.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_agent_model SCHEMAFULL
         CHANGEFEED 30d
@@ -1340,9 +1066,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_agent_model_trust
         ON TABLE memory_agent_model FIELDS owner_id, scope, trust;
     "#,
-    // ------------------------------------- phase 2: the calibration ledger
-    // Predicted confidence vs observed outcome, per row: the running Brier mean
-    // is the agent's calibration score, not a spot check.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_calibration SCHEMAFULL
         CHANGEFEED 30d
@@ -1361,10 +1084,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE memory_calibration TYPE option<datetime>;
     DEFINE INDEX IF NOT EXISTS memory_calibration_kind ON TABLE memory_calibration FIELDS owner_id, scope, kind, created_at;
     "#,
-    // ---------------------------------- phase 2: the invalidation audit sink
-    // The DEFINE EVENT below writes here when a fact's t_invalid transitions
-    // from NONE: invalidation history as an emitted event, not a polling sweep.
-    // The event writes to a different table, so it cannot re-trigger itself.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_fact_event SCHEMAFULL
         CHANGEFEED 30d
@@ -1395,11 +1114,6 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// The statements that create the transactional core.
-///
-/// The core is the part of Phoenix that must not lose a write and must not let two
-/// workers claim the same thing. In SurrealDB that is enforced with record links and
-/// `ON DELETE CASCADE`, not with a hand-written trigger.
 pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE TABLE IF NOT EXISTS expert_catalog SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
@@ -1647,8 +1361,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS scheduled_job_due ON TABLE scheduled_job FIELDS state, next_run_at;
     DEFINE INDEX IF NOT EXISTS scheduled_job_owner ON TABLE scheduled_job FIELDS owner_id;
     "#,
-    // Cron API jobs are distinct from the unattended scheduled-job task table.
-    // Both tables are owner scoped, and their run ledgers are deleted with the job.
     r#"
     DEFINE TABLE IF NOT EXISTS cron_job SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE cron_job TYPE string;
@@ -1702,9 +1414,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS scheduled_run_job_started
         ON TABLE scheduled_run FIELDS job_id, started_at;
     "#,
-    // Authentication records are native SurrealDB records too. Credential material
-    // is limited to the Argon2id password hash and keyed token hashes already used
-    // by Phoenix; raw session and PAT secrets are never persisted.
     r#"
     DEFINE TABLE IF NOT EXISTS auth_user SCHEMAFULL
         CHANGEFEED 30d
@@ -1793,7 +1502,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE queued_message TYPE datetime;
     DEFINE INDEX IF NOT EXISTS queued_message_thread_order ON TABLE queued_message FIELDS thread_id, created_at, record_id;
     "#,
-    // Archived model context windows and their verbatim message snapshots.
     r#"
     DEFINE TABLE IF NOT EXISTS context_window SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE context_window TYPE string;
@@ -2012,7 +1720,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS task_goal ON TABLE task FIELDS goal_id;
     DEFINE INDEX IF NOT EXISTS task_board ON TABLE task FIELDS owner_id, board_id;
     "#,
-    // Remote MCP task handles remain distinct from Phoenix-owned leased tasks.
     r#"
     DEFINE TABLE IF NOT EXISTS mcp_task SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE mcp_task TYPE string;
@@ -2107,18 +1814,12 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS task_event_proactive_failure_scan ON TABLE task_event FIELDS kind, to_state, created_at, record_id;
     DEFINE INDEX IF NOT EXISTS task_event_proactive_ready_scan ON TABLE task_event FIELDS kind, created_at, record_id;
     "#,
-    // The task graph. The edges are record links, so the dependency walk is a
-    // traversal and a delete of a task removes its edges with it. As with every
-    // edge table, this one is schemaless and does not constrain `in` or `out`.
     r#"
     DEFINE TABLE IF NOT EXISTS task_dep TYPE RELATION IN task OUT task SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE task_dep TYPE string DEFAULT 'depends_on';
     DEFINE FIELD IF NOT EXISTS weight ON TABLE task_dep TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_dep TYPE datetime;
     "#,
-    // The run that executed one leased task attempt. This is a relation rather
-    // than a column on the run so the task history survives run deletion policy
-    // and the attempt ordering is queryable without a join table in Rust.
     r#"
     DEFINE TABLE IF NOT EXISTS task_run TYPE RELATION IN task OUT run SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_run TYPE string;
@@ -2483,7 +2184,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS usage_record_owner_created ON TABLE usage_record
         FIELDS owner_id, created_at;
     "#,
-    // Routing decisions for operator review.
     r#"
     DEFINE TABLE IF NOT EXISTS routing_decision SCHEMAFULL
         CHANGEFEED 30d
@@ -2506,7 +2206,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS routing_decision_owner ON TABLE routing_decision FIELDS owner_id, created_at;
     "#,
-    // Goal loops (persistent objectives with acceptance criteria).
     r#"
     DEFINE TABLE IF NOT EXISTS goal_loop SCHEMAFULL
         CHANGEFEED 30d
@@ -2528,7 +2227,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS goal_loop_owner_thread ON TABLE goal_loop FIELDS owner_id, thread_id, created_at;
     "#,
-    // Individual turns of a goal loop.
     r#"
     DEFINE TABLE IF NOT EXISTS goal_loop_turn SCHEMAFULL
         CHANGEFEED 30d
@@ -2548,9 +2246,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS goal_loop_turn_goal ON TABLE goal_loop_turn FIELDS goal_loop_id, turn;
     "#,
-    // Projects: the tenant unit of collaborative multi-agent work. Every satellite
-    // table references its project with ON DELETE CASCADE, so deleting a project
-    // removes its decisions, locks, handoffs, conflicts and history atomically.
     r#"
     DEFINE TABLE IF NOT EXISTS project SCHEMAFULL
         CHANGEFEED 30d
@@ -2734,11 +2429,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS project_trajectory_goal
         ON TABLE project_trajectory FIELDS project_id, goal_id, step;
     "#,
-    // Bot revisions, agent messages, workforce events, and the fleet kill switch
-    // are defined once in SCHEMA. Repeating them here used incompatible field
-    // types that IF NOT EXISTS silently ignored on an existing installation.
-    // The exact swarm assignment of a task. An edge rather than a column, so a
-    // task's swarm history survives reassignment and is queryable as a traversal.
     r#"
     DEFINE TABLE IF NOT EXISTS task_swarm TYPE RELATION IN swarm OUT task SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_swarm TYPE string DEFAULT '__legacy__';
@@ -2750,9 +2440,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS task_swarm_edge ON TABLE task_swarm FIELDS in, out UNIQUE;
     "#,
-    // The turn scorecards: one self-review row per reviewed turn. The
-    // efficacy signal Hermes's file-shaped telemetry cannot express —
-    // transactional, owner-scoped, queryable per thread and across threads.
     r#"
     DEFINE TABLE IF NOT EXISTS review_scorecard SCHEMAFULL
         CHANGEFEED 30d
@@ -2778,9 +2465,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS review_scorecard_owner_thread ON TABLE review_scorecard FIELDS owner_id, thread_id, created_at;
     DEFINE INDEX IF NOT EXISTS review_scorecard_owner_recent ON TABLE review_scorecard FIELDS owner_id, created_at;
     "#,
-    // Archive-only import envelopes are defined by isolated conversion tooling.
-    // Existing archive tables/records are not removed from populated datastores.
-    // Operator notifications and preferences are scoped by authenticated owner.
     r#"
     DEFINE TABLE IF NOT EXISTS ops_notification SCHEMAFULL
         CHANGEFEED 30d
@@ -2813,8 +2497,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS ops_notification_preference_owner_kind ON TABLE ops_notification_preference
         FIELDS owner_id, kind UNIQUE;
     "#,
-    // Installation-level operator records. Credential values never enter this schema;
-    // only requests and their lifecycle are persisted here.
     r#"
     DEFINE TABLE IF NOT EXISTS benchmark_result SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE benchmark_result TYPE string;
@@ -2890,14 +2572,6 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// The statements that create the event triggers.
-///
-/// SurrealDB events fire *after* the transaction commits, which is exactly the point
-/// Phoenix needs: a side effect must never be able to fail the write it observes.
-///
-/// Both triggers below are **invariants, not logging**. A trigger that only writes a
-/// log line is a trigger that nothing depends on; a trigger that maintains a
-/// constraint the write itself would otherwise break is the reason the feature exists.
 pub const EVENT_SCHEMA: &[&str] = &[
     r#"
     DEFINE EVENT IF NOT EXISTS memory_item_supersedes ON TABLE memory_item
@@ -2935,7 +2609,6 @@ pub const EVENT_SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// Mod policy rules, review holds and immutable decision history.
 pub const MOD_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS mod_rule SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE mod_rule TYPE string;
@@ -2977,7 +2650,6 @@ pub const MOD_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS mod_audit_created ON TABLE mod_audit FIELDS created_at;
 "#];
 
-/// Owner-scoped Company OS aggregates and append-only autonomous-loop ticks.
 pub const COMPANY_OS_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS phoenix_company_document SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_company_document TYPE string ASSERT string::len($value) > 0;
@@ -3008,7 +2680,6 @@ pub const COMPANY_OS_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_company_figure_basis ON TABLE phoenix_company_figure FIELDS owner_id, company_id, basis, recorded_at;
 "#];
 
-/// Installed skill records and their curation lifecycle.
 pub const SKILL_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS skill SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE skill TYPE string;
@@ -3089,7 +2760,6 @@ pub const SKILL_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS skill_curator_created ON TABLE skill_curator FIELDS created_at;
 "#];
 
-/// Capability profiles, observations and named team compositions.
 pub const CAPABILITY_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS capability_profile SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS bot_name ON TABLE capability_profile TYPE string ASSERT string::len($value) > 0;
@@ -3123,7 +2793,6 @@ pub const CAPABILITY_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS capability_composition_name ON TABLE capability_composition FIELDS name UNIQUE;
 "#];
 
-/// Durable plans, run snapshots, ordered run events, triggers and recovery records.
 pub const WORKFLOW_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS phoenix_workflow SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow TYPE string;
@@ -3245,7 +2914,6 @@ pub const WORKFLOW_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_workflow_worktree_run ON TABLE phoenix_workflow_worktree FIELDS run_id, created_at;
 "#];
 
-/// OpenAI-compatible assistant/thread/run id mappings over native Phoenix records.
 pub const ASSISTANT_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS assistant_compat SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE assistant_compat TYPE string;
@@ -3288,7 +2956,6 @@ pub const ASSISTANT_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS assistant_run_owner_thread_created ON TABLE assistant_run FIELDS owner_id, thread_id, created_at;
 "#];
 
-/// Self-evolution experiments, candidate provenance, evaluation, trace and promotion history.
 pub const EVOLUTION_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS evolution_experiment SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_experiment TYPE string;
@@ -3404,8 +3071,6 @@ pub const EVOLUTION_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS evolution_decision_owner_experiment ON TABLE evolution_decision FIELDS owner_id, experiment_id, created_at;
 "#];
 
-/// Every statement, in the order they must be applied.
-/// Persisted feedback, decision-cache, and legacy belief records.
 pub const LEARNING_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS learning_feedback SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE learning_feedback TYPE string;
@@ -3449,7 +3114,6 @@ pub const LEARNING_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS learning_belief_confidence_key ON TABLE learning_belief FIELDS confidence, key;
 "#];
 
-/// Nested group hierarchy edges and bounded message-relay provenance.
 pub const GROUP_GRAPH_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS phoenix_group SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_group TYPE string;
@@ -3504,8 +3168,6 @@ pub const GROUP_GRAPH_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_group_document_order ON TABLE phoenix_group_document FIELDS domain, group_id, order_num;
 "#];
 
-/// Project domain rows that use the legacy project schema's structured fields.
-/// Payload remains the serialized typed row while owner/project ids stay queryable.
 pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS phoenix_project_decision SCHEMALESS CHANGEFEED 30d;
     DEFINE TABLE IF NOT EXISTS phoenix_project_lock SCHEMALESS CHANGEFEED 30d;
@@ -3595,23 +3257,7 @@ pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
 "#];
 
-/// The Phoenix Graph Engine schema.
-///
-/// Design notes, in the order the statements appear:
-///
-/// * Every table carries `owner_id` and `workspace`, and every access path
-///   indexes them, so one datastore can host several isolated graphs.
-/// * `graph_rel` is a native relation `graph_entity -> graph_entity` with
-///   bi-temporal fields: `valid_at`/`invalid_at` describe when the fact was
-///   true in the world, `expired_at`/`created_at` describe when Phoenix
-///   learned and invalidated it. Contradictions expire edges; they never
-///   delete them.
-/// * `graph_mentions` is the episode-provenance edge from a chunk to the
-///   entities extracted from it, so source tracking is a traversal.
-/// * The vector tables mirror the record tables and carry the HNSW indexes,
-///   so an embedding model can be replaced by rebuilding only those tables.
 pub const GRAPH_SCHEMA: &[&str] = &[
-    // The documents the graph was built from.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_document SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_document TYPE string;
@@ -3629,7 +3275,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_document TYPE datetime;
     DEFINE INDEX IF NOT EXISTS graph_document_scope ON TABLE graph_document FIELDS owner_id, workspace, document_id UNIQUE;
     "#,
-    // The text units.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_chunk SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk TYPE string;
@@ -3651,7 +3296,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FULLTEXT ANALYZER phoenix_prose
         BM25;
     "#,
-    // The derived chunk vectors.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_chunk_vec SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk_vec TYPE string;
@@ -3667,7 +3311,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // The entities.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_entity SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity TYPE string;
@@ -3698,7 +3341,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FULLTEXT ANALYZER phoenix_prose
         BM25;
     "#,
-    // The derived entity vectors.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_entity_vec SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity_vec TYPE string;
@@ -3714,8 +3356,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // The relations. `graph_rel` is a native relation with typed endpoints and
-    // bi-temporal validity; contradiction resolution expires, never deletes.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_rel TYPE RELATION IN graph_entity OUT graph_entity;
     DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel TYPE string;
@@ -3746,7 +3386,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FULLTEXT ANALYZER phoenix_prose
         BM25;
     "#,
-    // The derived relation vectors.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_rel_vec SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel_vec TYPE string;
@@ -3762,7 +3401,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // The claims (GraphRAG covariates).
     r#"
     DEFINE TABLE IF NOT EXISTS graph_claim SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS claim_id ON TABLE graph_claim TYPE string;
@@ -3778,7 +3416,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_claim TYPE datetime;
     DEFINE INDEX IF NOT EXISTS graph_claim_scope ON TABLE graph_claim FIELDS owner_id, workspace, claim_id UNIQUE;
     "#,
-    // Episode provenance: chunk -> entity mentions.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_mentions TYPE RELATION IN graph_chunk OUT graph_entity;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_mentions TYPE string DEFAULT '__legacy__';
@@ -3787,7 +3424,6 @@ pub const GRAPH_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS graph_mentions_out ON TABLE graph_mentions FIELDS out;
     "#,
-    // The communities.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_community SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS community_id ON TABLE graph_community TYPE string;
@@ -3816,14 +3452,12 @@ pub const GRAPH_SCHEMA: &[&str] = &[
         FULLTEXT ANALYZER phoenix_prose
         BM25;
     "#,
-    // Community membership.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_member TYPE RELATION IN graph_community OUT graph_entity;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_member TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_member TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS level ON TABLE graph_member TYPE int DEFAULT 0;
     "#,
-    // The retrieval audit trail.
     r#"
     DEFINE TABLE IF NOT EXISTS graph_query_trace SCHEMAFULL
         CHANGEFEED 3d
@@ -3839,59 +3473,7 @@ pub const GRAPH_SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// The agent-memory substrate's own DDL (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md`
-/// §2-§3, milestone M1), kept as one unit so
-/// `crate::memory_substrate::MemorySubstrate::apply_schema` can apply exactly
-/// this subset — and so the block reads as the plan's schema sketch, adapted to
-/// the EXISTING `memory_item` table rather than a parallel `memory_record` one.
-///
-/// Everything here is `IF NOT EXISTS` idempotent and additive over the
-/// substrate block inside `SCHEMA` (pillar/category/trust/tri-temporal
-/// fields, the `recalled` trace relation, `uncertain_about`):
-///
-/// * `trigger_when` — the prospective trigger object (`{ at: <datetime>, ... }`
-///   for time cues, free-form otherwise). `FLEXIBLE` because the shape is the
-///   caller's.
-/// * `steps` — the procedural step list. `FLEXIBLE` for the same reason.
-/// * `level` / `covers` — hierarchical summary nodes (`level` in the tree,
-///   `covers` the time range the node summarizes).
-/// * `embedding` — the substrate's OWN vector column. The house rule keeps the
-///   derived `memory_vector` table (and its index) in place so the pre-substrate
-///   reads keep working (plan M1's exit gate); the substrate additionally
-///   carries the embedding on the record so plan §3's one-query recall reads
-///   `vector::similarity::cosine(embedding, $qvec)` in the same statement as
-///   the BM25 half. The index matches the existing `memory_vector` HNSW —
-///   `DIMENSION 384` because that is what Phoenix's local embedder produces
-///   ([`EMBEDDING_DIMENSION`]; the plan sketch's `768` is the product's default,
-///   not Phoenix's).
-/// * `linked_to` / `corroborated_by` — the two plan §2.2/§2.3 relations the
-///   recall and the collective pillar walk.
-/// * `payload` on `memory_blackboard` — the structured half of a blackboard
-///   post. The substrate's `blackboard_post` writes the section into the
-///   existing `topic` column and the payload JSON into `content`, so the table
-///   stays ONE blackboard.
-///
-/// # PERMISSIONS (plan §2.1) — written but disabled, documented
-///
-/// The plan's tenant fence is:
-///
-/// ```surql
-/// DEFINE TABLE OVERWRITE memory_item
-///     PERMISSIONS FOR select, create, update, delete WHERE owner_id = $auth.owner;
-/// ```
-///
-/// `$auth` binds only under a record/`SIGNIN` session against a **SurrealDB
-/// server**. Phoenix's default datastore is the EMBEDDED SurrealKV engine,
-/// which has no authenticated user context (Phoenix fences owner partitions in
-/// Rust, via the `owner_id = $owner` predicate every query in
-/// `crate::memory_substrate` and `crate::repositories::memory` carries). That
-/// is exactly plan §7's open item — *"verify `PERMISSIONS` + `$auth` binding
-/// works on SurrealKV embedded (not just server mode) in M1"* — so the clause
-/// stays a comment until that audit lands. Enabling it on the embedded engine
-/// as-is would make every record invisible to every query, which is worse than
-/// an explicit, documented `PERMISSIONS NONE`.
 pub const SUBSTRATE_SCHEMA: &[&str] = &[
-    // The remaining substrate columns on the canonical record.
     r#"
     DEFINE FIELD IF NOT EXISTS trigger_when ON TABLE memory_item TYPE option<object> FLEXIBLE;
     DEFINE FIELD IF NOT EXISTS steps ON TABLE memory_item TYPE option<array>;
@@ -3911,16 +3493,12 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_item_intentions
         ON TABLE memory_item FIELDS owner_id, category, state;
     "#,
-    // The substrate's own HNSW index — same style and dimension as the existing
-    // `memory_vector` index (384, cosine), because both serve the same embedder.
     r#"
     DEFINE INDEX IF NOT EXISTS memory_item_hnsw
         ON TABLE memory_item
         FIELDS embedding
         HNSW DIMENSION 384 DIST COSINE;
     "#,
-    // Associations (plan §2.2): `elaborates`/`contradicts`/`supports`/
-    // `derives_from` edges, graph-native like `memory_rel`.
     r#"
     DEFINE TABLE IF NOT EXISTS linked_to TYPE RELATION IN memory_item OUT memory_item;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE linked_to TYPE string DEFAULT 'elaborates'
@@ -3933,8 +3511,6 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS linked_to_out ON TABLE linked_to FIELDS out, kind;
     DEFINE INDEX IF NOT EXISTS linked_to_in ON TABLE linked_to FIELDS in, kind;
     "#,
-    // Corroboration provenance (plan §2.3): the corroborating agent rides the
-    // edge, so the distinct-agent count is one indexed projection.
     r#"
     DEFINE TABLE IF NOT EXISTS corroborated_by TYPE RELATION IN memory_item OUT memory_item;
     DEFINE FIELD IF NOT EXISTS by_agent ON TABLE corroborated_by TYPE string;
@@ -3944,11 +3520,6 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS corroborated_by_target ON TABLE corroborated_by FIELDS out, by_agent;
     DEFINE INDEX IF NOT EXISTS corroborated_by_source ON TABLE corroborated_by FIELDS in;
     "#,
-    // The blackboard's structured payload (the substrate posts land on the
-    // EXISTING `memory_blackboard` table: section -> `topic`, payload ->
-    // `payload`, writer -> `written_by`). A `LIVE SELECT` on this table is the
-    // realtime layer's feed (plan §2.4's changefeed-driven jobs read the same
-    // stream); it is opened by the runtime layer, not by the schema.
     r#"
     DEFINE FIELD IF NOT EXISTS payload ON TABLE memory_blackboard TYPE option<object> FLEXIBLE;
     DEFINE INDEX IF NOT EXISTS memory_blackboard_section
@@ -3959,8 +3530,6 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
 ];
 
 pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
-    // Incremental CHANGEFEED cursor tracking so background cognition, decay,
-    // and Company/Project DISKANN indexers resume from their last versionstamp.
     r#"
     DEFINE TABLE IF NOT EXISTS changefeed_cursor SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS consumer_id ON TABLE changefeed_cursor TYPE string;
@@ -3970,9 +3539,6 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS changefeed_cursor_unique
         ON TABLE changefeed_cursor FIELDS consumer_id, table_name UNIQUE;
     "#,
-    // Company OS & Project DISKANN + FULLTEXT BM25 hybrid retrieval columns/indexes.
-    // Using DISKANN keeps large local Company/Project corpora on disk with a
-    // bounded RAM cache, avoiding OOM on consumer hardware.
     r#"
     DEFINE FIELD IF NOT EXISTS search_text ON TABLE phoenix_company_document TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE phoenix_company_document TYPE option<array<float>>;
@@ -3997,8 +3563,6 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
         FIELDS embedding
         DISKANN DIMENSION 384 DIST COSINE TYPE F32;
     "#,
-    // Cold archival memory table using DISKANN + F16 quantization for
-    // larger-than-memory local agent history.
     r#"
     DEFINE TABLE IF NOT EXISTS memory_item_archive SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_item_archive TYPE string;
@@ -4018,8 +3582,6 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
         FIELDS embedding
         DISKANN DIMENSION 384 DIST COSINE TYPE F16;
     "#,
-    // Native GraphRAG provenance edges connecting Project Decisions, Handoffs,
-    // and Company OS documents directly to canonical MemorySubstrate records.
     r#"
     DEFINE TABLE IF NOT EXISTS decision_grounded_in TYPE RELATION IN project_decision OUT memory_item;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE decision_grounded_in TYPE string DEFAULT '__legacy__';
@@ -4042,7 +3604,6 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS company_doc_memory_in ON TABLE company_doc_memory FIELDS in;
     DEFINE INDEX IF NOT EXISTS company_doc_memory_out ON TABLE company_doc_memory FIELDS out;
     "#,
-    // In-DB multi-signal hybrid memory scoring function (vector + BM25 + graph + trust).
     r#"
     DEFINE FUNCTION IF NOT EXISTS fn::memory::hybrid_score(
         $vec_sim: number,
@@ -4059,8 +3620,6 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
         RETURN math::min([1.0, $base * $prior]);
     };
     "#,
-    // SurrealDB 4.0 COMPUTED fields: evaluated dynamically on every read with
-    // zero background sync jobs.
     r#"
     DEFINE FIELD IF NOT EXISTS is_currently_valid ON TABLE memory_item
         COMPUTED (state = 'active' AND (valid_until = NONE OR valid_until > time::now()));
@@ -4069,14 +3628,10 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS evidence_count ON TABLE project_decision
         COMPUTED array::len(->decision_grounded_in);
     "#,
-    // SurrealDB 4.0 native transactional File Bucket & File Pointer support.
     r#"
     DEFINE BUCKET IF NOT EXISTS phoenix_local_files BACKEND "memory";
     DEFINE FIELD IF NOT EXISTS file_ref ON TABLE thread_artifact TYPE option<file<phoenix_local_files>>;
     "#,
-    // Phase A/B Graph Engineering bridges over existing `graph_community` & `graph_entity`:
-    // 1. Add F16 DISKANN vector index on Leiden `graph_community` for Global Search.
-    // 2. Add `graph_entity_uncertain` for ambiguous Entity Resolution matches (0.75..0.90).
     r#"
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_community TYPE option<array<float>>;
     DEFINE INDEX IF NOT EXISTS graph_community_diskann
@@ -4096,8 +3651,6 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
     out.extend_from_slice(SCHEMA);
-    // COGNITION_SCHEMA defines memory_blackboard, which SUBSTRATE_SCHEMA
-    // extends (payload field + section index), so it must run first.
     out.extend_from_slice(COGNITION_SCHEMA);
     out.extend_from_slice(SUBSTRATE_SCHEMA);
     out.extend_from_slice(CORE_SCHEMA);
@@ -4121,10 +3674,6 @@ pub fn all_statements() -> Vec<&'static str> {
     out
 }
 
-/// Database-enforced `PERMISSIONS` and `DEFINE ACCESS` DDL for local
-/// multi-process server mode (`ws://127.0.0.1:...`), where `$auth.owner` is
-/// bound by a `SIGNIN` session. Not applied on embedded `SurrealKV`/`kv-mem`
-/// datastores (which have no `$auth` session).
 pub const SERVER_PERMISSIONS_SCHEMA: &[&str] = &[
     r#"
     DEFINE TABLE OVERWRITE memory_item SCHEMAFULL CHANGEFEED 30d
@@ -4140,19 +3689,6 @@ pub const SERVER_PERMISSIONS_SCHEMA: &[&str] = &[
     "#,
 ];
 
-/// The tables that carry an owner label, with the columns that make a row
-/// unique inside one owner.
-///
-/// The list is read from the schema statements themselves rather than kept
-/// beside them, so a table that declares an `owner_id` field is owner-scoped by
-/// construction and the repairs that work on owner labels cover exactly those
-/// tables. A field that merely ends in `owner_id` (`conversation_owner_id`) is a
-/// different thing and is not one of them.
-///
-/// The columns are the unique index's, when the table has one that includes the
-/// owner. Such a table cannot hold two rows with the same logical key under two
-/// owner labels: the second row is a duplicate, and the repair has to merge the
-/// pair instead of moving the second one.
 pub fn owner_scoped_tables() -> Vec<String> {
     let mut tables: Vec<String> = Vec::new();
     for (table, _) in owner_scoped_keys() {
@@ -4163,10 +3699,6 @@ pub fn owner_scoped_tables() -> Vec<String> {
     tables
 }
 
-/// The owner-scoped tables with their unique key columns.
-///
-/// Only the tables whose unique index includes the owner carry a key: the others
-/// are free to hold the same logical row under two labels.
 pub fn owner_scoped_keys() -> Vec<(String, Vec<String>)> {
     let unique = owner_unique_index_columns();
     let mut keys: Vec<(String, Vec<String>)> = Vec::new();
@@ -4179,13 +3711,6 @@ pub fn owner_scoped_keys() -> Vec<(String, Vec<String>)> {
     keys
 }
 
-/// The tables that carry an owner label.
-///
-/// The list is read from the schema statements themselves rather than kept
-/// beside them, so a table that declares an `owner_id` field is owner-scoped by
-/// construction and the repairs that work on owner labels cover exactly those
-/// tables. A field that merely ends in `owner_id` (`conversation_owner_id`) is a
-/// different thing and is not one of them.
 fn owner_scoped_fields() -> Vec<String> {
     let mut tables: Vec<String> = Vec::new();
     for statement in all_statements() {
@@ -4215,12 +3740,6 @@ fn owner_scoped_fields() -> Vec<String> {
     tables
 }
 
-/// The unique index columns of every table whose unique index names the owner.
-///
-/// A table whose unique index names the owner cannot hold the same logical key
-/// twice under two owner labels, and the repair needs to know the key to merge
-/// the pair. The index is read from the schema's own statements, so a table that
-/// gains one is covered without a second list to keep in step.
 fn owner_unique_index_columns() -> std::collections::BTreeMap<String, Vec<String>> {
     let mut columns = std::collections::BTreeMap::new();
     for statement in all_statements() {
@@ -4264,9 +3783,6 @@ fn owner_unique_index_columns() -> std::collections::BTreeMap<String, Vec<String
     columns
 }
 
-/// Durable schema for Phoenix's evidence-backed proactive agenda. These tables
-/// are additive and use stable record ids, so applying them on an existing
-/// datastore is safe and does not rewrite or remove existing records.
 const PROACTIVE_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS proactive_candidate SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_candidate TYPE string;
@@ -4704,7 +4220,6 @@ const ARTIFACT_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS capability_doc_event_seq ON TABLE capability_doc_event FIELDS owner_id, collection, record_id, seq UNIQUE;
 "#];
 
-/// Unified SurrealDB 4.0 tables for skills, souls/personas, prompt history, and operator preferences.
 pub const UNIFICATION_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS skill_doc SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS owner_id       ON TABLE skill_doc TYPE string;

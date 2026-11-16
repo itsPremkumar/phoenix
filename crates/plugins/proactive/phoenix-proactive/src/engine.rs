@@ -1,27 +1,3 @@
-//! Proactive Engine coordinator.
-//!
-//! One tick is a full lap of the proactive loop:
-//!
-//! 1. **Sense** — the caller's signals, plus the anomaly detector's read of the
-//!    metric streams, plus the watch rules' threshold checks.
-//! 2. **Learn** — every observation folds into the habit model, the routine
-//!    miner and the insight store; nothing needs a card to be worth learning
-//!    from.
-//! 3. **Gate** — the deterministic policy filter resolves most signals for
-//!    free.
-//! 4. **Judge** — heuristic by default, model-assisted when configured and
-//!    under a per-tick call cap; the model advises, the structure decides.
-//! 5. **Clamp** — the trust ladder, the operator's autonomy mode, the kill
-//!    switch and the trigger's capability binding all run *after* judgment,
-//!    in code.
-//! 6. **Arbitrate** — the expected-value ranking decides what is emitted now,
-//!    what batches into a digest, and what waits for the brief. Producing
-//!    nothing is a first-class outcome.
-//!
-//! The engine owns state that survives ticks (attention ledger, habit model,
-//! insight store, trust ladder, goal tracker) and stays honest about what it
-//! does through its status counters and its optional event sink.
-
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -55,9 +31,6 @@ use crate::trigger::TriggerRegistry;
 use crate::trust::TrustLadder;
 use crate::watch::WatchRule;
 
-/// What the host's telemetry looked like at tick time. The named fields are
-/// the storage-layer watch metrics; `custom` carries anything else a host
-/// tracks, all of it visible to watches and to the anomaly detector.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MetricSnapshot {
     pub pending_approvals: u64,
@@ -71,7 +44,6 @@ pub struct MetricSnapshot {
 }
 
 impl MetricSnapshot {
-    /// Every metric as `(name, value)` pairs, named fields first.
     pub fn named(&self) -> Vec<(String, f64)> {
         vec![
             (
@@ -96,7 +68,6 @@ impl MetricSnapshot {
         .collect()
     }
 
-    /// One metric's value by wire name.
     pub fn value_of(&self, metric: &str) -> Option<f64> {
         match metric {
             "pending_approvals" => Some(self.pending_approvals as f64),
@@ -110,20 +81,13 @@ impl MetricSnapshot {
     }
 }
 
-/// Everything one tick consumes.
 #[derive(Debug, Clone, Default)]
 pub struct TickInput {
-    /// The signals that arrived since the last tick, already normalized.
     pub signals: Vec<Signal>,
-    /// The host's metric snapshot for watches and anomaly detection.
     pub metrics: MetricSnapshot,
-    /// The trigger registration id these signals came through. When the id is
-    /// registered, its structural capability binding clamps every proposal
-    /// derived from these signals.
     pub source_id: Option<String>,
 }
 
-/// The engine's counters, for the API and the operator.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineStatus {
     pub running: bool,
@@ -131,40 +95,28 @@ pub struct EngineStatus {
     pub signals_processed: u64,
     pub suggestions_emitted: u64,
     pub last_tick_at: Option<String>,
-    /// Cards batched into digests instead of interrupting alone.
     #[serde(default)]
     pub cards_batched: u64,
-    /// Briefs rendered by the scheduler.
     #[serde(default)]
     pub briefs_rendered: u64,
-    /// Anomalies the detector raised.
     #[serde(default)]
     pub anomalies_raised: u64,
-    /// Trust-ladder rung changes.
     #[serde(default)]
     pub trust_changes: u64,
-    /// The attention state the host last reported.
     #[serde(default)]
     pub attention_state: String,
-    /// Non-shadow cards handed to the external dispatcher (e.g. Kanban).
     #[serde(default)]
     pub dispatched: u64,
-    /// Dispatcher calls that returned an error.
     #[serde(default)]
     pub dispatch_failures: u64,
-    /// Cards recorded in shadow (`Observe`) mode without dispatching.
     #[serde(default)]
     pub shadow_cards: u64,
 }
 
-/// One tick's full report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TickReport {
     pub summary: TickSummary,
-    /// The scheduled brief, when one came due on this tick.
     pub brief: Option<Brief>,
-    /// Whether the tick deliberately said nothing — the blueprint's
-    /// `NO_ACTION_NEEDED`, and a decision the engine is proud of.
     pub no_action_needed: bool,
 }
 
@@ -174,19 +126,14 @@ pub struct TickSummary {
     pub signals_evaluated: usize,
     pub suggestions_created: usize,
     pub timestamp: String,
-    /// Cards batched into the digest.
     #[serde(default)]
     pub batched: usize,
-    /// Cards deferred to the brief.
     #[serde(default)]
     pub deferred: usize,
 }
 
-/// The engine's event sink: the host subscribes to observe every proactive
-/// decision as a [`PhoenixEventEnvelope`].
 pub type EventSink = Arc<dyn Fn(&PhoenixEventEnvelope) + Send + Sync>;
 
-/// The proactive engine.
 pub struct ProactiveEngine {
     running: AtomicBool,
     kill_switch: AtomicBool,
@@ -208,7 +155,6 @@ pub struct ProactiveEngine {
     watches: RwLock<Vec<WatchRule>>,
     watch_fired_at: RwLock<std::collections::HashMap<String, DateTime<Utc>>>,
 
-    /// The card-delivery bookkeeping the gate reads.
     recent_signatures: RwLock<Vec<(String, DateTime<Utc>)>>,
     last_delivered_at: RwLock<Option<DateTime<Utc>>>,
     daily_counters: RwLock<(String, u32)>,
@@ -225,7 +171,6 @@ pub struct ProactiveEngine {
 }
 
 impl ProactiveEngine {
-    /// An engine over the shared inbox, config and sensitivity model.
     pub fn new(
         inbox: Arc<SuggestionInbox>,
         config: Arc<RwLock<ProactiveConfig>>,
@@ -280,24 +225,14 @@ impl ProactiveEngine {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Host-facing configuration
-    // ------------------------------------------------------------------
-
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
 
-    /// Pause or resume the loop. A paused engine drops incoming signals at the
-    /// gate, exactly as the policy's `Paused` reason describes.
     pub fn set_running(&self, running: bool) {
         self.running.store(running, Ordering::SeqCst);
     }
 
-    /// The emergency stop (F5): when set, nothing executes autonomously —
-    /// `Act` verdicts demote to `Ask` at the clamp — but observations,
-    /// learning and cards continue. Notifications are never what the stop
-    /// halts; only the action layer pauses.
     pub fn set_kill_switch(&self, engaged: bool) {
         self.kill_switch.store(engaged, Ordering::SeqCst);
     }
@@ -306,8 +241,6 @@ impl ProactiveEngine {
         self.kill_switch.load(Ordering::SeqCst)
     }
 
-    /// Report where the user's attention is. The host's word is final; the
-    /// engine never guesses attention.
     pub async fn set_attention(&self, state: AttentionState, focus_depth: f64) {
         let mut attention = self.attention.write().await;
         attention.state = state;
@@ -316,38 +249,30 @@ impl ProactiveEngine {
         status.attention_state = state.as_str().to_string();
     }
 
-    /// The current attention context.
     pub async fn attention(&self) -> AttentionContext {
         *self.attention.read().await
     }
 
-    /// Adjust the daily attention budget; the ledger keeps today's spend.
     pub async fn set_attention_budget(&self, budget: u32) {
         self.ledger.write().await.budget = budget;
     }
 
-    /// Attach (or detach) the model judge. `None` returns the engine to pure
-    /// heuristics.
     pub async fn attach_model_call(&self, model_call: Option<ModelCall>) {
         *self.model_call.write().await = model_call;
     }
 
-    /// Attach (or detach) the external card dispatcher (e.g. Kanban board).
     pub async fn set_dispatcher(&self, dispatcher: Option<Arc<dyn CardDispatcher>>) {
         *self.dispatcher.write().await = dispatcher;
     }
 
-    /// Attach (or detach) the event sink.
     pub async fn set_event_sink(&self, sink: Option<EventSink>) {
         *self.event_sink.write().await = sink;
     }
 
-    /// Set the workspace id stamped on emitted envelopes.
     pub async fn set_workspace_id(&self, workspace_id: impl Into<String>) {
         *self.workspace_id.write().await = workspace_id.into();
     }
 
-    /// Register a trigger's structural capability binding.
     pub async fn register_trigger(
         &self,
         registration: crate::trigger::TriggerRegistration,
@@ -355,64 +280,50 @@ impl ProactiveEngine {
         self.triggers.write().await.register(registration)
     }
 
-    /// Replace the watch rule set. The storage layer owns persistence; the
-    /// engine owns evaluation state (cooldowns) for whatever it is handed.
     pub async fn set_watches(&self, watches: Vec<WatchRule>) {
         *self.watches.write().await = watches;
     }
 
-    /// Add a goal to track.
     pub async fn add_goal(&self, goal: ProactiveGoal) -> Result<(), String> {
         self.goals.write().await.add(goal)
     }
 
-    /// Remove a goal; returns whether anything was removed.
     pub async fn remove_goal(&self, id: &str) -> bool {
         self.goals.write().await.remove(id)
     }
 
-    /// Enable or disable a goal.
     pub async fn set_goal_enabled(&self, id: &str, enabled: bool) -> bool {
         self.goals.write().await.set_enabled(id, enabled)
     }
 
-    /// The tracked goals.
     pub async fn goals(&self) -> Vec<ProactiveGoal> {
         self.goals.read().await.goals().to_vec()
     }
 
-    /// Check every goal against the host's readings; returns the discrepancy
-    /// signals that are due. The host feeds them back on its next tick input.
     pub async fn check_goals(&self, readings: GoalReadings<'_>, now: DateTime<Utc>) -> Vec<Signal> {
         self.goals.write().await.check_all(readings, now)
     }
 
-    /// The config handle, for the API's config endpoints.
     pub fn config_handle(&self) -> Arc<RwLock<ProactiveConfig>> {
         Arc::clone(&self.config)
     }
 
-    /// The inbox handle.
     pub fn inbox_handle(&self) -> Arc<SuggestionInbox> {
         Arc::clone(&self.inbox)
     }
 
-    /// The sensitivity handle, for feedback endpoints that bypass the engine.
     pub fn sensitivity_handle(&self) -> Arc<RwLock<SensitivityModel>> {
         Arc::clone(&self.sensitivity)
     }
 
-    /// The trust ladder snapshot.
     pub async fn trust_snapshot(&self) -> TrustLadder {
         self.trust.read().await.clone()
     }
 
-    /// The insight store snapshot.
     pub async fn insights_snapshot(&self) -> InsightStore {
         self.insights.read().await.clone()
     }
 
-    /// The habit model snapshot.
     pub async fn habits_snapshot(&self) -> HabitModel {
         self.habits.read().await.clone()
     }
@@ -423,8 +334,6 @@ impl ProactiveEngine {
         status
     }
 
-    /// Fold one user decision into learning: the sensitivity model, the trust
-    /// ladder and the preference insights all move on it.
     pub async fn record_feedback(&self, kind: SignalKind, decision: FeedbackDecision, title: &str) {
         self.sensitivity.write().await.record(kind, decision);
         let cfg = self.config.read().await.clone();
@@ -476,18 +385,9 @@ impl ProactiveEngine {
     }
 
     async fn declined_guard(&self) -> tokio::sync::RwLockWriteGuard<'_, Vec<String>> {
-        // A tiny helper so record_feedback stays readable; the declined list
-        // lives next to the brief buffer.
         self.declined_titles.write().await
     }
 
-    // ------------------------------------------------------------------
-    // The tick
-    // ------------------------------------------------------------------
-
-    /// The compatibility entry point: tick with only signals. Metrics come in
-    /// empty, so watches and anomaly detection stay quiet; hosts that have
-    /// telemetry should call [`Self::tick_full`].
     pub async fn tick(&self, signals: Vec<Signal>) -> TickReport {
         self.tick_full(TickInput {
             signals,
@@ -497,14 +397,12 @@ impl ProactiveEngine {
         .await
     }
 
-    /// One full lap of the proactive loop.
     pub async fn tick_full(&self, input: TickInput) -> TickReport {
         let now_utc = Utc::now();
         let now_local = chrono::Local::now();
         let cfg = self.config.read().await.clone();
         let tick_id = self.tick_counter.fetch_add(1, Ordering::SeqCst) + 1;
 
-        // 0. Daily rollovers.
         self.ledger.write().await.roll(now_local);
         {
             let today = now_local.date_naive().to_string();
@@ -514,8 +412,6 @@ impl ProactiveEngine {
             }
         }
 
-        // 1. Sense: input signals + anomalies + watches + goal signals that
-        // the host fed back, all merged.
         let mut signals = input.signals;
         if cfg.anomaly_enabled && self.is_running() {
             let mut detector = self.anomaly.write().await;
@@ -530,10 +426,8 @@ impl ProactiveEngine {
         signals.extend(self.evaluate_watches(&input.metrics, now_utc).await);
         signals.extend(self.predicted_need_signals(&cfg, now_local).await);
 
-        // 2. Learn from everything, card-worthy or not.
         self.learn(&signals, &cfg, now_utc, now_local).await;
 
-        // 3. Gate + judge + clamp into candidates.
         let sensitivity = self.sensitivity.read().await;
         let gate = GatePolicy::new(&cfg, &sensitivity, !self.is_running());
         let pending_signatures = self.inbox.pending_signatures().await;
@@ -639,15 +533,12 @@ impl ProactiveEngine {
             });
         }
 
-        // Routine offers join the candidate pool ahead of arbitration: they
-        // are rare, evidence-backed and worth their chance at the budget.
         if cfg.routine_mining_enabled {
             if let Some(candidate) = self.routine_offer_candidate(now_utc).await {
                 candidates.push(candidate);
             }
         }
 
-        // 4. Arbitrate: emit, batch, or defer — and be proud of silence.
         let budget_left = self.ledger.read().await.budget_left() as usize;
         let max_emit = budget_left.min(cfg.max_items_per_day as usize);
         let ledger_guard = self.ledger.read().await;
@@ -715,8 +606,6 @@ impl ProactiveEngine {
             .await;
         }
 
-        // 5. Batch the near-misses into one digest card; anything past the
-        // digest cap falls through to the brief.
         let mut batched = 0usize;
         if cfg.batching_enabled && !output.batched.is_empty() {
             let digest_items = output.batched.len().min(cfg.digest_max_items as usize);
@@ -757,7 +646,6 @@ impl ProactiveEngine {
         }
         self.brief_buffer.write().await.extend(deferred_to_brief);
 
-        // Bookkeeping for the dedup ledger.
         {
             let mut recent = self.recent_signatures.write().await;
             for signal in &signals {
@@ -767,7 +655,6 @@ impl ProactiveEngine {
             recent.retain(|(_, at)| *at > cutoff);
         }
 
-        // 6. The scheduled brief, when due.
         let mut brief = None;
         if let Some(kind) = self.due_brief_kind(&cfg, now_local).await {
             let inputs = self.assemble_brief_inputs(&input.metrics, now_utc).await;
@@ -782,7 +669,6 @@ impl ProactiveEngine {
             brief = Some(rendered);
         }
 
-        // 7. Status.
         let signals_evaluated = signals.len();
         {
             let mut status = self.status.write().await;
@@ -813,18 +699,6 @@ impl ProactiveEngine {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Pipeline internals
-    // ------------------------------------------------------------------
-
-    /// The structural clamps, applied to every judgment after the judge has
-    /// spoken and before arbitration scores it:
-    ///
-    /// * an `Act` for an ineligible kind, under a disengaged autonomy mode, a
-    ///   trust rung below L4, or an engaged kill switch becomes an `Ask`;
-    /// * proposals the trigger's capability binding does not allow are
-    ///   removed — the binding was declared at registration and is enforced
-    ///   here, in code, whatever any model said.
     fn clamp_judgment(
         judgment: &mut Judgment,
         signal: &Signal,
@@ -864,7 +738,6 @@ impl ProactiveEngine {
         }
     }
 
-    /// The anomaly detector's read of the metric streams, as signals.
     fn anomaly_signal(report: &AnomalyReport) -> Signal {
         let mut signal = Signal::new(
             SignalKind::AnomalyDetected,
@@ -887,7 +760,6 @@ impl ProactiveEngine {
         signal
     }
 
-    /// Watch rules evaluated against the snapshot with per-rule cooldowns.
     async fn evaluate_watches(&self, metrics: &MetricSnapshot, now: DateTime<Utc>) -> Vec<Signal> {
         let rules = self.watches.read().await.clone();
         if rules.is_empty() {
@@ -935,9 +807,6 @@ impl ProactiveEngine {
         signals
     }
 
-    /// The predictor's quiet suggestions that something will soon be needed.
-    /// At most two per day per signature, and only once the habit model has
-    /// enough data to have an opinion.
     async fn predicted_need_signals(
         &self,
         cfg: &ProactiveConfig,
@@ -984,8 +853,6 @@ impl ProactiveEngine {
         signals
     }
 
-    /// Fold observations into the habit model, routine miner and insight
-    /// store. Learning happens for every signal, not just the loud ones.
     async fn learn(
         &self,
         signals: &[Signal],
@@ -1037,8 +904,6 @@ impl ProactiveEngine {
         }
     }
 
-    /// A routine worth offering, as an arbitration candidate. One offer per
-    /// signature, ever — an offer repeated is a nag.
     async fn routine_offer_candidate(&self, now: DateTime<Utc>) -> Option<Candidate> {
         let routines = self.routines.read().await;
         let best = routines
@@ -1183,9 +1048,6 @@ impl ProactiveEngine {
         }
     }
 
-    /// Whether a scheduled brief is due on this tick, and which kind. The
-    /// first configured slot of the day renders the morning brief; any later
-    /// slot the same day renders the evening brief. One brief per day.
     async fn due_brief_kind(
         &self,
         cfg: &ProactiveConfig,
@@ -1284,7 +1146,6 @@ impl ProactiveEngine {
         }
     }
 
-    /// Render a brief on demand, without touching the scheduler state.
     pub async fn generate_brief(&self, kind: BriefKind, metrics: &MetricSnapshot) -> Brief {
         let inputs = self.assemble_brief_inputs(metrics, Utc::now()).await;
         render(kind, &inputs, Utc::now())
@@ -1321,9 +1182,6 @@ impl ProactiveEngine {
     }
 }
 
-/// The autonomy ceiling the operator's mode implies. The trust ladder may
-/// never exceed it, and it may never exceed L4: workflow mandates (L5) are
-/// granted explicitly, never earned by feedback.
 fn autonomy_ceiling(mode: &AutonomousMode) -> AutonomyLevel {
     match mode {
         AutonomousMode::Off | AutonomousMode::Observe => AutonomyLevel::L2Recommend,
@@ -1337,8 +1195,6 @@ mod tests {
     use crate::goals::DesiredState;
 
     fn engine() -> ProactiveEngine {
-        // Quiet hours are a real-time feature; the tests pin them off so the
-        // suite runs the same at 03:00 as at 14:00.
         let config = ProactiveConfig {
             quiet_start: None,
             quiet_end: None,
@@ -1391,8 +1247,6 @@ mod tests {
     #[tokio::test]
     async fn anomalies_arise_from_metric_streams() {
         let engine = engine();
-        // Fill the baseline: twenty flat ticks of zero errors, then a spike.
-        // The detector's minimum baseline is 20, so the spike needs history.
         for _ in 0..25 {
             engine
                 .tick_full(TickInput {
@@ -1415,8 +1269,6 @@ mod tests {
                 source_id: None,
             })
             .await;
-        // The spike shows up either as an anomaly signal this tick or is
-        // already reflected in the detector's state.
         let status = engine.status().await;
         assert!(status.anomalies_raised >= 1 || spike.summary.signals_evaluated >= 1);
     }
@@ -1425,9 +1277,6 @@ mod tests {
     async fn the_kill_switch_demotes_act_to_ask_but_cards_still_flow() {
         let engine = engine();
         engine.set_kill_switch(true);
-        // WatchTriggered is autonomous-eligible; force a heuristic act by
-        // feeding a kind whose judgment could act, then confirm no card ever
-        // claims L4 under the stop.
         let report = engine.tick(vec![failed_run("run-failed:kill")]).await;
         assert_eq!(report.summary.suggestions_created, 1);
         let pending = engine.inbox_handle().list_pending().await;
@@ -1445,7 +1294,6 @@ mod tests {
             .collect();
         let report = engine.tick(signals).await;
         assert_eq!(report.summary.suggestions_created, 0);
-        // Nothing is lost: everything waits for the brief.
         assert!(report.summary.deferred > 0 || report.summary.batched > 0);
     }
 
@@ -1489,8 +1337,6 @@ mod tests {
                 .await;
         }
         let trust = engine.trust_snapshot().await;
-        // Twelve consecutive accepts: the first promotion lands at the eighth
-        // decision, the second on the ninth, and the ladder caps itself at L4.
         assert_eq!(
             trust.level_for(SignalKind::RunFailed, AutonomyLevel::L5WorkflowMandate),
             AutonomyLevel::L4BoundedExecute
@@ -1516,7 +1362,6 @@ mod tests {
             )
             .await
             .unwrap();
-        // A RunFailed signal from the ci-hook keeps only the OpenThread proposal.
         let signal = failed_run("run-failed:ci");
         let cfg = ProactiveConfig::default();
         let triggers = engine.triggers_read().await;

@@ -139,7 +139,7 @@ fn missing_dependency_remains_unknown() {
         "call",
         start,
         start + Duration::from_millis(500),
-        /*dependency*/ None,
+         None,
     );
     drop(work);
     let completed = batch.completed().unwrap();

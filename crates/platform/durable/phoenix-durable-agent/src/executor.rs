@@ -1,6 +1,3 @@
-//! The tool executor: resolves tools in the registry, validates arguments,
-//! applies hooks, builds the call's execution environment, and runs the tool.
-
 use std::sync::Arc;
 
 use phoenix_durable_core::doc::AgentConfig;
@@ -15,7 +12,6 @@ use serde_json::Value;
 pub struct ToolExecutor {
     registry: Arc<Registry>,
     env: Option<Arc<dyn EnvFactory>>,
-    /// Nested-call budget (unbounded depth by default; a cap guards recursion).
     pub max_depth: usize,
 }
 
@@ -46,7 +42,6 @@ impl ToolExecutor {
             .unwrap_or_default()
     }
 
-    /// Execute one tool call inside the context of a running `px.tool` task.
     pub async fn execute(
         &self,
         ctx: &TaskCtx,
@@ -73,7 +68,6 @@ impl ToolExecutor {
             });
         }
 
-        // Validate arguments against the tool's JSON Schema (required + types).
         if let Err(message) = validate(&tool.parameters, &arguments) {
             return Err(ToolFailure {
                 kind: ToolFailureKind::InvalidArgs,
@@ -82,7 +76,6 @@ impl ToolExecutor {
             });
         }
 
-        // before_tool hook may block or rewrite arguments.
         let mut arguments = arguments;
         if let Some(hook) = &hooks.before_tool {
             match hook(ctx.clone(), name.to_string(), arguments.clone()).await {
@@ -98,7 +91,6 @@ impl ToolExecutor {
             }
         }
 
-        // Build the execution environment for this call.
         let conversation_id = runtime.conversation_id();
         let call_ctx = phoenix_durable_core::Ctx::with_cancel(ctx.cancel.child_token());
         let env = match &self.env {
@@ -138,7 +130,6 @@ impl ToolExecutor {
             Err(failure) => return Err(failure),
         };
 
-        // Structured output validation.
         if let (Some(schema), Some(structured)) =
             (&tool.structured_output_schema, &result.structured)
         {
@@ -151,7 +142,6 @@ impl ToolExecutor {
             }
         }
 
-        // after_tool hook may replace the result.
         let mut result = result;
         if let Some(hook) = &hooks.after_tool {
             match hook(ctx.clone(), name.to_string(), result.clone()).await {
@@ -171,9 +161,6 @@ impl ToolExecutor {
     }
 }
 
-/// Minimal JSON Schema validation: required properties plus primitive types.
-/// Full draft-2020-12 validation is the policy layer's job; this keeps the
-/// model honest without pulling a schema engine into the hot path.
 pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
     let Some(schema) = schema.as_object() else {
         return Ok(());
@@ -200,7 +187,7 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
             ("boolean", Value::Bool(_)) => true,
             ("array", Value::Array(_)) => true,
             ("null", Value::Null) => true,
-            _ => true, // unknown types pass; providers validate their own
+            _ => true,
         };
         if !ok {
             return Err(format!("expected `{expected}`, got `{value}`"));

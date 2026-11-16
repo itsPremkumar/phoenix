@@ -1,5 +1,3 @@
-//! Checkpoint HTTP route definitions and handlers for Phoenix Continuity.
-
 use std::path::PathBuf;
 
 use crate::checkpoint::CheckpointStore;

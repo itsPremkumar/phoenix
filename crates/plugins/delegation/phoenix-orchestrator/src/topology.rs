@@ -1,38 +1,10 @@
-//! Structural topology routing for swarm task graphs.
-//!
-//! A deterministic port of Alpha's `alpha/swarm/topology.py`: once a plan
-//! exists, its dependency graph is a better routing signal than the goal text,
-//! so this module measures the graph's shape and derives the coordination mode
-//! from it in `O(V + E)`. It is deliberately **only** structural — it never
-//! reads the goal text, so a route rationale always cites numbers a reviewer
-//! can re-derive from the plan. Semantic overrides (debate, ensemble, worktree
-//! isolation) are not inferred here, and a route with `should_swarm = false`
-//! still describes the graph, because dropping nodes would silently convert
-//! "this shape does not need coordination" into "these tasks do not exist".
-//!
-//! Nothing here mutates a plan or decides whether work is worth doing.
-
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// A plan this small cannot pay back coordination overhead no matter its shape,
-/// so structural routing reports `should_swarm = false` instead of inventing a
-/// benefit. Three nodes is the smallest fan-out/fan-in that overlaps spawn cost.
 pub const MIN_SWARM_NODES: usize = 3;
 
-/// Edge density over all ordered pairs where "within reach of the densest
-/// acyclic shape possible" begins. A DAG's ceiling is a balanced bipartite
-/// graph (`K2,2 = 0.333`, `K3,3 = 0.30`), so 0.30 is the point where almost
-/// every task already depends on almost every other task and peer fan-out can
-/// no longer hide the coordination cost.
 pub const COUPLING_THRESHOLD: f64 = 0.30;
 
-/// The measured shape of one dependency graph.
-///
-/// Every field is derived, never estimated. Level assignment uses Kahn's
-/// algorithm, so `depth` is the longest dependency chain in hops and
-/// `max_width` is the widest topological level — an upper bound on how many
-/// tasks can actually run at once.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DagFeatures {
     pub task_count: usize,
@@ -51,11 +23,8 @@ pub struct DagFeatures {
     pub cyclic: bool,
 }
 
-/// The mode a graph's shape calls for, with the numbers that justify it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TopologyRoute {
-    /// `parallel`, `map_reduce`, `scatter_gather` or `hierarchical` — the
-    /// vocabulary Alpha's `SwarmMode` uses on the wire.
     pub mode: &'static str,
     pub should_swarm: bool,
     pub confidence: f64,
@@ -63,15 +32,9 @@ pub struct TopologyRoute {
     pub features: DagFeatures,
 }
 
-/// Measure one graph's shape from `task_id -> direct dependencies`.
-///
-/// Dependencies on unknown tasks (or on the task itself) are dropped so feature
-/// extraction can still describe the reachable portion; the caller validates
-/// the graph before dispatch, and `cyclic` reports what routing reads.
 pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> DagFeatures {
     let known: BTreeSet<&String> = dependencies.keys().collect();
 
-    // children[dep] = the tasks that list dep as a dependency.
     let mut children: BTreeMap<String, Vec<String>> = dependencies
         .keys()
         .map(|key| (key.clone(), Vec::new()))
@@ -93,8 +56,6 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
         in_degree.insert(task_id.clone(), count);
     }
 
-    // Kahn levels: depth is the longest chain in hops; the per-level counts
-    // give the width profile.
     let mut level: BTreeMap<String, usize> = BTreeMap::new();
     let mut queue: VecDeque<String> = in_degree
         .iter()
@@ -124,8 +85,6 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
         }
     }
     let cyclic = processed != dependencies.len() && !dependencies.is_empty();
-    // Unreached nodes (cycle members) report at level 0 so the counts stay
-    // honest about measured reachability; `cyclic` is what routing reads.
     for key in dependencies.keys() {
         level.entry(key.clone()).or_insert(0);
     }
@@ -210,7 +169,6 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
     }
 }
 
-/// Weakly connected components — disjoint sub-swarms need no shared bus.
 fn weakly_connected_components(
     dependencies: &BTreeMap<String, Vec<String>>,
     children: &BTreeMap<String, Vec<String>>,
@@ -269,12 +227,6 @@ fn weakly_connected_components(
     components
 }
 
-/// Derive a coordination topology from measured graph shape.
-///
-/// Deterministic and ordered: the first matching rule wins, so a given shape
-/// always routes the same way and the rationale can name the deciding numbers.
-/// A cyclic or sub-minimal graph never claims a benefit it cannot justify.
-/// `items` is Alpha's explicit map-over list; only its presence matters here.
 pub fn route_topology(features: DagFeatures, items: Option<&[String]>) -> TopologyRoute {
     let f = features;
 
@@ -328,11 +280,6 @@ pub fn route_topology(features: DagFeatures, items: Option<&[String]>) -> Topolo
     }
 
     if f.depth == 2 && f.leaf_count == 1 && f.root_count >= 2 {
-        // A textbook single-sink fan-in. Recognised before the coupling rule:
-        // n roots wired to one reducer is the densest acyclic shape there is,
-        // so calling it "densely coupled" would measure the artifact of the
-        // fan-in rather than a structural property. Items are required for
-        // map_reduce: without an item list there is nothing to map over.
         let (mode, detail) = match items {
             Some(items) => (
                 "map_reduce",
@@ -530,7 +477,6 @@ mod tests {
 
     #[test]
     fn a_dense_acyclic_mesh_routes_hierarchical() {
-        // K3,3-shaped: coupling 18/(6*5) = 0.60 >= 0.30.
         let deps = graph(&[
             ("a", &["d", "e", "f"]),
             ("b", &["d", "e", "f"]),
@@ -552,7 +498,6 @@ mod tests {
 
     #[test]
     fn fan_out_fan_in_routes_by_item_presence() {
-        // Wide and shallow: 4 roots, one shared sink, depth 2.
         let deps = graph(&[
             ("a", &[]),
             ("b", &[]),

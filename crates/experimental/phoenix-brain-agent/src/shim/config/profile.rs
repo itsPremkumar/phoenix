@@ -1,25 +1,3 @@
-//! Profile management — multi-instance isolated OpenCrabs environments.
-//!
-//! Each profile gets its own `config.toml`, `keys.toml`, `opencrabs.db`,
-//! `memory/`, brain files, and `layout.json`. The "default" profile maps
-//! to `~/.opencrabs/` for backward compatibility; named profiles live
-//! under `~/.opencrabs/profiles/<name>/`.
-//!
-//! Selection priority (first wins):
-//! 1. `set_active_profile()` (called from CLI `-p` flag)
-//! 2. `OPENCRABS_PROFILE` environment variable
-//! 3. Falls back to "default"
-//!
-//! ## TUI footer display
-//!
-//! The status bar in `src/tui/render/input.rs::render_status_bar` shows
-//! a `profile: <name>` chip ONLY when `active_profile()` returns
-//! `Some(name)` (issue #167). When it returns `None` (no `-p`, no env)
-//! the chip is omitted entirely — there is no real profile by that name
-//! on disk, so the footer would otherwise have to invent a `default`
-//! label that doesn't exist anywhere. Named profiles always show up;
-//! the base directory stays unannotated.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,22 +7,13 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-/// Global active profile name. Set once at startup before anything calls `opencrabs_home()`.
 static ACTIVE_PROFILE: OnceLock<Option<String>> = OnceLock::new();
 
 tokio::task_local! {
     static PROFILE_HOME_OVERRIDE: PathBuf;
-    // The profile NAME for the current task, set alongside the home override.
-    // Lets `current_profile_name()` attribute data (e.g. a cron job's
-    // profile_name) to the profile actually running, not the process global.
     static PROFILE_NAME_OVERRIDE: String;
 }
 
-/// Resolve the home directory for an explicit profile name, WITHOUT reading the
-/// process-global active profile.
-///
-/// - `None` / `"default"` → `~/.opencrabs/`
-/// - `"ops"` → `~/.opencrabs/profiles/ops/`
 pub fn home_for_profile(name: Option<&str>) -> PathBuf {
     let base = base_opencrabs_dir();
     match name {
@@ -53,14 +22,6 @@ pub fn home_for_profile(name: Option<&str>) -> PathBuf {
     }
 }
 
-/// Run an async future with the profile home pointed at `profile`'s directory.
-///
-/// The override is a `tokio::task_local!`, so it lives for the entire duration
-/// of `fut` including across every `.await`. It is scoped to this one tokio task
-/// only, it never leaks to sibling tasks or other jobs on the scheduler. Every
-/// call to `opencrabs_home()` / `resolve_profile_home()` inside `fut` (including
-/// deep inside tools like memory writes, config reads, brain file ops) resolves
-/// to the correct profile home.
 pub async fn with_profile_home_async<F, T>(profile: Option<&str>, fut: F) -> T
 where
     F: std::future::Future<Output = T>,
@@ -72,11 +33,6 @@ where
         .await
 }
 
-/// The profile name for the CURRENT task. Returns the task-local name set by
-/// `with_profile_home_async`/`with_profile_home` when present, otherwise the
-/// process-global active profile (or "default"). Use this when stamping data
-/// (like a cron job's `profile_name`) so it attributes to the profile actually
-/// executing, not the process default.
 pub fn current_profile_name() -> String {
     if let Ok(name) = PROFILE_NAME_OVERRIDE.try_with(|n| n.clone()) {
         return name;
@@ -84,38 +40,16 @@ pub fn current_profile_name() -> String {
     active_profile().unwrap_or("default").to_string()
 }
 
-/// Run a sync closure with the profile home pointed at `profile`'s directory.
-///
-/// Convenience wrapper for synchronous loads (Config::load(), BrainLoader, etc.)
-/// that don't have an async context. Internally blocks on the task-local scope.
 pub fn with_profile_home<T>(profile: Option<&str>, f: impl FnOnce() -> T) -> T {
     let home = home_for_profile(profile);
     let name = profile.unwrap_or("default").to_string();
-    // Use a minimal tokio runtime to host the task-local scope for sync callers.
-    // This is only used for initial config/brain materialization before the
-    // async agent runs.
     PROFILE_NAME_OVERRIDE.sync_scope(name, || PROFILE_HOME_OVERRIDE.sync_scope(home, f))
 }
 
-/// Run a sync closure with `opencrabs_home()` pointed at an explicit directory.
-///
-/// Unlike `with_profile_home`, the directory is arbitrary rather than derived
-/// from a profile name, and unlike setting `$HOME` the override is task-local:
-/// it is invisible to every other thread. That distinction is what makes it
-/// safe under a parallel test run — pointing `$HOME` at a tempdir redirects
-/// config reads for the WHOLE process, so an unrelated test loading config at
-/// that moment reads, repairs, and rewrites the tempdir's config.toml out from
-/// under whoever set it (#912).
 pub fn with_home_override<T>(home: PathBuf, f: impl FnOnce() -> T) -> T {
     PROFILE_HOME_OVERRIDE.sync_scope(home, f)
 }
 
-/// Run a future with `opencrabs_home()` pointed at an explicit directory.
-///
-/// Async counterpart of `with_home_override`: the override is a task-local,
-/// so it survives every `.await` inside `fut` and never leaks to sibling
-/// tasks. Use this (not the sync wrapper) inside `#[tokio::test]` bodies —
-/// `sync_scope` cannot host a `.await`.
 pub async fn with_home_override_async<T, F>(home: PathBuf, fut: F) -> T
 where
     F: std::future::Future<Output = T>,
@@ -123,39 +57,21 @@ where
     PROFILE_HOME_OVERRIDE.scope(home, fut).await
 }
 
-/// Set the active profile. Must be called before any `opencrabs_home()` call.
-/// Returns `Err` if called more than once (OnceLock semantics).
 pub fn set_active_profile(name: Option<String>) -> Result<()> {
     ACTIVE_PROFILE
         .set(name)
         .map_err(|_| anyhow::anyhow!("active profile already set"))
 }
 
-/// Get the active profile name, or `None` for default.
 pub fn active_profile() -> Option<&'static str> {
     ACTIVE_PROFILE.get().and_then(|opt| opt.as_deref())
 }
 
-/// Whether the active profile lock has been written at all (#983).
-/// `active_profile()` cannot distinguish "default profile" from "not yet
-/// initialized": main() writes the lock before logging, and cli::run()
-/// must skip its own set instead of logging a spurious warning.
 pub fn is_profile_set() -> bool {
     ACTIVE_PROFILE.get().is_some()
 }
 
-/// Resolve the home directory for the active profile.
-///
-/// - `None` / `"default"` → `~/.opencrabs/`
-/// - `"hermes"` → `~/.opencrabs/profiles/hermes/`
-///
-/// A task-local override wins when set (cron job running under a foreign
-/// profile, #182). It persists across every `.await` inside the task, so
-/// all tool calls during agent execution see the right home.
 pub fn resolve_profile_home() -> PathBuf {
-    // Task-local override: set by with_profile_home_async() for the entire
-    // lifetime of a cron job's tokio task. Every opencrabs_home() call inside
-    // tools (memory writes, config reads, file ops) resolves here first.
     if let Ok(home) = PROFILE_HOME_OVERRIDE.try_with(|h| h.clone()) {
         return home;
     }
@@ -174,15 +90,11 @@ pub fn resolve_profile_home() -> PathBuf {
     }
 }
 
-/// The raw `~/.opencrabs/` directory (profile-agnostic).
 pub fn base_opencrabs_dir() -> PathBuf {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     home.join(".opencrabs")
 }
 
-// ─── Profile Registry ────────────────────────────────────────────────
-
-/// Metadata for a single profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileEntry {
     pub name: String,
@@ -191,7 +103,6 @@ pub struct ProfileEntry {
     pub last_used: Option<String>,
 }
 
-/// Registry of all profiles, stored at `~/.opencrabs/profiles.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProfileRegistry {
     #[serde(default)]
@@ -219,16 +130,12 @@ impl ProfileRegistry {
             fs::create_dir_all(parent)?;
         }
         let contents = toml::to_string_pretty(self)?;
-        // Atomic write: write to temp file then rename to prevent concurrent
-        // readers from seeing a partially-written file.
         let tmp = path.with_extension("toml.tmp");
         fs::write(&tmp, &contents).with_context(|| format!("failed to write {}", tmp.display()))?;
         fs::rename(&tmp, &path)
             .with_context(|| format!("failed to rename {} -> {}", tmp.display(), path.display()))
     }
 
-    /// Atomically load, modify, and save the registry under a file lock.
-    /// Prevents concurrent load+save races (e.g. two `create_profile` calls).
     pub fn modify<F>(f: F) -> Result<Self>
     where
         F: FnOnce(&mut Self),
@@ -238,7 +145,6 @@ impl ProfileRegistry {
             fs::create_dir_all(parent)?;
         }
 
-        // Advisory lock file — prevents concurrent modify() calls
         let lock_path = path.with_extension("toml.lock");
         let lock_file = fs::OpenOptions::new()
             .create(true)
@@ -247,15 +153,12 @@ impl ProfileRegistry {
             .open(&lock_path)
             .with_context(|| format!("failed to open lock {}", lock_path.display()))?;
 
-        // Platform-specific exclusive lock
         #[cfg(unix)]
         {
             use crate::shim::config::flock::{FlockOutcome, exclusive};
             use std::os::unix::io::AsRawFd;
             match exclusive(lock_file.as_raw_fd(), false) {
                 FlockOutcome::Acquired => {}
-                // A blocking request waits rather than reporting contention,
-                // so this arm only fires if that ever changes.
                 FlockOutcome::Held => {
                     bail!(
                         "failed to lock {}: held by another process",
@@ -269,17 +172,10 @@ impl ProfileRegistry {
         }
         #[cfg(windows)]
         {
-            // The comment that used to sit here claimed "opening with write +
-            // no sharing provides exclusion". std::fs opens with
-            // FILE_SHARE_ALL, so that was never true and this block was a
-            // no-op. LockFileEx is the real analogue of the flock arm above;
-            // the OS releases the range when `lock_file` drops below.
             use crate::shim::config::winlock::LockOutcome;
             use std::os::windows::io::AsRawHandle;
             match crate::config::winlock::exclusive(lock_file.as_raw_handle(), false) {
                 LockOutcome::Acquired => {}
-                // A blocking request waits rather than reporting contention,
-                // so this arm only fires if that ever changes.
                 LockOutcome::Held => {
                     bail!(
                         "failed to lock {}: held by another process",
@@ -292,13 +188,10 @@ impl ProfileRegistry {
             }
         }
 
-        // Load current state under lock
         let mut registry = Self::load()?;
         f(&mut registry);
         registry.save()?;
 
-        // Lock released when lock_file drops
-        // Explicitly flush to keep the borrow checker happy
         let _ = lock_file;
 
         Ok(registry)
@@ -323,20 +216,6 @@ impl ProfileRegistry {
     }
 }
 
-// ─── Profile CRUD ────────────────────────────────────────────────────
-
-/// Create a new named profile with its directory structure AND the
-/// default brain-file templates seeded into the profile's root.
-///
-/// Without seeding, a freshly created profile starts with an empty
-/// brain dir. `RsiSync::sync_templates` skips files that don't exist
-/// locally (by design — it never CREATES brain files, only updates
-/// existing ones), so the empty state was sticky: no SOUL.md, no
-/// TOOLS.md, no SECURITY.md, etc. until the user manually copied them
-/// or re-ran the full onboarding wizard with the profile active.
-/// Issue noticed during the audit of #120's `ops` profile breakdown.
-///
-/// starts with a working brain identical to a fresh default install.
 pub fn create_profile(name: &str, description: Option<&str>) -> Result<PathBuf> {
     validate_profile_name(name)?;
 
@@ -349,18 +228,12 @@ pub fn create_profile(name: &str, description: Option<&str>) -> Result<PathBuf> 
         );
     }
 
-    // Create directory structure
     fs::create_dir_all(&profile_dir)?;
     fs::create_dir_all(profile_dir.join("memory"))?;
     fs::create_dir_all(profile_dir.join("logs"))?;
 
-    // Seed the default brain-file templates so the profile starts with
-    // a working brain. Errors here are logged but non-fatal — the
-    // profile still gets registered; the user can re-seed by running
-    // the onboarding wizard with the profile active.
     seed_brain_templates(&profile_dir);
 
-    // Register under file lock to prevent concurrent write races
     let name_owned = name.to_string();
     let desc_owned = description.map(|s| s.to_string());
     ProfileRegistry::modify(|reg| {
@@ -371,19 +244,7 @@ pub fn create_profile(name: &str, description: Option<&str>) -> Result<PathBuf> 
     Ok(profile_dir)
 }
 
-/// Write the default brain-file templates into `profile_dir`. The exact
-/// same list the onboarding wizard's `seed_templates` path writes, so
-/// CLI `profile create` and TUI onboarding produce identical brain
-/// starting states. Files already present in `profile_dir` are NOT
-/// overwritten (defensive — this function is also safe to call from
-/// the template-sync recovery path).
 pub(crate) fn seed_brain_templates(profile_dir: &Path) {
-    // Inline the canonical template set rather than reaching into the
-    // TUI module — `config` must not depend on `tui`. The templates
-    // are baked into the binary at compile time via `include_str!`,
-    // so this list and the TUI's `TEMPLATE_FILES` stay in lockstep
-    // because both reference the same files under
-    // `src/docs/reference/templates/`.
     const TEMPLATES: &[(&str, &str)] = &[
         (
             "SOUL.md",
@@ -437,10 +298,6 @@ pub(crate) fn seed_brain_templates(profile_dir: &Path) {
         }
     }
 
-    // Seed the brain-verify belief base (#881). Without it the Orient gate is
-    // inert — or hard-fails on the autonomous self_improve path. Idempotent:
-    // never overwrites a user's customized rules. Seeded here so profile create
-    // AND the periodic rsi_sync both ensure existing homes carry it.
     let safety_dir = profile_dir.join("safety");
     let verify_path = safety_dir.join("brain_verify.toml");
     if !verify_path.exists() {
@@ -460,11 +317,6 @@ pub(crate) fn seed_brain_templates(profile_dir: &Path) {
         }
     }
 
-    // Seed the Ralph verification gate (#1902, shipping what #872 claimed):
-    // without a file at safety/ralph_loop.toml the gate silently resolved to
-    // Disabled, so every completion outside a project with its own copy
-    // passed unverified with only a DEBUG line as signal. Idempotent the
-    // same way: a user's customized file is never touched.
     let ralph_path = safety_dir.join("ralph_loop.toml");
     if !ralph_path.exists() {
         if let Err(e) = fs::create_dir_all(&safety_dir) {
@@ -484,24 +336,11 @@ pub(crate) fn seed_brain_templates(profile_dir: &Path) {
     }
 }
 
-/// Ensure the active profile's home carries the full set of brain-file
-/// templates. Called at every CLI entrypoint (#1382) so a brain exists no
-/// matter how the user arrived: wizard aborted midway, daemon-only install,
-/// docker, channel-first setup, or `opencrabs init` (which writes config
-/// only). Templates are compiled into the binary (`include_str!`), so this
-/// needs no network and works on first open, offline.
-///
-/// Safe on every boot: `seed_brain_templates` is idempotent and
-/// never-overwrite, so user-customized and AI-generated brain content
-/// survive untouched. The #926 guarantee still holds — the wizard's
-/// finalize step overwrites static templates with AI-generated content
-/// when the user completes BrainSetup.
 pub fn ensure_brain_seeded() {
     let home = crate::config::opencrabs_home();
     seed_brain_templates(&home);
 }
 
-/// List all profiles (always includes "default").
 pub fn list_profiles() -> Result<Vec<ProfileEntry>> {
     let registry = ProfileRegistry::load()?;
 
@@ -519,7 +358,6 @@ pub fn list_profiles() -> Result<Vec<ProfileEntry>> {
     Ok(profiles)
 }
 
-/// Delete a named profile and its directory.
 pub fn delete_profile(name: &str) -> Result<()> {
     if name == "default" {
         bail!("cannot delete the default profile");
@@ -546,7 +384,6 @@ pub fn delete_profile(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Export a profile as a tar.gz archive.
 pub fn export_profile(name: &str, output: &Path) -> Result<()> {
     let profile_dir = if name == "default" {
         base_opencrabs_dir()
@@ -567,7 +404,6 @@ pub fn export_profile(name: &str, output: &Path) -> Result<()> {
     let enc = GzEncoder::new(file, Compression::default());
     let mut tar = Builder::new(enc);
 
-    // Add profile directory contents
     tar.append_dir_all(name, &profile_dir)
         .with_context(|| "failed to add profile to archive")?;
 
@@ -576,7 +412,6 @@ pub fn export_profile(name: &str, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Import a profile from a tar.gz archive.
 pub fn import_profile(archive: &Path) -> Result<String> {
     use flate2::read::GzDecoder;
     use tar::Archive;
@@ -589,7 +424,6 @@ pub fn import_profile(archive: &Path) -> Result<String> {
     let dec = GzDecoder::new(file);
     let mut ar = Archive::new(dec);
 
-    // Peek at the first entry to get the profile name
     let profile_name = {
         let file = fs::File::open(archive)?;
         let dec = GzDecoder::new(file);
@@ -617,7 +451,6 @@ pub fn import_profile(archive: &Path) -> Result<String> {
     ar.unpack(&target)
         .with_context(|| "failed to extract archive")?;
 
-    // Register the imported profile under file lock
     let pname = profile_name.clone();
     ProfileRegistry::modify(|reg| {
         if !reg.profiles.contains_key(&pname) {
@@ -633,11 +466,6 @@ pub fn import_profile(archive: &Path) -> Result<String> {
     Ok(profile_name)
 }
 
-// ─── Profile Migration ───────────────────────────────────────────────
-
-/// Migrate config and brain files from one profile to another.
-/// Copies `*.md`, `*.toml`, and `memory/` directory.
-/// Does NOT copy database, sessions, logs, locks, or layout.
 pub fn migrate_profile(from: &str, to: &str, force: bool) -> Result<Vec<String>> {
     let base = base_opencrabs_dir();
 
@@ -671,8 +499,6 @@ pub fn migrate_profile(from: &str, to: &str, force: bool) -> Result<Vec<String>>
 
     let mut migrated = Vec::new();
 
-    // Copy top-level *.md and *.toml files (config, keys, brain files)
-    // Skip: profiles.toml (registry), layout.json, locks, DB
     let skip_files = ["profiles.toml", "layout.json"];
 
     for entry in fs::read_dir(&src_dir)? {
@@ -708,7 +534,6 @@ pub fn migrate_profile(from: &str, to: &str, force: bool) -> Result<Vec<String>>
         }
     }
 
-    // Copy memory/ directory
     let src_memory = src_dir.join("memory");
     if src_memory.exists() && src_memory.is_dir() {
         let dst_memory = dst_dir.join("memory");
@@ -745,22 +570,6 @@ pub fn migrate_profile(from: &str, to: &str, force: bool) -> Result<Vec<String>>
     Ok(migrated)
 }
 
-// ─── Token Lock ──────────────────────────────────────────────────────
-
-/// Parse the owner PID from the second field of a lock file.
-///
-/// The field is `pid:creation-time` wherever the platform can read a creation
-/// time (Windows, Linux, macOS) and a bare `pid` where it cannot (see
-/// [`owner_stamp`]), so the PID is the *leading* `:`-separated half. Reading
-/// the whole field as a number is not a style question: a live owner's stamp
-/// then fails to parse, the caller reads that as corruption, and it overwrites
-/// a lock that was protecting a running instance -- exactly the double-start
-/// this file exists to prevent.
-///
-/// Returns `None` when the field names no live owner: a missing/zero PID, or a
-/// corrupted value (e.g. an external in-place edit concatenated entries, so the
-/// field is `"101528ops:103104"`). Callers treat `None` as a stale lock to take
-/// over, rather than coercing it to PID 0 (issue #192).
 pub(crate) fn parse_lock_owner_pid(field: &str) -> Option<u32> {
     let field = field.trim();
     let head = match field.split_once(':') {
@@ -770,16 +579,6 @@ pub(crate) fn parse_lock_owner_pid(field: &str) -> Option<u32> {
     head.trim().parse::<u32>().ok().filter(|&p| p != 0)
 }
 
-/// Split a stamp's PID field into `(pid, creation_ticks)`, tolerating both the
-/// bare `pid` shape and the `pid:ticks` shape.
-///
-/// The ticks half is the owner's creation time, written by [`owner_stamp`] and
-/// checked by [`stamp_owner_is_live`]; [`crate::config::winlock::terminate`]
-/// also uses it to prove ownership by exact creation time instead of comparing
-/// a lock file's mtime (a coarser clock) against a process creation time.
-/// `None` means the stamp has no creation field -- an older stamp, or a writer
-/// on a platform that cannot read one -- and the preempt path then refuses the
-/// kill rather than trusting a bare PID.
 pub(crate) fn split_pid_ticks(field: &str) -> Option<(u32, Option<u64>)> {
     let (pid_field, ticks_field) = match field.trim().split_once(':') {
         Some((p, t)) => (p, Some(t)),
@@ -790,11 +589,6 @@ pub(crate) fn split_pid_ticks(field: &str) -> Option<(u32, Option<u64>)> {
     Some((pid, ticks))
 }
 
-/// Body of a lock stamp: this process's PID, plus its creation time when the
-/// platform can read one. See [`split_pid_ticks`] for what the extra field
-/// buys and [`stamp_owner_is_live`] for what the reader does with it. A
-/// platform that cannot read a creation time writes the bare PID, and the
-/// reader then leans on the boot-epoch check alone.
 pub(crate) fn owner_stamp() -> String {
     let pid = std::process::id();
     match own_creation_stamp() {
@@ -803,9 +597,6 @@ pub(crate) fn owner_stamp() -> String {
     }
 }
 
-/// This process's own creation time, in the unit this platform's stamps
-/// record. `None` means the platform cannot be asked, and [`owner_stamp`]
-/// then writes a bare PID.
 #[cfg(windows)]
 fn own_creation_stamp() -> Option<u64> {
     crate::config::winlock::own_creation_ticks()
@@ -826,9 +617,6 @@ fn own_creation_stamp() -> Option<u64> {
     None
 }
 
-/// The kernel's own reading for `pid`, in the unit [`own_creation_stamp`]
-/// writes on this platform. `None` means this platform cannot be asked, which
-/// leaves [`stamp_owner_is_live`] with its boot-epoch check alone.
 #[cfg(windows)]
 pub(crate) fn process_creation_stamp(pid: u32) -> Option<u64> {
     crate::config::winlock::creation_ticks_of(pid)
@@ -849,11 +637,6 @@ pub(crate) fn process_creation_stamp(_pid: u32) -> Option<u64> {
     None
 }
 
-/// Field 22 of `/proc/<pid>/stat`: starttime, in clock ticks since boot.
-///
-/// Field 2 is the command, parenthesised, and may itself contain spaces and
-/// parentheses, so the fields after it line up only once everything up to the
-/// LAST `)` is skipped. Starttime is then the 20th field of the remainder.
 #[cfg(target_os = "linux")]
 fn proc_stat_starttime(pid: u32) -> Option<u64> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -861,14 +644,6 @@ fn proc_stat_starttime(pid: u32) -> Option<u64> {
     rest.split_whitespace().nth(19)?.parse::<u64>().ok()
 }
 
-/// A process's start time in epoch seconds, through libproc's `PROC_PIDTBSDINFO`
-/// flavor.
-///
-/// `/proc` does not exist on macOS. #2084 was filed against a Linux host while
-/// this project's dev host and CI runner are both macOS, so a Linux-only reader
-/// would leave the bug in place on the very machines that run our gates.
-/// libproc answers for any PID with no privileges needed, and its epoch-seconds
-/// clock is the same one `kern.boottime` reports below.
 #[cfg(target_os = "macos")]
 fn macos_process_start_epoch(pid: u32) -> Option<u64> {
     let mut info: libc::proc_bsdinfo = unsafe { core::mem::zeroed() };
@@ -882,16 +657,9 @@ fn macos_process_start_epoch(pid: u32) -> Option<u64> {
             size,
         )
     };
-    // A short read means the flavor answered nothing (usually: no such PID),
-    // which is a missing reading, not a creation time of zero.
     (got == size).then_some(info.pbi_start_tvsec)
 }
 
-/// This machine's boot time as a Unix timestamp.
-///
-/// Linux reads `btime` from `/proc/stat`; macOS asks `kern.boottime`. Both feed
-/// one check: a lock file written before the boot epoch cannot name a process
-/// that is alive now, whatever its PID resolves to.
 #[cfg(target_os = "linux")]
 pub(crate) fn boot_epoch() -> Option<i64> {
     let stat = fs::read_to_string("/proc/stat").ok()?;
@@ -918,41 +686,11 @@ pub(crate) fn boot_epoch() -> Option<i64> {
     (rc == 0).then_some(tv.tv_sec as i64)
 }
 
-/// Windows proves ownership by creation time alone and reads no boot epoch, so
-/// there is no second reading to take.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn boot_epoch() -> Option<i64> {
     None
 }
 
-/// Is the process named by a lock stamp still the one that wrote it?
-///
-/// A PID alone is not proof of ownership. A lock file outlives the machine it
-/// was written on, and the kernel hands a freed PID to whatever starts next, so
-/// after a reboot `is_pid_alive` can report a total stranger as the owner. On
-/// Unix that stranger is usually another user's process, where `kill(pid, 0)`
-/// answers EPERM, which `is_pid_alive` deliberately reads as alive. The stamp
-/// then keeps looking held for as long as the unrelated process lives, and the
-/// cost is silent: every channel behind the lock is disabled while the daemon
-/// still looks healthy, the TUI's preempt path can SIGTERM the stranger, and
-/// `instance_running` can report a daemon that is not there (#2084).
-///
-/// Two checks recover the truth:
-/// 1. Exact creation time. A stamp carrying one (`pid:ticks`) must match the
-///    live process's own reading. A mismatch is a recycled PID, not an owner.
-/// 2. Boot epoch. A stamp written before the machine booted cannot name any
-///    process alive now, whatever its PID resolves to. This is the check that
-///    covers bare-PID stamps written by builds that predate the field above.
-///
-/// Residual, stated rather than hidden: a legacy bare-PID stamp written AFTER
-/// the current boot whose PID was recycled within that same boot is still read
-/// as live. With no recorded creation time and no pre-boot mtime there is
-/// nothing left to disprove it against. The window closes on its own the first
-/// time a build carrying the creation-time field writes the lock.
-///
-/// When neither check can be taken (no `/proc` and no libproc answer, an
-/// unreadable lock file) the answer is `true`: refusing to start is worse than
-/// a duplicate start.
 pub(crate) fn stamp_owner_is_live(pid_field: &str, lock_file: &Path) -> bool {
     let Some((pid, ticks)) = split_pid_ticks(pid_field) else {
         return false;
@@ -980,8 +718,6 @@ pub(crate) fn stamp_owner_is_live(pid_field: &str, lock_file: &Path) -> bool {
     true
 }
 
-/// Check and acquire a token lock for a channel credential.
-/// Returns `Err` if another profile holds the lock.
 pub fn acquire_token_lock(channel: &str, token_hash: &str) -> Result<()> {
     let lock_dir = base_opencrabs_dir().join("locks");
     fs::create_dir_all(&lock_dir)?;
@@ -995,12 +731,6 @@ pub fn acquire_token_lock(channel: &str, token_hash: &str) -> Result<()> {
         let parts: Vec<&str> = contents.splitn(2, ':').collect();
         if parts.len() == 2 {
             let locked_profile = parts[0];
-            // A lock whose PID doesn't parse to a real process names no live
-            // owner. This happens when the file is corrupted — e.g. an external
-            // in-place edit concatenated several entries, so `parts[1]` is
-            // something like "101528ops:103104family" — or when it's literally
-            // 0. Treat that as a stale lock and take it over, rather than
-            // coercing it to PID 0 and depending on is_pid_alive(0) (issue #192).
             match parse_lock_owner_pid(parts[1]) {
                 None => {
                     tracing::warn!(
@@ -1008,15 +738,10 @@ pub fn acquire_token_lock(channel: &str, token_hash: &str) -> Result<()> {
                         lock_file.display(),
                         parts[1]
                     );
-                    // fall through to overwrite
                 }
                 Some(locked_pid) => {
-                    // Liveness comes from the stamp, not the bare PID: see
-                    // [`stamp_owner_is_live`] for why a recycled PID must not
-                    // count as a live owner.
                     let owner_is_live = stamp_owner_is_live(parts[1], &lock_file);
                     if locked_profile == current_profile {
-                        // Same profile — only one instance per profile allowed.
                         if owner_is_live && locked_pid != pid {
                             bail!(
                                 "profile '{}' already running (PID {}). Only one instance per profile allowed.",
@@ -1024,9 +749,7 @@ pub fn acquire_token_lock(channel: &str, token_hash: &str) -> Result<()> {
                                 locked_pid
                             );
                         }
-                        // Stale lock from same profile — overwrite
                     } else if owner_is_live {
-                        // Different profile holds it with a live process.
                         bail!(
                             "channel '{}' token is locked by profile '{}' (PID {}). \
                              Two profiles cannot share the same bot credential.",
@@ -1034,21 +757,16 @@ pub fn acquire_token_lock(channel: &str, token_hash: &str) -> Result<()> {
                             locked_profile,
                             locked_pid
                         );
-                        // else: stale lock from a dead process — overwrite
                     }
                 }
             }
         }
     }
 
-    // `owner_stamp` rather than the bare PID: the reader needs the owner's
-    // creation time to tell it apart from a recycled PID on every platform
-    // that can record one. See [`stamp_owner_is_live`].
     fs::write(&lock_file, format!("{}:{}", current_profile, owner_stamp()))?;
     Ok(())
 }
 
-/// Release a token lock.
 pub fn release_token_lock(channel: &str, token_hash: &str) {
     let lock_file = base_opencrabs_dir()
         .join("locks")
@@ -1056,12 +774,9 @@ pub fn release_token_lock(channel: &str, token_hash: &str) {
     let _ = fs::remove_file(lock_file);
 }
 
-/// Release all locks held by this process.
 pub fn release_all_locks() {
     let lock_dir = base_opencrabs_dir().join("locks");
     let current_profile = active_profile().unwrap_or("default");
-    // Built from `owner_stamp` so the comparison matches what was written,
-    // creation-time field and all.
     let expected = format!("{}:{}", current_profile, owner_stamp());
 
     if let Ok(entries) = fs::read_dir(&lock_dir) {
@@ -1075,7 +790,6 @@ pub fn release_all_locks() {
     }
 }
 
-/// Hash a token for lock file naming (no raw secrets on disk).
 pub fn hash_token(token: &str) -> String {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -1083,29 +797,10 @@ pub fn hash_token(token: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// RAII guard proving this process owns cron scheduling for one profile (#444).
-///
-/// While the guard is alive, no other process can spawn a scheduler for the
-/// same profile — the multi-profile `daemon`, a `-p <profile>` daemon, and the
-/// TUI all contend on one lock file, so a profile's `cron_jobs` table is polled
-/// by exactly one scheduler machine-wide. Without it, two daemons that both
-/// cover the same profile double-fired every due job.
-///
-/// The lock is an advisory `flock` on an open file. The kernel releases it when
-/// the file descriptor closes — on an explicit drop OR on process death — so a
-/// crashed daemon never wedges a profile's scheduling.
 pub struct SchedulerLock {
-    // Holding the File keeps the flock; nothing reads this field, it exists to
-    // tie the lock's lifetime to the guard's.
     _file: fs::File,
 }
 
-/// Try to take the cron scheduler lock for `profile`. `Some` means this process
-/// now owns scheduling for the profile; `None` means another live process holds
-/// it and the caller must NOT spawn a scheduler (it would double-fire jobs).
-///
-/// Lives in the GLOBAL locks dir under a profile-keyed name so the path is the
-/// same regardless of any task-local profile-home scope the caller runs inside.
 pub fn acquire_scheduler_lock(profile: &str) -> Option<SchedulerLock> {
     acquire_scheduler_lock_in(
         &base_opencrabs_dir().join("locks").join("scheduler"),
@@ -1113,10 +808,6 @@ pub fn acquire_scheduler_lock(profile: &str) -> Option<SchedulerLock> {
     )
 }
 
-/// Dir-injectable core of [`acquire_scheduler_lock`] so tests can point at a
-/// TempDir instead of the real `~/.opencrabs/locks/` (running it against the
-/// real dir is fine here — no SIGTERM like preemption — but a TempDir keeps
-/// tests hermetic and parallel-safe).
 pub(crate) fn acquire_scheduler_lock_in(lock_dir: &Path, profile: &str) -> Option<SchedulerLock> {
     if let Err(e) = fs::create_dir_all(lock_dir) {
         tracing::warn!(
@@ -1146,10 +837,6 @@ pub(crate) fn acquire_scheduler_lock_in(lock_dir: &Path, profile: &str) -> Optio
     {
         use crate::shim::config::flock::{FlockOutcome, exclusive};
         use std::os::unix::io::AsRawFd;
-        // Contention means another live process already owns this profile's
-        // scheduler. A genuine failure also declines, since spawning on an
-        // uncertain lock risks the double-fire this guard exists to prevent,
-        // but it says so rather than passing for an ordinary handover.
         match exclusive(file.as_raw_fd(), true) {
             FlockOutcome::Acquired => {}
             FlockOutcome::Held => return None,
@@ -1167,10 +854,6 @@ pub(crate) fn acquire_scheduler_lock_in(lock_dir: &Path, profile: &str) -> Optio
     {
         use crate::shim::config::winlock::LockOutcome;
         use std::os::windows::io::AsRawHandle;
-        // Same policy as the flock arm: contention declines silently (a live
-        // process owns this profile's scheduler), a genuine failure declines
-        // loudly — spawning on an uncertain lock is the double-fire this
-        // guard exists to prevent.
         match crate::config::winlock::exclusive(file.as_raw_handle(), true) {
             LockOutcome::Acquired => {}
             LockOutcome::Held => return None,
@@ -1184,9 +867,6 @@ pub(crate) fn acquire_scheduler_lock_in(lock_dir: &Path, profile: &str) -> Optio
         }
     }
 
-    // Stamp the owner PID for observability (`cat` the lock file to see who
-    // holds it). The flock, not this write, is the real guard, so a torn write
-    // is harmless.
     {
         use std::io::{Seek, SeekFrom, Write};
         let mut f = &file;
@@ -1200,40 +880,16 @@ pub(crate) fn acquire_scheduler_lock_in(lock_dir: &Path, profile: &str) -> Optio
     Some(SchedulerLock { _file: file })
 }
 
-/// Exclusive ownership of a profile for the lifetime of this process (#1072).
-///
-/// Held from the very top of boot, before the database, the provider, the tool
-/// registry or the memory reindex. A second instance of the same profile used
-/// to run all of that in parallel with the first: two full reindexes over one
-/// memory.db, two provider factories, two sets of channel connect attempts. The
-/// scheduler and token locks caught it later and only partially, by which point
-/// the duplicate work was already done and the process stayed up as a zombie
-/// serving nothing.
-///
-/// Same mechanics as [`SchedulerLock`]: an advisory `flock` released by the
-/// kernel when the fd closes, so a crashed instance never wedges a profile.
 pub struct InstanceLock {
-    // Holding the File keeps the flock; nothing reads this field.
     _file: fs::File,
 }
 
-/// Outcome of trying to claim a profile.
 pub enum InstanceGuard {
-    /// This process now owns the profile. Hold the lock for its lifetime.
     Acquired(InstanceLock),
-    /// Another live process owns it. `pid` is the stamp when it was readable
-    /// and the process is still alive; the flock is the guard, not the stamp,
-    /// so `None` still means held.
     Held { pid: Option<u32> },
-    /// The lock file could not be created or opened. Boot proceeds unguarded.
-    ///
-    /// Deliberately not a refusal: an unwritable lock dir is an environment
-    /// problem, and turning it into "the machine will not start" is a worse
-    /// failure than the duplicate work this guard prevents.
     Unavailable,
 }
 
-/// Try to take the single-instance lock for `profile`.
 pub fn acquire_instance_lock(profile: &str) -> InstanceGuard {
     acquire_instance_lock_in(
         &base_opencrabs_dir().join("locks").join("instance"),
@@ -1241,12 +897,6 @@ pub fn acquire_instance_lock(profile: &str) -> InstanceGuard {
     )
 }
 
-/// Read-only probe: does `profile` have a live daemon/TUI instance?
-///
-/// Reads the instance lock stamp (`locks/instance/{profile}.lock`) and
-/// checks the PID's liveness. No lock acquisition, no writes, no SIGTERM
-/// — never the preempt path. Used by the multi-profile daemon (#194) to
-/// decide whether to adopt another profile's cron scheduler.
 pub fn instance_running(profile: &str) -> bool {
     instance_running_in(
         &base_opencrabs_dir().join("locks").join("instance"),
@@ -1257,23 +907,11 @@ pub fn instance_running(profile: &str) -> bool {
 pub(crate) fn instance_running_in(lock_dir: &Path, profile: &str) -> bool {
     let path = lock_dir.join(format!("{profile}.lock"));
     match fs::read_to_string(&path) {
-        // The instance stamp is a bare `pid[:ticks]` with no profile prefix,
-        // so the whole file is the PID field. `stamp_owner_is_live` rather
-        // than `is_pid_alive`: a recycled PID would otherwise report a daemon
-        // that is not running, and the multi-profile scheduler would never
-        // adopt this profile's cron jobs (#2084).
         Ok(contents) => stamp_owner_is_live(contents.trim(), &path),
-        Err(_) => false, // missing lock file => no live instance => adoptable
+        Err(_) => false,
     }
 }
 
-/// Dir-injectable core of [`acquire_instance_lock`], so tests point at a
-/// TempDir rather than the real `~/.opencrabs/locks/`.
-///
-/// Lives in its own `instance/` subdirectory rather than alongside the channel
-/// token locks: `foreign_lock_owners` scans that directory for `*.lock` files
-/// and SIGTERMs whatever it finds, so a lock file dropped there would make the
-/// TUI kill the very process that is starting up.
 pub(crate) fn acquire_instance_lock_in(lock_dir: &Path, profile: &str) -> InstanceGuard {
     if let Err(e) = fs::create_dir_all(lock_dir) {
         tracing::warn!(
@@ -1307,9 +945,6 @@ pub(crate) fn acquire_instance_lock_in(lock_dir: &Path, profile: &str) -> Instan
         match exclusive(file.as_raw_fd(), true) {
             FlockOutcome::Acquired => {}
             FlockOutcome::Failed(e) => {
-                // We do not know whether anyone holds it, so do not claim an
-                // instance is running: report the same "no guard" state the
-                // open-failure path reports, with the reason.
                 tracing::warn!(
                     "instance lock: cannot lock {}: {e} - starting without the guard",
                     path.display()
@@ -1320,10 +955,6 @@ pub(crate) fn acquire_instance_lock_in(lock_dir: &Path, profile: &str) -> Instan
                 let pid = fs::read_to_string(&path)
                     .ok()
                     .and_then(|s| split_pid_ticks(&s).map(|(pid, _)| pid))
-                    // A stamp naming a dead process means the file is stale while
-                    // something else holds the flock, or the stamp was never
-                    // written. Reporting it would send the user chasing a PID that
-                    // does not exist.
                     .filter(|p| is_pid_alive(*p));
                 return InstanceGuard::Held { pid };
             }
@@ -1334,16 +965,12 @@ pub(crate) fn acquire_instance_lock_in(lock_dir: &Path, profile: &str) -> Instan
     {
         use crate::shim::config::winlock::LockOutcome;
         use std::os::windows::io::AsRawHandle;
-        // Non-blocking: a live holder means a second instance of this
-        // profile, and #1072's contract is that it must not boot.
         match crate::config::winlock::exclusive(file.as_raw_handle(), true) {
             LockOutcome::Acquired => {}
             LockOutcome::Held => {
                 let pid = fs::read_to_string(&path)
                     .ok()
                     .and_then(|s| split_pid_ticks(&s).map(|(pid, _)| pid))
-                    // Same stale-stamp discipline as the Unix arm: never
-                    // name a PID that is not alive.
                     .filter(|p| is_pid_alive(*p));
                 return InstanceGuard::Held { pid };
             }
@@ -1370,55 +997,23 @@ pub(crate) fn acquire_instance_lock_in(lock_dir: &Path, profile: &str) -> Instan
     InstanceGuard::Acquired(InstanceLock { _file: file })
 }
 
-/// A live, OTHER instance of the active profile that was holding channel
-/// token locks when the interactive TUI started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreemptedInstance {
-    /// PID of the background instance (e.g. an `opencrabs daemon`).
     pub pid: u32,
-    /// Channels whose token lock it was holding (e.g. `["telegram"]`).
     pub channels: Vec<String>,
-    /// Whether it had released its locks (process gone) by the time we
-    /// stopped waiting. `false` means it may still contend for the
-    /// credential — the caller should say so in the warning.
     pub stopped: bool,
 }
 
-/// One foreign lock owner found by [`foreign_lock_owners`]: the channels it
-/// held, and -- on stamps that carry one -- the creation time it recorded,
-/// which [`crate::config::winlock::terminate`] needs to tell the real owner
-/// from a process that merely inherited its PID. `pub(crate)`, fields
-/// included, because the sibling test module asserts on what a scan found.
 #[derive(Default)]
 pub(crate) struct ForeignOwner {
     pub(crate) creation_ticks: Option<u64>,
     pub(crate) channels: Vec<String>,
 }
 
-/// Fold two creation-time claims for one PID down to the newest. This is the
-/// fallback for when the kernel cannot be asked for the live process's own
-/// reading: a process that dies holding a PID leaves its stamp behind, and on
-/// a clock that only moves forward whoever inherits that PID is created
-/// strictly later, so the greatest claim is the live owner's. `None` -- a
-/// legacy stamp, written before the creation-time field existed -- sorts below
-/// every real creation time, so it never wins and never erases a value that
-/// was already recorded.
 fn newest_ticks(current: Option<u64>, candidate: Option<u64>) -> Option<u64> {
     current.max(candidate)
 }
 
-/// Resolve every creation-time claim recorded for one live PID down to the one
-/// that can belong to the process holding it now.
-///
-/// `live` is the kernel's own reading for that PID, when it could be taken.
-/// With it, only an EXACT match proves ownership: a claim that disagrees
-/// belongs to a process that died holding the PID. Comparing against the live
-/// process instead of between two claims is what makes this immune to a wall
-/// clock that stepped backward between the two births -- taking the greatest
-/// claim would then hand `terminate` the corpse's creation time, its birth
-/// proof would refuse the real owner, and the handover would never complete.
-/// Without a reading (a platform that cannot be asked, or a refused handle)
-/// the greatest claim wins, which is order-independent.
 pub(crate) fn resolve_creation_ticks(live: Option<u64>, claims: &[Option<u64>]) -> Option<u64> {
     match live {
         Some(live) => claims.contains(&Some(live)).then_some(live),
@@ -1426,20 +1021,12 @@ pub(crate) fn resolve_creation_ticks(live: Option<u64>, claims: &[Option<u64>]) 
     }
 }
 
-/// Map every *live, foreign* lock owner for the active profile to the
-/// channels it holds, reading lock files from `lock_dir`. "Foreign" = a PID
-/// other than this process. Pure file inspection, no side effects. The dir is
-/// a parameter so tests can point it at a TempDir and never read the real
-/// workspace.
 pub(crate) fn foreign_lock_owners(
     lock_dir: &Path,
 ) -> std::collections::BTreeMap<u32, ForeignOwner> {
     let current_profile = active_profile().unwrap_or("default");
     let self_pid = std::process::id();
     let mut owners: std::collections::BTreeMap<u32, ForeignOwner> = Default::default();
-    // Every creation-time claim read for each PID, kept until the whole
-    // directory has been scanned: resolution needs them all at once, see
-    // [`resolve_creation_ticks`].
     let mut claims: std::collections::BTreeMap<u32, Vec<Option<u64>>> = Default::default();
 
     let entries = match fs::read_dir(lock_dir) {
@@ -1467,15 +1054,9 @@ pub(crate) fn foreign_lock_owners(
             Some(pair) => pair,
             None => continue,
         };
-        // The preempt path SIGTERMs whatever this scan returns, so a bare
-        // `is_pid_alive` is not enough here: a stamp naming a recycled PID
-        // would hand an unrelated process to `kill`. Same stamp discipline as
-        // the token lock itself.
         if pid == self_pid || !stamp_owner_is_live(pid_field, &path) {
             continue;
         }
-        // Lock file is `<channel>_<hash>.lock` — channel is everything
-        // before the final '_'.
         let channel = fname
             .strip_suffix(".lock")
             .and_then(|s| s.rsplit_once('_'))
@@ -1483,12 +1064,6 @@ pub(crate) fn foreign_lock_owners(
             .unwrap_or(fname);
         let owner = owners.entry(pid).or_default();
         owner.channels.push(channel);
-        // Several locks can name one PID. When that PID was reused, one stamp
-        // belongs to a process that died holding it and another to the live
-        // owner, and they disagree about the creation time. Hold every claim
-        // until the directory is fully scanned, then resolve once: the answer
-        // needs the live process's own reading, not the order `read_dir`
-        // happened to return the files in.
         claims.entry(pid).or_default().push(ticks);
     }
     for (pid, owner) in owners.iter_mut() {
@@ -1499,48 +1074,10 @@ pub(crate) fn foreign_lock_owners(
     owners
 }
 
-/// TUI priority: shut down any OTHER live instance of the active profile
-/// that currently holds channel token locks, so the interactive session
-/// can take over the channels.
-///
-/// When a user opens the TUI while a background `opencrabs daemon` (or
-/// systemd service) for the same profile is already running, both try to
-/// own the same bot credentials. Only one process can hold a Telegram
-/// `getUpdates` long-poll, so they fight (HTTP 409) and the channel keeps
-/// dropping. The interactive session is the one the user is looking at,
-/// so it wins.
-///
-/// We ask the other instance to stop two ways, then wait briefly for it
-/// to release its locks:
-///   * stop its systemd unit (`systemctl [--user] stop opencrabs*.service`)
-///     so a `Restart=always` policy doesn't immediately resurrect it;
-///   * SIGTERM the PID directly, covering a bare `opencrabs daemon`
-///     launched in a terminal with no systemd unit behind it.
-///
-/// Per the chosen behavior we do NOT restart the daemon afterwards — it
-/// stays down until the user starts it again. Best-effort and quick
-/// (~3s cap); returns the instances we preempted so the caller can warn
-/// the user. Blocks while waiting, so callers on an async runtime should
-/// invoke it via `spawn_blocking`.
 pub fn preempt_other_profile_instances() -> Vec<PreemptedInstance> {
-    // The ONLY caller that may touch the real lock dir and real services.
     preempt_instances_in(&base_opencrabs_dir().join("locks"), true)
 }
 
-/// Core of [`preempt_other_profile_instances`], parameterized by the lock
-/// directory and whether to stop systemd services. This separation exists for
-/// SAFETY: this function sends real SIGTERM/SIGKILL to whatever live PIDs it
-/// finds in `lock_dir`, so it must NEVER run against the real
-/// `~/.opencrabs/locks/` from a test (doing so kills the user's running
-/// instances). Tests call this with a TempDir and `stop_services = false`.
-/// Parse `launchctl list` output into the opencrabs-managed labels.
-///
-/// `launchctl list` prints `PID\tStatus\tLabel` per line (tab-separated),
-/// with a literal header line and `-` in the PID column for services that
-/// are loaded but not currently running. We only care about labels under
-/// our prefix, since bootouting anything else would be hostile.
-// Only the macOS-gated launchd path calls this outside tests, so on other
-// unix targets the lib build sees it as dead code. Tests exercise it everywhere.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn parse_launchctl_labels(output: &str) -> Vec<String> {
     const PREFIX: &str = "com.opencrabs.";
@@ -1557,19 +1094,9 @@ pub(crate) fn parse_launchctl_labels(output: &str) -> Vec<String> {
 }
 
 pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<PreemptedInstance> {
-    // The only mutation of `owners` lives in the Windows handover block
-    // below; on every other target the `mut` genuinely is unused, so the
-    // lint is silenced exactly where it is wrong, never across all targets.
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut owners = foreign_lock_owners(lock_dir);
 
-    // Windows handover gap (tracked as #6): a daemon with NO enabled
-    // channels holds only the instance lock under locks/instance/, which
-    // the token scan above never sees. The TUI then gets `Held`, preemption
-    // finds nobody, and the handover dies in its retry loop. Consult the
-    // instance stamp as a fallback owner source; the kill is still gated
-    // by winlock::terminate's image AND creation-time proofs, so a stale
-    // instance stamp gets refused exactly like a stale token stamp.
     #[cfg(windows)]
     {
         if owners.is_empty() {
@@ -1606,15 +1133,6 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
         return Vec::new();
     }
 
-    // Stop launchd-managed agents first on macOS, same reason as systemd
-    // below: both LaunchAgent templates we ship set KeepAlive=true, so a
-    // bare SIGTERM gets the instance resurrected immediately. `bootout`
-    // removes the service from the gui domain, which stops it AND cancels
-    // the keep-alive. `launchctl list` covers every profile's label
-    // (`com.opencrabs.daemon`, `com.opencrabs.daemon.<profile>`,
-    // `com.opencrabs.agent`) without hardcoding them. Best-effort, matching
-    // the systemd block: harmless (non-zero exit) when launchd has no such
-    // service. Skipped under tests (`stop_services = false`).
     #[cfg(target_os = "macos")]
     if stop_services {
         match std::process::Command::new("launchctl").arg("list").output() {
@@ -1640,12 +1158,6 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
         }
     }
 
-    // Stop a systemd-managed daemon first, so its unit's Restart policy
-    // doesn't bring it straight back after the SIGTERM. The glob covers
-    // every profile's unit; harmless (just non-zero exit) when there's no
-    // systemd or no matching unit. Both scopes, since the daemon may be a
-    // system OR a user service. Skipped under tests (`stop_services = false`)
-    // so a test can never stop a real service on a CI host.
     if stop_services {
         for user in [false, true] {
             let mut cmd = std::process::Command::new("systemctl");
@@ -1662,8 +1174,6 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
         }
     }
 
-    // SIGTERM each foreign PID directly — covers a bare `opencrabs daemon`
-    // running in a terminal with no unit behind it.
     #[cfg(unix)]
     for &pid in owners.keys() {
         let ret = unsafe { libc::kill(pid as i32, libc::SIGTERM) };
@@ -1673,19 +1183,9 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
         }
     }
 
-    // Windows has no signal channel to a headless console process, so there
-    // is no polite rung to try first: this is TerminateProcess straight
-    // away, which is exactly why the ownership evidence (an alive PID stamped
-    // into a lock file whose range we could not take) must be positive
-    // before we get here. See winlock::terminate's contract. The ~3s wait
-    // loop below gives the same exit window SIGTERM would, and the
-    // stopped-flag computation is already platform-agnostic.
     #[cfg(windows)]
     {
         for (pid, owner) in owners.iter() {
-            // Feed terminate the creation time the owner recorded in its own
-            // stamp; a legacy stamp without one passes None, which terminate
-            // rejects rather than trusting a bare PID (fail-closed).
             if let Err(e) = crate::config::winlock::terminate(*pid, owner.creation_ticks) {
                 tracing::debug!(pid, error = %e, "preempt: TerminateProcess refused or failed");
             }
@@ -1706,7 +1206,6 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
         })
         .collect();
 
-    // Wait up to ~3s for the instances to exit and release their locks.
     for _ in 0..30 {
         if results.iter().all(|r| !is_pid_alive(r.pid)) {
             break;
@@ -1714,12 +1213,6 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
-    // Escalate to SIGKILL for anything that ignored SIGTERM. The TUI must
-    // win the credential outright: if a stubborn daemon stays alive, its
-    // same-profile lock would still block `acquire_token_lock` and the TUI
-    // would silently get no Telegram — the exact "I had to reconnect"
-    // symptom we're fixing. A cross-user daemon (root vs user) may still
-    // resist (EPERM); that we can only warn about.
     #[cfg(unix)]
     {
         let stragglers: Vec<u32> = results
@@ -1763,8 +1256,6 @@ pub(crate) fn preempt_instances_in(lock_dir: &Path, stop_services: bool) -> Vec<
     results
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────
-
 pub fn validate_profile_name(name: &str) -> Result<()> {
     if name == "default" {
         bail!("'default' is reserved — the default profile is ~/.opencrabs/");
@@ -1789,16 +1280,6 @@ pub fn validate_profile_name(name: &str) -> Result<()> {
 }
 
 pub(crate) fn is_pid_alive(pid: u32) -> bool {
-    // PID 0 is never a real process that could own a lock. Critically, on Unix
-    // `kill(0, 0)` does NOT probe "process 0" — it signals the CALLING process's
-    // entire process group and always succeeds, so without this guard a lock
-    // file whose PID parsed to 0 (corruption) would look alive forever and wedge
-    // the channel that owns that credential (issue #192). Guard it on every
-    // platform.
-    // Likewise, any PID exceeding i32::MAX would wrap to a negative pid_t when cast
-    // to i32. On Unix, negative PIDs signal process groups or all processes (e.g.
-    // kill(-1, 0) signals every process the caller has permission to signal and
-    // returns 0), leading to false positives on values like u32::MAX.
     let Ok(signed_pid) = i32::try_from(pid) else {
         return false;
     };
@@ -1807,14 +1288,10 @@ pub(crate) fn is_pid_alive(pid: u32) -> bool {
     }
     #[cfg(unix)]
     {
-        // kill(pid, 0) returns 0 if we can signal the process.
-        // If it returns -1, check errno: ESRCH means the process doesn't exist,
-        // EPERM means it exists but we lack permission (still alive).
         let ret = unsafe { libc::kill(signed_pid, 0) };
         if ret == 0 {
             return true;
         }
-        // EPERM = process exists but owned by another user (e.g. PID 1 = launchd)
         std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
     #[cfg(windows)]

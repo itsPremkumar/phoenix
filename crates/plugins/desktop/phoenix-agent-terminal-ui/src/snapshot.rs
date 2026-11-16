@@ -1,21 +1,13 @@
-//! Attach/snapshot reconstruction: wire data from the daemon (slim
-//! attach results, streamed session events) folded into UI transcript
-//! items. Decoding is lenient — plain-string or block content, with or
-//! without `type` tags — because the harness and the real engine both emit.
-
 use crate::chat::{AssistantMessage, ChatEntry, MessageBlock, ToolCallCard, ToolResultView};
 use phoenix_agent_types::daemon::{DaemonEventCursor, DaemonReplayInfo};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// The slim attach result: the `data` object of a successful `attach`
-/// response (`createAttachResult` wire shape).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachData {
     pub active_session_id: String,
-    /// Slim attach carries summary/state/messages inside the snapshot.
     pub snapshot: Value,
     #[serde(default)]
     pub replay: Option<DaemonReplayInfo>,
@@ -27,7 +19,6 @@ pub struct AttachData {
     pub client: Option<AttachClient>,
 }
 
-/// Client block echoed back by attach.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachClient {
@@ -36,59 +27,28 @@ pub struct AttachClient {
     pub capabilities: Vec<String>,
 }
 
-/// A reconstructed attach: view-ready chat entries plus identity labels.
 #[derive(Debug, Clone, Default)]
 pub struct Reconstructed {
     pub chat: Vec<ChatEntry>,
-    /// Current model id (`state.model.id`), when the session reports one.
     pub model_id: Option<String>,
-    /// The current model's provider (`state.model.provider`): the
-    /// picker matches by provider plus id.
     pub model_provider: Option<String>,
-    /// The tray effort suffix for that model, when the state's model
-    /// carries its reasoning level.
     pub thinking_suffix: Option<String>,
-    /// The tray's context usage (`state.contextUsage`): the snapshot
-    /// feeds the first frame's tray row without a stats round-trip.
-    /// `None` clears the tray display.
     pub context_usage: Option<crate::chrome::ContextUsage>,
     pub session_name: Option<String>,
-    /// Session id of the persisted session file.
     pub session_id: String,
-    /// The attach cursor's worker generation (`view::handoff` key): a
-    /// restarted worker's sequence restarts, so the generation must match.
     pub event_generation: String,
-    /// The session's goal state (`state.goal`), when the snapshot
-    /// reports one.
     pub goal: Option<phoenix_agent_types::goal::GoalState>,
     pub last_event_sequence: u64,
-    /// Whether the attach supplied the resume cursor (sequence AND
-    /// generation): the handoff refuses to key on the collapsed
-    /// defaults of an absent cursor (`view::handoff`).
     pub cursor_present: bool,
-    /// The queued input parked behind the run (`state.sessionActions`);
-    /// TS re-reads after subscribe because a `session_action_update`
-    /// in the gap is lost.
     pub queued: crate::queued::QueuedMessages,
-    /// The LAST HUMAN PROMPT's wall-clock time (unix ms): the newest
-    /// user message's `timestamp`; the rebuilt loader anchors its
-    /// elapsed clock here (the operator's 2026-09-28 rule: the timer
-    /// never resets on a view transition). `None` keeps the
-    /// re-attach-instant anchor.
     pub last_user_prompt_ms: Option<u64>,
-    /// The session's effective service tier (`state.serviceTier`), the
-    /// `/fast` toggle's baseline.
     pub service_tier: Option<String>,
     pub model_fallback_message: Option<String>,
-    /// The tail's oldest row when older history exists (the page cursor).
     pub history_before_entry_id: Option<String>,
     pub(crate) backfill_seam: BackfillSeam,
 }
 
 impl Reconstructed {
-    /// Fold one raw message into the chat entries: a `toolResult` that
-    /// completes a pending card adds no row; an unmatched one keeps its
-    /// standalone orphan card.
     pub fn push_message(&mut self, message: &Value) {
         if let Some(result) = tool_result_message_view(message) {
             if let Some(view) = apply_tool_result(&mut self.chat, result) {
@@ -108,18 +68,12 @@ impl Reconstructed {
     }
 }
 
-/// A decoded `toolResult` transcript message: the id of the tool call it
-/// completes plus the result view rendered on the matching card.
 struct ToolResultReplay {
     tool_call_id: String,
-    /// The wire `toolName` (the orphan card's own name when no pending
-    /// card matches).
     tool_name: String,
     view: crate::chat::ToolResultView,
 }
 
-/// Decode a `role: "toolResult"` message into its replay view; `None` for
-/// any other message.
 fn tool_result_message_view(message: &Value) -> Option<ToolResultReplay> {
     if message.get("role").and_then(Value::as_str) != Some("toolResult") {
         return None;
@@ -150,8 +104,6 @@ fn tool_result_message_view(message: &Value) -> Option<ToolResultReplay> {
     })
 }
 
-/// Complete the first pending card matching the result's tool call id;
-/// an unmatched result comes back whole for the caller's orphan card.
 fn apply_tool_result(chat: &mut [ChatEntry], result: ToolResultReplay) -> Option<OrphanResult> {
     let ToolResultReplay {
         tool_call_id,
@@ -162,9 +114,6 @@ fn apply_tool_result(chat: &mut [ChatEntry], result: ToolResultReplay) -> Option
         if let ChatEntry::Tool(card) = entry {
             if card.id == tool_call_id && card.result.is_none() {
                 card.started = true;
-                // Replayed cards never saw the live execution: the timing
-                // collapses to the rebuild instant, so the bash `Took` row
-                // renders the same `0.0s` the TS component does on replay.
                 let now = std::time::Instant::now();
                 card.started_at = Some(now);
                 card.ended_at = Some(now);
@@ -181,15 +130,12 @@ fn apply_tool_result(chat: &mut [ChatEntry], result: ToolResultReplay) -> Option
     })
 }
 
-/// An unmatched replay result: keeps its standalone card.
 struct OrphanResult {
     id: String,
     name: String,
     view: crate::chat::ToolResultView,
 }
 
-/// Replay a whole transcript, folding `toolResult` messages onto their
-/// pending cards; one id-to-index map keeps the fold linear.
 #[must_use]
 pub fn transcript_to_entries(messages: &[Value]) -> Vec<ChatEntry> {
     transcript_with_backfill_seam(messages).0
@@ -214,24 +160,16 @@ pub(crate) fn transcript_with_backfill_seam(messages: &[Value]) -> (Vec<ChatEntr
                 card_index.get(&tool_call_id).map(Vec::as_slice),
                 result,
             ) {
-                // No pending card took the result (a true orphan or a
-                // leftover settle): it keeps a standalone card at its
-                // own wire position, like the live path.
                 chat.push(orphan_card(result));
             }
             continue;
         }
-        // The retry-episode collapse (SANCTIONED DIVERGENCE, operator
-        // ruling 2026-09-23): a `provider_retry_outcome` row replaces
-        // the per-attempt error rows TS renders; the superseded rows sit
-        // at the tail, and the collapse never touches tool cards.
         if message.get("role").and_then(Value::as_str) == Some("custom")
             && message.get("customType").and_then(Value::as_str)
                 == Some(crate::custom_message::PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE)
         {
             pop_superseded_attempts(&mut chat);
             if chat.is_empty() {
-                // This outcome also supersedes attempts in the omitted prefix.
                 seam = BackfillSeam::RetryOutcome;
             }
         }
@@ -249,8 +187,6 @@ pub(crate) fn transcript_with_backfill_seam(messages: &[Value]) -> (Vec<ChatEntr
     (chat, seam)
 }
 
-/// Settle one result onto the LAST pending card among `indices` (the
-/// live `rposition`); `Some(result)` hands it back for orphan handling.
 fn settle_last_pending(
     chat: &mut [ChatEntry],
     indices: Option<&[usize]>,
@@ -281,8 +217,6 @@ fn settle_last_pending(
     None
 }
 
-/// The standalone card a true orphan result keeps (the live push
-/// path's twin).
 fn orphan_card(result: ToolResultReplay) -> ChatEntry {
     let ToolResultReplay {
         tool_call_id,
@@ -305,7 +239,6 @@ fn pop_superseded_attempts(chat: &mut Vec<ChatEntry>) {
     }
 }
 
-/// How many rows at the end of `head` the rows after it supersede.
 pub(crate) fn superseded_by_seam(head: &[ChatEntry], seam: BackfillSeam) -> usize {
     match seam {
         BackfillSeam::Preserve => 0,
@@ -438,9 +371,6 @@ pub fn reconstruct(attach: &AttachData) -> Reconstructed {
     }
 }
 
-/// One message's wall-clock timestamp (unix ms): the wire's numeric
-/// `timestamp` (u64 or f64) or an ISO-8601 string. `None` when the
-/// message carries no readable time.
 fn message_timestamp_ms(message: &Value) -> Option<u64> {
     match message.get("timestamp") {
         Some(Value::Number(number)) => number.as_u64().or_else(|| {
@@ -456,9 +386,6 @@ fn message_timestamp_ms(message: &Value) -> Option<u64> {
     }
 }
 
-/// The preparing-turn label of a `sessionActions` wire value, or `None`
-/// when none is preparing (TS #2063): the prompt left its lane at
-/// pickup, so the strip shows it until the turn renders it.
 fn starting_from_actions(actions: &Value) -> Option<String> {
     let active = actions.get("active")?;
     let is_preparing_turn = active.get("kind").and_then(Value::as_str) == Some("turn")
@@ -472,10 +399,6 @@ fn starting_from_actions(actions: &Value) -> Option<String> {
     })
 }
 
-/// One typed-provenance rider of a `sessionActions` wire value
-/// (Rust-native, no TS counterpart): `rlmChildStatus` marks the parked
-/// child-status notices, `injectedPrompts` the engine-minted
-/// continuations; a projection without marks omits the rider.
 fn queue_lane_indices(actions: &Value, rider: &str) -> crate::queued::QueueLaneIndices {
     let indices = |lane: &str| {
         actions
@@ -497,7 +420,6 @@ fn queue_lane_indices(actions: &Value, rider: &str) -> crate::queued::QueueLaneI
     }
 }
 
-/// One lane of a `sessionActions` wire value: the preview strings in order.
 fn queue_lane(actions: &Value, key: &str) -> Vec<String> {
     actions
         .get(key)
@@ -512,9 +434,6 @@ fn queue_lane(actions: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The model id and provider from a `state.model` wire value (`{id,
-/// provider}` or a display string); the provider is `None` for the
-/// display-string form and an object that omits it.
 fn model_identity_value(model: &Value) -> Option<(String, Option<String>)> {
     match model {
         Value::String(label) => Some((label.clone(), None)),
@@ -530,11 +449,6 @@ fn model_identity_value(model: &Value) -> Option<(String, Option<String>)> {
     }
 }
 
-/// Parse attach data out of a successful attach/create response payload.
-///
-/// # Errors
-///
-/// Returns `Err` when the payload does not decode into `AttachData`.
 pub fn attach_data_from_response(data: Value) -> anyhow::Result<AttachData> {
     serde_json::from_value(data).map_err(|error| {
         anyhow::anyhow!("the daemon returned an unrecognizable attach result: {error}")

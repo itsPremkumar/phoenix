@@ -1,8 +1,3 @@
-//! Phoenix Group Chat Plugin (`phoenix.groupchat`).
-//!
-//! Exposes multi-agent round-table conversations, thread rooms, and peer messaging
-//! as an independent, modular plugin crate.
-
 pub mod group_chat;
 pub use group_chat::*;
 
@@ -11,12 +6,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use phoenix_storage_surrealdb::GroupGraphRepository;
-
-// The group's messages are the messages plugin's messages. This crate used to
-// carry a second `ChatMessage` — a different shape, with a timestamp in
-// milliseconds — that nothing ever constructed. The group chat writes through
-// the storage layer's group repository, and the messages plugin owns the
-// conversation vocabulary.
 
 pub struct GroupChatPlugin {
     manifest: PluginManifest,
@@ -44,7 +33,6 @@ impl GroupChatPlugin {
         }
     }
 
-    /// The durable group repository the rooms and their messages live in.
     pub fn with_repository(mut self, groups: Arc<dyn GroupGraphRepository>) -> Self {
         self.groups = Some(groups);
         self
@@ -64,9 +52,6 @@ impl PhoenixPlugin for GroupChatPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // The plugin owns its surface: the group chat tool is registered here,
-        // under this plugin's own id. A host that registers the same tool
-        // under a different id is a second owner of one capability.
         let groups = self
             .groups
             .clone()

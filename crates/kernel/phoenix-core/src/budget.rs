@@ -1,9 +1,3 @@
-//! Resource budgets and live accounting.
-//!
-//! Budgets are enforced *before* each model call and each tool call. A budget that is only
-//! checked after the fact is not a budget. Accounting is atomic so concurrent subagents of the
-//! same run cannot overspend a shared limit.
-
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -15,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use crate::error::{PhoenixError, Result};
 use crate::model::Usage;
 
-/// Declarative limits. `None` means unlimited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Budget {
     pub max_input_tokens: Option<u64>,
@@ -28,11 +21,10 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// A budget suitable for a single interactive run.
     pub fn interactive() -> Self {
         Self {
             max_total_tokens: Some(400_000),
-            max_cost_micros: Some(2_000_000), // $2.00
+            max_cost_micros: Some(2_000_000),
             max_steps: Some(60),
             max_tool_calls: Some(120),
             max_wall_clock_secs: Some(900),
@@ -40,7 +32,6 @@ impl Budget {
         }
     }
 
-    /// A tighter budget for a subagent.
     pub fn subagent() -> Self {
         Self {
             max_total_tokens: Some(120_000),
@@ -62,9 +53,6 @@ impl Budget {
             && self.max_wall_clock_secs.is_none()
     }
 
-    /// The effective budget when two limits apply at once: per dimension the tighter limit wins
-    /// and `None` (unlimited) yields to the other side. Used to combine host-wide limits with
-    /// per-bot profile budgets without ever widening either.
     pub fn most_restrictive(self, other: Self) -> Self {
         fn min_dim(a: Option<u64>, b: Option<u64>) -> Option<u64> {
             match (a, b) {
@@ -86,7 +74,6 @@ impl Budget {
     }
 }
 
-/// Point-in-time view of consumption, safe to serialise into an API response.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BudgetSnapshot {
     pub input_tokens: u64,
@@ -107,15 +94,12 @@ impl BudgetSnapshot {
     }
 }
 
-/// Live budget tracker. Cloneable through `Arc` by callers.
 #[derive(Debug)]
 pub struct BudgetTracker {
     budget: Budget,
     input_tokens: AtomicU64,
     output_tokens: AtomicU64,
     cost_micros: AtomicU64,
-    /// Process-local reservations prevent concurrent descendants from spending
-    /// the same monetary headroom. Durable usage remains the source of truth.
     reserved_cost_micros: Mutex<u64>,
     uncertain_cost: AtomicBool,
     steps: AtomicU64,
@@ -140,8 +124,6 @@ impl BudgetTracker {
         }
     }
 
-    /// Restore accounting after a persisted approval pause. Time spent waiting for the operator
-    /// remains part of the same wall-clock budget.
     pub fn from_snapshot(budget: Budget, snapshot: BudgetSnapshot) -> Self {
         Self {
             budget,
@@ -176,7 +158,6 @@ impl BudgetTracker {
         }
     }
 
-    /// Check every limit. Returns the first violated limit with a human-readable reason.
     pub fn check(&self) -> Result<()> {
         let snap = self.snapshot();
         if let Some(limit) = self.budget.max_input_tokens {
@@ -245,7 +226,6 @@ impl BudgetTracker {
         Ok(())
     }
 
-    /// Enforce only the wall-clock dimension when resuming an already-counted approved call.
     pub fn check_wall_clock(&self) -> Result<()> {
         if let Some(limit) = self.budget.max_wall_clock_secs {
             self.check_wall_clock_limit(limit)?;
@@ -263,7 +243,6 @@ impl BudgetTracker {
         Ok(())
     }
 
-    /// Record a model step (one request/response cycle).
     pub fn record_step(&self) {
         self.steps.fetch_add(1, Ordering::Relaxed);
     }
@@ -272,7 +251,6 @@ impl BudgetTracker {
         self.tool_calls.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Record provider-reported or estimated usage.
     pub fn record_usage(&self, usage: &Usage) {
         let _reserved = self
             .reserved_cost_micros
@@ -292,10 +270,6 @@ impl BudgetTracker {
         }
     }
 
-    /// Reserve a declared upper cost bound before dispatch. The reservation is
-    /// released only by an observed usage result or a provable pre-dispatch
-    /// refusal. Dropping a dispatched request keeps a pessimistic debit and
-    /// blocks subsequent capped spending instead of pretending it was free.
     pub fn reserve_cost(self: &Arc<Self>, upper_micros: u64) -> Result<CostReservation> {
         self.check()?;
         let mut reserved = self
@@ -357,7 +331,6 @@ impl CostReservation {
         Ok(())
     }
 
-    /// Use only when the provider definitively did not accept the request.
     pub fn release_unspent(mut self) {
         let mut reserved = self
             .tracker
@@ -385,28 +358,12 @@ impl Drop for CostReservation {
     }
 }
 
-/// A daily spending limit.
-///
-/// A per-run budget bounds one run. A daily budget bounds a *day*, which is the
-/// question an operator actually asks: "how much is this installation costing me".
-///
-/// Two thresholds rather than one, because a hard stop that surprises an operator at
-/// 4pm is a worse experience than a warning at 75% of the limit. The run is warned
-/// first and paused second.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DailyBudget {
-    /// The limit for one user, in micro-dollars. `None` is unlimited.
     pub user_daily_micros: Option<u64>,
-    /// The limit for one project, in micro-dollars. `None` is unlimited.
     pub project_daily_micros: Option<u64>,
-    /// The fraction of the limit at which a run is warned. `0.75` warns at 75%.
     pub warn_at: f64,
-    /// The fraction of the limit at which runs are paused. `0.90` pauses at 90%.
     pub pause_at: f64,
-    /// The factor the reservation is multiplied by.
-    ///
-    /// A cost is estimated before it is known, so the reservation is deliberately
-    /// pessimistic. Reconcile afterwards and the overestimate corrects itself.
     pub overestimate_factor: f64,
 }
 
@@ -423,19 +380,15 @@ impl Default for DailyBudget {
 }
 
 impl DailyBudget {
-    /// A budget with no limits.
     pub fn unlimited() -> Self {
         Self::default()
     }
 
-    /// The state of a day's spending against a limit.
     pub fn state(&self, spent_micros: u64, limit_micros: Option<u64>) -> BudgetState {
         let Some(limit) = limit_micros else {
             return BudgetState::Unlimited;
         };
         if limit == 0 {
-            // A limit of zero is a limit of zero, not an unlimited budget. Treating it
-            // as unlimited would make the most restrictive setting the most permissive.
             return BudgetState::Paused;
         }
         let fraction = spent_micros as f64 / limit as f64;
@@ -448,7 +401,6 @@ impl DailyBudget {
         }
     }
 
-    /// The reservation to hold for a call whose cost is estimated at `micros`.
     pub fn reserve(&self, micros: u64) -> u64 {
         if !self.overestimate_factor.is_finite() || self.overestimate_factor <= 0.0 {
             return micros;
@@ -457,27 +409,20 @@ impl DailyBudget {
     }
 }
 
-/// The state of a day's spending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BudgetState {
-    /// No limit applies.
     Unlimited,
-    /// Spending is within the limit.
     WithinLimit,
-    /// Spending is past the warning threshold.
     Warned,
-    /// Spending is past the pause threshold. New runs should not start.
     Paused,
 }
 
 impl BudgetState {
-    /// Whether the run should be warned.
     pub fn should_warn(&self) -> bool {
         matches!(self, BudgetState::Warned)
     }
 
-    /// Whether the run should be paused.
     pub fn should_pause(&self) -> bool {
         matches!(self, BudgetState::Paused)
     }

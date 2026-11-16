@@ -1,60 +1,3 @@
-//! Subagents: the focused workers an agent can call.
-//!
-//! A subagent is a *separate context* that does a job and reports back. The point
-//! is not parallelism alone — it is that the parent's context stays clean. A parent
-//! that asks "where is the retry logic" does not need three hundred tool results in
-//! its own window; it needs the answer and the file path.
-//!
-//! # The seven built-in kinds
-//!
-//! | Kind | What it is for | Access |
-//! |---|---|---|
-//! | `fork` | The parent conversation, forked, with everything it had | read/write |
-//! | `general-purpose` | The full implementation: research, plan, change | read/write |
-//! | `history-analyzer` | Migrate a conversation history into memory | read/write |
-//! | `init` | Seed an agent's memory from the project it is in | read/write |
-//! | `memory` | Reorganise memory blocks into a cleaner hierarchy | read/write |
-//! | `recall` | Search the conversation history for a past discussion | **read-only** |
-//! | `reflection` | The background "sleep-time" consolidation pass | read/write |
-//!
-//! Every built-in but `recall` may write. `recall` may not, because its whole job
-//! is to *read* the history and report what it found; a subagent that can write
-//! while it is reading can corrupt the thing it is reading.
-//!
-//! # Custom subagents
-//!
-//! A custom subagent is a Markdown file with a header:
-//!
-//! ```markdown
-//! ---
-//! name: security-reviewer
-//! description: Reviews code for security vulnerabilities and suggests fixes
-//! tools: fs_read, fs_list_dir, fs_grep
-//! model: fast
-//! memoryBlocks: human, persona
-//! skills: security-review
-//! ---
-//! You are a security code reviewer.
-//!
-//! ## Instructions
-//! - Search for common vulnerability patterns
-//! - Check authentication and authorization code
-//! ```
-//!
-//! The body is the subagent's system prompt. The header says who it is, what it
-//! may touch, and what it may read.
-//!
-//! # Precedence
-//!
-//! A project subagent overrides a global one, and both override a built-in of the
-//! same name. The order is deliberate: the operator's machine is the broadest
-//! setting, the repository is a team's setting, and a built-in is the fallback that
-//! always works.
-//!
-//! ```text
-//! built-in  <  global (~/.phoenix/agents)  <  project (.phoenix/agents)
-//! ```
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -64,62 +7,38 @@ use crate::letta::error::{LettaError, LettaResult};
 use crate::letta::schema::SUBAGENT_TABLE;
 use crate::letta::store::LettaStore;
 
-/// The directory a project keeps its subagents in.
 pub const PROJECT_AGENT_DIR: &str = ".phoenix/agents";
 
-/// The directory a user keeps their subagents in.
 pub const GLOBAL_AGENT_DIR: &str = ".phoenix/agents";
 
-/// A subagent definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubagentDefinition {
-    /// The name the subagent is called by.
     pub name: String,
-    /// When to use it. This is what the parent model reads to decide.
     pub description: String,
-    /// The tools the subagent may use. `None` means every tool.
     pub tools: Option<Vec<String>>,
-    /// The model the subagent runs on. `None` means the parent's model.
     pub model: Option<String>,
-    /// The memory blocks the subagent may read. `None` means every block, and an
-    /// empty list means none.
     pub memory_blocks: Option<Vec<String>>,
-    /// The skills loaded into the subagent.
     pub skills: Vec<String>,
-    /// The subagent's system prompt.
     pub system_prompt: String,
-    /// Where the definition came from.
     pub source: SubagentSource,
-    /// The file the definition came from.
     pub path: Option<String>,
-    /// Whether the subagent may write.
     pub read_only: bool,
-    /// The most steps the subagent may take.
     pub max_steps: Option<i64>,
-    /// The owner.
     pub owner_id: String,
-    /// The scope.
     pub scope: String,
-    /// When the definition was created.
     pub created_at: String,
-    /// When the definition was last changed.
     pub updated_at: String,
 }
 
-/// Where a subagent definition came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubagentSource {
-    /// One of the built-in kinds.
     BuiltIn,
-    /// A file in the user's home directory.
     Global,
-    /// A file in the project.
     Project,
 }
 
 impl SubagentSource {
-    /// The source's name.
     pub fn as_str(self) -> &'static str {
         match self {
             SubagentSource::BuiltIn => "builtin",
@@ -128,7 +47,6 @@ impl SubagentSource {
         }
     }
 
-    /// The precedence of the source. A higher number wins.
     pub fn precedence(self) -> u8 {
         match self {
             SubagentSource::BuiltIn => 0,
@@ -138,22 +56,15 @@ impl SubagentSource {
     }
 }
 
-/// One of the built-in subagent kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltIn {
-    /// The name it is called by.
     pub name: &'static str,
-    /// What it is for.
     pub description: &'static str,
-    /// Whether it may write.
     pub read_only: bool,
-    /// The model tier it prefers.
     pub model_tier: &'static str,
-    /// Its system prompt.
     pub system_prompt: &'static str,
 }
 
-/// The built-in subagents.
 pub const BUILT_INS: &[BuiltIn] = &[
     BuiltIn {
         name: "fork",
@@ -226,12 +137,10 @@ review will read what you propose.",
     },
 ];
 
-/// The built-in subagent with a name.
 pub fn built_in(name: &str) -> Option<&'static BuiltIn> {
     BUILT_INS.iter().find(|entry| entry.name == name)
 }
 
-/// The built-in subagents, as definitions.
 pub fn built_in_definitions() -> Vec<SubagentDefinition> {
     BUILT_INS
         .iter()
@@ -255,27 +164,16 @@ pub fn built_in_definitions() -> Vec<SubagentDefinition> {
         .collect()
 }
 
-/// The header of a subagent file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SubagentHeader {
-    /// The name.
     pub name: Option<String>,
-    /// When to use it.
     pub description: Option<String>,
-    /// The tools it may use.
     pub tools: Option<Vec<String>>,
-    /// The model it runs on.
     pub model: Option<String>,
-    /// The memory blocks it may read.
     pub memory_blocks: Option<Vec<String>>,
-    /// The skills it loads.
     pub skills: Vec<String>,
 }
 
-/// Read a subagent file.
-///
-/// The header is a flat list of `key: value` lines, the same shape the memory
-/// frontmatter uses, so the two file formats are learned once.
 pub fn parse_definition(
     path: &str,
     content: &str,
@@ -371,7 +269,6 @@ pub fn parse_definition(
     })
 }
 
-/// Split a comma-separated header value.
 fn split_list(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -380,7 +277,6 @@ fn split_list(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a tool name is one that only reads.
 fn is_read_only_tool(tool: &str) -> bool {
     matches!(
         tool,
@@ -402,30 +298,21 @@ fn is_read_only_tool(tool: &str) -> bool {
     )
 }
 
-/// The catalogue of subagents, resolved for one project.
 #[derive(Debug, Clone, Default)]
 pub struct SubagentCatalogue {
-    /// The definitions, by name, with the highest-precedence one winning.
     pub definitions: BTreeMap<String, SubagentDefinition>,
-    /// The problems found while reading the definitions.
     pub errors: Vec<String>,
 }
 
 impl SubagentCatalogue {
-    /// The definition with a name.
     pub fn get(&self, name: &str) -> Option<&SubagentDefinition> {
         self.definitions.get(name)
     }
 
-    /// The names, in order.
     pub fn names(&self) -> Vec<String> {
         self.definitions.keys().cloned().collect()
     }
 
-    /// The catalogue as the agent sees it: name, description and access.
-    ///
-    /// This is a prompt fragment, so it is short. The model needs to know what
-    /// exists and when to reach for it, not how it is configured.
     pub fn render(&self) -> String {
         if self.definitions.is_empty() {
             return String::new();
@@ -446,10 +333,6 @@ impl SubagentCatalogue {
     }
 }
 
-/// Read the subagent definitions a project can see.
-///
-/// The order of the reads is the order of the precedence, and the last one wins:
-/// built-ins first, then the user's own, then the project's.
 pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> SubagentCatalogue {
     let mut catalogue = SubagentCatalogue::default();
 
@@ -472,7 +355,6 @@ pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> SubagentCat
     catalogue
 }
 
-/// Read every subagent file in a directory.
 fn read_directory(directory: &Path, source: SubagentSource, catalogue: &mut SubagentCatalogue) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
@@ -509,24 +391,20 @@ fn read_directory(directory: &Path, source: SubagentSource, catalogue: &mut Suba
     }
 }
 
-/// The store of subagent definitions.
 #[derive(Clone)]
 pub struct SubagentStore {
     store: LettaStore,
 }
 
 impl SubagentStore {
-    /// Open the store.
     pub fn new(store: LettaStore) -> Self {
         Self { store }
     }
 
-    /// The store underneath.
     pub fn store(&self) -> &LettaStore {
         &self.store
     }
 
-    /// Write a definition.
     pub async fn put(&self, definition: &SubagentDefinition) -> LettaResult<()> {
         let key = crate::letta::blocks::block_key(
             &definition.owner_id,
@@ -553,7 +431,6 @@ impl SubagentStore {
         self.store.engine().upsert(SUBAGENT_TABLE, &key, body).await
     }
 
-    /// Read a definition.
     pub async fn get(
         &self,
         owner_id: &str,
@@ -572,7 +449,6 @@ impl SubagentStore {
         }
     }
 
-    /// List the definitions in a scope.
     pub async fn list(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<SubagentDefinition>> {
         self.store
             .engine()
@@ -585,7 +461,6 @@ impl SubagentStore {
             .await
     }
 
-    /// Remove a definition.
     pub async fn delete(&self, owner_id: &str, scope: &str, name: &str) -> LettaResult<()> {
         let key = crate::letta::blocks::block_key(owner_id, scope, name);
         self.store.engine().delete(SUBAGENT_TABLE, &key).await

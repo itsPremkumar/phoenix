@@ -1,45 +1,6 @@
-//! SurrealDB as rig's vector/memory backend.
-//!
-//! [`SurrealVectorStore`] is a native surrealdb-4 implementation of the store
-//! that used to come from the external `rig-surrealdb` crate (hard-locked to
-//! surrealdb ^3.2.5, which blocked the workspace's surrealdb-4 migration). It
-//! is a line-for-line port of `rig-surrealdb` 0.46.0-rc.1: same struct shape,
-//! same rig-core trait implementations, same `documents`-table record schema
-//! (`document`, `embedded_text`, `embedding`) and the same query text, so
-//! tables written by the old crate stay readable and old call sites compile
-//! unchanged. The module also keeps its original Phoenix role: wiring the
-//! store to Phoenix's engine handle and to a plain URL.
-//!
-//! The embedding model is supplied by the caller, since embedding always
-//! reaches a provider: tests use rig's deterministic mock model
-//! (`rig_core::test_utils::MockEmbeddings`) and need no API key.
-//!
-//! # Deviations from `rig-surrealdb` 0.46.0-rc.1
-//!
-//! None in behavior. The full surface is carried over verbatim — the five
-//! [`SurrealDistanceFunction`] measures, the [`SurrealSearchFilter`] SurrealQL
-//! predicate with its verbatim splicing caveats, and the trait methods. Two
-//! inherited properties worth restating because they surprise:
-//!
-//! * [`SurrealDistanceFunction::Knn`] renders `vector::distance::knn`, which
-//!   the engine only answers during an index-driven (`<|K|>`) scan; the store
-//!   never defines an index, so on a plain table that measure is as degenerate
-//!   here as it was in the original crate. Cosine, euclidean, hamming and
-//!   jaccard are plain function calls and work everywhere.
-//! * Results are thresholded and ordered as if larger values rank better
-//!   (`order by distance desc`). That ranks cosine/jaccard *similarity*
-//!   correctly and inverts euclidean/hamming *distance* — the original
-//!   crate's documented behavior, kept so scores keep their meaning.
-//!
-//! SurrealDB 4 notes: the dynamic `engine::any` handle still exists in v4, so
-//! [`PhoenixVectorStore`] keeps its `Surreal<Any>` shape; the distance
-//! functions the old crate rendered all still exist in the v4 engine.
-
 use std::fmt::Display;
 
 use phoenix_storage_surrealdb::engine::SurrealEngine;
-// The embedding *operation* the store's model erases to; the embedding data
-// type of the same name lives at `rig_core::embeddings::Embedding`.
 use rig_core::DynModel;
 use rig_core::operation::Embedding as EmbeddingOperation;
 use rig_core::{
@@ -58,13 +19,8 @@ use surrealdb::{
     types::{RecordId, RecordIdKey, SurrealValue, ToSql, Value},
 };
 
-/// A vector store over Phoenix's dynamic engine handle.
 pub type PhoenixVectorStore = SurrealVectorStore<surrealdb::engine::any::Any>;
 
-/// Vector store backed by a SurrealDB table.
-///
-/// Queries are embedded with the same model that populated the table, so
-/// results are meaningless under another model.
 pub struct SurrealVectorStore<C>
 where
     C: Connection,
@@ -75,10 +31,6 @@ where
     distance_function: SurrealDistanceFunction,
 }
 
-/// Measure applied to the stored embeddings.
-///
-/// Results are always thresholded and ordered as if larger values rank better,
-/// which holds for the similarity measures but inverts the distance ones.
 pub enum SurrealDistanceFunction {
     Knn,
     Hamming,
@@ -106,8 +58,6 @@ struct SearchResult {
     distance: f64,
 }
 
-/// One row written by [`InsertDocuments`], holding the document serialized as a
-/// JSON string alongside its embedding and source text.
 #[derive(Debug, Serialize, Deserialize, SurrealValue)]
 pub struct CreateRecord {
     document: String,
@@ -171,11 +121,6 @@ where
     }
 }
 
-/// SurrealQL predicate over the matched record.
-///
-/// Field names, text queries, and regex patterns are spliced in verbatim, so
-/// they must not carry untrusted input; values are rendered through SurrealDB's
-/// own SQL escaping.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SurrealSearchFilter(String);
 
@@ -226,62 +171,46 @@ impl SurrealSearchFilter {
         Self(format!("NOT ({self})"))
     }
 
-    /// Matches records whose value at `key` contains `val`.
     pub fn contains(key: &str, val: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} CONTAINS {}", val.to_sql()))
     }
 
-    /// Matches records whose value at `key` does not contain `val`.
     pub fn does_not_contain(key: &str, val: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} CONTAINSNOT {}", val.to_sql()))
     }
 
-    /// Matches records whose value at `key` contains every element of the
-    /// collection `vals`.
     pub fn all(key: &str, vals: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} CONTAINSALL {}", vals.to_sql()))
     }
 
-    /// Matches records whose value at `key` contains any element of the
-    /// collection `vals`.
     pub fn any(key: &str, vals: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} CONTAINSANY {}", vals.to_sql()))
     }
 
-    /// Matches records whose value at `key` is an element of the collection
-    /// `vals`.
     pub fn member(key: &str, vals: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} IN {}", vals.to_sql()))
     }
 
-    /// Matches records whose value at `key` is not an element of the collection
-    /// `vals`.
     pub fn not_member(key: &str, vals: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} NOTIN {}", vals.to_sql()))
     }
 
-    /// Matches records whose geometry at `key` lies inside `geometry`.
     pub fn inside(key: &str, geometry: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} INSIDE {}", geometry.to_sql()))
     }
 
-    /// Matches records whose geometry at `key` lies outside `geometry`.
     pub fn outside(key: &str, geometry: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} OUTSIDE {}", geometry.to_sql()))
     }
 
-    /// Matches records whose geometry at `key` intersects `geometry`.
     pub fn intersects(key: &str, geometry: &<Self as SearchFilter>::Value) -> Self {
         Self(format!("{key} INTERSECTS {}", geometry.to_sql()))
     }
 
-    /// Full-text search on `key`. `query` is spliced into the predicate verbatim.
     pub fn matches<'a, S: AsRef<&'a str>>(key: &str, query: S) -> Self {
         Self(format!("{key} @@ {}", query.as_ref()))
     }
 
-    /// Matches `key` against the SurrealDB regular expression `pattern`, which is
-    /// spliced between delimiters verbatim.
     pub fn regex<'a, S: AsRef<&'a str>>(key: &str, pattern: S) -> Self {
         Self(format!("{key} = /{}/", pattern.as_ref()))
     }
@@ -316,9 +245,6 @@ where
         Self::new(model, surreal, None, SurrealDistanceFunction::Cosine)
     }
 
-    /// Embeds the query and runs the search. The request filter is bound as a
-    /// query parameter, defaulting to `true` when absent, and an absent threshold
-    /// binds zero.
     async fn run_search_query(
         &self,
         req: &VectorSearchRequest<SurrealSearchFilter>,
@@ -367,8 +293,6 @@ where
 {
     type Filter = SurrealSearchFilter;
 
-    /// Returns matches scored by distance and keyed by record id, ordered by descending
-    /// distance value. Errors when a stored document does not deserialize into `T`.
     async fn top_n<T: DeserializeOwned + WasmCompatSend>(
         &self,
         req: VectorSearchRequest<SurrealSearchFilter>,
@@ -385,8 +309,6 @@ where
         Ok(rows)
     }
 
-    /// Like `top_n` but returns only scores and record ids, without
-    /// deserializing documents.
     async fn top_n_ids(
         &self,
         req: VectorSearchRequest<SurrealSearchFilter>,
@@ -409,11 +331,6 @@ where
     }
 }
 
-/// Build a vector store over an already-open Phoenix engine.
-///
-/// The engine's handle is cloned (cheap: it is an `Arc` inside the client);
-/// writes and searches go to `documents_table`, which defaults to
-/// `documents` when `None` is passed through to the store.
 pub fn vector_store_from_engine(
     engine: &SurrealEngine,
     embedding_model: impl Into<DynModel<EmbeddingOperation>>,
@@ -428,13 +345,6 @@ pub fn vector_store_from_engine(
     )
 }
 
-/// Open `url` as a SurrealDB connection and build a vector store on it.
-///
-/// `url` is any address `surrealdb::engine::any::connect` reads — `memory`
-/// for an in-process store, `ws://host:8000` for a server (the workspace SDK
-/// carries the `kv-mem` and `protocol-ws` features this needs). A raw
-/// connection selects no namespace, so `namespace` and `database` are chosen
-/// here, before any query runs.
 pub async fn open_vector_store_from_url(
     url: &str,
     namespace: &str,
@@ -476,8 +386,6 @@ mod tests {
     };
     use serde_json::json;
 
-    /// A store on a fresh in-memory engine, cosine-scored, over the
-    /// `rig_documents` table.
     async fn cosine_store(table: &str) -> SurrealVectorStore<surrealdb::engine::any::Any> {
         open(table, SurrealDistanceFunction::Cosine).await
     }
@@ -498,7 +406,6 @@ mod tests {
         .expect("the in-memory vector store opens")
     }
 
-    /// The fixed ten-dimension vector the rig mock embeds every text to.
     fn mock_vector() -> Vec<f64> {
         MockEmbeddings::embed(vec!["x".to_string()])
             .embeddings
@@ -508,9 +415,6 @@ mod tests {
             .vec
     }
 
-    /// Store one document with a hand-made embedding; `insert_documents` takes
-    /// precomputed embeddings, so no embedding model is involved on the write
-    /// path.
     async fn insert_with_vector(
         store: &SurrealVectorStore<surrealdb::engine::any::Any>,
         document: &str,
@@ -563,10 +467,6 @@ mod tests {
         assert_dyn(vector_store);
     }
 
-    /// The full round trip on the in-memory engine: three documents with
-    /// hand-made embeddings, then a search ranked by cosine similarity —
-    /// the identical query vector first, an orthogonal-ish one in the middle,
-    /// the negated one last.
     #[tokio::test]
     async fn cosine_search_ranks_by_similarity() {
         let store = cosine_store("rig_documents_order").await;
@@ -612,8 +512,6 @@ mod tests {
         }
     }
 
-    /// `top_n_ids` scores the same rows without deserializing documents, and a
-    /// threshold keeps only the rows at or above it.
     #[tokio::test]
     async fn top_n_ids_matches_top_n_and_threshold_filters() {
         let store = cosine_store("rig_documents_ids").await;
@@ -657,14 +555,8 @@ mod tests {
         );
     }
 
-    /// The table schema: one record per embedding, with `document` (the
-    /// document serialized as JSON), `embedded_text` and `embedding` fields —
-    /// the same shape `rig-surrealdb` wrote, so its tables stay readable.
     #[tokio::test]
     async fn records_carry_the_rig_surrealdb_schema() {
-        // surrealdb 4 moved `types::SurrealValue` to the separate
-        // `surrealdb-types` crate; the probe reads rows as JSON instead of
-        // deriving that type, asserting the same fields.
         let store = cosine_store("rig_documents_schema").await;
         let query = mock_vector();
         insert_with_vector(&store, "alpha document", query).await;
@@ -691,8 +583,6 @@ mod tests {
         );
     }
 
-    /// The chosen distance function is rendered into the query, so euclidean
-    /// distances come back as distances (larger = farther apart).
     #[tokio::test]
     async fn euclidean_distance_orders_by_distance() {
         let store = open(
@@ -723,15 +613,11 @@ mod tests {
         assert_eq!(hits[1].document, "near");
     }
 
-    /// A store that fails to reach its datastore reports a rig vector-store
-    /// error, not a panic — probed with a table on a namespace that was never
-    /// selected.
     #[tokio::test]
     async fn search_reports_datastore_errors() {
         let surreal = surrealdb::Surreal::new::<surrealdb::engine::local::Mem>(())
             .await
             .expect("the in-memory client opens");
-        // No namespace/database selected: the search must fail, not panic.
         let store = SurrealVectorStore::with_defaults(MockEmbeddings::model(), surreal);
         let request = VectorSearchRequest::builder()
             .query("anything")
@@ -744,7 +630,6 @@ mod tests {
         );
     }
 
-    /// The URL constructor maps connection failures to the crate error.
     #[tokio::test]
     async fn url_constructor_reports_connection_failures() {
         let result = crate::vector_store::open_vector_store_from_url(

@@ -1,17 +1,3 @@
-//! SurrealDB storage adapter for Projects.
-//!
-//! A project is a `phoenix_project` row, owned by the storage's typed project
-//! repository — the same rows the host's `/api/projects` surface reads. The
-//! plugin used to keep its projects, members, decisions, events and locks in
-//! five JSON blobs in the key/value area, beside the real table and invisible
-//! to it.
-//!
-//! The satellites live in the project's own domain tables
-//! (`phoenix_project_crew`, `phoenix_project_decision`, `phoenix_project_event`,
-//! `phoenix_project_lock`), which is where the rest of the product already
-//! looks for them. The old blobs are migrated once and left in place, so a
-//! downgrade still reads them.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::{ProjectRepository, ProjectRow, Store};
@@ -45,11 +31,6 @@ impl SurrealProjectStore {
         }
     }
 
-    /// The project directory as the given owner sees it.
-    ///
-    /// The plugin's API carries the owner; the storage's repository is
-    /// owner-scoped. Scoping the repository to the caller keeps a project's
-    /// owner a fact of the project, not of whichever store opened it.
     fn projects_for(&self, owner_id: &str) -> Arc<dyn ProjectRepository> {
         if owner_id == self.store.owner_id() {
             self.projects.clone()
@@ -57,10 +38,6 @@ impl SurrealProjectStore {
             self.store.scoped_to(owner_id).repositories().projects.clone()
         }
     }
-    /// Move the old key/value projects into the typed tables, once.
-    ///
-    /// The blobs are kept and marked migrated: a downgrade still reads them,
-    /// and a second start does not copy the same rows twice.
     pub async fn hydrate(&self) -> Result<()> {
         use std::sync::atomic::Ordering;
         if self.migrated.load(Ordering::Acquire) {
@@ -130,7 +107,6 @@ impl SurrealProjectStore {
         Ok(())
     }
 
-    /// Seed starter projects if the directory is empty.
     pub async fn ensure_seed_projects(&self, owner_id: &str) -> Result<()> {
         self.hydrate().await?;
         if !self.projects.list_projects(1).await?.is_empty() {
@@ -176,7 +152,6 @@ impl SurrealProjectStore {
         Ok(())
     }
 
-    /// A project, as the storage's row.
     fn row(project: &Project) -> ProjectRow {
         ProjectRow {
             id: project.id.clone(),
@@ -206,7 +181,6 @@ impl SurrealProjectStore {
         }
     }
 
-    /// The storage's row, as a project.
     fn project(row: ProjectRow) -> Project {
         let presentation = row
             .presentation
@@ -238,7 +212,6 @@ impl SurrealProjectStore {
         }
     }
 
-    /// A member, as the crew row the project's other tables read.
     fn member_json(member: &ProjectMember) -> serde_json::Value {
         serde_json::json!({
             "id": member.bot_name,
@@ -255,7 +228,6 @@ impl SurrealProjectStore {
         })
     }
 
-    /// The crew row, as a member.
     fn member(value: serde_json::Value) -> Option<ProjectMember> {
         let project_id = value.get("project_id")?.as_str()?.to_string();
         let bot_name = value
@@ -412,7 +384,6 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn acquire_lock(&self, lock: &ProjectLock) -> Result<()> {
         self.hydrate().await?;
-        // One lock per resource: holding it again replaces the holder's record.
         for existing in self.list_locks(&lock.project_id).await? {
             if existing.resource == lock.resource {
                 let _ = self

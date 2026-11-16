@@ -1,9 +1,3 @@
-//! Owner-scoped proactive agenda and candidate decisions.
-//!
-//! Intake is deliberately a proposal-only surface. It records signals and evidence, ranks
-//! candidates deterministically, and lets a user accept, dismiss, snooze, or complete them.
-//! It never starts a tool, automation, goal plan, or external side effect.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -71,7 +65,6 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
-    /// One candidate status, or `all` for recent history. Defaults to proposed items.
     pub status: Option<String>,
     pub limit: Option<usize>,
 }
@@ -763,9 +756,6 @@ async fn ensure_draft_goal(
             ));
         }
     };
-    // A reservation is persisted before goal creation so a process crash can be
-    // retried. On replay, return the existing owner-scoped goal without replacing
-    // edits, generated plans, or later lifecycle changes made since promotion.
     match tasks.scoped_to(owner_id).get_goal(goal_key).await {
         Ok(Some(existing)) => return Ok((existing, false)),
         Ok(None) => {}
@@ -789,8 +779,6 @@ async fn ensure_draft_goal(
         candidate.evidence,
         candidate.rationale
     );
-    // Promotion establishes a finite execution envelope before a plan can be approved.
-    // The saved budget is included in the plan digest and is enforced by the task runtime.
     let budget = Budget {
         max_total_tokens: Some(120_000),
         max_cost_micros: Some(500_000),

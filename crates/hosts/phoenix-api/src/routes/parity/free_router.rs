@@ -1,41 +1,3 @@
-//! The keyless free-LLM router: a durable port of Alpha's
-//! `models/free_router/catalog.py` core and its daily sync worker.
-//!
-//! Alpha's router ranks its configured keyless gateways by (target provider,
-//! tri-state health, configured order), skips providers cooling down after
-//! failures, prefers a gateway's documented models over whatever its live
-//! catalog happens to list, and marks every chat attempt honestly: a success
-//! resets health and cooldown, a real failure grows an exponential cooldown
-//! (15 s base, 600 s ceiling, ±20% jitter), and a failed *probe* is
-//! inconclusive — it never proves the chat path is dead. When nothing is
-//! attemptable the router says exactly why: all candidates cooling down (with
-//! the earliest retry instant), the requested model offered nowhere, or no
-//! discovery success yet.
-//!
-//! Two structural differences from Alpha, both recorded:
-//!
-//! 1. **The provider list is Phoenix's own keyless configuration.** Alpha
-//!    reads `config.yaml -> free_gateways`; Phoenix reads the enabled
-//!    keyless providers from its resolved provider configuration, in that
-//!    order. An operator adds or drops a gateway by config, exactly as in
-//!    Alpha.
-//! 2. **Router state is owner-scoped SurrealDB, not a cache file.** Alpha
-//!    persists health and cooldown across restarts through a JSON cache;
-//!    Phoenix persists the same fields in the capability ledger's
-//!    `free_router_state` record, so restarts keep their cooldowns and one
-//!    account's router never sees another's.
-//!
-//! The daily sync worker is Alpha's `free_models_sync_tick`: a forced
-//! discovery refresh plus inconclusive probe marks, exposed at
-//! `POST /api/models/free/sync`. There is no internal scheduler in Phoenix;
-//! a durable scheduled job calling that endpoint is what makes the sync
-//! daily, and the state record carries `last_sync_at` so the catalog can
-//! report staleness.
-//!
-//! The chat call is a direct OpenAI-compatible POST to the provider's
-//! `{base_url}/chat/completions` with no credentials, bounded like Alpha's
-//! 60-second default, and always through providers the operator configured.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -52,36 +14,25 @@ use serde_json::{json, Value};
 use super::{journal, ledger_for, map_error, ok, unprocessable};
 use crate::AppState;
 
-/// The ledger record holding one owner's router state.
 const ROUTER_STATE: &str = "free_router_state";
 const ROUTER_STATE_ID: &str = "router";
 
-/// Alpha's cooldown curve: 15 s base doubling per consecutive failure, a
-/// 600 s ceiling, and ±20% jitter over the computed window.
 const COOLDOWN_BASE_SECONDS: f64 = 15.0;
 const COOLDOWN_MAX_SECONDS: f64 = 600.0;
 const COOLDOWN_JITTER: f64 = 0.2;
 
-/// How long a discovery snapshot is trusted before a refresh is due.
 const CATALOG_TTL_SECONDS: i64 = 300;
 
-/// How stale a sync stamp may get before the catalog reports it due; Alpha's
-/// autonomy loop drives this daily.
 const DAILY_SYNC_SECONDS: i64 = 86_400;
 
-/// The default chat timeout, matching Alpha's `DEFAULT_TIMEOUT`.
 const CHAT_TIMEOUT_SECONDS: u64 = 60;
 
-/// One provider's durable router state: Alpha's `ProviderState` fields.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FreeProviderState {
-    /// Tri-state: `true` observed chat success, `false` observed chat failure,
-    /// `None` not measured. A failed probe never flips `true` to `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub healthy: Option<bool>,
     #[serde(default)]
     pub consecutive_failures: u32,
-    /// Epoch seconds until which the provider is skipped.
     #[serde(default)]
     pub cooldown_until: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,45 +43,32 @@ pub struct FreeProviderState {
     pub latency_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_checked: Option<String>,
-    /// The models discovery last saw, oldest entry first.
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default)]
     pub discovery_ok: Option<bool>,
 }
 
-/// The whole router state, persisted as one ledger record body.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FreeRouterState {
     #[serde(default)]
     pub providers: BTreeMap<String, FreeProviderState>,
-    /// The last successful or attempted daily-sync stamp, epoch seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_sync_at: Option<i64>,
 }
 
-/// Why the router cannot serve a call. Alpha raises
-/// `FreeLLMUnavailableError` with these three honest reasons.
 #[derive(Debug, Clone)]
 pub enum FreeRouterUnavailable {
-    /// Every provider with models is cooling down; carries the earliest retry.
     AllCoolingDown {
         count: usize,
         retry_after_seconds: f64,
     },
-    /// The requested model id is offered by no reachable provider.
     ModelNotOffered { model: String },
-    /// No provider has discovered models yet.
     NoDiscovery,
 }
 
-/// The deterministic ±`COOLDOWN_JITTER` factor for one failure.
-///
-/// Alpha draws `random.uniform(-jitter, +jitter)`. Phoenix derives the draw
-/// from a hash of (provider, failure count, second-resolution clock) so the
-/// same interval is spanned without making cooldown growth untestable.
 fn cooldown_jitter(provider: &str, failures: u32, now_secs: i64) -> f64 {
-    let mut hash: u64 = 1_469_598_103_934_665_603; // FNV offset basis
+    let mut hash: u64 = 1_469_598_103_934_665_603;
     for byte in provider.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(1_099_511_628_211);
@@ -139,14 +77,11 @@ fn cooldown_jitter(provider: &str, failures: u32, now_secs: i64) -> f64 {
     hash = hash.wrapping_mul(1_099_511_628_211);
     hash ^= i64::abs(now_secs) as u64;
     hash = hash.wrapping_mul(1_099_511_628_211);
-    // Map the top bits to [-1.0, 1.0).
     let unit = ((hash >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0;
     1.0 + unit * COOLDOWN_JITTER
 }
 
 impl FreeRouterState {
-    /// Record a chat success: health resets fully, like Alpha's
-    /// `mark_success`.
     pub fn mark_success(&mut self, provider: &str, latency_ms: f64, now: f64) {
         let state = self.providers.entry(provider.to_string()).or_default();
         state.healthy = Some(true);
@@ -157,7 +92,6 @@ impl FreeRouterState {
         state.latency_ms = Some((latency_ms * 100.0).round() / 100.0);
     }
 
-    /// Record a chat failure with Alpha's exponential cooldown curve.
     pub fn mark_failure(&mut self, provider: &str, label: &str, now: f64, now_secs: i64) {
         let state = self.providers.entry(provider.to_string()).or_default();
         state.last_error = Some(label.to_string());
@@ -170,9 +104,6 @@ impl FreeRouterState {
         state.cooldown_until = now + jittered.min(COOLDOWN_MAX_SECONDS);
     }
 
-    /// Record a discovery outcome. A failed probe is inconclusive: it never
-    /// proves the chat path is dead, so health only drops to `None` when it
-    /// was not already observed `true` (Alpha's `mark_failure(inconclusive)`).
     pub fn mark_discovery(
         &mut self,
         provider: &str,
@@ -199,8 +130,6 @@ impl FreeRouterState {
         }
     }
 
-    /// Alpha's rank key: the targeted provider first, then observed health
-    /// (healthy, unmeasured, unhealthy), then the configured order.
     fn rank_key(
         &self,
         provider: &str,
@@ -223,9 +152,6 @@ impl FreeRouterState {
         (target_rank, healthy_rank, order_rank)
     }
 
-    /// The ordered `(provider, model_id)` pairs a chat call may attempt, or
-    /// the honest unavailability. `model` may be `auto`, a bare model id, or
-    /// Alpha's `free:provider:model` targeted form.
     pub fn candidates(
         &self,
         model: &str,
@@ -270,8 +196,6 @@ impl FreeRouterState {
                     continue;
                 }
             }
-            // A provider with no discovery record yet is not attemptable; the
-            // caller's own chat attempt would have nothing to address.
             let Some(state) = state else { continue };
             if state.models.is_empty() {
                 continue;
@@ -307,9 +231,6 @@ impl FreeRouterState {
     }
 }
 
-/// Alpha's `_pick_model`: an explicitly requested id must actually be offered
-/// (an honest refusal otherwise), and otherwise a documented model outranks
-/// the discovered order.
 fn pick_model(
     state: &FreeProviderState,
     documented: Option<&Vec<String>>,
@@ -332,7 +253,6 @@ fn pick_model(
     state.models.first().cloned()
 }
 
-/// Load the owner's durable router state, or the empty default.
 async fn load_router_state(
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
 ) -> Result<FreeRouterState, Response> {
@@ -343,7 +263,6 @@ async fn load_router_state(
     }
 }
 
-/// Persist the router state.
 async fn save_router_state(
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     state: &FreeRouterState,
@@ -366,8 +285,6 @@ async fn save_router_state(
     Ok(())
 }
 
-/// The owner's configured keyless providers, in configuration order: Alpha's
-/// `free_gateways` equivalent.
 fn keyless_providers(state: &AppState) -> Result<Vec<(String, String)>, Response> {
     let configured = state.config.resolve_providers().map_err(|error| {
         crate::api_error(
@@ -382,11 +299,6 @@ fn keyless_providers(state: &AppState) -> Result<Vec<(String, String)>, Response
         .collect())
 }
 
-/// One OpenAI-compatible chat attempt against one keyless provider.
-///
-/// No credentials are attached: these are the operator's keyless gateways.
-/// The request is bounded by the 60-second default and the response must be
-/// the standard Chat Completions shape.
 async fn free_chat_completion(
     http: &reqwest::Client,
     base_url: &str,
@@ -439,11 +351,8 @@ async fn free_chat_completion(
     Ok((text, id))
 }
 
-/// The body of `POST /api/models/free/chat`.
 #[derive(Debug, Deserialize)]
 pub struct FreeChatRequest {
-    /// `auto`, a bare model id, or `free:provider:model` (Alpha's targeted
-    /// form).
     #[serde(default = "default_free_model")]
     pub model: String,
     #[serde(default)]
@@ -465,8 +374,6 @@ pub struct FreeChatMessage {
     pub content: String,
 }
 
-/// `POST /api/models/free/chat` — try the eligible providers in ranked order
-/// with honest per-attempt marks, and return the first success.
 async fn free_chat(
     State(state): State<AppState>,
     principal: Principal,
@@ -513,9 +420,6 @@ async fn free_chat(
         Ok(state) => state,
         Err(response) => return response,
     };
-    // The router never loses a discovered model to a stale state record: the
-    // live discovery is authoritative for what exists, the durable state for
-    // what survived.
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
     let now_secs = chrono::Utc::now().timestamp();
     let candidates = match router.candidates(
@@ -635,8 +539,6 @@ async fn free_chat(
         .into_response()
 }
 
-/// The documented model ids per provider, from Phoenix's bundled catalog
-/// (Alpha carries the same list in its gateway specs).
 fn documented_models(
     state: &AppState,
     gateways: &[(String, String)],
@@ -663,10 +565,6 @@ fn documented_models(
     documented
 }
 
-/// `POST /api/models/free/sync` — Alpha's `free_models_sync_tick`: a forced
-/// discovery refresh for every configured keyless provider with inconclusive
-/// probe marks, plus the durable sync stamp. Schedule this through a durable
-/// scheduled job to make it daily.
 async fn free_sync(State(state): State<AppState>, principal: Principal) -> Response {
     if !state
         .auth
@@ -696,8 +594,6 @@ async fn free_sync(State(state): State<AppState>, principal: Principal) -> Respo
         Err(response) => return response,
     };
     let agent = state.agent.clone();
-    // Owned ids: the probe futures must not borrow `gateways`, which is read
-    // again for the response counts.
     let gateway_ids: Vec<String> = gateways.iter().map(|(id, _)| id.clone()).collect();
     let probes = futures_util::stream::iter(gateway_ids)
         .map(|id| {
@@ -782,9 +678,6 @@ async fn free_sync(State(state): State<AppState>, principal: Principal) -> Respo
     }))
 }
 
-/// `GET /api/models/free/router` — the router's own view: ranked eligible
-/// candidates under the current cooldowns, plus the `alpha-free`-style
-/// available-models projection Alpha's model list augments with.
 async fn free_router_view(State(state): State<AppState>, principal: Principal) -> Response {
     if !state
         .auth
@@ -802,9 +695,6 @@ async fn free_router_view(State(state): State<AppState>, principal: Principal) -
     }
 }
 
-/// The router projection shared by the dedicated view and the free catalog:
-/// per-provider health under the current cooldowns, the ranked eligible
-/// candidates, and the sync stamp.
 pub(super) async fn router_projection(
     state: &AppState,
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
@@ -903,10 +793,6 @@ fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// Absorb one round of discovery outcomes into the durable router state.
-///
-/// The legacy probe route and the sync route share this so both feed the same
-/// cooldowns; a failed probe is inconclusive exactly like a failed sync pass.
 pub(super) async fn absorb_discovery(
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     outcomes: &[(String, bool, Vec<String>, Option<String>)],
@@ -928,7 +814,6 @@ pub(super) async fn absorb_discovery(
     save_router_state(ledger, &router).await
 }
 
-/// The free-router routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/models/free/chat", post(free_chat))
@@ -1037,8 +922,6 @@ mod tests {
         let pairs = state
             .candidates("auto", None, &order, &BTreeMap::new(), 0.0)
             .expect("candidates");
-        // `a` is cooling down and skipped; healthy `b` outranks unmeasured `c`
-        // even though `a` is first in the configured order.
         assert_eq!(
             pairs,
             vec![

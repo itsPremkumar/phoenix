@@ -1,12 +1,3 @@
-//! The two ends of the drop tunnel (#1289).
-//!
-//! [`serve`] runs on the machine holding the file, behind an `ssh -R` forward.
-//! [`fetch`] runs wherever the TUI is and dials the forwarded port.
-//!
-//! The wire format is one request line (an absolute path), one response line,
-//! then the bytes. Small on purpose: the security work is in
-//! [`super::drop_transfer::authorize`], not in the framing.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -16,17 +7,9 @@ use anyhow::{Context, Result, bail};
 
 use super::drop_transfer::{MAX_TRANSFER_BYTES, Response, authorize, default_roots};
 
-/// How long the requesting side waits. A tunnel that is up answers at once;
-/// one that is not should fail fast so the user gets the copy hint instead of
-/// a hang.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Serve dropped files to the far end of the tunnel, forever.
-///
-/// Binds loopback ONLY. The forward is what makes it reachable from the
-/// server, so binding any interface would expose the client's files to its
-/// own network for no benefit.
 pub fn serve(port: u16, roots: Vec<PathBuf>) -> Result<()> {
     let roots = if roots.is_empty() {
         default_roots()
@@ -54,8 +37,6 @@ pub fn serve(port: u16, roots: Vec<PathBuf>) -> Result<()> {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                // Serial by design. A drop is one file at a time, and serving
-                // the client's filesystem is not something to widen casually.
                 if let Err(e) = handle(stream, &roots) {
                     tracing::warn!("drop agent: request failed: {e:#}");
                 }
@@ -80,8 +61,6 @@ fn handle(mut stream: TcpStream, roots: &[PathBuf]) -> Result<()> {
     match authorize(requested, roots) {
         Ok(path) => {
             let bytes = std::fs::read(&path)?;
-            // Every served path is logged. The whole point of the guard is
-            // that this list is reviewable.
             println!(
                 "drop agent: serving {} ({} bytes)",
                 path.display(),
@@ -97,9 +76,6 @@ fn handle(mut stream: TcpStream, roots: &[PathBuf]) -> Result<()> {
             stream.write_all(&bytes)?;
         }
         Err(refusal) => {
-            // Refusals are announced on the agent's own stdout too: a server
-            // probing for files the user never dropped should be visible on
-            // the machine being probed, not only to the machine probing.
             println!("drop agent: REFUSED {requested} ({})", refusal.reason());
             stream.write_all(
                 Response::Err {
@@ -114,11 +90,6 @@ fn handle(mut stream: TcpStream, roots: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-/// Ask the agent for `client_path` and return its bytes.
-///
-/// Runs on the machine with the TUI. Every failure is an ordinary outcome
-/// here: no tunnel, no agent, or a refusal are all things the caller reports
-/// and then falls back from.
 pub fn fetch(port: u16, client_path: &str) -> Result<Vec<u8>> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&addr, DIAL_TIMEOUT)

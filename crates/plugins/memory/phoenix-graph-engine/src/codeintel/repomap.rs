@@ -1,5 +1,3 @@
-//! AST Symbol map and topology querying.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

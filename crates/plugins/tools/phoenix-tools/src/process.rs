@@ -1,23 +1,10 @@
-//! `process_manage` — the background-process control surface.
-//!
-//! Hermes keeps a process registry next to the terminal tool: a long-running command is
-//! started in the background, and the agent can list it, read its output and end it.
-//! Phoenix's managed sessions are the same thing, so this tool is the control plane for
-//! them: list the sessions, poll one, terminate one, or end them all.
-//!
-//! The tool only ever talks to sessions Phoenix itself started. It cannot start a process
-//! on its own — that stays with the shell tools, which carry the allowlist and the
-//! approval flow.
-
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
 use crate::ToolRegistry;
 
-/// The name the model calls.
 pub const PROCESS_MANAGE_TOOL: &str = "process_manage";
 
-/// The spec of the process-management tool.
 pub fn spec() -> ToolSpec {
     ToolSpec::new(
         PROCESS_MANAGE_TOOL,
@@ -50,7 +37,6 @@ pub fn spec() -> ToolSpec {
     .with_categories(&["shell", "process"])
 }
 
-/// Run one process-management action.
 pub async fn execute(registry: &ToolRegistry, arguments: &Value) -> ToolOutput {
     let manager = registry.unified_exec.clone();
     let action = arguments

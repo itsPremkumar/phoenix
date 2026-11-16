@@ -5,55 +5,12 @@ use syn::{
     Type,
 };
 
-/// Marks an impl block as containing `#[custom_method(RequestType)]`-annotated handlers.
-///
-/// The request type must derive `agent_client_protocol::JsonRpcRequest` with a `#[request(method = "...")]`
-/// attribute — the method name is extracted from that type at compile time, eliminating
-/// duplication between the request struct and the handler.
-///
-/// Generates two methods on the impl:
-///
-/// 1. `handle_custom_request` — a dispatcher that:
-///    - Uses `<RequestType as agent_client_protocol::JsonRpcMessage>::matches_method` to match incoming methods
-///    - Parses JSON params into the handler's typed parameter (if any)
-///    - Serializes the handler's return value to JSON
-///
-/// 2. `custom_method_schemas` — returns a `Vec<CustomMethodSchema>` with
-///    JSON Schema for each method's params and response types. Types that
-///    implement `schemars::JsonSchema` get a full schema; `serde_json::Value`
-///    params/responses produce `None`.
-///
-/// # Handler signatures
-///
-/// Handlers may take zero or one request parameter (beyond `&self`). A handler
-/// that needs the active ACP connection may take it before the request:
-///
-/// ```ignore
-/// // No params — called for requests with no/empty params
-/// #[custom_method(GetExtensionsRequest)]
-/// async fn on_get_extensions(&self) -> Result<GetExtensionsResponse, agent_client_protocol::Error> { .. }
-///
-/// // Typed params — JSON params auto-deserialized
-/// #[custom_method(GetSessionRequest)]
-/// async fn on_get_session(&self, req: GetSessionRequest) -> Result<GetSessionResponse, agent_client_protocol::Error> { .. }
-///
-/// // Connection and typed request
-/// #[custom_method(StartCallRequest)]
-/// async fn on_start_call(
-///     &self,
-///     cx: &agent_client_protocol::ConnectionTo<agent_client_protocol::Client>,
-///     req: StartCallRequest,
-/// ) -> Result<StartCallResponse, agent_client_protocol::Error> { .. }
-/// ```
-///
-/// The return type must be `Result<T, agent_client_protocol::Error>` where `T: Serialize`.
 #[proc_macro_attribute]
 pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut impl_block = parse_macro_input!(item as ItemImpl);
 
     let mut routes: Vec<Route> = Vec::new();
 
-    // Collect all #[custom_method(RequestType)] annotations and strip them.
     for item in &mut impl_block.items {
         if let ImplItem::Fn(method) = item {
             let mut request_type = None;
@@ -64,9 +21,9 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
                             request_type = Some(ty);
                         }
                     }
-                    false // strip the attribute
+                    false
                 } else {
-                    true // keep other attributes
+                    true
                 }
             });
 
@@ -95,7 +52,6 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     }
 
-    // Generate the dispatch arms using matches_method for routing.
     let arms: Vec<_> = routes
         .iter()
         .map(|route| {
@@ -132,7 +88,6 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
         })
         .collect();
 
-    // Generate schema entries for each route using SchemaGenerator for $ref dedup.
     let schema_entries: Vec<_> = routes
         .iter()
         .map(|route| {
@@ -145,7 +100,6 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
                     quote! { Some(generator.subschema_for::<#pt>()) }
                 }
             } else {
-                // Even with no handler param, generate schema from the request type
                 if is_json_value(req_type) {
                     quote! { None }
                 } else {
@@ -201,7 +155,6 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
         })
         .collect();
 
-    // Generate the handle_custom_request method.
     let dispatcher = quote! {
         async fn handle_custom_request(
             self: &std::sync::Arc<Self>,
@@ -214,7 +167,6 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
 
-    // Generate the custom_method_schemas method.
     let schemas_fn = quote! {
         pub fn custom_method_schemas(generator: &mut schemars::SchemaGenerator) -> Vec<crate::custom_requests::CustomMethodSchema> {
             vec![
@@ -223,7 +175,6 @@ pub fn custom_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
 
-    // Append the generated methods to the impl block.
     let dispatcher_item: ImplItem =
         syn::parse2(dispatcher).expect("generated dispatcher must parse");
     impl_block.items.push(dispatcher_item);
@@ -260,7 +211,6 @@ fn extract_parameter_types(sig: &syn::Signature) -> Vec<Type> {
         .collect()
 }
 
-/// Extract the full return type (e.g. `Result<T, E>`).
 fn extract_return_type(sig: &syn::Signature) -> Option<Type> {
     if let ReturnType::Type(_, ty) = &sig.output {
         Some((**ty).clone())
@@ -269,19 +219,16 @@ fn extract_return_type(sig: &syn::Signature) -> Option<Type> {
     }
 }
 
-/// Extract `T` from `Result<T, E>` in the return type.
 fn extract_result_ok_type(sig: &syn::Signature) -> Option<Type> {
     let ty = match &sig.output {
         ReturnType::Type(_, ty) => ty,
         _ => return None,
     };
 
-    // Peel through the type to find a path ending in `Result`.
     if let Type::Path(type_path) = ty.as_ref() {
         let last_seg = type_path.path.segments.last()?;
         if last_seg.ident == "Result" {
             if let PathArguments::AngleBracketed(args) = &last_seg.arguments {
-                // First generic argument is the Ok type.
                 if let Some(GenericArgument::Type(ok_ty)) = args.args.first() {
                     return Some(ok_ty.clone());
                 }
@@ -291,8 +238,6 @@ fn extract_result_ok_type(sig: &syn::Signature) -> Option<Type> {
     None
 }
 
-/// Extract the last segment name from a type path (e.g. `GetSessionRequest` from
-/// `crate::custom_requests::GetSessionRequest` or just `GetSessionRequest`).
 fn type_name(ty: &Type) -> String {
     if let Type::Path(type_path) = ty {
         if let Some(seg) = type_path.path.segments.last() {
@@ -302,7 +247,6 @@ fn type_name(ty: &Type) -> String {
     quote::quote!(#ty).to_string()
 }
 
-/// Check if a type is `serde_json::Value` (matches `Value` or `serde_json::Value`).
 fn is_json_value(ty: &Type) -> bool {
     if let Type::Path(type_path) = ty {
         let segments: Vec<_> = type_path

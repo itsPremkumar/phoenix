@@ -1,57 +1,27 @@
-//! The curated memory store.
-//!
-//! Phoenix keeps durable memories in SQLite, which is the right place for structured,
-//! queryable, owner-scoped data. But a *curated* set of notes — the handful of facts and
-//! preferences that should shape every conversation — is easier to read, edit and trust when
-//! it is a plain file a human can open.
-//!
-//! This module owns that file. Two files, two audiences:
-//!
-//! - `MEMORY.md` — the agent's own notes: what it learned about the work.
-//! - `USER.md` — the user profile: how the user wants to be worked with.
-//!
-//! Three rules:
-//!
-//! 1. **A frozen snapshot.** The store is read once, when a session starts. A write that
-//!    happens mid-session does not change the running conversation's prompt.
-//! 2. **Bounded.** Each file has a character cap, so the injected context cannot grow
-//!    without limit. The cap is enforced on write, not only on read.
-//! 3. **Append-shaped.** Entries are delimited, so a single entry can be replaced or removed
-//!    without rewriting the rest of the file.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// The delimiter between entries.
 pub const ENTRY_DELIMITER: &str = "§";
 
-/// The default character cap for `MEMORY.md`.
 pub const DEFAULT_MEMORY_CHAR_LIMIT: usize = 2_200;
 
-/// The default character cap for `USER.md`.
 pub const DEFAULT_USER_CHAR_LIMIT: usize = 1_375;
 
-/// The file that holds the agent's own notes.
 pub const MEMORY_FILE: &str = "MEMORY.md";
 
-/// The file that holds the user profile.
 pub const USER_FILE: &str = "USER.md";
 
-/// Which of the two files an operation targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StoreTarget {
-    /// The agent's own notes.
     Memory,
-    /// The user profile.
     User,
 }
 
 impl StoreTarget {
-    /// The file name for this target.
     pub fn file_name(&self) -> &'static str {
         match self {
             StoreTarget::Memory => MEMORY_FILE,
@@ -59,7 +29,6 @@ impl StoreTarget {
         }
     }
 
-    /// The character cap for this target.
     pub fn char_limit(&self) -> usize {
         match self {
             StoreTarget::Memory => DEFAULT_MEMORY_CHAR_LIMIT,
@@ -68,19 +37,14 @@ impl StoreTarget {
     }
 }
 
-/// One entry in a store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryEntry {
-    /// The entry's text.
     pub content: String,
-    /// The entry's kind, when the store records one.
     pub kind: Option<String>,
-    /// The entry's tags.
     pub tags: Vec<String>,
 }
 
 impl MemoryEntry {
-    /// A plain entry.
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -89,14 +53,12 @@ impl MemoryEntry {
         }
     }
 
-    /// The entry's fingerprint, used to identify it across edits.
     pub fn fingerprint(&self) -> String {
         let digest = Sha256::digest(self.content.as_bytes());
         hex::encode(digest)[..12].to_string()
     }
 }
 
-/// A store failure.
 #[derive(Debug, Error)]
 pub enum MemoryStoreError {
     #[error("filesystem error: {0}")]
@@ -109,24 +71,20 @@ pub enum MemoryStoreError {
     Empty,
 }
 
-/// The curated memory files.
 #[derive(Debug, Clone)]
 pub struct MemoryStore {
     root: PathBuf,
 }
 
 impl MemoryStore {
-    /// Open the store in a directory.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
 
-    /// The directory the store lives in.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The path of one target's file.
     pub fn path(&self, target: StoreTarget) -> PathBuf {
         self.root.join(target.file_name())
     }
@@ -138,7 +96,6 @@ impl MemoryStore {
         STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
     }
 
-    /// Read one target's entries from the SurrealDB-backed/in-memory store.
     pub fn read(&self, target: StoreTarget) -> Result<Vec<MemoryEntry>, MemoryStoreError> {
         let path = self.path(target);
         let guard = Self::memory_store()
@@ -150,7 +107,6 @@ impl MemoryStore {
         Ok(parse_entries(contents))
     }
 
-    /// Read both targets as a frozen snapshot.
     pub fn snapshot(&self) -> Result<(Vec<MemoryEntry>, Vec<MemoryEntry>), MemoryStoreError> {
         Ok((
             self.read(StoreTarget::Memory)?,
@@ -158,10 +114,6 @@ impl MemoryStore {
         ))
     }
 
-    /// Append an entry.
-    ///
-    /// The cap is enforced on write: an entry that would push the file past its limit is
-    /// refused, so the file never has to be trimmed at read time.
     pub fn append(&self, target: StoreTarget, entry: &MemoryEntry) -> Result<(), MemoryStoreError> {
         let content = entry.content.trim();
         if content.is_empty() {
@@ -182,7 +134,6 @@ impl MemoryStore {
         self.write(target, &entries)
     }
 
-    /// Replace the first entry that contains `needle`.
     pub fn replace(
         &self,
         target: StoreTarget,
@@ -203,7 +154,6 @@ impl MemoryStore {
         self.write(target, &entries)
     }
 
-    /// Remove the first entry that contains `needle`.
     pub fn remove(&self, target: StoreTarget, needle: &str) -> Result<(), MemoryStoreError> {
         let mut entries = self.read(target)?;
         let Some(index) = entries
@@ -216,7 +166,6 @@ impl MemoryStore {
         self.write(target, &entries)
     }
 
-    /// Write the whole store.
     pub fn write(
         &self,
         target: StoreTarget,
@@ -237,18 +186,12 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Render a target for the prompt.
-    ///
-    /// The output is fenced and labelled, so the model reads it as reference data. A
-    /// duplicate entry is dropped: the block is stamped into the request on every turn, so a
-    /// duplicate is paid for forever.
     pub fn render(&self, target: StoreTarget) -> Result<String, MemoryStoreError> {
         let entries = self.read(target)?;
         Ok(render_entries(target, &entries))
     }
 }
 
-/// Render entries for the prompt.
 pub fn render_entries(target: StoreTarget, entries: &[MemoryEntry]) -> String {
     if entries.is_empty() {
         return String::new();
@@ -260,7 +203,6 @@ pub fn render_entries(target: StoreTarget, entries: &[MemoryEntry]) -> String {
         if text.is_empty() {
             continue;
         }
-        // A byte-identical duplicate is dropped: it is paid for once per turn, forever.
         if !seen.insert(text.to_string()) {
             continue;
         }
@@ -282,12 +224,9 @@ pub fn render_entries(target: StoreTarget, entries: &[MemoryEntry]) -> String {
     )
 }
 
-/// Parse the entries out of a store file.
 pub fn parse_entries(contents: &str) -> Vec<MemoryEntry> {
     let mut entries = Vec::new();
     let mut current: Option<String> = None;
-    // A byte-order mark is tolerated: a file written by a Windows editor may carry one, and
-    // it must not hide the first entry.
     for line in contents.trim_start_matches('\u{feff}').lines() {
         let trimmed = line.trim();
         if trimmed == ENTRY_DELIMITER {
@@ -406,7 +345,6 @@ mod tests {
             .append(StoreTarget::User, &MemoryEntry::new(long))
             .unwrap_err();
         assert!(matches!(error, MemoryStoreError::Full(_)));
-        // Nothing was written.
         assert!(store.read(StoreTarget::User).unwrap().is_empty());
     }
 

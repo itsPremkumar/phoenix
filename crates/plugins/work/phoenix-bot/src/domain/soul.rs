@@ -1,5 +1,3 @@
-//! Bot personality, system prompt revisions, proposals, and rollbacks.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

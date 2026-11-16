@@ -1,16 +1,8 @@
-//! Tasks List Tool (#1160)
-//!
-//! One agent-facing roster of BOTH background systems: spawned sub-agents
-//! (previously visible only through wait_agent's error path) and detached
-//! bash commands (previously invisible to the model entirely). Both managers
-//! already ride in `ToolExecutionContext`, so this tool only reads.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Tool listing in-flight sub-agents and detached commands.
 #[derive(Default)]
 pub struct TasksListTool;
 
@@ -20,41 +12,24 @@ impl TasksListTool {
     }
 }
 
-/// One sub-agent roster row, render-ready.
 pub(crate) struct SubagentRow {
     pub id: String,
     pub label: String,
     pub state: String,
-    /// Path of the agent's JSON status file, as built by
-    /// [`subagent_status_file`], so the model can read live progress directly.
     pub status_file: Option<String>,
 }
 
-/// Advertised status-file path for a sub-agent — the same path writers use.
-///
-/// Resolved through [`crate::agent::service::work_status`], the single
-/// entry point every writer persists through (`subagent/spawn.rs` →
-/// `work_status::status_path`). Extracted from `execute()` so that agreement
-/// is expressed once and can be pinned by a test, rather than recomputed
-/// inline where any drift in the resolver would silently hand the model a
-/// path that reads ENOENT. An empty read from a wrong path is
-/// indistinguishable from "this sub-agent never existed".
 pub(crate) fn subagent_status_file(id: &str) -> String {
     crate::agent::service::work_status::status_path(id)
         .display()
         .to_string()
 }
 
-/// One detached-command roster row.
 pub(crate) struct DetachedRow {
     pub label: String,
     pub elapsed_secs: u64,
 }
 
-/// Pure renderer so tests pin output shape without live managers.
-///
-/// Empty everything renders the explicit "No background tasks." line — the
-/// model must never have to infer emptiness from absent sections.
 pub(crate) fn render_tasks(subagents: &[SubagentRow], detached: &[DetachedRow]) -> String {
     if subagents.is_empty() && detached.is_empty() {
         return "No background tasks.".to_string();
@@ -127,12 +102,6 @@ impl Tool for TasksListTool {
     async fn execute(&self, _input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let mut subagents = Vec::new();
         if let Some(mgr) = context.subagent_manager.as_ref() {
-            // Scoped to the CALLER's children (#191). The manager is
-            // process-global (one instance per channel factory), so an
-            // unfiltered `list()` reported other sessions' sub-agents as this
-            // caller's in-flight work — and this tool's framing ("do not
-            // spawn duplicates") makes that a silent suppressor, not just
-            // noise. The detached half below is already scoped the same way.
             for (id, label, state) in mgr.list_for_parent(context.session_id) {
                 let status_file = subagent_status_file(&id);
                 subagents.push(SubagentRow {

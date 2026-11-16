@@ -52,9 +52,6 @@ impl ToolRequest {
         }
     }
 
-    /// Returns true if this tool request was already executed externally
-    /// (e.g. by an ACP provider's underlying SDK) and the agent loop must
-    /// not redispatch it. See [`TOOL_META_EXTERNAL_DISPATCH_KEY`].
     pub fn was_executed_externally(&self) -> bool {
         self.tool_meta
             .as_ref()
@@ -70,8 +67,6 @@ impl ToolRequest {
             .and_then(|v| v.as_str())
     }
 
-    /// Provider-reported index of this tool call within the streamed response.
-    /// See [`TOOL_META_PROVIDER_INDEX_KEY`].
     pub fn provider_index(&self) -> Option<i32> {
         self.tool_meta
             .as_ref()

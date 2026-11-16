@@ -1,41 +1,26 @@
-//! The editor's context: what the IDE knows about the workspace right now.
-//!
-//! Phoenix has no editor plugin, but an editor (or a script) can hand Phoenix the same
-//! information: the open files, the current selection and the diagnostics. The context is
-//! injected into the system prompt as untrusted reference data — it describes the
-//! workspace, it never instructs the model.
-
 use std::path::PathBuf;
 
 use serde::Deserialize;
 
-/// The context an editor provides.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct IdeContext {
-    /// The editor's own name, e.g. `vscode`.
     #[serde(default)]
     pub editor: String,
-    /// The workspace the editor has open.
     #[serde(default)]
     pub workspace: Option<PathBuf>,
-    /// The files the editor has open.
     #[serde(default)]
     pub open_files: Vec<IdeFile>,
-    /// The diagnostics the editor reports.
     #[serde(default)]
     pub diagnostics: Vec<IdeDiagnostic>,
 }
 
-/// One open file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct IdeFile {
     pub path: PathBuf,
-    /// The selected text, when the editor reports one.
     #[serde(default)]
     pub selection: Option<String>,
 }
 
-/// One diagnostic.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct IdeDiagnostic {
     pub path: PathBuf,
@@ -45,18 +30,11 @@ pub struct IdeDiagnostic {
     pub message: String,
 }
 
-/// The maximum size of the rendered context.
 const MAX_CONTEXT_BYTES: usize = 16 * 1024;
-/// The maximum size of one selection.
 const MAX_SELECTION_BYTES: usize = 4 * 1024;
-/// The maximum number of files.
 const MAX_FILES: usize = 50;
-/// The maximum number of diagnostics.
 const MAX_DIAGNOSTICS: usize = 50;
 
-/// Render the context for the system prompt.
-///
-/// The rendered text is bounded and marked as untrusted reference data.
 pub fn render(context: &IdeContext) -> String {
     if context.open_files.is_empty() && context.diagnostics.is_empty() {
         return String::new();
@@ -91,7 +69,6 @@ pub fn render(context: &IdeContext) -> String {
     truncate(&out, MAX_CONTEXT_BYTES).to_string()
 }
 
-/// Read the context from a JSON file.
 pub fn read_file(path: &std::path::Path) -> Result<IdeContext, String> {
     let body = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read the editor context: {error}"))?;
@@ -99,7 +76,6 @@ pub fn read_file(path: &std::path::Path) -> Result<IdeContext, String> {
         .map_err(|error| format!("the editor context is not valid JSON: {error}"))
 }
 
-/// Truncate on a character boundary.
 fn truncate(value: &str, max_bytes: usize) -> &str {
     if value.len() <= max_bytes {
         return value;

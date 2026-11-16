@@ -1,5 +1,3 @@
-//! Brain-file inventory and approval-gated change proposal records.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainFileRow {
     pub id: String,

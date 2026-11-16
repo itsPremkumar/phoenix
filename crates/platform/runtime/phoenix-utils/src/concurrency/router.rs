@@ -1,7 +1,3 @@
-//! Axum HTTP Router for `phoenix.concurrency.core` Plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.concurrency.core/v1/*`.
-
 use axum::http::StatusCode;
 use axum::{
     Json, Router,

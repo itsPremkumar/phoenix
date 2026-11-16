@@ -1,21 +1,12 @@
-//! Guardian review: a reviewer pass that must approve a task before it completes.
-//!
-//! The guardian is deliberately fail-closed: when the reviewer cannot be reached, or its
-//! answer cannot be parsed, the task is *not* completed — it is parked for an operator.
-//! A guardian that cannot decide must never silently approve.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use phoenix_core::PhoenixError;
 use phoenix_storage_surrealdb::TaskRow;
 
-/// What a guardian review concluded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardianDecision {
-    /// The task may complete.
     Approved,
-    /// The task must not complete; the reason is recorded and shown to the operator.
     Rejected(String),
 }
 
@@ -25,16 +16,11 @@ impl GuardianDecision {
     }
 }
 
-/// A reviewer that decides whether a completed task may be marked complete.
 #[async_trait]
 pub trait GuardianReviewer: Send + Sync {
-    /// Review the result of `task`. Implementations must fail closed: an error means the
-    /// task is not approved.
     async fn review(&self, task: &TaskRow, result: &str) -> Result<GuardianDecision, PhoenixError>;
 }
 
-/// A reviewer that always rejects, used when no model is configured. Keeping the guardian
-/// fail-closed means a misconfigured guardian parks tasks instead of completing them.
 pub struct RejectingReviewer;
 
 #[async_trait]
@@ -50,32 +36,21 @@ impl GuardianReviewer for RejectingReviewer {
     }
 }
 
-/// An approval request the guardian may decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRequest {
-    /// The tool that wants to run.
     pub tool: String,
-    /// The tool's arguments.
     pub arguments: String,
-    /// Why the call needs an approval.
     pub reason: String,
 }
 
-/// A reviewer that can also decide approval requests.
-///
-/// A guardian that only reviews completed tasks still leaves every interactive approval to
-/// the operator. Routing approvals through the same reviewer lets a policy-heavy setup be
-/// reviewed by the model, while the decision stays fail-closed: an unusable answer denies.
 #[async_trait]
 pub trait ApprovalReviewer: Send + Sync {
-    /// Review one approval request.
     async fn review_approval(
         &self,
         request: &ApprovalRequest,
     ) -> Result<GuardianDecision, PhoenixError>;
 }
 
-/// A reviewer that always denies an approval (the fail-closed default).
 pub struct DenyingApprovalReviewer;
 
 #[async_trait]
@@ -90,10 +65,6 @@ impl ApprovalReviewer for DenyingApprovalReviewer {
     }
 }
 
-/// A reviewer driven by a model that must answer a strict JSON contract.
-///
-/// The contract mirrors the auto-review flow: exactly one JSON object with a `decision`
-/// of `approve` or `reject` and an optional `reason`. Anything else is a rejection.
 pub struct ModelReviewer {
     inner: Arc<
         dyn Fn(
@@ -106,7 +77,6 @@ pub struct ModelReviewer {
 }
 
 impl ModelReviewer {
-    /// Build a reviewer from a closure that answers a prompt.
     pub fn new<F, Fut>(answer: F) -> Self
     where
         F: Fn(String) -> Fut + Send + Sync + 'static,
@@ -170,10 +140,6 @@ impl ApprovalReviewer for ModelReviewer {
     }
 }
 
-/// The guardian's decision, expressed for the agent's approval flow.
-///
-/// A guardian that approves lets the call run; a guardian that rejects (or that could not
-/// be reached) ends it. The decision is fail-closed in both directions.
 pub struct AgentApprovalReviewer {
     inner: Arc<dyn ApprovalReviewer>,
 }
@@ -202,18 +168,12 @@ impl phoenix_agent::ApprovalReviewer for AgentApprovalReviewer {
             match inner.review_approval(&request).await {
                 Ok(GuardianDecision::Approved) => phoenix_agent::ReviewDecision::Approved,
                 Ok(GuardianDecision::Rejected(_)) => phoenix_agent::ReviewDecision::Denied,
-                // A reviewer that cannot decide must deny.
                 Err(_) => phoenix_agent::ReviewDecision::Denied,
             }
         })
     }
 }
 
-/// A reviewer that caches its decisions.
-///
-/// The cache is keyed by the tool and the argument digest, so the same call does not pay
-/// for a second assessment. A cached decision is only reused for the *same* call: a
-/// different action never inherits an earlier answer.
 #[derive(Clone)]
 pub struct CachingApprovalReviewer {
     inner: Arc<dyn ApprovalReviewer>,
@@ -228,7 +188,6 @@ impl CachingApprovalReviewer {
         }
     }
 
-    /// The number of cached decisions.
     pub fn len(&self) -> usize {
         self.cache.lock().map(|cache| cache.len()).unwrap_or(0)
     }
@@ -258,7 +217,6 @@ impl ApprovalReviewer for CachingApprovalReviewer {
     }
 }
 
-/// Parse the guardian's strict JSON answer. Anything that is not a valid answer rejects.
 pub fn parse_guardian_decision(answer: &str) -> Result<GuardianDecision, PhoenixError> {
     let trimmed = answer.trim();
     let start = trimmed.find('{');
@@ -361,7 +319,6 @@ mod tests {
             .is_approved());
         assert_eq!(reviewer.len(), 1);
 
-        // A different action never inherits the earlier answer.
         let other = ApprovalRequest {
             arguments: "{\"program\":\"rm\"}".into(),
             ..request.clone()

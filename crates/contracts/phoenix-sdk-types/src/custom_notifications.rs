@@ -3,8 +3,6 @@ use agent_client_protocol::{JsonRpcMessage, JsonRpcNotification};
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
-/// Goose-custom session update notification — a parallel to ACP's
-/// `session/update` carrying goose-specific update variants.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_goose/unstable/session/update")]
 #[serde(rename_all = "camelCase")]
@@ -13,12 +11,6 @@ pub struct GooseSessionNotification {
     pub update: GooseSessionUpdate,
 }
 
-/// Discriminated union of goose-specific session update payloads.
-/// Variant tag matches ACP's convention (`sessionUpdate: "<snake_case>"`).
-///
-/// `discriminator.mapping` is what makes TS codegen (`@hey-api/openapi-ts`)
-/// emit the correct snake_case tag value even when this enum has a single
-/// variant. Add a mapping entry per variant.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "sessionUpdate", rename_all = "snake_case")]
 #[schemars(extend("discriminator" = {
@@ -51,9 +43,6 @@ pub enum LiveVoiceInteractionOutcome {
     Failed,
 }
 
-/// Dedicated provider notification for OAuth device-code flow.
-/// Sent during provider authentication when the ACP client supports
-/// `goose.customNotifications` — avoids a fake empty session ID.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_goose/unstable/providers/authentication/device-code")]
 #[serde(rename_all = "camelCase")]
@@ -70,7 +59,6 @@ impl Default for GooseSessionUpdate {
     }
 }
 
-/// Streaming context-window usage update for a session.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsageUpdate {
@@ -82,8 +70,6 @@ pub struct SessionUsageUpdate {
     pub accumulated_cost: Option<f64>,
 }
 
-/// Per-message token usage/cost/timing, keyed by the message id used for
-/// chunk matching. Sent live after a turn's messages and on replay.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageUsageUpdate {
@@ -92,8 +78,6 @@ pub struct MessageUsageUpdate {
     pub usage: MessageUsageData,
 }
 
-/// Wire mirror of the conversation `MessageUsage` (this crate cannot depend on
-/// goose-provider-types); field names and serde casing MUST stay in parity.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageUsageData {
@@ -111,28 +95,21 @@ pub struct MessageUsageData {
     pub cost: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_source: Option<CostSourceData>,
-    /// Wall-clock generation time, used by the client for a tokens/sec readout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_to_first_token_ms: Option<u64>,
-    /// Usage from a compaction/summarization call rather than a normal turn.
     #[serde(default)]
     pub is_compaction: bool,
 }
 
-/// Wire mirror of the conversation `CostSource`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostSourceData {
-    /// Cost returned directly by the provider (e.g. OpenRouter `usage.cost`).
     ProviderReported,
-    /// Cost computed from the canonical pricing table.
     Estimated,
 }
 
-/// Live UI/session status. This is not conversation transcript content, and
-/// should not be persisted or replayed as history.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusMessageUpdate {
@@ -167,9 +144,6 @@ where
     }
 }
 
-/// Schemas for every goose-custom outbound notification. To register a new
-/// notification, define the struct above (with `JsonRpcNotification` +
-/// `Default`) and add one line below.
 pub fn custom_notification_schemas(generator: &mut SchemaGenerator) -> Vec<CustomMethodSchema> {
     vec![
         notification_schema::<GooseSessionNotification>(generator),

@@ -1,12 +1,3 @@
-//! `SwarmRouter` (`swarms/structs/swarm_router.py` port): the single entry point
-//! that builds and dispatches any supported structure from one configuration,
-//! with ordered fallback swarms — the first swarm to complete wins.
-//!
-//! Parity notes: `MixtureOfAgents` uses the last agent as aggregator and
-//! `layers = max_loops`; `GroupChat` gets `max_loops + 1`; `DebateWithJudge`
-//! consumes `agents[0..3]` as pro/con/judge; `AgentRearrange` requires
-//! `rearrange_flow`.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -43,7 +34,6 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The 14 router-dispatchable types (Python `SwarmType` literal parity).
 pub const ROUTER_SUPPORTED: &[SwarmType] = &[
     SwarmType::AgentRearrange,
     SwarmType::MixtureOfAgents,
@@ -61,18 +51,13 @@ pub const ROUTER_SUPPORTED: &[SwarmType] = &[
     SwarmType::PlannerWorkerSwarm,
 ];
 
-/// Per-type construction knobs (the subset of SwarmRouter ctor params that vary).
 #[derive(Debug, Clone, Default)]
 pub struct SwarmRouterSettings {
     pub max_loops: usize,
-    /// Required for [`SwarmType::AgentRearrange`].
     pub rearrange_flow: Option<String>,
     pub output_type: Option<OutputType>,
-    /// HeavySwarm variant ("default" | "medium" | "heavy").
     pub heavy_swarm_variant: Option<String>,
-    /// HeavySwarm per-worker wall clock in seconds.
     pub heavy_swarm_timeout_secs: Option<u64>,
-    /// Model override for judge/council roles.
     pub council_judge_model_name: Option<String>,
 }
 
@@ -100,8 +85,6 @@ impl SwarmRouterSettings {
     }
 }
 
-/// Build the concrete structure for a swarm type from a shared agent roster
-/// (the SwarmRouter factory dispatch).
 pub fn build_structure(
     ctx: &SwarmContext,
     name: &str,
@@ -276,7 +259,6 @@ pub fn build_structure(
             ctx.max_workers,
             output_type,
         )?),
-        // Standalone structures reachable through the factory (beyond the Python 14).
         SwarmType::BatchedGridWorkflow => Box::new(BatchedGridWorkflow::new(
             ctx.clone(),
             name,
@@ -397,7 +379,6 @@ pub fn build_structure(
             )?)
         }
         SwarmType::OneOnOneDebate | SwarmType::ExpertPanelDiscussion => {
-            // Map to DebateWithJudge semantics (strict alternation handled there).
             Box::new(DebateWithJudge::new(
                 ctx.clone(),
                 name,
@@ -470,7 +451,6 @@ pub fn build_structure(
             None,
             output_type,
         )?),
-        // AutoSwarmBuilder is a producer, not a routable structure.
         SwarmType::AutoSwarmBuilder => {
             return Err(SwarmsError::invalid(
                 "use AutoSwarmBuilder directly (it produces SwarmRouterConfigs, not runs)",
@@ -482,7 +462,6 @@ pub fn build_structure(
 use crate::swarms::structures::groupchat::GroupChat;
 use crate::swarms::structures::majority_voting::MajorityVoting;
 
-/// The router: one primary swarm type plus ordered fallbacks.
 pub struct SwarmRouter {
     ctx: SwarmContext,
     name: String,
@@ -536,7 +515,6 @@ impl SwarmRouter {
                 swarm_type.as_str()
             )));
         }
-        // Validate up-front so misconfiguration fails before any LLM spend.
         let name = name.into();
         build_structure(&ctx, &name, swarm_type, agents.clone(), &settings)?;
         Ok(Self {
@@ -564,8 +542,6 @@ impl SwarmRouter {
         self.fallback_attempts.read().clone()
     }
 
-    /// Build a router from an LLM-generated [`crate::swarms::types::SwarmRouterConfig`]
-    /// (`AutoSwarmBuilder.build_and_run_swarm` path).
     pub fn from_config(
         ctx: SwarmContext,
         config: &crate::swarms::types::SwarmRouterConfig,
@@ -621,7 +597,6 @@ impl SwarmRouter {
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
-        // Primary swarm.
         match build_structure(
             &self.ctx,
             &self.name,
@@ -638,7 +613,6 @@ impl SwarmRouter {
             },
             Err(error) => self.record_attempt(self.swarm_type, &error),
         }
-        // Fallback chain: first swarm to complete wins.
         for fallback_type in &self.fallback_types {
             match build_structure(
                 &self.ctx,

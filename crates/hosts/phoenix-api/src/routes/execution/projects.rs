@@ -1,8 +1,3 @@
-//! The project routes: the tenant unit of work.
-//!
-//! A project owns a constitution, decisions, locks, handoffs, conflicts, checkpoints,
-//! epistemic claims, approvals, a crew, a journal and trajectories.
-
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
@@ -79,7 +74,6 @@ async fn update_project_row(
         .await
 }
 
-/// The project routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
@@ -222,8 +216,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{project_id}/war-room", get(war_room))
 }
 
-/// Project endpoints backed by the core memory capability. They are composed separately so the
-/// host can apply the memory plugin lifecycle gate without affecting unrelated project routes.
 pub fn memory_router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{project_id}/memory", get(project_memory))
@@ -233,7 +225,6 @@ pub fn memory_router() -> Router<AppState> {
         )
 }
 
-/// Body of `POST /api/projects`.
 #[derive(Debug, Deserialize)]
 pub struct CreateProject {
     pub name: String,
@@ -247,15 +238,12 @@ pub struct CreateProject {
     pub presentation: Option<Value>,
     #[serde(default)]
     pub agents: Vec<Value>,
-    /// The company the project belongs to, when a company owns it.
     #[serde(default)]
     pub company_id: Option<String>,
-    /// The folder the project's work lives in on this machine.
     #[serde(default)]
     pub folder: Option<String>,
 }
 
-/// Body of `POST /api/projects/{id}/decisions`.
 #[derive(Debug, Deserialize)]
 pub struct CreateDecision {
     pub title: String,
@@ -267,7 +255,6 @@ pub struct CreateDecision {
     pub author: Option<String>,
 }
 
-/// Body of `POST /api/projects/{id}/locks`.
 #[derive(Debug, Deserialize)]
 pub struct CreateLock {
     pub resource: String,
@@ -277,7 +264,6 @@ pub struct CreateLock {
     pub detail: Option<String>,
 }
 
-/// Body of `POST /api/projects/{id}/lock-requests`.
 #[derive(Debug, Deserialize)]
 pub struct CreateLockRequest {
     pub resource: String,
@@ -287,7 +273,6 @@ pub struct CreateLockRequest {
     pub reason: Option<String>,
 }
 
-/// Body of `POST /api/projects/{id}/handoffs`.
 #[derive(Debug, Deserialize)]
 pub struct CreateHandoff {
     pub from_agent: String,
@@ -297,7 +282,6 @@ pub struct CreateHandoff {
     pub context: Option<Value>,
 }
 
-/// Body of `POST /api/projects/{id}/conflicts`.
 #[derive(Debug, Deserialize)]
 pub struct CreateConflict {
     pub kind: String,
@@ -306,7 +290,6 @@ pub struct CreateConflict {
     pub detail: Option<Value>,
 }
 
-/// Body of `POST /api/projects/{id}/epistemics/claims`.
 #[derive(Debug, Deserialize)]
 pub struct CreateClaim {
     pub claim: String,
@@ -316,7 +299,6 @@ pub struct CreateClaim {
     pub author: Option<String>,
 }
 
-/// Body of `POST /api/projects/{id}/epistemics/claims/{claim_id}/evidence`.
 #[derive(Debug, Deserialize)]
 pub struct CreateEvidence {
     #[serde(default)]
@@ -327,7 +309,6 @@ pub struct CreateEvidence {
     pub author: Option<String>,
 }
 
-/// Body of `POST /api/projects/{id}/goals`.
 #[derive(Debug, Deserialize)]
 pub struct CreateGoal {
     pub title: String,
@@ -591,7 +572,6 @@ async fn delete_project(
     let Ok(Some(project)) = repository.get_project(&project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    // A project is archived rather than deleted, so its journal survives.
     match repository.set_project_archived(&project.id, true).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
@@ -623,7 +603,6 @@ async fn project_threads(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    // The threads bound to a project are the ones whose workspace matches the project name.
     let threads = state
         .conversation_repository
         .clone()
@@ -1084,12 +1063,9 @@ async fn project_memory(
         "recent_decisions": recent_decisions,
         "active_locks": active_locks,
         "constitution_hash": constitution_hash,
-        // Phoenix has no project transcript repository on this route. Do not turn
-        // project event records into a fabricated conversation transcript.
         "transcript_digest": Value::Null,
         "open_questions": open_questions,
         "member_briefs": member_briefs,
-        // The project API has no durable mention queue yet.
         "pending_mentions": {},
         "updated_at": project.updated_at.unwrap_or(project.created_at),
         "scope": scope,
@@ -1428,8 +1404,6 @@ async fn resolve_approval(
     Path((project_id, approval_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    // The approval is resolved against the project the route addresses; the project row itself
-    // is not needed, so it is not read back.
     if resolve(&state, &principal, &project_id).await.is_err() {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     }
@@ -1630,7 +1604,6 @@ async fn resolve_lock_request(
     .await
     {
         Ok(true) => {
-            // A granted request becomes a held lock.
             if decision == "granted" {
                 let lock = ProjectLockRow {
                     id: format!("plck_{}", uuid::Uuid::now_v7().simple()),
@@ -1953,7 +1926,6 @@ async fn detect_conflicts(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    // Detection compares the held locks: two holders of the same resource conflict.
     let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
         .unwrap_or_default();
@@ -2082,7 +2054,6 @@ async fn completion_check(
         .filter(|goal| goal.state == "completed")
         .count();
     let total = goals.len();
-    // The check fails closed: an open conflict or a pending approval blocks completion.
     let complete = total > 0 && completed == total && open_conflicts == 0 && pending_approvals == 0;
     Json(json!({
         "project_id": project.id,

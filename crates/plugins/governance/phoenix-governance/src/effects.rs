@@ -1,5 +1,3 @@
-//! External side-effects journal and reconciliation markers.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

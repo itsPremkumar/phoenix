@@ -1,5 +1,3 @@
-//! `OpenAI` Completions conversion: reasoning-details signatures, messages, and tools.
-
 #[allow(unused_imports)]
 pub use phoenix_provider_types::formats::openai as contract;
 
@@ -14,9 +12,6 @@ use crate::types::{
 };
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
-/// Convert a conversation into Chat Completions `messages` params, including tool-result bridging
-/// and image replay.
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompat) -> Vec<Value> {
     use crate::types::Message;
@@ -44,7 +39,6 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
     let mut index = 0usize;
     while index < transformed.len() {
         let msg = &transformed[index];
-        // Some providers don't allow user messages directly after tool results.
         if compat.requires_assistant_after_tool_result
             && last_role == Some("toolResult")
             && matches!(msg, Message::User(_))
@@ -92,7 +86,6 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
             Message::Assistant(assistant) => {
                 let mut assistant_msg = Map::new();
                 assistant_msg.insert("role".into(), json!("assistant"));
-                // Some providers don't accept null content; use empty string instead.
                 assistant_msg.insert(
                     "content".into(),
                     if compat.requires_assistant_after_tool_result {
@@ -170,7 +163,6 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
                                 }));
                         }
                     } else {
-                        // Always send assistant text as a plain string.
                         if !assistant_text.is_empty() {
                             assistant_msg.insert("content".into(), json!(assistant_text));
                         }
@@ -254,7 +246,6 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
                 {
                     assistant_msg.insert("content".into(), json!(""));
                 }
-                // Skip assistant messages that have no content and no tool calls.
                 let content_value = assistant_msg.get("content");
                 let has_content = match content_value {
                     Some(Value::Null) | None => false,
@@ -362,7 +353,6 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedCompa
     params
 }
 
-/// Normalize a tool call ID for providers that reject long/pipe-separated IDs.
 pub fn normalize_tool_call_id(id: &str, model: &Model) -> String {
     if id.contains('|') {
         let call_id = id.split('|').next().unwrap_or("");
@@ -392,7 +382,6 @@ pub fn convert_tools(tools: &[Tool], compat: &ResolvedCompat) -> Vec<Value> {
             function.insert("name".into(), json!(tool.name));
             function.insert("description".into(), json!(tool.description));
             function.insert("parameters".into(), tool.parameters.clone());
-            // Only include strict if provider supports it. Some reject unknown fields.
             if compat.supports_strict_mode {
                 function.insert("strict".into(), json!(false));
             }
@@ -422,11 +411,6 @@ pub(crate) fn parse_chunk_usage(
         .and_then(|details| details.get("cache_write_tokens"))
         .map_or(0, get_u64);
 
-    // Normalize to the provider-layer usage accounting semantics:
-    // - cacheRead: hits from cache created by previous requests only
-    // - cacheWrite: tokens written to cache in this request
-    // Some OpenAI-compatible providers (observed on OpenRouter) report cached_tokens as (previous
-    // hits + current writes). Remove cacheWrite from cacheRead in that case.
     let cache_read_tokens = if cache_write_tokens > 0 {
         reported_cached_tokens.saturating_sub(cache_write_tokens)
     } else {
@@ -436,7 +420,6 @@ pub(crate) fn parse_chunk_usage(
     let input = prompt_tokens
         .saturating_sub(cache_read_tokens)
         .saturating_sub(cache_write_tokens);
-    // OpenAI completion_tokens already includes reasoning_tokens.
     let output_tokens = raw_usage.get("completion_tokens").map_or(0, get_u64);
     let mut usage = Usage {
         input,
@@ -455,12 +438,7 @@ pub(crate) fn parse_chunk_usage(
             })
             .as_ref(),
     );
-    // A provider that reports `usage.cost` (OpenRouter, and gateways such as LiteLLM in front of
-    // it) already priced the request at the endpoint and service tier that served it
-    // (https://openrouter.ai/docs/api-reference/overview). Trust it over the catalog-rate
-    // estimate, whichever provider it came through, scaling the component breakdown to match.
     let reported_cost = reported_cost(raw_usage);
-    // Token counts sit far below f64's 2^53 exact-integer range; the cost apportioning math is f64 by design.
     #[allow(clippy::cast_precision_loss)]
     if let Some(reported_cost) = reported_cost {
         if usage.cost.total.as_f64() > 0.0 {
@@ -470,7 +448,6 @@ pub(crate) fn parse_chunk_usage(
             usage.cost.cache_read = (usage.cost.cache_read.as_f64() * scale).into();
             usage.cost.cache_write = (usage.cost.cache_write.as_f64() * scale).into();
         } else if usage.total_tokens > 0 {
-            // No catalog rates to apportion by: attribute by token counts instead.
             let total_tokens = usage.total_tokens as f64;
             usage.cost.input = (reported_cost * usage.input as f64 / total_tokens).into();
             usage.cost.output = (reported_cost * usage.output as f64 / total_tokens).into();
@@ -483,12 +460,6 @@ pub(crate) fn parse_chunk_usage(
     usage
 }
 
-/// The user's real spend as reported in `usage`, or `None` to keep the catalog estimate. The
-/// field follows `OpenRouter`'s shape, which gateways forward or reproduce: `usage.cost` only
-/// carries what was charged to the account's credits, so for BYOK requests (just `OpenRouter`'s
-/// fee) real spend is the upstream provider's bill plus that fee. A missing cost, or a cost of 0
-/// (which can mean not-billed-via-credits, e.g. `:free` endpoints, rather than free), keeps the
-/// catalog estimate.
 fn reported_cost(raw_usage: &Value) -> Option<f64> {
     let credits = raw_usage
         .get("cost")
@@ -563,7 +534,6 @@ mod tests {
         WithUpstreamBill(f64),
     }
 
-    // Test-only helper; adapting its signature and call sites would churn test fixtures.
     #[allow(clippy::needless_pass_by_value)]
     fn raw_usage(cost: f64, byok: ByokBilling) -> Value {
         let mut raw = json!({
@@ -586,8 +556,6 @@ mod tests {
     #[test]
     fn openrouter_zero_reported_cost_keeps_catalog_estimate() {
         let model = model("openrouter", 0.5, 0.5);
-        // A cost of 0 can mean not-billed-via-credits (:free endpoints) rather than free, so the
-        // catalog estimate stays.
         let usage = parse_chunk_usage(&raw_usage(0.0, ByokBilling::NotByok), &model, None);
         assert!((usage.cost.total.as_f64() - 0.05).abs() < 1e-9);
     }
@@ -595,8 +563,6 @@ mod tests {
     #[test]
     fn openrouter_byok_without_upstream_keeps_catalog_estimate() {
         let model = model("openrouter", 0.5, 0.5);
-        // BYOK credits are only OpenRouter's fee; without the upstream bill the real spend is
-        // unknown, so the catalog estimate stays.
         let usage = parse_chunk_usage(&raw_usage(0.003, ByokBilling::FeeOnly), &model, None);
         assert!((usage.cost.total.as_f64() - 0.05).abs() < 1e-9);
     }
@@ -604,7 +570,6 @@ mod tests {
     #[test]
     fn openrouter_byok_upstream_cost_replaces_catalog_estimate() {
         let model = model("openrouter", 0.5, 0.5);
-        // Credits charged by OpenRouter plus the upstream provider's bill.
         let usage = parse_chunk_usage(
             &raw_usage(0.003, ByokBilling::WithUpstreamBill(0.2)),
             &model,
@@ -626,8 +591,6 @@ mod tests {
         assert!((usage.cost.total.as_f64() - 0.15).abs() < 1e-9);
     }
 
-    /// Discussion #3483: a gateway in front of `OpenRouter` (e.g. `LiteLLM`) reports the same
-    /// `usage.cost`; it replaces the catalog estimate whatever the provider is called.
     #[test]
     fn any_provider_uses_its_reported_cost() {
         let priced = model("litellm", 0.5, 0.5);

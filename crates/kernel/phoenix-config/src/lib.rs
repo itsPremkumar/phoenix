@@ -1,9 +1,3 @@
-//! Typed configuration with environment-aware credential resolution.
-//!
-//! Configuration is loaded from a single TOML file and validated eagerly. Secrets referenced
-//! via `env:VAR`, `$VAR` or `file:/path` are resolved at load time so that runtime code never
-//! holds raw credential strings.
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -23,8 +17,6 @@ pub use profile::{
     ProviderProfileRegistry, BUILTIN_PROFILES,
 };
 
-/// Custom (de)serialization for credentials in config files: resolves env/file references on
-/// load, redacts on save.
 pub mod serde_secret {
     use super::*;
 
@@ -38,7 +30,6 @@ pub mod serde_secret {
     }
 }
 
-/// Optional secret field encoding for server credentials.
 pub mod serde_optional_secret {
     use super::*;
 
@@ -61,10 +52,8 @@ pub mod serde_optional_secret {
     }
 }
 
-/// Bundled Alpha-compatible catalog metadata for the shared provider settings UI.
 const BUILTIN_MODEL_CATALOG: &str = include_str!("../catalog/model_catalog.yaml");
 
-/// High-level Phoenix configuration.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -73,58 +62,34 @@ pub struct Config {
     pub database: DatabaseConfig,
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
-    /// Frontend-facing provider catalog. Empty means use Phoenix's bundled public catalog.
-    /// The catalog contains metadata only; it does not register adapters or enable routing.
     #[serde(default)]
     pub model_catalog: Vec<ModelCatalogProvider>,
     #[serde(default)]
     pub models: Vec<ModelConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
-    /// The separate LLM configuration file.
-    ///
-    /// The file owns providers, models, routing, auxiliary slots and model budgets, so the
-    /// main TOML stays about the host. Credentials are never written there: providers name an
-    /// environment variable (`api_key_env`) and the value comes from `.env`.
     #[serde(default)]
     pub llm: LlmSettings,
     #[serde(default)]
     pub tools: ToolsConfig,
-    /// Workspace-local slash command settings.
     #[serde(default)]
     pub commands: CommandsConfig,
-    /// Workspace directive files used as durable agent context.
     #[serde(default)]
     pub brain: BrainConfig,
-    /// Settings for Code Mode, where the model writes a program that calls the tools.
     #[serde(default)]
     pub code_mode: CodeModeSettings,
     #[serde(default)]
     pub agent: AgentConfig,
     #[serde(default)]
     pub memory: MemoryConfig,
-    /// The settings for the stateful-agent layer: memory blocks, the memory
-    /// filesystem, subagents, custom commands, message search, dreaming and mods.
-    ///
-    /// The layer is off unless it is turned on, because it opens its own store and
-    /// its own repository, and an installation that did not ask for those should
-    /// not get them.
     #[serde(default)]
     pub letta: LettaConfig,
-    /// The graph-engineering settings: the knowledge graph, its communities and
-    /// the GraphRAG retrieval modes.
-    ///
-    /// The engine is off unless it is turned on, for the same reason as the
-    /// stateful-agent layer. On a SurrealDB installation it reuses the primary
-    /// engine; on SQLite it opens its own SurrealDB datastore.
     #[serde(default)]
     pub graph: GraphConfig,
     #[serde(default)]
     pub security: SecurityConfig,
-    /// The permission posture sessions run under.
     #[serde(default)]
     pub permissions: PermissionsConfig,
-    /// The cross-session messaging settings.
     #[serde(default)]
     pub messaging: MessagingConfig,
     #[serde(default)]
@@ -133,92 +98,55 @@ pub struct Config {
     pub python: PythonConfig,
     #[serde(default)]
     pub orchestrator: OrchestratorConfig,
-    /// The goal-driven autopilot: enrolled goals are reconnoitered, planned,
-    /// staffed and supervised without operator babysitting. Off by default.
     #[serde(default)]
     pub autonomy: AutonomyConfig,
-    /// Delegation v3 settings: the named backend `delegate_task` routes through, the
-    /// per-backend settings blocks its providers own, and the per-child execution
-    /// knobs. The shape mirrors Hermes Agent's `delegation` section.
     #[serde(default)]
     pub delegation: DelegationConfig,
     #[serde(default)]
     pub auth: AuthConfig,
-    /// Skill curation and runtime mutation settings.
     #[serde(default)]
     pub skills: SkillsConfig,
-    /// Background learning settings (memory review and skill curation).
     #[serde(default)]
     pub learning: LearningConfig,
-    /// Settings for the self-evolution subsystem.
-    ///
-    /// The subsystem is off until a target is named explicitly, but its bounds are always
-    /// validated: an evolution run that cannot be bounded is refused at load time rather than
-    /// at run time.
     #[serde(default)]
     pub evolution: EvolutionSettings,
-    /// Settings for the recursive agent harnessing subsystem.
-    ///
-    /// The subsystem optimises the harness around the model with the weights fixed. Its
-    /// bounds are validated at load time, like the evolution subsystem's.
     #[serde(default)]
     pub harness: HarnessSettings,
-    /// Settings for the automation scheduler.
     #[serde(default)]
     pub automations: AutomationsSettings,
-    /// Settings for the always-on service: the supervisor that keeps the server alive.
     #[serde(default)]
     pub service: ServiceConfig,
-    /// Operator-selected configuration for linked plugins. Plugin code is still statically
-    /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
-    /// Optional declarative layers over the linked/declarative plugin set.
-    /// No arbitrary code loading or permission grants are accepted in these patches.
     #[serde(default)]
     pub plugin_composition: PluginComposition,
-    /// Operator-defined toolsets. A toolset names a group of tools so the model can be given
-    /// a narrow view of the catalogue.
     #[serde(default)]
     pub toolsets: BTreeMap<String, ToolsetConfig>,
-    /// Operator-defined provider profiles. A profile replaces the built-in of the same name.
     #[serde(default)]
     pub provider_profiles: BTreeMap<String, profile::ProviderProfileConfig>,
-    /// The scheduler settings.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
-    /// The auxiliary model routing and credential pool settings.
     #[serde(default)]
     pub auxiliary: AuxiliarySettings,
-    /// The execution environments. The shell tools run in the default one.
     #[serde(default)]
     pub environments: phoenix_environments::EnvironmentRegistry,
-    /// The webhook automations: the events that start a turn without an operator present.
     #[serde(default)]
     pub webhooks: WebhooksConfig,
-    /// Configuration for the installation-scoped Alpha peer network adapters.
     #[serde(default)]
     pub peer_network: PeerNetworkConfig,
 }
 
-/// Optional peer-network integrations. Secrets resolve through the same env/file
-/// mechanism as provider credentials and are redacted when configuration is saved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerNetworkConfig {
-    /// Enables background LAN/GitHub discovery. Disabled by default, matching Alpha's safe opt-in.
     #[serde(default)]
     pub enabled: bool,
-    /// Enables DNS-SD discovery and publication in addition to UDP beacons.
-    /// Kept independent from `enabled` so existing installations retain the
-    /// previous network behavior until an operator opts in explicitly.
     #[serde(default)]
     pub mdns_enabled: bool,
     #[serde(default)]
     pub github: PeerGitHubConfig,
     #[serde(default)]
     pub pairing_throttle: PeerPairingThrottleConfig,
-    /// Hard cap for accepted peer-originated agent turns running concurrently.
     #[serde(default = "default_peer_agent_turn_limit")]
     pub max_agent_turns_in_flight: usize,
 }
@@ -239,7 +167,6 @@ fn default_peer_agent_turn_limit() -> usize {
     4
 }
 
-/// Durable, bounded limits for unauthenticated peer pairing attempts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerPairingThrottleConfig {
@@ -373,18 +300,15 @@ fn default_peer_pair_tracked_keys() -> usize {
     256
 }
 
-/// GitHub Contents API rendezvous for public peer-card publishing and discovery.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerGitHubConfig {
-    /// Public repository in `owner/name` form. When unset, the adapter is disabled.
     #[serde(default)]
     pub repo: Option<String>,
     #[serde(default = "default_peer_github_branch")]
     pub branch: String,
     #[serde(default = "default_peer_github_directory")]
     pub directory: String,
-    /// Optional write token, usually `env:PHOENIX_PEER_NETWORK_GITHUB_TOKEN`.
     #[serde(default, with = "serde_optional_secret")]
     pub token: Option<Secret>,
     #[serde(default = "default_peer_github_timeout")]
@@ -483,23 +407,15 @@ pub fn valid_peer_github_branch(branch: &str) -> bool {
         })
 }
 
-/// Settings for the separate LLM configuration file.
-///
-/// The file is opt-in. Keeping it out of `phoenix.toml` means a profile can be swapped by
-/// changing one line here (or `PHOENIX_LLM_PROFILE`) without touching the host configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmSettings {
-    /// Whether the external file is loaded at all.
     #[serde(default)]
     pub enabled: bool,
-    /// Path to the file, relative to the directory holding `phoenix.toml` unless absolute.
     #[serde(default = "default_llm_file")]
     pub file: String,
-    /// Profile selected from the file's `profiles` map. `PHOENIX_LLM_PROFILE` wins over this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
-    /// Refuse inline `api_key` values so credentials stay in `.env`.
     #[serde(default = "default_true")]
     pub require_env_keys: bool,
 }
@@ -519,19 +435,15 @@ fn default_llm_file() -> String {
     "llm.yaml".into()
 }
 
-/// Workspace-local slash command catalogue settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandsConfig {
-    /// Whether the slash-command catalogue is enabled.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Command definitions file, resolved relative to the Phoenix state directory.
     #[serde(default = "default_commands_path")]
     pub path: PathBuf,
 }
 
-/// Operator-owned instruction files and their prompt loading policy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrainConfig {
@@ -574,42 +486,28 @@ impl Default for CommandsConfig {
     }
 }
 
-/// An operator-defined toolset.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolsetConfig {
-    /// A one-line description of what the toolset is for.
     #[serde(default)]
     pub description: String,
-    /// The tool names the toolset contributes.
     #[serde(default)]
     pub tools: Vec<String>,
-    /// Other toolsets this one includes. Their tools are added to this one.
     #[serde(default)]
     pub includes: Vec<String>,
-    /// Whether the toolset is active.
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
 
-/// The auxiliary model settings.
-///
-/// A side task — compaction, the approval reviewer, the goal judge — is not the
-/// conversation. It gets its own route, so a cheap model can answer it and a failure in it
-/// cannot fail the turn.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuxiliarySettings {
-    /// The routes to try, in order.
     #[serde(default)]
     pub routes: Vec<AuxiliaryRouteConfig>,
-    /// Whether only free models may be used.
     #[serde(default)]
     pub free_only: bool,
-    /// The model to use when the chain is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_model: Option<String>,
-    /// The credential pool settings.
     #[serde(default)]
     pub credentials: CredentialSettings,
 }
@@ -625,26 +523,19 @@ impl Default for AuxiliarySettings {
     }
 }
 
-/// One auxiliary route.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuxiliaryRouteConfig {
-    /// The provider's id.
     pub provider: String,
-    /// The model to ask.
     pub model: String,
-    /// The provider's base URL, when it is not the configured one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
 }
 
-/// The credential pool settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CredentialSettings {
-    /// How long a failed credential is skipped, in seconds.
     #[serde(default = "default_credential_cooldown_seconds")]
     pub cooldown_seconds: u64,
-    /// The extra keys a provider may hold, beyond the configured one.
     #[serde(default)]
     pub extra_keys: BTreeMap<String, Vec<String>>,
 }
@@ -662,11 +553,9 @@ fn default_credential_cooldown_seconds() -> u64 {
     60
 }
 
-/// Skill curation and runtime mutation settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillsConfig {
-    /// Require an explicit operator approval before a runtime skill mutation is applied.
     #[serde(default = "default_true")]
     pub write_approval: bool,
 }
@@ -679,53 +568,33 @@ impl Default for SkillsConfig {
     }
 }
 
-/// Background learning settings.
-///
-/// The learning loop reviews completed turns for durable memories and reusable procedures.
-/// It is off by default and every write it proposes needs an approval.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LearningConfig {
-    /// Review completed user turns for durable memories and reusable procedures.
     #[serde(default)]
     pub background_review_enabled: bool,
-    /// Require approval before background review memories affect future retrieval.
     #[serde(default = "default_true")]
     pub memory_write_approval: bool,
-    /// File a turn scorecard after every reviewed turn: the self-review verdict,
-    // three efficacy scores and the one improvement the next turn should attempt.
-    // Off by default; it costs one auxiliary call per turn and needs a scorecard
-    // repository to record into.
     #[serde(default)]
     pub scorecards_enabled: bool,
-    /// Periodically archive stale, unpinned, agent-managed skills.
     #[serde(default)]
     pub curator_enabled: bool,
-    /// How often the curator runs.
     #[serde(default = "default_curator_interval_hours")]
     pub curator_interval_hours: u64,
-    /// After how many days an unpinned skill counts as stale.
     #[serde(default = "default_curator_stale_days")]
     pub curator_stale_after_days: u64,
-    /// After how many days an unpinned skill is archived. The curator never deletes.
     #[serde(default = "default_curator_archive_days")]
     pub curator_archive_after_days: u64,
-    /// How many curator backups to keep.
     #[serde(default = "default_curator_backup_keep")]
     pub curator_backup_keep: usize,
-    /// How many turns pass between memory nudges. `0` disables the nudge.
     #[serde(default = "default_nudge_interval")]
     pub memory_nudge_interval: u64,
-    /// How many turns pass between skill nudges. `0` disables the nudge.
     #[serde(default = "default_nudge_interval")]
     pub skill_nudge_interval: u64,
-    /// The model the background review uses. Unset means the default model.
     #[serde(default)]
     pub review_model: Option<String>,
-    /// How many steps a background review may take.
     #[serde(default = "default_review_max_turns")]
     pub review_max_turns: u64,
-    /// Whether the curated `MEMORY.md` / `USER.md` files are injected into the prompt.
     #[serde(default = "default_true")]
     pub curated_memory_enabled: bool,
 }
@@ -750,18 +619,11 @@ impl Default for LearningConfig {
     }
 }
 
-/// Settings for the automation scheduler.
-///
-/// The scheduler runs inside the Phoenix process. It is on by default because a schedule that
-/// silently does not fire is worse than one that does, but an operator who never wants
-/// scheduled work can turn it off.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutomationsSettings {
-    /// Whether the scheduler may run automations.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// How often the scheduler looks for due automations, in seconds.
     #[serde(default = "default_automations_tick_seconds")]
     pub tick_seconds: u64,
 }
@@ -779,27 +641,15 @@ impl Default for AutomationsSettings {
     }
 }
 
-/// What the supervisor does when the process it watches dies.
-///
-/// The distinction between the policies is the difference between a service that comes
-/// back and a service that stays down. `Never` is for an operator who wants to decide
-/// every restart by hand. `OnFailure` is for a process that exits cleanly when it has
-/// nothing to do. `Always` is for an agent that must answer at any hour.
-///
-/// The configuration spells them `never`, `on_failure` and `always`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RestartPolicy {
-    /// Never restart. The service stays down until an operator starts it again.
     Never,
-    /// Restart only after a failure. A clean exit is treated as a deliberate stop.
     OnFailure,
-    /// Always restart, including after a clean exit.
     Always,
 }
 
 impl RestartPolicy {
-    /// The stable label used in reports and in the generated service unit.
     pub fn as_str(&self) -> &'static str {
         match self {
             RestartPolicy::Never => "never",
@@ -808,7 +658,6 @@ impl RestartPolicy {
         }
     }
 
-    /// Parse the label.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "never" | "no" | "off" => Some(RestartPolicy::Never),
@@ -820,28 +669,19 @@ impl RestartPolicy {
 }
 
 impl Default for RestartPolicy {
-    /// The always-on default: an agent that must answer at any hour comes back.
     fn default() -> Self {
         RestartPolicy::Always
     }
 }
 
-/// Where the service is registered with the operating system.
-///
-/// A per-user registration starts when the operator logs in and needs no privileges. A
-/// machine-wide registration starts when the machine boots and needs an administrator to
-/// install it, but it is the only kind that survives a reboot nobody is around for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceScope {
-    /// A per-user registration.
     User,
-    /// A machine-wide registration.
     System,
 }
 
 impl ServiceScope {
-    /// The stable label used in reports and in the generated service unit.
     pub fn as_str(&self) -> &'static str {
         match self {
             ServiceScope::User => "user",
@@ -849,7 +689,6 @@ impl ServiceScope {
         }
     }
 
-    /// Parse the label.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "user" | "per-user" | "login" => Some(ServiceScope::User),
@@ -860,154 +699,77 @@ impl ServiceScope {
 }
 
 impl Default for ServiceScope {
-    /// The default is the scope that needs no privileges to install.
     fn default() -> Self {
         ServiceScope::User
     }
 }
 
-/// Settings for the always-on service.
-///
-/// The service is a supervisor: it owns the Phoenix server process, restarts it when it
-/// dies, probes it while it lives, and repairs the state it leaves behind. Every bound
-/// here is a bound on how long the service may keep trying, because a service that
-/// retries forever without telling anybody is not self-healing, it is a loop that
-/// outlives the operator's attention.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
-    /// Whether the always-on supervisor is enabled.
-    ///
-    /// The supervisor is opt-in: it runs a second process, and a second process is a
-    /// second thing to understand. `phoenix service install` turns it on.
     #[serde(default)]
     pub enabled: bool,
-    /// Whether the registration starts the service by itself.
-    ///
-    /// This is the auto-start switch. It is on by default because a service that has to
-    /// be started by hand after a reboot is not an always-on service.
     #[serde(default = "default_true")]
     pub autostart: bool,
-    /// Where the service is registered.
     #[serde(default)]
     pub scope: ServiceScope,
-    /// What the supervisor does when the process it watches dies.
     #[serde(default)]
     pub restart_policy: RestartPolicy,
-    /// How many restarts are allowed inside the restart window.
-    ///
-    /// Reaching the bound is a crash loop, and a crash loop is reported rather than
-    /// retried: the condition is surfaced to the operator instead of being hidden
-    /// behind an endless restart.
     #[serde(default = "default_service_max_restarts")]
     pub max_restarts: u32,
-    /// The window the restarts are counted in, in seconds.
     #[serde(default = "default_service_restart_window_seconds")]
     pub restart_window_seconds: u64,
-    /// The first restart delay, in milliseconds.
     #[serde(default = "default_service_backoff_base_ms")]
     pub backoff_base_ms: u64,
-    /// The longest restart delay, in milliseconds.
     #[serde(default = "default_service_backoff_max_ms")]
     pub backoff_max_ms: u64,
-    /// How much the delay grows after each failure.
     #[serde(default = "default_service_backoff_multiplier")]
     pub backoff_multiplier: f64,
-    /// How much of the delay is randomised, between `0.0` and `1.0`.
-    ///
-    /// Jitter is what keeps two instances that failed at the same moment from failing
-    /// at the same moment again.
     #[serde(default = "default_service_backoff_jitter")]
     pub backoff_jitter: f64,
-    /// How often the supervisor probes the server, in seconds.
     #[serde(default = "default_service_health_interval_seconds")]
     pub health_check_interval_seconds: u64,
-    /// How long one probe may take, in seconds.
     #[serde(default = "default_service_health_timeout_seconds")]
     pub health_check_timeout_seconds: u64,
-    /// How many probes in a row must fail before the server is restarted.
     #[serde(default = "default_service_health_failure_threshold")]
     pub health_check_failure_threshold: u32,
-    /// How long the server may take to become ready before it is considered failed, in seconds.
     #[serde(default = "default_service_startup_grace_seconds")]
     pub startup_grace_seconds: u64,
-    /// How long the server may take to stop before it is killed, in seconds.
     #[serde(default = "default_service_shutdown_grace_seconds")]
     pub shutdown_grace_seconds: u64,
-    /// How much free disk the service insists on, in megabytes.
-    ///
-    /// Below this the service refuses to start, because a database that cannot be
-    /// written is a service that cannot answer.
     #[serde(default = "default_service_min_free_disk_mb")]
     pub min_free_disk_mb: u64,
-    /// Where the supervisor writes its logs.
-    ///
-    /// Empty means the log directory inside the Phoenix state directory.
     #[serde(default)]
     pub log_dir: String,
-    /// How large one log file may grow before it is rotated, in bytes.
     #[serde(default = "default_service_log_max_bytes")]
     pub log_max_bytes: u64,
-    /// How many rotated log files are kept.
     #[serde(default = "default_service_log_max_files")]
     pub log_max_files: u32,
-    /// How often the recovery pass runs, in seconds. Zero disables the pass.
     #[serde(default = "default_service_recovery_interval_seconds")]
     pub recovery_interval_seconds: u64,
-    /// How often the database is checkpointed, in seconds. Zero disables the pass.
     #[serde(default = "default_service_vacuum_interval_seconds")]
     pub vacuum_interval_seconds: u64,
-    /// The shared datastore the service keeps alive.
-    ///
-    /// The embedded datastore allows one process per directory, so the always-on
-    /// service and every other Phoenix process cannot both hold it: while the service
-    /// runs, the agent's own turn has no memory, no threads and no goals, and a
-    /// dozen operator surfaces cannot read the state at all. A local server has no such
-    /// limit — the service starts it, watches it, and every process connects to it
-    /// over the loopback socket.
     #[serde(default)]
     pub store: StoreServiceConfig,
 }
 
-/// The shared datastore the always-on service keeps alive.
-///
-/// The section describes the *server*; the client's side is `[database.surreal]`,
-/// which points at it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoreServiceConfig {
-    /// Whether the service keeps a datastore server alive.
-    ///
-    /// Off by default: an installation that only ever runs one Phoenix process does
-    /// not need a server, and the embedded datastore is simpler.
     #[serde(default)]
     pub enabled: bool,
-    /// The program that runs the server.
     #[serde(default)]
     pub program: String,
-    /// The directory the server serves.
-    ///
-    /// A relative path is resolved against the configuration file's directory, the
-    /// same way the datastore directory is.
     #[serde(default)]
     pub path: String,
-    /// The address the server binds to.
     #[serde(default = "default_service_store_bind")]
     pub bind: String,
-    /// The user the server signs in as.
     #[serde(default)]
     pub username: String,
-    /// The password, or a reference to it (`env:NAME`, `file:/path`).
-    ///
-    /// A password in the configuration file is a secret in a file, so the reference
-    /// forms exist for a reason.
     #[serde(default)]
     pub password: String,
-    /// How long the server may take to answer before it is considered failed, in
-    /// seconds.
     #[serde(default = "default_service_store_startup_seconds")]
     pub startup_seconds: u64,
-    /// How often the service checks that the server is answering, in seconds.
     #[serde(default = "default_service_store_check_interval_seconds")]
     pub check_interval_seconds: u64,
 }
@@ -1118,11 +880,6 @@ impl Default for ServiceConfig {
 }
 
 impl ServiceConfig {
-    /// Validate the service bounds.
-    ///
-    /// Every bound is checked here, at load time, so an unbounded service is refused
-    /// before it can run rather than discovered when it is looping at three in the
-    /// morning.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         if self.max_restarts > 1_000 {
@@ -1263,96 +1020,58 @@ impl ServiceConfig {
     }
 }
 
-/// Settings for the self-evolution subsystem.
-///
-/// Every field has a bound. A run that exceeds its iteration, time, token or cost budget
-/// stops rather than continuing, and a promoted candidate always keeps the previous version so
-/// it can be restored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvolutionSettings {
-    /// How many optimisation iterations a run performs.
     #[serde(default = "default_evolution_iterations")]
     pub iterations: usize,
-    /// How many candidates are generated per iteration.
     #[serde(default = "default_evolution_population")]
     pub population_size: usize,
-    /// The model that generates candidates and writes the reflections.
-    ///
-    /// Empty means "use the evaluation model".
     #[serde(default)]
     pub optimizer_model: String,
-    /// The model that evaluates a candidate.
     #[serde(default)]
     pub eval_model: String,
-    /// The model that generates the evaluation dataset.
-    ///
-    /// Empty means "use the evaluation model".
     #[serde(default)]
     pub judge_model: String,
 
-    /// The largest a skill file may be, in characters.
     #[serde(default = "default_evolution_max_skill_size")]
     pub max_skill_size: usize,
-    /// The largest a tool description may be, in characters.
     #[serde(default = "default_evolution_max_tool_desc_size")]
     pub max_tool_desc_size: usize,
-    /// The largest relative growth a candidate may show against the baseline, as a fraction.
     #[serde(default = "default_evolution_max_growth")]
     pub max_growth: f64,
 
-    /// How many examples the evaluation dataset holds.
     #[serde(default = "default_evolution_dataset_size")]
     pub eval_dataset_size: usize,
-    /// The fraction of examples used for training.
     #[serde(default = "default_evolution_train_ratio")]
     pub train_ratio: f64,
-    /// The fraction used for validation.
     #[serde(default = "default_evolution_val_ratio")]
     pub val_ratio: f64,
-    /// The fraction held out for the final comparison.
     #[serde(default = "default_evolution_holdout_ratio")]
     pub holdout_ratio: f64,
 
-    /// The minimum improvement a candidate must show.
     #[serde(default)]
     pub min_improvement: f64,
-    /// The largest regression the gate tolerates, as a fraction of the baseline.
     #[serde(default = "default_evolution_max_regression")]
     pub max_regression: f64,
-    /// The number of standard deviations below which a score difference is treated as noise.
     #[serde(default)]
     pub confidence_threshold: f64,
 
-    /// The wall-clock budget for one iteration, in seconds.
     #[serde(default = "default_evolution_iteration_timeout")]
     pub iteration_timeout_secs: u64,
-    /// The wall-clock budget for one run, in seconds.
     #[serde(default = "default_evolution_run_timeout")]
     pub run_timeout_secs: u64,
-    /// How many times a failed provider call is retried.
     #[serde(default = "default_evolution_max_retries")]
     pub max_retries: u32,
-    /// How many evolution jobs may run at once.
     #[serde(default = "default_evolution_max_concurrent")]
     pub max_concurrent_jobs: usize,
-    /// The token budget for one run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<i64>,
-    /// The spending budget for one run, in micro-units.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cost_micros: Option<i64>,
 
-    /// Require an explicit approval before a candidate is promoted.
-    ///
-    /// On by default. Turning it off is only meaningful for narrowly scoped, low-risk targets;
-    /// the promotion gate still refuses a candidate that fails a constraint or regresses.
     #[serde(default = "default_true")]
     pub require_approval: bool,
-    /// Allow historical session transcripts to be used as evaluation examples.
-    ///
-    /// Off by default: private conversation history must not be used for optimization without
-    /// an explicit authorization.
     #[serde(default)]
     pub allow_session_history: bool,
 }
@@ -1430,73 +1149,34 @@ impl Default for EvolutionSettings {
     }
 }
 
-/// Settings for the recursive agent harnessing subsystem.
-///
-/// The subsystem optimises the *harness* -- the prompts, tools, memory, skills and
-/// orchestration around the model -- with the model weights fixed. The bounds here are the
-/// ones the method itself imposes: `k` is the width or the depth of the recursion, and the
-/// budget identity (`R = 4k` rollouts, `P = 3k` stages) follows from it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
-    /// The width or the depth of the recursion. `k = 1` runs one candidate per dimension and
-    /// one composition.
     pub k: usize,
-    /// The recursion modes to run: `agg` (parallel) and `seq` (sequential).
     pub modes: Vec<String>,
-    /// The model that proposes the harness edits and composes the final.
-    /// Empty means "use the default model".
     pub proposer_model: String,
-    /// The model that chooses the final output.
-    /// Empty means "use the proposer model".
     pub selector_model: String,
-    /// The seed that fixes the task-stream order.
     pub seed: Option<i64>,
-    /// A tag that separates this run's namespace from another's.
     pub tag: String,
-    /// The benchmark split to run.
     pub split: String,
-    /// The only domains to run.
     pub only_domains: Vec<String>,
-    /// The only tasks to run.
     pub only_tasks: Vec<String>,
-    /// The largest number of tasks to run per domain.
     pub max_tasks: Option<usize>,
-    /// Where the runs are written.
     pub runs_dir: String,
-    /// Where the per-domain experience libraries are written.
     pub library_dir: String,
-    /// The harness directory the base harness is read from.
     pub base_harness_dir: String,
-    /// The task file the tasks are read from. A JSON list of task ids.
     pub tasks_file: String,
-    /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
     pub substrate: String,
-    /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
     pub channel: String,
-    /// The OpenCode checkout, when the OpenCode substrate or channel is used.
     pub opencode_dir: String,
-    /// The bun binary, when the OpenCode substrate or channel is used.
     pub bun_path: String,
-    /// The Claude CLI binary, when the `claude_cli` channel is used.
     pub claude_path: String,
-    /// The codex CLI binary, when the Codex substrate is used.
     pub codex_path: String,
-    /// The Codex home directory. The custom provider comes from here.
     pub codex_home: String,
-    /// The largest number of steps one improving session may take.
     pub max_steps: usize,
-    /// The wall-clock budget of one improving session, in seconds.
     pub session_timeout_secs: u64,
-    /// The wall-clock budget of one solver rollout, in seconds. A rollout that runs past it
-    /// is stopped, and its budget slot is spent, not leaked.
     pub rollout_timeout_secs: u64,
-    /// The model that judges a deliverable against a task's own criteria.
-    ///
-    /// Empty means "judge only with the deterministic rubric, when one is supplied". Set it
-    /// to grade criteria-carrying tasks without a benchmark judge of their own.
     pub judge_model: String,
-    /// The largest always-on text a harness may carry, in characters.
     pub always_on_max: usize,
 }
 
@@ -1589,10 +1269,6 @@ impl Default for HarnessSettings {
 }
 
 impl HarnessSettings {
-    /// Validate the settings.
-    ///
-    /// The bounds are checked at load time rather than at run time, so an unbounded harnessing
-    /// run is refused before it can spend anything.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         if self.k < 1 {
@@ -1658,37 +1334,20 @@ impl HarnessSettings {
     }
 }
 
-/// Identity and authorization settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthConfig {
-    /// Require an authenticated principal for every `/api/*` route.
-    ///
-    /// When disabled, Phoenix runs in single-operator mode: the local static token (if any)
-    /// resolves to a service principal, and there are no user accounts.
     #[serde(default)]
     pub enabled: bool,
-    /// Allow self-service account registration.
-    ///
-    /// Off by default: the first account is created with `initialize` and further accounts are
-    /// created by an owner. Turning this on exposes registration to anyone who can reach the
-    /// listener.
     #[serde(default)]
     pub allow_registration: bool,
-    /// Session lifetime in hours.
     #[serde(default = "default_session_ttl_hours")]
     pub session_ttl_hours: i64,
-    /// Name of the browser session cookie.
     #[serde(default = "default_session_cookie")]
     pub session_cookie: String,
-    /// Mark the session cookie `Secure`. Disable only for plain-HTTP local development.
     #[serde(default = "default_true")]
     pub secure_cookies: bool,
-    /// Role granted to the account created by `initialize`.
     #[serde(default = "default_owner_role")]
     pub owner_role: String,
-    /// Custom role grants. Each entry maps a role name to `"resource:action"` permissions.
-    ///
-    /// Empty means "use the built-in policy".
     #[serde(default)]
     pub roles: BTreeMap<String, Vec<String>>,
 }
@@ -1763,38 +1422,27 @@ fn default_owner_role() -> String {
     "owner".to_string()
 }
 
-/// `sandbox_network_access` defaults to `true` (Codex keeps network restricted by default;
-/// Phoenix documents this divergence).
 fn default_sandbox_network_access() -> bool {
     true
 }
 
-/// The generic `true` default used by boolean settings that are opt-in.
 fn default_true() -> bool {
     true
 }
 
-/// Options controlling configuration discovery and loading.
 #[derive(Debug, Clone, Default)]
 pub struct ConfigLoadOptions {
-    /// Skip on-disk configuration entirely and return built-in defaults.
     pub ignore_user_config: bool,
-    /// Reject unrecognized top-level keys instead of silently ignoring them.
     pub strict: bool,
-    /// `[profiles.NAME]` layer merged over the base document before deserialization.
     pub profile: Option<String>,
-    /// `key=value` overrides applied after the profile merge. The value is parsed as TOML
-    /// and falls back to a literal string, matching Codex's `-c` semantics.
     pub overrides: Vec<String>,
 }
 
 impl Config {
-    /// Search for a configuration file and load it.
     pub fn load() -> Result<Self, ConfigError> {
         Self::load_with_options(ConfigLoadOptions::default())
     }
 
-    /// Load configuration with explicit discovery behavior.
     pub fn load_with_options(options: ConfigLoadOptions) -> Result<Self, ConfigError> {
         if options.ignore_user_config {
             return Ok(Config::default());
@@ -1816,8 +1464,6 @@ impl Config {
         Ok(config)
     }
 
-    /// Deserialize a TOML document with the selected profile layer merged in and the
-    /// command-line overrides applied.
     fn from_toml_layers(
         path: &std::path::Path,
         contents: &str,
@@ -1836,8 +1482,6 @@ impl Config {
                 message: "the configuration root must be a table".into(),
             });
         };
-        // Profiles are a loader concern; they are stripped before deserialization so the
-        // rest of the system only ever sees the merged configuration.
         let profiles = match table.remove("profiles") {
             None => toml::map::Map::new(),
             Some(toml::Value::Table(profiles)) => profiles,
@@ -1849,15 +1493,11 @@ impl Config {
             }
         };
         let mut merged = toml::Value::Table(table);
-        // The external LLM file is authoritative for the sections it defines. It is merged
-        // before `[profiles.*]` and `-c` overrides so those still have the last word.
         apply_llm_file(path, &mut merged)?;
         if let Some(name) = options.profile.as_deref() {
             if let Some(layer) = profiles.get(name) {
                 merged = deep_merge(merged, layer.clone());
             } else {
-                // Codex's v2 profiles live in `<home>/<name>.config.toml`; accept that file
-                // when the base document has no inline `[profiles.<name>]` table.
                 let layer = Self::profile_path(name)
                     .map(|path| {
                         std::fs::read_to_string(&path)
@@ -1910,11 +1550,6 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
-        // A deployment that cannot edit the configuration file (a container, a managed
-        // service) configures the datastore through `PHOENIX_SURREAL_*`. The overrides are
-        // applied before the path is resolved so a relative path still resolves against
-        // the configuration file, and the credentials are expanded before validation so
-        // `env:NAME` is a real password rather than the literal text.
         config
             .database
             .surreal
@@ -1936,8 +1571,6 @@ impl Config {
                     message,
                 }])
             })?;
-        // A `default_model` that names an alias is normalized to the model id the router
-        // needs; an unknown name is left for `validate()` to report.
         if let Some(resolved) = config
             .default_model
             .as_deref()
@@ -1948,8 +1581,6 @@ impl Config {
         Ok(config)
     }
 
-    /// Reject top-level keys this version does not recognize. Nested sections keep their own
-    /// strictness ([security] and [tools] already reject unknown fields unconditionally).
     fn reject_unknown_top_level_keys(
         path: &std::path::Path,
         contents: &str,
@@ -1964,8 +1595,6 @@ impl Config {
         let toml::Value::Table(table) = value else {
             return Ok(());
         };
-        // Serializing a fully populated template makes the recognized key set authoritative
-        // instead of a hand-maintained list that could drift from the struct definitions.
         let known = known_top_level_keys();
         let mut unknown: Vec<String> = table
             .keys()
@@ -1990,8 +1619,6 @@ impl Config {
         ))
     }
 
-    /// Profile files live in `$PHOENIX_HOME` (Windows: `%APPDATA%\phoenix`; Unix:
-    /// `$XDG_CONFIG_HOME/phoenix` or `~/.config/phoenix`) as `<name>.config.toml`.
     fn profile_path(name: &str) -> Option<PathBuf> {
         if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
             return None;
@@ -2015,11 +1642,6 @@ impl Config {
         path.is_file().then_some(path)
     }
 
-    /// Find the configuration file this build would load.
-    ///
-    /// The path is public because the always-on service has to hand it to the server
-    /// it supervises: a supervisor that runs from a different working directory would
-    /// otherwise start a server that reads a different configuration.
     pub fn discover_path() -> Result<PathBuf, ConfigError> {
         if let Ok(env) = std::env::var("PHOENIX_CONFIG") {
             return Ok(env.into());
@@ -2044,7 +1666,6 @@ impl Config {
         Err(ConfigError::NotFound(candidates))
     }
 
-    /// Validate cross-section references and security-critical settings.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
         if self.database.engine != DatabaseEngine::Surreal {
@@ -2079,7 +1700,6 @@ impl Config {
                 message: "must be between 1 and 64".into(),
             });
         }
-        // Identity settings.
         if self.auth.enabled {
             if self.auth.session_cookie.trim().is_empty() {
                 errs.push(ValidationError {
@@ -2102,12 +1722,7 @@ impl Config {
         }
         let mut model_ids = std::collections::HashSet::new();
         let mut model_aliases = std::collections::HashSet::new();
-        // Recursive agent harnessing settings. A run that cannot be bounded is refused at
-        // load time, exactly like the evolution subsystem's.
         errs.extend(self.harness.validate());
-        // The permission posture. An unrecognised mode name is refused rather than
-        // silently falling back to the conservative one: an operator who wrote
-        // `acceptEdits` and got `default` would have no way to tell.
         if let Some(raw) = self.permissions.default_mode.as_deref() {
             if phoenix_security::trust::SessionMode::parse(raw).is_none() {
                 errs.push(ValidationError {
@@ -2123,8 +1738,6 @@ impl Config {
                 });
             }
         }
-        // The `auto` mode's own ceiling. An unrecognised risk level is refused rather
-        // than silently falling back to the conservative one.
         if let Some(raw) = self.permissions.auto_max_risk.as_deref() {
             if phoenix_core::RiskLevel::parse(raw.trim()).is_none() {
                 errs.push(ValidationError {
@@ -2136,8 +1749,6 @@ impl Config {
                 });
             }
         }
-        // The cross-session messaging policy. The same rule: an unrecognised inbound
-        // policy is a configuration error, not a silent change of behaviour.
         if phoenix_security::trust::InboundPolicy::parse(&self.messaging.cross_session_inbound)
             .is_none()
         {
@@ -2152,12 +1763,7 @@ impl Config {
                 message: "a held message must wait at least one minute".into(),
             });
         }
-        // The always-on service settings. A supervisor without bounds is a loop that
-        // outlives the operator, so the bounds are refused at load time.
         errs.extend(self.service.validate());
-        // Tool catalogue settings. An unrecognised tool search mode is refused rather than
-        // silently falling back: an operator who asked for the bridge and did not get it
-        // would have no way to tell.
         if !matches!(
             self.tools.tool_search.trim(),
             "off" | "on" | "auto" | "false" | "true" | "always" | "disabled"
@@ -2173,9 +1779,6 @@ impl Config {
                 message: "must be at least one tool".into(),
             });
         }
-        // Code Mode settings. An unrecognised mode is a configuration error rather than a
-        // silent fallback, for the same reason: an operator who asked for `full` and got
-        // `off` would have no way to tell.
         if !matches!(
             self.code_mode.mode.trim(),
             "off" | "bridge" | "full" | "false" | "true" | "disabled" | "enabled" | "replace"
@@ -2209,8 +1812,6 @@ impl Config {
                 message: "must be at least one worker".into(),
             });
         }
-        // A toolset selection that names a toolset nobody defines would silently produce an
-        // empty catalogue, so it is a configuration error.
         let mut known_toolsets: std::collections::BTreeSet<&str> = [
             "core",
             "filesystem",
@@ -2263,8 +1864,6 @@ impl Config {
                 }
             }
         }
-        // A provider that names a profile nobody defines would silently send its traffic
-        // somewhere else, so the name is checked at load time.
         let profiles = self.provider_profiles();
         for provider in &self.providers {
             if let Some(name) = &provider.profile {
@@ -2276,7 +1875,6 @@ impl Config {
                 }
             }
         }
-        // Self-evolution settings. A run that cannot be bounded is refused at load time.
         if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
             errs.push(ValidationError {
                 path: "evolution.iterations".into(),
@@ -2731,8 +2329,6 @@ impl Config {
                 message: "must be between 0 and 4".into(),
             });
         }
-        // A malformed MCP cost table is a configuration error, never a silent
-        // pass: the metering would quietly not gate.
         for server in &self.tools.mcp_servers {
             if let Err(error) = phoenix_mcp::costs::CostPolicy::parse(
                 server.tool_costs.as_ref(),
@@ -2782,9 +2378,6 @@ impl Config {
                 message: "must not exceed 36500 days".into(),
             });
         }
-        // These stable wire keys mirror phoenix-memory::MemoryType::ALL. The config
-        // crate intentionally does not depend on the memory runtime, which depends
-        // on config; validation here prevents unknown policy entries before startup.
         const MEMORY_TYPE_KEYS: &[&str] = &[
             "working",
             "episodic",
@@ -2973,8 +2566,6 @@ fn per_user_config_candidates(
     let mut candidates = Vec::new();
     if let Some(appdata) = appdata {
         let user_config = PathBuf::from(appdata).join("phoenix");
-        // `config.toml` is canonical. Accept `phoenix.toml` as well because
-        // published installers and existing operators have historically used it.
         candidates.push(user_config.join("config.toml"));
         candidates.push(user_config.join("phoenix.toml"));
     }
@@ -2995,10 +2586,8 @@ pub struct ServerConfig {
     pub bind: String,
     #[serde(default = "default_port")]
     pub port: u16,
-    /// Maximum number of accepted Agent runs executing in this Phoenix process.
     #[serde(default = "default_max_in_flight_runs")]
     pub max_in_flight_runs: usize,
-    /// Optional HTTP bearer token. Prefer `env:NAME` or `file:/path` over a literal.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -3008,11 +2597,8 @@ pub struct ServerConfig {
     pub api_token: Option<Secret>,
     #[serde(default)]
     pub cors_origins: Vec<String>,
-    /// Public URL advertised to other Phoenix/Alpha installations. When unset,
-    /// the local bind/port are used only if bind is a non-wildcard address.
     #[serde(default)]
     pub public_url: Option<String>,
-    /// Stable operator-facing installation name used in the A2A peer card.
     #[serde(default = "default_peer_name")]
     pub peer_name: String,
 }
@@ -3021,8 +2607,6 @@ fn default_peer_name() -> String {
     "Phoenix".to_owned()
 }
 
-/// The recognized top-level configuration keys, derived from the struct definitions so the
-/// list can never drift from the schema.
 fn known_top_level_keys() -> Vec<String> {
     let template = Config {
         default_model: Some(String::new()),
@@ -3036,14 +2620,12 @@ fn known_top_level_keys() -> Vec<String> {
                 .map(|object| object.keys().cloned().collect::<Vec<_>>())
         })
         .unwrap_or_default();
-    // `[profiles.*]` is consumed by the loader before deserialization.
     known.push("profiles".to_string());
     known.sort();
     known.dedup();
     known
 }
 
-/// Recursively merge `layer` over `base`: tables merge key-wise, every other value replaces.
 fn deep_merge(base: toml::Value, layer: toml::Value) -> toml::Value {
     match (base, layer) {
         (toml::Value::Table(mut base), toml::Value::Table(layer)) => {
@@ -3059,10 +2641,6 @@ fn deep_merge(base: toml::Value, layer: toml::Value) -> toml::Value {
         (_, layer) => layer,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Separate LLM configuration file
-// ---------------------------------------------------------------------------
 
 const LLM_FILE_VERSION: u64 = 1;
 
@@ -3080,7 +2658,6 @@ fn llm_error(path: &Path, field: &str, message: impl Into<String>) -> ConfigErro
     }])
 }
 
-/// Load the external LLM document named by `[llm]` and merge it over `root`.
 fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), ConfigError> {
     let Some(llm) = root.get("llm") else {
         return Ok(());
@@ -3179,8 +2756,6 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
     let profiles = object.remove("profiles");
 
     let mut layer;
-    // The selected profile (or the flat document) decides first; `defaults` only applies
-    // when the more specific layer says nothing about embeddings.
     let specific_intent;
     if let Some(profiles) = profiles {
         if !object.is_empty() {
@@ -3229,7 +2804,6 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
         specific_intent = embeddings_intent(profile);
         layer = deep_merge_json(defaults.clone(), profile.clone());
     } else {
-        // A flat document is a single profile. `defaults` still applies underneath it.
         let specific = JsonValue::Object(object.clone());
         specific_intent = embeddings_intent(&specific);
         layer = deep_merge_json(defaults.clone(), specific);
@@ -3241,8 +2815,6 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
         EmbeddingIntent::Unspecified => embeddings_intent(&defaults) == EmbeddingIntent::Local,
     };
 
-    // TOML cannot represent a deleted key, so the intent is captured before the layer is
-    // normalized and the host configuration is cleared after the merge.
     normalize_llm_layer(&mut layer, &path, require_env_keys)?;
     drop_json_nulls(&mut layer);
     let layer: toml::Value = serde_json::from_value(layer).map_err(|error| {
@@ -3328,14 +2900,10 @@ fn drop_json_nulls(value: &mut JsonValue) {
     }
 }
 
-/// What one layer of the LLM document says about embedding backends.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EmbeddingIntent {
-    /// Use the built-in local embedder; any inherited remote provider must be removed.
     Local,
-    /// Use the remote provider named by this layer.
     Remote,
-    /// Say nothing; inherit the decision from `defaults` or the host configuration.
     Unspecified,
 }
 
@@ -3717,8 +3285,6 @@ fn normalize_providers(
                     ),
                 ));
             }
-            // A disabled provider may legitimately have no credential yet. Leaving `api_key`
-            // unset keeps deserialization from resolving a missing environment variable.
             if present {
                 object.insert("api_key".into(), JsonValue::String(format!("env:{first}")));
                 if key_envs.len() > 1 {
@@ -3778,7 +3344,6 @@ const MODEL_KEYS: &[&str] = &[
     "tags",
     "fallbacks",
     "fallback_mode",
-    // Friendly capability shorthands.
     "vision",
     "tools",
     "reasoning",
@@ -3841,8 +3406,6 @@ fn normalize_model(
     })?;
     let mut object = defaults.clone();
     for (key, value) in entry {
-        // A partial nested override must retain explicitly authored defaults,
-        // notably the output price when only the input price is overridden.
         let merged = match object.remove(key) {
             Some(base) => deep_merge_json(base, value.clone()),
             None => value.clone(),
@@ -3902,8 +3465,6 @@ fn normalize_model(
         }
     }
 
-    // Partial capability maps are filled from the Phoenix defaults so a document can say
-    // `vision: true` without listing all fourteen capabilities.
     let shorthand = [
         ("vision", "image_input"),
         ("tools", "tool_calling"),
@@ -3968,8 +3529,6 @@ fn normalize_model(
                     "unrecognized capability",
                 ));
             }
-            // `entry().or_insert_with` above only fills absent values; a present value still
-            // needs to be validated and normalized from a bool.
             let value = capabilities
                 .get(&name)
                 .cloned()
@@ -4451,18 +4010,6 @@ fn normalize_llm_layer(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// `.env` loading
-// ---------------------------------------------------------------------------
-
-/// Load `.env` files into the process environment without overriding existing variables.
-///
-/// `PHOENIX_ENV_FILE` selects one explicit file. Otherwise `./.env` and then the Phoenix home
-/// `.env` (`%APPDATA%\phoenix\.env`, `$XDG_CONFIG_HOME/phoenix/.env` or
-/// `~/.config/phoenix/.env`) are tried. A variable already present in the environment always
-/// wins, so `OPENROUTER_API_KEY=... phoenix serve` beats a stale file.
-///
-/// Returns the files that were read. Missing files are not an error: `.env` is optional.
 pub fn load_dotenv() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(explicit) = std::env::var_os("PHOENIX_ENV_FILE") {
@@ -4593,8 +4140,6 @@ fn unescape_double_quoted(value: &str) -> String {
     output
 }
 
-/// Parse one override value the way Codex's `-c` does: as a TOML literal, falling back to a
-/// literal string (with optional surrounding quotes stripped).
 fn parse_override_value(raw: &str) -> toml::Value {
     let wrapped = format!("x = {raw}");
     if let Ok(toml::Value::Table(table)) = wrapped.parse::<toml::Value>() {
@@ -4605,8 +4150,6 @@ fn parse_override_value(raw: &str) -> toml::Value {
     toml::Value::String(raw.trim_matches(|c| c == '"' || c == '\'').to_string())
 }
 
-/// Apply one `key=value` override onto the document tree, rejecting unknown top-level keys
-/// and paths that walk through non-table values.
 fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     let (key, value) = raw
         .split_once('=')
@@ -4636,8 +4179,6 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     if segments.iter().any(|segment| segment.is_empty()) {
         return Err(format!("override `{raw}` has an empty path segment"));
     }
-    // The first segment must be a known configuration key: either one the schema defines or
-    // one the document already carries.
     let known = known_top_level_keys();
     let present = root
         .as_table()
@@ -4660,8 +4201,6 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
         }
     }
     let mut nested = parse_override_value(value.trim());
-    // Wrap the value in its parent tables, innermost first, so `a.b.c` becomes
-    // `{a: {b: {c: value}}}`; the deep merge then folds it into the document.
     for segment in segments.iter().rev() {
         let mut table = toml::map::Map::new();
         table.insert((*segment).to_string(), nested);
@@ -4670,25 +4209,14 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     *root = deep_merge(root.clone(), nested);
     Ok(())
 }
-/// Local provider presets used by `--oss`/`--local-provider` (Codex uses the same defaults).
 pub const OLLAMA_ID: &str = "ollama";
-/// Keyless Ollama OpenAI-compatible endpoint.
 pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
-/// Codex's default OSS model for Ollama.
 pub const OLLAMA_DEFAULT_MODEL: &str = "gpt-oss:20b";
-/// LM Studio provider id.
 pub const LMSTUDIO_ID: &str = "lmstudio";
-/// Keyless LM Studio OpenAI-compatible endpoint.
 pub const LMSTUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
-/// Codex's default OSS model for LM Studio.
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
-    /// The provider profile catalogue: the built-in profiles with the operator's own
-    /// layered over them.
-    ///
-    /// An operator's profile replaces the built-in of the same name, so a local gateway is
-    /// described exactly like a hosted provider.
     pub fn provider_profiles(&self) -> ProviderProfileRegistry {
         let mut registry = ProviderProfileRegistry::builtin();
         for profile in self.provider_profiles.values() {
@@ -4697,11 +4225,6 @@ impl Config {
         registry
     }
 
-    /// Resolve the provider catalog shown by the shared settings frontend.
-    ///
-    /// An explicit operator catalog replaces the bundled Alpha-compatible metadata. The
-    /// catalog is presentation/configuration metadata only; runtime model routing continues
-    /// to use enabled `providers` and `models` until a provider is explicitly configured.
     pub fn model_catalog(&self) -> Result<Vec<ModelCatalogProvider>, String> {
         let entries = if self.model_catalog.is_empty() {
             serde_yaml::from_str::<Vec<ModelCatalogProvider>>(BUILTIN_MODEL_CATALOG).map_err(
@@ -4742,12 +4265,6 @@ impl Config {
         Ok(entries)
     }
 
-    /// Apply the provider profiles to the configured providers.
-    ///
-    /// A provider that names a profile takes its base URL and wire protocol from it, unless
-    /// the operator set those explicitly. A provider that names a profile nobody defines is
-    /// a configuration error: a silent fallback would send the operator's traffic to the
-    /// wrong place.
     pub fn resolve_providers(&self) -> Result<Vec<ProviderConfig>, String> {
         let registry = self.provider_profiles();
         let mut resolved = Vec::with_capacity(self.providers.len());
@@ -4764,7 +4281,6 @@ impl Config {
         Ok(resolved)
     }
 
-    /// Resolve a model name to a configured model id, accepting ids and aliases.
     pub fn resolve_model_id(&self, name: &str) -> Option<String> {
         if self.models.iter().any(|model| model.id == name) {
             return Some(name.to_string());
@@ -4775,7 +4291,6 @@ impl Config {
             .map(|model| model.id.clone())
     }
 
-    /// Ensure the named local provider and its default OSS model exist, returning the model id.
     pub fn apply_local_provider(&mut self, provider: &str) -> Result<String, ConfigError> {
         let (id, base_url, default_model, kind) = match provider {
             OLLAMA_ID => (
@@ -4821,7 +4336,6 @@ impl Config {
         Ok(model_id)
     }
 
-    /// Ensure `<provider>/<model>` exists, returning the model id `-m` should use.
     pub fn ensure_local_model(
         &mut self,
         provider: &str,
@@ -4877,26 +4391,18 @@ impl Default for ServerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
-    /// Deprecated source-file setting. Runtime connections use `surreal` settings;
-    /// this value is not a datastore location or a persistence fallback.
     #[serde(default = "default_database_url")]
     pub url: String,
-    /// Runtime selection defaults to SurrealDB. The obsolete engine variant is
-    /// retained only so old configuration can be rejected explicitly.
     #[serde(default)]
     pub engine: DatabaseEngine,
-    /// The SurrealDB settings, used when the engine is `surreal`.
     #[serde(default)]
     pub surreal: SurrealDatabaseConfig,
 }
 
-/// Which engine opens the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseEngine {
-    /// Obsolete configuration value; Phoenix has no runtime backend for it.
     Sqlite,
-    /// Phoenix's runtime datastore.
     Surreal,
 }
 
@@ -4906,7 +4412,6 @@ impl Default for DatabaseEngine {
     }
 }
 
-/// The storage crate owns the canonical connection settings.
 pub use phoenix_storage_surrealdb::config::DatabaseSettings as SurrealDatabaseConfig;
 
 fn default_database_url() -> String {
@@ -4923,13 +4428,10 @@ impl Default for DatabaseConfig {
     }
 }
 
-/// Wire API shape used by the provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireApi {
-    /// OpenAI `/v1/chat/completions` (default for OpenAiCompatible).
     ChatCompletions,
-    /// OpenAI `/v1/responses` (Responses API).
     Responses,
 }
 
@@ -4948,7 +4450,6 @@ impl WireApi {
     }
 }
 
-/// A provider entry shown in the shared frontend's model settings catalog.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCatalogProvider {
     pub id: String,
@@ -4968,7 +4469,6 @@ pub struct ModelCatalogProvider {
     pub models: Vec<ModelCatalogModel>,
 }
 
-/// A default model suggestion in a provider catalog entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCatalogModel {
     pub id: String,
@@ -4986,14 +4486,8 @@ pub struct ProviderConfig {
     #[serde(default)]
     pub enabled: bool,
     pub kind: ProviderKind,
-    /// Wire API shape: `chat_completions` (default) or `responses`. Only applies to
-    /// `OpenAiCompatible` providers; other kinds have fixed shapes.
     #[serde(default)]
     pub wire_api: WireApi,
-    /// The provider profile to take the base URL and the wire protocol from.
-    ///
-    /// A profile is a *default*: a field the operator set explicitly always wins. An
-    /// operator-defined profile replaces the built-in of the same name.
     #[serde(default)]
     pub profile: Option<String>,
     #[serde(default)]
@@ -5004,32 +4498,22 @@ pub struct ProviderConfig {
     pub timeout_ms: u64,
     #[serde(default = "default_max_retries")]
     pub max_retries: u32,
-    /// First retry delay. The delay doubles per attempt, is capped by
-    /// `retry_max_delay_ms`, and honours a provider `retry-after` hint instead.
     #[serde(default = "default_retry_base_delay_ms")]
     pub retry_base_delay_ms: u64,
-    /// Upper bound for a single retry delay.
     #[serde(default = "default_retry_max_delay_ms")]
     pub retry_max_delay_ms: u64,
-    /// Randomise the delay between half and the full exponential value. A `retry-after`
-    /// hint is never jittered.
     #[serde(default = "default_true")]
     pub retry_jitter: bool,
     #[serde(default)]
     pub headers: HashMap<String, String>,
-    /// Whether the provider's prompt cache is enabled when supported.
     #[serde(default = "default_true")]
     pub cache_enabled: bool,
-    /// Provider prompt-cache lifetime in seconds.
     #[serde(default = "default_cache_ttl_secs")]
     pub cache_ttl_secs: u32,
-    /// Provider context window override, in tokens.
     #[serde(default)]
     pub context_window: Option<u32>,
-    /// Provider model used for image analysis.
     #[serde(default)]
     pub vision_model: Option<String>,
-    /// Provider model used for image generation.
     #[serde(default)]
     pub generation_model: Option<String>,
 }
@@ -5067,7 +4551,6 @@ pub struct ModelConfig {
     pub model: String,
     #[serde(default)]
     pub display_name: String,
-    /// Alternate names accepted by `-m/--model` and `default_model`.
     #[serde(default)]
     pub aliases: Vec<String>,
     #[serde(default)]
@@ -5076,26 +4559,18 @@ pub struct ModelConfig {
     pub max_output_tokens: Option<u32>,
     #[serde(default)]
     pub capabilities: Option<Capabilities>,
-    /// Declares that this model accepts the configured provider-specific thinking mode.
-    /// Phoenix never guesses these wire parameters from a provider or model name.
     #[serde(default)]
     pub supports_thinking: bool,
-    /// Provider request fields used when a profile explicitly enables thinking.
-    /// Only the nested `extra_body` object is forwarded to the provider adapter.
     #[serde(default)]
     pub when_thinking_enabled: Option<serde_json::Value>,
-    /// Optional provider request fields used when a profile explicitly disables thinking.
     #[serde(default)]
     pub when_thinking_disabled: Option<serde_json::Value>,
     #[serde(default)]
     pub pricing: Pricing,
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Ordered fallback model ids.
     #[serde(default)]
     pub fallbacks: Vec<String>,
-    /// Whether the ordered fallbacks may be used. Unset preserves the historical behaviour:
-    /// a non-empty `fallbacks` list means `configured`, an empty one means `disabled`.
     #[serde(default)]
     pub fallback_mode: Option<FallbackMode>,
 }
@@ -5115,254 +4590,139 @@ pub struct ToolsConfig {
     pub shell_allowlist: Vec<String>,
     #[serde(default)]
     pub custom_tools_dir: Option<PathBuf>,
-    /// Model Context Protocol servers. Each enabled server's tools are exposed as
-    /// `mcp.<server>.<tool>`.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
-    /// Durable lifecycle for MCP servers that declare ordinary submit/status/cancel tools.
     #[serde(default)]
     pub mcp_tasks: phoenix_mcp::tasks::service::McpTaskServiceSettings,
-    /// Bounds and endpointing policy for the authenticated realtime voice socket.
     #[serde(default)]
     pub realtime_voice: RealtimeVoiceConfig,
-    /// Hooks executed around tool calls and turns.
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
-    /// Whether the `web_search` tool is available. It is off by default because it
-    /// reaches the network.
     #[serde(default)]
     pub web_search: bool,
-    /// The web search backend: `duckduckgo` (keyless) or an http(s) endpoint that returns
-    /// `{"results": [{"title", "url", "snippet"}]}`.
     #[serde(default = "default_web_search_backend")]
     pub web_search_backend: String,
-    /// Whether the `image_generate` tool is available. Off by default: it reaches a provider
-    /// and costs money.
     #[serde(default)]
     pub image_generation: bool,
-    /// The `[[models]]` id used for image generation.
     #[serde(default)]
     pub image_model: Option<String>,
-    /// Whether the `vision_analyze` tool is available. Off by default: it sends the image to a
-    /// provider.
     #[serde(default)]
     pub vision: bool,
-    /// The `[[models]]` id used to inspect images. Defaults to the configured default model.
     #[serde(default)]
     pub vision_model: Option<String>,
-    /// The system OCR binary used by the local OCR fallback tier (Alpha's
-    /// Tesseract engine). Defaults to `tesseract` resolved from PATH; an
-    /// explicit path or `""` (which disables the engine) overrides it.
     #[serde(default)]
     pub ocr_tesseract_binary: Option<String>,
-    /// Whether the `text_to_speech` tool is available. Off by default: it sends text to a
-    /// provider.
     #[serde(default)]
     pub tts: bool,
-    /// The full text-to-speech endpoint, e.g. `https://api.openai.com/v1/audio/speech`.
     #[serde(default)]
     pub tts_endpoint: Option<String>,
-    /// The text-to-speech model name.
     #[serde(default = "default_tts_model")]
     pub tts_model: String,
-    /// The default text-to-speech voice.
     #[serde(default = "default_tts_voice")]
     pub tts_voice: String,
-    /// The text-to-speech API key.
     #[serde(default)]
     pub tts_api_key: Option<phoenix_security::Secret>,
-    /// Whether the `transcribe_audio` tool is available. Off by default: it sends audio to a
-    /// provider.
     #[serde(default)]
     pub stt: bool,
-    /// The full transcription endpoint, e.g. `https://api.openai.com/v1/audio/transcriptions`.
     #[serde(default)]
     pub stt_endpoint: Option<String>,
-    /// The transcription model name.
     #[serde(default = "default_stt_model")]
     pub stt_model: String,
-    /// The transcription API key.
     #[serde(default)]
     pub stt_api_key: Option<phoenix_security::Secret>,
-    /// Whether the `deep_research` tool is available. Off by default: it reaches the network
-    /// and spends model calls.
     #[serde(default)]
     pub deep_research: bool,
-    /// The model used for the research pipeline's verification and synthesis calls. Defaults
-    /// to the configured default model.
     #[serde(default)]
     pub research_model: Option<String>,
-    /// Whether the keyless live web stack is available. Off by default: it reaches the
-    /// network.
-    ///
-    /// Every source the stack reaches is free: no account, no key and no payment is
-    /// needed to turn this on.
     #[serde(default)]
     pub web: bool,
-    /// Whether a site may be crawled. Off by default: a crawl reads many pages.
     #[serde(default)]
     pub web_crawl: bool,
-    /// Whether the web's archives may be searched. Off by default.
     #[serde(default)]
     pub web_archive: bool,
-    /// Whether a page may be rendered in a local browser. Off by default: it starts a
-    /// browser process.
     #[serde(default)]
     pub web_render: bool,
-    /// The backends a search may use, when the operator names them.
-    ///
-    /// An empty list means the chain decides, which is the right default: the chain
-    /// stops as soon as it has enough results, and a search that names no backend
-    /// costs one round trip instead of twenty.
     #[serde(default)]
     pub web_providers: Vec<String>,
-    /// How hard a search tries: `fast`, `standard` or `exhaustive`.
     #[serde(default = "default_web_search_mode")]
     pub web_search_mode: String,
-    /// The base URL of a self-hosted metasearch instance.
-    ///
-    /// A self-hosted instance removes the rate limits the public instances impose, and
-    /// it is the only way to reach a hundred engines at once.
     #[serde(default)]
     pub web_searxng_url: Option<String>,
-    /// The user agent the live web stack identifies itself as.
-    ///
-    /// The default names Phoenix and gives a contact address, which the large public
-    /// APIs require. Wikimedia in particular answers `403` to an anonymous agent.
     #[serde(default)]
     pub web_user_agent: Option<String>,
-    /// The most pages one crawl may read.
     #[serde(default = "default_web_crawl_max_pages")]
     pub web_crawl_max_pages: usize,
-    /// The toolsets the model may see. `None` means every toolset is active; a list narrows
-    /// the catalogue to the union of the named toolsets.
     #[serde(default)]
     pub enabled_toolsets: Option<Vec<String>>,
-    /// Toolsets that are inactive even when `enabled_toolsets` is unset.
     #[serde(default)]
     pub disabled_toolsets: Vec<String>,
-    /// How the tool search bridge is applied: `off`, `on` or `auto`.
-    ///
-    /// `auto` hides the deferrable tools behind the bridge once the catalogue is larger than
-    /// `tool_search_threshold`.
     #[serde(default = "default_tool_search_mode")]
     pub tool_search: String,
-    /// In `auto` mode, the catalogue size at which the bridge takes over.
     #[serde(default = "default_tool_search_threshold")]
     pub tool_search_threshold: usize,
-    /// The tools that may be hidden behind the bridge. An empty list means "every tool that is
-    /// not core".
     #[serde(default)]
     pub tool_search_defer: Vec<String>,
-    /// Offer a compact core tool set and resolve other tools on demand.
     #[serde(default)]
     pub lazy_tools: bool,
-    /// Whether the `checkpoint` tool is available. Off by default: it writes refs into the
-    /// workspace's repository.
     #[serde(default)]
     pub checkpoints: bool,
-    /// The models the `mixture` tool asks. The tool is only offered when this list holds at
-    /// least two models: a mixture of one is just a call.
     #[serde(default)]
     pub mixture_models: Vec<String>,
-    /// Whether the `execute_code` tool is available. Off by default: it runs arbitrary code.
     #[serde(default)]
     pub execute_code: bool,
-    /// The Python interpreter used by `execute_code`. Defaults to `python3` (`python` on
-    /// Windows).
     #[serde(default)]
     pub python_program: Option<String>,
-    /// The Node interpreter used by `execute_code`. Defaults to `node`.
     #[serde(default)]
     pub node_program: Option<String>,
-    /// The default timeout for one `execute_code` program, in milliseconds.
     #[serde(default = "default_code_timeout_ms")]
     pub code_timeout_ms: u64,
-    /// Whether the browser toolset is available. Off by default: it launches a browser
-    /// process and reaches the network.
     #[serde(default)]
     pub browser: bool,
-    /// An explicit Chrome/Edge executable for the browser toolset. When unset, a known
-    /// location and `PATH` are searched.
     #[serde(default)]
     pub browser_program: Option<String>,
-    /// Run the browser without a window. Defaults to true.
     #[serde(default = "default_browser_headless")]
     pub browser_headless: bool,
-    /// How long a browser launch or command may take, in milliseconds.
     #[serde(default = "default_browser_timeout_ms")]
     pub browser_timeout_ms: u64,
-    /// Allow the browser to open private and internal addresses (`localhost`,
-    /// the RFC1918 ranges, `.lan`/`.internal` names). Off by default; the cloud
-    /// metadata endpoints stay blocked even when this is on.
     #[serde(default)]
     pub browser_allow_private_urls: bool,
-    /// Desktop control: the model may observe the screen and act on windows
-    /// by semantic element index. Off by default; when on, `computer_act` is
-    /// privileged and paste needs its own opt-in.
     #[serde(default)]
     pub computer_control: bool,
-    /// Allow the paste action to forward the operator's clipboard.
     #[serde(default)]
     pub computer_allow_paste: bool,
-    /// The window titles desktop control may act in. Empty means every window.
     #[serde(default)]
     pub computer_allowed_windows: Vec<String>,
 }
 
-/// Resource bounds and energy-endpointing settings for PCM voice streaming.
-///
-/// Wake-word detection remains a distinct optional capability; these settings do not claim
-/// to provide a wake-word model. Existing configurations receive conservative defaults.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RealtimeVoiceConfig {
-    /// Maximum concurrent WebSocket sessions on this Phoenix process.
     #[serde(default = "default_voice_max_sessions")]
     pub max_sessions: usize,
-    /// PCM sample rate advertised to the browser and required for incoming frames.
     #[serde(default = "default_voice_sample_rate")]
     pub sample_rate: u32,
-    /// Frame duration advertised to the browser and required for incoming frames.
     #[serde(default = "default_voice_frame_ms")]
     pub frame_ms: u32,
-    /// Maximum total PCM bytes accumulated for one utterance.
     #[serde(default = "default_voice_max_utterance_bytes")]
     pub max_utterance_bytes: usize,
-    /// Minimum PCM16 RMS for a frame to count as speech.
     #[serde(default = "default_voice_energy_threshold")]
     pub energy_threshold: u32,
-    /// Silence duration that closes an utterance after speech has started.
     #[serde(default = "default_voice_endpoint_silence_ms")]
     pub endpoint_silence_ms: u32,
-    /// Minimum voiced duration before endpointing can produce a transcript.
     #[serde(default = "default_voice_min_speech_ms")]
     pub min_speech_ms: u32,
-    /// Maximum leading silence retained before speech starts.
     #[serde(default = "default_voice_pre_roll_ms")]
     pub pre_roll_ms: u32,
-    /// Discard an idle buffer after this much continuous silence.
     #[serde(default = "default_voice_idle_reset_ms")]
     pub idle_reset_ms: u32,
-    /// Upper bound for an individual JSON WebSocket message.
     #[serde(default = "default_voice_max_message_bytes")]
     pub max_message_bytes: usize,
-    /// An HTTP wake-word scorer accepting `{"audio": <base64 PCM16>,
-    /// "sample_rate": N}` and returning `{"score": <0.0..=1.0>}`. This is the
-    /// host for a real wake-word engine (openWakeWord, Porcupine behind a
-    /// small service); without it wake-word recognition honestly reports
-    /// `not_configured` instead of pretending to listen.
     #[serde(default)]
     pub wake_word_endpoint: Option<String>,
-    /// The score at or above which a frame counts as the wake phrase.
     #[serde(default = "default_voice_wake_threshold")]
     pub wake_word_threshold: f64,
-    /// How many recent frames the wake session retains for the STT handoff.
     #[serde(default = "default_voice_wake_window_frames")]
     pub wake_word_window_frames: u32,
-    /// A locally hosted OpenAI-compatible transcription endpoint used as the
-    /// third tier of the speech fallback chain when the configured endpoint
-    /// fails (LocalAI, faster-whisper-server).
     #[serde(default)]
     pub stt_local_endpoint: Option<String>,
 }
@@ -5389,7 +4749,6 @@ impl Default for RealtimeVoiceConfig {
 }
 
 impl RealtimeVoiceConfig {
-    /// Reject resource policies that could exceed protocol bounds or make endpointing unusable.
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=256).contains(&self.max_sessions) {
             return Err("max_sessions must be between 1 and 256".into());
@@ -5495,17 +4854,12 @@ const fn default_voice_wake_threshold() -> f64 {
 const fn default_voice_wake_window_frames() -> u32 {
     50
 }
-/// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhooksConfig {
-    /// The shared secret the GitHub webhook verifies its payload with. The reference is
-    /// resolved like every other secret: `env:NAME`, `file:/path` or a literal.
     #[serde(default)]
     pub github_secret: Option<phoenix_security::Secret>,
-    /// The GitHub events that start a turn. An empty list accepts every event.
     #[serde(default)]
     pub github_events: Vec<String>,
-    /// The workspace the webhook turn runs in. Defaults to the first workspace root.
     #[serde(default)]
     pub github_workspace: Option<PathBuf>,
 }
@@ -5584,29 +4938,17 @@ impl Default for ToolsConfig {
     }
 }
 
-/// Settings for Code Mode, where the model writes a program that calls the tools.
-///
-/// The section is off by default. Code Mode hands the model a wider surface than a tool
-/// call — a program rather than one operation — so an operator turns it on deliberately.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodeModeSettings {
-    /// How Code Mode is applied: `off`, `bridge` or `full`.
-    ///
-    /// `bridge` offers the program tool beside the ordinary tools. `full` replaces the
-    /// ordinary listing with the program tool, which is where the context saving is real.
     #[serde(default = "default_code_mode_mode")]
     pub mode: String,
-    /// How long one program may run, in milliseconds.
     #[serde(default = "default_code_mode_timeout_ms")]
     pub timeout_ms: u64,
-    /// The largest output one program may produce, in bytes.
     #[serde(default = "default_code_mode_max_output_bytes")]
     pub max_output_bytes: usize,
-    /// The largest program the model may submit, in bytes.
     #[serde(default = "default_code_mode_max_code_bytes")]
     pub max_code_bytes: usize,
-    /// How many programs may run at once.
     #[serde(default = "default_code_mode_worker_slots")]
     pub worker_slots: usize,
 }
@@ -5649,90 +4991,53 @@ pub struct AgentConfig {
     pub system_prompt: Option<String>,
     #[serde(default = "default_max_steps")]
     pub max_steps: u64,
-    /// Deadline for one model request, including a streamed response. The provider client
-    /// also has a transport timeout; this bound is enforced by the agent loop so a cancelled
-    /// or stalled run can be classified even when the transport does not time out.
     #[serde(default = "default_agent_request_timeout_seconds")]
     pub request_timeout_seconds: u64,
-    /// Stop a run after this many consecutive tool failures. `0` disables the circuit.
     #[serde(default = "default_max_consecutive_tool_errors")]
     pub max_consecutive_tool_errors: u64,
-    /// Refuse a request when a required capability is `NotVerified` instead of proceeding with
-    /// a warning. Explicitly `Unsupported` capabilities are always refused.
     #[serde(default)]
     pub strict_capabilities: bool,
     #[serde(default)]
     pub verifier_enabled: bool,
-    /// Record Codex's `<turn_aborted>` marker in the thread when the operator interrupts a run,
-    /// so the next model request learns the previous turn was interrupted.
     #[serde(default = "default_interrupt_message")]
     pub interrupt_message: bool,
-    /// The sampling temperature.
     #[serde(default)]
     pub temperature: Option<f32>,
-    /// The reasoning effort used for model requests: `minimal`, `low`, `medium` or `high`.
-    /// Unset leaves the provider's default.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
-    /// Resource budget enforced before every model and tool call. Unset fields are unlimited.
     #[serde(default)]
     pub budget: Budget,
-    /// Compact the thread history once it grows past this many messages. The oldest turns
-    /// are replaced by a persisted summary; `0` disables compaction.
     #[serde(default = "default_compaction_threshold")]
     pub compaction_threshold: usize,
-    /// How many of the most recent messages survive compaction untouched.
     #[serde(default = "default_compaction_keep_recent")]
     pub compaction_keep_recent: usize,
-    /// Prune old tool results in place once the thread reaches this many messages. This needs
-    /// no model call and keeps the message count unchanged; `0` disables it.
     #[serde(default = "default_micro_compaction_threshold")]
     pub micro_compaction_threshold: usize,
-    /// How many of the newest tool results micro-compaction never touches.
     #[serde(default = "default_micro_compaction_keep_recent")]
     pub micro_compaction_keep_recent: usize,
-    /// The smallest tool result micro-compaction will prune, in bytes. A smaller result is
-    /// kept because the marker would cost more than the content.
     #[serde(default = "default_micro_compaction_min_bytes")]
     pub micro_compaction_min_bytes: usize,
-    /// The personality to apply: a named overlay on the system prompt.
-    ///
-    /// `none` (or an empty value) means no overlay. An unknown name is a configuration
-    /// error, not a silent fallback.
     #[serde(default)]
     pub personality: Option<String>,
-    /// Operator-defined personalities, by name. A name that matches a built-in replaces it.
     #[serde(default)]
     pub personalities: BTreeMap<String, String>,
-    /// The project context file settings.
     #[serde(default)]
     pub context_files: ContextFilesConfig,
-    /// The context window archive.
     #[serde(default)]
     pub context_archive: ContextArchiveConfig,
 }
 
-/// The scheduler settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulerConfig {
-    /// How many scheduled jobs may run at the same time.
     #[serde(default = "default_scheduler_max_parallel_jobs")]
     pub max_parallel_jobs: usize,
-    /// Whether a job that was due while the scheduler was down is run late.
-    ///
-    /// Off by default: running yesterday's report today is worse than not running it.
     #[serde(default)]
     pub catch_up_missed: bool,
-    /// The grace period for a missed one-shot, in seconds.
     #[serde(default = "default_scheduler_catch_up_grace_seconds")]
     pub catch_up_grace_seconds: i64,
-    /// How long a job may sit idle before it is considered stuck, in seconds.
-    ///
-    /// Zero means no limit.
     #[serde(default = "default_scheduler_inactivity_timeout_seconds")]
     pub inactivity_timeout_seconds: i64,
-    /// How often the scheduler ticks, in seconds.
     #[serde(default = "default_scheduler_tick_seconds")]
     pub tick_seconds: u64,
 }
@@ -5749,21 +5054,15 @@ impl Default for SchedulerConfig {
     }
 }
 
-/// The project context file settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextFilesConfig {
-    /// Whether context files (`AGENTS.md`, `SOUL.md`, …) are loaded from the working
-    /// directory.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// The cap on the characters taken from one file.
     #[serde(default = "default_context_file_max_chars")]
     pub max_chars: usize,
-    /// The cap on the characters taken from all context files together.
     #[serde(default = "default_context_files_total_max_chars")]
     pub total_max_chars: usize,
-    /// How long a single read may take before the file is skipped.
     #[serde(default = "default_context_file_read_timeout_ms")]
     pub read_timeout_ms: u64,
 }
@@ -5779,41 +5078,19 @@ impl Default for ContextFilesConfig {
     }
 }
 
-/// The context window archive.
-///
-/// Compaction shortens a conversation so the model can keep working in a window that
-/// fits. The archive keeps what compaction throws away: the complete set of messages the
-/// model was holding when the window filled up, the request that opened it, and the
-/// account of the work it did. A task that spans ten windows can read the first one back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextArchiveConfig {
-    /// Whether the full context window is archived when the conversation is compacted.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// How many new messages must accumulate before the next window is archived.
-    ///
-    /// A window is a *checkpoint*, not a turn. Without this the archive would hold one
-    /// near-identical window per turn, and the sequence would say nothing.
     #[serde(default = "default_context_archive_window_span")]
     pub window_span: usize,
-    /// How many archived windows a thread keeps. The oldest are dropped.
     #[serde(default = "default_context_archive_max_windows")]
     pub max_windows: usize,
-    /// How many of the newest windows the carried lineage names.
-    ///
-    /// The lineage is the model's own record of the windows that came before, so it is
-    /// what lets a continuing task know what it has already done.
     #[serde(default = "default_context_archive_lineage_windows")]
     pub lineage_windows: usize,
-    /// The byte budget of one archived window.
-    ///
-    /// A window over the budget keeps its head and its tail and drops the middle, and
-    /// the row records that it was stored in part. `0` disables the bound.
     #[serde(default = "default_context_archive_max_window_bytes")]
     pub max_window_bytes: usize,
-    /// Whether the model may read the archive back through the `context_history`,
-    /// `context_window_read` and `context_history_search` tools.
     #[serde(default = "default_true")]
     pub retrieve_enabled: bool,
 }
@@ -5857,27 +5134,11 @@ impl Default for AgentConfig {
     }
 }
 
-/// The settings for the stateful-agent layer.
-///
-/// The layer is the part of Phoenix that gives an agent a *memory it owns* rather
-/// than a memory it merely has: named blocks it can rewrite, a filesystem of
-/// memories with a history, subagents with their own identity, and a background
-/// pass that turns a conversation into a lesson.
-/// The graph-engineering settings.
-///
-/// The engine stores the knowledge graph in SurrealDB: documents, chunks,
-/// entities, bi-temporal relations, claims and Leiden communities. On a
-/// SurrealDB installation it reuses the primary engine; otherwise it opens its
-/// own datastore, so an installation that did not turn it on does not get one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GraphConfig {
-    /// Whether the engine runs at all.
     #[serde(default)]
     pub enabled: bool,
-    /// The SurrealDB datastore directory for the graph when the primary engine
-    /// is SQLite. When this is `None`, a `*.graph.surrealdb` path next to the
-    /// database file is used.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -5894,33 +5155,20 @@ impl Default for GraphConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaConfig {
-    /// Whether the layer runs at all.
-    ///
-    /// It is off by default because it opens its own store and its own memory
-    /// repository. An installation that did not ask for those should not get them.
     #[serde(default)]
     pub enabled: bool,
-    /// Where the memory repository lives.
-    ///
-    /// When this is `None`, the layer uses `$PHOENIX_HOME/memory`.
     #[serde(default)]
     pub memory_root: Option<String>,
-    /// The memory filesystem layout: `root_marker` or `legacy_only`.
     #[serde(default = "default_letta_memory_layout")]
     pub memory_layout: String,
-    /// The constraints the memory filesystem is held to.
     #[serde(default)]
     pub memory_constraints: LettaConstraintsConfig,
-    /// The dreaming settings.
     #[serde(default)]
     pub dreaming: LettaDreamingConfig,
-    /// The subagent settings.
     #[serde(default)]
     pub subagents: LettaSubagentConfig,
-    /// The message search settings.
     #[serde(default)]
     pub search: LettaSearchConfig,
-    /// The mod settings.
     #[serde(default)]
     pub mods: LettaModsConfig,
 }
@@ -5940,25 +5188,19 @@ impl Default for LettaConfig {
     }
 }
 
-/// The default memory filesystem layout.
 fn default_letta_memory_layout() -> String {
     "root_marker".to_string()
 }
 
-/// The constraints the memory filesystem is held to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaConstraintsConfig {
-    /// The deepest a memory file may sit.
     #[serde(default = "default_letta_max_depth")]
     pub max_depth: usize,
-    /// The most characters one memory file may hold.
     #[serde(default = "default_letta_max_file_characters")]
     pub max_file_characters: usize,
-    /// The most characters the always-resident memory may hold together.
     #[serde(default = "default_letta_max_core_characters")]
     pub max_core_memory_characters: usize,
-    /// The paths the agent may not change.
     #[serde(default)]
     pub read_only_files: Vec<String>,
 }
@@ -5974,41 +5216,31 @@ impl Default for LettaConstraintsConfig {
     }
 }
 
-/// The default depth of the memory filesystem.
 fn default_letta_max_depth() -> usize {
     2
 }
 
-/// The default character limit of one memory file.
 fn default_letta_max_file_characters() -> usize {
     20_000
 }
 
-/// The default character limit of the always-resident memory.
 fn default_letta_max_core_characters() -> usize {
     65_536
 }
 
-/// The dreaming settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaDreamingConfig {
-    /// Whether dreaming runs.
     #[serde(default)]
     pub enabled: bool,
-    /// What makes it run: `steps`, `compaction`, `scheduled` or `manual`.
     #[serde(default = "default_letta_dream_trigger")]
     pub trigger: String,
-    /// How many assistant steps trigger a dream.
     #[serde(default = "default_letta_dream_interval")]
     pub interval_steps: u32,
-    /// Whether a compaction triggers a dream.
     #[serde(default = "default_true")]
     pub on_compaction: bool,
-    /// Whether a second pass reviews the proposals before they are offered.
     #[serde(default = "default_true")]
     pub review_before_apply: bool,
-    /// The most proposals one run may produce.
     #[serde(default = "default_letta_max_proposals")]
     pub max_proposals: usize,
 }
@@ -6026,35 +5258,27 @@ impl Default for LettaDreamingConfig {
     }
 }
 
-/// The default dream trigger.
 fn default_letta_dream_trigger() -> String {
     "steps".to_string()
 }
 
-/// The default dream interval, in assistant steps.
 fn default_letta_dream_interval() -> u32 {
     20
 }
 
-/// The default number of proposals one dream may make.
 fn default_letta_max_proposals() -> usize {
     16
 }
 
-/// The subagent settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaSubagentConfig {
-    /// The most subagents that may run at once.
     #[serde(default = "default_letta_max_concurrent_subagents")]
     pub max_concurrent: usize,
-    /// The most steps a subagent may take.
     #[serde(default = "default_letta_max_subagent_steps")]
     pub max_steps: u32,
-    /// The most depth a chain of subagents may reach.
     #[serde(default = "default_letta_max_subagent_depth")]
     pub max_depth: u8,
-    /// Whether a subagent may be started in the background.
     #[serde(default = "default_true")]
     pub background: bool,
 }
@@ -6070,32 +5294,25 @@ impl Default for LettaSubagentConfig {
     }
 }
 
-/// The default number of concurrent subagents.
 fn default_letta_max_concurrent_subagents() -> usize {
     4
 }
 
-/// The default number of steps a subagent may take.
 fn default_letta_max_subagent_steps() -> u32 {
     64
 }
 
-/// The default depth of a chain of subagents.
 fn default_letta_max_subagent_depth() -> u8 {
     2
 }
 
-/// The message search settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaSearchConfig {
-    /// Whether messages are indexed for search.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// How many results a search returns.
     #[serde(default = "default_letta_search_limit")]
     pub limit: usize,
-    /// Which halves a search runs: `lexical`, `vector` or `hybrid`.
     #[serde(default = "default_letta_search_mode")]
     pub mode: String,
 }
@@ -6110,27 +5327,19 @@ impl Default for LettaSearchConfig {
     }
 }
 
-/// The default number of search results.
 fn default_letta_search_limit() -> usize {
     20
 }
 
-/// The default search mode.
 fn default_letta_search_mode() -> String {
     "hybrid".to_string()
 }
 
-/// The mod settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaModsConfig {
-    /// Whether mods are loaded.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// The capabilities a mod may hold when it names none.
-    ///
-    /// This is empty by default. A mod that names no capability gets no surface,
-    /// because a mod that did not ask for anything should not get anything.
     #[serde(default)]
     pub allowed_capabilities: Vec<String>,
 }
@@ -6153,16 +5362,10 @@ pub struct MemoryConfig {
     pub embedding_model: Option<String>,
     #[serde(default = "default_retention_days")]
     pub retention_days: u64,
-    /// Optional lifetime overrides keyed by the stable memory type wire name.
-    ///
-    /// A value of zero means the type does not expire automatically. Missing types
-    /// inherit the existing global retention setting, then the built-in type default.
     #[serde(default)]
     pub type_retention_days: BTreeMap<String, u64>,
-    /// Per-type write/capture policy. Missing entries preserve the enabled default.
     #[serde(default)]
     pub type_capture_enabled: BTreeMap<String, bool>,
-    /// Per-type recall policy. Missing entries preserve the enabled default.
     #[serde(default)]
     pub type_retrieval_enabled: BTreeMap<String, bool>,
     #[serde(default)]
@@ -6173,197 +5376,123 @@ pub struct MemoryConfig {
     pub retrieval_limit: usize,
     #[serde(default = "default_memory_context_budget_bytes")]
     pub context_budget_bytes: usize,
-    /// Whether retrieval consults the lexical index, the vector index, or both.
     #[serde(default = "default_true")]
     pub hybrid_search: bool,
-    /// Whether the built-in local embedder is used when no embedding provider is
-    /// configured. The local embedder needs no API key and no network, so hybrid
-    /// retrieval works out of the box.
     #[serde(default = "default_true")]
     pub local_embedder: bool,
-    /// The byte budget of the standing profile that is always in context.
     #[serde(default = "default_memory_parametric_budget_bytes")]
     pub parametric_budget_bytes: usize,
-    /// The byte budget of the stated-preferences block.
     #[serde(default = "default_memory_preference_budget_bytes")]
     pub preference_budget_bytes: usize,
-    /// Whether contradictions between records are detected.
     #[serde(default = "default_true")]
     pub conflict_detection: bool,
-    /// Whether a completed turn is recorded as an episodic memory.
     #[serde(default = "default_true")]
     pub record_episodes: bool,
-    /// Whether the consolidation pipeline may run.
     #[serde(default)]
     pub consolidation_enabled: bool,
-    /// How often the consolidation pipeline may run, in hours.
     #[serde(default = "default_memory_consolidation_interval_hours")]
     pub consolidation_interval_hours: u64,
-    /// The owners whose substrate lifecycle jobs are scheduled. Explicit account
-    /// scheduling (roadmap Wave 5): the pass never enumerates owners from data,
-    /// so a multi-owner deployment lists the owners to maintain here. Defaults
-    /// to the single `local` owner.
     #[serde(default = "default_memory_maintenance_owners")]
     pub maintenance_owners: Vec<String>,
-    /// The maximum number of live records of one type in one scope. Zero is unbounded.
     #[serde(default)]
     pub max_items_per_type: usize,
-    /// The scope the runtime reads and writes agent memory in.
     #[serde(default)]
     pub scope: Option<String>,
-    /// The base URL of the embedding provider. Defaults to the base URL of the
-    /// provider named by `embedding_provider`.
     #[serde(default)]
     pub embedding_base_url: Option<String>,
-    /// The request timeout for an embedding call, in milliseconds.
     #[serde(default = "default_memory_embedding_timeout_ms")]
     pub embedding_timeout_ms: u64,
-    /// Whether a record fades when it is not used.
     #[serde(default = "default_true")]
     pub decay_enabled: bool,
-    /// Whether a model confirms each conflict candidate.
-    ///
-    /// The heuristic detector finds the candidates and the model decides. It costs a
-    /// model call per candidate, so it is off by default.
     #[serde(default)]
     pub model_conflict_detection: bool,
-    /// Whether a conversation is summarized by a model rather than by the extractive
-    /// summarizer.
     #[serde(default)]
     pub model_summarization: bool,
-    /// The cognition superstructure: the bi-temporal knowledge graph, hippocampal
-    /// retrieval, reflection, forgetting, the retrieval bandit, affect, metamemory,
-    /// the swarm blackboard and the sensory/working buffers.
     #[serde(default)]
     pub cognition: CognitionConfig,
 }
 
-/// The cognition superstructure's configuration, under `[memory.cognition]`.
-///
-/// Every pure-Rust subsystem defaults on; every subsystem that needs a model call
-/// defaults off, so the memory layer costs nothing extra out of the box.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CognitionConfig {
-    /// Master switch for the whole superstructure.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// The bi-temporal entity knowledge graph (Zep/Graphiti style).
     #[serde(default = "default_true")]
     pub knowledge_graph: bool,
-    /// HippoRAG-style personalized PageRank retrieval over the graph.
     #[serde(default = "default_true")]
     pub ppr_retrieval: bool,
-    /// Label-propagation communities over the graph.
     #[serde(default = "default_true")]
     pub communities: bool,
-    /// A-MEM style agentic linking and evolution.
     #[serde(default = "default_true")]
     pub zettel: bool,
-    /// Generative-Agents memory-stream scoring on every recall.
     #[serde(default = "default_true")]
     pub stream_scoring: bool,
-    /// The reflection tree, grown by the dream orchestrator.
     #[serde(default)]
     pub reflection: bool,
-    /// Ebbinghaus decay, SM-2 scheduling and capacity eviction.
     #[serde(default = "default_true")]
     pub forgetting: bool,
-    /// The adaptive retrieval bandit (UCB1 over strategies).
     #[serde(default = "default_true")]
     pub bandit: bool,
-    /// Affect state and mood-congruent recall biasing.
     #[serde(default = "default_true")]
     pub affect: bool,
-    /// Metamemory: calibration, known-unknowns, the health report.
     #[serde(default = "default_true")]
     pub metamemory: bool,
-    /// The prospective cue engine.
     #[serde(default = "default_true")]
     pub prospective: bool,
-    /// The swarm blackboard.
     #[serde(default = "default_true")]
     pub blackboard: bool,
-    /// Distilled entity/user/bot/project profiles.
     #[serde(default = "default_true")]
     pub profiles: bool,
-    /// The in-process sensory ring buffer.
     #[serde(default = "default_true")]
     pub sensory: bool,
-    /// The paged working set.
     #[serde(default = "default_true")]
     pub working: bool,
-    /// Generic memory handoffs between agents.
     #[serde(default = "default_true")]
     pub handoff: bool,
-    /// The Voyager-style skill library with ledger-driven promotion.
     #[serde(default = "default_true")]
     pub skills: bool,
-    /// The multi-resolution summary hierarchy.
     #[serde(default = "default_true")]
     pub hierarchy: bool,
-    /// Theory-of-mind models between agents.
     #[serde(default = "default_true")]
     pub tomind: bool,
-    /// Causal chain walks over `causes` edges.
     #[serde(default = "default_true")]
     pub causality: bool,
-    /// Contextual compression of recall blocks.
     #[serde(default = "default_true")]
     pub compress: bool,
-    /// The memory-OS coordinator over the buffers.
     #[serde(default = "default_true")]
     pub memory_os: bool,
-    /// Memory import/export bundles.
     #[serde(default = "default_true")]
     pub portable: bool,
-    /// The sleep-time (dream) orchestrator. Needs model calls for reflection and
-    /// profile distillation; heuristics still run when off or when no model answers.
     #[serde(default)]
     pub dreaming: bool,
-    /// Consecutive successes before a candidate skill is promoted.
     #[serde(default = "default_cognition_skill_promote")]
     pub skill_promote_successes: usize,
-    /// Consecutive failures before a skill is retired.
     #[serde(default = "default_cognition_skill_retire")]
     pub skill_retire_failures: usize,
-    /// The hierarchy window rollup cadence, in hours.
     #[serde(default = "default_cognition_hierarchy_window")]
     pub hierarchy_window_hours: u64,
-    /// The memory-stream recency weight.
     #[serde(default = "default_cognition_w_recency")]
     pub stream_w_recency: f64,
-    /// The memory-stream importance weight.
     #[serde(default = "default_cognition_w_importance")]
     pub stream_w_importance: f64,
-    /// The memory-stream relevance weight.
     #[serde(default = "default_cognition_w_relevance")]
     pub stream_w_relevance: f64,
-    /// The recency half-life, in days.
     #[serde(default = "default_cognition_half_life_days")]
     pub recency_half_life_days: f64,
-    /// The Ebbinghaus stability used before a record has reinforcement history, in days.
     #[serde(default = "default_cognition_stability_days")]
     pub default_stability_days: f64,
-    /// The bandit's exploration constant.
     #[serde(default = "default_cognition_bandit_c")]
     pub bandit_c: f64,
-    /// The mood-congruence recall bias in `[0, 1]`; 0 disables biasing.
     #[serde(default = "default_cognition_affect_bias")]
     pub affect_bias: f64,
-    /// The sensory buffer capacity, in entries.
     #[serde(default = "default_cognition_sensory_capacity")]
     pub sensory_capacity: usize,
-    /// The sensory entries promoted to the working set per turn.
     #[serde(default = "default_cognition_sensory_top_k")]
     pub sensory_top_k: usize,
-    /// The working set's byte budget before spilling.
     #[serde(default = "default_cognition_working_budget_bytes")]
     pub working_budget_bytes: usize,
-    /// Reflections grow when the top-K importance average crosses this threshold.
     #[serde(default = "default_cognition_reflection_threshold")]
     pub reflection_threshold: f64,
-    /// Reflections need at least this many unevidenced episodes since the last one.
     #[serde(default = "default_cognition_reflection_min_episodes")]
     pub reflection_min_episodes: usize,
 }
@@ -6416,10 +5545,6 @@ impl Default for CognitionConfig {
 }
 
 impl MemoryConfig {
-    /// The scope the runtime reads and writes agent memory in.
-    ///
-    /// The scope is the isolation axis: a record in one scope is not visible from
-    /// another, and the runtime only ever reads the workspace scope.
     pub fn scope_name(&self) -> String {
         self.scope
             .clone()
@@ -6461,55 +5586,24 @@ impl Default for MemoryConfig {
     }
 }
 
-/// The permission posture sessions run under.
-///
-/// A mode is the baseline a session runs under: it decides what happens to a call the
-/// operator's rules did not already decide. The settings here say which mode a session
-/// starts in; a mode that widens what the operator's rules allow is ignored here and
-/// needs an explicit flag, because a settings file is a file somebody can drop into a
-/// repository.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PermissionsConfig {
-    /// The mode a session starts in.
-    ///
-    /// One of `default`, `acceptEdits`, `plan`, `auto`, `dontAsk` or
-    /// `bypassPermissions`. `auto` and `bypassPermissions` are refused here and need
-    /// an explicit flag.
     #[serde(default)]
     pub default_mode: Option<String>,
-    /// The risk ceiling the `auto` mode approves unattended.
-    ///
-    /// This is deliberately *not* `security.max_auto_risk`. That setting is the base
-    /// policy's ceiling, and it applies in every mode. The `auto` mode's ceiling is
-    /// the posture of one mode, so an operator can widen it there without widening
-    /// every session.
     #[serde(default)]
     pub auto_max_risk: Option<String>,
 }
 
-/// The cross-session messaging settings.
-///
-/// Two sessions that both run Phoenix can talk to each other. These settings say what
-/// happens to a message that arrives, and whether a message that leaves this machine
-/// needs an explicit approval.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MessagingConfig {
-    /// What a session does with a message it did not ask for: `accept`, `ask` or
-    /// `refuse`.
     #[serde(default = "default_cross_session_inbound")]
     pub cross_session_inbound: String,
-    /// Whether a message that leaves this machine needs an explicit approval.
     #[serde(default)]
     pub isolate_peer_machines: bool,
-    /// How many minutes a held message waits for a human decision.
     #[serde(default)]
     pub dialog_expiry_minutes: Option<u32>,
-    /// This host's machine identifier. The isolation boundary for messaging.
-    ///
-    /// An empty identifier means "this machine", so a single-machine deployment never
-    /// isolates anything by accident.
     #[serde(default)]
     pub machine_id: String,
 }
@@ -6518,12 +5612,10 @@ fn default_cross_session_inbound() -> String {
     "accept".to_string()
 }
 
-/// The default search mode: the chain stops as soon as it has enough results.
 fn default_web_search_mode() -> String {
     "standard".to_string()
 }
 
-/// The default crawl budget: ten pages.
 fn default_web_crawl_max_pages() -> usize {
     10
 }
@@ -6540,11 +5632,6 @@ impl Default for MessagingConfig {
 }
 
 impl Config {
-    /// The session mode the configuration asks for.
-    ///
-    /// The answer is `None` when the configuration names no mode, and `None` also when
-    /// it names a mode that cannot be set from a settings file: the two widening modes
-    /// are refused, and the refusal is reported by the caller rather than hidden here.
     pub fn permissions_default_mode(&self) -> Option<phoenix_security::trust::SessionMode> {
         let raw = self.permissions.default_mode.as_deref()?;
         let mode = phoenix_security::trust::SessionMode::parse(raw)?;
@@ -6554,31 +5641,16 @@ impl Config {
         Some(mode)
     }
 
-    /// The mode the configuration asked for, and whether it may be honoured.
-    ///
-    /// The second half of the answer matters: a configuration that names
-    /// `bypassPermissions` is not the same as a configuration that names nothing, and
-    /// the operator should be told which one they wrote.
     pub fn permissions_default_mode_request(&self) -> Option<phoenix_security::trust::SessionMode> {
         let raw = self.permissions.default_mode.as_deref()?;
         phoenix_security::trust::SessionMode::parse(raw)
     }
 
-    /// The risk ceiling the `auto` mode approves unattended.
-    ///
-    /// `None` means the `auto` mode widens nothing, which is the conservative answer:
-    /// a mode with no ceiling of its own is no more permissive than the base policy.
     pub fn permissions_auto_max_risk(&self) -> Option<phoenix_core::RiskLevel> {
         let raw = self.permissions.auto_max_risk.as_deref()?;
         phoenix_core::RiskLevel::parse(raw)
     }
 
-    /// The cross-session messaging policy.
-    ///
-    /// An unrecognised inbound policy is a configuration error, caught by
-    /// [`Config::validate`] at load time, so the fallback here is only reached when the
-    /// configuration was never validated. The expiry falls back to the trust layer's
-    /// default.
     pub fn messaging_policy(&self) -> phoenix_security::trust::MessagingPolicy {
         let mut policy = phoenix_security::trust::MessagingPolicy::default();
         if let Some(inbound) =
@@ -6603,47 +5675,26 @@ pub struct SecurityConfig {
     pub read_only: bool,
     #[serde(default)]
     pub allow_shell: bool,
-    /// `trusted_local` permits operator-selected commands without OS isolation.
-    /// `os_enforced` requires a detected platform backend and is rejected otherwise.
     #[serde(default)]
     pub process_sandbox: ProcessSandboxMode,
-    /// Containment scope used when `process_sandbox = "os_enforced"` (Codex's `sandbox_mode`).
     #[serde(default)]
     pub sandbox_mode: phoenix_sandbox::SandboxScope,
-    /// Whether sandboxed children may reach the network directly. When an allowlist is
-    /// configured the local proxy is started instead and children are pointed at it.
     #[serde(default = "default_sandbox_network_access")]
     pub sandbox_network_access: bool,
-    /// Extra writable roots on top of `workspace_roots`, the working directory and the temp
-    /// directory.
     #[serde(default)]
     pub sandbox_writable_roots: Vec<PathBuf>,
-    /// Paths sandboxed children may not read (enforced on Linux and macOS; refused on Windows).
     #[serde(default)]
     pub sandbox_deny_read: Vec<PathBuf>,
-    /// Hosts the sandboxed network proxy allows (default deny when set and non-empty).
     #[serde(default)]
     pub sandbox_allowed_hosts: Vec<String>,
-    /// Whether sandboxed children may reach loopback/private destinations through the proxy.
     #[serde(default)]
     pub sandbox_allow_local_binding: bool,
-    /// Whether a write is checked against the format its path names before it reaches the
-    /// disk. On by default: a file that is written with broken syntax is a defect nobody
-    /// sees. JSON and TOML are checked exactly; YAML and Python are reported as not
-    /// checked rather than as a pass.
     #[serde(default = "default_syntax_guard")]
     pub syntax_guard: bool,
-    /// What the specification lint does with a plan it refuses: `warn` reports the finding
-    /// and registers the plan anyway, `refuse` refuses the registration. The default is
-    /// `warn`, because a plan without acceptance criteria is common and the operator
-    /// decides whether it is a problem.
     #[serde(default = "default_plan_lint")]
     pub plan_lint: String,
-    /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
-    /// Apply the backend's syscall filter (Linux: `bwrap --seccomp`). On by default: it is
-    /// the last line of defence when a namespace is escaped or a bind is misconfigured.
     #[serde(default = "default_true")]
     pub sandbox_seccomp: bool,
     #[serde(default)]
@@ -6658,37 +5709,19 @@ pub struct SecurityConfig {
     pub max_auto_risk: String,
     #[serde(default)]
     pub denied_tools: Vec<String>,
-    /// The per-origin gate matrix.
-    ///
-    /// A capability that is not listed is **forbidden at every origin**. That is the
-    /// point: the cost of forgetting to classify a capability is a refusal, not a hole.
-    /// The gate is off by default, because turning it on refuses every capability that
-    /// has not yet been classified.
     #[serde(default)]
     pub gate: GateConfig,
 }
 
-/// The per-origin gate matrix, as configuration.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GateConfig {
-    /// Whether the gate is active.
     #[serde(default)]
     pub enabled: bool,
-    /// The requirement for each capability, keyed by capability and then by origin.
-    ///
-    /// ```toml
-    /// [security.gate.capabilities.memory_read]
-    /// loop_run = "ungated"
-    /// product = "ungated"
-    /// automation = "ask"
-    /// ```
     #[serde(default)]
     pub capabilities: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for SecurityConfig {
-    /// Must match the serde defaults above; `sandbox_network_access` defaults to `true`
-    /// (Codex keeps network restricted by default; Phoenix documents this divergence).
     fn default() -> Self {
         Self {
             workspace_roots: Vec::new(),
@@ -6724,16 +5757,10 @@ pub struct ObservabilityConfig {
     pub log_format: String,
     #[serde(default = "default_metrics_interval_sec")]
     pub metrics_interval_sec: u64,
-    /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
     #[serde(default)]
     pub otlp_endpoint: String,
-    /// Record the provider traffic in a redacted debug capture.
-    ///
-    /// Off by default: a capture writes provider payloads to disk. Everything it writes is
-    /// redacted, so it never holds a credential.
     #[serde(default)]
     pub capture_provider_traffic: bool,
-    /// Where the captures are written.
     #[serde(default = "default_capture_dir")]
     pub capture_dir: String,
 }
@@ -6781,8 +5808,6 @@ impl Default for PythonConfig {
     }
 }
 
-/// A trusted, bounded command used to measure one configured task acceptance criterion.
-/// The command is host configuration and is executed without a shell inside the workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationRecipeConfig {
@@ -6804,84 +5829,49 @@ pub struct OrchestratorConfig {
     pub max_concurrency: usize,
     #[serde(default)]
     pub enable_subagents: bool,
-    /// Maximum nested model-invoked delegation edges. Zero disables delegation tools.
     #[serde(default = "default_delegation_depth")]
     pub max_delegation_depth: u8,
-    /// The model a delegated child uses when its bot has no model of its own. This names a
-    /// `[[models]]` entry, so the provider comes with it.
     #[serde(default)]
     pub subagent_model: Option<String>,
-    /// The provider a delegated child uses when its bot has no model of its own. When
-    /// `subagent_model` is unset, the first configured model served by this provider is used.
     #[serde(default)]
     pub subagent_provider: Option<String>,
-    /// How often a delegated child writes an `agent.heartbeat` event while it works. Zero
-    /// disables heartbeats. A heartbeat is separate from progress notes, so a long task can
-    /// keep signalling that it is alive after the progress budget is spent.
     #[serde(default = "default_heartbeat_seconds")]
     pub heartbeat_seconds: u64,
-    /// Run each delegated child in its own detached git worktree. The child's filesystem tools
-    /// are re-rooted there, so its edits cannot race the parent. The worktree is kept for the
-    /// parent to inspect or merge. Off by default; the workspace must be a git repository.
     #[serde(default)]
     pub delegation_worktree: bool,
-    /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
-    /// Run a guardian review before a task is marked complete.
     #[serde(default)]
     pub guardian: bool,
-    /// Trusted, shell-free commands that measure exact acceptance criteria after task work.
     #[serde(default)]
     pub verification_recipes: Vec<VerificationRecipeConfig>,
-    /// Terminal interface settings (theme and key bindings).
     #[serde(default)]
     pub tui: TuiConfig,
 }
 
-/// Goal-driven autopilot settings.
-///
-/// When enabled, the goal engine takes enrolled goals through recon, planning,
-/// staffing and supervised execution on its own. It never widens tool or
-/// permission surfaces: staffing only picks roles, models and bot metadata,
-/// and every loop below is bounded so an unachievable goal cannot spin forever.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutonomyConfig {
-    /// Run the goal engine at all. Off by default; an installation that never
-    /// asked for autonomous orchestration must not get one.
     #[serde(default)]
     pub enabled: bool,
-    /// `supervised` plans and staffs but leaves goal activation to the
-    /// operator; `autonomous` activates planned goals itself.
     #[serde(default = "default_autonomy_mode")]
     pub mode: String,
-    /// How often the supervision loop observes its goals.
     #[serde(default = "default_autonomy_tick_seconds")]
     pub tick_seconds: u64,
-    /// How many goals the engine drives at once.
     #[serde(default = "default_autonomy_max_goals")]
     pub max_goals_in_flight: usize,
-    /// Reuse and create bots, then start a swarm for each planned goal.
     #[serde(default = "default_true")]
     pub auto_staff: bool,
-    /// The most bots one goal may create. Reused bots do not count.
     #[serde(default = "default_autonomy_max_bots")]
     pub max_bots_per_goal: usize,
-    /// The recon turn may use live web research tools.
     #[serde(default = "default_true")]
     pub allow_web_research: bool,
-    /// Rotate strategy (repair tasks, alternate roles) when tasks exhaust
-    /// their attempts.
     #[serde(default = "default_true")]
     pub allow_replan: bool,
-    /// How many repair rounds one goal may have before it is failed.
     #[serde(default = "default_autonomy_max_replans")]
     pub max_replans_per_goal: u32,
-    /// The most repair tasks one repair round may add.
     #[serde(default = "default_autonomy_max_repair_tasks")]
     pub max_repair_tasks_per_replan: usize,
-    /// How many supervision ticks without worker progress count as stalled.
     #[serde(default = "default_autonomy_stalled_ticks")]
     pub stalled_ticks_before_flag: u32,
 }
@@ -6932,75 +5922,42 @@ fn default_autonomy_stalled_ticks() -> u32 {
     8
 }
 
-/// Delegation v3: the backend registry's configuration surface.
-///
-/// The shape follows Hermes Agent's `delegation` config section. `backend` names the
-/// delegation provider every `delegate_task` call routes through (`default` when
-/// blank); `backends` holds one free-form settings block per named backend, owned
-/// entirely by that backend's provider — Phoenix stores it and hands it over, and
-/// never interprets its contents. The remaining keys are the per-child execution
-/// knobs the resolved route may override per task.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegationConfig {
-    /// The named backend `delegate_task` routes through. Blank means `default`.
     #[serde(default)]
     pub backend: String,
-    /// Per-backend settings blocks: `delegation.backends.<name>`. The shape is owned
-    /// by that backend's provider, not by Phoenix.
     #[serde(default)]
     pub backends: std::collections::BTreeMap<String, toml::Value>,
-    /// The model a routed child runs on when neither the bot nor the route names one.
     #[serde(default)]
     pub model: Option<String>,
-    /// The provider a routed child runs on when neither the bot nor the route names one.
     #[serde(default)]
     pub provider: Option<String>,
-    /// Providers a routed child falls back to, in order. `None` inherits nothing; an
-    /// explicit empty list disables fallback for routes that do not name their own.
     #[serde(default)]
     pub fallback_providers: Option<Vec<String>>,
-    /// A direct endpoint override. Phoenix refuses routes that set it: children are
-    /// routed through configured `[[models]]` entries, not ad-hoc endpoints.
     #[serde(default)]
     pub base_url: Option<String>,
-    /// A credential for the direct endpoint override. Refused like `base_url`.
     #[serde(default)]
     pub api_key: Option<String>,
-    /// Per-request body overrides merged over the request a child sends.
     #[serde(default)]
     pub request_overrides: std::collections::BTreeMap<String, serde_json::Value>,
-    /// The reasoning effort routed children use: `minimal`, `low`, `medium`, `high`,
-    /// `xhigh`, `max`, `ultra`, or `none` to disable. Blank inherits the parent.
     #[serde(default)]
     pub reasoning_effort: String,
-    /// The iteration budget per delegated child (Hermes default 250).
     #[serde(default = "default_delegation_max_iterations")]
     pub max_iterations: u32,
-    /// The summary budget per delegated child, in characters (Hermes default 24,000).
     #[serde(default = "default_delegation_max_summary_chars")]
     pub max_summary_chars: usize,
-    /// The wall-clock budget per delegated child in seconds. Zero disables it; a set
-    /// value is floored at 30 seconds.
     #[serde(default)]
     pub child_timeout_seconds: u64,
-    /// How many delegated children may run at once (Hermes default 10).
     #[serde(default = "default_delegation_max_children")]
     pub max_concurrent_children: usize,
-    /// Maximum characters retained for one durable batch item result.
     #[serde(default = "default_batch_max_result_chars")]
     pub batch_max_result_chars: usize,
-    /// Maximum execution attempts for one durable batch item, including reclaims
-    /// after an expired worker lease.
     #[serde(default = "default_batch_max_attempts")]
     pub batch_max_attempts: usize,
-    /// Characters returned in batch-item list responses as the result preview.
     #[serde(default = "default_batch_result_preview_chars")]
     pub batch_result_preview_chars: usize,
-    /// How deep a delegation chain a child may start (Hermes default 1).
     #[serde(default = "default_delegation_max_spawn_depth")]
     pub max_spawn_depth: u8,
-    /// Children a single `delegate_task` call may start; zero is unlimited (Hermes
-    /// default 2).
     #[serde(default = "default_delegation_oneshot_children")]
     pub oneshot_max_children: usize,
 }
@@ -7031,7 +5988,6 @@ impl Default for DelegationConfig {
 }
 
 impl DelegationConfig {
-    /// The configured backend name, normalized: blank becomes `default`.
     pub fn configured_backend(&self) -> &str {
         let name = self.backend.trim();
         if name.is_empty() {
@@ -7042,13 +5998,10 @@ impl DelegationConfig {
     }
 }
 
-/// The name of the bundled default delegation backend.
 pub const DEFAULT_DELEGATION_BACKEND: &str = "default";
 
-/// A backend name must be a short lowercase slug, so it can be a config key.
 pub const DELEGATION_BACKEND_NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,63}$";
 
-/// Whether a backend name matches the slug pattern every registered backend uses.
 pub fn is_valid_delegation_backend_name(name: &str) -> bool {
     let mut characters = name.chars();
     match characters.next() {
@@ -7090,14 +6043,11 @@ fn default_delegation_oneshot_children() -> usize {
     2
 }
 
-/// The terminal interface settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TuiConfig {
-    /// The colour theme: `default`, `mono` or `night`.
     #[serde(default = "default_tui_theme")]
     pub theme: String,
-    /// Key bindings as `action = "binding"` pairs.
     #[serde(default)]
     pub keymap: std::collections::BTreeMap<String, String>,
 }
@@ -7129,7 +6079,6 @@ impl Default for OrchestratorConfig {
     }
 }
 
-// Defaults
 fn default_verification_timeout_ms() -> u64 {
     120_000
 }
@@ -7388,7 +6337,6 @@ fn default_tui_theme() -> String {
     "default".into()
 }
 
-/// Errors raised during configuration loading.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("no configuration file found; searched {0:?}")]
@@ -7411,7 +6359,6 @@ pub struct ValidationError {
 mod tests {
     use super::*;
 
-    /// A valid host fixture for tests that are unrelated to model configuration.
     fn configured_host() -> Config {
         let mut config = Config::default();
         config.providers.push(ProviderConfig {
@@ -7622,8 +6569,6 @@ mod tests {
     fn an_unrecognised_permission_mode_is_a_configuration_error() {
         let mut config = Config::default();
         config.permissions.default_mode = Some("something_new".into());
-        // A name the trust layer does not know is refused rather than silently
-        // falling back to the conservative mode.
         let errors = config.validate();
         assert!(
             errors
@@ -7637,8 +6582,6 @@ mod tests {
     fn a_widening_mode_is_read_but_not_honoured() {
         let mut config = Config::default();
         config.permissions.default_mode = Some("bypassPermissions".into());
-        // The name is valid, so the posture is not a configuration error; it is simply
-        // not honoured, because a settings file may not widen what the rules allow.
         assert!(
             !config
                 .validate()
@@ -7691,7 +6634,6 @@ mod tests {
         assert_eq!(archive.window_span, 10);
         assert_eq!(archive.max_windows, 5);
         assert_eq!(archive.lineage_windows, 3);
-        // The settings the file did not name keep their defaults.
         assert!(archive.enabled);
         assert!(archive.retrieve_enabled);
     }
@@ -7703,7 +6645,6 @@ mod tests {
         assert!(archive.retrieve_enabled);
         assert!(archive.window_span > 0);
         assert!(archive.max_windows > 0);
-        // The lineage cannot name more windows than the archive keeps.
         assert!(archive.lineage_windows <= archive.max_windows);
     }
 
@@ -7729,7 +6670,6 @@ mod tests {
         assert_eq!(config.evolution.eval_dataset_size, 20);
         assert!(config.evolution.require_approval);
         assert!(!config.evolution.allow_session_history);
-        // The default configuration is valid.
         assert!(config.validate().is_empty());
     }
 
@@ -7801,8 +6741,6 @@ mod tests {
             iterations = 3
             iteration = 3
         "#;
-        // The section denies unknown fields, so a typo is a load error rather than a
-        // silently ignored setting.
         assert!(toml::from_str::<Config>(raw).is_err());
     }
 
@@ -7848,7 +6786,6 @@ mod tests {
             defaults.python.startup_timeout_ms
         );
 
-        // A present-but-empty section must produce the same values as a missing one.
         let empty_sections: Config = toml::from_str(&format!(
             "{raw}\n[server]\n[tools]\n[agent]\n[observability]\n[python]\n"
         ))
@@ -8071,8 +7008,6 @@ api_token = "a-long-test-token-value"
             .iter()
             .any(|error| error.message.contains("fall back to itself")));
 
-        // A non-empty list without an explicit mode keeps the historical configured
-        // behaviour; an empty list is disabled.
         let mut secondary = config.models[0].clone();
         secondary.id = "secondary".into();
         config.models.push(secondary);
@@ -8101,8 +7036,6 @@ api_token = "a-long-test-token-value"
 
     #[test]
     fn shipped_example_config_parses_and_validates() {
-        // The example references env:OPENAI_API_KEY; supply a placeholder so deserialization
-        // exercises the same secret path as a configured deployment.
         std::env::set_var("OPENAI_API_KEY", "phoenix-test-api-key");
         let raw = include_str!("../../../phoenix.toml.example");
         let config: Config = toml::from_str(raw).unwrap();
@@ -8230,11 +7163,9 @@ read_only = true
         };
         let config = Config::from_toml_layers(path, base, &options).unwrap();
         assert_eq!(config.default_model.as_deref(), Some("fast-model"));
-        // The override wins over the profile layer, which wins over the base document.
         assert!(!config.security.read_only);
         assert_eq!(config.providers.len(), 1);
 
-        // An unknown profile is an error, not a silent no-op.
         let options = ConfigLoadOptions {
             profile: Some("missing".into()),
             ..ConfigLoadOptions::default()
@@ -8254,7 +7185,6 @@ read_only = true
         let config = Config::from_toml_layers(path, base, &options).unwrap();
         assert!(!config.security.read_only);
 
-        // A bare word is a literal string; a quoted one is a string too.
         let options = ConfigLoadOptions {
             overrides: vec!["default_model=my-model".into()],
             ..ConfigLoadOptions::default()
@@ -8262,7 +7192,6 @@ read_only = true
         let config = Config::from_toml_layers(path, base, &options).unwrap();
         assert_eq!(config.default_model.as_deref(), Some("my-model"));
 
-        // An unknown top-level key is rejected with the recognized key list.
         let options = ConfigLoadOptions {
             overrides: vec!["nonsense=1".into()],
             ..ConfigLoadOptions::default()
@@ -8270,7 +7199,6 @@ read_only = true
         let error = Config::from_toml_layers(path, base, &options).unwrap_err();
         assert!(error.to_string().contains("nonsense"));
 
-        // A missing `=` is a clear error.
         let options = ConfigLoadOptions {
             overrides: vec!["security.read_only".into()],
             ..ConfigLoadOptions::default()
@@ -8552,8 +7480,6 @@ read_only = true
         assert_eq!(errors[0].path, "mystery_section");
         assert!(errors[0].message.contains("strict mode"));
 
-        // `default_model` must not be misreported even though a default Config omits it when
-        // serializing (skip_serializing_if).
         let raw = "default_model = \"m\"\n[security]\nread_only = true\n";
         Config::reject_unknown_top_level_keys(&path, raw).expect("known keys are accepted");
     }
@@ -8603,8 +7529,6 @@ read_only = true
         );
     }
 
-    // Each test uses its own variable: tests run in parallel and environment variables are
-    // process-wide.
     const LLM_TEST_KEY: &str = "PHOENIX_TEST_LLM_API_KEY_7C1F";
     const LLM_FLAT_TEST_KEY: &str = "PHOENIX_TEST_LLM_FLAT_KEY_3A9D";
 
@@ -8688,7 +7612,6 @@ profiles:
         assert!(capabilities.image_input.is_supported());
         assert!(capabilities.tool_calling.is_supported());
         assert_eq!(model.pricing.input_per_million, 0.15);
-        // The profile only overrides the input price; the inherited output price survives.
         assert_eq!(model.pricing.output_per_million, 0.60);
 
         assert!(config.tools.vision);
@@ -8716,7 +7639,6 @@ models:
 "#,
         );
         let mut options = ConfigLoadOptions::default();
-        // The helper writes a `profile = "fast"` line; a flat document has no profiles.
         let phoenix = phoenix.replace("profile = \"fast\"\n", "");
         options.profile = None;
         let config = Config::from_toml_layers(&path, &phoenix, &options).unwrap();
@@ -8776,7 +7698,6 @@ models:
             config.memory.embedding_model.as_deref(),
             Some("text-embedding-3-small")
         );
-        // The local embedder stays the fallback if the remote provider cannot be built.
     }
 
     #[test]

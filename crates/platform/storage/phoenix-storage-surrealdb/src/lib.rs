@@ -1,15 +1,4 @@
-//! Phoenix persistence: contracts, records, native repositories, connection, schema, and recovery.
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]
-//!
-//! SurrealDB supplies this crate's runtime datastore. Consumers share repository
-//! dependencies from `SurrealRepositories`; storage never imports service crates.
-//! The compatibility facade is transitional, and remaining parity gaps are explicit.
-//!
-//! The former `phoenix-persistence`, `phoenix-checkpoint`, `phoenix-attachment-store`,
-//! `phoenix-artifact` and `phoenix-continuity` crates now live here as the
-//! [`persistence`], [`checkpoint`], [`attachment_store`], [`artifact`] and
-//! [`continuity`] modules (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #6);
-//! the old crate names remain as compatibility shims.
 
 pub mod artifact;
 pub mod attachment_store;
@@ -20,7 +9,6 @@ pub mod checkpoint;
 pub mod company_project_recall;
 pub mod config;
 pub mod connection;
-/// Stable public name for the shared connection layer.
 pub use connection as engine;
 pub mod continuity;
 pub mod error;
@@ -116,7 +104,6 @@ pub use repositories::workflow_repository::SurrealWorkflowRepository;
 pub use repositories::worktree::SurrealWorktreeRepository;
 pub use runtime::SurrealRepositories;
 
-/// The version of the engine this crate is written against.
 pub const ENGINE_VERSION: &str = "4.0.0";
 
 pub mod compat;
@@ -124,15 +111,11 @@ pub mod contracts;
 pub mod repositories;
 pub use contracts::*;
 
-// The one-query hybrid recall (`src/recall.rs`, integration plan §4 Play 1 + Play 7).
-// Re-exported under distinct names because `repositories::memory` already owns the
-// unqualified `RecallQuery`/`RecallHit` names for the RRF recall.
 pub use recall::{
     recall_hybrid, RecallHit as HybridRecallHit, RecallQuery as HybridRecallQuery,
     RecallWeights as HybridRecallWeights,
 };
 
-// Unambiguous public native module paths remain available during caller migration.
 pub use repositories::{
     automation, autopilot_repository, batch_repository, conversation, core, effects_repository,
     file_intents, graph_repository, job_repository, memory, proactive_repository,

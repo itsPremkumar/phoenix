@@ -1,18 +1,3 @@
-//! SurrealDB-backed implementation of the [`SwarmStore`] trait.
-//!
-//! SurrealDB understands `serde` natively, so the [`crate::types`] structures are stored
-//! as records directly (no JSON-column encoding needed). Records are keyed as
-//! `table:<id>` and the SurrealQL `UPSERT`/`UPDATE ... RETURN AFTER` statements give us
-//! idempotent writes and atomic compare-and-set respectively.
-//!
-//! Atomicity:
-//! * `claim_lease` issues an `UPDATE ... WHERE state = 'available' RETURN AFTER`; SurrealDB
-//!   applies record updates atomically, so if the filter matches zero rows (another worker
-//!   already claimed/reassigned) we observe an empty result and return
-//!   [`SwarmError::ClaimRaceLost`].
-//! * `append_event` computes the next `seq` as `max(seq) + 1` inside a `BEGIN/COMMIT`
-//!   transaction and persists before returning, satisfying the strictly-increasing contract.
-
 #![cfg(feature = "surrealdb")]
 
 use async_trait::async_trait;
@@ -34,12 +19,8 @@ struct SchemaVersionRecord {
     version: u32,
 }
 
-/// A SurrealDB-backed durable store, generic over the engine (`Db` in-memory by default,
-/// `Ws` for a remote endpoint).
 pub struct SurrealSwarmStore {
     db: Surreal<Any>,
-    /// Prefix used only when the store is sharing Phoenix's primary database.
-    /// Standalone legacy stores retain their original record names.
     table_prefix: &'static str,
 }
 
@@ -59,12 +40,10 @@ impl std::fmt::Debug for SurrealSwarmStore {
     }
 }
 
-/// Map a native SurrealDB error into [`SwarmError::Surreal`].
 fn surr(e: surrealdb::Error) -> SwarmError {
     SwarmError::Surreal(e.to_string())
 }
 
-/// Run a query and collect its first result set.
 async fn many<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Vec<T>> {
@@ -73,14 +52,12 @@ async fn many<T: DeserializeOwned + SurrealValue>(
     Ok(v)
 }
 
-/// Run a query and return at most one row.
 async fn one<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Option<T>> {
     Ok(many::<T>(resp).await?.into_iter().next())
 }
 
-/// Idempotent create-or-replace of a single record under `table:<id>`.
 async fn upsert<T: Serialize + Clone + SurrealValue>(
     db: &Surreal<Any>,
     table: &str,
@@ -99,9 +76,6 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 }
 
 impl SurrealSwarmStore {
-    /// Connect to an in-memory SurrealDB store (the documented development path). When
-    /// `endpoint` is `None` this uses the local `Db` engine; a remote endpoint is served
-    /// by [`SurrealSwarmStore::<Ws>::connect_remote`].
     pub async fn connect(endpoint: Option<&str>, namespace: &str) -> Result<Self> {
         if endpoint.is_some() {
             return Self::connect_remote(endpoint.unwrap(), namespace).await;
@@ -117,7 +91,6 @@ impl SurrealSwarmStore {
         })
     }
 
-    /// Connect to a remote SurrealDB server over WebSocket.
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<SurrealSwarmStore> {
         let db = surrealdb::engine::any::connect(endpoint)
             .await
@@ -132,11 +105,6 @@ impl SurrealSwarmStore {
 }
 
 impl SurrealSwarmStore {
-    /// Build the swarm adapter over an already-selected SurrealDB database handle.
-    ///
-    /// Phoenix's primary storage composition owns database connection, namespace and
-    /// database selection. This constructor deliberately performs none of those actions;
-    /// it shares that configured handle and stores swarm records in the same primary DB.
     pub fn from_shared_database(db: Surreal<Any>) -> Self {
         Self {
             db,
@@ -145,14 +113,11 @@ impl SurrealSwarmStore {
     }
 }
 
-/// The SwarmStore implementation, shared verbatim across engine types via a macro.
 macro_rules! impl_swarm_store_for {
     ($engine:ty) => {
         #[async_trait]
         impl SwarmStore for SurrealSwarmStore {
             async fn migrate(&self) -> Result<()> {
-                // Tables are lazily created on first write; we still define them (and a few
-                // lookup indexes) idempotently so the schema is explicit.
                 let credential = self.table("credential");
                 let session = self.table("session");
                 let lease = self.table("task_lease");
@@ -161,9 +126,6 @@ macro_rules! impl_swarm_store_for {
                 let schema_version = self.table("schema_version");
                 let note = self.table("note");
                 let proposal = self.table("proposal");
-                // Define the tiny metadata table first, then refuse a newer revision
-                // before touching the domain schema. A missing marker is an older legacy
-                // database and remains eligible for additive setup.
                 let response = self
                     .db
                     .query(format!("DEFINE TABLE IF NOT EXISTS {schema_version} SCHEMALESS;"))
@@ -202,14 +164,9 @@ macro_rules! impl_swarm_store_for {
                     format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {proposal} FIELDS swarm_id;", self.index("prop_swarm")),
                 ];
                 for s in stmts {
-                    // Do not report the storage plugin as active when schema setup failed.
-                    // `IF NOT EXISTS` makes these definitions safe to retry during recovery.
                     let mut response = self.db.query(s).await.map_err(surr)?;
                     response.check().map_err(surr)?;
                 }
-                // Publish the revision only after the idempotent table/index setup
-                // succeeded. Use a prefixed record so shared-database tenants cannot
-                // overwrite Phoenix's other migration ledgers.
                 let version_statement = format!(
                     "UPSERT {schema_version}:current CONTENT {{ version: {}, applied_at: time::now() }}",
                     crate::storage::migrate::CURRENT_SCHEMA_VERSION,
@@ -218,8 +175,6 @@ macro_rules! impl_swarm_store_for {
                 response.check().map_err(surr)?;
                 Ok(())
             }
-
-            // --- Credentials -----------------------------------------------
 
             async fn put_credential(&self, c: &Credential) -> Result<()> {
                 upsert(&self.db, &self.table("credential"), &c.id, c).await
@@ -255,8 +210,6 @@ macro_rules! impl_swarm_store_for {
                 }
                 Ok(())
             }
-
-            // --- Sessions ---------------------------------------------------
 
             async fn put_session(&self, s: &WorkerSession) -> Result<()> {
                 upsert(&self.db, &self.table("session"), &s.session_id, s).await
@@ -304,8 +257,6 @@ macro_rules! impl_swarm_store_for {
                     .map_err(surr)?;
                 one::<WorkerSession>(resp).await
             }
-
-            // --- Leases -----------------------------------------------------
 
             async fn put_lease(&self, l: &TaskLease) -> Result<()> {
                 upsert(&self.db, &self.table("task_lease"), &l.lease_id, l).await
@@ -450,8 +401,6 @@ macro_rules! impl_swarm_store_for {
                 many::<TaskLease>(resp).await
             }
 
-            // --- Messaging --------------------------------------------------
-
             async fn append_message(&self, m: &PeerMessage) -> Result<()> {
                 upsert(&self.db, &self.table("message"), &m.id, m).await
             }
@@ -504,8 +453,6 @@ macro_rules! impl_swarm_store_for {
                     .map_err(surr)?;
                 many::<PeerMessage>(resp).await
             }
-
-            // --- Event log --------------------------------------------------
 
             async fn append_event(&self, e: &SwarmEvent) -> Result<EventSeq> {
                 let mut resp = self
@@ -573,8 +520,6 @@ macro_rules! impl_swarm_store_for {
                 Ok(v.into_iter().next().unwrap_or(0))
             }
 
-            // --- Shared context (blackboard) --------------------------------
-
             async fn append_note(&self, n: &BlackboardNote) -> Result<()> {
                 upsert(&self.db, &self.table("note"), &n.id, n).await
             }
@@ -608,8 +553,6 @@ macro_rules! impl_swarm_store_for {
                     .map(|n| (n.id, n.supersedes))
                     .collect())
             }
-
-            // --- Planning ---------------------------------------------------
 
             async fn put_proposal(&self, p: &PlanProposal) -> Result<()> {
                 upsert(&self.db, &self.table("proposal"), &p.id, p).await

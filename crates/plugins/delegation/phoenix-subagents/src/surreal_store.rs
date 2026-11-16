@@ -1,18 +1,3 @@
-//! The SurrealDB-backed run store (feature `surreal`).
-//!
-//! The subagent domain's durable entities — parent-child runs, results,
-//! verdicts and lineage — live in the primary SurrealDB database as
-//! `phoenix_subagent_run` records, next to runs, tasks and swarms. This adapter
-//! owns the subagent run and append-only journal tables: it opens the engine
-//! the caller gives it, defines additive schema idempotently at activation, and implements
-//! [`SubagentRunStore`] over SurrealQL.
-//!
-//! Records cross the boundary as `serde_json::Value` — the same serde shapes
-//! the in-memory store persists — so a record written by one store reads
-//! identically from the other and the wire format never forks. (SDK 3.x binds
-//! variables through `SurrealValue`; `serde_json::Value` implements it, which
-//! keeps the domain types free of storage concerns.)
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -31,17 +16,12 @@ const EVENT_TABLE: &str = "phoenix_subagent_event";
 const NAMESPACE: &str = "phoenix";
 const DATABASE: &str = "phoenix";
 
-/// The SurrealDB run store. Construct with [`SurrealSubagentStore::connect`]
-/// (a SurrealQL endpoint such as `memory` or `surrealkv://path`) or
-/// [`SurrealSubagentStore::wrap`] over an already-open client.
 pub struct SurrealSubagentStore {
     db: Surreal<Any>,
     scope: Option<String>,
 }
 
 impl SurrealSubagentStore {
-    /// Open (or attach to) the datastore at `endpoint` — `memory` for tests and
-    /// tools, `surrealkv://<path>` for a durable file.
     pub async fn connect(endpoint: &str) -> SubagentResult<Self> {
         let db: Surreal<Any> = surrealdb::engine::any::connect(endpoint)
             .await
@@ -53,23 +33,14 @@ impl SurrealSubagentStore {
         Ok(Self { db, scope: None })
     }
 
-    /// Wrap an already-open client. The namespace/database must already be
-    /// selected by the caller.
     pub fn wrap(db: Surreal<Any>) -> Self {
         Self { db, scope: None }
     }
 
-    /// Wrap the Phoenix host's primary database handle. Same as [`Self::wrap`];
-    /// the name states the intent: the subagent table lives in the one primary
-    /// database, never in a side store.
     pub fn from_primary_database(db: Surreal<Any>) -> Self {
         Self::wrap(db)
     }
 
-    /// Define the run and event journal schema. Additive and idempotent; the
-    /// storage plugin runs it at activation so a fresh database is ready
-    /// before any spawn. The journal cursor is stored separately so older
-    /// serialized run records remain readable by compatible binaries.
     pub async fn migrate(&self) -> SubagentResult<()> {
         self.execute(
             "DEFINE INDEX IF NOT EXISTS phoenix_subagent_run_parent ON TABLE phoenix_subagent_run FIELDS parent_run_id;
@@ -93,8 +64,6 @@ impl SurrealSubagentStore {
         .await
     }
 
-    /// The durable, append-only lifecycle journal over this store's database
-    /// handle and owner scope.
     pub fn event_sink(&self) -> Arc<SurrealSubagentEventSink> {
         Arc::new(SurrealSubagentEventSink {
             db: self.db.clone(),
@@ -102,13 +71,10 @@ impl SurrealSubagentStore {
         })
     }
 
-    /// The record id for one run: the run id *is* the row id, so the same run
-    /// is the same row across restarts.
     fn rid(run_id: &str) -> RecordId {
         RecordId::new(TABLE, run_id.to_string())
     }
 
-    /// Run one query with bound variables and decode one result set as JSON.
     async fn query_rows(
         &self,
         sql: String,
@@ -134,7 +100,6 @@ impl SurrealSubagentStore {
         response.take(0).map_err(surreal_failure)
     }
 
-    /// Run one mutation query, checking for errors but discarding results.
     async fn execute(
         &self,
         sql: &str,
@@ -152,10 +117,7 @@ impl SurrealSubagentStore {
         Ok(())
     }
 
-    /// Decode one JSON row into a record, rejecting scope-invisible rows.
     fn decode(&self, mut row: serde_json::Value) -> SubagentResult<Option<SubagentRunRecord>> {
-        // SurrealDB stamps its record pointer as "id" on every row; the domain
-        // record's identity is run_id, so the engine's field is dropped here.
         if let Some(object) = row.as_object_mut() {
             object.remove("id");
         }
@@ -176,7 +138,6 @@ impl SurrealSubagentStore {
             .collect()
     }
 
-    /// The fetch-one query every read shares.
     async fn fetch(&self, run_id: &str) -> SubagentResult<Option<SubagentRunRecord>> {
         let rows = self
             .query_rows(
@@ -190,7 +151,6 @@ impl SurrealSubagentStore {
         }
     }
 
-    /// Apply a single statement mutation and return the row it changed.
     async fn mutate_one(
         &self,
         run_id: &str,
@@ -210,8 +170,6 @@ impl SurrealSubagentStore {
     }
 }
 
-/// SurrealDB-backed lifecycle journal. A run's sequence increment and event
-/// insert commit in one transaction, so failed inserts leave no sequence gap.
 #[derive(Clone)]
 pub struct SurrealSubagentEventSink {
     db: Surreal<Any>,
@@ -219,12 +177,10 @@ pub struct SurrealSubagentEventSink {
 }
 
 impl SurrealSubagentEventSink {
-    /// A journal over the already selected primary Phoenix database.
     pub fn from_primary_database(db: Surreal<Any>) -> Self {
         Self { db, scope: None }
     }
 
-    /// A journal restricted to one durable record owner.
     pub fn scoped_to(&self, owner: &str) -> Self {
         Self {
             db: self.db.clone(),
@@ -373,9 +329,6 @@ impl SubagentRunStore for SurrealSubagentStore {
         next: SubagentState,
         error: Option<&str>,
     ) -> SubagentResult<SubagentRunRecord> {
-        // Validate the domain transition first, then compare-and-set against
-        // the state observed by this read. Concurrent state changes cannot
-        // overwrite one another.
         let record = self
             .fetch(run_id)
             .await?
@@ -548,7 +501,6 @@ impl SubagentRunStore for SurrealSubagentStore {
     }
 }
 
-/// The states that hold budget slots, for the live queries.
 fn live_states() -> Vec<&'static str> {
     [
         SubagentState::Created,
@@ -564,7 +516,6 @@ fn live_states() -> Vec<&'static str> {
     .collect()
 }
 
-/// The states a resume may pick up, for the resumable queries.
 fn resumable_states() -> Vec<&'static str> {
     [
         SubagentState::Completed,

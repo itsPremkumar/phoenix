@@ -1,5 +1,3 @@
-//! SurrealDB Repository Implementation for Phoenix Superagent.
-
 use chrono::Utc;
 use phoenix_storage_surrealdb::engine::{value, Param};
 use phoenix_storage_surrealdb::SurrealEngine;
@@ -22,28 +20,15 @@ fn parse_rows<T: serde::de::DeserializeOwned>(
 ) -> SuperagentResult<Vec<T>> {
     let mut results = Vec::with_capacity(values.len());
     for val in values {
-        // The SDK's total `Value -> JSON` conversion: record ids and datetimes
-        // become plain strings. (`serde_json::to_value(&val)` would instead
-        // produce the SDK's internally-tagged enum shape, which no domain
-        // struct deserializes from.)
         let mut json_val = val.into_json_value();
         let logical_id = json_val
             .get("logical_id")
             .and_then(Value::as_str)
             .map(str::to_string);
-        // Record ids decode as `table:key`; the domain structs carry the bare
-        // key. Table names never contain `:`, so stripping up to the first
-        // colon restores the key the writer used (keys may themselves contain
-        // colons, e.g. `issue:42`).
         if let Some(id) = json_val.get_mut("id") {
             if let serde_json::Value::String(id) = id {
                 if let Some(pos) = id.find(':') {
                     let mut key = id[pos + 1..].to_string();
-                    // The SDK renders escaped record keys wrapped in
-                    // backticks (hyphenated UUID keys and keys containing
-                    // `:` both come back as `table:`key``); the writers used
-                    // the bare key, so unwrap it. (`⟨...⟩` is the other
-                    // SurrealDB escaping form — handled the same way.)
                     for (open, close) in [('`', '`'), ('\u{27E8}', '\u{27E9}')] {
                         if let Some(unwrapped) =
                             key.strip_prefix(open).and_then(|s| s.strip_suffix(close))
@@ -64,111 +49,58 @@ fn parse_rows<T: serde::de::DeserializeOwned>(
     Ok(results)
 }
 
-// ---------------------------------------------------------------------------
-// A5 shadow audits + A7 ticket approvals (additive records; see schema.rs
-// tables 12 and 13). These are the storage rows of the superagent's own
-// tables: every field is `#[serde(default)]` so rows written before a field
-// existed stay readable, and Option fields are `skip_serializing_if` (an
-// explicit JSON `null` is rejected on SCHEMAFULL `option<...>` writes).
-// ---------------------------------------------------------------------------
-
-/// One persisted would-accept observation (plan §5.A A5): a row of the
-/// `superagent_shadow_audit` table behind the panel's would-have-done feed
-/// and the per-rule promotion card. The record id is deterministic from
-/// `(decision_id, rule_id)` (`crate::ids::key`), so re-persisting the same
-/// observation is an idempotent upsert.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShadowAuditRecord {
-    /// Deterministic record id (`ids::key(["shadow-audit", decision_id,
-    /// rule_id])`).
     #[serde(default)]
     pub id: String,
-    /// The durable decision record this audit belongs to.
     #[serde(default)]
     pub decision_id: String,
-    /// The rule the observation is attributed to (per-rule promotion).
     #[serde(default)]
     pub rule_id: String,
-    /// Whether the assessment would have accepted for this rule.
     #[serde(default)]
     pub would_accept: bool,
-    /// When the assessment ran, RFC 3339.
     #[serde(default)]
     pub evaluated_at: String,
-    /// The would-be ticket title (observe mode creates no ticket; the thread
-    /// title or the trigger's would-be title is the display summary).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_title: Option<String>,
-    /// Human-readable scope summary the assessment would have worked under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_summary: Option<String>,
-    /// Human-verdict precision signals, filled in as people act on the
-    /// observation (default: no verdict yet). Carries the per-rule promotion
-    /// arithmetic's inputs (A5).
     #[serde(default)]
     pub precision_signals: crate::shadow::PrecisionSignals,
 }
 
-/// A person's durable approval decision on a ticket (plan §5.A A7):
-/// `{approved, by, at, note}`. Stored inside the ticket's
-/// [`TicketApproval`] row once the person decides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ApprovalRecord {
-    /// Whether the request was approved (`false` = denied).
     #[serde(default)]
     pub approved: bool,
-    /// Who decided (operator identity from the panel call, when available).
     #[serde(default)]
     pub by: String,
-    /// When the decision was recorded, RFC 3339.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
-    /// The person's note carried back to the worker on approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
-/// The durable approval state of one ticket (plan §5.A A7): the pending
-/// request and, once a person decides, the resolved [`ApprovalRecord`].
-///
-/// Stored as `superagent_ticket_approval`, **not** as fields on
-/// [`crate::domain::model::Ticket`]: `Ticket` struct literals exist in
-/// modules this change must not touch, so the approval state is a separate
-/// record keyed by the ticket id. A row with `resolved = false` is the
-/// pending state — it is what puts the ticket in the panel's
-/// `person/approval` stage (the stage is derived from this record, never
-/// stored on the ticket).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketApproval {
-    /// Deterministic record id (`ids::key(["ticket-approval", ticket_id])`),
-    /// so re-requesting coalesces onto the same row.
     #[serde(default)]
     pub id: String,
-    /// The ticket awaiting (or having received) the decision.
     #[serde(default)]
     pub ticket_id: String,
-    /// The right awaiting approval (merge / deploy / spend, plan A7).
     #[serde(default)]
     pub capability: String,
-    /// Who (or what) requested the approval.
     #[serde(default)]
     pub requested_by: String,
-    /// Why the right was requested.
     #[serde(default)]
     pub reason: String,
-    /// When the request was opened, RFC 3339.
     #[serde(default)]
     pub requested_at: String,
-    /// `false` while the decision is pending.
     #[serde(default)]
     pub resolved: bool,
-    /// The person's decision, once recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalRecord>,
 }
 
-/// Accept-time capability grant; never inferred from a worker's arguments or
-/// message text. Immutable once saved, even when current policy changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketAuthorityRecord {
     #[serde(default)]
@@ -227,15 +159,6 @@ fn empty_object() -> Value {
     serde_json::json!({})
 }
 
-/// E1 cost ledger table (`superagent_cost`, plan §5.E E1). Declared here —
-/// SurrealQL's allowed home alongside `storage/schema.rs` and
-/// `durable_store.rs` — because `storage/schema.rs` is owned by a parallel
-/// agent this batch. The statements are additive and idempotent (`IF NOT
-/// EXISTS` everywhere); the orchestrator can move this const verbatim into
-/// `SUPERAGENT_SURREAL_SCHEMA` (reported in the batch notes). Type
-/// conventions follow the schema file's header: RFC 3339 strings (never
-/// `datetime`) for serde-fed timestamps, `option<...>` columns with no
-/// default for skipped Option fields, `int` for numeric fields.
 pub const COST_LEDGER_SURREAL_SCHEMA: &str = r#"
 -- E1 Cost Ledger: per-ticket/per-role/per-day model cost. Rows are keyed by a
 -- deterministic content-hash id (ids::key(["cost", ticket, role, request])),
@@ -319,17 +242,6 @@ impl SuperagentRepository {
         )
     }
 
-    /// Stamp a record for a `CONTENT` write with its physical identity and
-    /// scope keys (plan §5.D D3): the logical id, the derived `scope_id`, and
-    /// the `owner_id`/`workspace`/`project` triple of this repository's
-    /// [`crate::engine::runtime::RuntimeScope`]. Every repository write path
-    /// (`upsert_record`, `save_first_wins`, `save_policy`,
-    /// `create_ticket_with_authority`, `try_create_assignment`) funnels
-    /// through here, so no writer can forget the keys; the schema columns
-    /// themselves default to `local` (`storage::schema`, additive tenant
-    /// block). Records written by the unscoped repository land in the
-    /// compatibility scope and stay invisible to every project-scoped
-    /// repository, whose reads all filter `(scope_id ?? 'local') = $scope`.
     fn scoped_record<T: Serialize>(&self, logical_id: &str, record: &T) -> SuperagentResult<Value> {
         let mut record = serde_json::to_value(record).map_err(|error| error.to_string())?;
         let object = record
@@ -444,8 +356,6 @@ impl SuperagentRepository {
         &self.engine
     }
 
-    /// Bound-parameter row reads for new surfaces. Driver values are decoded
-    /// through `into_json_value`, including escaped record ids.
     async fn rows<T: serde::de::DeserializeOwned>(
         &self,
         statement: &str,
@@ -487,24 +397,16 @@ impl SuperagentRepository {
         .await
     }
 
-    /// Initializes tables and indexes idempotently.
     pub async fn initialize_schema(&self) -> SuperagentResult<()> {
         self.engine
             .execute(super::schema::SUPERAGENT_SURREAL_SCHEMA)
             .await
             .map_err(|e| format!("failed to initialize superagent schema: {e}"))?;
-        // E1 cost ledger: additive, idempotent statements kept beside the
-        // repository (see COST_LEDGER_SURREAL_SCHEMA) until the centrally
-        // declared schema file can absorb them.
         self.engine
             .execute(COST_LEDGER_SURREAL_SCHEMA)
             .await
             .map_err(|e| format!("failed to initialize the cost ledger schema: {e}"))
     }
-
-    // ------------------------------------------------------------------------
-    // Sources
-    // ------------------------------------------------------------------------
 
     pub async fn upsert_source(&self, source: &Source) -> SuperagentResult<()> {
         self.upsert_record("superagent_source", &source.id, source)
@@ -534,10 +436,6 @@ impl SuperagentRepository {
         ).await?;
         Ok(!rows.is_empty())
     }
-
-    // ------------------------------------------------------------------------
-    // Threads
-    // ------------------------------------------------------------------------
 
     pub async fn get_or_create_thread(
         &self,
@@ -582,10 +480,6 @@ impl SuperagentRepository {
         thread_id: &str,
         eval_in_progress: bool,
     ) -> SuperagentResult<()> {
-        // `last_trigger_at` is an RFC 3339 string column (the JSON writers
-        // cannot produce SurrealDB datetimes), and SurrealDB only coerces a
-        // `time::now()` datetime into a string column on CREATE — an UPDATE
-        // of an existing row rejects it — so the timestamp is rendered here.
         let now = Utc::now().to_rfc3339();
         self.update(
             "superagent_thread",
@@ -596,10 +490,6 @@ impl SuperagentRepository {
         )
         .await
     }
-
-    // ------------------------------------------------------------------------
-    // Triggers
-    // ------------------------------------------------------------------------
 
     pub async fn insert_trigger(&self, trigger: &Trigger) -> SuperagentResult<()> {
         self.save_first_wins("superagent_trigger", &trigger.id, trigger)
@@ -621,10 +511,6 @@ impl SuperagentRepository {
         Ok(parsed.first().map(|r| r.count > 0).unwrap_or(false))
     }
 
-    // ------------------------------------------------------------------------
-    // Subscriptions
-    // ------------------------------------------------------------------------
-
     pub async fn add_subscription(
         &self,
         ticket_id: &str,
@@ -639,8 +525,6 @@ impl SuperagentRepository {
         let existing = self.rows::<SubscriptionId>(
             "SELECT id, logical_id FROM superagent_subscription WHERE (scope_id ?? 'local') = $scope AND ticket_id = $ticket AND thread_id = $thread LIMIT 1;",
             vec![("ticket", value(ticket_id.to_string())), ("thread", value(thread_id.to_string()))]).await?;
-        // Preserve old UUID-concatenated record identities on populated
-        // upgrades; new pairs use the content-hash identity.
         let sub_id = existing
             .into_iter()
             .next()
@@ -675,17 +559,11 @@ impl SuperagentRepository {
         Ok(parsed.into_iter().map(|r| r.ticket_id).collect())
     }
 
-    // ------------------------------------------------------------------------
-    // Tickets
-    // ------------------------------------------------------------------------
-
     pub async fn create_ticket(&self, ticket: &Ticket) -> SuperagentResult<()> {
         self.upsert_record("superagent_ticket", &ticket.id, ticket)
             .await
     }
 
-    /// Accept creates the ticket and its sealed authority in one transaction.
-    /// A retry cannot replace either side with a newly proposed mandate.
     pub async fn create_ticket_with_authority(
         &self,
         ticket: &Ticket,
@@ -855,8 +733,6 @@ impl SuperagentRepository {
         reason: &str,
         outcome: Option<String>,
     ) -> SuperagentResult<()> {
-        // `ended_at`/`updated_at` are RFC 3339 string columns; datetimes are
-        // only coerced into string columns on CREATE, not on UPDATE.
         let now = Utc::now().to_rfc3339();
         self.update(
             "superagent_ticket",
@@ -873,9 +749,6 @@ impl SuperagentRepository {
             ],
         )
         .await?;
-        // Canonical end hook: every caller (panel, router, artifact close)
-        // records the retrospective. Retry heals a failed close-time write
-        // without changing the original end timestamp or outcome.
         if let Some(ticket) = self.get_ticket(ticket_id).await? {
             if let Err(error) = crate::retrospective::RetrospectiveStore::new(self.clone())
                 .record_for_ticket(&ticket, None)
@@ -914,16 +787,10 @@ impl SuperagentRepository {
         .await
     }
 
-    // ------------------------------------------------------------------------
-    // Assignments
-    // ------------------------------------------------------------------------
-
     pub async fn get_assignment(&self, id: &str) -> SuperagentResult<Option<Assignment>> {
         self.record("superagent_assignment", id).await
     }
 
-    /// Atomic launch fence. Two launchers cannot create two active assignments
-    /// for the same ticket, even when their initial read observed an idle row.
     pub async fn try_create_assignment(&self, assignment: &Assignment) -> SuperagentResult<bool> {
         let record = self.scoped_record(&assignment.id, assignment)?;
         let ticket_key = self.id("superagent_ticket", &assignment.ticket_id);
@@ -1115,20 +982,12 @@ impl SuperagentRepository {
             vec![("now", value(Utc::now().to_rfc3339())), ("report", phoenix_storage_surrealdb::engine::optional(report))]).await
     }
 
-    // ------------------------------------------------------------------------
-    // Outbox
-    // ------------------------------------------------------------------------
-
     pub async fn enqueue_outbox(&self, item: &OutboxItem) -> SuperagentResult<()> {
         self.upsert_record("superagent_outbox", &item.id, item)
             .await
     }
 
     pub async fn fetch_due_outbox(&self, limit: usize) -> SuperagentResult<Vec<OutboxItem>> {
-        // `next_attempt_at` is stored as an RFC 3339 string (the writer sends
-        // chrono JSON), so it is cast back to a datetime for the due
-        // comparison. Receipt rows (which always set `status`) are not legacy
-        // outbox items and are excluded so the decode below stays total.
         self.select(
             "superagent_outbox",
             "delivered_at IS NONE AND status IS NONE AND <datetime>next_attempt_at <= time::now()",
@@ -1166,9 +1025,6 @@ impl SuperagentRepository {
         next_attempt_seconds: u64,
         error: &str,
     ) -> SuperagentResult<()> {
-        // `next_attempt_at` is an RFC 3339 string column; the backoff delay
-        // is computed here instead of `time::now() + Ns` (datetimes are only
-        // coerced into string columns on CREATE, not on UPDATE).
         let next_attempt =
             (Utc::now() + chrono::Duration::seconds(next_attempt_seconds as i64)).to_rfc3339();
         self.update(
@@ -1184,10 +1040,6 @@ impl SuperagentRepository {
         )
         .await
     }
-
-    // ------------------------------------------------------------------------
-    // Policy
-    // ------------------------------------------------------------------------
 
     pub async fn get_active_policy(&self) -> SuperagentResult<Option<Policy>> {
         Ok(self
@@ -1208,8 +1060,6 @@ impl SuperagentRepository {
         let mut content = self.scoped_record(&logical_id, policy)?;
         let scope = self.scope_id();
         content["is_active"] = Value::Bool(true);
-        // Deactivate + create in one transaction: an invalid new policy must
-        // never leave the previously active policy switched off.
         self.engine
             .transaction(move |tx| {
                 Box::pin(async move {
@@ -1237,19 +1087,6 @@ impl SuperagentRepository {
             .map_err(|e| e.to_string())
     }
 
-    // ------------------------------------------------------------------------
-    // Triggers (read side for the E3 replay harness)
-    // ------------------------------------------------------------------------
-
-    /// List stored triggers, newest first (`received_at` DESC), capped at
-    /// `limit`. The write side lives in [`Self::insert_trigger`]; this read
-    /// feeds the E3 shadow replay harness, which re-scores the recorded
-    /// trigger stream against a candidate rule set.
-    ///
-    /// Fidelity note: the trigger row carries the event but not the source
-    /// snapshot (membership, cells, visibility) or the gate disposition it was
-    /// admitted under — replay reconstructs those inputs from the row and the
-    /// caller's settings (see `crate::replay`).
     pub async fn list_triggers(&self, limit: usize) -> SuperagentResult<Vec<Trigger>> {
         self.select(
             "superagent_trigger",
@@ -1260,22 +1097,7 @@ impl SuperagentRepository {
         .await
     }
 
-    // ------------------------------------------------------------------------
-    // Retrospectives (E2)
-    // ------------------------------------------------------------------------
-
-    /// Save one retrospective record (E2). The record id is a deterministic
-    /// content hash of the ticket id (`ids::key(["retrospective", ticket_id])`,
-    /// stamped by `crate::retrospective::build_from_ticket`), so re-recording
-    /// a ticket's close UPSERTs onto the same row — idempotent by construction
-    /// (C3). The UNIQUE `ticket_id` index backs the same invariant against
-    /// hand-built records.
     pub async fn save_retrospective(&self, record: &RetrospectiveRecord) -> SuperagentResult<()> {
-        // `actors` is a non-nullable `TYPE object FLEXIBLE` column: an
-        // explicit JSON null (a hand-built record older than the field, or
-        // `serde_json::Value::Null` from a caller) is rejected on CONTENT
-        // writes. Normalize it to the empty object instead of failing the
-        // close-time write; the record's own serde/Default already produce {}.
         let mut content = serde_json::to_value(record).map_err(|e| e.to_string())?;
         if content
             .get("actors")
@@ -1326,8 +1148,6 @@ impl SuperagentRepository {
         .await
     }
 
-    /// Fetch the retrospective recorded for one ticket, if any (the
-    /// deterministic-id read of [`Self::save_retrospective`]).
     pub async fn retrospective_for_ticket(
         &self,
         ticket_id: &str,
@@ -1336,12 +1156,6 @@ impl SuperagentRepository {
         self.record("superagent_retrospective", &id).await
     }
 
-    /// List retrospectives, newest first (`at` DESC), capped at `limit`.
-    ///
-    /// `after` is a cursor for pagination: the RFC 3339 `at` value of the last
-    /// row of the previous page; only strictly older rows are returned (the
-    /// writer sends RFC 3339 strings in a uniform UTC offset, so the string
-    /// comparison is a timestamp comparison). Pass `None` for the first page.
     pub async fn list_retrospectives(
         &self,
         limit: usize,
@@ -1362,15 +1176,6 @@ impl SuperagentRepository {
         .await
     }
 
-    // ------------------------------------------------------------------------
-    // E1 cost ledger (superagent_cost)
-    // ------------------------------------------------------------------------
-
-    /// Save one cost record (E1). The record id is deterministic from
-    /// `(ticket, role, request)`
-    /// (`crate::cost_ledger::CostLedger::record_id`), so a retried
-    /// write of the same logical call UPSERTs onto the same row — first
-    /// writer wins (C3).
     pub async fn save_cost_record(
         &self,
         record: &crate::cost_ledger::CostRecord,
@@ -1379,7 +1184,6 @@ impl SuperagentRepository {
             .await
     }
 
-    /// One cost record by id.
     pub async fn get_cost_record(
         &self,
         id: &str,
@@ -1387,8 +1191,6 @@ impl SuperagentRepository {
         self.record("superagent_cost", id).await
     }
 
-    /// Every cost row of one ticket, oldest first (`at` ASC), capped at
-    /// `limit`.
     pub async fn cost_records_for_ticket(
         &self,
         ticket_id: &str,
@@ -1404,9 +1206,6 @@ impl SuperagentRepository {
         .await
     }
 
-    /// Cost rows whose `at` RFC 3339 string falls in `[start, end)` — the
-    /// uniform-UTC-offset string range the writers guarantee (the documented
-    /// `superagent_shadow_audit` convention), backing the per-day totals.
     pub async fn cost_records_between(
         &self,
         start_inclusive: &str,
@@ -1426,14 +1225,6 @@ impl SuperagentRepository {
         .await
     }
 
-    // ------------------------------------------------------------------------
-    // Shadow audits (A5 would-have-done feed + promotion cards)
-    // ------------------------------------------------------------------------
-
-    /// Save one would-accept observation (A5). The record id is deterministic
-    /// from `(decision_id, rule_id)` (`crate::ids::key`, stamped by the
-    /// coordinator's observe path), so re-persisting the same observation
-    /// UPSERTs onto the same row — idempotent by construction (C3).
     pub async fn save_shadow_audit(&self, audit: &ShadowAuditRecord) -> SuperagentResult<()> {
         self.save_first_wins("superagent_shadow_audit", &audit.id, audit)
             .await
@@ -1460,14 +1251,6 @@ impl SuperagentRepository {
         .await
     }
 
-    /// List would-accept observations, newest first (`evaluated_at` DESC),
-    /// capped at `limit`.
-    ///
-    /// `after` is a cursor for pagination: the RFC 3339 `evaluated_at` value
-    /// of the last row of the previous page; only strictly older rows are
-    /// returned (the writer sends RFC 3339 strings in a uniform UTC offset,
-    /// so the string comparison is a timestamp comparison). Pass `None` for
-    /// the first page.
     pub async fn list_shadow_audits(
         &self,
         after: Option<&str>,
@@ -1488,21 +1271,11 @@ impl SuperagentRepository {
         .await
     }
 
-    // ------------------------------------------------------------------------
-    // Ticket approvals (A7 person/approval stage)
-    // ------------------------------------------------------------------------
-
-    /// Save a ticket's approval state (A7). The record id is deterministic
-    /// from the ticket id (`crate::ids::key`), so re-requesting an approval
-    /// UPSERTs onto the same row; resolving writes the decision through
-    /// [`Self::resolve_ticket_approval`].
     pub async fn save_ticket_approval(&self, approval: &TicketApproval) -> SuperagentResult<()> {
         self.upsert_record("superagent_ticket_approval", &approval.id, approval)
             .await
     }
 
-    /// The ticket's pending (unresolved) approval request, if any — the
-    /// durable `person/approval` stage marker.
     pub async fn get_pending_ticket_approval(
         &self,
         ticket_id: &str,
@@ -1519,8 +1292,6 @@ impl SuperagentRepository {
             .next())
     }
 
-    /// Every pending (unresolved) approval request — the `person/approval`
-    /// rows of the panel's needs-human feed.
     pub async fn list_pending_ticket_approvals(&self) -> SuperagentResult<Vec<TicketApproval>> {
         self.select(
             "superagent_ticket_approval",
@@ -1531,8 +1302,6 @@ impl SuperagentRepository {
         .await
     }
 
-    /// The ticket's approval row in any state (pending or resolved) — the
-    /// durable record of the A7 decision for the panel and tests.
     pub async fn get_ticket_approval(
         &self,
         ticket_id: &str,
@@ -1549,9 +1318,6 @@ impl SuperagentRepository {
             .next())
     }
 
-    /// Record a person's decision on the ticket's pending approval (A7):
-    /// stores the [`ApprovalRecord`] and flips the row to `resolved`. The
-    /// decision is a durable fact on the approval row, not a chat message.
     pub async fn resolve_ticket_approval(
         &self,
         ticket_id: &str,
@@ -1580,8 +1346,6 @@ impl SuperagentRepository {
         Ok(!rows.is_empty())
     }
 
-    /// Immutable first-writer insert for the new records. Bound ids and JSON
-    /// CONTENT; no null Option fields and no tagged driver serialization.
     async fn save_first_wins<T: Serialize>(
         &self,
         table: &'static str,
@@ -1734,8 +1498,6 @@ impl SuperagentRepository {
         .await
     }
 
-    /// Metadata-only audit through the canonical storage-owned audit
-    /// repository. No prompt, path, command, secret, or model output is logged.
     #[allow(clippy::too_many_arguments)]
     pub async fn record_capability_event(
         &self,
@@ -2033,8 +1795,6 @@ mod tests {
         }
     }
 
-    /// The A5 audit feed: deterministic ids, newest-first pages, an exclusive
-    /// `after` cursor, and idempotent re-persistence.
     #[tokio::test]
     async fn shadow_audit_roundtrip_is_deterministic_and_paged() {
         let repo = test_repo().await;
@@ -2063,7 +1823,6 @@ mod tests {
         );
         assert_eq!(page[0].scope_summary.as_deref(), Some("rule:triage"));
 
-        // The cursor is exclusive: strictly older rows only.
         let cursor = page[1].evaluated_at.clone();
         let page = repo
             .list_shadow_audits(Some(&cursor), 10)
@@ -2072,7 +1831,6 @@ mod tests {
         assert_eq!(page.len(), 1);
         assert_eq!(page[0].decision_id, "dec-1");
 
-        // Re-persisting the same observation lands on the same row.
         repo.save_shadow_audit(&audit("dec-3", "triage", "2026-01-03T00:00:00+00:00"))
             .await
             .expect("re-save");
@@ -2080,8 +1838,6 @@ mod tests {
         assert_eq!(all.len(), 3, "no duplicate rows for a re-persisted audit");
     }
 
-    /// The A7 approval row: pending request, pending-list membership, and
-    /// the resolved decision record.
     #[tokio::test]
     async fn ticket_approval_lifecycle_roundtrips() {
         let repo = test_repo().await;

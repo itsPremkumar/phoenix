@@ -1,22 +1,8 @@
-//! `phoenix crates` — what every crate in this workspace is.
-//!
-//! The tree has a hundred and thirty crates, and the question "which crate owns
-//! this?" is the question that keeps coming up. The answer lives in
-//! `crates/OWNERS.toml`, and this command reads it: every crate with its role in
-//! the architecture, whether anything mounts it, the concern it serves, and the
-//! crate that owns that concern.
-//!
-//! The manifest is embedded in the binary, so the answer travels with the
-//! program — the same way the tray host and its icon do — and it cannot be
-//! out of step with the build that carries it.
-
 use anyhow::Result;
 use serde::Deserialize;
 
-/// The owners manifest, embedded so the report travels with the binary.
 const MANIFEST: &str = include_str!("../../../../OWNERS.toml");
 
-/// One crate's declaration.
 #[derive(Debug, Clone, Deserialize)]
 struct RawCrate {
     #[serde(default)]
@@ -43,43 +29,27 @@ struct RawManifest {
     crates: Vec<RawCrate>,
 }
 
-/// One crate in the report.
 #[derive(Debug, Clone)]
 pub struct Crate {
-    /// The crate's package name.
     pub name: String,
-    /// Where it lives.
     pub path: String,
-    /// What it is in the architecture.
     pub role: String,
-    /// Whether anything mounts it.
     pub status: String,
-    /// The concern it serves.
     pub concern: String,
-    /// The crate that owns that concern.
     pub owner: String,
-    /// The crates that serve the same concern.
     pub shadows: Vec<String>,
-    /// Why a crate that nothing mounts is still here.
     pub reason: Option<String>,
 }
 
-/// What the command was asked for.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Only crates with this role.
     pub role: Option<String>,
-    /// Only crates with this status.
     pub status: Option<String>,
-    /// Only crates serving this concern.
     pub concern: Option<String>,
-    /// Only crates that shadow another owner.
     pub shadows_only: bool,
-    /// Emit the report as JSON.
     pub json: bool,
 }
 
-/// Read the manifest.
 fn manifest() -> Vec<Crate> {
     let raw: RawManifest = match toml::from_str(MANIFEST) {
         Ok(raw) => raw,
@@ -100,7 +70,6 @@ fn manifest() -> Vec<Crate> {
         .collect()
 }
 
-/// Run the command.
 pub fn run(options: Options) -> Result<()> {
     let mut crates = manifest();
     if let Some(role) = options.role.as_deref().filter(|role| !role.is_empty()) {

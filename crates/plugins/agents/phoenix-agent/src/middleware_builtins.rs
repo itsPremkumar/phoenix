@@ -1,12 +1,3 @@
-//! Alpha-parity middleware builtins.
-//!
-//! Alpha runs its agent loop through a middleware pipeline: loop detection, token
-//! budgets, subagent limits, input sanitization, system-message coalescing and friends.
-//! Phoenix's [`crate::middleware`] framework is the same idea expressed in Rust:
-//! synchronous, infallible observers with denial as the only control flow. This module
-//! ports the alpha middlewares that belong in that frame — each one is a small,
-//! testable guard the host composes into a [`MiddlewareStack`].
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
@@ -15,12 +6,6 @@ use phoenix_models::ChatRequest;
 
 use crate::middleware::{AgentMiddleware, MiddlewareContext, ToolGate};
 
-/// Deny a tool call that repeats an identical (tool, arguments) pair too many times in
-/// a row.
-///
-/// A model stuck in a loop re-issues the same call verbatim. Watching only the recent
-/// window keeps the check cheap and avoids false positives on legitimately repeated
-/// reads after a write.
 #[derive(Debug)]
 pub struct LoopDetectionMiddleware {
     window: usize,
@@ -28,7 +13,6 @@ pub struct LoopDetectionMiddleware {
 }
 
 impl LoopDetectionMiddleware {
-    /// Deny after `window` consecutive identical calls.
     pub fn new(window: usize) -> Self {
         Self {
             window: window.max(2),
@@ -81,18 +65,10 @@ impl AgentMiddleware for LoopDetectionMiddleware {
     }
 
     fn on_tool_result(&self, _context: &MiddlewareContext, _call: &ToolCall, output: &ToolOutput) {
-        // A denied or failed call still counts toward the loop; a *changed* outcome on
-        // the same fingerprint is impossible because the fingerprint covers the
-        // arguments. Nothing else to do here.
         let _ = output;
     }
 }
 
-/// Stop dispatching tools once the run has consumed its token budget.
-///
-/// The middleware sums provider-reported usage after every model response and denies
-/// further tool calls past the ceiling, so a runaway run ends at a boundary the
-/// operator chose instead of at the provider's rate limit.
 #[derive(Debug)]
 pub struct TokenBudgetMiddleware {
     max_total_tokens: u64,
@@ -107,7 +83,6 @@ impl TokenBudgetMiddleware {
         }
     }
 
-    /// Tokens charged so far, as the provider reported them.
     pub fn used_tokens(&self) -> u64 {
         self.used
             .lock()
@@ -164,11 +139,6 @@ impl AgentMiddleware for TokenBudgetMiddleware {
     }
 }
 
-/// Cap how many subagent-producing tool calls may be in flight at once.
-///
-/// Every accepted call is counted; the matching [`AgentMiddleware::on_tool_result`]
-/// releases it. A denied call never dispatches, so the counter cannot leak on the deny
-/// path.
 #[derive(Debug)]
 pub struct SubagentLimitMiddleware {
     tool_names: Vec<String>,
@@ -177,7 +147,6 @@ pub struct SubagentLimitMiddleware {
 }
 
 impl SubagentLimitMiddleware {
-    /// Limit the given spawning tool names (for example a batch or delegate tool).
     pub fn new(tool_names: Vec<String>, max_in_flight: usize) -> Self {
         Self {
             tool_names,
@@ -237,10 +206,6 @@ impl AgentMiddleware for SubagentLimitMiddleware {
     }
 }
 
-/// Strip control characters from message text before it reaches a provider.
-///
-/// Providers reject or mangle raw control bytes. Removing them at the request boundary
-/// is cheaper than diagnosing the per-provider failure modes.
 #[derive(Debug, Default)]
 pub struct InputSanitizationMiddleware;
 
@@ -264,11 +229,6 @@ impl AgentMiddleware for InputSanitizationMiddleware {
     }
 }
 
-/// Merge runs of consecutive system messages into one.
-///
-/// Frameworks that assemble context from several sources often emit three system
-/// messages in a row. Coalescing them restores the one-system-prefix shape most
-/// providers were trained on and keeps the request deterministic.
 #[derive(Debug, Default)]
 pub struct SystemMessageCoalescingMiddleware;
 
@@ -418,7 +378,6 @@ mod tests {
             middleware.on_tool_call(&context(), &denied),
             ToolGate::Deny(_)
         ));
-        // A denied call has no reservation to release and cannot free the accepted call's slot.
         middleware.on_tool_result(&context(), &denied, &ToolOutput::ok("{}"));
         assert!(matches!(
             middleware.on_tool_call(&context(), &call("batch", json!({}))),

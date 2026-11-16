@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use super::*;
 
-/// Debug output redacts attachment bytes in requests and results.
 #[test]
 fn attachment_debug_output_redacts_bytes() {
     let request = UploadRequest {
@@ -25,7 +24,6 @@ fn attachment_debug_output_redacts_bytes() {
     );
 }
 
-/// Debug output redacts credential-bearing file URLs in resolved metadata.
 #[test]
 fn attachment_metadata_debug_output_redacts_file_url() {
     let metadata = AttachmentMetadata {
@@ -39,7 +37,6 @@ fn attachment_metadata_debug_output_redacts_file_url() {
     assert!(debug.contains("<redacted>"));
 }
 
-/// The inline store preserves PNG and JPEG attachment bytes.
 #[tokio::test]
 async fn inline_store_preserves_image_bytes() {
     let cases: [(&str, &[u8]); 2] = [
@@ -66,7 +63,6 @@ async fn inline_store_preserves_image_bytes() {
     }
 }
 
-/// The inline store reports file references as missing because it never uploads them.
 #[tokio::test]
 async fn inline_store_cannot_resolve_file_references() {
     let error = InlineAttachmentStore

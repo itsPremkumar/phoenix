@@ -1,13 +1,3 @@
-//! The automations routes: the HTTP surface of the persisted scheduler.
-//!
-//! The routes are owner-scoped like every other Phoenix resource: a user sees the
-//! automations it owns, and the machine identity sees them all because it is the local
-//! operator's own automation.
-//!
-//! The API never runs a job on its own except through `POST /api/automations/{id}/run`,
-//! which is an explicit operator action. The scheduler loop in the server process owns the
-//! timed runs.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -22,7 +12,6 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The automations routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/automations", get(list).post(create))
@@ -37,59 +26,35 @@ pub fn router() -> Router<AppState> {
         .route("/api/automations/{id}/disable", post(disable))
 }
 
-/// Query for the listing.
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
-    /// Include disabled jobs.
     #[serde(default)]
     pub all: Option<bool>,
 }
 
-/// Body of `POST /api/automations`.
 #[derive(Debug, Deserialize)]
 pub struct CreateBody {
     pub name: String,
-    /// The schedule: `{"kind":"at","at":"..."}`, `{"kind":"every","every_seconds":600,
-    /// "anchor":"..."}` or `{"kind":"cron","expr":"0 7 * * *"}`.
     pub schedule: Value,
-    /// The payload: `{"kind":"system_event","text":"..."}`,
-    /// `{"kind":"agent_message","message":"..."}` or `{"kind":"command","argv":[...]}`.
     pub payload: Value,
-    /// `main`, `isolated` or `custom`.
     #[serde(default)]
     pub session_target: Option<String>,
-    /// The thread a `main` or `custom` job is bound to.
     #[serde(default)]
     pub thread_id: Option<String>,
-    /// The tools the job may use.
     #[serde(default)]
     pub tools: Vec<String>,
-    /// The model override for an agent turn.
     #[serde(default)]
     pub model: Option<String>,
-    /// `none` or `webhook`.
     #[serde(default)]
     pub delivery: Option<String>,
-    /// The webhook a run result is posted to.
     #[serde(default)]
     pub delivery_url: Option<String>,
-    /// Keep a one-shot job after a successful run.
     #[serde(default)]
     pub keep_after_run: Option<bool>,
-    /// The structured execution contract.
-    ///
-    /// ```json
-    /// {"version": 1, "goal": "...", "success_criteria": ["..."],
-    ///  "output_instructions": "...", "no_result_text": "..."}
-    /// ```
-    ///
-    /// The contract is checked against the job before the job is armed, so a contract
-    /// that cannot be satisfied is refused at creation rather than discovered at 3am.
     #[serde(default)]
     pub spec: Option<phoenix_scheduler::automations::ExecutionSpec>,
 }
 
-/// Body of `PATCH /api/automations/{id}`.
 #[derive(Debug, Deserialize)]
 pub struct UpdateBody {
     #[serde(default)]
@@ -150,10 +115,6 @@ fn parse_delivery(value: Option<&str>) -> Result<DeliveryMode, String> {
     }
 }
 
-/// The owner a job is listed under.
-///
-/// A user sees only its own jobs. The machine identity sees every job, because it is the
-/// local operator's own automation.
 fn list_owner(principal: &Principal) -> Option<String> {
     if principal.can_own_resources() {
         Some(principal.id.to_string())
@@ -349,7 +310,6 @@ async fn disable(State(state): State<AppState>, Path(id): Path<String>) -> Respo
     }
 }
 
-/// Render one job as JSON.
 pub fn job_json(job: &AutomationJob) -> Value {
     json!({
         "id": job.id,
@@ -372,7 +332,6 @@ pub fn job_json(job: &AutomationJob) -> Value {
     })
 }
 
-/// Render one run as JSON.
 pub fn run_json(run: &AutomationRun) -> Value {
     json!({
         "id": run.id,

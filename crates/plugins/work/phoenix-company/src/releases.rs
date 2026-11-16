@@ -1,5 +1,3 @@
-//! Enterprise release gates and audit records.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

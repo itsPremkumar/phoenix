@@ -1,11 +1,3 @@
-//! Built-in task definitions: the durable agent loop.
-//!
-//! Run shape (all committed): `px.user` → `px.generation` → [`px.system`]
-//! → `px.assistant` (tool calls) → `px.tool` × n → `px.tool_result` × n
-//! → … → `px.assistant` (final answer) → submission settles `done`.
-//! A turn is one model response plus its tool calls; a run spans turns from
-//! input to final answer. Every phase boundary is a commit boundary.
-
 use std::sync::Arc;
 
 use phoenix_durable_core::doc::{AgentConfig, UsageDoc, DOC_AGENT, DOC_PROVIDER, DOC_USAGE};
@@ -25,13 +17,10 @@ pub const GENERATION: &str = "px.generation";
 pub const TOOL: &str = "px.tool";
 pub const COMPACTION: &str = "px.compaction";
 
-/// Fresh cancellable call context derived from the task's token.
 fn call_ctx(ctx: &TaskCtx) -> Ctx {
     Ctx::with_cancel(ctx.cancel.child_token())
 }
 
-/// The built-in extension carrying `px.generation`, `px.tool`, and
-/// `px.compaction`. Install it in every host.
 pub fn builtin_extension() -> ExtensionSpec {
     ExtensionSpec {
         name: "phoenix.durable.builtins".to_string(),
@@ -52,10 +41,6 @@ fn spec_version(registry: Option<Arc<Registry>>, kind: &str) -> u32 {
         .map(|s| s.version)
         .unwrap_or(1)
 }
-
-// ---------------------------------------------------------------------------
-// px.generation — prepare → request → collect → (wrap to prepare)
-// ---------------------------------------------------------------------------
 
 pub fn generation_spec() -> TaskSpec {
     TaskSpec {
@@ -162,8 +147,6 @@ async fn load_plan(ctx: &TaskCtx) -> Result<RunPlan, TaskFailure> {
 async fn prepare(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
     let conversation_id = ctx.runtime.conversation_id();
 
-    // Steering joins the current run at the tool-round boundary: drain any
-    // steer-marked inbox items — their px.user entries land in this run.
     let steered = ctx
         .runtime
         .drain_inbox("steer", &call_ctx(&ctx))
@@ -179,8 +162,6 @@ async fn prepare(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
     let plan = load_plan(&ctx).await?;
     let mut checkpoint = ctx.checkpoint.clone();
 
-    // Positional prompt delta: only commit a px.system entry when the prompt
-    // signature changed, keeping provider prompt caches warm.
     let signature = serde_json::json!({
         "tools": plan.tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
         "sections": plan.section_texts.len(),
@@ -228,7 +209,6 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         )
     })?;
 
-    // Rebuild the messages deterministically from committed entries.
     let entries = ctx.runtime.entries_since_reset();
     let mut messages = prompt::assemble(
         &entries,
@@ -236,7 +216,6 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         plan.agent.instructions.as_deref(),
     );
 
-    // before_request hook may replace the messages.
     let hooks = registry.hooks(&plan.agent.extensions);
     if let Some(hook) = &hooks.before_request {
         let value = serde_json::to_value(&messages)
@@ -258,8 +237,6 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         thinking_level: plan.agent.thinking_level.clone(),
     };
 
-    // Stream with bounded retries; partials stream as ephemeral updates while
-    // the authoritative result is only committed once complete.
     let noop = |_delta: String| {};
     let mut completed = None;
     let mut last_error = String::new();
@@ -301,7 +278,6 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
     update_usage(&ctx, completed.usage).await;
 
     if completed.tool_calls.is_empty() {
-        // Final answer: commit the assistant entry and settle the run.
         let content = completed.content.clone();
         let usage = completed.usage;
         let model = completed.model.clone();
@@ -337,8 +313,6 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         }));
     }
 
-    // Tool calls: commit the assistant entry and one px.tool child per call,
-    // all atomically, then wait for the children.
     let tool_version = spec_version(ctx.runtime.registry(), TOOL);
     let owner = Ownership::Task {
         id: ctx.task.id.clone(),
@@ -452,7 +426,6 @@ async fn collect(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
                 "output": "tool call produced no outcome", "is_error": true, "interrupted": false,
             }),
         };
-        // Keep the tool name for the transcript entry.
         if let Some(key) = record.checkpoint.get("name").and_then(|n| n.as_str()) {
             value["name"] = serde_json::json!(key);
         }
@@ -504,8 +477,6 @@ async fn collect(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         .await
         .map_err(|e| TaskFailure::new(format!("tool result commit failed: {e}")))?;
 
-    // Control flow: terminate (every call) ends the run; handoff writes a
-    // reset but lets the run continue.
     let all_terminate = results.iter().all(|(_, v)| {
         v.get("control")
             .and_then(|c| c.get("terminate"))
@@ -551,7 +522,6 @@ async fn collect(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
             .map_err(|e| TaskFailure::new(format!("handoff reset failed: {e}")))?;
     }
 
-    // Next round wraps to prepare (cyclic machine).
     let mut checkpoint = ctx.checkpoint.clone();
     let round = checkpoint
         .get("round")
@@ -586,10 +556,6 @@ async fn update_usage(ctx: &TaskCtx, usage: Option<(u64, u64)>) {
         )
         .await;
 }
-
-// ---------------------------------------------------------------------------
-// px.tool — intent committed at spawn; execute (or replay decision); outcome.
-// ---------------------------------------------------------------------------
 
 pub fn tool_spec() -> TaskSpec {
     TaskSpec {
@@ -640,9 +606,6 @@ async fn tool_execute(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         .registry()
         .ok_or_else(|| TaskFailure::new("no registry available"))?;
 
-    // Replay decision: an interrupted intent re-executes only when the tool
-    // declares `replay: safe`; otherwise the model gets an interrupted result
-    // with any committed partial output retained.
     if executed && ctx.resumed_after_restart {
         let replay_safe = registry
             .tool(&name)
@@ -686,7 +649,6 @@ async fn tool_execute(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         tracing::info!(task = %ctx.task.id, tool = %name, "durable: replaying safe tool after restart");
     }
 
-    // Commit the executed flag with the task's own record before running.
     if !executed {
         let mut task = ctx.task.clone();
         task.checkpoint["executed"] = serde_json::json!(true);
@@ -752,8 +714,6 @@ async fn tool_execute(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
             if failure.kind == ToolFailureKind::Interrupted {
                 return Err(TaskFailure::cancelled());
             }
-            // Tool failures go back to the model as error results — the run
-            // continues; only phase faults fail the task.
             let cid = conversation_id.clone();
             let message = failure.message.clone();
             let partial = failure.partial_output.clone();
@@ -793,10 +753,6 @@ async fn tool_execute(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// px.compaction — summarize older entries into a px.compaction entry.
-// ---------------------------------------------------------------------------
 
 pub fn compaction_spec() -> TaskSpec {
     TaskSpec {

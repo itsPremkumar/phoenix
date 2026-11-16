@@ -1,5 +1,3 @@
-//! File repository over `brain_file`.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 
@@ -7,7 +5,6 @@ use crate::shim::db::models::File;
 use crate::shim::db::repository::{encode_time, parse_time};
 use crate::shim::db::store::{value, BrainStore};
 
-/// The engine row for one tracked file (string timestamps).
 #[derive(SurrealValue)]
 struct FileRow {
     record_id: String,
@@ -33,7 +30,6 @@ impl FileRow {
     }
 }
 
-/// Reads and writes for `brain_file`.
 pub struct FileRepository {
     pool: BrainStore,
 }
@@ -43,7 +39,6 @@ impl FileRepository {
         Self { pool }
     }
 
-    /// Insert a tracked file.
     pub async fn create(&self, file: &File) -> Result<(), String> {
         self.pool
             .db()
@@ -67,7 +62,6 @@ impl FileRepository {
         Ok(())
     }
 
-    /// One tracked file by id, if present.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<File>, String> {
         let mut response = self
             .pool
@@ -84,7 +78,6 @@ impl FileRepository {
         Ok(rows.into_iter().map(FileRow::into_model).next())
     }
 
-    /// Tracked files for a session, newest first.
     pub async fn find_by_session(&self, session_id: Uuid) -> Result<Vec<File>, String> {
         let mut response = self
             .pool
@@ -104,7 +97,6 @@ impl FileRepository {
         Ok(rows.into_iter().map(FileRow::into_model).collect())
     }
 
-    /// The tracked file at an exact path within a session, if present.
     pub async fn find_by_path(
         &self,
         session_id: Uuid,
@@ -129,7 +121,6 @@ impl FileRepository {
         Ok(rows.into_iter().map(FileRow::into_model).next())
     }
 
-    /// Persist every field of the given file.
     pub async fn update(&self, file: &File) -> Result<(), String> {
         self.pool
             .db()
@@ -149,7 +140,6 @@ impl FileRepository {
         Ok(())
     }
 
-    /// Delete one tracked file.
     pub async fn delete(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -162,7 +152,6 @@ impl FileRepository {
         Ok(())
     }
 
-    /// Delete every tracked file of a session.
     pub async fn delete_by_session(&self, session_id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -175,7 +164,6 @@ impl FileRepository {
         Ok(())
     }
 
-    /// How many files a session tracks.
     pub async fn count_by_session(&self, session_id: Uuid) -> Result<i64, String> {
         #[derive(SurrealValue)]
         struct Count {

@@ -1,17 +1,11 @@
-//! Plan card repository over `brain_plan_card` — the Telegram-rendered
-//! plan card per session, tracked so incident reports can find the card
-//! even when the plan work ran in another session.
-
 use surrealdb::types::SurrealValue;
 use crate::shim::db::store::{optional, value, BrainStore};
-/// One stored plan card.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct PlanCardRow {
     pub thread_id: Option<i64>,
     pub signature: String,
     pub updated_at: String,
 }
-/// Plan card reads and writes over `brain_plan_card`.
 pub struct PlanCardRepository {
     pool: BrainStore,
 }
@@ -19,7 +13,6 @@ impl PlanCardRepository {
     pub fn new(pool: BrainStore) -> Self {
         Self { pool }
     }
-    /// The card stored for a session key (chat-scoped keys allowed).
     pub async fn get(&self, session_key: &str) -> Result<Option<PlanCardRow>, String> {
         let mut response = self
             .pool
@@ -35,7 +28,6 @@ impl PlanCardRepository {
             .map_err(|e| format!("plan card decode failed: {e}"))?;
         Ok(rows.into_iter().next())
     }
-    /// Store (or replace) the card for a session key.
     pub async fn put(
         &self,
         session_key: &str,

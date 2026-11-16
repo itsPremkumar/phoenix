@@ -1,15 +1,3 @@
-//! Loop guards (phoenix.guard).
-//!
-//! Two policies that keep an agent from spinning:
-//!
-//! * a repeated-tool-call reminder - identical calls inside a window earn one
-//!   model-facing reminder instead of a silent loop;
-//! * a per-tool timeout policy - one place that answers how long a tool may run,
-//!   clamped by an operator ceiling.
-//!
-//! Both are policy, not enforcement: the tool pipeline may consult the service
-//! and remains free to ignore it, exactly like every other advisory seam.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -18,22 +6,15 @@ use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginMan
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The service name the plugin registers.
 pub const GUARD_SERVICE: &str = "guard.policy";
 
-/// Operator configuration. Every field defaults so stored configs stay readable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GuardConfig {
-    /// How many recent calls are remembered.
     pub repeat_window: usize,
-    /// Identical calls inside the window before a reminder is issued.
     pub repeat_threshold: usize,
-    /// Timeout for tools without an override.
     pub default_timeout_ms: u64,
-    /// Per-tool timeout overrides.
     pub tool_timeouts: BTreeMap<String, u64>,
-    /// Hard ceiling applied to every answer.
     pub max_timeout_ms: u64,
 }
 
@@ -49,17 +30,13 @@ impl Default for GuardConfig {
     }
 }
 
-/// The policy answer for one proposed call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardDecision {
-    /// Proceed.
     Allow,
-    /// Proceed, but tell the model it is repeating itself.
     Remind(String),
 }
 
 impl GuardDecision {
-    /// The reminder text, when the decision carries one.
     pub fn reminder(&self) -> Option<&str> {
         match self {
             Self::Allow => None,
@@ -68,14 +45,12 @@ impl GuardDecision {
     }
 }
 
-/// One remembered call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Signature {
     tool: String,
     fingerprint: String,
 }
 
-/// The guard service.
 #[derive(Debug)]
 pub struct GuardPolicy {
     config: GuardConfig,
@@ -83,7 +58,6 @@ pub struct GuardPolicy {
 }
 
 impl GuardPolicy {
-    /// Build the policy.
     pub fn new(config: GuardConfig) -> Self {
         let window = config.repeat_window.max(1);
         Self {
@@ -96,15 +70,10 @@ impl GuardPolicy {
         }
     }
 
-    /// The operator configuration.
     pub fn config(&self) -> &GuardConfig {
         &self.config
     }
 
-    /// Remember one call and answer whether it is a repeat.
-    ///
-    /// The fingerprint is the canonical JSON of the arguments, so key order does
-    /// not create a false negative.
     pub fn observe(&self, tool: &str, arguments: &Value) -> GuardDecision {
         let fingerprint = serde_json::to_string(arguments).unwrap_or_default();
         let signature = Signature {
@@ -129,7 +98,6 @@ impl GuardPolicy {
         GuardDecision::Allow
     }
 
-    /// How long the named tool may run, clamped by the ceiling.
     pub fn timeout_for(&self, tool: &str) -> u64 {
         let configured = self
             .config
@@ -140,7 +108,6 @@ impl GuardPolicy {
         configured.min(self.config.max_timeout_ms).max(1)
     }
 
-    /// Forget every remembered call. The host calls this at a turn boundary.
     pub fn reset(&self) {
         self.seen
             .lock()
@@ -149,17 +116,14 @@ impl GuardPolicy {
     }
 }
 
-/// The plugin (phoenix.guard).
 pub struct GuardPlugin {
     manifest: PluginManifest,
     config: GuardConfig,
 }
 
 impl GuardPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.guard";
 
-    /// Build the guard plugin.
     pub fn new(config: GuardConfig) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "guard"));
@@ -195,7 +159,6 @@ impl Default for GuardPlugin {
     }
 }
 
-/// Resolve the guard service from a plugin context.
 pub fn guard_from(context: &PluginContext) -> Result<Arc<GuardPolicy>, String> {
     context
         .service::<GuardPolicy>(GUARD_SERVICE)

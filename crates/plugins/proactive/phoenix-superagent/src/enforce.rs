@@ -1,148 +1,48 @@
-//! Capability-token enforcement at the superagent's own tool surface
-//! (plan §5.A A6 — the tool-layer side of the two-sided model).
-//!
-//! A [`CapabilityGuard`] wraps the wired [`Capabilities`] of one mandate and
-//! answers the four check questions the plan defines — filesystem paths,
-//! network egress, shell programs, and budget — as pure, synchronous,
-//! deny-by-default predicates. Every refusal is a [`CapabilityViolation`],
-//! which converts into the shared Phoenix error taxonomy
-//! ([`phoenix_core::PhoenixError`]) so a tool result carries a clean,
-//! classifiable reason (`PermissionDenied` for fs/net/shell,
-//! `BudgetExhausted` for budget — the taxonomy's own classes, following the
-//! `SlotUnavailable` conversion pattern in `crate::slots`).
-//!
-//! # Two-sided enforcement, and this layer's role
-//!
-//! The tool layer checks **before** a call; the sandbox
-//! (`phoenix-security` path jails / egress, `phoenix-sandbox` backends)
-//! enforces underneath and stays the real boundary. This module is the
-//! tool-layer half only: it never executes anything and has no I/O.
-//!
-//! # Missing capabilities: fail-open at the tool layer, fail-closed inside
-//!
-//! When a tool is constructed without capabilities (`None`), the tool layer
-//! is **fail-open**: it performs no capability check and relies on the
-//! sandbox. This is the deliberate choice because
-//!
-//! * the only capability-shaped default in config,
-//!   `SuperagentConfig::policy_max_capabilities`, is the accept-time clamp
-//!   *ceiling* — not a per-ticket tool-layer grant — and it defaults to the
-//!   empty (deny-all) [`Capabilities`]; using it implicitly would refuse
-//!   every Mutating tool call until per-ticket capabilities are wired into
-//!   tool contexts (an engine/coordinator wiring step another owner owns),
-//! * the plan's enforcement model is two-sided: an unwired tool layer must
-//!   not brick the surface, and the sandbox still bounds the actual
-//!   execution.
-//!
-//! When capabilities **are** wired, the guard is deny-by-default in every
-//! dimension: an empty `fs` list allows no path, an empty `net` list allows
-//! no host, and an empty `shell_allow` list allows no program.
-//!
-//! # What each check means, exactly (the wired [`Capabilities`] shape)
-//!
-//! * [`CapabilityGuard::check_path`] — path must match at least one
-//!   [`PathSpec`] glob whose `write` right covers the request (a write spec
-//!   also satisfies reads). Globs are evaluated against the path relative to
-//!   the ticket workdir (plan A6); absolute paths, workdir escapes (`..`
-//!   segments), and drive-letter paths are refused before matching. The glob
-//!   matcher is deliberately simpler than full glob algebra — see
-//!   [`glob_matches`].
-//! * [`CapabilityGuard::check_net`] — host must equal a [`HostSpec`] host
-//!   (case-insensitive); a spec that pins a port requires the request to pin
-//!   the same port (an unpinned request against a pinned spec is refused —
-//!   indeterminate is refused, mirroring `Capabilities::clamp`'s handling of
-//!   port-less proposals). Deny-by-default.
-//! * [`CapabilityGuard::check_shell`] — `shell_allow` non-empty ⇒ the
-//!   argv0's program name (basename, case-insensitive) must be in it;
-//!   `shell_block` always wins afterwards. **Empty allowlist ⇒ deny.** The
-//!   wired `Capabilities` carries no `allow_all` flag, so "allow everything
-//!   except the blocklist" is *not expressible*; a non-empty blocklist with
-//!   an empty allowlist still denies everything (deny-by-default). The check
-//!   sees argv0 only: arguments are not inspected, and a blocklist entry
-//!   with arguments (e.g. `rm -rf`) blocks the program name of its first
-//!   token (`rm`). Full-argv policy is the sandbox's job.
-//! * [`CapabilityGuard::check_budget`] — against `max_turns` /
-//!   `max_wall_ms` / `spend_cap`. A `0` for `max_turns` or `max_wall_ms`
-//!   means *unset* (the serde default: stored records written before a
-//!   budget existed stay unbounded); `spend_cap: None` means unbounded.
-//!   Usage *at* the limit is allowed; exceeding it is refused.
-//!
-//! # Budget enforcement is coordinator-owned
-//!
-//! No superagent tool argument carries a turn/wall/spend counter today, so
-//! no tool calls [`CapabilityGuard::check_budget`] at execute time. The
-//! check is exposed here for the coordinator-side wiring (per-ticket turn
-//! accounting lives with the engine — a separate, host-owned wiring step).
-
 use crate::mandate::{Capabilities, HostSpec, PathSpec};
 use phoenix_core::PhoenixError;
 
-/// Budget dimension of a refused [`CapabilityViolation::Budget`].
 pub const BUDGET_TURNS: &str = "turns";
-/// Budget dimension of a refused [`CapabilityViolation::Budget`].
 pub const BUDGET_WALL_MS: &str = "wall_ms";
-/// Budget dimension of a refused [`CapabilityViolation::Budget`].
 pub const BUDGET_SPEND: &str = "spend";
 
-/// A refused capability exercise (plan A6: every refusal carries a clean,
-/// classifiable reason and is auditable).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum CapabilityViolation {
-    /// A filesystem path is outside the mandate's fs scope (or the request's
-    /// write right exceeds the covering spec's).
     #[error(
         "filesystem capability denied: {} of {path} is outside the mandate's fs scope",
         if *.write { "write" } else { "read" }
     )]
     Fs {
-        /// The refused path (as requested, workdir-relative or otherwise).
         path: String,
-        /// Whether the request asked to mutate (`true`) or only read.
         write: bool,
     },
-    /// A host is not in the mandate's egress allowlist, or the request's
-    /// port does not satisfy a port-pinned spec.
     #[error(
         "network egress denied by the mandate's net allowlist: {host}{}",
         port_suffix(*.port)
     )]
     Net {
-        /// The refused host (as requested).
         host: String,
-        /// The requested port, when the request pinned one.
         port: Option<u16>,
     },
-    /// A shell program is not allowed by the mandate's shell policy.
     #[error("shell command denied by the mandate's shell policy: {command}")]
     Shell {
-        /// The refused argv0 (as requested).
         command: String,
     },
     #[error("SCM capability denied: {action}")]
     Scm { action: String },
     #[error("named secret reference is not authorized by the mandate")]
     Secret,
-    /// A budget ceiling is exceeded.
     #[error("mandate budget exceeded: {dimension}")]
     Budget {
-        /// Which ceiling: [`BUDGET_TURNS`], [`BUDGET_WALL_MS`], or
-        /// [`BUDGET_SPEND`].
         dimension: String,
     },
 }
 
-/// Render a requested port for [`CapabilityViolation::Net`]'s message.
 fn port_suffix(port: Option<u16>) -> String {
     port.map(|p| format!(" (requested port {p})"))
         .unwrap_or_default()
 }
 
 impl From<CapabilityViolation> for PhoenixError {
-    /// Map a refusal into the shared taxonomy: fs/net/shell refusals are
-    /// [`PhoenixError::PermissionDenied`] (class `Permission`, not
-    /// retryable), budget refusals are [`PhoenixError::BudgetExhausted`]
-    /// (class `Budget`) — the taxonomy's own classes for each, in the
-    /// `SlotUnavailable` conversion style (a secret-free string message).
     fn from(value: CapabilityViolation) -> Self {
         match value {
             CapabilityViolation::Fs { .. }
@@ -155,49 +55,20 @@ impl From<CapabilityViolation> for PhoenixError {
     }
 }
 
-/// The wired [`Capabilities`] of one mandate, ready to answer the four
-/// check questions (plan §5.A A6, tool layer).
-///
-/// Pure and synchronous: no I/O, no clock — budget callers pass the usage
-/// they have counted. Clone-able; the zero value
-/// (`CapabilityGuard::new(Capabilities::default())`) denies every path,
-/// host, and program.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CapabilityGuard {
     caps: Capabilities,
 }
 
 impl CapabilityGuard {
-    /// Wrap `caps` for enforcement.
     pub fn new(caps: Capabilities) -> Self {
         Self { caps }
     }
 
-    /// The wired capabilities (for introspection and audit records).
     pub fn capabilities(&self) -> &Capabilities {
         &self.caps
     }
 
-    /// Check a filesystem path against the mandate's fs scope.
-    ///
-    /// `path` is workdir-relative (plan A6: fs globs are evaluated inside
-    /// the ticket workdir). It is authorized when it matches at least one
-    /// [`PathSpec`] glob whose `write` right covers the request: a
-    /// `write: true` spec satisfies both reads and writes; a read-only spec
-    /// satisfies reads only.
-    ///
-    /// Before matching, the path is normalized and anything that could
-    /// leave the ticket workdir is refused outright:
-    ///
-    /// * empty paths, absolute paths (leading `/` or `\`), and Windows
-    ///   drive-letter paths (`C:/…`) — the workdir-relative scope cannot
-    ///   name them;
-    /// * any `..` segment — a workdir escape, even when a `**` glob would
-    ///   otherwise cover the textual path;
-    /// * `.` segments are dropped and empty segments are ignored; an empty
-    ///   normalized path is refused. Backslashes, colons, control characters,
-    ///   trailing-dot/space aliases, and Windows device names are refused,
-    ///   even under an all-covering `**` grant.
     pub fn check_path(&self, path: &str, write: bool) -> Result<(), CapabilityViolation> {
         let deny = || {
             Err(CapabilityViolation::Fs {
@@ -220,13 +91,6 @@ impl CapabilityGuard {
         deny()
     }
 
-    /// Check an egress request against the mandate's net allowlist.
-    ///
-    /// `host` must equal some [`HostSpec::host`] (case-insensitive, after
-    /// trimming); when that spec pins a port, the request must pin the same
-    /// port — an unpinned request against a pinned spec is refused, because
-    /// the request cannot be shown to satisfy the pin (deny-by-default). A
-    /// spec without a port constraint allows any port.
     pub fn check_net(&self, host: &str, port: Option<u16>) -> Result<(), CapabilityViolation> {
         let wanted = host.trim().to_ascii_lowercase();
         let deny = || {
@@ -243,35 +107,14 @@ impl CapabilityGuard {
                 continue;
             }
             match (port, spec.port) {
-                // The spec allows any port on this host.
                 (_, None) => return Ok(()),
-                // The request pins exactly the spec's port.
                 (Some(p), Some(spec_port)) if p == spec_port => return Ok(()),
-                // The request misses the pin (or does not pin one at all).
                 _ => {}
             }
         }
         deny()
     }
 
-    /// Check a shell invocation's argv0 against the mandate's shell policy.
-    ///
-    /// Exact implemented semantics (the wired `Capabilities` shape has an
-    /// allowlist and a blocklist, and no allow-all flag):
-    ///
-    /// 1. **Allow gate.** `shell_allow` non-empty ⇒ the program name of
-    ///    `argv0` (basename after the last `/` or `\`, case-insensitive)
-    ///    must equal the program name of some allowlist entry (an entry's
-    ///    program name is the basename of its first whitespace token, so an
-    ///    entry like `cargo build` still names `cargo`). An empty
-    ///    `shell_allow` denies — deny-by-default; the blocklist-only mode
-    ///    ("everything except …") is not expressible without an allow-all
-    ///    flag, and none exists on `Capabilities`.
-    /// 2. **Blocklist.** Always applied after the allow gate: an argv0 whose
-    ///    program name matches a blocklist entry's program name is denied
-    ///    even when allowlisted (the blocklist wins).
-    ///
-    /// Arguments are not inspected — full-argv policy is the sandbox's job.
     pub fn check_shell(&self, argv0: &str) -> Result<(), CapabilityViolation> {
         let deny = || {
             Err(CapabilityViolation::Shell {
@@ -283,8 +126,6 @@ impl CapabilityGuard {
             return deny();
         };
         if self.caps.shell_allow.is_empty() {
-            // Deny-by-default: with no allow-all flag on `Capabilities`, an
-            // empty allowlist grants nothing, blocklist notwithstanding.
             return deny();
         }
         if !self
@@ -306,10 +147,6 @@ impl CapabilityGuard {
         Ok(())
     }
 
-    /// A command-string guard in addition to the argv0 compatibility check.
-    /// Allow/block entries are token-prefix policies. Compound commands,
-    /// expansion, redirects, environment assignments, and ambiguous quoting
-    /// are refused; the host must use its structured execution path for them.
     pub fn check_command(&self, command: &str) -> Result<(), CapabilityViolation> {
         let denied = || CapabilityViolation::Shell {
             command: "command is outside the mandate policy".into(),
@@ -359,9 +196,6 @@ impl CapabilityGuard {
         }
     }
 
-    /// Check only capability-typed argument fields, not words in summaries or
-    /// prompts. Descend into structured objects/arrays so nested path and
-    /// command arguments cannot bypass the same checkpoint.
     pub fn check_arguments(
         &self,
         arguments: &serde_json::Value,
@@ -466,18 +300,6 @@ impl CapabilityGuard {
         Ok(())
     }
 
-    /// Check per-ticket budget usage against the mandate's ceilings.
-    ///
-    /// * `turns_used` against `max_turns` — refused when strictly exceeded;
-    ///   `max_turns == 0` means unset (unbounded).
-    /// * `wall_ms_used` against `max_wall_ms` — refused when strictly
-    ///   exceeded; `max_wall_ms == 0` means unset (unbounded).
-    /// * `spend_used` against `spend_cap` — refused when strictly exceeded;
-    ///   a `None` cap (or a `None` usage) is unbounded.
-    ///
-    /// Usage exactly at a limit is allowed; the next exercise past it is
-    /// refused. No tool argument carries these counters today, so this is
-    /// the check the coordinator-side budget wiring (separate step) calls.
     pub fn check_budget(
         &self,
         turns_used: u32,
@@ -505,12 +327,7 @@ impl CapabilityGuard {
     }
 }
 
-/// Normalize a workdir-relative path into matchable segments, refusing
-/// anything that could leave the ticket workdir (see
-/// [`CapabilityGuard::check_path`] for the exact rules). `None` = refused.
 fn path_segments(path: &str) -> Option<Vec<String>> {
-    // Windows separators, drive-relative paths, alternate data streams, and
-    // trailing-dot/space normalization must not escape a lexical POSIX jail.
     if path.is_empty()
         || path.starts_with('/')
         || path.contains(['\\', ':'])
@@ -518,7 +335,6 @@ fn path_segments(path: &str) -> Option<Vec<String>> {
     {
         return None;
     }
-    // Windows drive-letter prefix (`C:` / `C:\…`).
     let mut chars = path.chars();
     if let (Some(first), Some(second)) = (chars.next(), chars.next()) {
         if second == ':' && first.is_ascii_alphabetic() {
@@ -528,11 +344,8 @@ fn path_segments(path: &str) -> Option<Vec<String>> {
     let mut segments = Vec::new();
     for raw in path.split('/') {
         match raw {
-            // Trailing slash, doubled slashes.
             "" => {}
-            // Current-directory segments are insignificant.
             "." => {}
-            // Workdir escape: refused outright, never matched.
             ".." => return None,
             other if other.ends_with(['.', ' ']) => return None,
             other if windows_device_name(other) => return None,
@@ -565,10 +378,6 @@ fn windows_device_name(segment: &str) -> bool {
     })
 }
 
-/// Registration-time wrapper for ALL router/worker tools. The legacy tool
-/// constructors stay usable, while activation uses this fail-closed path:
-/// a stored per-ticket grant is intersected with the host-provided ceiling;
-/// an absent grant allows coordination but no filesystem/network/shell use.
 pub struct CapabilityCheckedTool {
     tool: std::sync::Arc<dyn phoenix_plugin_sdk::PhoenixTool>,
     repo: crate::storage::SuperagentRepository,
@@ -750,34 +559,12 @@ impl phoenix_plugin_sdk::PhoenixTool for CapabilityCheckedTool {
     }
 }
 
-/// Whether `pattern` matches `path` under the documented simplification.
-///
-/// Both sides are split on `/`. Pattern segments are matched against path
-/// segments left to right:
-///
-/// * `**` as a **complete segment** matches any remainder — zero or more
-///   segments (so `src/**` matches `src`, `src/lib.rs`, and
-///   `src/a/b/c.rs`);
-/// * `*` matches any run of characters **within** one segment (never
-///   across `/`), so `docs/*.md` matches `docs/readme.md` but not
-///   `docs/a/readme.md`;
-/// * every other segment matches literally (case-sensitive: paths are
-///   case-sensitive on the sandbox platforms).
-///
-/// This is deliberately simpler than full glob algebra: no character
-/// classes, no alternation, no `?`, no escape sequences. Operators who need
-/// exact glob semantics should configure identical, simple globs on both
-/// sides of the clamp. `Capabilities::clamp` uses conservative segment-aware
-/// containment and drops ambiguous wildcard intersections instead of widening.
 pub(crate) fn glob_matches(pattern: &str, path: &[&str]) -> bool {
     let pattern: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
     match_segments(&pattern, path)
 }
 
-/// Segment-wise matcher behind [`glob_matches`].
 fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
-    // Rolling dynamic programming avoids exponential recursion for patterns
-    // such as **/**/**/missing supplied in policy/configuration.
     let mut previous = vec![false; path.len() + 1];
     previous[0] = true;
     for segment in pattern {
@@ -797,10 +584,6 @@ fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
     previous[path.len()]
 }
 
-/// Within-segment wildcard match: `*` matches any run of characters (never
-/// `/`, which was already split away); everything else is literal.
-///
-/// Classic greedy two-pointer star matching.
 fn segment_matches(pattern: &str, segment: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let segment: Vec<char> = segment.chars().collect();
@@ -831,15 +614,10 @@ fn segment_matches(pattern: &str, segment: &str) -> bool {
     pi == pattern.len()
 }
 
-/// The program name of an argv0: basename after the last `/` or `\`,
-/// lowercased. `None` when nothing remains (empty argv0).
 fn argv0_program(argv0: &str) -> Option<String> {
     basename(argv0).filter(|name| !name.is_empty())
 }
 
-/// The program name of a shell-policy *entry*: the basename of its first
-/// whitespace token, lowercased (an entry may carry arguments, e.g.
-/// `rm -rf` names `rm`). `None` when the entry is empty/whitespace.
 fn entry_program(entry: &str) -> Option<String> {
     entry
         .split_whitespace()
@@ -848,7 +626,6 @@ fn entry_program(entry: &str) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-/// Basename after the last `/` or `\`, lowercased.
 fn basename(path: &str) -> Option<String> {
     path.rsplit(['/', '\\'])
         .next()
@@ -889,8 +666,6 @@ mod tests {
         }
     }
 
-    // --- glob matcher -------------------------------------------------------
-
     #[test]
     fn glob_matches_exact_segments() {
         assert!(glob_matches("src/lib.rs", &["src", "lib.rs"]));
@@ -918,7 +693,6 @@ mod tests {
         assert!(glob_matches("src/**", &["src", "a", "b", "c.rs"]));
         assert!(glob_matches("**", &["a", "b", "c"]));
         assert!(!glob_matches("src/**", &["docs", "x"]));
-        // A mid-pattern `**` spans directories.
         assert!(glob_matches(
             "src/**/test.rs",
             &["src", "a", "b", "test.rs"]
@@ -938,12 +712,8 @@ mod tests {
 
     #[test]
     fn glob_dot_segments_are_literal_in_patterns() {
-        // Path normalization already removed `.`; a literal `.` pattern
-        // segment can therefore never match — the deny-safe direction.
         assert!(!glob_matches("src/./lib.rs", &["src", "lib.rs"]));
     }
-
-    // --- check_path ---------------------------------------------------------
 
     #[test]
     fn check_path_write_spec_satisfies_read_and_write_read_spec_only_read() {
@@ -969,7 +739,6 @@ mod tests {
     #[test]
     fn check_path_refuses_escapes_absolutes_and_drive_letters() {
         let guard = CapabilityGuard::new(caps(vec![path("**", true)], Vec::new(), &[], &[]));
-        // `..` is refused even though `**` textually covers the path.
         assert_eq!(
             guard.check_path("src/../Cargo.toml", true),
             Err(CapabilityViolation::Fs {
@@ -988,7 +757,6 @@ mod tests {
             "drive-letter path"
         );
         assert!(guard.check_path("", false).is_err());
-        // Backslashes are not accepted by the portable relative-path contract.
         let guard = CapabilityGuard::new(caps(vec![path("src/**", true)], Vec::new(), &[], &[]));
         assert!(guard.check_path("src\\lib.rs", false).is_err());
     }
@@ -1008,12 +776,9 @@ mod tests {
     fn check_path_is_deny_by_default() {
         let guard = CapabilityGuard::new(Capabilities::default());
         assert!(guard.check_path("anything", false).is_err());
-        // An allow-all glob still only covers workdir-relative paths.
         let guard = CapabilityGuard::new(caps(vec![path("**", true)], Vec::new(), &[], &[]));
         assert!(guard.check_path("anything/at/all", true).is_ok());
     }
-
-    // --- check_net ----------------------------------------------------------
 
     #[test]
     fn check_net_host_matches_case_insensitively_and_trims() {
@@ -1047,9 +812,7 @@ mod tests {
         ));
         assert!(guard.check_net("pinned.example.com", Some(443)).is_ok());
         assert!(guard.check_net("pinned.example.com", Some(8443)).is_err());
-        // An unpinned request cannot be shown to satisfy the pin: refused.
         assert!(guard.check_net("pinned.example.com", None).is_err());
-        // A spec without a port constraint allows any port (or none given).
         assert!(guard.check_net("any.example.com", Some(1)).is_ok());
         assert!(guard.check_net("any.example.com", None).is_ok());
     }
@@ -1070,8 +833,6 @@ mod tests {
         );
     }
 
-    // --- check_shell --------------------------------------------------------
-
     #[test]
     fn check_shell_allowlist_matches_basename_case_insensitively() {
         let guard = CapabilityGuard::new(caps(Vec::new(), Vec::new(), &["cargo", "git"], &[]));
@@ -1084,9 +845,6 @@ mod tests {
             guard.check_shell("C:\\tools\\Cargo").is_ok(),
             "backslash basename"
         );
-        // No executable-suffix normalization: basename matching is exact,
-        // so a policy allowing `git` does not allow `git.exe` (a policy
-        // wanting it writes the suffixed name explicitly).
         assert!(guard.check_shell("C:\\tools\\Git.exe").is_err());
         assert_eq!(
             guard.check_shell("curl"),
@@ -1104,7 +862,6 @@ mod tests {
             &["git"],
             &["git push --force"],
         ));
-        // Blocklist entry carries arguments: its program name is `git`.
         assert_eq!(
             guard.check_shell("git"),
             Err(CapabilityViolation::Shell {
@@ -1115,16 +872,11 @@ mod tests {
 
     #[test]
     fn check_shell_empty_allowlist_denies_even_with_a_blocklist() {
-        // The wired Capabilities shape has no allow-all flag, so
-        // blocklist-only mode ("everything except …") is not expressible:
-        // an empty allowlist denies everything, blocklist notwithstanding.
         let guard = CapabilityGuard::new(caps(Vec::new(), Vec::new(), &[], &["mkfs"]));
         assert!(guard.check_shell("ls").is_err());
         assert!(guard.check_shell("mkfs").is_err());
         assert!(guard.check_shell("").is_err());
     }
-
-    // --- check_budget -------------------------------------------------------
 
     #[test]
     fn check_budget_refuses_each_dimension_when_exceeded() {
@@ -1152,29 +904,23 @@ mod tests {
                 dimension: BUDGET_SPEND.into()
             })
         );
-        // At the limit is allowed; the next exercise past it is refused.
         assert!(guard.check_budget(10, 60_000, Some(500)).is_ok());
     }
 
     #[test]
     fn check_budget_zero_and_none_ceilings_are_unbounded() {
-        // A record written before budgets existed: every ceiling unset.
         let guard = CapabilityGuard::new(Capabilities::default());
         assert!(guard
             .check_budget(u32::MAX, u64::MAX, Some(u64::MAX))
             .is_ok());
-        // A spend cap alone bounds only spend.
         let guard = CapabilityGuard::new(Capabilities {
             spend_cap: Some(100),
             ..Capabilities::default()
         });
         assert!(guard.check_budget(u32::MAX, u64::MAX, Some(100)).is_ok());
         assert!(guard.check_budget(0, 0, Some(101)).is_err());
-        // No usage reported yet: nothing to refuse.
         assert!(guard.check_budget(0, 0, None).is_ok());
     }
-
-    // --- deny-by-default proof ----------------------------------------------
 
     #[test]
     fn default_capabilities_deny_every_exercise_but_budget() {
@@ -1187,8 +933,6 @@ mod tests {
             "an unset budget is unbounded, not instantly exhausted"
         );
     }
-
-    // --- PhoenixError mapping ------------------------------------------------
 
     #[test]
     fn fs_net_shell_refusals_map_to_permission_denied() {

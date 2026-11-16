@@ -1,5 +1,3 @@
-//! Bot model overrides and named routines on SurrealDB.
-
 use crate::{engine::value, SurrealCoreStore};
 use crate::{BotConfigRepository, BotModelConfigRow, BotRoutineRow};
 use async_trait::async_trait;

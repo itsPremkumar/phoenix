@@ -1,41 +1,9 @@
-//! Document parsing.
-//!
-//! The agent reads files. A spreadsheet, a PDF, a Word document and a JSON file all
-//! carry text, and the agent should not have to care which one it is holding.
-//!
-//! The parsers are all native Rust: there is no Python sidecar, no external converter
-//! and no network call. A document is read on the machine that holds it.
-//!
-//! # What each format yields
-//!
-//! | Format | What comes out |
-//! |--------|----------------|
-//! | text, markdown, source code | the text, unchanged |
-//! | JSON, XML | the text, unchanged |
-//! | CSV | the text, unchanged |
-//! | PDF | the extracted text, page by page |
-//! | DOCX, XLSX, XLSM, XLSB, XLS, ODS | the text, with the tables rendered as pipe-separated rows |
-//! | DOC (Word 97-2003) | the text |
-//!
-//! # What is deliberately not supported
-//!
-//! * **A scanned PDF with no text layer.** The bytes are there and the words are not.
-//!   Reading it needs a rasteriser and a vision model; the `pdf_to_images` tool renders
-//!   the pages so a vision model can read them instead.
-//! * **The legacy binary PowerPoint format.** A `.ppt` is a compound document and a
-//!   reliable reader for it is a project of its own. The modern `.pptx` is a zip and is
-//!   read.
-//! * **A spreadsheet's formulas.** The *values* are read; the formula that produced a
-//!   value is not, because the values are what the reader wants.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// The largest a document may be, in bytes.
 pub const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The formats the parser understands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DocumentFormat {
@@ -51,7 +19,6 @@ pub enum DocumentFormat {
 }
 
 impl DocumentFormat {
-    /// The format of a path, when it is one of the supported ones.
     pub fn of(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match extension.as_str() {
@@ -70,7 +37,6 @@ impl DocumentFormat {
         })
     }
 
-    /// The format's name.
     pub fn as_str(&self) -> &'static str {
         match self {
             DocumentFormat::PlainText => "text",
@@ -86,23 +52,16 @@ impl DocumentFormat {
     }
 }
 
-/// A parsed document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedDocument {
-    /// The format the document was read as.
     pub format: DocumentFormat,
-    /// The extracted text.
     pub text: String,
-    /// The number of pages, for a paginated format.
     pub pages: Option<usize>,
-    /// The sheet names, for a spreadsheet.
     pub sheets: Vec<String>,
-    /// A note about what was *not* read, when something was skipped.
     pub notes: Vec<String>,
 }
 
 impl ParsedDocument {
-    /// A document with only text.
     pub fn text_only(format: DocumentFormat, text: String) -> Self {
         Self {
             format,
@@ -114,7 +73,6 @@ impl ParsedDocument {
     }
 }
 
-/// Why a document could not be parsed.
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
     #[error("the file format is not one the parser supports")]
@@ -127,7 +85,6 @@ pub enum ParseError {
     Malformed(String),
 }
 
-/// Parse a document from a path.
 pub fn parse_path(path: &Path) -> Result<ParsedDocument, ParseError> {
     let format = DocumentFormat::of(path).ok_or(ParseError::UnsupportedFormat)?;
     let metadata = std::fs::metadata(path).map_err(|error| ParseError::Io(error.to_string()))?;
@@ -138,7 +95,6 @@ pub fn parse_path(path: &Path) -> Result<ParsedDocument, ParseError> {
     parse_bytes(format, &bytes)
 }
 
-/// Parse a document from its bytes.
 pub fn parse_bytes(format: DocumentFormat, bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     match format {
         DocumentFormat::PlainText
@@ -156,7 +112,6 @@ pub fn parse_bytes(format: DocumentFormat, bytes: &[u8]) -> Result<ParsedDocumen
     }
 }
 
-/// Parse a PDF.
 fn parse_pdf(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     match pdf_extract::extract_text_from_mem(bytes) {
         Ok(text) => {
@@ -173,11 +128,6 @@ fn parse_pdf(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     }
 }
 
-/// Parse a Word document.
-///
-/// A `.docx` is a zip of XML. The text lives in `word/document.xml`, as a sequence of
-/// `<w:t>` runs, and a paragraph break is a `<w:p>`. The runs are concatenated and the
-/// paragraphs are joined with newlines.
 fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     use std::io::Read;
 
@@ -200,7 +150,6 @@ fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
         match reader.read_event_into(&mut buffer) {
             Ok(quick_xml::events::Event::Start(element)) => {
                 if element.local_name().as_ref() == b"t" {
-                    // The text of a run follows in a `<w:t>` element.
                 }
             }
             Ok(quick_xml::events::Event::Text(text)) => {
@@ -229,11 +178,6 @@ fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     Ok(ParsedDocument::text_only(DocumentFormat::Docx, text))
 }
 
-/// Parse a legacy Word 97-2003 document.
-///
-/// The format is a compound binary file. The text is stored in the `WordDocument`
-/// stream, and the most reliable way to read it without a full OLE parser is to scan
-/// for the UTF-16 runs it contains. That is a best effort, and the document says so.
 fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     let mut text = String::new();
     let mut run = Vec::new();
@@ -241,7 +185,6 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     while index + 1 < bytes.len() {
         let unit = u16::from_le_bytes([bytes[index], bytes[index + 1]]);
         if unit == 0x0d || unit == 0x07 {
-            // A paragraph or a cell break.
             if !run.is_empty() {
                 text.push_str(&String::from_utf16_lossy(&run));
                 run.clear();
@@ -253,7 +196,6 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
         if (0x20..0xD800).contains(&unit) || (0xE000..=0xFFFF).contains(&unit) {
             run.push(unit);
         } else if !run.is_empty() {
-            // A non-text unit ends the run.
             text.push_str(&String::from_utf16_lossy(&run));
             run.clear();
         }
@@ -271,10 +213,6 @@ fn parse_legacy_doc(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     Ok(document)
 }
 
-/// Parse a spreadsheet.
-///
-/// The values are read, not the formulas: the reader wants the numbers, and a formula
-/// that produced a number is not a number.
 fn parse_spreadsheet(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     use calamine::{Reader, Sheets};
 

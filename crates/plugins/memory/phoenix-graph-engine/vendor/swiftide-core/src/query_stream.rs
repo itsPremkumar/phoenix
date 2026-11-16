@@ -1,6 +1,3 @@
-//! Internally used by a query pipeline
-//!
-//! Has a sender and receiver to initialize the stream
 use anyhow::Result;
 use std::pin::Pin;
 use tokio::sync::mpsc::Sender;
@@ -11,9 +8,6 @@ pub use futures_util::{StreamExt, TryStreamExt};
 
 use crate::{query::QueryState, querying::Query};
 
-/// Internally used by a query pipeline
-///
-/// Has a sender and receiver to initialize the stream
 #[pin_project::pin_project]
 pub struct QueryStream<'stream, STATE: 'stream + QueryState> {
     #[pin]

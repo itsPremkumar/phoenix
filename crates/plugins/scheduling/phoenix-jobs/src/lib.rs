@@ -1,13 +1,3 @@
-//! Background job runtime (phoenix.jobs).
-//!
-//! A job is a long-running producer that outlives one tool call. The registry is
-//! kind-agnostic: bash commands, PTY sends and anything else share one id space
-//! and one lifecycle. Status is a closed set; a settled job never returns to
-//! running, and a kill on a settled job is refused rather than reported as done.
-//!
-//! Output is bounded. A producer keeps writing; the registry keeps a cap and
-//! reports truncation, so a chatty process cannot grow memory without limit.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,25 +10,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-/// The service name.
 pub const JOBS_SERVICE: &str = "jobs.registry";
-/// The list tool.
 pub const LIST_TOOL: &str = "job_list";
-/// The output tool.
 pub const READ_TOOL: &str = "job_output";
-/// The kill tool.
 pub const KILL_TOOL: &str = "job_kill";
-/// Default retained output, in bytes.
 pub const DEFAULT_OUTPUT_CAP: usize = 256 * 1024;
-/// The scope used when the host supplies no identity.
 pub const UNBOUND_SCOPE: &str = "session:unbound";
 
-/// A job identity: kind plus 16 lowercase hex characters.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct JobId(String);
 
 impl JobId {
-    /// Mint an id for one producer kind.
     pub fn mint(kind: &str) -> Self {
         let hex: String = uuid::Uuid::new_v4()
             .simple()
@@ -49,7 +31,6 @@ impl JobId {
         Self(format!("{kind}-{hex}"))
     }
 
-    /// The id as a string.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -61,79 +42,52 @@ impl std::fmt::Display for JobId {
     }
 }
 
-/// The lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
-    /// Producing.
     Running,
-    /// A stop was requested; the producer has not settled.
     Stopping,
-    /// Finished normally.
     Completed,
-    /// Stopped on request.
     Killed,
-    /// Finished with an error.
     Failed,
 }
 
 impl JobStatus {
-    /// Whether no further transition is possible.
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Completed | Self::Killed | Self::Failed)
     }
 }
 
-/// One job as a consumer sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobView {
-    /// Job id.
     pub id: String,
-    /// Owning scope.
     pub owner: String,
-    /// Producer kind.
     pub kind: String,
-    /// Producer label.
     pub label: String,
-    /// Lifecycle state.
     pub status: JobStatus,
-    /// Registration time.
     pub started_at_ms: u64,
-    /// Settlement time, when settled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at_ms: Option<u64>,
-    /// Producer detail after settlement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// Retained bytes.
     pub output_bytes: usize,
-    /// Whether older output was dropped.
     pub truncated: bool,
 }
 
-/// One read of a job's output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobOutput {
-    /// The job.
     pub view: JobView,
-    /// Output from the requested offset.
     pub output: String,
-    /// Offset to pass to the next read.
     pub next_offset: usize,
-    /// Whether this read hit its own byte limit.
     pub truncated: bool,
 }
 
-/// Why an operation failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum JobError {
-    /// No job owns that id.
     #[error("job {0} is unknown")]
     Unknown(String),
-    /// The job already settled.
     #[error("job {0} already settled as {1:?}")]
     Settled(String, JobStatus),
-    /// The output request was malformed.
     #[error("invalid job request: {0}")]
     Invalid(String),
 }
@@ -145,7 +99,6 @@ struct Job {
     cap: usize,
 }
 
-/// The registry.
 #[derive(Debug)]
 pub struct JobRegistry {
     jobs: Mutex<BTreeMap<String, Job>>,
@@ -153,7 +106,6 @@ pub struct JobRegistry {
 }
 
 impl JobRegistry {
-    /// Build a registry with a per-job output cap.
     pub fn new(cap: usize) -> Self {
         Self {
             jobs: Mutex::new(BTreeMap::new()),
@@ -161,7 +113,6 @@ impl JobRegistry {
         }
     }
 
-    /// Register a job and return its id.
     pub fn start(&self, owner: &str, kind: &str, label: &str) -> JobId {
         let id = JobId::mint(kind);
         let view = JobView {
@@ -188,7 +139,6 @@ impl JobRegistry {
         id
     }
 
-    /// Append producer output. Returns the retained byte count.
     pub fn append(&self, id: &str, bytes: &[u8]) -> Result<usize, JobError> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|error| error.into_inner());
         let job = jobs
@@ -208,7 +158,6 @@ impl JobRegistry {
         Ok(job.buffer.len())
     }
 
-    /// Settle a job once.
     pub fn settle(
         &self,
         id: &str,
@@ -233,7 +182,6 @@ impl JobRegistry {
         Ok(job.view.clone())
     }
 
-    /// Request a stop. A settled job is refused.
     pub fn kill(&self, id: &str) -> Result<JobView, JobError> {
         let mut jobs = self.jobs.lock().unwrap_or_else(|error| error.into_inner());
         let job = jobs
@@ -248,7 +196,6 @@ impl JobRegistry {
         Ok(job.view.clone())
     }
 
-    /// Every job owned by one scope, newest first.
     pub fn list(&self, owner: &str) -> Vec<JobView> {
         let jobs = self.jobs.lock().unwrap_or_else(|error| error.into_inner());
         let mut views: Vec<JobView> = jobs
@@ -260,7 +207,6 @@ impl JobRegistry {
         views
     }
 
-    /// One job.
     pub fn view(&self, id: &str) -> Result<JobView, JobError> {
         let jobs = self.jobs.lock().unwrap_or_else(|error| error.into_inner());
         jobs.get(id)
@@ -268,7 +214,6 @@ impl JobRegistry {
             .ok_or_else(|| JobError::Unknown(id.to_string()))
     }
 
-    /// Read retained output from a byte offset.
     pub fn output(&self, id: &str, offset: usize, max_bytes: usize) -> Result<JobOutput, JobError> {
         let jobs = self.jobs.lock().unwrap_or_else(|error| error.into_inner());
         let job = jobs
@@ -307,13 +252,11 @@ fn owner_from(context: &PhoenixToolContext) -> String {
         .unwrap_or_else(|| UNBOUND_SCOPE.to_string())
 }
 
-/// The list tool.
 pub struct JobListTool {
     registry: std::sync::Arc<JobRegistry>,
 }
 
 impl JobListTool {
-    /// Build the tool.
     pub fn new(registry: std::sync::Arc<JobRegistry>) -> Self {
         Self { registry }
     }
@@ -366,13 +309,11 @@ impl PhoenixTool for JobListTool {
     }
 }
 
-/// The output tool.
 pub struct JobOutputTool {
     registry: std::sync::Arc<JobRegistry>,
 }
 
 impl JobOutputTool {
-    /// Build the tool.
     pub fn new(registry: std::sync::Arc<JobRegistry>) -> Self {
         Self { registry }
     }
@@ -439,13 +380,11 @@ impl PhoenixTool for JobOutputTool {
     }
 }
 
-/// The kill tool.
 pub struct JobKillTool {
     registry: std::sync::Arc<JobRegistry>,
 }
 
 impl JobKillTool {
-    /// Build the tool.
     pub fn new(registry: std::sync::Arc<JobRegistry>) -> Self {
         Self { registry }
     }
@@ -493,17 +432,14 @@ impl PhoenixTool for JobKillTool {
     }
 }
 
-/// The plugin (phoenix.jobs).
 pub struct JobsPlugin {
     manifest: PluginManifest,
     registry: std::sync::Arc<JobRegistry>,
 }
 
 impl JobsPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.jobs";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("scheduling", "jobs"));
@@ -521,7 +457,6 @@ impl JobsPlugin {
         }
     }
 
-    /// The shared registry.
     pub fn registry(&self) -> std::sync::Arc<JobRegistry> {
         self.registry.clone()
     }

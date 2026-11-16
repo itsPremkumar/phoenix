@@ -103,7 +103,6 @@ struct PendingEnvelope {
     change: PendingAction,
 }
 
-/// Agent-owned skill directories. External and bundled skills are deliberately excluded.
 #[derive(Debug, Clone)]
 pub struct SkillLibrary {
     user_root: PathBuf,
@@ -118,12 +117,10 @@ impl SkillLibrary {
         }
     }
 
-    /// The user skill root. The curator's backups and ledger live here.
     pub fn user_root(&self) -> Option<&Path> {
         Some(self.user_root.as_path())
     }
 
-    /// The project skill root, when the library has one.
     pub fn project_root(&self) -> Option<&Path> {
         self.project_root.as_deref()
     }
@@ -426,8 +423,6 @@ impl SkillLibrary {
         write_state(&root, &state)
     }
 
-    /// Explicitly hand a locally owned skill to the curator. Bundled/external skills are not
-    /// in managed roots and cannot be adopted through this API.
     pub fn adopt(&self, name: &str) -> Result<(), LibraryError> {
         let (root, _) = self.find_file(name)?;
         let mut state = read_state(&root)?;
@@ -708,7 +703,6 @@ mod tests {
         ));
         library.set_pinned("managed", false).unwrap();
 
-        // A manually installed skill is not eligible for curation until adopted.
         let manual = temp.path().join("manual");
         fs::create_dir_all(&manual).unwrap();
         fs::write(manual.join("SKILL.md"), skill("manual", "instructions")).unwrap();

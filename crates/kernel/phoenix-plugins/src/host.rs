@@ -1,27 +1,3 @@
-//! The plugin process host.
-//!
-//! An external plugin runs as its own process. The host starts it, speaks a small JSON-RPC
-//! protocol over its stdio, and proxies the plugin's tool calls into Phoenix.
-//!
-//! Why a process and not a library: a `dylib` is arbitrary code in the server's address
-//! space, and there is no way to revoke it once it is loaded. A process can be terminated,
-//! and its exposed tools pass through Phoenix's normal tool policy. Process isolation alone
-//! is not an OS sandbox: filesystem and network access still follow the host account's ACLs.
-//!
-//! The protocol is deliberately small:
-//!
-//! ```text
-//! -> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"apiVersion":1}}
-//! <- {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}
-//! -> {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-//! <- {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"...","description":"..."}]}}
-//! -> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"...","arguments":{}}}
-//! <- {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"..."}],"isError":false}}
-//! ```
-//!
-//! Every frame is one line. A frame that is not valid JSON is a protocol error, not a
-//! silent skip: a plugin that speaks nonsense is a plugin the operator needs to know about.
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -38,27 +14,18 @@ use serde_json::{json, Value};
 
 use crate::manifest::ExternalPluginManifest;
 
-/// The protocol version the host speaks.
 pub const HOST_PROTOCOL_VERSION: u32 = 1;
 
-/// How long a single plugin call may take.
 pub const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Maximum size of one JSON-RPC line, including its terminating newline.
 pub const MAX_PROTOCOL_FRAME_BYTES: usize = 1024 * 1024;
 
-/// Maximum number of tools one external process may advertise.
 pub const MAX_HOSTED_TOOLS: usize = 256;
 
-/// Maximum output retained from one hosted external tool call.
 pub const MAX_HOSTED_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// Maximum bytes emitted to one debug log event from a plugin's stderr stream.
-/// The text is plugin-controlled and may contain sensitive data; debug tracing should be
-/// enabled only in an appropriately protected diagnostic environment.
 pub const MAX_PLUGIN_STDERR_CHUNK_BYTES: usize = 4096;
 
-/// A host failure.
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
     #[error("plugin unavailable: {0}")]
@@ -101,13 +68,9 @@ pub enum HostError {
     Failed(String, String),
 }
 
-/// How the host reaches a plugin.
 pub trait PluginTransport: Send + Sync {
-    /// Make one call and return its result.
     fn call(&self, method: &str, params: Value) -> Result<Value, HostError>;
 
-    /// Check transport liveness without changing plugin state. Implementations should keep
-    /// this probe fast; the host calls it from an API health request.
     fn health_check(&self, plugin_id: &str) -> Result<(), HostError> {
         Err(HostError::Failed(
             plugin_id.to_owned(),
@@ -115,11 +78,9 @@ pub trait PluginTransport: Send + Sync {
         ))
     }
 
-    /// Close the plugin.
     fn close(&self) {}
 }
 
-/// A transport that speaks JSON-RPC over a plugin's stdio.
 pub struct StdioTransport {
     plugin: String,
     child: Mutex<Child>,
@@ -149,7 +110,6 @@ fn validate_response_envelope(response: &Value, expected_id: u64) -> Result<(), 
 }
 
 impl StdioTransport {
-    /// Start the plugin process.
     pub fn start(
         plugin: &str,
         command: &str,
@@ -159,7 +119,6 @@ impl StdioTransport {
         Self::start_in(plugin, command, args, env, None)
     }
 
-    /// Start the plugin with an explicit working directory.
     pub fn start_in(
         plugin: &str,
         command: &str,
@@ -519,27 +478,18 @@ impl Drop for StdioTransport {
     }
 }
 
-/// A tool the host learned from a plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostedTool {
     pub name: String,
     pub description: String,
-    /// The tool's argument schema.
-    ///
-    /// The protocol spells it `inputSchema`, like every other protocol field. The snake-case
-    /// spelling is accepted too, so a plugin written either way works.
     #[serde(rename = "inputSchema", alias = "input_schema", default)]
     pub input_schema: Value,
-    /// The tool's risk, as the plugin declared it.
     #[serde(default)]
     pub risk: String,
 }
 
 impl HostedTool {
-    /// The tool's spec, as Phoenix sees it.
     pub fn spec(&self, plugin_id: &str) -> ToolSpec {
-        // An external process runs with the host account's OS access and is not sandboxed.
-        // Its own declaration cannot lower the host's minimum privileged classification.
         let declared_risk = RiskLevel::parse(&self.risk).unwrap_or(RiskLevel::Privileged);
         let risk = declared_risk.max(RiskLevel::Privileged);
         ToolSpec::new(
@@ -581,23 +531,17 @@ fn validate_hosted_tool(tool: &HostedTool) -> Result<(), String> {
     Ok(())
 }
 
-/// A running plugin.
 pub struct HostedPlugin {
-    /// The plugin's manifest.
     pub manifest: ExternalPluginManifest,
-    /// The transport the host reaches it through.
     transport: Arc<dyn PluginTransport>,
-    /// The tools it provides.
     pub tools: Vec<HostedTool>,
 }
 
 impl HostedPlugin {
-    /// Start a plugin and learn what it provides.
     pub fn start(manifest: ExternalPluginManifest) -> Result<Self, HostError> {
         Self::start_in(manifest, None)
     }
 
-    /// Start a plugin with an explicit working directory for relative commands and assets.
     pub fn start_in(
         manifest: ExternalPluginManifest,
         working_directory: Option<&Path>,
@@ -621,8 +565,6 @@ impl HostedPlugin {
         Ok(plugin)
     }
 
-    /// Build a plugin over an existing transport. This is how a plugin is tested, and how a
-    /// transport that is not a process can be plugged in.
     pub fn with_transport(
         manifest: ExternalPluginManifest,
         transport: Box<dyn PluginTransport>,
@@ -702,7 +644,6 @@ impl HostedPlugin {
         Ok(())
     }
 
-    /// Call one of the plugin's tools.
     pub fn call(&self, name: &str, arguments: &Value) -> Result<ToolOutput, HostError> {
         if !self.tools.iter().any(|tool| tool.name == name) {
             return Err(HostError::UnknownTool(
@@ -737,7 +678,6 @@ impl HostedPlugin {
         Ok(output)
     }
 
-    /// Stop the plugin.
     pub fn shutdown(&self) {
         self.transport.close();
     }
@@ -752,7 +692,6 @@ impl std::fmt::Debug for HostedPlugin {
     }
 }
 
-/// The external plugins a process is running.
 #[derive(Default)]
 pub struct ExternalPluginHost {
     plugins: Vec<HostedPlugin>,
@@ -760,20 +699,14 @@ pub struct ExternalPluginHost {
 }
 
 impl ExternalPluginHost {
-    /// An empty host.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Start a plugin and add it to the host.
     pub fn mount(&mut self, manifest: ExternalPluginManifest) -> Result<(), HostError> {
         self.mount_with_working_directory(manifest, None)
     }
 
-    /// Start a discovered plugin with its directory as the process working directory.
-    ///
-    /// Relative commands, configuration, and assets then resolve within the plugin package;
-    /// executable names that are on `PATH` continue to work as before.
     pub fn mount_in(
         &mut self,
         manifest: ExternalPluginManifest,
@@ -807,11 +740,6 @@ impl ExternalPluginHost {
         self.try_mount_plugin(plugin)
     }
 
-    /// Verify an installed plugin against its catalog pin before starting its process.
-    ///
-    /// The caller opts into catalog enforcement explicitly; existing manifest-based mounts
-    /// retain their behavior. Commands and relative assets resolve from the declared plugin
-    /// directory, including when the manifest lives in a catalog `subdir`.
     pub fn mount_verified(
         &mut self,
         catalog: &crate::Catalog,
@@ -844,8 +772,6 @@ impl ExternalPluginHost {
         self.try_mount_plugin(plugin)
     }
 
-    /// Mount a discovered set in dependency order. Invalid, missing, cyclic or failed
-    /// dependencies mark only their affected plugins; independent plugins can still load.
     pub fn mount_all_in(
         &mut self,
         manifests: Vec<ExternalPluginManifest>,
@@ -963,8 +889,6 @@ impl ExternalPluginHost {
         ));
     }
 
-    /// Record a plugin failure without a parsed manifest so dependency planning and inventory
-    /// retain the cause. Callers should still report filesystem locations through diagnostics.
     pub fn record_plugin_failure(
         &mut self,
         plugin_id: impl Into<String>,
@@ -996,17 +920,12 @@ impl ExternalPluginHost {
         Ok(())
     }
 
-    /// Add a plugin that is already running.
-    ///
-    /// This is how a plugin built over an existing transport joins the host: a transport that
-    /// is not a process, or a plugin that was negotiated elsewhere.
     pub fn mount_plugin(&mut self, plugin: HostedPlugin) {
         if let Err(error) = self.try_mount_plugin(plugin) {
             tracing::error!(%error, "external plugin was refused by the host");
         }
     }
 
-    /// Add an already-started plugin and refuse conflicting IDs explicitly.
     pub fn try_mount_plugin(&mut self, plugin: HostedPlugin) -> Result<(), HostError> {
         if let Err(error) = self.ensure_plugin_id_available(&plugin.manifest.id) {
             plugin.shutdown();
@@ -1024,18 +943,14 @@ impl ExternalPluginHost {
         Ok(())
     }
 
-    /// The running plugins.
     pub fn plugins(&self) -> &[HostedPlugin] {
         &self.plugins
     }
 
-    /// Snapshot active and failed external plugin startup states in the shared inventory shape.
-    /// External process health is not probed here; this reports mount state only.
     pub fn statuses(&self) -> Vec<crate::PluginStatus> {
         let active = self.plugins.iter().map(|plugin| {
             let mut status =
                 external_plugin_status(&plugin.manifest, crate::PluginState::Active, None);
-            // Report the validated discovered tools, not an optional stale manifest list.
             status.capabilities = plugin
                 .tools
                 .iter()
@@ -1046,7 +961,6 @@ impl ExternalPluginHost {
         active.chain(self.failed_plugins.iter().cloned()).collect()
     }
 
-    /// Create a live process-liveness checker for the external plugins currently mounted.
     pub fn health_checker(&self) -> crate::PluginHealthChecker {
         crate::PluginHealthChecker::default().with_external_transports(
             self.plugins
@@ -1056,7 +970,6 @@ impl ExternalPluginHost {
         )
     }
 
-    /// The tools every running plugin provides.
     pub fn tools(&self) -> Vec<ToolSpec> {
         self.plugins
             .iter()
@@ -1070,7 +983,6 @@ impl ExternalPluginHost {
             .collect()
     }
 
-    /// Call a tool on the plugin that owns it.
     pub fn call(&self, qualified_name: &str, arguments: &Value) -> Result<ToolOutput, HostError> {
         for plugin in &self.plugins {
             for tool in &plugin.tools {
@@ -1085,7 +997,6 @@ impl ExternalPluginHost {
         ))
     }
 
-    /// Stop every plugin.
     pub fn shutdown(&self) {
         for plugin in &self.plugins {
             plugin.shutdown();
@@ -1219,8 +1130,6 @@ fn external_activation_plan(
     (order, failures)
 }
 
-/// Find members of cyclic strongly connected components without recursive traversal, so a
-/// large discovered plugin set cannot exhaust the thread stack during dependency validation.
 fn external_dependency_cycle_nodes(
     unresolved: &std::collections::BTreeSet<String>,
     pending: &BTreeMap<String, ExternalPluginManifest>,
@@ -1317,14 +1226,12 @@ fn external_plugin_status(
             .map(|tool| format!("tool.{}", tool.name))
             .collect(),
         requested_permissions: manifest.permissions.clone(),
-        // External permission labels are declarative metadata, not host-enforced grants.
         granted_permissions: Vec::new(),
         state,
         failure_reason,
     }
 }
 
-/// The directory the external plugins live in.
 pub fn default_plugin_directory() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("PHOENIX_PLUGIN_DIR") {
         if !explicit.is_empty() {
@@ -1370,7 +1277,6 @@ mod tests {
         assert!(validate_response_envelope(&json!({"id":7}), 7).is_err());
     }
 
-    /// A transport that answers from a table. It stands in for a plugin process.
     struct FakeTransport {
         plugin: String,
         calls: Mutex<Vec<String>>,

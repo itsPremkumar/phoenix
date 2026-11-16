@@ -1,59 +1,19 @@
-//! Repo-relative glob matching.
-//!
-//! Phoenix needs a small, predictable glob language in two places: the memory
-//! filesystem's read-only protection and its per-file character limits, and the
-//! subagent and mod surfaces that name a set of tools.
-//!
-//! The language is deliberately tiny, because a glob that can do almost anything is a
-//! glob nobody can predict:
-//!
-//! | Pattern | Matches |
-//! |---|---|
-//! | `persona.md` | exactly that path |
-//! | `*.md` | any name in the same directory |
-//! | `reference/*.md` | any name one directory down |
-//! | `**/notes.md` | `notes.md` at any depth, including the root |
-//! | `**` | everything |
-//! | `a?c.md` | `a`, any one character, `c.md` |
-//!
-//! Two rules hold everywhere:
-//!
-//! * `*` never crosses a `/`. It matches within one path segment.
-//! * `**` may only appear as a whole segment, or as a whole segment followed by `/`.
-//!   A pattern like `a**b` is rejected rather than guessed at, because a rule that
-//!   means two different things to two readers is not a rule.
-//!
-//! The matcher is written by hand rather than compiled to a regular expression so the
-//! semantics are exactly the ones documented above, with no backtracking surprises
-//! and no dependency.
-
-/// A compiled glob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Glob {
     pattern: String,
     source: Vec<PatternPart>,
 }
 
-/// One piece of a compiled glob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PatternPart {
-    /// A literal character.
     Literal(char),
-    /// `?` — exactly one character, never a separator.
     Single,
-    /// `*` — any run of characters within one segment.
     Star,
-    /// `**/` — zero or more whole segments.
     Segments,
-    /// `**` — any run of characters, separators included.
     Any,
 }
 
 impl Glob {
-    /// Compile a pattern.
-    ///
-    /// A pattern that uses `**` inside a segment is refused, because the rule it
-    /// expresses is ambiguous.
     pub fn new(pattern: &str) -> Result<Self, String> {
         if pattern.is_empty() {
             return Err("a glob may not be empty".to_string());
@@ -81,8 +41,6 @@ impl Glob {
                         let after = characters.get(index + 2);
                         let followed_by_separator = after == Some(&'/');
                         let segment_is_whole = {
-                            // `**` must be a whole segment: either it is followed by
-                            // `/` and preceded by a segment boundary.
                             let preceded_by_boundary = index == 0 || characters[index - 1] == '/';
                             preceded_by_boundary
                                 && (followed_by_separator || index + 2 == characters.len())
@@ -121,22 +79,16 @@ impl Glob {
         })
     }
 
-    /// The pattern this glob was compiled from.
     pub fn pattern(&self) -> &str {
         &self.pattern
     }
 
-    /// Whether the path matches.
-    ///
-    /// A path is matched whole: the pattern must account for every character of the
-    /// path, so `*.md` does not match `a/b.md`.
     pub fn matches(&self, path: &str) -> bool {
         let path: Vec<char> = path.chars().collect();
         match_from(&self.source, &path)
     }
 }
 
-/// Match a compiled pattern against a path.
 fn match_from(pattern: &[PatternPart], path: &[char]) -> bool {
     let Some(head) = pattern.first() else {
         return path.is_empty();
@@ -157,7 +109,6 @@ fn match_from(pattern: &[PatternPart], path: &[char]) -> bool {
             match_from(&pattern[1..], &path[1..])
         }
         PatternPart::Star => {
-            // `*` may take any number of characters, but never a separator.
             let mut taken = 0usize;
             loop {
                 if match_from(&pattern[1..], &path[taken..]) {
@@ -178,9 +129,6 @@ fn match_from(pattern: &[PatternPart], path: &[char]) -> bool {
             false
         }
         PatternPart::Segments => {
-            // `**/` matches zero or more whole segments: either the rest of the
-            // pattern follows immediately, or the path is consumed up to and
-            // including a separator.
             if match_from(&pattern[1..], path) {
                 return true;
             }
@@ -194,10 +142,6 @@ fn match_from(pattern: &[PatternPart], path: &[char]) -> bool {
     }
 }
 
-/// Validate a list of glob patterns, reporting every problem at once.
-///
-/// A caller that reports one bad pattern at a time makes the operator fix them one
-/// round trip at a time.
 pub fn validate_patterns(patterns: &[String]) -> Result<(), String> {
     let mut errors = Vec::new();
     for pattern in patterns {
@@ -212,7 +156,6 @@ pub fn validate_patterns(patterns: &[String]) -> Result<(), String> {
     }
 }
 
-/// Whether any of the patterns matches the path.
 pub fn any_match(patterns: &[Glob], path: &str) -> bool {
     patterns.iter().any(|pattern| pattern.matches(path))
 }

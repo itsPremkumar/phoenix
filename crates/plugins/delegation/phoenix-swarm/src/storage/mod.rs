@@ -1,20 +1,3 @@
-//! Storage abstraction for the swarm subsystem.
-//!
-//! [`SwarmStore`] is the single interface every module talks to. The production
-//! backend is [`crate::storage::surrealdb::SurrealSwarmStore`], and an
-//! in-memory backend ([`MemorySwarmStore`]) backs unit tests and development.
-//! The atomic lease claim, event sequencing, and cursor replay are expressed
-//! *entirely* through this trait, so the scheduler and API never learn which
-//! database is underneath.
-//!
-//! Implementors MUST preserve these guarantees:
-//! * `claim_lease` is atomic: only one worker wins a task, enforced by a compare-and-set
-//!   on `(task_id, generation)`, and the winning fence/generation are persisted together
-//!   with the task/lease/swarm rows in one transaction.
-//! * `append_event` assigns a strictly increasing `seq` and persists before returning.
-//! * `replay_events(after, limit)` returns events with `seq > after`, in ascending order,
-//!   at most `limit`, so a stream can resume without gaps or duplicates.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -28,18 +11,14 @@ use crate::types::*;
 pub mod migrate;
 pub mod surrealdb;
 
-/// The durable contract every swarm backend satisfies.
 #[async_trait]
 pub trait SwarmStore: Send + Sync + std::fmt::Debug {
-    /// Create tables/collections and seed indexes. Idempotent.
     async fn migrate(&self) -> Result<()>;
 
-    // --- Credentials -------------------------------------------------------
     async fn put_credential(&self, c: &Credential) -> Result<()>;
     async fn get_credential(&self, id: &str) -> Result<Option<Credential>>;
     async fn revoke_credential(&self, id: &str, at: &str, reason: &str) -> Result<()>;
 
-    // --- Sessions ----------------------------------------------------------
     async fn put_session(&self, s: &WorkerSession) -> Result<()>;
     async fn get_session(&self, id: &str) -> Result<Option<WorkerSession>>;
     async fn session_by_worker(
@@ -48,16 +27,11 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
         worker_id: &str,
     ) -> Result<Option<WorkerSession>>;
     async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>>;
-    /// Look up a session by its reconnect token (used to resume a dropped connection).
     async fn session_by_reconnect_token(&self, token: &str) -> Result<Option<WorkerSession>>;
 
-    // --- Leases (atomic, fenced) -------------------------------------------
     async fn put_lease(&self, l: &TaskLease) -> Result<()>;
     async fn get_lease(&self, id: &str) -> Result<Option<TaskLease>>;
     async fn lease_for_task(&self, task_id: &str) -> Result<Option<TaskLease>>;
-    /// Atomically claim the available lease for `task_id` for `worker_id`, stamping it with
-    /// `fence`/`generation` and scheduling expiry `ttl_secs` from `now`. Returns the
-    /// claimed lease, or [`SwarmError::ClaimRaceLost`] if another worker won.
     async fn claim_lease(
         &self,
         task_id: &str,
@@ -67,42 +41,28 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
         now: &str,
         ttl_secs: u64,
     ) -> Result<TaskLease>;
-    /// Mark a held lease completed, preserving an optional partial result and reason.
     async fn complete_lease(
         &self,
         lease_id: &str,
         partial: Option<serde_json::Value>,
         reason: Option<&str>,
     ) -> Result<()>;
-    /// Reclaim a held/expired lease: bump generation, mint a new fence, preserve the
-    /// previous partial result and record `reason`.
     async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease>;
-    /// All leases whose expiry is before `now` and are still held/claimed.
     async fn expired_leases(&self, now: &str) -> Result<Vec<TaskLease>>;
 
-    // --- Messaging ---------------------------------------------------------
     async fn append_message(&self, m: &PeerMessage) -> Result<()>;
     async fn ack_message(&self, id: &str, at: &str) -> Result<()>;
     async fn messages_for_worker(&self, worker_id: &str, limit: usize) -> Result<Vec<PeerMessage>>;
     async fn messages_for_topic(&self, topic: &str, limit: usize) -> Result<Vec<PeerMessage>>;
 
-    // --- Event log / replay ------------------------------------------------
-    /// Append an event, assigning and returning its monotonic `seq`.
     async fn append_event(&self, e: &SwarmEvent) -> Result<EventSeq>;
-    /// Resume from `after_seq`, returning at most `limit` events in ascending order.
     async fn replay_events(&self, after_seq: EventSeq, limit: usize) -> Result<Vec<SwarmEvent>>;
-    /// Resume from `after_seq` within one swarm, preserving global sequence cursors.
-    /// Implementations must filter before applying `limit` so unrelated swarm events
-    /// cannot create pagination gaps.
     async fn replay_events_for_swarm(
         &self,
         swarm_id: &str,
         after_seq: EventSeq,
         limit: usize,
     ) -> Result<Vec<SwarmEvent>> {
-        // Compatibility implementation for third-party stores. Built-in backends
-        // override this with an indexed query. Paging the global stream in bounded
-        // batches preserves cursor correctness without requiring an API break.
         const SCAN_BATCH: usize = 256;
         if limit == 0 {
             return Ok(Vec::new());
@@ -130,34 +90,20 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
         }
         Ok(scoped)
     }
-    /// The highest assigned sequence so far (0 if none).
     async fn next_event_seq(&self) -> Result<EventSeq>;
 
-    // --- Shared context (blackboard) --------------------------------------
     async fn append_note(&self, n: &BlackboardNote) -> Result<()>;
     async fn notes(&self, swarm_id: &str, scope: &str) -> Result<Vec<BlackboardNote>>;
-    /// Pairs of `(note_id, superseded_ids)` where a conflict was detected.
     async fn note_conflicts(&self, swarm_id: &str) -> Result<Vec<(NoteId, Vec<NoteId>)>>;
 
-    // --- Planning ----------------------------------------------------------
     async fn put_proposal(&self, p: &PlanProposal) -> Result<()>;
     async fn get_proposal(&self, id: &str) -> Result<Option<PlanProposal>>;
     async fn proposals_for_swarm(&self, swarm_id: &str) -> Result<Vec<PlanProposal>>;
 
-    // --- Enumeration (reconciliation + operator views) ---------------------
-    /// Every lease known to the store regardless of state. Used for startup/shutdown
-    /// reconciliation, which must enumerate all claimed/held leases.
     async fn all_leases(&self) -> Result<Vec<TaskLease>>;
-    /// Every lease currently bound to a swarm, regardless of state. Powers the operator
-    /// "active task leases" view.
     async fn active_leases(&self, swarm_id: &str) -> Result<Vec<TaskLease>>;
 }
 
-/// An in-memory [`SwarmStore`] used for tests and as a development fallback.
-///
-/// It enforces the same atomicity guarantees as the SQL/Surreal backends by holding a
-/// single mutex across mutating operations, so the lease claim and event sequencing
-/// semantics are identical regardless of backend.
 #[derive(Debug, Default)]
 pub struct MemorySwarmStore {
     credentials: PlMutex<HashMap<String, Credential>>,
@@ -485,15 +431,10 @@ impl SwarmStore for MemorySwarmStore {
     }
 }
 
-/// Add `secs` seconds to an RFC3339 timestamp, returning RFC3339.
-///
-/// Parsing is delegated to `chrono` at runtime; if the input is malformed the original
-/// string is returned unchanged (the caller validates timestamps separately).
 fn add_secs_rfc3339(now: &str, secs: u64) -> String {
     add_secs_rfc3339_pub(now, secs)
 }
 
-/// Public (crate-internal) variant of [`add_secs_rfc3339`] callable from sibling modules.
 pub(crate) fn add_secs_rfc3339_pub(now: &str, secs: u64) -> String {
     match chrono::DateTime::parse_from_rfc3339(now) {
         Ok(dt) => (dt + chrono::Duration::seconds(secs as i64))
@@ -502,7 +443,6 @@ pub(crate) fn add_secs_rfc3339_pub(now: &str, secs: u64) -> String {
     }
 }
 
-/// Build a SurrealDB-backed store, running migrations.
 pub async fn open_surrealdb(
     endpoint: Option<&str>,
     namespace: &str,

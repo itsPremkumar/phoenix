@@ -1,5 +1,3 @@
-//! Version-one manifest and operator configuration compatibility contracts.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +5,6 @@ use serde_json::Value;
 
 pub const PLUGIN_API_VERSION: u32 = 1;
 
-/// Inventory metadata, never an authorization grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginCategory {
@@ -53,7 +50,6 @@ impl PluginManifest {
     }
 }
 
-/// Operator authority is separate from author-owned manifest metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PluginActivation {

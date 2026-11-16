@@ -1,9 +1,3 @@
-//! Evidence-based task acceptance, ported from Alpha's mission acceptance contract.
-//!
-//! Natural-language criteria are never interpreted as successful by default. A task
-//! passes only when every unique criterion has exactly one bounded, provenance-bearing
-//! measurement and every measurement is positive.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -27,8 +21,6 @@ pub const MAX_DETAIL_CHARS: usize = 500;
 const MAX_FUTURE_SKEW_SECS: i64 = 300;
 const MAX_RECIPE_OUTPUT_CAPTURE_BYTES: usize = 16 * 1024;
 
-/// A trusted host adapter that gathers evidence from real, scoped sources.
-/// It must not use the model's narrative as a measurement.
 #[async_trait]
 pub trait TaskEvidenceCollector: Send + Sync + 'static {
     async fn collect(
@@ -39,8 +31,6 @@ pub trait TaskEvidenceCollector: Send + Sync + 'static {
     ) -> Result<Vec<EvidenceRecord>>;
 }
 
-/// Safe default when the host has not configured trusted evidence sources.
-/// Every executed task remains `verifying`; model prose cannot certify itself.
 pub struct NoEvidenceCollector;
 
 #[async_trait]
@@ -58,8 +48,6 @@ impl TaskEvidenceCollector for NoEvidenceCollector {
     }
 }
 
-/// Runs only operator-configured recipes whose criterion exactly matches one of the task's
-/// persisted acceptance criteria. Model output never supplies a command or its arguments.
 pub struct CommandRecipeCollector {
     root: PathBuf,
     recipes: Vec<CommandRecipe>,
@@ -127,7 +115,6 @@ impl TaskEvidenceCollector for CommandRecipeCollector {
     }
 }
 
-/// Alpha-style fail-closed verifier around application-owned evidence collectors.
 pub struct AcceptanceTaskVerifier {
     collector: std::sync::Arc<dyn TaskEvidenceCollector>,
     evaluator_id: String,
@@ -253,7 +240,6 @@ pub struct EvidenceRecord {
     pub scope: String,
     #[serde(default)]
     pub detail: String,
-    /// Unix time in seconds, recorded by the collector.
     pub recorded_at: i64,
 }
 
@@ -381,9 +367,6 @@ impl AcceptanceReport {
     }
 }
 
-/// Parse the legacy single-text acceptance field or a versioned criteria object.
-/// Supported object shape: `{"version":1,"criteria":["..."]}`. It does not
-/// parse the prose into measurement rules.
 pub fn parse_criteria(acceptance: Option<&str>) -> Result<Vec<String>, String> {
     let Some(raw) = acceptance.map(str::trim).filter(|raw| !raw.is_empty()) else {
         return Ok(Vec::new());
@@ -416,9 +399,6 @@ pub fn parse_criteria(acceptance: Option<&str>) -> Result<Vec<String>, String> {
     }
 }
 
-/// Assemble trusted collector records into a fail-closed report.
-/// No record means `unverified`; duplicate evidence means `unverified`; a failed
-/// measurement is `not_met`; unknown evidence for a criterion is disclosed in notes.
 pub fn evaluate_trusted_acceptance(
     criteria: &[String],
     records: &[EvidenceRecord],
@@ -533,8 +513,6 @@ pub fn evaluate_trusted_acceptance(
     }
 }
 
-/// Measure a JSON test receipt rooted inside an approved workspace.
-/// The collector reads a report but does not run an arbitrary command.
 pub fn collect_test_exit_report(
     root: impl AsRef<Path>,
     relative_path: &str,
@@ -554,7 +532,6 @@ pub fn collect_test_exit_report(
     let Some(exit_code) = value.get("exit_code").and_then(serde_json::Value::as_i64) else {
         return Ok(None);
     };
-    // JSON booleans are not integer exit codes; as_i64 already excludes them.
     let counts = ["passed", "failed", "skipped", "error"]
         .into_iter()
         .filter_map(|key| {
@@ -576,7 +553,6 @@ pub fn collect_test_exit_report(
     }))
 }
 
-/// Measure a non-empty artifact and include its SHA-256 digest in provenance.
 pub fn collect_artifact_digest(
     root: impl AsRef<Path>,
     relative_path: &str,
@@ -625,25 +601,16 @@ fn default_recipe_timeout_ms() -> u64 {
     120_000
 }
 
-/// One trusted verification recipe: a command whose exit code is the measurement.
-///
-/// A recipe is host configuration, never model output, and it is executed directly rather
-/// than through a shell. The working directory is resolved inside the workspace, the run is
-/// bounded by a timeout, and the captured stderr contributes to the evidence detail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandRecipe {
-    /// The acceptance criterion this command measures.
     pub criterion: String,
-    /// The executable. A bare name is resolved through the child's `PATH`.
     pub program: String,
     #[serde(default)]
     pub args: Vec<String>,
-    /// A directory relative to the workspace root; the root itself when omitted.
     #[serde(default)]
     pub cwd: Option<String>,
     #[serde(default = "default_recipe_timeout_ms")]
     pub timeout_ms: u64,
-    /// The exit code that counts as a passing measurement.
     #[serde(default)]
     pub expected_exit_code: i32,
 }
@@ -678,11 +645,6 @@ impl CommandRecipe {
     }
 }
 
-/// Run one bounded verification recipe and turn its exit code into measured evidence.
-///
-/// The child runs without a shell, with the same minimal environment allowlist as the shell
-/// tools. A timeout or an operator cancellation kills it and yields an error rather than a
-/// fabricated measurement.
 pub async fn run_command_recipe(
     root: impl AsRef<Path>,
     recipe: &CommandRecipe,
@@ -904,9 +866,6 @@ fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
-/// Truncate to at most `limit` characters on a char boundary; delegates to
-/// the canonical plain truncation in `phoenix-utils` (shorter text passes
-/// through unchanged, so the take-only form is equivalent).
 fn truncate_chars(value: &str, limit: usize) -> String {
     phoenix_utils::text::truncate_chars_plain(value, limit)
 }

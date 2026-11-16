@@ -1,7 +1,3 @@
-//! Backup and Point-in-Time Snapshot Engine.
-//!
-//! Handles structured data exports, artifact manifest snapshots, and integrity checks.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

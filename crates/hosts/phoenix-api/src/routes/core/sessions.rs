@@ -1,13 +1,3 @@
-//! The session routes: the cross-session plane.
-//!
-//! A session is a conversation. These routes expose the parts of a session that are
-//! about *other* sessions: the registry of reachable sessions, the messages that travel
-//! between them, and the decisions a human makes about a message that is waiting.
-//!
-//! The posture of a single session — its permission mode and the name it is addressed
-//! by — lives on the thread routes, because it is a property of the conversation rather
-//! than of the plane.
-
 use std::str::FromStr;
 
 use axum::extract::{Path, Query, State};
@@ -23,7 +13,6 @@ use phoenix_storage_surrealdb::cross_session::MessageStatus;
 
 use crate::{api_error, memory_owner_for_principal, AppState, Principal};
 
-/// The session routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/sessions/peers", get(list_peers))
@@ -37,46 +26,33 @@ pub fn router() -> Router<AppState> {
         .route("/api/sessions/modes", get(list_modes))
 }
 
-/// Query parameters for the message listing.
 #[derive(Debug, Deserialize)]
 pub struct ListMessages {
-    /// The session whose inbox is read. Defaults to every message.
     #[serde(default)]
     pub session_id: Option<String>,
-    /// How many messages to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The body of `POST /api/sessions/messages/{message_id}/decision`.
 #[derive(Debug, Deserialize)]
 pub struct MessageDecision {
-    /// `accept` delivers the message; `refuse` drops it.
     pub decision: String,
 }
 
-/// The body of `POST /api/sessions/peers`.
 #[derive(Debug, Deserialize)]
 pub struct RegisterPeer {
-    /// The name peers address the session by.
     pub name: String,
-    /// The session's own id.
     pub session_id: String,
-    /// The working directory the session runs in.
     #[serde(default)]
     pub working_directory: Option<String>,
-    /// The machine the session runs on.
     #[serde(default)]
     pub machine_id: Option<String>,
-    /// The permission mode the session runs under.
     #[serde(default)]
     pub mode: Option<String>,
-    /// Whether the session has bound its inbox.
     #[serde(default)]
     pub inbox_bound: Option<bool>,
 }
 
-/// List the sessions this runtime can reach.
 async fn list_peers(State(state): State<AppState>) -> Response {
     match state.cross_sessions().list_session_peers(false).await {
         Ok(peers) => Json(json!({
@@ -99,7 +75,6 @@ async fn list_peers(State(state): State<AppState>) -> Response {
     }
 }
 
-/// Register a session, so other sessions can reach it by name.
 async fn register_peer(
     State(state): State<AppState>,
     principal: Principal,
@@ -132,8 +107,6 @@ async fn register_peer(
     if let Err(error) = state.cross_sessions().register_session_peer(&peer).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    // The thread and the peer registry are two views of the same name. Both are
-    // updated, so a session that is renamed is renamed everywhere.
     if let Ok(thread_id) = ThreadId::from_str(&body.session_id) {
         let conversations = state
             .conversation_repository
@@ -147,7 +120,6 @@ async fn register_peer(
     Json(json!({"name": name, "registered": true})).into_response()
 }
 
-/// Remove a session from the registry, so it can no longer be reached by name.
 async fn unregister_peer(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     match state.cross_sessions().unregister_session_peer(&name).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
@@ -156,7 +128,6 @@ async fn unregister_peer(State(state): State<AppState>, Path(name): Path<String>
     }
 }
 
-/// List the messages that travelled between sessions.
 async fn list_messages(
     State(state): State<AppState>,
     Query(query): Query<ListMessages>,
@@ -170,7 +141,6 @@ async fn list_messages(
                 .await
         }
         None => {
-            // Without a session the listing is the whole plane, newest first.
             let mut all = Vec::new();
             let repository = state.cross_sessions();
             for peer in repository
@@ -214,11 +184,6 @@ async fn list_messages(
     }
 }
 
-/// Parse an operator decision.
-///
-/// `Some(true)` accepts, `Some(false)` refuses, `None` is not a decision. Kept as a pure
-/// function so the accepted wording is testable without a store; the handler owns only
-/// the transition.
 fn parse_decision(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "accept" | "approve" | "deliver" => Some(true),
@@ -227,7 +192,6 @@ fn parse_decision(raw: &str) -> Option<bool> {
     }
 }
 
-/// Decide what happens to a message that is waiting for a human.
 async fn decide_message(
     State(state): State<AppState>,
     Path(message_id): Path<String>,
@@ -261,7 +225,6 @@ async fn decide_message(
     }
 }
 
-/// List the permission modes, with the labels they are shown under.
 async fn list_modes(State(state): State<AppState>) -> Response {
     let configured = state.config.permissions_default_mode_request();
     let settable = state.config.permissions_default_mode();
@@ -275,9 +238,6 @@ async fn list_modes(State(state): State<AppState>) -> Response {
             }))
             .collect::<Vec<_>>(),
         "configured_default": configured.map(|mode| mode.as_str()),
-        // The configured default is only honoured when it does not widen what the
-        // operator's rules allow. The reason is reported so an operator who wrote
-        // `bypassPermissions` learns why it did not take effect.
         "configured_default_honoured": settable.is_some(),
         "configured_default_reason": match (&configured, &settable) {
             (Some(mode), None) => Some(format!(

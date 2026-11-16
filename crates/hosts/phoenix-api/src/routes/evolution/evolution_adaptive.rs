@@ -1,9 +1,3 @@
-//! The evolution surfaces: the variation operators, the bundles, the adaptive recursion,
-//! the self-tuning policy and the metacompiler.
-//!
-//! Every one of these is a decision the runtime makes about itself, so every one of them
-//! is deterministic and every one of them says which rule produced the answer.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -19,7 +13,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The evolution routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/evolution/avo/mutate", post(run_mutation))
@@ -29,56 +22,40 @@ pub fn router() -> Router<AppState> {
         .route("/api/evolution/metacompiler", post(run_metacompiler))
 }
 
-/// The body of a mutation.
 #[derive(Debug, Deserialize)]
 pub struct MutationRequest {
-    /// The body to mutate.
     pub body: String,
-    /// What the compiler said about the code the body produced.
     #[serde(default)]
     pub feedback: Option<CompilerFeedback>,
-    /// The operator to apply. Without one the feedback chooses.
     #[serde(default)]
     pub operator: Option<Operator>,
 }
 
-/// The body of a bundle.
 #[derive(Debug, Deserialize)]
 pub struct BundleRequest {
-    /// The files the bundle holds.
     pub files: Vec<BundleFile>,
 }
 
-/// The body of a recursion decision.
 #[derive(Debug, Deserialize)]
 pub struct RecursionRequest {
-    /// The state the decision is made from.
     pub state: RecursionState,
-    /// The time the decision is made at, in seconds since the epoch.
     #[serde(default)]
     pub now: Option<i64>,
 }
 
-/// The body of a self-tuning decision.
 #[derive(Debug, Deserialize)]
 pub struct TuningRequest {
-    /// The policy the tuner runs under.
     #[serde(default)]
     pub policy: Option<TuningPolicy>,
-    /// The state the tuner reads.
     pub inputs: TuningInputs,
 }
 
-/// The body of a metacompiler run.
 #[derive(Debug, Deserialize)]
 pub struct MetacompilerRequest {
-    /// The task to compile.
     pub task: phoenix_evolution::metacompiler::MetaTask,
-    /// The source the task applies to.
     pub source: String,
 }
 
-/// Apply a variation operator.
 async fn run_mutation(
     State(_state): State<AppState>,
     Json(body): Json<MutationRequest>,
@@ -99,7 +76,6 @@ async fn run_mutation(
     Json(json!({"data": mutation})).into_response()
 }
 
-/// Build a content-addressed bundle.
 async fn build_bundle(State(_state): State<AppState>, Json(body): Json<BundleRequest>) -> Response {
     match Bundle::build(body.files) {
         Ok(bundle) => Json(json!({"data": bundle})).into_response(),
@@ -107,7 +83,6 @@ async fn build_bundle(State(_state): State<AppState>, Json(body): Json<BundleReq
     }
 }
 
-/// Decide whether the recursion continues.
 async fn decide_recursion_route(
     State(_state): State<AppState>,
     Json(body): Json<RecursionRequest>,
@@ -117,7 +92,6 @@ async fn decide_recursion_route(
     Json(json!({"data": decision})).into_response()
 }
 
-/// Decide whether a self-tuning change may be made.
 async fn decide_tuning_route(
     State(_state): State<AppState>,
     Json(body): Json<TuningRequest>,
@@ -127,7 +101,6 @@ async fn decide_tuning_route(
     Json(json!({"data": decision})).into_response()
 }
 
-/// Compile a described change and apply it.
 async fn run_metacompiler(
     State(_state): State<AppState>,
     Json(body): Json<MetacompilerRequest>,

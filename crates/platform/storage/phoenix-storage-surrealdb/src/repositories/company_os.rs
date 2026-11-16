@@ -1,5 +1,3 @@
-//! SurrealDB persistence for the owner-scoped Company OS aggregate and tick ledger.
-
 use crate::companies::CompanyFigureRow;
 use crate::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
 use async_trait::async_trait;
@@ -40,7 +38,6 @@ struct CompanyFigureRecord {
     payload: String,
 }
 
-/// The Company OS adapter bound to Phoenix's shared SurrealDB engine.
 #[derive(Clone)]
 pub struct SurrealCompanyOsRepository {
     engine: SurrealEngine,
@@ -194,8 +191,6 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
             started_at: tick.started_at,
             payload,
         };
-        // CREATE keeps the tick ledger append-only; retrying an already written id is
-        // handled idempotently only when its immutable payload is identical.
         let existing: Vec<CompanyTickRecordRow> = self
             .engine
             .query_with(

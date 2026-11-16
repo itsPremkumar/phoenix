@@ -1,5 +1,3 @@
-//! Affective observations and situation-response scenario records.
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct AffectiveRow {
     pub id: String,

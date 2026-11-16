@@ -1,6 +1,3 @@
-//! Backend-neutral memory records and pure vector helpers.
-//! Recovered from the existing contract vocabulary, without database code.
-
 use crate::MemoryRow;
 
 #[derive(Debug, Clone, PartialEq)]

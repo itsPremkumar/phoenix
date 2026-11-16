@@ -1,9 +1,3 @@
-//! The persistent project instructions.
-//!
-//! A project's instructions are read for every turn of every thread the project is
-//! attached to. They are carried on the request as user-level guidance, so the
-//! conversation keeps the user's own words, and they grant no tool and no permission.
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -14,7 +8,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The project instruction routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -31,31 +24,22 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The body of an instruction.
 #[derive(Debug, Deserialize)]
 pub struct InstructionRequest {
-    /// The instruction's identifier. A new one is made when it is not given.
     #[serde(default)]
     pub id: Option<String>,
-    /// The owner the instruction is scoped to. Without one the instruction is read for
-    /// every thread of the project.
     #[serde(default)]
     pub owner_id: Option<String>,
-    /// The instruction itself.
     pub body: String,
 }
 
-/// The body of an attachment.
 #[derive(Debug, Deserialize)]
 pub struct AttachRequest {
-    /// The thread to attach.
     pub thread_id: String,
-    /// The owner of the thread, recorded when it is attached.
     #[serde(default)]
     pub owner_id: Option<String>,
 }
 
-/// The JSON shape of one instruction.
 fn instruction_json(
     instruction: &phoenix_storage_surrealdb::project_instructions::ProjectInstructionRow,
 ) -> serde_json::Value {
@@ -69,10 +53,6 @@ fn instruction_json(
     })
 }
 
-/// The instructions of a project that the caller may read.
-///
-/// The read is owner-scoped: the project's own instructions are read for everyone, and
-/// an instruction that names an owner is read only for that owner.
 async fn list_instructions(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -92,7 +72,6 @@ async fn list_instructions(
     }
 }
 
-/// Write an instruction.
 async fn save_instruction(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
@@ -115,7 +94,6 @@ async fn save_instruction(
     }
 }
 
-/// The threads the project's instructions are read for.
 async fn list_threads(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
     match state.store.list_project_threads(&project_id).await {
         Ok(threads) => Json(json!({
@@ -133,7 +111,6 @@ async fn list_threads(State(state): State<AppState>, Path(project_id): Path<Stri
     }
 }
 
-/// Attach a thread to the project.
 async fn attach_thread(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
@@ -160,7 +137,6 @@ async fn attach_thread(
     }
 }
 
-/// Detach a thread from the project.
 async fn detach_thread(
     State(state): State<AppState>,
     Path((project_id, thread_id)): Path<(String, String)>,

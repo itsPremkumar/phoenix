@@ -2,15 +2,9 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    // Cargo can reuse this build-script binary across worktrees sharing a
-    // target directory. Resolve the package being built at execution time.
     let manifest_dir =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     println!("cargo:rerun-if-env-changed=CARGO_MANIFEST_DIR");
-    // Inlined from the upstream build-support helper
-    // (`declare_rerun_conditions`): rerun the build script only when the
-    // version-stamp environment variables change — never on `.git` activity,
-    // which made every local commit rebuild the crate upstream.
     println!("cargo:rerun-if-env-changed=CODEWHALE_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=DEEPSEEK_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
@@ -20,9 +14,6 @@ fn main() {
 fn generate_localization(manifest_dir: &Path) {
     let locales = manifest_dir.join("locales");
     println!("cargo:rerun-if-changed={}", locales.display());
-    // Use the same loader as rust-i18n's macro, including flattening and
-    // locale merging. Store entries in static data rather than emitting one
-    // map.insert statement per translation into a huge debug-stack frame.
     let translations = rust_i18n_support::try_load_locales(
         locales.to_str().expect("UTF-8 locale path"),
         |_| false,

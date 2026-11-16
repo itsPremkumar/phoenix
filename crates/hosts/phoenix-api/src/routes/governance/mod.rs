@@ -1,5 +1,3 @@
-//! Safety governance, audit, and resilience routes.
-
 pub mod audit;
 pub mod batches;
 pub mod contracts;
@@ -17,7 +15,6 @@ use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
-/// Phoenix Governance API Plugin (`phoenix.api.governance`).
 #[derive(Default)]
 pub struct GovernanceApiPlugin;
 

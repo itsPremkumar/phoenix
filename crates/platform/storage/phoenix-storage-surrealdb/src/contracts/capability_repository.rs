@@ -1,5 +1,3 @@
-//! Capability profile calibration and composition repository contract.
-
 use crate::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 use async_trait::async_trait;
 use phoenix_core::Result;

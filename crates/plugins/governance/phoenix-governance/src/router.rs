@@ -1,7 +1,3 @@
-//! Axum router for the `phoenix.governance.core` plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.governance.core/v1/*`.
-
 use axum::{
     extract::State,
     response::{IntoResponse, Response},

@@ -1,9 +1,3 @@
-//! `phoenix learn` — the learning loop's operator surface.
-//!
-//! The curator, the ledger and the learning graph are all inspection and maintenance
-//! surfaces. The commands here never write a skill without an explicit request, and every
-//! destructive action (archiving) is recoverable.
-
 use crate::cli::{LearnArgs, LearnSubcommand};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
@@ -97,7 +91,6 @@ pub fn run(args: LearnArgs) -> Result<()> {
     Ok(())
 }
 
-/// Build the learning graph from the skill library and the curated memory files.
 fn build_graph(library: &SkillLibrary) -> Result<phoenix_learning::LearningGraph> {
     let skills: Vec<SkillCard> = library
         .list()?
@@ -131,13 +124,11 @@ fn build_graph(library: &SkillLibrary) -> Result<phoenix_learning::LearningGraph
     Ok(phoenix_learning::build_learning_graph(&skills, &memories))
 }
 
-/// The days between two timestamps, for the curator's report.
 #[allow(dead_code)]
 fn idle_days(now: DateTime<Utc>, then: DateTime<Utc>) -> i64 {
     (now - then).num_days().max(0)
 }
 
-/// A convenience for the report's human-readable form.
 #[allow(dead_code)]
 fn humanise(days: i64) -> String {
     match Duration::days(days) {

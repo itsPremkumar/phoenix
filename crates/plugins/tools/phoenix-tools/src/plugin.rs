@@ -1,5 +1,3 @@
-//! Tools & MCP Plugin implementation.
-
 use crate::ToolRegistry;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};

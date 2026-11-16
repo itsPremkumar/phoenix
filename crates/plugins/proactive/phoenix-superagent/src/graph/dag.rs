@@ -1,5 +1,3 @@
-//! Execution Graph and Dynamic DAG Orchestrator.
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -29,8 +27,8 @@ pub struct DagNode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DagEdge {
-    pub from: String, // Upstream prerequisite
-    pub to: String,   // Downstream dependent
+    pub from: String,
+    pub to: String,
     pub is_strict: bool,
 }
 
@@ -38,8 +36,8 @@ pub struct DagEdge {
 pub struct ExecutionDag {
     pub goal_id: String,
     pub nodes: HashMap<String, DagNode>,
-    pub dependencies: HashMap<String, HashSet<String>>, // node_id -> set of prerequisite node_ids
-    pub dependents: HashMap<String, HashSet<String>>,   // node_id -> set of downstream node_ids
+    pub dependencies: HashMap<String, HashSet<String>>,
+    pub dependents: HashMap<String, HashSet<String>>,
 }
 
 impl ExecutionDag {
@@ -60,7 +58,6 @@ impl ExecutionDag {
         self.next_schedulable_tasks()
     }
 
-    /// Adds a task node to the DAG.
     pub fn add_node(
         &mut self,
         id: impl Into<String>,
@@ -85,7 +82,6 @@ impl ExecutionDag {
         self.dependents.entry(node_id).or_default();
     }
 
-    /// Adds a dependency edge: `to` depends on `from` completing successfully.
     pub fn add_dependency(&mut self, from: &str, to: &str) -> Result<(), String> {
         if !self.nodes.contains_key(from) {
             return Err(format!("prerequisite node '{from}' does not exist in DAG"));
@@ -103,9 +99,7 @@ impl ExecutionDag {
             .or_default()
             .insert(to.to_string());
 
-        // Validate cycle freedom
         if self.detect_cycle() {
-            // Roll back
             self.dependencies.get_mut(to).unwrap().remove(from);
             self.dependents.get_mut(from).unwrap().remove(to);
             return Err(format!(
@@ -116,7 +110,6 @@ impl ExecutionDag {
         Ok(())
     }
 
-    /// DFS-based cycle detection.
     pub fn detect_cycle(&self) -> bool {
         let mut visited = HashSet::new();
         let mut on_stack = HashSet::new();
@@ -156,7 +149,6 @@ impl ExecutionDag {
         false
     }
 
-    /// Returns all tasks whose prerequisites have completed successfully and are ready to run.
     pub fn next_schedulable_tasks(&self) -> Vec<String> {
         let mut ready = Vec::new();
 
@@ -185,7 +177,6 @@ impl ExecutionDag {
         ready
     }
 
-    /// Marks a task completed, potentially unlocking downstream tasks.
     pub fn mark_task_completed(&mut self, node_id: &str, artifact_id: Option<String>) {
         if let Some(node) = self.nodes.get_mut(node_id) {
             node.status = TaskStatus::Completed;
@@ -193,12 +184,11 @@ impl ExecutionDag {
         }
     }
 
-    /// Handles task failure: if retries exhausted, marks failed and propagates skip to dependents.
     pub fn mark_task_failed(&mut self, node_id: &str) -> bool {
         let should_retry = if let Some(node) = self.nodes.get_mut(node_id) {
             if node.retry_count < node.max_retries {
                 node.retry_count += 1;
-                node.status = TaskStatus::Pending; // Retry
+                node.status = TaskStatus::Pending;
                 true
             } else {
                 node.status = TaskStatus::Failed;
@@ -233,7 +223,6 @@ impl ExecutionDag {
         }
     }
 
-    /// Computes the critical path duration in seconds.
     pub fn critical_path_duration_seconds(&self) -> u64 {
         let mut memo = HashMap::new();
         let mut max_duration = 0;
@@ -286,21 +275,16 @@ mod tests {
         dag.add_node("analysis", "Analyze Data", "data.analytics");
         dag.add_node("report", "Generate Report", "documents.pdf");
 
-        // research -> analysis -> report
         assert!(dag.add_dependency("research", "analysis").is_ok());
         assert!(dag.add_dependency("analysis", "report").is_ok());
 
-        // Cycle attempt: report -> research (must fail)
         assert!(dag.add_dependency("report", "research").is_err());
 
-        // Research is the only schedulable task initially
         assert_eq!(dag.next_schedulable_tasks(), vec!["research".to_string()]);
 
-        // Complete research -> analysis becomes ready
         dag.mark_task_completed("research", Some("artifact-1".into()));
         assert_eq!(dag.next_schedulable_tasks(), vec!["analysis".to_string()]);
 
-        // Complete analysis -> report becomes ready
         dag.mark_task_completed("analysis", Some("artifact-2".into()));
         assert_eq!(dag.next_schedulable_tasks(), vec!["report".to_string()]);
     }

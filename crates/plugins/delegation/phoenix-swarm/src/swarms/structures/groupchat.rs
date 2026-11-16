@@ -1,9 +1,3 @@
-//! `GroupChat` (`swarms/structs/groupchat.py` port): bid-based speaker selection.
-//! Each turn, all agents are concurrently asked (via a forced `respond` tool call)
-//! how much they want to speak (score 0-1) and what they would say; the highest
-//! adjusted bid above `threshold` wins and posts its message. A lull (no bid over
-//! the threshold) ends the chat early.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -15,13 +9,11 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Decide prompt core (GROUPCHAT_DECIDE_PROMPT, condensed).
 const DECIDE_PROMPT: &str = "You are {agent_name}, one participant in a groupchat with: {other_agents}.\n\n\
 Decide whether the latest message warrants a response from you. You are not required to speak every turn. \
 Prefer contributions that improve accuracy or move the discussion toward a decision.\n\n\
 Latest message:\n{message}\n\nRespond with a JSON object: {{\"score\": <0.0-1.0>, \"message\": \"<what you would say, empty string to stay silent>\"}}";
 
-/// Bid-based dynamic group chat.
 pub struct GroupChat {
     ctx: SwarmContext,
     name: String,
@@ -34,7 +26,6 @@ pub struct GroupChat {
     conversation: RwLock<Arc<Conversation>>,
 }
 
-/// One agent's bid.
 #[derive(Debug, Clone)]
 pub struct Bid {
     pub agent_name: String,
@@ -69,7 +60,6 @@ impl GroupChat {
         })
     }
 
-    /// Ask every agent for a bid concurrently; returns bids in agent order.
     pub async fn collect_bids(
         &self,
         conversation: &Arc<Conversation>,
@@ -141,7 +131,6 @@ impl GroupChat {
         let mut recent: Vec<String> = Vec::new();
         for turn in 0..self.max_loops {
             let bids = self.collect_bids(&conversation, &recent).await;
-            // Adjust for recency and pick the best bid above the threshold.
             let mut best: Option<&Bid> = None;
             for bid in &bids {
                 let adjusted = if recent
@@ -173,7 +162,6 @@ impl GroupChat {
                 .find(|a| a.name == winner.agent_name)
                 .ok_or_else(|| SwarmsError::invalid("bid from unknown agent"))?;
             let answer = if winner.message.trim().is_empty() {
-                // The agent bid high without drafting text; run a full turn.
                 speaker
                     .run_shared(&conversation, None, None)
                     .await
@@ -194,7 +182,6 @@ impl GroupChat {
     }
 }
 
-/// Parse a bid from model content (`{"score": x, "message": "..."}`).
 fn parse_bid(content: &str) -> (f64, String) {
     let Ok(value) = extract_json(content) else {
         return (0.0, String::new());
@@ -218,7 +205,6 @@ mod tests {
 
     #[tokio::test]
     async fn highest_bid_speaks_and_lull_ends() {
-        // a bids 0.9 with a message; b bids 0.1 (silent); then both silent → lull.
         let a = Arc::new(
             SwarmAgent::builder(
                 "a",

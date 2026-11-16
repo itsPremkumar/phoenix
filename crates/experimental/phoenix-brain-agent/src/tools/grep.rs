@@ -1,7 +1,3 @@
-//! Grep Content Search Tool
-//!
-//! Search file contents for matching patterns.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -10,7 +6,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-/// Directories that are almost never useful to grep through.
 const SKIP_DIRS: &[&str] = &[
     "target",
     "node_modules",
@@ -25,39 +20,30 @@ const SKIP_DIRS: &[&str] = &[
     ".bundle",
 ];
 
-/// Grep search tool
 pub struct GrepTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct GrepInput {
-    /// Pattern to search for
     pattern: String,
 
-    /// Path to search (file or directory)
     #[serde(default)]
     path: Option<String>,
 
-    /// Use regex instead of literal string
     #[serde(default)]
     regex: bool,
 
-    /// Case insensitive search
     #[serde(default)]
     case_insensitive: bool,
 
-    /// Show line numbers
     #[serde(default = "default_true")]
     line_numbers: bool,
 
-    /// Context lines to show before and after match
     #[serde(default)]
     context: Option<usize>,
 
-    /// File pattern to filter (e.g., "*.rs")
     #[serde(default)]
     file_pattern: Option<String>,
 
-    /// Maximum number of matches to return
     #[serde(default)]
     limit: Option<usize>,
 }
@@ -127,7 +113,7 @@ impl Tool for GrepTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Searching is safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -146,12 +132,10 @@ impl Tool for GrepTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let mut input: GrepInput = serde_json::from_value(input)?;
 
-        // Default limit to prevent runaway searches
         if input.limit.is_none() {
             input.limit = Some(200);
         }
 
-        // Build regex pattern
         let pattern_str = if input.regex {
             input.pattern.clone()
         } else {
@@ -167,7 +151,6 @@ impl Tool for GrepTool {
         }
         .map_err(|e| ToolError::InvalidInput(format!("Invalid pattern: {}", e)))?;
 
-        // Resolve search path (tilde expansion + absolute/relative resolution).
         let search_path = if let Some(ref p) = input.path {
             super::error::resolve_tool_path(p, &context.working_dir())
         } else {
@@ -239,7 +222,6 @@ impl GrepTool {
         matches: &mut Vec<String>,
         total_matches: &mut usize,
     ) -> Result<()> {
-        // Check file pattern filter
         if let Some(ref pattern) = input.file_pattern {
             let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let glob_pattern = glob::Pattern::new(pattern)
@@ -252,7 +234,7 @@ impl GrepTool {
 
         let content = match fs::read_to_string(path).await {
             Ok(c) => c,
-            Err(_) => return Ok(()), // Skip binary files or unreadable files
+            Err(_) => return Ok(()),
         };
 
         let lines: Vec<&str> = content.lines().collect();
@@ -262,7 +244,6 @@ impl GrepTool {
             if regex.is_match(line) {
                 *total_matches += 1;
 
-                // Check limit
                 if let Some(limit) = input.limit
                     && matches.len() >= limit
                 {
@@ -276,7 +257,6 @@ impl GrepTool {
                     result.push_str(&format!("{}:", line_num + 1));
                 }
 
-                // Add context before
                 if let Some(ctx) = input.context {
                     let start = line_num.saturating_sub(ctx);
                     for (i, line) in lines.iter().enumerate().skip(start).take(line_num - start) {
@@ -284,10 +264,8 @@ impl GrepTool {
                     }
                 }
 
-                // Add matching line
                 result.push_str(&format!("\n> {}", line));
 
-                // Add context after
                 if let Some(ctx) = input.context {
                     let end = (line_num + ctx + 1).min(lines.len());
                     for (i, line) in lines
@@ -321,7 +299,6 @@ impl GrepTool {
             while let Some(entry) = entries.next_entry().await.map_err(ToolError::Io)? {
                 let path = entry.path();
 
-                // Check limit
                 if let Some(limit) = input.limit
                     && matches.len() >= limit
                 {
@@ -332,7 +309,6 @@ impl GrepTool {
                     self.search_file(&path, regex, input, matches, total_matches)
                         .await?;
                 } else if path.is_dir() {
-                    // Skip hidden and heavy directories
                     if let Some(name) = path.file_name().and_then(|n| n.to_str())
                         && (name.starts_with('.') || SKIP_DIRS.contains(&name))
                     {

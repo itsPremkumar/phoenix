@@ -1,11 +1,3 @@
-//! The OpenAI-compatible assistant API.
-//!
-//! Drop-in means the client that would talk to an OpenAI-compatible service keeps
-//! talking that shape. The routes here serve `/v1/assistants`, `/v1/threads`, their
-//! messages and their runs, mapped over the bot profiles, the threads, the messages
-//! and the runs Phoenix already keeps. The mapping is the honest part: nothing is
-//! invented to look finished that the engine underneath does not do.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -27,7 +19,6 @@ fn assistant_repository(
         .scoped_to(&memory_owner_for_principal(principal))
 }
 
-/// The compat routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -51,28 +42,22 @@ pub fn router() -> Router<AppState> {
         .route("/v1/threads/{thread_id}/runs/{run_id}", get(get_run))
 }
 
-/// The epoch seconds behind an RFC3339 stamp; an unparseable stamp is `now`.
 fn epoch(created_at: &str) -> i64 {
     DateTime::parse_from_rfc3339(created_at)
         .map(|parsed| parsed.timestamp())
         .unwrap_or_else(|_| chrono::Utc::now().timestamp())
 }
 
-/// The body of an assistant creation.
 #[derive(Debug, Deserialize)]
 pub struct CreateAssistant {
-    /// The model the assistant runs on.
     #[serde(default)]
     pub model: Option<String>,
-    /// The display name.
     #[serde(default)]
     pub name: Option<String>,
-    /// The system instructions.
     #[serde(default)]
     pub instructions: Option<String>,
 }
 
-/// Create an assistant.
 async fn create_assistant(
     State(state): State<AppState>,
     principal: Principal,
@@ -105,14 +90,12 @@ async fn create_assistant(
     }
 }
 
-/// The query for lists.
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// List the assistants.
 async fn list_assistants(
     State(state): State<AppState>,
     principal: Principal,
@@ -141,7 +124,6 @@ async fn list_assistants(
     }
 }
 
-/// Get one assistant.
 async fn get_assistant(
     State(state): State<AppState>,
     principal: Principal,
@@ -164,7 +146,6 @@ async fn get_assistant(
     }
 }
 
-/// Delete an assistant.
 async fn delete_assistant(
     State(state): State<AppState>,
     principal: Principal,
@@ -185,18 +166,12 @@ async fn delete_assistant(
     }
 }
 
-/// The body of a thread creation.
 #[derive(Debug, Deserialize)]
 pub struct CreateThread {
-    /// The assistant the thread is with; the scope carries through the first turn.
     #[serde(default)]
     pub assistant_id: Option<String>,
 }
 
-/// Create a thread.
-///
-/// The thread is a real thread; the metadata carries the specialist exactly as the
-/// native chat scoping does, so the first turn runs with it.
 async fn create_thread(
     State(state): State<AppState>,
     principal: Principal,
@@ -226,7 +201,6 @@ async fn create_thread(
     }
 }
 
-/// List the threads opened by compat clients.
 async fn list_threads(
     State(state): State<AppState>,
     principal: Principal,
@@ -253,7 +227,6 @@ async fn list_threads(
     }
 }
 
-/// Get a thread.
 async fn get_thread(
     State(state): State<AppState>,
     principal: Principal,
@@ -278,24 +251,19 @@ async fn get_thread(
     }
 }
 
-/// The body of a message.
 #[derive(Debug, Deserialize)]
 pub struct AddMessage {
-    /// `user`, `assistant` or `system`. The default is the client's send.
     #[serde(default)]
     pub role: Option<String>,
-    /// The text. Only text crosses the compat surface; attachments are threads' own.
     pub content: String,
 }
 
-/// Add a message.
 async fn add_message(
     State(state): State<AppState>,
     principal: Principal,
     Path(thread_id): Path<String>,
     Json(body): Json<AddMessage>,
 ) -> Response {
-    // The thread has to be one of ours: an unmapped id is not a thread.
     let repository = assistant_repository(&state, &principal);
     let native = match repository.get_compat_thread(&thread_id).await {
         Ok(Some(native)) => native,
@@ -327,7 +295,6 @@ async fn add_message(
     }
 }
 
-/// List a thread's messages.
 async fn list_messages(
     State(state): State<AppState>,
     principal: Principal,
@@ -355,7 +322,6 @@ async fn list_messages(
                         "object": "thread.message",
                         "created_at": epoch(&created_at),
                         "role": role,
-                        // The text is read out of the parts, whatever wrote them.
                         "content": [{ "type": "text", "text": phoenix_storage_surrealdb::assistants::parts_text(&parts) }],
                     })
                 })
@@ -366,21 +332,13 @@ async fn list_messages(
     }
 }
 
-/// The body of a run.
 #[derive(Debug, Deserialize)]
 pub struct CreateRun {
-    /// Which assistant runs it.
     pub assistant_id: Option<String>,
-    /// The instruction the run starts from.
     #[serde(default)]
     pub input: Option<String>,
 }
 
-/// Open a run.
-///
-/// The run is a real run row in the queue the dashboard already watches. Its status
-/// will move when the runner moves it; the compat surface reads the row at read time
-/// and reports exactly what it says.
 async fn create_run(
     State(state): State<AppState>,
     principal: Principal,
@@ -420,7 +378,6 @@ async fn create_run(
     }
 }
 
-/// List a thread's runs.
 async fn list_runs(
     State(state): State<AppState>,
     principal: Principal,
@@ -458,7 +415,6 @@ async fn list_runs(
     }
 }
 
-/// One run, with the status the native row carries now.
 async fn get_run(
     State(state): State<AppState>,
     principal: Principal,

@@ -1,5 +1,3 @@
-//! Built-in Prompt Templates and Roles for Phoenix Superagent.
-
 pub const SHARED_INSTRUCTIONS: &str = r#"
 You are an autonomous engineering agent operating as part of the team.
 Your primary principle is Attention Conservation:

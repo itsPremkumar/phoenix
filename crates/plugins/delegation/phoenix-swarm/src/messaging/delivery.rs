@@ -1,6 +1,3 @@
-//! Delivery machinery for peer messages: integrity signing, TTL survival checks, and the
-//! typed builders that construct each [`PeerMessageKind`].
-
 use std::sync::Arc;
 
 use hmac::{Hmac, Mac};
@@ -11,7 +8,6 @@ use uuid::Uuid;
 use crate::error::{Result, SwarmError};
 use crate::types::*;
 
-/// Compute `hex(HMAC-SHA256(secret, id || from_worker || canonical_body_json))`.
 pub fn sign_message(secret: &str, msg: &PeerMessage) -> String {
     let body = serde_json::to_string(&msg.body).unwrap_or_default();
     let mut mac = match Hmac::<Sha256>::new_from_slice(secret.as_bytes()) {
@@ -24,7 +20,6 @@ pub fn sign_message(secret: &str, msg: &PeerMessage) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-/// Verify a message's integrity signature in constant time.
 pub fn verify_message(secret: &str, msg: &PeerMessage) -> bool {
     let expected = sign_message(secret, msg);
     match &msg.signature {
@@ -33,8 +28,6 @@ pub fn verify_message(secret: &str, msg: &PeerMessage) -> bool {
     }
 }
 
-/// Whether `msg` is still within its TTL at `now` (RFC3339). Messages without an
-/// `expires_at` are considered immortal.
 pub fn is_alive(msg: &PeerMessage, now: &str) -> bool {
     match &msg.expires_at {
         Some(exp) => now < exp.as_str(),
@@ -42,7 +35,6 @@ pub fn is_alive(msg: &PeerMessage, now: &str) -> bool {
     }
 }
 
-/// Build a direct 1:1 message.
 pub fn direct(from: &str, to_worker: &str, text: &str, now: &str) -> PeerMessage {
     base(from, now).with_target(
         MessageTarget::Worker(to_worker.to_string()),
@@ -52,7 +44,6 @@ pub fn direct(from: &str, to_worker: &str, text: &str, now: &str) -> PeerMessage
     )
 }
 
-/// Build a topic broadcast message.
 pub fn topic(from: &str, topic: &str, text: &str, now: &str) -> PeerMessage {
     base(from, now).with_target(
         MessageTarget::Topic(topic.to_string()),
@@ -63,7 +54,6 @@ pub fn topic(from: &str, topic: &str, text: &str, now: &str) -> PeerMessage {
     )
 }
 
-/// Build a task-handoff message carrying a task id, payload, and prerequisite context.
 pub fn task_handoff(
     from: &str,
     to_worker: &str,
@@ -82,7 +72,6 @@ pub fn task_handoff(
     )
 }
 
-/// Build a blocker message declaring a dependency that prevents progress.
 pub fn blocker(
     from: &str,
     to_worker: &str,
@@ -101,7 +90,6 @@ pub fn blocker(
     )
 }
 
-/// Build an artifact-share message (reference only, not bytes).
 pub fn artifact(
     from: &str,
     to_worker: &str,
@@ -124,7 +112,6 @@ pub fn artifact(
     )
 }
 
-/// Build a verification message submitting evidence for a claim.
 pub fn verification(
     from: &str,
     to_worker: &str,
@@ -143,17 +130,16 @@ pub fn verification(
     )
 }
 
-/// A fresh message with a generated id and the current timestamp.
 fn base(from: &str, now: &str) -> PeerMessage {
     let _ = now;
     PeerMessage {
         id: format!("msg:{}", Uuid::new_v4()),
         correlation_id: None,
         from_worker: from.to_string(),
-        target: MessageTarget::Worker(from.to_string()), // overridden by with_target
+        target: MessageTarget::Worker(from.to_string()),
         body: PeerMessageBody::Direct {
             text: String::new(),
-        }, // overridden
+        },
         ttl_secs: None,
         created_at: now.to_string(),
         expires_at: None,
@@ -176,11 +162,8 @@ impl WithTarget for PeerMessage {
     }
 }
 
-/// Ensure `Arc` is referenced for symmetry with sibling modules (kept for future
-/// shared-state extensions of the delivery layer).
 #[allow(unused_imports)]
 use Arc as _ArcAlias;
 
-/// Compile-time assertion that [`SwarmError`] is usable in this module.
 #[allow(dead_code)]
 fn _assert_error(_e: SwarmError) {}

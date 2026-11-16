@@ -38,7 +38,7 @@ async fn search_batch_returns_bounded_newest_first_absolute_offsets() {
     let entries: Vec<_> = (0..400)
         .map(|offset| entry(offset, format!("row {offset}")))
         .collect();
-    let (home, batch) = batch_for(&entries, /*end_offset*/ 399).await;
+    let (home, batch) = batch_for(&entries,  399).await;
 
     assert_eq!(batch.entries.len(), 128);
     assert_eq!(batch.entries.first().map(|entry| entry.offset), Some(399));
@@ -64,7 +64,7 @@ async fn search_batch_invalidates_byte_cursor_after_in_place_rewrite() {
     let original: Vec<_> = (0..400)
         .map(|offset| entry(offset, format!("old row {offset}")))
         .collect();
-    let (home, batch) = batch_for(&original, /*end_offset*/ 399).await;
+    let (home, batch) = batch_for(&original,  399).await;
     let cursor = batch.next_older_cursor.expect("older cursor");
     let config = HistoryConfig::new(home.path(), &History::default());
     let (log_id, _) = history_metadata(&config).await;
@@ -108,7 +108,7 @@ async fn search_batch_rescans_capped_history_after_same_size_rewrite() {
     };
     let config = HistoryConfig::new(home.path(), &history);
     let (log_id, _) = history_metadata(&config).await;
-    let first = lookup_batch(log_id, HistoryBatchCursor::new(/*end_offset*/ 399), &config)
+    let first = lookup_batch(log_id, HistoryBatchCursor::new( 399), &config)
         .expect("read history batch");
     let cursor = first.next_older_cursor.expect("older cursor");
 
@@ -142,7 +142,7 @@ async fn search_batch_rescans_capped_history_after_same_size_rewrite() {
                     entry: Some(replacement[offset].clone()),
                 })
                 .collect(),
-            next_older_cursor: Some(HistoryBatchCursor::new(/*end_offset*/ 143)),
+            next_older_cursor: Some(HistoryBatchCursor::new( 143)),
         }
     );
 }
@@ -150,8 +150,8 @@ async fn search_batch_rescans_capped_history_after_same_size_rewrite() {
 #[tokio::test]
 async fn search_batch_stitches_chunks_and_keeps_malformed_offsets() {
     let home = TempDir::new().expect("temp dir");
-    let first = entry(/*offset*/ 0, "a".repeat(HISTORY_READ_BUFFER_SIZE + 17));
-    let third = entry(/*offset*/ 2, "third");
+    let first = entry( 0, "a".repeat(HISTORY_READ_BUFFER_SIZE + 17));
+    let third = entry( 2, "third");
     let contents = format!(
         "{}\nnot-json\n{}\n",
         serde_json::to_string(&first).expect("serialize first"),
@@ -162,7 +162,7 @@ async fn search_batch_stitches_chunks_and_keeps_malformed_offsets() {
     let (log_id, _) = history_metadata(&config).await;
 
     assert_eq!(
-        lookup_batch(log_id, HistoryBatchCursor::new(/*end_offset*/ 2), &config,)
+        lookup_batch(log_id, HistoryBatchCursor::new( 2), &config,)
             .expect("read history batch"),
         HistoryBatch {
             entries: vec![
@@ -187,13 +187,13 @@ async fn search_batch_stitches_chunks_and_keeps_malformed_offsets() {
 #[tokio::test]
 async fn search_batch_preserves_identity_append_trim_and_short_file_semantics() {
     let home = TempDir::new().expect("temp dir");
-    let initial = vec![entry(/*offset*/ 0, "zero"), entry(/*offset*/ 1, "one")];
+    let initial = vec![entry( 0, "zero"), entry( 1, "one")];
     let config = write_entries(&home, &initial);
     let (log_id, _) = history_metadata(&config).await;
     assert_eq!(
         lookup_batch(
             log_id.wrapping_add(1),
-            HistoryBatchCursor::new(/*end_offset*/ 1),
+            HistoryBatchCursor::new( 1),
             &config,
         )
         .expect("read history batch"),
@@ -204,9 +204,9 @@ async fn search_batch_preserves_identity_append_trim_and_short_file_semantics() 
         .append(true)
         .open(home.path().join(HISTORY_FILENAME))
         .expect("open history");
-    serde_json::to_writer(&mut file, &entry(/*offset*/ 2, "appended")).expect("serialize append");
+    serde_json::to_writer(&mut file, &entry( 2, "appended")).expect("serialize append");
     writeln!(file).expect("append entry");
-    let batch = lookup_batch(log_id, HistoryBatchCursor::new(/*end_offset*/ 1), &config)
+    let batch = lookup_batch(log_id, HistoryBatchCursor::new( 1), &config)
         .expect("read history batch");
     assert_eq!(
         batch.entries,
@@ -233,7 +233,7 @@ async fn search_batch_preserves_identity_append_trim_and_short_file_semantics() 
         .expect("append and trim");
     let trimmed = lookup_batch(
         log_id,
-        HistoryBatchCursor::new(/*end_offset*/ 20),
+        HistoryBatchCursor::new( 20),
         &trimmed_config,
     )
     .expect("read trimmed history batch");
@@ -256,7 +256,7 @@ async fn search_batch_enforces_byte_cap_and_oversized_row_progress() {
             )
         })
         .collect();
-    let (_home, batch) = batch_for(&entries, /*end_offset*/ 4).await;
+    let (_home, batch) = batch_for(&entries,  4).await;
     assert_eq!(batch.entries.len(), 3);
     assert_eq!(batch.entries.first().map(|entry| entry.offset), Some(4));
     assert_eq!(batch.entries.last().map(|entry| entry.offset), Some(2));
@@ -266,10 +266,10 @@ async fn search_batch_enforces_byte_cap_and_oversized_row_progress() {
     );
 
     let entries = vec![
-        entry(/*offset*/ 0, "small"),
-        entry(/*offset*/ 1, "x".repeat(70_000)),
+        entry( 0, "small"),
+        entry( 1, "x".repeat(70_000)),
     ];
-    let (home, oversized) = batch_for(&entries, /*end_offset*/ 1).await;
+    let (home, oversized) = batch_for(&entries,  1).await;
     assert_eq!(oversized.entries.len(), 1);
     assert_eq!(oversized.entries[0].entry, Some(entries[1].clone()));
     let next_cursor = oversized.next_older_cursor.expect("older cursor");
@@ -281,10 +281,10 @@ async fn search_batch_enforces_byte_cap_and_oversized_row_progress() {
     assert_eq!(next.next_older_cursor, None);
 
     let entries = vec![
-        entry(/*offset*/ 0, "x".repeat(70_000)),
-        entry(/*offset*/ 1, "newest"),
+        entry( 0, "x".repeat(70_000)),
+        entry( 1, "newest"),
     ];
-    let (home, newest) = batch_for(&entries, /*end_offset*/ 1).await;
+    let (home, newest) = batch_for(&entries,  1).await;
     assert_eq!(
         newest.entries,
         vec![HistoryBatchEntry {
@@ -311,11 +311,11 @@ async fn search_batch_enforces_byte_cap_and_oversized_row_progress() {
 #[tokio::test]
 async fn search_batch_defers_oversized_row_during_backward_scan() {
     let mut entries = vec![
-        entry(/*offset*/ 0, "oldest"),
-        entry(/*offset*/ 1, "x".repeat(70_000)),
+        entry( 0, "oldest"),
+        entry( 1, "x".repeat(70_000)),
     ];
     entries.extend((2..8).map(|offset| entry(offset, "x".repeat(20_000))));
-    let (home, newest) = batch_for(&entries, /*end_offset*/ 7).await;
+    let (home, newest) = batch_for(&entries,  7).await;
     assert_eq!(
         newest
             .entries

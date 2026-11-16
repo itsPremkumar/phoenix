@@ -1,39 +1,3 @@
-//! Slot Allocation and Concurrency Pool Manager.
-//!
-//! This is the engine's **single slot authority bridge**: the public
-//! `SlotManager` API is unchanged (ticket-keyed, async, `(workers, humans)`
-//! counting), but the accounting underneath is [`crate::slots::WorkerSlots`]
-//! (plan §5.B B4 — "worker slots with the human-priority lane"). There is now
-//! exactly ONE slot semantics in the crate; this wrapper only translates.
-//!
-//! # Kind mapping
-//!
-//! * `try_acquire_slot(ticket_id, is_human_wake = false)` — a **launch** of new
-//!   work → [`SlotKind::Launch`]. Needs a free regular slot; refused at `max`.
-//! * `try_acquire_slot(ticket_id, is_human_wake = true)` — a **wake** caused by
-//!   a person's message → [`SlotKind::Wake { by_person: true }`]. Prefers a
-//!   free regular slot, falls back to the single +1 human-priority lane
-//!   ([`HUMAN_LANE_SLOTS`]), so people never queue behind new work.
-//! * A wake for CI/bot input would map to [`SlotKind::Wake { by_person: false }]`;
-//!   the historical boolean API cannot express it, so callers that need it
-//!   should move to `reserve_slot_kind` (additive, below).
-//!
-//! # Compatibility notes
-//!
-//! * `SlotManager::new(max_worker_slots, reserved_human_slots)` keeps its
-//!   signature. `reserved_human_slots` is **advisory** from now on: the
-//!   human-priority lane is fixed at [`HUMAN_LANE_SLOTS`] (1) by the single
-//!   slot semantics, which matches the historical default
-//!   (`RESERVED_HUMAN_SLOT_COUNT == 1`) and every in-repo caller.
-//! * `max_worker_slots` is clamped into the plan bounds 1..=16 by
-//!   [`WorkerSlots::new`].
-//! * Reservation stays synchronous where it matters: [`WorkerSlots::reserve`]
-//!   is a single mutex-guarded call with no `await`, so two callers racing for
-//!   the last slot cannot both win. The ticket→guard map is a `std::sync::Mutex`
-//!   that is never held across an `await`.
-//! * Guards release on drop, including unwinds, so a crashed launch cannot
-//!   leak its slot (same guarantee as before, now from [`SlotGuard`]).
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -42,14 +6,10 @@ use tracing::info;
 use crate::domain::limits::{DEFAULT_WORKER_CONCURRENCY, RESERVED_HUMAN_SLOT_COUNT};
 use crate::slots::{SlotGuard, SlotKind, SlotUnavailable, WorkerSlots};
 
-/// Ticket-keyed slot manager bridging onto the crate's single slot
-/// implementation ([`WorkerSlots`]).
 #[derive(Debug, Clone)]
 pub struct SlotManager {
     workers: WorkerSlots,
-    /// Ticket id → live guard. Dropping/removing the guard frees the slot.
     held: Arc<Mutex<HashMap<String, SlotGuard>>>,
-    /// Retained for API compatibility only; see the module docs.
     reserved_human_slots: usize,
 }
 
@@ -68,43 +28,28 @@ impl SlotManager {
         }
     }
 
-    /// The configured (clamped) maximum number of regular worker slots.
-    /// Additive accessor over the single slot semantics.
     pub fn max_workers(&self) -> usize {
         self.workers.max()
     }
 
-    /// Number of regular slots currently occupied. Additive accessor.
     pub fn used(&self) -> usize {
         self.workers.used()
     }
 
-    /// Total live executions including the human-priority lane (may reach
-    /// `max + 1` while a person wake holds the lane). Additive accessor.
     pub fn active(&self) -> usize {
         self.workers.active()
     }
 
-    /// Attempts to acquire a slot for a ticket.
-    /// If `is_human_wake` is true, the reservation may use the single +1
-    /// human-priority lane when all regular slots are occupied (plan §5.B B4).
-    /// A ticket that already holds a slot keeps it (idempotent re-acquire).
     pub async fn try_acquire_slot(&self, ticket_id: &str, is_human_wake: bool) -> bool {
         self.try_acquire_kind(ticket_id, map_kind(is_human_wake))
             .is_ok()
     }
 
-    /// Additive kind-explicit reservation: the wake boolean cannot express
-    /// `SlotKind::Wake { by_person: false }` (a CI/bot wake), so callers that
-    /// know the trigger's origin reserve by [`SlotKind`] directly. Same
-    /// semantics and accounting as [`SlotManager::try_acquire_slot`].
     pub fn try_acquire_kind(&self, ticket_id: &str, kind: SlotKind) -> Result<(), SlotUnavailable> {
         let mut held = lock_held(&self.held);
         if held.contains_key(ticket_id) {
-            return Ok(()); // Already holds a slot.
+            return Ok(());
         }
-        // Synchronous check-and-count inside WorkerSlots: no `await` between
-        // the availability check and the counter bump (plan §5.B B4).
         let guard = self.workers.reserve(kind)?;
         held.insert(ticket_id.to_string(), guard);
         info!(
@@ -117,8 +62,6 @@ impl SlotManager {
         Ok(())
     }
 
-    /// Releases any held slot when a turn ends or ticket moves to idle/blocked.
-    /// Ticket-keyed: whichever lane the ticket occupies is freed.
     pub async fn release_slot(&self, ticket_id: &str) {
         let released = lock_held(&self.held).remove(ticket_id).is_some();
         if released {
@@ -131,9 +74,6 @@ impl SlotManager {
         }
     }
 
-    /// Returns count of active executing tickets as `(regular, human_lane)`.
-    /// The historical `(workers, humans)` shape: `human_lane` is the +1
-    /// oversubscription lane occupancy (0 or 1).
     pub async fn active_count(&self) -> (usize, usize) {
         let regular = self.workers.used();
         let total = self.workers.active();
@@ -141,11 +81,6 @@ impl SlotManager {
     }
 }
 
-/// Map the legacy wake boolean onto the single slot semantics.
-///
-/// `is_human_wake == true` → [`SlotKind::Wake { by_person: true }`] (a person's
-/// message; eligible for the +1 lane). `false` → [`SlotKind::Launch`] (new
-/// work; CI/bot inputs wait for normal slots exactly like launches).
 fn map_kind(is_human_wake: bool) -> SlotKind {
     if is_human_wake {
         SlotKind::Wake { by_person: true }
@@ -154,9 +89,6 @@ fn map_kind(is_human_wake: bool) -> SlotKind {
     }
 }
 
-/// Lock the ticket→guard map, surviving a poisoned mutex (a panicked holder
-/// must not wedge the slot accounting; removing an entry is the only mutation
-/// besides insertion and both are single guarded steps).
 fn lock_held(
     held: &Mutex<HashMap<String, SlotGuard>>,
 ) -> MutexGuard<'_, HashMap<String, SlotGuard>> {
@@ -169,10 +101,6 @@ mod tests {
 
     #[tokio::test]
     async fn slot_bridging_person_wake_at_max() {
-        // Pins the legacy (2, 1) contract end-to-end over WorkerSlots: two
-        // launches fill max, a third launch is refused, the same ticket as a
-        // person wake bridges into the +1 lane, a second person wake waits,
-        // and a ticket-keyed release frees a regular slot.
         let slots = SlotManager::new(2, 1);
 
         assert!(slots.try_acquire_slot("t1", false).await);
@@ -257,7 +185,6 @@ mod tests {
         assert_eq!(SlotManager::new(0, 0).max_workers(), 1);
         assert_eq!(SlotManager::new(99, 0).max_workers(), 16);
         assert_eq!(SlotManager::new(5, 2).max_workers(), 5);
-        // The legacy default keeps the historical pool size.
         assert_eq!(
             SlotManager::default().max_workers(),
             DEFAULT_WORKER_CONCURRENCY
@@ -296,7 +223,6 @@ mod tests {
 
     #[test]
     fn guards_survive_their_granting_manager_clone() {
-        // Clones share one accounting source of truth (Arc'd counters + map).
         let slots = SlotManager::new(1, 1);
         let clone = slots.clone();
         let rt = tokio::runtime::Runtime::new().unwrap();

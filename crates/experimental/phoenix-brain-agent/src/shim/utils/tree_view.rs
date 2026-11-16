@@ -1,30 +1,13 @@
-//! Mechanical directory tree rendering for `/architecture` (#933).
-//!
-//! Zero LLM, zero tokens: a plain `std::fs` walk with a depth cap and an
-//! exclusion list, rendered as indented text. Deterministic output (entries
-//! sorted by lowercase name), bounded size, and honest about what it could
-//! not read.
-
 use std::fs;
 use std::path::Path;
 
-/// Default depth cap for `/architecture`, matching `tree -L 3`.
 pub(crate) const TREE_DEFAULT_DEPTH: usize = 3;
 
-/// Directory names never descended into (build artifacts, VCS internals,
-/// dependency trees). Hidden entries (leading `.`) are always skipped too.
 pub(crate) const TREE_EXCLUDED_DIRS: &[&str] =
     &[".git", "node_modules", "target", "dist", "vendor", ".venv"];
 
-/// Hard cap on rendered entry lines so a huge tree cannot flood a chat
-/// message. When the cap is hit the walk stops and a truncation marker is
-/// appended.
 pub(crate) const TREE_MAX_LINES: usize = 200;
 
-/// Build the `/architecture` reply for `path` (or the working directory when
-/// `None`). `Ok` carries the full user-facing tree text, `Err` a ready-to-send
-/// refusal, so both surfaces (TUI system message, channel reply) render it
-/// without reinterpreting anything.
 pub(crate) fn architecture_tree(path: Option<&str>) -> Result<String, String> {
     let raw = path.unwrap_or(".").trim();
     let root = Path::new(raw);
@@ -39,11 +22,9 @@ pub(crate) fn architecture_tree(path: Option<&str>) -> Result<String, String> {
     render_tree(root, TREE_DEFAULT_DEPTH)
 }
 
-/// Render `root` as an indented tree at most `max_depth` levels deep.
 pub(crate) fn render_tree(root: &Path, max_depth: usize) -> Result<String, String> {
     let root_display = root.to_string_lossy().to_string();
     let mut lines = vec![format!("{root_display}/")];
-    // Budget counts ENTRY lines only; the root header is always present.
     let mut budget = TREE_MAX_LINES;
     let mut truncated = false;
     walk_dir(
@@ -76,8 +57,6 @@ fn walk_dir(
         return;
     }
     let Ok(read_dir) = fs::read_dir(dir) else {
-        // The parent already rendered this dir with a `[not readable]` mark;
-        // nothing more to do here.
         return;
     };
     let mut entries: Vec<std::fs::DirEntry> = read_dir.filter_map(Result::ok).collect();
@@ -98,7 +77,6 @@ fn walk_dir(
         }
         *budget -= 1;
         if is_dir {
-            // Probe readability now so the mark lands on the dir line itself.
             let readable = fs::read_dir(&path).is_ok();
             if readable {
                 lines.push(format!("{prefix}{name}/"));

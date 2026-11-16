@@ -1,11 +1,3 @@
-//! Session todo list (phoenix.todo).
-//!
-//! The model owns one whole-list snapshot per session. A write replaces the
-//! previous list, so entries carry no identity: a short imperative line and a
-//! three-state lifecycle are the entire vocabulary. State is process-local in
-//! this crate; the durable mirror is the todo/write session event the host
-//! appends, which is what replay and the UI read.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -18,65 +10,46 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-/// The tool name.
 pub const TODO_WRITE_TOOL: &str = "todo_write";
-/// The service name.
 pub const TODO_SERVICE: &str = "todo.store";
-/// The scope key used when the host supplies no thread identity.
 pub const UNBOUND_SCOPE: &str = "session:unbound";
-/// The most entries one snapshot may hold.
 pub const MAX_ITEMS: usize = 50;
-/// The longest permitted entry line, in characters.
 pub const MAX_CONTENT_CHARS: usize = 160;
 
-/// Lifecycle state of one entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TodoStatus {
-    /// Not started.
     Pending,
-    /// Being worked now. Parallel work may mark several.
     InProgress,
-    /// Done.
     Completed,
 }
 
-/// One list entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoItem {
-    /// A short imperative line.
     pub content: String,
-    /// Lifecycle state.
     pub status: TodoStatus,
 }
 
-/// Why a write was refused.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum TodoError {
-    /// The list was empty or too long.
     #[error("a todo list must hold between 1 and {MAX_ITEMS} entries")]
     Count,
-    /// An entry line was empty or too long.
     #[error("todo entry {index} must be 1..={MAX_CONTENT_CHARS} characters")]
     Content {
-        /// Zero-based position in the submitted list.
         index: usize,
     },
 }
 
-/// The per-session store. Process-local; the durable record is the event.
 #[derive(Debug, Default)]
 pub struct TodoStore {
     lists: Mutex<HashMap<String, Vec<TodoItem>>>,
 }
 
 impl TodoStore {
-    /// Build an empty store.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Replace one session list and return the stored snapshot.
     pub fn replace(
         &self,
         scope: impl Into<String>,
@@ -103,7 +76,6 @@ impl TodoStore {
         Ok(items)
     }
 
-    /// Read one session list.
     pub fn get(&self, scope: &str) -> Vec<TodoItem> {
         self.lists
             .lock()
@@ -113,7 +85,6 @@ impl TodoStore {
             .unwrap_or_default()
     }
 
-    /// Forget one session list.
     pub fn clear(&self, scope: &str) {
         self.lists
             .lock()
@@ -122,19 +93,14 @@ impl TodoStore {
     }
 }
 
-/// Counts for the structured result and the UI header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoCounts {
-    /// Entries not started.
     pub pending: usize,
-    /// Entries in progress.
     pub in_progress: usize,
-    /// Entries completed.
     pub completed: usize,
 }
 
 impl TodoCounts {
-    /// Count a snapshot.
     pub fn of(items: &[TodoItem]) -> Self {
         let mut counts = Self {
             pending: 0,
@@ -168,13 +134,11 @@ fn render(items: &[TodoItem]) -> String {
     out
 }
 
-/// The model-facing tool.
 pub struct TodoWriteTool {
     store: Arc<TodoStore>,
 }
 
 impl TodoWriteTool {
-    /// Build the tool over the shared store.
     pub fn new(store: Arc<TodoStore>) -> Self {
         Self { store }
     }
@@ -222,7 +186,6 @@ impl TodoWriteTool {
         })
     }
 
-    /// The scope key for one invocation. Identity comes from the host, never arguments.
     pub fn scope_for(context: &PhoenixToolContext) -> String {
         context
             .thread_id
@@ -288,17 +251,14 @@ impl PhoenixTool for TodoWriteTool {
     }
 }
 
-/// The plugin (phoenix.todo).
 pub struct TodoPlugin {
     manifest: PluginManifest,
     store: Arc<TodoStore>,
 }
 
 impl TodoPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.todo";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("tools", "todo"));
@@ -315,7 +275,6 @@ impl TodoPlugin {
         }
     }
 
-    /// The shared store, for host-side readers.
     pub fn store(&self) -> Arc<TodoStore> {
         self.store.clone()
     }

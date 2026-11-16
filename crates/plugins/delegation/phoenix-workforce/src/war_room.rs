@@ -1,5 +1,3 @@
-//! Incident response war rooms and cross-agent emergency quorum.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

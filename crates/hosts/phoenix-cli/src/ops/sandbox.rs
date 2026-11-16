@@ -1,18 +1,9 @@
-//! `phoenix sandbox` — run and inspect the OS-enforced process sandbox.
-//!
-//! `status` is platform-neutral. `setup` and `uninstall` manage the Windows backend's machine
-//! state (a Phoenix-home JSON file plus capability-SID ACL grants) and report a clear error on
-//! other platforms, mirroring Codex's Windows-only sandbox setup/uninstall commands. `run`
-//! executes one command under the configured policy and always fails closed: a policy the
-//! platform cannot enforce is reported, never silently run unsandboxed.
-
 use anyhow::{bail, Context, Result};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::ProcessSandboxMode;
 
 use crate::cli::{SandboxArgs, SandboxMode, SandboxRunArgs, SandboxSubcommand};
 
-/// Map the CLI's `--sandbox` values onto containment scopes.
 pub(crate) fn scope_of(mode: SandboxMode) -> phoenix_sandbox::SandboxScope {
     match mode {
         SandboxMode::ReadOnly => phoenix_sandbox::SandboxScope::ReadOnly,
@@ -21,7 +12,6 @@ pub(crate) fn scope_of(mode: SandboxMode) -> phoenix_sandbox::SandboxScope {
     }
 }
 
-/// Run one `phoenix sandbox` subcommand. Returns the process exit code.
 pub async fn run(args: &SandboxArgs) -> Result<i32> {
     match &args.command {
         SandboxSubcommand::Status(status) => {
@@ -223,7 +213,6 @@ async fn run_command(args: &SandboxRunArgs) -> Result<i32> {
             }
         }
         None => {
-            // `phoenix sandbox run` is an explicit containment request.
             config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
         }
     }

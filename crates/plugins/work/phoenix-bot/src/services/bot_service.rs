@@ -1,9 +1,3 @@
-//! The bot service: everything a bot is and everything done to one.
-//!
-//! The host used to hold this. A bot's profile, its lifecycle, its soul, its
-//! inbox and its fleet health are the bot's business, so they live here, and
-//! the host asks for them.
-
 use crate::domain::*;
 use crate::forge::{elapsed, ForgeRequest, ForgeResult};
 use crate::scope::{BotMemoryScope, ResolvedBotModel};
@@ -21,13 +15,9 @@ impl BotService {
         Self { repo }
     }
 
-    /// The repository behind the service, for the host that has to reach past
-    /// it.
     pub fn repository(&self) -> Arc<dyn BotProfileRepository> {
         self.repo.clone()
     }
-
-    // ---------------------------------------------------------------- reading
 
     pub async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
         self.repo.get_bot(id_or_name).await
@@ -89,8 +79,6 @@ impl BotService {
         self.repo.get_inbox(bot_id, unread_only, limit).await
     }
 
-    // ------------------------------------------------------------- the profile
-
     pub async fn create_bot(&self, request: NewBot) -> Result<BotProfile, String> {
         self.repo.create_bot(request).await
     }
@@ -103,8 +91,6 @@ impl BotService {
     ) -> Result<BotProfile, String> {
         self.repo.patch_bot(id, patch, actor).await
     }
-
-    // ------------------------------------------------------------ the lifecycle
 
     pub async fn pause_bot(
         &self,
@@ -159,8 +145,6 @@ impl BotService {
         self.repo.list_events(bot_id, limit).await
     }
 
-    // ---------------------------------------------------------------- the soul
-
     pub async fn list_soul_revisions(
         &self,
         bot_id: &str,
@@ -168,8 +152,6 @@ impl BotService {
     ) -> Result<Vec<ProfileRevision>, String> {
         self.repo.list_soul_revisions(bot_id, limit).await
     }
-
-    // ------------------------------------------------------------- the switch
 
     pub async fn get_kill_switch(&self) -> Result<KillSwitchState, String> {
         self.repo.get_kill_switch().await
@@ -183,8 +165,6 @@ impl BotService {
     ) -> Result<KillSwitchState, String> {
         self.repo.set_kill_switch(active, reason, actor).await
     }
-
-    // ------------------------------------------------------------- the config
 
     pub async fn get_model_config(
         &self,
@@ -208,14 +188,6 @@ impl BotService {
         self.repo.list_routines(bot_name).await
     }
 
-    // ------------------------------------------------------------ what a bot is
-
-    /// Forge a bot: turn a specialisation into a working profile.
-    ///
-    /// The forge is transactional. Each step is recorded, and a step that
-    /// fails rolls back the steps that already happened — the bot is archived,
-    /// not left half-made — and the result says exactly what was done and what
-    /// was undone.
     pub async fn forge(
         &self,
         request: ForgeRequest,
@@ -226,7 +198,6 @@ impl BotService {
         let mut warnings: Vec<String> = Vec::new();
         let name = request.name.trim().to_string();
 
-        // 1. The handle must be free.
         steps.push("spec_synthesis".into());
         if name.is_empty() {
             return Ok(ForgeResult::refusal(
@@ -247,7 +218,6 @@ impl BotService {
         }
         steps.push("duplicate_check".into());
 
-        // 2. Register the profile.
         let role = request
             .role
             .clone()
@@ -276,12 +246,6 @@ impl BotService {
         };
         steps.push("register_profile".into());
 
-        // 3. Give the bot its own memory scope.
-        //
-        // The scope is recorded on the profile; the memory service creates the
-        // partition the first time the bot writes to it. A bot that inherits
-        // the owner's memory is told so, rather than being promised a
-        // partition it will never get.
         let scope = BotMemoryScope::parse(&bot.memory_scope());
         if scope.is_private() {
             steps.push("initialize_memory".into());
@@ -292,10 +256,6 @@ impl BotService {
             ));
         }
 
-        // 4. Report what was done, and what was not.
-        //
-        // The forge does not run a smoke probe: a turn needs the agent, and
-        // the agent is not the bot crate's to call. It used to claim it had.
         warnings.push("no smoke probe was run; the bot has not yet taken a turn".into());
 
         Ok(ForgeResult::success(
@@ -307,10 +267,6 @@ impl BotService {
         .with_warnings(warnings))
     }
 
-    /// The model a bot runs on, decided by the one rule.
-    ///
-    /// The rule was written down in three places and implemented in three
-    /// places. It is one place now, and this is where the host asks.
     pub async fn resolve_model(
         &self,
         bot: &BotProfile,
@@ -355,7 +311,6 @@ impl BotService {
         Ok(resolved)
     }
 
-    /// The bot's view of itself, as the fleet panel shows it.
     pub async fn summary(&self, id_or_name: &str) -> Result<BotSummary, String> {
         let profile = self
             .repo

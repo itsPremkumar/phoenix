@@ -1,13 +1,3 @@
-//! The autonomous agent (`swarms/structs/agent.py` port).
-//!
-//! [`SwarmAgent`] runs a task through a loop of LLM calls and tool executions:
-//! task validation → optional RAG retrieval → optional planning → loop {
-//! compression check → LLM call with fallback-model chain → tool execution with
-//! retries → stopping-condition checks → dynamic temperature → interval } →
-//! output formatting. Agents own their short-term [`Conversation`] and can join
-//! shared swarms via [`SwarmAgent::run_shared`], where they read the shared
-//! transcript as typed turns and contribute only their final answer.
-
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::llm::{request_json, LlmRequest, LlmResponse, StreamCallback, SwarmLlm};
@@ -21,19 +11,14 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Maximum consecutive `think` turns and per-subtask iterations in the autonomous loop.
 const MAX_SUBTASK_LOOPS: usize = 20;
 
-/// When the agent should stop looping (`stopping_condition` / `stopping_token`).
 #[derive(Clone, Default)]
 pub enum StoppingCondition {
     #[default]
     Never,
-    /// Stop when the response contains this token (sent as a provider `stop` too).
     Token(String),
-    /// Stop when any of these tokens appear.
     Any(Vec<String>),
-    /// Custom predicate over the full response.
     Custom(Arc<dyn Fn(&str) -> bool + Send + Sync>),
 }
 
@@ -58,7 +43,6 @@ impl StoppingCondition {
         }
     }
 
-    /// Provider `stop` sequences implied by this condition.
     fn stop_sequences(&self) -> Vec<String> {
         match self {
             Self::Token(t) => vec![t.clone()],
@@ -67,7 +51,6 @@ impl StoppingCondition {
     }
 }
 
-/// Registry of agents reachable through the `handoff_task` tool.
 #[derive(Clone, Default)]
 pub struct HandoffRegistry {
     agents: std::sync::Arc<parking_lot::RwLock<BTreeMap<String, Arc<SwarmAgent>>>>,
@@ -98,7 +81,6 @@ impl HandoffRegistry {
         self.len() == 0
     }
 
-    /// Prompt roster of handoff-able specialists (`get_handoffs_prompt`).
     pub fn roster_prompt(&self) -> String {
         let entries: Vec<String> = self
             .agents
@@ -123,7 +105,6 @@ impl HandoffRegistry {
     }
 }
 
-/// The `handoff_task` tool: delegate one or more tasks to named specialists.
 pub struct HandoffTool {
     registry: HandoffRegistry,
 }
@@ -199,7 +180,6 @@ impl crate::swarms::tools::SwarmTool for HandoffTool {
     }
 }
 
-/// The autonomous multi-loop agent.
 pub struct SwarmAgent {
     pub id: String,
     pub name: String,
@@ -210,7 +190,6 @@ pub struct SwarmAgent {
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub max_tokens: Option<u32>,
-    /// 0 = autonomous plan-execute-summarize loop (`max_loops="auto"`).
     pub max_loops: usize,
     pub output_type: OutputType,
     pub retry_attempts: u32,
@@ -223,7 +202,6 @@ pub struct SwarmAgent {
     pub autosave: bool,
     pub stopping: StoppingCondition,
     pub context_window_tokens: u64,
-    /// Compress history when usage ratio crosses this (0 disables).
     pub compression_threshold: f64,
     pub memory_k: usize,
     pub tags: Vec<String>,
@@ -253,7 +231,6 @@ impl std::fmt::Debug for SwarmAgent {
 }
 
 impl SwarmAgent {
-    /// Quick constructor with library defaults (max_loops = 1).
     pub fn new(name: impl Into<String>, llm: Arc<dyn SwarmLlm>) -> Self {
         Self::builder(name, llm).build()
     }
@@ -261,8 +238,6 @@ impl SwarmAgent {
     pub fn builder(name: impl Into<String>, llm: Arc<dyn SwarmLlm>) -> SwarmAgentBuilder {
         SwarmAgentBuilder::new(name, llm)
     }
-
-    // -- configuration -------------------------------------------------------
 
     pub fn update_system_prompt(&self, prompt: impl Into<String>) {
         self.conversation.clear();
@@ -296,7 +271,6 @@ impl SwarmAgent {
         self.conversation.clone()
     }
 
-    /// Lifetime provider-reported usage.
     pub fn usage(&self) -> UsageSnapshot {
         *self.usage.lock()
     }
@@ -305,7 +279,6 @@ impl SwarmAgent {
         self.calls.load(Ordering::Relaxed)
     }
 
-    /// Add a long-term memory row (`add_memory`).
     pub async fn add_memory(&self, text: &str) -> Result<()> {
         if let Some(memory) = &self.long_term_memory {
             memory.add(text, None).await?;
@@ -313,13 +286,11 @@ impl SwarmAgent {
         Ok(())
     }
 
-    /// Wipe short-term memory (`reset` keeps configuration and usage).
     pub fn reset(&self) {
         self.conversation.clear();
         self.ensure_preamble();
     }
 
-    /// Full config snapshot (`to_dict`).
     pub fn to_config(&self) -> Value {
         json!({
             "id": self.id,
@@ -345,8 +316,6 @@ impl SwarmAgent {
         })
     }
 
-    // -- prompts -------------------------------------------------------------
-
     fn ensure_preamble(&self) {
         if self.conversation.is_empty() {
             if let Some(prompt) = &self.assembled_system_prompt_rendered() {
@@ -359,8 +328,6 @@ impl SwarmAgent {
         }
     }
 
-    /// Compose the effective system prompt: identity line + configured prompt
-    /// (the first System row of the conversation) + loop guidance + handoff roster.
     fn assembled_system_prompt_rendered(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         if !self.description.is_empty() {
@@ -394,16 +361,10 @@ impl SwarmAgent {
         }
     }
 
-    // -- execution -----------------------------------------------------------
-
-    /// Run the agent on a task using its own (persistent) conversation.
     pub async fn run(&self, task: &str) -> Result<String> {
         self.run_internal(task, None).await
     }
 
-    /// Run inside a shared swarm conversation: seed from `shared` (typed turns),
-    /// run the tool loop in a fresh local memory, and return only the final
-    /// answer (the caller records it into `shared`).
     pub async fn run_shared(
         &self,
         shared: &Conversation,
@@ -428,7 +389,6 @@ impl SwarmAgent {
             .await
     }
 
-    /// One-shot structured run: returns a JSON object validated against `schema`.
     pub async fn run_structured(
         &self,
         task: &str,
@@ -477,8 +437,6 @@ impl SwarmAgent {
         Ok(answer)
     }
 
-    /// The main loop. Seed turns (typed shared context) and the task are recorded
-    /// into the conversation first; each iteration is one LLM call + tool handling.
     async fn loop_with_seed(
         &self,
         conversation: &Arc<Conversation>,
@@ -577,7 +535,6 @@ impl SwarmAgent {
         request
     }
 
-    /// LLM call with the fallback-model chain and per-model retries.
     pub(crate) async fn call_with_fallback(&self, request: &LlmRequest) -> Result<LlmResponse> {
         let models: Vec<String> = std::iter::once(self.model_name.clone())
             .chain(self.fallback_models.iter().cloned())
@@ -624,8 +581,6 @@ impl SwarmAgent {
         self.usage.lock().accumulate(usage);
     }
 
-    /// Record the assistant turn, execute any tool calls, and evaluate stopping.
-    /// Returns whether the stopping condition was met.
     async fn handle_response(
         &self,
         conversation: &Arc<Conversation>,
@@ -715,7 +670,6 @@ impl SwarmAgent {
         }
     }
 
-    /// `max_loops = "auto"`: plan → execute subtasks (tool loop per subtask) → summary.
     async fn autonomous_loop(
         &self,
         conversation: &Arc<Conversation>,
@@ -728,7 +682,6 @@ impl SwarmAgent {
             .find(|m| m.role == conversation.user_name())
             .map(|m| m.content.clone())
             .unwrap_or_default();
-        // Phase 1: plan.
         let plan_schema = json!({
             "type": "object",
             "properties": {
@@ -755,7 +708,6 @@ impl SwarmAgent {
         {
             Ok(value) => value,
             Err(_) => {
-                // Unstructured fallback: a plain planning turn.
                 let response = self.call_with_fallback(&request).await?;
                 conversation.record_assistant(&self.name, &response.content, Vec::new());
                 return Ok(response.content);
@@ -775,7 +727,6 @@ impl SwarmAgent {
             None,
             None,
         );
-        // Phase 2: execute subtasks.
         let mut outcomes: Vec<String> = Vec::new();
         for step in &steps {
             let description = step
@@ -802,7 +753,6 @@ impl SwarmAgent {
                     .await?;
             }
         }
-        // Phase 3: summary.
         let mut summary_request = self.build_request(conversation, *temperature);
         summary_request.messages.push(crate::swarms::types::ChatTurn::user(format!(
             "All subtasks are complete. Subtask outcomes:\n{}\n\nProduce the final comprehensive answer to the original task.",
@@ -836,18 +786,14 @@ impl SwarmAgent {
         }
     }
 
-    /// Execute a raw LLM request through this agent's fallback-model chain
-    /// (used by structures like GroupChat for bid collection).
     pub async fn conversation_request(&self, request: &LlmRequest) -> Result<LlmResponse> {
         self.call_with_fallback(request).await
     }
 
-    /// OpenAI tool schemas this agent exposes (used by structures building rosters).
     pub fn tool_schemas(&self) -> Vec<Value> {
         self.tools.schemas()
     }
 
-    /// LLM request construction exposed for structures that run agents manually.
     pub fn request_for(&self, conversation: &Conversation, task: &str) -> LlmRequest {
         let mut request = self.build_request(conversation, self.temperature);
         request
@@ -856,7 +802,6 @@ impl SwarmAgent {
         request
     }
 
-    /// Execute a tool call on this agent's registry (used by structures).
     pub async fn execute_tool(&self, name: &str, args: &Value) -> Result<String> {
         self.tools
             .execute(name, args, self.tool_retry_attempts)
@@ -877,11 +822,6 @@ fn truncate_for_log(text: &str) -> String {
     s
 }
 
-// ---------------------------------------------------------------------------
-// Builder
-// ---------------------------------------------------------------------------
-
-/// Builder for [`SwarmAgent`] — one fluent method per swarms constructor param group.
 pub struct SwarmAgentBuilder {
     name: String,
     description: String,
@@ -995,7 +935,6 @@ impl SwarmAgentBuilder {
         self
     }
 
-    /// `0` enables the autonomous plan-execute-summarize loop (`max_loops="auto"`).
     pub fn max_loops(mut self, max_loops: usize) -> Self {
         self.max_loops = max_loops;
         self
@@ -1111,7 +1050,6 @@ impl SwarmAgentBuilder {
         self
     }
 
-    /// Prior chat turns seeded into short memory (`messages` param).
     pub fn context_seed(mut self, messages: Vec<crate::swarms::types::ChatTurn>) -> Self {
         self.context_seed = messages;
         self
@@ -1174,8 +1112,6 @@ impl SwarmAgentBuilder {
     }
 }
 
-/// Run many agents concurrently on the same task (`run_agents_concurrently`);
-/// returns results in input order with per-slot errors captured.
 pub async fn run_agents_concurrently(
     agents: &[Arc<SwarmAgent>],
     task: &str,
@@ -1193,7 +1129,6 @@ pub async fn run_agents_concurrently(
         .await
 }
 
-/// Persist a swarm run record (used by structures to track runs durably).
 pub async fn persist_run_start(
     store: &Arc<dyn SwarmsStore>,
     swarm_type: &str,
@@ -1219,7 +1154,6 @@ pub async fn persist_run_start(
     Ok(run_id)
 }
 
-/// Close a persisted run record.
 pub async fn persist_run_finish(
     store: &Arc<dyn SwarmsStore>,
     run_id: &str,
@@ -1248,7 +1182,6 @@ mod tests {
             .build();
         let answer = agent.run("hello").await.unwrap();
         assert_eq!(answer, "the answer");
-        // System preamble + user task + assistant answer.
         assert_eq!(agent.conversation().len(), 3);
         assert_eq!(agent.total_llm_calls(), 1);
     }

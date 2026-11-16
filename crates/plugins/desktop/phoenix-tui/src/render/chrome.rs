@@ -79,9 +79,6 @@ pub fn draw_right_rail_chrome(
     Some(content_area)
 }
 
-/// Set alignment on a line only if it doesn't already have one set.
-/// This allows markdown rendering to mark code blocks as left-aligned while
-/// other content inherits the default alignment (e.g., centered mode).
 pub fn align_if_unset(line: Line<'static>, align: Alignment) -> Line<'static> {
     if line.alignment.is_some() {
         line

@@ -1,36 +1,18 @@
-//! Startup / shutdown reconciliation of task leases against worker-session liveness.
-//!
-//! At startup we want to reclaim any lease still `Claimed`/`Held` by a worker whose
-//! session is `Disconnected` or `Revoked` (or missing entirely) — those workers can no
-//! longer make progress, so their work must be reassigned. At shutdown we mark any lease
-//! still `Held` as `Expired` so the next startup reclaims and reassigns it.
-
 use crate::error::Result;
 use crate::storage::SwarmStore;
 use crate::types::*;
 
 use super::claim::LeaseService;
 
-/// A summary of a reconciliation pass.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReconcileReport {
-    /// Number of leases evaluated during the pass.
     pub evaluated: u64,
-    /// Number of leases reclaimed from dead/orphaned workers.
     pub reclaimed: u64,
-    /// Number of leases transitioned to `Expired`.
     pub expired: u64,
-    /// Number of leases whose holding worker session is missing.
     pub orphans: u64,
 }
 
 impl LeaseService {
-    /// Startup reconciliation: reclaim leases held by dead or orphaned workers.
-    ///
-    /// Scans every `Claimed`/`Held` lease. For each, looks up the holding worker's
-    /// session via [`SwarmStore::session_by_worker`]. If the session is missing
-    /// (`orphans`) or its status is `Disconnected`/`Revoked` (`reclaimed`), the lease is
-    /// reclaimed (emit `LeaseExpired` then `LeaseReclaimed`). Returns an aggregate report.
     pub async fn reconcile_on_startup(&self, now: &str) -> Result<ReconcileReport> {
         let mut report = ReconcileReport {
             evaluated: 0,
@@ -111,11 +93,6 @@ impl LeaseService {
         Ok(report)
     }
 
-    /// Shutdown reconciliation: mark any still-`Held` leases as `Expired`.
-    ///
-    /// These will be reclaimed and reassigned on the next startup. We mutate via
-    /// [`SwarmStore::put_lease`] and emit `LeaseExpired` for each. (No `Reclaimed` event:
-    /// reassignment happens later.)
     pub async fn reconcile_on_shutdown(&self, now: &str) -> Result<ReconcileReport> {
         let mut report = ReconcileReport {
             evaluated: 0,

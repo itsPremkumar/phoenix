@@ -1,13 +1,3 @@
-//! Entity, relation and claim extraction.
-//!
-//! Two extractors implement the same trait. [`LlmExtractor`] follows the
-//! GraphRAG/LightRAG prompt shape — one call for entities, relations and
-//! claims, one gleaning pass for what the first call missed. [`HeuristicExtractor`]
-//! is the offline default: capitalized-phrase entity candidates, sentence
-//! co-occurrence relations whose fact is the containing sentence, and modal
-//! pattern claims. It builds a genuinely useful graph with zero providers,
-//! which is also what keeps the engine testable end to end.
-
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use serde_json::Value;
@@ -15,33 +5,21 @@ use std::sync::Arc;
 
 use crate::types::{ExtractedClaim, ExtractedEntity, ExtractedRelation, ExtractionOutput};
 
-/// The minimal language-model surface extraction needs.
-///
-/// The server implements this over the model router; tests implement it over a
-/// canned string, or skip it entirely for the heuristic path.
 #[async_trait]
 pub trait GraphLlm: Send + Sync {
-    /// One completion: a system prompt, a user prompt, the answer text.
     async fn complete(&self, system: &str, user: &str) -> Result<String>;
 }
 
-/// Extracts graph facts from one chunk of text.
 #[async_trait]
 pub trait KnowledgeExtractor: Send + Sync {
     async fn extract(&self, chunk: &str) -> Result<ExtractionOutput>;
 
-    /// The extractor's name, for traces and logs.
     fn name(&self) -> &'static str;
 }
 
-/// The most entities one heuristic pass may emit.
 const MAX_ENTITIES: usize = 48;
-/// The most relations one heuristic pass may emit.
 const MAX_RELATIONS: usize = 128;
 
-// ------------------------------------------------------------------ heuristic
-
-/// The offline extractor.
 pub struct HeuristicExtractor;
 
 #[async_trait]
@@ -55,7 +33,6 @@ impl KnowledgeExtractor for HeuristicExtractor {
     }
 }
 
-/// Words never treated as entities on their own.
 const STOPWORDS: &[&str] = &[
     "The",
     "A",
@@ -196,10 +173,8 @@ const STOPWORDS: &[&str] = &[
     "Summary",
 ];
 
-/// Lowercase connector words allowed inside a multi-word entity name.
 const CONNECTORS: &[&str] = &["of", "and", "the", "for", "de", "von", "van", "la", "le"];
 
-/// Markers that end an organization name.
 const ORG_MARKERS: &[&str] = &[
     "Inc",
     "Corp",
@@ -242,7 +217,6 @@ fn clean_word(word: &str) -> &str {
     word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
 }
 
-/// Split a chunk into sentences, keeping their text.
 pub fn sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -263,8 +237,6 @@ pub fn sentences(text: &str) -> Vec<String> {
     out
 }
 
-/// Candidate entity spans of one sentence: runs of capitalized words joined by
-/// connectors, plus strongly-cued single capitalized words.
 fn entity_candidates(sentence: &str) -> Vec<String> {
     let words: Vec<&str> = sentence.split_whitespace().collect();
     let mut spans: Vec<(usize, usize)> = Vec::new();
@@ -276,7 +248,7 @@ fn entity_candidates(sentence: &str) -> Vec<String> {
             && start.is_some();
         if is_capitalized(word) && word.chars().count() > 1 || connector {
             if connector {
-                continue; // extend the current span implicitly
+                continue;
             }
             if start.is_none() {
                 start = Some(index);
@@ -291,8 +263,6 @@ fn entity_candidates(sentence: &str) -> Vec<String> {
 
     let mut candidates: Vec<String> = Vec::new();
     for (begin, end) in spans {
-        // Drop trailing connectors ("Bank of" → keep whole span only if it ends
-        // with a capitalized word).
         let mut last = end;
         while last > begin {
             let word = clean_word(words[last - 1]).to_lowercase();
@@ -321,9 +291,6 @@ fn entity_candidates(sentence: &str) -> Vec<String> {
         if STOPWORDS.contains(&first_word.as_str()) {
             continue;
         }
-        // A lone capitalized word qualifies when it is not sentence-initial
-        // (mid-sentence capitalization is a strong name cue), or when the span
-        // is multi-word.
         if word_count == 1 && begin == 0 {
             continue;
         }
@@ -403,7 +370,6 @@ fn claim_type_of(sentence: &str) -> Option<&'static str> {
     None
 }
 
-/// The heuristic extraction itself — synchronous, so tests can call it directly.
 pub fn extract_heuristically(chunk: &str) -> ExtractionOutput {
     let mut output = ExtractionOutput::default();
     let mut entity_counts: std::collections::HashMap<String, usize> =
@@ -423,7 +389,6 @@ pub fn extract_heuristically(chunk: &str) -> ExtractionOutput {
         sentence_entities.push(unique);
     }
 
-    // Emit entities: repeated names first, capped.
     let mut ordered: Vec<(String, usize)> = entity_counts.into_iter().collect();
     ordered.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     for (name, count) in ordered.into_iter().take(MAX_ENTITIES) {
@@ -446,7 +411,6 @@ pub fn extract_heuristically(chunk: &str) -> ExtractionOutput {
     };
 
     for (sentence, entities) in sentences(chunk).iter().zip(sentence_entities.iter()) {
-        // Claims from modal sentences.
         if let Some(claim_type) = claim_type_of(sentence) {
             if let Some(subject) = entities.iter().find(|name| known(name)) {
                 output.claims.push(ExtractedClaim {
@@ -458,7 +422,6 @@ pub fn extract_heuristically(chunk: &str) -> ExtractionOutput {
                 });
             }
         }
-        // Relations between consecutive entities in the sentence.
         let polarity = if sentence_has_negation(sentence) {
             "negative"
         } else {
@@ -486,8 +449,6 @@ pub fn extract_heuristically(chunk: &str) -> ExtractionOutput {
     output
 }
 
-// ----------------------------------------------------------------------- LLM
-
 const EXTRACTION_SYSTEM: &str = "You are a knowledge-graph extraction engine. \
 From the user's text, extract entities, relationships and claims. \
 Answer with ONE JSON object and nothing else, using exactly this shape: \
@@ -501,14 +462,12 @@ const GLEANING_SYSTEM: &str = "You are a knowledge-graph extraction reviewer. \
 Here is a text and the facts already extracted from it. Return ONLY the entities, relations and claims \
 the first pass missed, in the same JSON shape. If nothing was missed, return {\"entities\":[],\"relations\":[],\"claims\":[]}.";
 
-/// The provider-backed extractor.
 pub struct LlmExtractor {
     llm: Arc<dyn GraphLlm>,
     gleaning: bool,
 }
 
 impl LlmExtractor {
-    /// An extractor over one language model.
     pub fn new(llm: Arc<dyn GraphLlm>) -> Self {
         LlmExtractor {
             llm,
@@ -516,7 +475,6 @@ impl LlmExtractor {
         }
     }
 
-    /// Disable the second (gleaning) pass.
     pub fn without_gleaning(mut self) -> Self {
         self.gleaning = false;
         self
@@ -549,8 +507,6 @@ impl KnowledgeExtractor for LlmExtractor {
     }
 }
 
-/// Parse one extraction answer defensively: code fences and stray prose around
-/// the JSON object are tolerated.
 pub fn parse_extraction(raw: &str) -> Result<ExtractionOutput> {
     let trimmed = raw.trim();
     let unfenced = trimmed

@@ -1,36 +1,21 @@
-//! Credential references (phoenix.credentials).
-//!
-//! Configuration names a credential; it never holds one. A reference has the
-//! form scheme:target, and only the schemes this build understands are accepted,
-//! so a pasted secret fails loudly instead of being stored in a config file.
-//!
-//! Resolution returns a value wrapper whose Debug is redacted and which cannot
-//! be serialized, so a secret cannot reach a log, a trace, or an export by
-//! accident.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use thiserror::Error;
 
-/// The service name.
 pub const CREDENTIALS_SERVICE: &str = "credentials.store";
-/// The environment resolver scheme.
 pub const SCHEME_ENV: &str = "env";
-/// The OS keyring resolver scheme.
 pub const SCHEME_KEYRING: &str = "keyring";
 
 const KNOWN_SCHEMES: &[&str] = &[SCHEME_ENV, SCHEME_KEYRING, "file"];
 
-/// A reference to a credential, never its value.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct CredentialRef(String);
 
 impl CredentialRef {
-    /// Parse a reference such as env:OPENAI_API_KEY.
     pub fn parse(raw: &str) -> Result<Self, CredentialError> {
         let trimmed = raw.trim();
         let Some((scheme, target)) = trimmed.split_once(':') else {
@@ -51,7 +36,6 @@ impl CredentialRef {
         Ok(Self(trimmed.to_string()))
     }
 
-    /// The scheme.
     pub fn scheme(&self) -> &str {
         self.0
             .split_once(':')
@@ -59,7 +43,6 @@ impl CredentialRef {
             .unwrap_or("")
     }
 
-    /// The scheme-specific target.
     pub fn target(&self) -> &str {
         self.0
             .split_once(':')
@@ -67,7 +50,6 @@ impl CredentialRef {
             .unwrap_or("")
     }
 
-    /// The reference text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -79,27 +61,22 @@ impl std::fmt::Display for CredentialRef {
     }
 }
 
-/// A resolved secret. Deliberately not serializable and redacted in Debug.
 #[derive(Clone)]
 pub struct SecretValue(String);
 
 impl SecretValue {
-    /// Wrap a value.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
-    /// Read the value. Only the consumer that needs it should call this.
     pub fn expose(&self) -> &str {
         &self.0
     }
 
-    /// Length in bytes, for a caller that wants to sanity-check without reading.
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Whether the value is empty.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -111,46 +88,31 @@ impl std::fmt::Debug for SecretValue {
     }
 }
 
-/// What a UI may see about a credential.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CredentialInfo {
-    /// The reference text.
     pub reference: String,
-    /// Its scheme.
     pub scheme: String,
-    /// Whether a value can be resolved right now.
     pub available: bool,
 }
 
-/// Why resolution failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CredentialError {
-    /// The text is not a credential reference.
     #[error("invalid credential reference: {0}")]
     InvalidReference(String),
-    /// No resolver is registered for the scheme.
     #[error("no resolver is registered for scheme {0}")]
     UnsupportedScheme(String),
-    /// The resolver has no value for the target.
     #[error("credential {0} is not set")]
     Missing(String),
-    /// A resolver was registered twice for one scheme.
     #[error("a resolver for scheme {0} is already registered")]
     DuplicateScheme(String),
 }
 
-/// A provider for one scheme.
 pub trait CredentialResolver: Send + Sync {
-    /// The scheme this resolver serves.
     fn scheme(&self) -> &str;
-    /// Whether a value exists, without reading it.
     fn available(&self, target: &str) -> bool;
-    /// Resolve the value.
     fn resolve(&self, target: &str) -> Result<SecretValue, CredentialError>;
 }
 
-/// An in-memory resolver, useful for tests and for a host that keeps values in
-/// its own secret store.
 #[derive(Debug, Clone)]
 pub struct MapResolver {
     scheme: String,
@@ -158,7 +120,6 @@ pub struct MapResolver {
 }
 
 impl MapResolver {
-    /// Build a resolver over a scheme and a target map.
     pub fn new(scheme: impl Into<String>, values: BTreeMap<String, String>) -> Self {
         Self {
             scheme: scheme.into(),
@@ -184,7 +145,6 @@ impl CredentialResolver for MapResolver {
     }
 }
 
-/// A resolver backed by process environment variables.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnvResolver;
 
@@ -206,7 +166,6 @@ impl CredentialResolver for EnvResolver {
     }
 }
 
-/// The resolver store.
 #[derive(Default)]
 pub struct CredentialStore {
     resolvers: Mutex<BTreeMap<String, std::sync::Arc<dyn CredentialResolver>>>,
@@ -219,12 +178,10 @@ impl std::fmt::Debug for CredentialStore {
 }
 
 impl CredentialStore {
-    /// Build an empty store.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register one scheme.
     pub fn register(
         &self,
         resolver: std::sync::Arc<dyn CredentialResolver>,
@@ -241,7 +198,6 @@ impl CredentialStore {
         Ok(())
     }
 
-    /// Resolve one reference.
     pub fn resolve(&self, reference: &CredentialRef) -> Result<SecretValue, CredentialError> {
         let resolvers = self
             .resolvers
@@ -253,7 +209,6 @@ impl CredentialStore {
         resolver.resolve(reference.target())
     }
 
-    /// Describe one reference without resolving it.
     pub fn info(&self, reference: &CredentialRef) -> Result<CredentialInfo, CredentialError> {
         let resolvers = self
             .resolvers
@@ -270,17 +225,14 @@ impl CredentialStore {
     }
 }
 
-/// The plugin (phoenix.credentials).
 pub struct CredentialsPlugin {
     manifest: PluginManifest,
     store: std::sync::Arc<CredentialStore>,
 }
 
 impl CredentialsPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.credentials";
 
-    /// Build the plugin with the environment resolver registered.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "credentials"));
@@ -299,7 +251,6 @@ impl CredentialsPlugin {
         }
     }
 
-    /// The shared store.
     pub fn store(&self) -> std::sync::Arc<CredentialStore> {
         self.store.clone()
     }

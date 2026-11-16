@@ -1,5 +1,3 @@
-//! Project audit events and timeline records.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

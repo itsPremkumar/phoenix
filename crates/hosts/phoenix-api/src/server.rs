@@ -1,5 +1,3 @@
-//! Runtime HTTP transport, shared by the CLI and wire-level verification.
-
 use std::future::Future;
 use std::io;
 
@@ -7,14 +5,6 @@ use axum::serve::ListenerExt;
 use axum::Router;
 use tokio::net::TcpListener;
 
-/// Serve the prepared API/UI router, including upgrades, until shutdown drains.
-///
-/// Passing a `Router` directly to `axum::serve` calls `with_state(())` for each
-/// accepted connection. With Phoenix's large, layered route table that was
-/// expensive enough to serialize page bootstrap requests and exhaust voice's
-/// authorization timeout. `into_make_service` resolves that table once; each
-/// connection then receives only a cheap clone. Keep Axum's upgrade and graceful
-/// shutdown machinery rather than replacing it with an untracked accept loop.
 pub async fn serve(
     listener: TcpListener,
     router: Router,
@@ -69,7 +59,6 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let shutdown = CancellationToken::new();
         let server = tokio::spawn(serve(listener, router, shutdown.clone().cancelled_owned()));
-        // No connection pooling: exercise the exact path that rebuilt all routes.
         let client = reqwest::Client::builder()
             .no_proxy()
             .pool_max_idle_per_host(0)

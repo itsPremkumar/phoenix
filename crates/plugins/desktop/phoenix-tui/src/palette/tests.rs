@@ -441,13 +441,10 @@ fn adapt_bg_maps_rgb_to_indexed_on_ansi256() {
 
 #[test]
 fn adapt_color_drops_to_named_on_ansi16() {
-    // Sky: blue-dominant and bright → LightBlue, not terminal cyan.
     assert_eq!(
         adapt_color(WHALE_ACTION, ColorDepth::Ansi16),
         Color::LightBlue
     );
-    // Rose Red is intentionally bright enough to use the terminal's
-    // bright red slot.
     assert_eq!(
         adapt_color(WHALE_ERROR, ColorDepth::Ansi16),
         Color::LightRed
@@ -492,8 +489,6 @@ fn community_theme_info_keeps_the_sky_live_role_on_ansi16() {
 #[test]
 fn every_selectable_theme_keeps_action_and_working_roles_distinct_on_ansi16() {
     for theme_id in SELECTABLE_THEMES {
-        // Grayscale deliberately collapses colored semantic lanes to neutral
-        // luminance tiers before terminal-depth adaptation.
         if *theme_id == ThemeId::Grayscale {
             continue;
         }
@@ -584,7 +579,6 @@ fn blend_at_half_is_midpoint() {
 
 #[test]
 fn pulse_brightness_swings_within_envelope() {
-    // The pulse rides between 30%..100% — never below 30% of the source.
     let src = ACCENT_REASONING_LIVE;
     let mut min_r = u8::MAX;
     let mut max_r = 0u8;
@@ -597,7 +591,6 @@ fn pulse_brightness_swings_within_envelope() {
     let Color::Rgb(src_r, _, _) = src else {
         panic!("expected RGB");
     };
-    // Trough should land near 30% of source; crest near source itself.
     let lower = (f32::from(src_r) * 0.30).round() as u8;
     assert!(min_r <= lower + 2, "trough too high: {min_r}");
     assert!(max_r + 2 >= src_r, "crest too low: {max_r}");
@@ -605,21 +598,19 @@ fn pulse_brightness_swings_within_envelope() {
 
 #[test]
 fn pulse_passes_named_colors_unchanged() {
-    // Named palette entries don't blend meaningfully — leave them alone.
     assert_eq!(pulse_brightness(Color::Reset, 0), Color::Reset);
     assert_eq!(pulse_brightness(Color::Cyan, 1234), Color::Cyan);
 }
 
 #[test]
 fn nearest_ansi16_routes_known_brand_colors() {
-    // Phoenix keeps action, live, human, and danger distinct where ANSI-16 allows it.
-    assert_eq!(nearest_ansi16(106, 174, 242), Color::LightBlue); // Cobalt action
-    assert_eq!(nearest_ansi16(246, 196, 83), Color::LightYellow); // Signal Gold
-    assert_eq!(nearest_ansi16(79, 209, 197), Color::LightCyan); // Seafoam
-    assert_eq!(nearest_ansi16(38, 62, 92), Color::Blue); // Border
-    assert_eq!(nearest_ansi16(54, 187, 212), Color::LightCyan); // Aqua
-    assert_eq!(nearest_ansi16(255, 134, 178), Color::LightRed); // Rose danger
-    assert_eq!(nearest_ansi16(3, 7, 13), Color::Black); // Deep field
+    assert_eq!(nearest_ansi16(106, 174, 242), Color::LightBlue);
+    assert_eq!(nearest_ansi16(246, 196, 83), Color::LightYellow);
+    assert_eq!(nearest_ansi16(79, 209, 197), Color::LightCyan);
+    assert_eq!(nearest_ansi16(38, 62, 92), Color::Blue);
+    assert_eq!(nearest_ansi16(54, 187, 212), Color::LightCyan);
+    assert_eq!(nearest_ansi16(255, 134, 178), Color::LightRed);
+    assert_eq!(nearest_ansi16(3, 7, 13), Color::Black);
 }
 
 #[test]
@@ -630,15 +621,10 @@ fn rgb_to_ansi256_uses_stable_extended_palette() {
 
 #[test]
 fn color_depth_detect_is_safe_without_env() {
-    // Don't try to pin the result — env may be anything in CI. Just
-    // exercise the path so a panic would surface.
     let _ = ColorDepth::detect();
     let _ = adapt_color(WHALE_BG, ColorDepth::detect());
 }
 
-/// no-color.org contract (spec TIDELINE §5d gap): `NO_COLOR` present and
-/// non-empty suppresses colors even on a truecolor terminal;
-/// an empty value does not count.
 #[test]
 fn no_color_forces_the_mono_depth_even_on_truecolor() {
     fn read(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> {
@@ -675,8 +661,6 @@ fn no_color_forces_the_mono_depth_even_on_truecolor() {
     assert_eq!(depth, ColorDepth::TrueColor, "no NO_COLOR: normal detect");
 }
 
-// === #4833: contrast floor ===
-
 use super::contrast::{
     AA_BODY_CONTRAST, contrast_ratio, effective_surface, enforce_contrast, meets_contrast,
     relative_luminance, symbol_needs_text_contrast, theme_contrast_violations,
@@ -691,8 +675,6 @@ use super::tokens::{
 const WHITE: Color = Color::Rgb(0xFF, 0xFF, 0xFF);
 const BLACK: Color = Color::Rgb(0x00, 0x00, 0x00);
 
-/// Every dark-palette token that renders *text*. Frame chrome (`BORDER_COLOR`)
-/// is deliberately absent — see `symbol_needs_text_contrast`.
 const DARK_TEXT_TOKENS: &[Color] = &[
     TEXT_BODY,
     TEXT_SOFT,
@@ -727,17 +709,14 @@ fn approx(actual: f32, expected: f32, tolerance: f32) {
 fn relative_luminance_matches_wcag_reference_values() {
     approx(relative_luminance(WHITE).unwrap(), 1.0, 1e-4);
     approx(relative_luminance(BLACK).unwrap(), 0.0, 1e-4);
-    // WCAG worked example: #808080 has relative luminance 0.2159.
     approx(
         relative_luminance(Color::Rgb(0x80, 0x80, 0x80)).unwrap(),
         0.2159,
         1e-3,
     );
-    // Terminal-defined colors have no knowable RGB, so no luminance.
     assert_eq!(relative_luminance(Color::Reset), None);
     assert_eq!(relative_luminance(Color::White), None);
     assert_eq!(relative_luminance(Color::Indexed(7)), None);
-    // The xterm cube and gray ramp are fixed by spec, so they are knowable.
     assert!(relative_luminance(Color::Indexed(231)).is_some());
 }
 
@@ -745,27 +724,21 @@ fn relative_luminance_matches_wcag_reference_values() {
 fn contrast_ratio_matches_known_pairs() {
     approx(contrast_ratio(BLACK, WHITE).unwrap(), 21.0, 1e-3);
     approx(contrast_ratio(WHITE, WHITE).unwrap(), 1.0, 1e-4);
-    // #767676 on white is the canonical "smallest AA-passing gray".
     approx(
         contrast_ratio(Color::Rgb(0x76, 0x76, 0x76), WHITE).unwrap(),
         4.54,
         0.01,
     );
-    // Symmetric in its arguments.
     assert_eq!(
         contrast_ratio(TEXT_BODY, WHALE_BG),
         contrast_ratio(WHALE_BG, TEXT_BODY)
     );
-    // An unknowable side yields no ratio, and `meets_contrast` refuses to call
-    // that a pass.
     assert_eq!(contrast_ratio(TEXT_BODY, Color::Reset), None);
     assert!(!meets_contrast(TEXT_BODY, Color::Reset, AA_BODY_CONTRAST));
 }
 
 #[test]
 fn light_surface_lifts_body_text_that_no_whitelist_adapted() {
-    // The #4833 shape: dark-tuned ivory body text reaching a near-white
-    // terminal with no light adaptation applied, because detection said Dark.
     let before = contrast_ratio(TEXT_BODY, WHITE).unwrap();
     assert!(
         before < AA_BODY_CONTRAST,
@@ -779,8 +752,6 @@ fn light_surface_lifts_body_text_that_no_whitelist_adapted() {
         "body text must clear AA on a light surface, got {after}"
     );
 
-    // The same holds for the reporter's paler surface and for the secondary
-    // tiers that collapsed alongside body text.
     let reported_surface = Color::Rgb(0xF7, 0xF7, 0xF5);
     for token in [TEXT_BODY, TEXT_SOFT, TEXT_SECONDARY, TEXT_HINT] {
         let lifted = enforce_contrast(token, reported_surface, AA_BODY_CONTRAST);
@@ -800,7 +771,6 @@ fn enforce_contrast_lifts_by_the_smallest_amount_that_clears_the_floor() {
         (AA_BODY_CONTRAST..AA_BODY_CONTRAST + 0.1).contains(&ratio),
         "expected a minimal lift to ~{AA_BODY_CONTRAST}, got {ratio}"
     );
-    // Already-compliant colors are returned byte-identical.
     assert_eq!(
         enforce_contrast(LIGHT_TEXT_BODY, WHITE, AA_BODY_CONTRAST),
         LIGHT_TEXT_BODY
@@ -809,14 +779,12 @@ fn enforce_contrast_lifts_by_the_smallest_amount_that_clears_the_floor() {
 
 #[test]
 fn dark_surface_leaves_every_text_token_untouched() {
-    // The no-regression guarantee for today's users: on the surfaces a dark
-    // terminal actually presents, no shipped text token is rewritten.
     for surface in [
         WHALE_BG,
         WHALE_PANEL,
         BLACK,
-        Color::Rgb(0x1E, 0x1E, 0x1E), // VS Code dark
-        Color::Rgb(0x0C, 0x0C, 0x0C), // Windows Terminal default
+        Color::Rgb(0x1E, 0x1E, 0x1E),
+        Color::Rgb(0x0C, 0x0C, 0x0C),
     ] {
         for token in DARK_TEXT_TOKENS {
             assert_eq!(
@@ -853,8 +821,6 @@ fn light_theme_tokens_already_clear_the_floor_on_their_own_surfaces() {
 
 #[test]
 fn enforce_contrast_declines_when_it_cannot_know_the_colors() {
-    // Named/indexed colors are remapped by the user's terminal profile, and
-    // `Reset` is the terminal's own choice. Rewriting either would be a guess.
     assert_eq!(
         enforce_contrast(Color::White, WHITE, AA_BODY_CONTRAST),
         Color::White
@@ -867,9 +833,6 @@ fn enforce_contrast_declines_when_it_cannot_know_the_colors() {
         enforce_contrast(TEXT_BODY, Color::Reset, AA_BODY_CONTRAST),
         TEXT_BODY
     );
-    // 4.5:1 is reachable from *every* surface — the worst case is the
-    // luminance where black and white tie, and even there the better pole
-    // clears 4.58:1. So the floor never silently gives up.
     for gray in (0u8..=255).step_by(5) {
         let surface = Color::Rgb(gray, gray, gray);
         let lifted = enforce_contrast(TEXT_BODY, surface, AA_BODY_CONTRAST);
@@ -880,24 +843,18 @@ fn enforce_contrast_declines_when_it_cannot_know_the_colors() {
         );
     }
 
-    // An unreachable floor (AAA on a mid-gray) returns the better pole rather
-    // than pretending it succeeded.
     let mid = Color::Rgb(0x80, 0x80, 0x80);
     assert_eq!(enforce_contrast(TEXT_BODY, mid, 7.0), BLACK);
 }
 
 #[test]
 fn effective_surface_prefers_painted_background_then_measurement() {
-    // A painted cell knows its own surface.
     assert_eq!(
         effective_surface(WHALE_PANEL, Some(WHITE)),
         Some(WHALE_PANEL)
     );
-    // An unpainted cell falls through to what detection measured.
     assert_eq!(effective_surface(Color::Reset, Some(WHITE)), Some(WHITE));
-    // With no measurement there is no surface — the floor stands down.
     assert_eq!(effective_surface(Color::Reset, None), None);
-    // A measurement we cannot resolve is not a measurement.
     assert_eq!(effective_surface(Color::Reset, Some(Color::Reset)), None);
 }
 
@@ -944,10 +901,6 @@ fn unknown_background_keeps_the_dark_default_and_offers_no_surface() {
     assert_eq!(unknown.mode(), PaletteMode::Dark);
     assert_eq!(unknown.color(), None);
     assert_eq!(unknown.source(), BackgroundSource::Unknown);
-    // This is the #4833 trigger environment: a terminal that sets no
-    // COLORFGBG and is not macOS. Detection still answers Dark — but it says
-    // so with `Unknown` provenance and no color, so nothing downstream
-    // mistakes the guess for a measurement.
     let resolved = resolve_terminal_background(None, None, None);
     assert_eq!(resolved, unknown);
     assert_eq!(effective_surface(Color::Reset, resolved.color()), None);
@@ -955,26 +908,21 @@ fn unknown_background_keeps_the_dark_default_and_offers_no_surface() {
 
 #[test]
 fn measured_background_outranks_env_hints_and_records_provenance() {
-    // A white terminal that also exports a dark-looking COLORFGBG: the
-    // measurement wins, and it carries the color the floor needs.
     let measured = resolve_terminal_background(Some((0xFF, 0xFF, 0xFF)), Some("15;0"), None);
     assert_eq!(measured.mode(), PaletteMode::Light);
     assert_eq!(measured.color(), Some(WHITE));
     assert_eq!(measured.source(), BackgroundSource::Osc11);
 
-    // COLORFGBG with a resolvable xterm index yields a real color too.
     let indexed = resolve_terminal_background(None, Some("0;231"), None);
     assert_eq!(indexed.mode(), PaletteMode::Light);
     assert_eq!(indexed.color(), Some(Color::Indexed(231)));
     assert_eq!(indexed.source(), BackgroundSource::ColorFgBg);
 
-    // Indices 0..=15 are terminal-profile defined: mode only, no color.
     let ansi = resolve_terminal_background(None, Some("0;15"), None);
     assert_eq!(ansi.mode(), PaletteMode::Light);
     assert_eq!(ansi.color(), None);
     assert_eq!(ansi.source(), BackgroundSource::ColorFgBg);
 
-    // macOS appearance describes the OS, not the terminal — no color.
     let macos = resolve_terminal_background(None, None, Some(PaletteMode::Light));
     assert_eq!(macos.mode(), PaletteMode::Light);
     assert_eq!(macos.color(), None);
@@ -991,17 +939,14 @@ fn osc11_replies_parse_across_the_shapes_terminals_emit() {
         parse_osc11_reply("]11;rgb:0000/0000/0000\u{7}"),
         Some((0, 0, 0))
     );
-    // 8-bit channels, and a mid value that must scale rather than truncate.
     assert_eq!(parse_osc11_reply("rgb:1e/1e/1e"), Some((30, 30, 30)));
     assert_eq!(
         parse_osc11_reply("rgb:8000/8000/8000"),
         Some((128, 128, 128))
     );
     assert_eq!(parse_osc11_reply("rgb:f/f/f"), Some((255, 255, 255)));
-    // Hash forms.
     assert_eq!(parse_osc11_reply("]11;#282c34"), Some((0x28, 0x2C, 0x34)));
     assert_eq!(parse_osc11_reply("#fff"), Some((255, 255, 255)));
-    // Anything we cannot read is `None`, never a fabricated color.
     assert_eq!(parse_osc11_reply(""), None);
     assert_eq!(parse_osc11_reply("\u{1b}]11;"), None);
     assert_eq!(parse_osc11_reply("rgb:ff/ff"), None);
@@ -1010,8 +955,6 @@ fn osc11_replies_parse_across_the_shapes_terminals_emit() {
     assert_eq!(parse_osc11_reply("#ff00"), None);
 }
 
-/// Drive a whole byte stream through the split the way the reader does,
-/// including the one-byte lookahead after an `ESC \` terminator.
 fn split_probe_stream(query: &[u8], stream: &[u8], csi: bool) -> (Vec<u8>, Vec<u8>) {
     let mut split = ProbeSplit::for_query(query, csi);
     let mut index = 0;
@@ -1034,9 +977,6 @@ fn split_probe_stream(query: &[u8], stream: &[u8], csi: bool) -> (Vec<u8>, Vec<u
 
 #[test]
 fn a_probe_reply_never_swallows_the_line_typed_before_it() {
-    // #5925: `/plugin install …` typed at launch arrived before the terminal
-    // answered the OSC 11 query. The reply is ours; every other byte is the
-    // user's and must come back out, in order.
     let (reply, carried) = split_probe_stream(
         b"\x1b]11;?\x1b\\",
         b"/plugin install /tmp/bundle\r\x1b]11;rgb:ffff/ffff/ffff\x1b\\",
@@ -1063,7 +1003,6 @@ fn a_probe_that_is_never_answered_still_hands_back_what_was_typed() {
 
 #[test]
 fn an_escape_that_is_not_the_reply_is_the_users_keystroke() {
-    // A bare `Esc`, then typing, then the real reply.
     let (reply, carried) = split_probe_stream(
         b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
         b"\x1bhi\x1b_Gi=31;OK\x1b\\",
@@ -1075,8 +1014,6 @@ fn an_escape_that_is_not_the_reply_is_the_users_keystroke() {
 
 #[test]
 fn a_keystroke_after_the_string_terminator_escape_is_kept() {
-    // The reply ends `ESC \`; if the byte after `ESC` is not `\` it belongs
-    // to the user and must not vanish with the terminator.
     let (reply, carried) = split_probe_stream(b"\x1b]11;?\x1b\\", b"\x1b]11;rgb:0/0/0\x1bx", false);
     assert_eq!(reply, b"\x1b]11;rgb:0/0/0".to_vec());
     assert_eq!(carried, b"x".to_vec());
@@ -1086,22 +1023,16 @@ fn a_keystroke_after_the_string_terminator_escape_is_kept() {
 fn a_da_reply_stops_at_its_final_byte_and_keeps_the_rest_of_the_line() {
     let (reply, carried) = split_probe_stream(b"\x1b[c", b"\x1b[?62;4c/plugin list\r", true);
     assert_eq!(reply, b"\x1b[?62;4c".to_vec());
-    // Bytes after the DA reply were never read by the split; the reader
-    // leaves them in the tty for the input pump.
     assert!(carried.is_empty(), "{carried:?}");
 }
 
 #[test]
 fn measured_light_background_selects_the_light_theme_end_to_end() {
-    // Detection → mode → theme: an OSC 11 answer of white must reach the
-    // light UiTheme, which is what actually repaints the frame.
     let measured = resolve_terminal_background(Some((0xFA, 0xFA, 0xFA)), None, None);
     assert_eq!(UiTheme::for_mode(measured.mode()), LIGHT_UI_THEME);
     let dark = resolve_terminal_background(Some((0x1E, 0x1E, 0x1E)), None, None);
     assert_eq!(UiTheme::for_mode(dark.mode()), UI_THEME);
 }
-
-// === #4813: cross-theme contrast audit ===
 
 #[test]
 fn grayscale_background_roles_survive_direct_and_token_render_paths() {
@@ -1135,9 +1066,6 @@ fn rendered_workbench_selection_tracks_every_selectable_theme() {
         widgets::{Block, Paragraph, Widget},
     };
 
-    // Menus and Config paint legacy semantic tokens; the home/composer use
-    // direct UiTheme roles. The final cell remap must make those surfaces
-    // agree, including the selected row's padding, on every picker choice.
     for theme_id in SELECTABLE_THEMES {
         let theme = theme_id.ui_theme();
         for width in [40, 80] {
@@ -1158,8 +1086,6 @@ fn rendered_workbench_selection_tracks_every_selectable_theme() {
                 )
                 .render(Rect::new(0, 1, width, 1), &mut buffer);
 
-            // The same two semantic adaptation stages as ColorCompatBackend,
-            // before terminal-depth quantization or any contrast correction.
             for cell in &mut buffer.content {
                 cell.fg = adapt_fg_for_theme(cell.fg, *theme_id, &theme);
                 cell.bg = adapt_bg_for_theme(cell.bg, *theme_id, &theme);
@@ -1199,32 +1125,21 @@ fn every_selectable_theme_clears_the_text_floor() {
             theme_id.name(),
         );
     }
-    // System resolves to one member of the built-in Whale pair. Those Flat
-    // shells and Terminal are intentionally host-owned; community themes stay
-    // painted and therefore remain fully auditable here.
     assert_eq!(terminal_owned, ["system", "terminal", "dark", "light"]);
 }
 
 #[test]
 fn terminal_native_theme_exemptions_are_explicit() {
-    // Reset surfaces are terminal-defined, so the audit records zero
-    // violations for those pairs. That is *not* a pass — unresolvable pairs
-    // are skipped, never counted as clearing the floor. Deepsea's authored
-    // RGB ramp is audited separately by the ocean tests.
     for theme in [TERMINAL_UI_THEME, UI_THEME, LIGHT_UI_THEME] {
         assert!(theme_uses_terminal_owned_surfaces(&theme));
         assert_eq!(theme.surface_bg, Color::Reset);
         assert!(theme_contrast_violations(&theme).is_empty());
     }
-    // A painted community theme never gets the exemption.
     assert!(!theme_uses_terminal_owned_surfaces(&TOKYO_NIGHT_UI_THEME));
 }
 
 #[test]
 fn high_contrast_grayscale_theme_clears_body_floor_on_every_surface() {
-    // The picker tagline claims "Color-minimal high contrast" — hold the
-    // grayscale theme to the full body-text floor on every surface, not the
-    // 3:1 secondary-chrome floor.
     let theme = GRAYSCALE_UI_THEME;
     for fg in [theme.text_body, theme.text_soft, theme.text_muted] {
         for bg in [
@@ -1247,7 +1162,6 @@ fn violation_report_names_pair_and_ratio() {
     let mut bad = TOKYO_NIGHT_UI_THEME;
     bad.text_muted = bad.surface_bg;
     let violations = theme_contrast_violations(&bad);
-    // The muted-on-surface color fails against all four text surfaces.
     let muted_pairs: Vec<_> = violations
         .iter()
         .filter(|violation| violation.pair.starts_with("text_muted on "))
@@ -1259,7 +1173,6 @@ fn violation_report_names_pair_and_ratio() {
         .expect("the report must name the failing pair");
     assert_eq!(violation.fg, bad.text_muted);
     assert_eq!(violation.bg, bad.surface_bg);
-    // Identical colors sit at 1:1 — far under the floor the report carries.
     assert!(violation.ratio < 1.1);
     assert!(violation.ratio < violation.floor);
     assert_eq!(violation.floor, AA_BODY_CONTRAST);
@@ -1267,8 +1180,6 @@ fn violation_report_names_pair_and_ratio() {
 
 #[test]
 fn direct_field_paint_follows_the_terminal_owned_shell() {
-    // Widgets that paint `bg(WHALE_BG)` directly follow the theme's shell
-    // instead of laying a navy patch over the terminal's own ground.
     assert_eq!(
         adapt_bg_for_theme(WHALE_BG, ThemeId::Whale, &UI_THEME),
         Color::Reset
@@ -1277,13 +1188,11 @@ fn direct_field_paint_follows_the_terminal_owned_shell() {
         adapt_bg_for_theme(WHALE_BG, ThemeId::WhaleLight, &LIGHT_UI_THEME),
         Color::Reset
     );
-    // A user `background_color` override is the field for direct paints too.
     let custom = UI_THEME.with_background_color(Color::Rgb(1, 2, 3));
     assert_eq!(
         adapt_bg_for_theme(WHALE_BG, ThemeId::Whale, &custom),
         Color::Rgb(1, 2, 3)
     );
-    // Semantic surfaces keep their paint on the whale pair.
     assert_eq!(
         adapt_bg_for_theme(SELECTION_BG, ThemeId::Whale, &UI_THEME),
         SELECTION_BG

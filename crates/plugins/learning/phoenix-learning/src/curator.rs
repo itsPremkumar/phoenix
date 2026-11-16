@@ -1,19 +1,3 @@
-//! The skill curator.
-//!
-//! The curator keeps the skill library from growing without bound. It is **inactivity
-//! triggered**, not scheduled: it runs when the agent is idle and the last run is older than
-//! the interval.
-//!
-//! The lifecycle is `active → stale → archived`. The curator **never deletes** — archiving is
-//! the most destructive thing it does, and an archived skill is recoverable.
-//!
-//! Three rules bound it:
-//!
-//! 1. It touches **only agent-created** skills. A hand-written skill is off-limits until it
-//!    is explicitly adopted.
-//! 2. A **pinned** skill is exempt from every automatic transition.
-//! 3. Every run takes a **backup** first, so an over-eager archive is undoable.
-
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
@@ -22,37 +6,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::ledger::{content_hash, LedgerEntry, SkillLedger};
 
-/// The directory the curator's backups live in, relative to the skill root.
 pub const BACKUP_DIR: &str = ".curator_backups";
 
-/// The default number of hours between curator runs.
 pub const DEFAULT_INTERVAL_HOURS: i64 = 168;
 
-/// The default number of days of inactivity before a skill is stale.
 pub const DEFAULT_STALE_AFTER_DAYS: i64 = 14;
 
-/// The default number of days of inactivity before a skill is archived.
 pub const DEFAULT_ARCHIVE_AFTER_DAYS: i64 = 30;
 
-/// The default number of backups to keep.
 pub const DEFAULT_BACKUP_KEEP: usize = 2;
 
-/// The curator settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CuratorConfig {
-    /// How many hours pass between runs.
     pub interval_hours: i64,
-    /// How many days of inactivity make a skill stale.
     pub stale_after_days: i64,
-    /// How many days of inactivity make a skill eligible for archiving.
     pub archive_after_days: i64,
-    /// How many backups to keep.
     pub backup_keep: usize,
-    /// Whether the curator may rewrite skills through a model.
-    ///
-    /// The deterministic inactivity prune always runs. The model-driven consolidation pass is
-    /// opt-in, because a model rewriting the library is a much larger action than a model
-    /// reading it.
     pub consolidate: bool,
 }
 
@@ -68,36 +37,24 @@ impl Default for CuratorConfig {
     }
 }
 
-/// A skill's lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillState {
-    /// In use.
     Active,
-    /// Not used for a while.
     Stale,
-    /// Archived. Recoverable.
     Archived,
 }
 
-/// The result of one curator run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CuratorReport {
-    /// The skills the run marked stale.
     pub staled: Vec<String>,
-    /// The skills the run archived, with their archive ids.
     pub archived: Vec<(String, String)>,
-    /// The skills the run left alone because they were pinned.
     pub skipped_pinned: Vec<String>,
-    /// The skills the run left alone because they were not agent-created.
     pub skipped_not_agent_created: Vec<String>,
-    /// The backup the run took, if any.
     pub backup: Option<PathBuf>,
-    /// Whether the run did anything.
     pub changed: bool,
 }
 
-/// The curator.
 #[derive(Debug, Clone)]
 pub struct Curator {
     library: SkillLibrary,
@@ -105,33 +62,25 @@ pub struct Curator {
 }
 
 impl Curator {
-    /// Build a curator over a skill library.
     pub fn new(library: SkillLibrary, config: CuratorConfig) -> Self {
         Self { library, config }
     }
 
-    /// The settings.
     pub fn config(&self) -> &CuratorConfig {
         &self.config
     }
 
-    /// The library the curator manages.
     pub fn library(&self) -> &SkillLibrary {
         &self.library
     }
 
-    /// Whether enough time has passed since the last run.
-    ///
-    /// The last run is recorded in the skill root, so the answer survives a restart.
     pub fn is_due(&self, now: DateTime<Utc>) -> bool {
         match self.last_run() {
             Some(last) => now - last >= Duration::hours(self.config.interval_hours),
-            // A curator that has never run is due immediately.
             None => true,
         }
     }
 
-    /// When the curator last ran.
     pub fn last_run(&self) -> Option<DateTime<Utc>> {
         let path = self.state_path();
         let contents = std::fs::read_to_string(path).ok()?;
@@ -139,10 +88,6 @@ impl Curator {
         state.last_run
     }
 
-    /// Run the curator.
-    ///
-    /// The run takes a backup first, then classifies every agent-created skill and archives
-    /// the ones that have been idle past the archive threshold. It never deletes.
     pub fn run(&self, now: DateTime<Utc>) -> Result<CuratorReport, CuratorError> {
         let mut report = CuratorReport::default();
         let skills = self.library.list().map_err(CuratorError::Library)?;
@@ -157,8 +102,6 @@ impl Curator {
             }
             let idle_days = (now - skill.last_used.unwrap_or(skill.modified_at)).num_days();
             if idle_days >= self.config.archive_after_days {
-                // The backup is taken before the first archive, so one snapshot covers the
-                // whole run.
                 if report.backup.is_none() {
                     report.backup = self.backup(now)?;
                 }
@@ -177,10 +120,6 @@ impl Curator {
         Ok(report)
     }
 
-    /// Take a snapshot of the skill root.
-    ///
-    /// The snapshot is a directory copy under `.curator_backups/<utc>/`. It is deliberately
-    /// not a tarball: a plain copy is inspectable, and the skill root is small.
     pub fn backup(&self, now: DateTime<Utc>) -> Result<Option<PathBuf>, CuratorError> {
         let Some(root) = self.library.user_root() else {
             return Ok(None);
@@ -198,10 +137,6 @@ impl Curator {
         Ok(Some(target))
     }
 
-    /// Restore a skill from a backup.
-    ///
-    /// The restored file is written back over the current one, and the change is recorded in
-    /// the ledger so the restore itself is auditable.
     pub fn restore_from_backup(&self, backup: &Path, name: &str) -> Result<bool, CuratorError> {
         let Some(root) = self.library.user_root() else {
             return Ok(false);
@@ -224,7 +159,6 @@ impl Curator {
         Ok(true)
     }
 
-    /// The available backups, newest first.
     pub fn backups(&self) -> Vec<PathBuf> {
         let Some(root) = self.library.user_root() else {
             return Vec::new();
@@ -306,14 +240,12 @@ impl Curator {
     }
 }
 
-/// The curator's persisted state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct CuratorState {
     #[serde(default)]
     last_run: Option<DateTime<Utc>>,
 }
 
-/// A curator failure.
 #[derive(Debug, thiserror::Error)]
 pub enum CuratorError {
     #[error("skill library error: {0}")]
@@ -326,7 +258,6 @@ pub enum CuratorError {
     State(String),
 }
 
-/// Copy a directory tree, skipping the backup directory itself.
 fn copy_dir(source: &Path, target: &Path, root: &Path) -> Result<(), std::io::Error> {
     std::fs::create_dir_all(target)?;
     for entry in std::fs::read_dir(source)? {
@@ -378,7 +309,6 @@ mod tests {
                 false,
             )
             .unwrap();
-        // The archive threshold is already past, so the skill is eligible at once.
         let now = Utc::now();
         let curator = Curator::new(
             library,
@@ -507,7 +437,6 @@ mod tests {
         let report = curator.run(Utc::now()).unwrap();
         let backup = report.backup.expect("a backup should have been taken");
         assert!(backup.is_dir());
-        // The skill was archived, so it is not in the live library any more.
         let restored = curator.restore_from_backup(&backup, "kept").unwrap();
         assert!(restored);
         let content = fs::read_to_string(root.join("kept").join("SKILL.md")).unwrap();

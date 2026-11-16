@@ -1,38 +1,10 @@
-//! The Windows desktop backend for computer control.
-//!
-//! This module is the *address half* of [`crate::computer`]: it captures what
-//! is on screen (the observation) and performs the input a resolved dispatch
-//! allows — and it is the only place in the computer-control stack where a
-//! coordinate, a window handle or a keystroke exists. The decision layer in
-//! `computer.rs` never sees one, so the model can never name one.
-//!
-//! The element granularity is the **visible top-level window**: every element
-//! the observation numbers is a real on-screen window with a title and a
-//! rectangle, re-resolved from a fresh capture at dispatch time. The action
-//! set is exactly the decision layer's — hover, click, right-click, focus,
-//! scroll and paste-the-operator's-clipboard — there is deliberately no
-//! `type` and no raw `key`: nothing the model writes can become keystrokes,
-//! only the operator's own clipboard can, and only when the policy allows it.
-//!
-//! A capture can also return a full-desktop screenshot as BMP bytes; the
-//! vision tool accepts `image/bmp`, so the model may look before it acts.
-//!
-//! Windows-only. Other platforms keep the (fully tested) decision layer and
-//! report that no backend is compiled in.
-
 use crate::computer::{ElementAction, Observation, ObservedElement};
 
-/// The window handles of the *same capture* an observation came from. Kept
-/// beside the observation, never inside it: the observation is data for the
-/// model, the handles are addresses for the platform.
 #[derive(Debug, Default, Clone)]
 pub struct CaptureHandles {
-    /// HWND (as isize) per element index, from the capture pass.
     pub handles: Vec<isize>,
 }
 
-/// Capture the current desktop state: one element per visible top-level
-/// window, plus optional BMP bytes of the whole desktop.
 #[cfg(windows)]
 pub fn capture(
     include_screenshot: bool,
@@ -40,8 +12,6 @@ pub fn capture(
     unsafe {
         let mut handles: Vec<isize> = Vec::new();
         let mut elements: Vec<ObservedElement> = Vec::new();
-        // EnumWindows gives us every top-level window; we keep the visible,
-        // titled ones, front-to-back order as the OS reports them.
         struct State {
             handles: Vec<isize>,
             elements: Vec<ObservedElement>,
@@ -78,7 +48,6 @@ pub fn capture(
             if width <= 0 || height <= 0 {
                 return 1;
             }
-            // Minimized windows live at (-32000, -32000); they are not on screen.
             if rect.left <= -20000 && rect.top <= -20000 {
                 return 1;
             }
@@ -122,7 +91,6 @@ pub fn capture(
     }
 }
 
-/// Capture the whole desktop as 24-bit BMP bytes via GDI.
 #[cfg(windows)]
 unsafe fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
     unsafe {
@@ -155,7 +123,7 @@ unsafe fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                     biWidth: screen_width,
-                    biHeight: -screen_height, // top-down rows
+                    biHeight: -screen_height,
                     biPlanes: 1,
                     biBitCount: 24,
                     biCompression: 0,
@@ -198,7 +166,6 @@ unsafe fn capture_desktop_bmp() -> Result<Vec<u8>, String> {
     }
 }
 
-/// Wrap raw 24-bit top-down BGR rows (rows padded to 4 bytes) in a BMP file.
 fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     let row = ((width as usize * 3 + 3) / 4) * 4;
     let image_size = (row * height as usize) as u32;
@@ -208,7 +175,6 @@ fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     file.extend_from_slice(&(header_size + image_size).to_le_bytes());
     file.extend_from_slice(&0u32.to_le_bytes());
     file.extend_from_slice(&header_size.to_le_bytes());
-    // BITMAPINFOHEADER
     file.extend_from_slice(&40u32.to_le_bytes());
     file.extend_from_slice(&width.to_le_bytes());
     file.extend_from_slice(&height.to_le_bytes());
@@ -224,8 +190,6 @@ fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     file
 }
 
-/// Perform a resolved action against a window handle from the *fresh*
-/// capture. The address is computed here, from the fresh rectangle only.
 #[cfg(windows)]
 pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Result<(), String> {
     if matches!(action, ElementAction::PasteClipboard { .. }) && !allow_paste {
@@ -251,11 +215,7 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
                 }
             }
             ElementAction::Click { .. } | ElementAction::Focus { .. } => {
-                // Focus rides a real click on the element: synthetic focus
-                // without input is invisible to most applications.
                 if SetForegroundWindow(window) == 0 {
-                    // A refusal of foreground is common for background
-                    // windows; the click still lands where the window is.
                 }
                 send_mouse(x, y, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)?;
             }
@@ -288,8 +248,8 @@ pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Resu
                     return Err("could not focus the window for the paste".into());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(80));
-                send_key(0x11, true)?; // Ctrl
-                send_key(0x56, true)?; // V
+                send_key(0x11, true)?;
+                send_key(0x56, true)?;
                 send_key(0x56, false)?;
                 send_key(0x11, false)?;
             }
@@ -371,8 +331,6 @@ fn truncate_chars(text: &str, max: usize) -> String {
     }
     text[..end].to_string()
 }
-
-// ---- the minimal Win32 surface, declared here so no dependency is added ----
 
 #[cfg(windows)]
 mod ffi {
@@ -513,8 +471,6 @@ mod ffi {
 
 #[cfg(windows)]
 use ffi::*;
-
-// ---- non-Windows stubs: the decision layer stays, the backend reports absent ----
 
 #[cfg(not(windows))]
 pub fn capture(

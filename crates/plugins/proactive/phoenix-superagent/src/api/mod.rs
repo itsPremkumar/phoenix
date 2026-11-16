@@ -1,5 +1,3 @@
-//! Web Management Panel API and Live Stream Subsystem.
-
 pub mod live_stream;
 pub mod routes;
 

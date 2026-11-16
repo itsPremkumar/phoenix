@@ -1,5 +1,3 @@
-//! Peer identity, invitation, pairing, and delivery receipt record types.
-
 pub const TRANSPORT_STATE: &str = "unavailable";
 
 pub const NETWORK_OWNER: &str = "__phoenix_network__";

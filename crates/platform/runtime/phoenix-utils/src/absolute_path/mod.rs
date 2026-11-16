@@ -14,13 +14,6 @@ use ts_rs::TS;
 mod absolutize;
 mod system_aliases;
 
-/// A path that is guaranteed to be absolute and normalized (though it is not
-/// guaranteed to be canonicalized or exist on the filesystem).
-///
-/// IMPORTANT: When deserializing an `AbsolutePathBuf`, a base path must be set
-/// using [AbsolutePathBufGuard::new]. If no base path is set, the
-/// deserialization will fail unless the path being deserialized is already
-/// absolute.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema, TS)]
 pub struct AbsolutePathBuf(PathBuf);
 
@@ -82,8 +75,6 @@ impl AbsolutePathBuf {
         Self::from_absolute_path(std::env::current_dir()?)
     }
 
-    /// Construct an absolute path from `path`, resolving relative paths against
-    /// the process current working directory.
     pub fn relative_to_current_dir<P: AsRef<Path>>(path: P) -> std::io::Result<Self> {
         if path.as_ref().is_absolute() {
             return Self::from_absolute_path(path);
@@ -155,7 +146,6 @@ fn normalize_path_for_platform(path: &Path) -> Cow<'_, Path> {
     Cow::Borrowed(path)
 }
 
-/// Normalizes Windows drive and UNC namespace aliases on any host.
 pub fn normalize_windows_device_path(path: &str) -> Option<String> {
     if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         return Some(format!(r"\\{unc}"));
@@ -184,14 +174,6 @@ fn is_windows_drive_absolute_path(path: &str) -> bool {
         && matches!(bytes[2], b'\\' | b'/')
 }
 
-/// Canonicalize a path when possible, but preserve the logical absolute path
-/// whenever canonicalization would rewrite it through a nested symlink.
-///
-/// Top-level system aliases such as macOS `/var -> /private/var` still remain
-/// canonicalized so existing runtime expectations around those paths stay
-/// stable. If the full path cannot be canonicalized, this returns the logical
-/// absolute path; use [`canonicalize_existing_preserving_symlinks`] for paths
-/// that must exist.
 pub fn canonicalize_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     let logical = AbsolutePathBuf::from_absolute_path(path)?.into_path_buf();
     let preserve_logical_path = should_preserve_logical_path(&logical);
@@ -202,11 +184,6 @@ pub fn canonicalize_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf>
     }
 }
 
-/// Canonicalize an existing path while preserving the logical absolute path
-/// whenever canonicalization would rewrite it through a nested symlink.
-///
-/// Unlike [`canonicalize_preserving_symlinks`], canonicalization failures are
-/// propagated so callers can reject invalid working directories early.
 pub fn canonicalize_existing_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     let logical = AbsolutePathBuf::from_absolute_path(path)?.into_path_buf();
     let canonical = dunce::canonicalize(path)?;
@@ -246,15 +223,11 @@ impl From<AbsolutePathBuf> for PathBuf {
     }
 }
 
-/// Helpers for constructing absolute paths in tests.
 pub mod test_support {
     use super::AbsolutePathBuf;
     use std::path::Path;
     use std::path::PathBuf;
 
-    /// Creates a platform-absolute [`PathBuf`] from a Unix-style absolute test path.
-    ///
-    /// On Windows, `/tmp/example` maps to `C:\tmp\example`.
     pub fn test_path_buf(unix_path: &str) -> PathBuf {
         if cfg!(windows) {
             let mut path = PathBuf::from(r"C:\");
@@ -270,9 +243,7 @@ pub mod test_support {
         }
     }
 
-    /// Extension methods for converting paths into [`AbsolutePathBuf`] values in tests.
     pub trait PathExt {
-        /// Converts an already absolute path into an [`AbsolutePathBuf`].
         fn abs(&self) -> AbsolutePathBuf;
     }
 
@@ -284,9 +255,7 @@ pub mod test_support {
         }
     }
 
-    /// Extension methods for converting path buffers into [`AbsolutePathBuf`] values in tests.
     pub trait PathBufExt {
-        /// Converts an already absolute path buffer into an [`AbsolutePathBuf`].
         fn abs(&self) -> AbsolutePathBuf;
     }
 
@@ -334,15 +303,9 @@ thread_local! {
     static ABSOLUTE_PATH_HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-/// Ensure this guard is held while deserializing `AbsolutePathBuf` values to
-/// provide a base path for resolving relative paths. Because this relies on
-/// thread-local storage, the deserialization must be single-threaded and
-/// occur on the same thread that created the guard.
 pub struct AbsolutePathBufGuard;
 
 impl AbsolutePathBufGuard {
-    /// Reads the native deserialization base and validates the guard requirement
-    /// before home expansion or namespace normalization. Does not look up cwd.
     pub fn deserialization_base(path: &Path) -> Result<Option<PathBuf>, &'static str> {
         let base = ABSOLUTE_PATH_BASE.with(|cell| cell.borrow().clone());
         if base.is_none() && !path.is_absolute() {
@@ -351,7 +314,6 @@ impl AbsolutePathBufGuard {
         Ok(base)
     }
 
-    /// Reads the effective native home, including the thread-local override.
     pub fn home_directory() -> Option<PathBuf> {
         ABSOLUTE_PATH_HOME
             .with(|cell| cell.borrow().clone())
@@ -365,8 +327,6 @@ impl AbsolutePathBufGuard {
         Self
     }
 
-    /// Resolves home-relative paths against `home_directory` during `operation`.
-    /// The operation must complete synchronously on the current thread.
     pub fn with_home_directory<T>(home_directory: &Path, operation: impl FnOnce() -> T) -> T {
         let previous_home =
             ABSOLUTE_PATH_HOME.with(|cell| cell.replace(Some(home_directory.to_path_buf())));

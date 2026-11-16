@@ -1,21 +1,9 @@
-//! Personalities.
-//!
-//! A personality is a named overlay on the system prompt: a change of tone, not a change of
-//! capability. The overlay is applied when the session's prompt is built, so it is part of
-//! the byte-stable prompt and never changes mid-conversation.
-//!
-//! The built-in set is deliberately small and descriptive. An operator who wants something
-//! else writes their own under `[agent.personalities]`, and a user-defined personality
-//! replaces a built-in of the same name.
-
 use std::collections::BTreeMap;
 
-/// One named personality.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Personality {
     pub name: String,
     pub description: String,
-    /// The system-prompt overlay. It is *added* to the base prompt, never a replacement.
     pub system_prompt: String,
 }
 
@@ -29,10 +17,8 @@ impl Personality {
     }
 }
 
-/// The names that mean "no personality".
 pub const NEUTRAL_PERSONALITY_NAMES: &[&str] = &["", "none", "default", "neutral"];
 
-/// The built-in personalities.
 pub fn builtin_personalities() -> Vec<Personality> {
     vec![
         Personality::new(
@@ -120,7 +106,6 @@ pub fn builtin_personalities() -> Vec<Personality> {
     ]
 }
 
-/// The built-in personality names.
 pub fn builtin_names() -> Vec<String> {
     builtin_personalities()
         .into_iter()
@@ -128,12 +113,6 @@ pub fn builtin_names() -> Vec<String> {
         .collect()
 }
 
-/// Resolve a personality name to its system-prompt overlay.
-///
-/// A user-defined personality replaces a built-in of the same name. A neutral name (`none`,
-/// `default`, `neutral`) resolves to no overlay at all. An unknown name is an error rather
-/// than a silent fallback: an operator who asked for a tone that does not exist should be
-/// told.
 pub fn resolve(
     name: &str,
     user_defined: &BTreeMap<String, String>,
@@ -160,9 +139,6 @@ pub fn resolve(
     }
 }
 
-/// The built-in personalities merged with the operator's own.
-///
-/// The operator's entry wins on a name clash.
 pub fn catalogue(user_defined: &BTreeMap<String, String>) -> Vec<Personality> {
     let mut catalogue = builtin_personalities();
     for (name, prompt) in user_defined {

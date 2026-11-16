@@ -1,32 +1,13 @@
-//! Headless e2e for the `/telemetry` command: bare and `status` render the
-//! seam's report, `on`/`off` persist through the settings seam and render
-//! the report after the write (including the "stays off" answer when an
-//! environment variable forces telemetry off), and a bad argument gets the
-//! usage error. The report text and the settings round-trip are covered by
-//! the pa-core telemetry status tests over the real settings store.
 #![cfg(unix)]
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// - the render routes are flat tables (one arm per route); splitting them
-//   would add indirection without changing the flow.
 #![allow(clippy::too_many_lines)]
-// - widget state structs carry independent flag bits; a nested struct
-//   would add indirection without changing the shape.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// - the futures are bounded by the surface's lifetime; boxing them would
-//   add an allocation to the steady-state loop.
 #![allow(clippy::large_futures)]
-// - the wrappers preserve a uniform Result-returning API surface; unwrap
-//   removals would ripple through the callers without changing behavior.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -52,8 +33,6 @@ impl MockSupervisor {
         }
     }
 
-    /// Serve one connection: attach an empty session, then answer the
-    /// loop's requests.
     fn serve(self) {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
@@ -156,7 +135,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -190,8 +168,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// The settings seam stub: the telemetry switch lives in memory, and an
-/// optional environment opt-out mimics `DO_NOT_TRACK`.
 #[derive(Default)]
 struct StubSettings {
     telemetry_enabled: std::sync::Mutex<Option<bool>>,
@@ -363,8 +339,6 @@ impl phoenix_agent_terminal_ui::client_settings::ClientSettings for StubSettings
         "stable".to_string()
     }
     fn telemetry_notice_due(&self) -> bool {
-        // Like the real funnel: a due notice stops being due once the
-        // marker persists.
         self.notice_due && !self.notice_shown.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn set_telemetry_notice_shown(&self) -> Result<()> {
@@ -445,8 +419,6 @@ fn submit(text: &str) -> Vec<HeadlessStep> {
     ]
 }
 
-/// Bare `/telemetry` and `/telemetry status` render the report; a bad
-/// argument gets the usage error.
 #[test]
 fn telemetry_status_renders_the_report() {
     let settings = Arc::new(StubSettings::default());
@@ -465,7 +437,6 @@ fn telemetry_status_renders_the_report() {
     );
 }
 
-/// `/telemetry off` then `/telemetry on` persist through the seam.
 #[test]
 fn telemetry_off_and_on_persist_the_switch() {
     let settings = Arc::new(StubSettings::default());
@@ -483,9 +454,6 @@ fn telemetry_off_and_on_persist_the_switch() {
     assert_eq!(*settings.telemetry_enabled.lock().unwrap(), Some(true));
 }
 
-/// The first-run telemetry disclosure renders as a session info row
-/// (the TS session diagnostic): once per installation, from the
-/// interactive attach, and the shown marker persists with the row.
 #[test]
 fn the_first_run_telemetry_notice_renders_as_a_row() {
     let settings = Arc::new(StubSettings {
@@ -508,8 +476,6 @@ fn the_first_run_telemetry_notice_renders_as_a_row() {
         "the shown marker persisted with the row"
     );
 
-    // The once-per-installation gate: a second attach with the same
-    // installation draws no second row.
     let again = run_plan(Arc::clone(&settings), submit("/telemetry status")).join("\n");
     assert!(
         !again.contains("Prime Agent sends pseudonymous usage"),
@@ -517,8 +483,6 @@ fn the_first_run_telemetry_notice_renders_as_a_row() {
     );
 }
 
-/// The disclosure is once per installation: a run whose notice already
-/// showed draws no second row.
 #[test]
 fn an_already_disclosed_installation_renders_no_notice_row() {
     let settings = Arc::new(StubSettings::default());
@@ -529,7 +493,6 @@ fn an_already_disclosed_installation_renders_no_notice_row() {
     );
 }
 
-/// `/telemetry on` under an environment opt-out says it stays off.
 #[test]
 fn telemetry_on_says_an_environment_opt_out_still_wins() {
     let settings = Arc::new(StubSettings {

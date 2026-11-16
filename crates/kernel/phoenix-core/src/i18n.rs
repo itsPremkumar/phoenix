@@ -1,25 +1,7 @@
-//! User-interface strings.
-//!
-//! The agent's own prompts are English, and they stay English: a translated system prompt
-//! would change the model's behaviour, not just the interface. This module translates the
-//! *operator-facing* surface — CLI messages, status lines, error headings — and it falls
-//! back to English for every key a locale does not translate.
-//!
-//! A catalog is a flat `key -> template` map. A template may contain `{name}` placeholders;
-//! [`Translator::format`] fills them from the caller's values. An unknown placeholder is left
-//! alone rather than replaced with an empty string, so a missing value is visible instead of
-//! silently changing the sentence.
-
 use std::collections::BTreeMap;
 
-/// The language whose catalog is always present.
 pub const DEFAULT_LOCALE: &str = "en";
 
-/// A normalized BCP-47 language tag.
-///
-/// The region is dropped for lookup (`en-US` and `en-GB` both use the `en` catalog), because
-/// the built-in catalogs are per language, not per region. The original tag is kept for
-/// display and for a future region-specific overlay.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Locale {
     tag: String,
@@ -27,7 +9,6 @@ pub struct Locale {
 }
 
 impl Locale {
-    /// Normalize a language tag. An empty or malformed tag is refused rather than guessed.
     pub fn parse(tag: &str) -> Option<Self> {
         let tag = tag.trim().replace('_', "-");
         let mut parts = tag.split('-');
@@ -41,12 +22,10 @@ impl Locale {
         Some(Self { tag, language })
     }
 
-    /// The original tag, normalized with `-` separators.
     pub fn tag(&self) -> &str {
         &self.tag
     }
 
-    /// The language subtag used for catalog lookup.
     pub fn language(&self) -> &str {
         &self.language
     }
@@ -58,7 +37,6 @@ impl std::fmt::Display for Locale {
     }
 }
 
-/// One locale's strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     locale: Locale,
@@ -66,7 +44,6 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// An empty catalog for a locale.
     pub fn new(locale: Locale) -> Self {
         Self {
             locale,
@@ -74,7 +51,6 @@ impl Catalog {
         }
     }
 
-    /// Parse a flat JSON object of strings.
     pub fn from_json(locale: Locale, json: &str) -> Result<Self, String> {
         let parsed: BTreeMap<String, String> = serde_json::from_str(json)
             .map_err(|error| format!("the {} catalog is not a JSON string map: {error}", locale))?;
@@ -84,35 +60,26 @@ impl Catalog {
         })
     }
 
-    /// The locale this catalog belongs to.
     pub fn locale(&self) -> &Locale {
         &self.locale
     }
 
-    /// Add or replace one string.
     pub fn insert(&mut self, key: impl Into<String>, template: impl Into<String>) {
         self.messages.insert(key.into(), template.into());
     }
 
-    /// Look a key up.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.messages.get(key).map(String::as_str)
     }
 
-    /// How many strings the catalog holds.
     pub fn len(&self) -> usize {
         self.messages.len()
     }
 
-    /// Whether the catalog is empty.
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
     }
 
-    /// The built-in catalog for a language, when one ships with Phoenix.
-    ///
-    /// The set is deliberately small and stable: the strings the CLI and the web app need to
-    /// say what happened. A translator can add the rest with [`Catalog::from_json`].
     pub fn builtin(locale: Locale) -> Option<Self> {
         let strings: &[(&str, &str)] = match locale.language() {
             "en" => ENGLISH,
@@ -132,7 +99,6 @@ impl Catalog {
     }
 }
 
-/// The translator the CLI uses: the active catalog plus the English fallback.
 #[derive(Debug, Clone)]
 pub struct Translator {
     active: Catalog,
@@ -146,7 +112,6 @@ impl Default for Translator {
 }
 
 impl Translator {
-    /// An English-only translator.
     pub fn english() -> Self {
         let english = Locale::parse(DEFAULT_LOCALE).expect("`en` is a valid locale");
         let fallback = Catalog::builtin(english.clone()).expect("English is built in");
@@ -156,8 +121,6 @@ impl Translator {
         }
     }
 
-    /// A translator for a locale. An unknown locale falls back to English, which is the
-    /// behaviour a user who set `PHOENIX_LANG=xx` expects: the interface still works.
     pub fn for_locale(locale: &Locale) -> Self {
         let mut translator = Self::english();
         if let Some(catalog) = Catalog::builtin(locale.clone()) {
@@ -166,21 +129,15 @@ impl Translator {
         translator
     }
 
-    /// Replace the active catalog, keeping English as the fallback.
     pub fn with_catalog(mut self, catalog: Catalog) -> Self {
         self.active = catalog;
         self
     }
 
-    /// The active locale.
     pub fn locale(&self) -> &Locale {
         self.active.locale()
     }
 
-    /// Translate a key, preferring the active catalog and falling back to English.
-    ///
-    /// A key that neither catalog holds is returned verbatim. That is ugly, but it is
-    /// diagnosable: an empty string would hide the missing translation.
     pub fn translate(&self, key: &str) -> String {
         self.active
             .get(key)
@@ -189,14 +146,12 @@ impl Translator {
             .to_string()
     }
 
-    /// Translate a key and fill `{placeholders}` from `values`.
     pub fn format(&self, key: &str, values: &[(&str, &str)]) -> String {
         let template = self.translate(key);
         interpolate(&template, values)
     }
 }
 
-/// Fill `{name}` placeholders. An unknown placeholder is kept as written.
 pub fn interpolate(template: &str, values: &[(&str, &str)]) -> String {
     let mut rendered = template.to_string();
     for (name, value) in values {
@@ -205,15 +160,9 @@ pub fn interpolate(template: &str, values: &[(&str, &str)]) -> String {
     rendered
 }
 
-/// The locale the environment asks for, if any.
-///
-/// `PHOENIX_LANG` wins over the conventional `LANG` and `LC_ALL`, because a user who sets it
-/// is talking to Phoenix specifically.
 pub fn detect_locale() -> Option<Locale> {
     for variable in ["PHOENIX_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(value) = std::env::var(variable) {
-            // `LANG` may carry an encoding suffix (`en_US.UTF-8`); the language is the part
-            // before the dot.
             let value = value.split('.').next().unwrap_or("");
             if let Some(locale) = Locale::parse(value) {
                 return Some(locale);
@@ -223,7 +172,6 @@ pub fn detect_locale() -> Option<Locale> {
     None
 }
 
-/// The translator for the current environment, English when nothing asks otherwise.
 pub fn translator_from_env() -> Translator {
     detect_locale()
         .map(|locale| Translator::for_locale(&locale))

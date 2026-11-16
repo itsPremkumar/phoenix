@@ -1,5 +1,3 @@
-//! Nested-group parent relationships and relay provenance repository contract.
-
 use crate::{
     groups::{
         GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,

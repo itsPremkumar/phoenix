@@ -1,6 +1,3 @@
-//! Phases 2-4: WIP, dependencies, handoff, policy, automation, analytics,
-//! bundles and the dashboard.
-
 use std::sync::Arc;
 
 use phoenix_company_workspace::{

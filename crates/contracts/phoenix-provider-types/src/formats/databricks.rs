@@ -145,7 +145,6 @@ fn format_messages(
         let mut content_array = Vec::new();
         let mut has_tool_calls = false;
         let mut has_multiple_content = false;
-        // Deferred so all tool-role messages stay consecutive (required by Claude via Databricks).
         let mut pending_image_messages: Vec<DatabricksMessage> = Vec::new();
 
         for content in &message.content {
@@ -212,11 +211,6 @@ fn format_messages(
                             tool_calls.push(tool_call_json);
                         }
                         Err(_e) => {
-                            // Mirror the OpenAI formatter: emitting the error as assistant
-                            // text leaves no `tool_calls` entry, so the paired tool response
-                            // orphans (a `role:"tool"` with no preceding assistant
-                            // `tool_calls`) and strict APIs reject it. Emit a placeholder
-                            // call with the same id; the error rides on the tool response.
                             let tool_calls = converted.tool_calls.get_or_insert_default();
                             tool_calls.push(json!({
                                 "id": request.id,
@@ -353,10 +347,6 @@ pub fn format_tools(tools: &[Tool], _model_name: &str) -> anyhow::Result<Vec<Val
             return Err(anyhow!("Duplicate tool name: {}", tool.name));
         }
 
-        // Databricks serving endpoints (including Gemini-backed ones) use the
-        // OpenAI-compatible chat format, so tools always use "parameters" — not
-        // the Google-native "parametersJsonSchema" field. "parameters" is
-        // required even when a tool takes no arguments, so it is always sent.
         result.push(json!({
             "type": "function",
             "function": {
@@ -370,13 +360,11 @@ pub fn format_tools(tools: &[Tool], _model_name: &str) -> anyhow::Result<Vec<Val
     Ok(result)
 }
 
-/// Convert Databricks' API response to internal Message format
 #[allow(clippy::too_many_lines)]
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     let original = &response["choices"][0]["message"];
     let mut content = Vec::new();
 
-    // Handle array-based content
     if let Some(content_array) = original.get("content").and_then(|c| c.as_array()) {
         for content_item in content_array {
             match content_item.get("type").and_then(|t| t.as_str()) {
@@ -417,11 +405,9 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
             }
         }
     } else if let Some(text) = original.get("content").and_then(|t| t.as_str()) {
-        // Handle legacy single string content
         content.push(MessageContentBlock::text(text));
     }
 
-    // Handle tool calls
     if let Some(tool_calls) = original.get("tool_calls") {
         if let Some(tool_calls_array) = tool_calls.as_array() {
             for tool_call in tool_calls_array {
@@ -431,13 +417,11 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
                     .unwrap_or_default()
                     .to_string();
 
-                // Get the raw arguments string from the LLM.
                 let arguments_str = tool_call["function"]["arguments"]
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
 
-                // If arguments_str is empty, default to an empty JSON object string.
                 let arguments_str = if arguments_str.is_empty() {
                     "{}".to_string()
                 } else {
@@ -463,9 +447,6 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
                                     .with_arguments(object(params))),
                             ));
                         }
-                        // Valid JSON but NOT an object (a bare array/string/number).
-                        // Surface a tool error so the model retries instead of
-                        // crashing the run (rmcp's `object()` debug-asserts).
                         Some(_) => {
                             let error = ErrorData {
                                 code: ErrorCode::INVALID_PARAMS,
@@ -505,7 +486,6 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     ))
 }
 
-/// Check if the model name indicates a Claude/Anthropic model that supports cache control.
 fn is_claude_model(model_name: &str) -> bool {
     model_name.contains("claude")
 }
@@ -568,7 +548,6 @@ pub fn create_request_for_provider(
         vec![]
     };
 
-    // Validate tool schemas
     validate_tool_schemas(&mut tools_spec);
 
     let mut messages_array = vec![system_message];
@@ -596,7 +575,6 @@ pub fn create_request_for_provider(
     if is_claude_model(&model_config.model_name) {
         apply_claude_thinking_config(&mut payload, provider_name, model_config);
     } else {
-        // open ai reasoning models currently don't support temperature
         if !is_openai_reasoning_model && model_supports_temperature(provider_name, model_config) {
             if let Some(temp) = model_config.temperature {
                 payload
@@ -618,7 +596,6 @@ pub fn create_request_for_provider(
         apply_chat_payload_breakpoints(&mut payload);
     }
 
-    // Add request_params to the payload (e.g., anthropic_beta for extended context)
     if let Some(params) = &model_config.request_params {
         if let Some(obj) = payload.as_object_mut() {
             for (key, value) in params {
@@ -873,8 +850,6 @@ mod tests {
             "http://json-schema.org/draft-07/schema#"
         );
 
-        // Databricks Gemini endpoints use OpenAI-compatible format, so tools use
-        // "parameters" (not "parametersJsonSchema") regardless of model family.
         let spec = format_tools(std::slice::from_ref(&tool), "gemini-2-5-flash")?;
         assert!(spec[0]["function"].get("parametersJsonSchema").is_none());
         assert!(spec[0]["function"].get("parameters").is_some());
@@ -1041,14 +1016,13 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
 
-        // Create message with image path
         let message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
         let as_value = serde_json::to_value(format_messages(
             &[message],
@@ -1062,7 +1036,6 @@ mod tests {
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "user");
 
-        // Content should be an array with text and image
         let content = spec[0]["content"].as_array().unwrap();
         assert_eq!(content.len(), 2);
         assert_eq!(content[0]["type"], "text");
@@ -1081,16 +1054,13 @@ mod tests {
         let temp_dir = tempfile::tempdir()?;
         let png_path = temp_dir.path().join("test.png");
         let png_data = [
-            0x89, 0x50, 0x4E, 0x47, // PNG magic number
-            0x0D, 0x0A, 0x1A, 0x0A, // PNG header
-            0x00, 0x00, 0x00, 0x0D, // Rest of fake PNG data
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
         ];
         std::fs::write(&png_path, png_data)?;
         let png_path_str = png_path.to_str().unwrap();
 
-        // Without vision support the path must pass through as plain text —
-        // a non-vision model can forward it to a vision subagent instead of
-        // 400ing on an injected image_url block.
         let message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
         let as_value = serde_json::to_value(format_messages(
             &[message],
@@ -1115,8 +1085,6 @@ mod tests {
     fn test_format_messages_with_image_block_passthrough_when_not_vision() -> anyhow::Result<()> {
         let message = Message::user().with_image("aW1hZ2VkYXRh", "image/png");
 
-        // Non-vision: explicit image content is replaced with a text placeholder
-        // at format time — session history is untouched.
         let as_value = serde_json::to_value(format_messages(
             std::slice::from_ref(&message),
             &ImageFormat::OpenAi,
@@ -1129,7 +1097,6 @@ mod tests {
         assert_eq!(content, "[image omitted: model does not support vision]");
         assert!(!content.contains("image_url"));
 
-        // Vision: the image is converted to an image_url block (existing behavior).
         let as_value = serde_json::to_value(format_messages(
             &[message],
             &ImageFormat::OpenAi,
@@ -1157,8 +1124,6 @@ mod tests {
             ])),
         );
 
-        // Non-vision: no separate user image message is emitted — this is what
-        // un-bricks sessions (a converted image in the next request 400s).
         let as_value = serde_json::to_value(format_messages(
             std::slice::from_ref(&tool_response),
             &ImageFormat::OpenAi,
@@ -1172,7 +1137,6 @@ mod tests {
             "This tool result included an image that was omitted as the model does not support vision."
         ));
 
-        // Vision: the separate user image message IS emitted (existing behavior).
         let as_value = serde_json::to_value(format_messages(
             &[tool_response],
             &ImageFormat::OpenAi,
@@ -1287,9 +1251,6 @@ mod tests {
 
     #[test]
     fn test_response_to_message_non_object_arguments() -> anyhow::Result<()> {
-        // Weaker models sometimes emit tool arguments that are valid JSON but
-        // not an object (here, a bare array). This must surface as a tool error,
-        // NOT panic via rmcp's `object()` debug-assert.
         let mut response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
         response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
             json!("[1, 2, 3]");
@@ -1339,7 +1300,6 @@ mod tests {
 
     #[test]
     fn test_create_request_gpt_4o() -> anyhow::Result<()> {
-        // Test default medium reasoning effort for O3 model
         let model_config = ModelConfig {
             model_name: "gpt-4o".to_string(),
             context_limit: Some(4096),
@@ -1599,7 +1559,6 @@ mod tests {
         let request = create_request(&model_config, "system", &[], &[], &ImageFormat::OpenAi)?;
         assert!(request.get("thinking").is_none());
 
-        // Adaptive models need an explicit disable, which must not carry `display`.
         let mut model_config = ModelConfig::new("databricks-claude-opus-4-7");
         model_config.request_params = Some(params);
         let request = create_request(&model_config, "system", &[], &[], &ImageFormat::OpenAi)?;
@@ -1749,7 +1708,6 @@ mod tests {
 
     #[test]
     fn test_format_messages_tool_request_with_none_arguments() -> anyhow::Result<()> {
-        // Test that tool calls with None arguments are formatted as "{}" string
         let message = Message::assistant()
             .with_tool_request("tool1", Ok(CallToolRequestParams::new("test_tool")));
 
@@ -1765,7 +1723,6 @@ mod tests {
         assert_eq!(tool_call["id"], "tool1");
         assert_eq!(tool_call["type"], "function");
         assert_eq!(tool_call["function"]["name"], "test_tool");
-        // This should be the string "{}", not null
         assert_eq!(tool_call["function"]["arguments"], "{}");
 
         Ok(())
@@ -1773,8 +1730,6 @@ mod tests {
 
     #[test]
     fn format_messages_post_parse_error_history_is_wellformed() -> anyhow::Result<()> {
-        // An unparseable tool call (ToolRequest(Err)) paired with its error tool
-        // response must not serialize as an orphan role:"tool" message.
         use rmcp::model::{ErrorCode, ErrorData};
         let err = ErrorData::new(
             ErrorCode::INVALID_PARAMS,
@@ -1823,7 +1778,6 @@ mod tests {
 
     #[test]
     fn test_format_messages_tool_request_with_some_arguments() -> anyhow::Result<()> {
-        // Test that tool calls with Some arguments are properly JSON-serialized
         let message = Message::assistant().with_tool_request(
             "tool1",
             Ok(CallToolRequestParams::new("test_tool")
@@ -1842,7 +1796,6 @@ mod tests {
         assert_eq!(tool_call["id"], "tool1");
         assert_eq!(tool_call["type"], "function");
         assert_eq!(tool_call["function"]["name"], "test_tool");
-        // This should be a JSON string representation
         let args_str = tool_call["function"]["arguments"].as_str().unwrap();
         let parsed_args: Value = serde_json::from_str(args_str)?;
         assert_eq!(parsed_args["param"], "value");
@@ -1928,7 +1881,6 @@ mod tests {
             &ImageFormat::OpenAi,
         )?;
 
-        // Verify system message has cache_control
         let messages_arr = request["messages"].as_array().unwrap();
         let system_msg = &messages_arr[0];
         assert!(system_msg["content"].is_array());
@@ -1937,7 +1889,6 @@ mod tests {
             "ephemeral"
         );
 
-        // Verify last tool has cache_control
         let tools = request["tools"].as_array().unwrap();
         assert_eq!(tools[0]["function"]["cache_control"]["type"], "ephemeral");
 
@@ -1978,12 +1929,10 @@ mod tests {
             &ImageFormat::OpenAi,
         )?;
 
-        // Verify system message does NOT have cache_control (it's a plain string)
         let messages_arr = request["messages"].as_array().unwrap();
         let system_msg = &messages_arr[0];
         assert!(system_msg["content"].is_string());
 
-        // Verify tool does NOT have cache_control
         let tools = request["tools"].as_array().unwrap();
         assert!(tools[0]["function"].get("cache_control").is_none());
 
@@ -2028,7 +1977,6 @@ mod tests {
 
     #[test]
     fn test_parallel_tool_responses_with_images_are_consecutive() -> anyhow::Result<()> {
-        // Regression: #7449 — parallel tool calls with images must keep tool messages consecutive.
         let messages = vec![
             Message::assistant()
                 .with_tool_request("id1", Ok(CallToolRequestParams::new("tool_a")))
@@ -2056,7 +2004,6 @@ mod tests {
         let spec = as_value.as_array().unwrap();
         let roles: Vec<&str> = spec.iter().map(|m| m["role"].as_str().unwrap()).collect();
 
-        // Without the fix this was ["assistant", "tool", "user", "tool", "user"].
         assert_eq!(roles, vec!["assistant", "tool", "tool", "user", "user"]);
 
         Ok(())
@@ -2064,7 +2011,6 @@ mod tests {
 
     #[test]
     fn test_mixed_tool_responses_image_and_text_ordering() -> anyhow::Result<()> {
-        // Mixed case: only one tool response has an image.
         let messages = vec![
             Message::assistant()
                 .with_tool_request("id1", Ok(CallToolRequestParams::new("tool_a")))

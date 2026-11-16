@@ -30,9 +30,7 @@ use rmcp::model::Tool;
 
 pub struct OpenAiCompatibleProvider {
     name: String,
-    /// Client targeted at the base URL (e.g. `https://api.x.ai/v1`)
     api_client: ApiClient,
-    /// Path prefix prepended to `chat/completions` (e.g. `"deployments/{name}/"` for Azure).
     completions_prefix: String,
     supports_streaming: bool,
 }
@@ -231,18 +229,13 @@ impl Provider for OpenAiCompatibleProvider {
     }
 }
 
-// Re-exported from the dedicated `http_status` module — these helpers are
-// format-agnostic and used across all provider families.
 pub use super::http_status::{
     extract_request_id, handle_response, handle_status, map_http_error_to_provider_error,
     parse_request_id_suffix, request_id_message_suffix, sanitize_url,
 };
 
-// Legacy alias kept for callers that haven't migrated their import path yet.
 pub use super::http_status::handle_response as handle_response_openai_compat;
 
-/// Errors raised after a 200 (SSE error frames, malformed bodies) bypass `handle_status`, so the
-/// header id has to be folded in by the caller that still holds it.
 pub(crate) fn annotate_request_id(
     mut error: ProviderError,
     request_id: Option<&str>,

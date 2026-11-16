@@ -1,24 +1,14 @@
-//! Continuity Access Scope and Data Loss Prevention (DLP) Policies.
-//!
-//! Enforces sensitivity boundaries so private discussions are not leaked
-//! into public destination tickets or PRs without explicit authorization.
-
 use crate::continuity::context_graph::{ContextEntity, ContextFact, ContextSensitivity};
 use serde::{Deserialize, Serialize};
 
-/// Target destination security level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DestinationPrivacyLevel {
-    /// Public visibility (e.g. open source GitHub repo, public forum)
     Public,
-    /// Organization internal (e.g. private repo, internal team channel)
     Internal,
-    /// Restricted confidential team space
     Confidential,
 }
 
-/// Verdict of a context propagation check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyVerdict {
     Allowed,
@@ -27,17 +17,14 @@ pub enum PolicyVerdict {
     RequiresUserApproval { risk_summary: String },
 }
 
-/// Evaluates whether context can safely propagate to a destination.
 pub struct CrossPlatformPolicy;
 
 impl CrossPlatformPolicy {
-    /// Checks if a fact can be included in an outbound action to the given destination.
     pub fn evaluate_fact(
         fact: &ContextFact,
         destination_level: DestinationPrivacyLevel,
     ) -> PolicyVerdict {
         match (fact.sensitivity, destination_level) {
-            // Public destinations cannot receive anything higher than public
             (ContextSensitivity::RestrictedPrivate, DestinationPrivacyLevel::Public) => {
                 PolicyVerdict::Blocked {
                     reason: format!(
@@ -62,18 +49,15 @@ impl CrossPlatformPolicy {
                     ),
                 }
             }
-            // Internal destinations cannot receive restricted private without approval
             (ContextSensitivity::RestrictedPrivate, DestinationPrivacyLevel::Internal) => {
                 PolicyVerdict::RequiresUserApproval {
                     risk_summary: "Restricted private data requires confirmation before internal dissemination".into(),
                 }
             }
-            // Everything else within same or looser sensitivity is allowed
             _ => PolicyVerdict::Allowed,
         }
     }
 
-    /// Evaluates whole context entity propagation.
     pub fn evaluate_entity(
         entity: &ContextEntity,
         destination_level: DestinationPrivacyLevel,

@@ -1,11 +1,3 @@
-//! Canonical `goals.core` service (`phoenix.goals.core`).
-//!
-//! One typed contract over Phoenix's durable goal state: work-goal lifecycle on the
-//! `goal` table, thread continuation loops on the `goal_loop` tables. The service is a
-//! facade over the central storage repositories — it owns no tables and runs no
-//! SurrealQL — so every durable fact stays in `phoenix-storage-surrealdb` and every
-//! operation stays owner-scoped.
-
 pub mod api;
 pub mod plugin;
 pub mod service;
@@ -56,8 +48,6 @@ mod tests {
         assert_eq!(status.id, GoalsPlugin::ID);
         assert_eq!(status.state, phoenix_plugins::PluginState::Active);
         assert_eq!(host.route_contributions().len(), 1);
-        // The host hands back the concrete provider; consumers use it through the
-        // GoalsService trait it implements.
         let resolved: Arc<RepositoryGoalsService> = host.service(GOALS_SERVICE).unwrap();
         let goal = resolved
             .create_goal("inventory", None, None, None)
@@ -78,21 +68,17 @@ mod tests {
         assert_eq!(goal.state, GoalState::Draft.as_str());
         let id: phoenix_core::GoalId = goal.id.parse().unwrap();
 
-        // A goal id that does not exist cannot transition.
         assert!(service
             .transition_goal(phoenix_core::GoalId::new(), GoalState::Active)
             .await
             .is_err());
 
-        // Legal edge: Draft -> Planning lands durably.
         let planning = service
             .transition_goal(id, GoalState::Planning)
             .await
             .unwrap();
         assert_eq!(planning.state, GoalState::Planning.as_str());
 
-        // Illegal edge: Planning -> Completed is rejected by the state machine before
-        // any integrity question is even reached.
         let error = service
             .transition_goal(id, GoalState::Completed)
             .await

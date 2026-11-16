@@ -1,7 +1,3 @@
-//! Call context: cancellation plus the current span. Every async API takes a
-//! context, mirroring Pi Durable's Chord `Context`. Cancelling a wait only
-//! cancels the wait, never the committed work.
-
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug)]
@@ -11,7 +7,6 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// Never cancels, no-op span — the `BACKGROUND_CONTEXT` equivalent.
     pub fn background() -> Self {
         Self {
             cancel: CancellationToken::new(),
@@ -19,7 +14,6 @@ impl Ctx {
         }
     }
 
-    /// A fresh cancellable context.
     pub fn new() -> Self {
         Self::with_cancel(CancellationToken::new())
     }
@@ -36,7 +30,6 @@ impl Ctx {
         self
     }
 
-    /// A child context that cancels when this one cancels.
     pub fn child(&self) -> Self {
         Self {
             cancel: self.cancel.child_token(),

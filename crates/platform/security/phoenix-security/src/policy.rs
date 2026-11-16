@@ -1,15 +1,9 @@
-//! Permission policy and access control.
-//!
-//! The policy separates tool discovery (model sees the tool) from authorization (can it run).
-//! Every tool call is evaluated against a configurable policy before execution.
-
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use phoenix_core::{RiskLevel, ToolDecision, ToolSpec};
 
-/// Per-tool rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub action: PolicyAction,
@@ -17,7 +11,6 @@ pub struct Rule {
     pub reason: Option<String>,
 }
 
-/// The action a policy prescribes for a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PolicyAction {
@@ -26,22 +19,15 @@ pub enum PolicyAction {
     Ask,
 }
 
-/// Tool permission policy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionPolicy {
-    /// Fallback when no rule or risk heuristic matches.
     pub default_action: PolicyAction,
-    /// Maximum risk level that may be auto-approved. Everything above this requires explicit ask.
     pub max_auto_risk: RiskLevel,
-    /// Exact tool name -> rule overrides.
     #[serde(default)]
     pub rules: HashMap<String, Rule>,
-    /// Deny these tool names unconditionally, even if their risk is low.
     #[serde(default)]
     pub denied: HashSet<String>,
-    /// When true, reject any tool that mutates the filesystem or shell.
     pub read_only_mode: bool,
-    /// When false, reject any tool with `External` risk.
     pub allow_network: bool,
 }
 
@@ -59,8 +45,6 @@ impl Default for PermissionPolicy {
 }
 
 impl PermissionPolicy {
-    /// A pragmatic default: allow reads and safe mutations, ask for destructive/privileged,
-    /// allow network (subjects to SSRF guard).
     pub fn local_default() -> Self {
         Self {
             default_action: PolicyAction::Ask,
@@ -72,7 +56,6 @@ impl PermissionPolicy {
         }
     }
 
-    /// Safe mode for untrusted contexts: deny everything that could write or access credentials.
     pub fn sandbox() -> Self {
         let mut denied = HashSet::new();
         denied.insert("shell_exec".to_string());
@@ -89,7 +72,6 @@ impl PermissionPolicy {
         }
     }
 
-    /// Evaluate a tool against this policy.
     pub fn evaluate(&self, spec: &ToolSpec) -> ToolDecision {
         if self.denied.contains(&spec.name) {
             return ToolDecision::Deny {

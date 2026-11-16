@@ -1,9 +1,3 @@
-//! Contracts shared by Phoenix plugin authors, configuration, and the host.
-//!
-//! Linked plugins are trusted Rust compiled with the application. These contracts
-//! are not a stable native-library ABI and grant no operating-system isolation.
-//! The SDK deliberately contains no database, HTTP client, or process launcher.
-
 pub mod composition;
 pub mod context;
 pub mod effects;

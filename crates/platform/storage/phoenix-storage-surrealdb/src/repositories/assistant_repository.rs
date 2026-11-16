@@ -1,5 +1,3 @@
-//! OpenAI-compatible assistant mappings and operations over SurrealDB.
-
 use crate::assistants::{AssistantCompatRow, CompatRunRow, CompatThreadRow};
 use crate::{
     AssistantRepository, BotRepository, ConversationRepository, MessageRow, RunRepository,

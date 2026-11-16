@@ -1,34 +1,20 @@
-//! AWS `vnd.amazon.eventstream` binary framing decoder.
-//!
-//! Bedrock `converse-stream` responses use the AWS event-stream wire format (prelude + headers +
-//! JSON payload + CRC); only the payload and the `:event-type` / `:exception-type` headers are
-//! needed.
-
-/// One decoded event-stream message.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // full decoded header surface; the provider reads event/exception types
+#[allow(dead_code)]
 pub struct EventStreamMessage {
-    /// `:message-type` header value when present (`event` for data events).
     pub message_type: Option<String>,
-    /// `:event-type` header value (`messageStart`, `metadata`, ...).
     pub event_type: Option<String>,
-    /// `:exception-type` header value for error events.
     pub exception_type: Option<String>,
-    /// Raw JSON payload bytes.
     pub payload: Vec<u8>,
 }
 
-/// Incremental decoder fed with raw response body chunks.
 #[derive(Default)]
 pub struct EventStreamDecoder {
     buffer: Vec<u8>,
 }
 
-/// CRC-32 (IEEE, reflected 0xEDB88320) used by the event-stream framing.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut table = [0u32; 256];
     for (i, entry) in table.iter_mut().enumerate() {
-        // The table's iterate is 0..=255; the index is the u32 polynomial seed.
         let mut value = u32::try_from(i).expect("CRC table index is 0..=255");
         for _ in 0..8 {
             value = if value & 1 != 0 {
@@ -54,8 +40,6 @@ fn read_u32(bytes: &[u8]) -> u32 {
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
-/// Parse the header section: name (u8 len + bytes), value type u8, value. Value type 7 is a
-/// length-prefixed (u16) string; other types are skipped by their fixed or encoded widths.
 fn parse_headers(bytes: &[u8]) -> Vec<(String, Option<String>)> {
     let mut headers = Vec::new();
     let mut offset = 0usize;
@@ -117,7 +101,6 @@ fn parse_headers(bytes: &[u8]) -> Vec<(String, Option<String>)> {
                 None
             }
             other => {
-                // Unknown header value type: stop parsing the header section.
                 let _ = other;
                 break;
             }
@@ -132,14 +115,12 @@ impl EventStreamDecoder {
         Self::default()
     }
 
-    /// Feed raw bytes and return every complete decoded message.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<EventStreamMessage> {
         self.buffer.extend_from_slice(bytes);
         let mut messages = Vec::new();
         while self.buffer.len() >= 16 {
             let total_len = read_u32(&self.buffer) as usize;
             if total_len < 16 {
-                // Corrupt framing; drop everything to avoid an infinite loop.
                 self.buffer.clear();
                 break;
             }
@@ -149,19 +130,16 @@ impl EventStreamDecoder {
             let headers_len = read_u32(&self.buffer[4..]) as usize;
             let prelude_crc = read_u32(&self.buffer[8..]);
             if crc32(&self.buffer[..8]) != prelude_crc {
-                // Corrupt prelude; drop the buffered bytes.
                 self.buffer.clear();
                 break;
             }
             let message = &self.buffer[..total_len];
             let message_crc = read_u32(&message[total_len - 4..]);
             if crc32(&message[..total_len - 4]) != message_crc {
-                // Corrupt message; skip past it.
                 self.buffer.drain(..total_len);
                 continue;
             }
             if headers_len > total_len - 16 {
-                // Header section overruns the frame; skip past it.
                 self.buffer.drain(..total_len);
                 continue;
             }
@@ -189,11 +167,9 @@ impl EventStreamDecoder {
 mod tests {
     use super::*;
 
-    /// Build one framed event-stream message (mirrors the encoder format).
     fn frame(event_type: &str, payload: &[u8]) -> Vec<u8> {
         let mut headers = Vec::new();
         let mut push_header = |name: &str, value: &str| {
-            // The framed test headers use the fixed protocol literals (lengths < 256); the wire's length fields are u8/u16.
             #[allow(clippy::cast_possible_truncation)]
             headers.push(name.len() as u8);
             headers.extend_from_slice(name.as_bytes());
@@ -210,11 +186,9 @@ mod tests {
         raw_frame(headers_len, &headers)
     }
 
-    /// Frame `body` (header section + payload) with a prelude declaring `headers_len`.
     fn raw_frame(headers_len: usize, body: &[u8]) -> Vec<u8> {
         let mut message = Vec::new();
         let total_len = 12 + body.len() + 4;
-        // Test frames are tiny; the event-stream wire lengths are u32.
         #[allow(clippy::cast_possible_truncation)]
         message.extend_from_slice(&(total_len as u32).to_be_bytes());
         #[allow(clippy::cast_possible_truncation)]
@@ -229,7 +203,6 @@ mod tests {
     fn decodes_framed_messages_across_chunk_boundaries() {
         let frame1 = frame("messageStart", br#"{"messageStart":{"role":"assistant"}}"#);
         let mut frame2 = frame("metadata", br#"{"metadata":{"usage":{"inputTokens":5}}}"#);
-        // split the second frame across two pushes
         let split = frame2.len() / 2;
         let tail2 = frame2.split_off(split);
 
@@ -250,7 +223,6 @@ mod tests {
 
     #[test]
     fn string_header_overrunning_the_section_stops_header_parsing() {
-        // Header section: name_len 0, type 7, string len 0xFF7E past the section end.
         let mut stream = raw_frame(4, &[0, 7, 255, 126]);
         stream.extend(frame("metadata", b"{}"));
         let messages = EventStreamDecoder::new().push(&stream);
@@ -275,7 +247,6 @@ mod tests {
 
     #[test]
     fn crc32_matches_reference_value() {
-        // CRC-32 of "123456789" (standard IEEE check value).
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
 }

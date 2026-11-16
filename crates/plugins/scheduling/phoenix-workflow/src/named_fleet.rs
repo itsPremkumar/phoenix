@@ -1,20 +1,3 @@
-//! Named fleet roster files for dogfood lanes (#4178).
-//!
-//! Format: TOML at `fleets/<name>.toml` (workspace) or
-//! `$CODEWHALE_HOME/fleets/<name>.toml`.
-//!
-//! Two forms share this one store — there is no parallel fleet directory:
-//!
-//! - **Legacy**: `[roles]` maps role → AgentProfile id. Fleet resolves roles →
-//!   profile ids only; Runtime owns tmux/worktrees. Legacy files declare no
-//!   `schema` key, which is what makes the form explicitly detectable rather
-//!   than guessed from a missing table.
-//! - **Exact**: `schema = "exact"` with fully resolved `[[members]]`. See
-//!   [`crate::fleet_exact`].
-//!
-//! [`FleetDocument`] is the form-agnostic entry point: it reports which form a
-//! file is in and carries the content hash a Workflow snapshot records.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -28,16 +11,9 @@ use crate::fleet_exact::{
 };
 use crate::fleet_snapshot::QualifiedFleetId;
 
-/// One labelled place fleet files are looked up.
-///
-/// The label is what makes a Fleet identity *qualified*: `workspace/glm-pair`
-/// and `codewhale_home/glm-pair` are different Fleets, and the loader refuses
-/// to guess between them for exact definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetSearchRoot {
-    /// Non-secret origin label, e.g. `workspace` or `codewhale_home`.
     pub origin: String,
-    /// Directory that contains a `fleets/` subdirectory.
     pub root: PathBuf,
 }
 
@@ -50,10 +26,6 @@ impl FleetSearchRoot {
     }
 }
 
-/// Split `origin/name` into its parts. A bare name yields `(None, name)`.
-///
-/// The bare part becomes a `<name>.toml` file name, so it is validated here
-/// with [`validate_fleet_file_stem`] before any caller touches the disk.
 pub fn split_qualified_fleet_name(name: &str) -> Result<(Option<&str>, &str), NamedFleetError> {
     let trimmed = name.trim();
     let (origin, bare) = match trimmed.split_once('/') {
@@ -66,10 +38,6 @@ pub fn split_qualified_fleet_name(name: &str) -> Result<(Option<&str>, &str), Na
     Ok((origin, bare))
 }
 
-/// A fleet or router name is one file name inside a `fleets/`-style
-/// directory: non-empty, a single normal path component, and free of path
-/// separators, drive prefixes and NUL. Anything else is refused before a
-/// path is built from it.
 pub fn validate_fleet_file_stem(stem: &str) -> Result<(), NamedFleetError> {
     let single_component = matches!(
         Path::new(stem).components().collect::<Vec<_>>().as_slice(),
@@ -86,13 +54,11 @@ pub fn validate_fleet_file_stem(stem: &str) -> Result<(), NamedFleetError> {
     Ok(())
 }
 
-/// Parsed named fleet file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamedFleet {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// role name → AgentProfile id
     pub roles: BTreeMap<String, String>,
 }
 
@@ -100,8 +66,6 @@ pub struct NamedFleet {
 pub enum NamedFleetError {
     #[error("fleet file not found: {0}")]
     NotFound(String),
-    /// Carries no text from the rejected name, so the refusal cannot echo a
-    /// path back.
     #[error(
         "invalid fleet name: use a plain name (optionally `origin/name`) without path \
          separators or `..`"
@@ -129,17 +93,13 @@ pub enum NamedFleetError {
     },
 }
 
-/// Which form a `fleets/<name>.toml` file is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum FleetSchema {
-    /// Pre-exact role → AgentProfile id map.
     Legacy(NamedFleet),
-    /// Fully resolved exact members.
     Exact(ExactFleet),
 }
 
-/// A parsed fleet file plus the provenance a Workflow snapshot needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetDocument {
     schema: FleetSchema,
@@ -148,8 +108,6 @@ pub struct FleetDocument {
 }
 
 impl FleetDocument {
-    /// Parse either form. The exact form is selected by an explicit
-    /// `schema = "exact"`; everything else is the legacy form.
     pub fn parse(text: &str) -> Result<Self, NamedFleetError> {
         let schema = match declared_schema_kind(text).as_deref() {
             Some(EXACT_FLEET_SCHEMA_KIND) => {
@@ -206,23 +164,6 @@ impl FleetDocument {
         Ok(document)
     }
 
-    /// Load a fleet document by name from labelled search roots.
-    ///
-    /// A bare `name` that exists under more than one origin is **ambiguous**
-    /// once any candidate is an exact fleet: a personal `~/.codewhale` Fleet
-    /// silently shadowing (or being shadowed by) a project Fleet would change
-    /// which exact provider/model actually runs, so the caller is asked for a
-    /// qualified `origin/name` instead. Purely legacy collisions keep the
-    /// historic first-hit-wins behavior, because a role→profile map resolves
-    /// through the same profile store either way.
-    ///
-    /// Ambiguity is decided from a `schema`-key probe, not from a full parse of
-    /// every candidate: a malformed file in a *shadowed* origin must not break a
-    /// legacy load that has always worked. A file whose TOML does not even
-    /// parse therefore counts as legacy for this decision, and the first hit
-    /// still wins — the same outcome the pre-exact loader gave.
-    ///
-    /// Accepts `origin/name` to name one origin explicitly.
     pub fn load_by_name(
         name: &str,
         search_roots: &[FleetSearchRoot],
@@ -248,13 +189,6 @@ impl FleetDocument {
         };
 
         if candidates.len() > 1 {
-            // Decide ambiguity from the `schema` key alone — a cheap probe that
-            // does not parse the rest of the file. Fully parsing every sibling
-            // would mean a malformed *shadowed* file could fail a load that
-            // legacy first-hit-wins has always satisfied, which is a regression
-            // in a path the exact schema was never meant to touch. The
-            // ambiguity that actually matters is "one of these is exact", and
-            // the probe answers exactly that.
             let mut any_exact = false;
             for (_, path) in &candidates {
                 let text = std::fs::read_to_string(path).map_err(|e| NamedFleetError::Io {
@@ -277,8 +211,6 @@ impl FleetDocument {
                         .collect(),
                 });
             }
-            // Purely legacy collision: first hit wins, and only the first hit
-            // is parsed.
         }
 
         let document = Self::load(first_path, Some(bare_name))?;
@@ -312,7 +244,6 @@ impl FleetDocument {
         &self.schema
     }
 
-    /// Explicit legacy detection — never inferred from a missing table.
     #[must_use]
     pub const fn is_legacy(&self) -> bool {
         matches!(self.schema, FleetSchema::Legacy(_))
@@ -345,14 +276,11 @@ impl FleetDocument {
     #[must_use]
     pub fn schema_revision(&self) -> u32 {
         match &self.schema {
-            // Legacy files carry no revision; report 0 so a snapshot can tell
-            // "pre-versioned" from exact revision 1.
             FleetSchema::Legacy(_) => 0,
             FleetSchema::Exact(fleet) => fleet.schema_revision,
         }
     }
 
-    /// SHA-256 of the exact file bytes this document was parsed from.
     #[must_use]
     pub fn source_hash(&self) -> &str {
         &self.source_hash
@@ -363,13 +291,6 @@ impl FleetDocument {
         self.source.as_deref()
     }
 
-    /// An exact document frozen from a saved v2 Fleet at Workflow start.
-    ///
-    /// `frozen_text` is the exact-schema rendering of the saved Fleet with every
-    /// route and reasoning request resolved; it goes through the same exact
-    /// parser as a hand-written file, and [`Self::source_hash`] covers those
-    /// frozen bytes — what actually runs — while [`Self::source_path`] names the
-    /// saved Fleet file it came from.
     pub fn from_frozen_saved_fleet(
         frozen_text: &str,
         source: &Path,
@@ -391,11 +312,6 @@ impl FleetDocument {
         Ok(document)
     }
 
-    /// Build a document around an already-constructed exact roster.
-    ///
-    /// Test-only, and deliberately so: it is how a roster that never passed
-    /// through the TOML parser reaches [`crate::FleetSnapshot::capture`], which
-    /// is exactly the bypass capture-time revalidation exists to close.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn from_exact_for_tests(exact: ExactFleet) -> Self {
@@ -407,7 +323,6 @@ impl FleetDocument {
     }
 }
 
-/// The schema revision an exact document is expected to declare.
 #[must_use]
 pub const fn exact_schema_revision() -> u32 {
     EXACT_FLEET_SCHEMA_REVISION
@@ -417,8 +332,6 @@ pub(crate) fn content_hash(text: &str) -> String {
     sha256_label(text.as_bytes())
 }
 
-/// `sha256:<hex>` over arbitrary bytes, written out by hand rather than
-/// relying on a digest `LowerHex` impl.
 pub(crate) fn sha256_label(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
 
@@ -431,16 +344,10 @@ pub(crate) fn sha256_label(bytes: &[u8]) -> String {
     out
 }
 
-/// Required roles for the stopship dogfood fleet (#4178).
 pub const STOPSHIP_REQUIRED_ROLES: &[&str] =
     &["explore", "implement", "reviewer", "test", "release_lead"];
 
-/// Parse a fleet TOML document.
 pub fn parse_named_fleet(toml_text: &str) -> Result<NamedFleet, NamedFleetError> {
-    // Minimal TOML subset without adding a toml dep to workflow:
-    // accept JSON as well for tests; for TOML use a tiny hand parser for
-    // the documented shape, or serde via json for unit tests.
-    // Prefer JSON if the text looks like JSON; otherwise use line-oriented TOML.
     let trimmed = toml_text.trim();
     if trimmed.starts_with('{') {
         return serde_json::from_str(trimmed).map_err(|e| NamedFleetError::Parse {
@@ -451,8 +358,6 @@ pub fn parse_named_fleet(toml_text: &str) -> Result<NamedFleet, NamedFleetError>
     parse_fleet_toml_minimal(trimmed)
 }
 
-/// Strip comments from the single-line basic and literal strings supported by
-/// the minimal fleet parser.
 fn strip_toml_comment(line: &str) -> &str {
     let mut quote = None;
     let mut escaped = false;
@@ -529,7 +434,6 @@ fn parse_fleet_toml_minimal(text: &str) -> Result<NamedFleet, NamedFleetError> {
     })
 }
 
-/// Load fleet by name from search paths (first hit wins).
 pub fn load_named_fleet(
     name: &str,
     search_roots: &[PathBuf],
@@ -572,7 +476,6 @@ pub fn load_named_fleet_file(
 }
 
 impl NamedFleet {
-    /// Resolve a role name to a profile id.
     pub fn resolve(&self, role: &str) -> Result<&str, NamedFleetError> {
         let key = role.trim().to_ascii_lowercase();
         self.roles
@@ -590,7 +493,6 @@ impl NamedFleet {
             })
     }
 
-    /// Ensure all required stopship roles are present.
     pub fn validate_stopship_roles(&self) -> Result<(), NamedFleetError> {
         for role in STOPSHIP_REQUIRED_ROLES {
             self.resolve(role)?;
@@ -633,9 +535,7 @@ release_lead = "manager"
         let ws = tmp.path().join("ws");
         std::fs::create_dir_all(ws.join("fleets")).expect("fleets dir");
         let planted = STOPSHIP_TOML.replace("\"stopship\"", "\"outside\"");
-        // Reachable by `workspace/../../outside` and by an absolute name.
         std::fs::write(tmp.path().join("outside.toml"), &planted).expect("outside");
-        // Reachable by a bare `../outside` from `ws/fleets`.
         std::fs::write(ws.join("outside.toml"), &planted).expect("sibling");
         let roots = vec![FleetSearchRoot::new("workspace", &ws)];
         let absolute = tmp.path().join("outside");
@@ -662,7 +562,6 @@ release_lead = "manager"
         let err = load_named_fleet("../outside", std::slice::from_ref(&ws)).expect_err("legacy");
         assert!(matches!(err, NamedFleetError::InvalidName), "{err:?}");
 
-        // A plain name still loads.
         std::fs::write(ws.join("fleets").join("stopship.toml"), STOPSHIP_TOML).expect("fleet");
         FleetDocument::load_by_name("stopship", &roots).expect("plain name");
         FleetDocument::load_by_name("workspace/stopship", &roots).expect("qualified name");
@@ -713,7 +612,6 @@ scout = "scout#stable"
     fn legacy_fleet_files_still_deserialize_and_resolve_through_the_document_api() {
         let document = FleetDocument::parse(STOPSHIP_TOML).expect("legacy parse");
 
-        // Legacy is explicitly detectable, not inferred.
         assert!(document.is_legacy());
         assert_eq!(document.schema_kind(), "legacy");
         assert_eq!(document.schema_revision(), 0);
@@ -754,8 +652,6 @@ model = "glm-5-turbo"
         assert!(document.legacy().is_none());
         let exact = document.exact().expect("exact body");
         assert!(exact.has_auto_member());
-        // The prototype inline form still parses, and is reported as the legacy
-        // inline router rather than as a second runtime concept.
         assert!(exact.legacy_inline_router().is_some());
         assert!(exact.router_ref().is_some());
     }
@@ -780,8 +676,6 @@ model = "glm-5-turbo"
 
     #[test]
     fn loads_workspace_fleet_file() {
-        // Workspace fleets/ directory, mirrored into the crate at
-        // testdata/fleets/ so this acceptance test is self-contained.
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata");
         let fleet = load_named_fleet("stopship", &[root]).expect("load workspace fleet");
         fleet.validate_stopship_roles().unwrap();
@@ -798,8 +692,6 @@ model = "glm-5-turbo"
         assert_eq!(document.source_path(), Some(source));
         assert_eq!(document.source_hash(), content_hash(frozen));
 
-        // Anything that is not the exact schema is refused, never parsed as a
-        // legacy role map.
         let error = FleetDocument::from_frozen_saved_fleet(
             "name = \"release\"\n[roles]\nimplement = \"builder\"\n",
             source,

@@ -1,9 +1,3 @@
-//! Slack Send Tool
-//!
-//! Agent-callable tool for full Slack control: send, reply (thread), react, edit, delete,
-//! pin/unpin, message history, channel info, user info, moderation, and more.
-//! Always prefer this tool over http_request — credentials are handled securely.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use crate::shim::channels::slack::SlackState;
@@ -12,8 +6,6 @@ use serde_json::Value;
 use slack_morphism::prelude::*;
 use std::sync::Arc;
 
-/// MIME type from the file extension, for the external upload POST. Slack
-/// only uses it as a hint; unknown extensions fall back to octet-stream.
 pub(crate) fn content_type_for(filename: &str) -> &'static str {
     match filename.rsplit('.').next().map(|e| e.to_ascii_lowercase()) {
         Some(ext) => match ext.as_str() {
@@ -38,7 +30,6 @@ pub(crate) fn content_type_for(filename: &str) -> &'static str {
     }
 }
 
-/// Tool for comprehensive Slack bot control (16 actions).
 pub struct SlackSendTool {
     slack_state: Arc<SlackState>,
 }
@@ -49,7 +40,6 @@ impl SlackSendTool {
     }
 }
 
-/// Extract a required non-empty string param, returning ToolResult::error on failure.
 #[allow(clippy::result_large_err)]
 fn get_str<'a>(input: &'a Value, key: &str) -> std::result::Result<&'a str, ToolResult> {
     match input.get(key).and_then(|v| v.as_str()) {
@@ -60,7 +50,6 @@ fn get_str<'a>(input: &'a Value, key: &str) -> std::result::Result<&'a str, Tool
     }
 }
 
-/// Unwrap channel id or return error ToolResult.
 #[allow(clippy::result_large_err)]
 fn channel_or_err(id: Option<String>) -> std::result::Result<String, ToolResult> {
     let raw = id.ok_or_else(|| {
@@ -78,7 +67,6 @@ fn channel_or_err(id: Option<String>) -> std::result::Result<String, ToolResult>
     Ok(raw)
 }
 
-// Macro to early-return Ok(err_result) when a param helper returns Err.
 macro_rules! pget {
     ($expr:expr) => {
         match $expr {
@@ -210,7 +198,6 @@ impl Tool for SlackSendTool {
         let token = SlackApiToken::new(SlackApiTokenValue::from(bot_token));
         let session = client.open_session(&token);
 
-        // Resolve target channel once: explicit param > ambient origin fallback > owner's last channel
         let channel_id_opt: Option<String> =
             if let Some(ch) = input.get("channel_id").and_then(|v| v.as_str()) {
                 Some(ch.to_string())
@@ -225,7 +212,6 @@ impl Tool for SlackSendTool {
             };
 
         match action.as_str() {
-            // ── send ─────────────────────────────────────────────────────────
             "send" => {
                 let text = pget!(get_str(&input, "message")).to_string();
                 let text = crate::utils::slack_fmt::markdown_to_mrkdwn(&text);
@@ -245,7 +231,6 @@ impl Tool for SlackSendTool {
                 )))
             }
 
-            // ── reply (in thread) ────────────────────────────────────────────
             "reply" => {
                 let text = pget!(get_str(&input, "message")).to_string();
                 let text = crate::utils::slack_fmt::markdown_to_mrkdwn(&text);
@@ -265,7 +250,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── react ────────────────────────────────────────────────────────
             "react" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_ts_str = pget!(get_str(&input, "message_ts")).to_string();
@@ -283,7 +267,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── unreact ──────────────────────────────────────────────────────
             "unreact" => {
                 let message_ts_str = pget!(get_str(&input, "message_ts")).to_string();
                 let emoji = pget!(get_str(&input, "emoji")).to_string();
@@ -302,7 +285,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── edit ─────────────────────────────────────────────────────────
             "edit" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_ts_str = pget!(get_str(&input, "message_ts")).to_string();
@@ -324,7 +306,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── delete ───────────────────────────────────────────────────────
             "delete" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_ts_str = pget!(get_str(&input, "message_ts")).to_string();
@@ -341,7 +322,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── pin ──────────────────────────────────────────────────────────
             "pin" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_ts_str = pget!(get_str(&input, "message_ts")).to_string();
@@ -357,7 +337,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── unpin ────────────────────────────────────────────────────────
             "unpin" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let message_ts_str = pget!(get_str(&input, "message_ts")).to_string();
@@ -373,7 +352,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── get_messages ─────────────────────────────────────────────────
             "get_messages" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let limit = input
@@ -419,7 +397,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── get_channel ──────────────────────────────────────────────────
             "get_channel" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let request = SlackApiConversationsInfoRequest {
@@ -447,7 +424,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── list_channels ────────────────────────────────────────────────
             "list_channels" => {
                 let limit = input
                     .get("limit")
@@ -481,7 +457,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── get_user ─────────────────────────────────────────────────────
             "get_user" => {
                 let user_id_str = pget!(get_str(&input, "user_id")).to_string();
                 let request = SlackApiUsersInfoRequest {
@@ -505,7 +480,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── list_members ─────────────────────────────────────────────────
             "list_members" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let limit = input
@@ -535,7 +509,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── kick_user ────────────────────────────────────────────────────
             "kick_user" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let user_id_str = pget!(get_str(&input, "user_id")).to_string();
@@ -551,7 +524,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── set_topic ────────────────────────────────────────────────────
             "set_topic" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let topic = pget!(get_str(&input, "topic")).to_string();
@@ -567,7 +539,6 @@ impl Tool for SlackSendTool {
                 }
             }
 
-            // ── send_blocks ──────────────────────────────────────────────────
             "send_blocks" => {
                 let channel_id = pget!(channel_or_err(channel_id_opt));
                 let blocks_value = match input.get("blocks") {
@@ -627,8 +598,6 @@ impl Tool for SlackSendTool {
                             .and_then(|n| n.to_str())
                             .unwrap_or("file.bin")
                             .to_string();
-                        // Slack removed files.upload; the supported flow is
-                        // getUploadURLExternal -> POST bytes -> complete.
                         let get_url = SlackApiFilesGetUploadUrlExternalRequest {
                             filename: fname.clone(),
                             length: bytes.len(),

@@ -1,13 +1,9 @@
-//! The distributed local profile must deserialize against the actual configuration contract.
-
 use phoenix_config::Config;
 
 #[test]
 fn production_reference_profile_requires_identity_and_preserves_local_tool_boundaries() {
     let source = include_str!("../../../config/phoenix.production.toml");
     assert!(source.contains("api_key = \"env:PHOENIX_API_KEY\""));
-    // Exercise the real configuration shape with a synthetic credential. Do not
-    // consult or overwrite the operator's environment or contact a provider.
     let fixture = source.replace("env:PHOENIX_API_KEY", "fixture-only-no-real-provider");
     let config: Config =
         toml::from_str(&fixture).expect("the distributed profile must be valid Phoenix TOML");

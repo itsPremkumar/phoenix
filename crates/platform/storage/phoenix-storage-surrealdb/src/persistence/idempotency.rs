@@ -1,8 +1,3 @@
-//! Idempotency Ledger and Outbox Deduplication.
-//!
-//! Guarantees that external mutations (GitHub PRs, emails, billing transactions)
-//! are never executed more than once, even when retried across process crashes.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,13 +33,11 @@ impl IdempotencyLedger {
         }
     }
 
-    /// Checks if an operation has already been executed.
     pub async fn check(&self, idempotency_key: &str) -> Option<IdempotencyRecord> {
         let map = self.records.read().await;
         map.get(idempotency_key).cloned()
     }
 
-    /// Records the initiation of an idempotent operation.
     pub async fn record_start(
         &self,
         idempotency_key: &str,
@@ -71,7 +64,6 @@ impl IdempotencyLedger {
         Ok(())
     }
 
-    /// Marks the operation as successfully committed with its external return payload.
     pub async fn record_commit(
         &self,
         idempotency_key: &str,

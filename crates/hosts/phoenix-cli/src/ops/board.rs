@@ -1,10 +1,7 @@
-//! `phoenix board` — read and post inter-agent board messages.
-
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 use phoenix_core::{TaskId, ThreadId};
 
-/// Run `phoenix board list`.
 pub async fn list(thread: Option<&str>, task: Option<&str>, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false).await?;
@@ -58,7 +55,6 @@ pub async fn list(thread: Option<&str>, task: Option<&str>, json: bool) -> Resul
     Ok(())
 }
 
-/// Run `phoenix board post`.
 pub async fn post(
     thread: Option<&str>,
     task: Option<&str>,

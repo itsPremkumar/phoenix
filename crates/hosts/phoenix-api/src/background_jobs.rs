@@ -1,10 +1,3 @@
-//! Priority-aware admission for bounded host jobs.
-//!
-//! Waiting API tasks do not acquire semaphore permits directly: Tokio's semaphore
-//! guarantees fairness by arrival order, while Alpha's job contract requires priority
-//! ordering. This dispatcher owns that policy and still uses a semaphore for the
-//! configured active execution limit.
-
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::sync::{
@@ -53,7 +46,6 @@ impl Ord for Ticket {
     fn cmp(&self, other: &Self) -> Ordering {
         self.priority
             .cmp(&other.priority)
-            // BinaryHeap pops the greatest item; earlier tickets must win ties.
             .then_with(|| other.sequence.cmp(&self.sequence))
     }
 }
@@ -71,7 +63,6 @@ impl BackgroundJobDispatcher {
         }
     }
 
-    /// Wait for an execution slot in priority order. Equal-priority jobs are FIFO.
     pub(crate) async fn acquire(
         &self,
         priority: &str,
@@ -116,7 +107,7 @@ fn priority_rank(priority: &str) -> u8 {
         "critical" => 3,
         "high" => 2,
         "normal" => 1,
-        _ => 0, // request validation constrains this to `low`.
+        _ => 0,
     }
 }
 
@@ -125,13 +116,9 @@ async fn dispatch(inner: Arc<Inner>) {
         let ticket = loop {
             let notified = inner.notify.notified();
             tokio::pin!(notified);
-            // Register before inspecting the queue so a concurrent enqueue cannot
-            // lose its notification between the empty check and the await.
             notified.as_mut().enable();
             let next = {
                 let mut waiting = inner.waiting.lock().await;
-                // Remove cancelled entries at every priority, so they cannot
-                // accumulate behind a steady stream of higher-priority jobs.
                 waiting.retain(|ticket| {
                     !ticket.cancellation.is_cancelled() && !ticket.response.is_closed()
                 });
@@ -147,8 +134,6 @@ async fn dispatch(inner: Arc<Inner>) {
             continue;
         }
 
-        // If another job arrives while every slot is occupied, put this ticket back
-        // before waking the loop so higher-priority arrivals can pass it.
         let notified = inner.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
@@ -159,7 +144,6 @@ async fn dispatch(inner: Arc<Inner>) {
                 if ticket.cancellation.is_cancelled() || ticket.response.is_closed() {
                     drop(permit);
                 } else if ticket.response.send(permit).is_err() {
-                    // The receiver went away; dropping the unsent permit releases it.
                 }
             }
             _ = notified => {

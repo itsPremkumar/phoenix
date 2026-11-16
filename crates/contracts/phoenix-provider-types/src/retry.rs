@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use std::future::Future;
 use std::time::Duration;
 
-// wasm32 hosts run without a tokio runtime, so back off on the host's timer.
 #[cfg(target_arch = "wasm32")]
 use gloo_timers::future::sleep;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,16 +17,10 @@ pub const DEFAULT_MAX_RETRY_INTERVAL_MS: u64 = 30_000;
 
 #[derive(Debug, Clone)]
 pub struct RetryConfig {
-    /// Maximum number of retry attempts
     pub max_retries: usize,
-    /// Initial interval between retries in milliseconds
     pub initial_interval_ms: u64,
-    /// Multiplier for backoff (exponential)
     pub backoff_multiplier: f64,
-    /// Maximum interval between retries in milliseconds
     pub max_interval_ms: u64,
-    /// When true, only retry on transient errors (ServerError, NetworkError,
-    /// RateLimitExceeded). RequestFailed (4xx client errors) will not be retried.
     pub transient_only: bool,
 }
 
@@ -87,10 +80,6 @@ impl RetryConfig {
     }
 }
 
-/// Substrings marking a `RequestFailed` (4xx) as deterministically permanent:
-/// Anthropic rejects signed `thinking`/`redacted_thinking` blocks as immutable
-/// once a thinking model's config changes mid-conversation, and the identical
-/// payload is rebuilt on every retry — so retrying can never succeed.
 const PERMANENT_REQUEST_FAILURE_MARKERS: &[&str] = &[
     "blocks in the latest assistant message cannot be modified",
     "must remain as they were in the original response",
@@ -156,9 +145,6 @@ where
     }
 }
 
-/// Trait for retry functionality to keep Provider dyn-compatible.
-///
-/// All `Provider` implementors get this via the blanket impl below.
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait ProviderRetry {
@@ -210,8 +196,6 @@ impl<P: Provider> ProviderRetry for P {
             return match operation().await {
                 Ok(result) => Ok(result),
                 Err(error) => {
-                    // Auth retry is separate from transient-error retries: we get
-                    // at most 1 credential refresh, independent of max_retries.
                     if matches!(error, ProviderError::Authentication(_)) && !auth_retried {
                         auth_retried = true;
                         match self.refresh_credentials().await {

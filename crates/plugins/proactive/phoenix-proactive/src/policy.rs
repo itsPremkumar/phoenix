@@ -1,15 +1,3 @@
-//! The policy gate: the deterministic filter that answers "should the user hear
-//! about this at all?" before any model is asked anything.
-//!
-//! The gate exists because judgment is expensive and attention is scarcer than
-//! either. More than four fifths of what happens in a busy installation is not
-//! worth a card, and a rule can say so for free. The gate resolves what it can,
-//! defers what the next brief should mention, and only passes the rest onward.
-//!
-//! Every bound is checked here, in one place, on every signal. A bound that lived
-//! in the judgment prompt would be a suggestion; a bound that lives in code is a
-//! bound.
-
 use crate::feedback::SensitivityModel;
 use crate::signal::{Severity, Signal, SignalKind, Strength};
 use chrono::Timelike;
@@ -24,7 +12,6 @@ pub enum AutonomousMode {
 }
 
 impl AutonomousMode {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             AutonomousMode::Off => "off",
@@ -34,7 +21,6 @@ impl AutonomousMode {
         }
     }
 
-    /// Parse the wire name, refusing everything else.
     pub fn parse(value: &str) -> Option<AutonomousMode> {
         match value {
             "off" => Some(AutonomousMode::Off),
@@ -45,9 +31,6 @@ impl AutonomousMode {
         }
     }
 
-    /// Whether this mode permits executing a proposal of the given tier right
-    /// now, without asking. Irreversible work never auto-executes, whatever
-    /// the mode says — that is a structural rule, not a configuration.
     pub fn permits(&self, tier: crate::item::ReversibilityTier) -> bool {
         match self {
             AutonomousMode::Off | AutonomousMode::Observe => false,
@@ -63,7 +46,6 @@ impl AutonomousMode {
     }
 }
 
-/// What an admission-table cell does with a signal from a matched source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cell {
@@ -80,8 +62,6 @@ fn cell_defer() -> Cell {
     Cell::Defer
 }
 
-/// Per-source admission rule mapping signal [`Strength`] (`Explicit` vs
-/// `Inferred`) to a gate [`Cell`].
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AdmissionRule {
     pub id: String,
@@ -102,7 +82,6 @@ pub enum JudgmentMode {
 }
 
 impl JudgmentMode {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             JudgmentMode::Heuristic => "heuristic",
@@ -110,7 +89,6 @@ impl JudgmentMode {
         }
     }
 
-    /// Parse the wire name, refusing everything else.
     pub fn parse(value: &str) -> Option<JudgmentMode> {
         match value {
             "heuristic" => Some(JudgmentMode::Heuristic),
@@ -137,42 +115,26 @@ pub struct ProactiveConfig {
     pub severity_floor: Severity,
     pub dedup_window_minutes: u32,
     pub muted_kinds: Vec<SignalKind>,
-    /// The daily attention budget: how many attention-consuming cards the user
-    /// lends the agent per day. The ledger spends it; arbitration respects it.
     #[serde(default = "default_attention_budget")]
     pub attention_budget: u32,
-    /// Whether near-miss cards batch into one digest card instead of each
-    /// interrupting alone.
     #[serde(default = "default_true")]
     pub batching_enabled: bool,
-    /// The most items one digest batch carries before the rest defer to the
-    /// brief.
     #[serde(default = "default_digest_max_items")]
     pub digest_max_items: u32,
-    /// The most model judgments one tick may spend. When the cap is spent,
-    /// judgment falls back to the heuristic table — never to silence.
     #[serde(default = "default_model_calls_per_tick_cap")]
     pub model_calls_per_tick_cap: u32,
-    /// Whether the trust ladder moves kinds between autonomy rungs on the
-    /// user's feedback. The operator mandate still clamps everything.
     #[serde(default = "default_true")]
     pub trust_ladder_enabled: bool,
-    /// Whether the temporal predictor shapes delivery moments and predictions.
     #[serde(default = "default_true")]
     pub predictor_enabled: bool,
-    /// Whether the anomaly detector watches metric streams each tick.
     #[serde(default = "default_true")]
     pub anomaly_enabled: bool,
-    /// Whether routine mining offers recurring work as automations.
     #[serde(default = "default_true")]
     pub routine_mining_enabled: bool,
-    /// Whether unlabeled observations fold into the insight store.
     #[serde(default = "default_true")]
     pub insights_enabled: bool,
-    /// Monotonic policy version stamped onto mandates and cards.
     #[serde(default = "default_policy_version")]
     pub policy_version: u64,
-    /// Per-source admission table evaluated before deduplication.
     #[serde(default)]
     pub admission: Vec<AdmissionRule>,
 }
@@ -230,55 +192,35 @@ fn default_true() -> bool {
     true
 }
 
-/// What the gate decided about one signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateOutcome {
-    /// Pass to judgment. A card may come of it.
     Admit,
-    /// Keep for the next brief. Not worth a card, not worth losing.
     Defer(DeferralReason),
-    /// Record and forget. The same news, or a kind the operator muted.
     Drop(DropReason),
 }
 
-/// Why a signal was kept for the brief instead of a card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeferralReason {
-    /// Below the severity the operator asked to be interrupted for.
     BelowFloor,
-    /// Another card about the same thing is already pending.
     DuplicatePending,
-    /// The user has been interrupted recently enough.
     MinGap,
-    /// The daily card budget is spent.
     DailyCap,
-    /// Inside quiet hours, and not urgent.
     QuietHours,
-    /// The learned sensitivity for this kind says speak less.
     Quieted,
-    /// Deferred by the source's admission table rule.
     Admission,
 }
 
-/// Why a signal was not even kept for the brief.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropReason {
-    /// The engine is paused at runtime.
     Paused,
-    /// The kind is muted by the operator or by learned sensitivity.
     Muted,
-    /// The same signature was delivered inside the dedup window.
     DuplicateRecent,
-    /// Dropped by the source's admission table rule.
     AdmissionDenied,
 }
 
-/// One admission attempt's full result, for the engine's accounting.
 #[derive(Debug, Clone)]
 pub struct GateDecision {
-    /// The outcome.
     pub outcome: GateOutcome,
-    /// The human-readable account, recorded with the signal.
     pub note: String,
 }
 
@@ -330,11 +272,6 @@ impl GateDecision {
     }
 }
 
-/// The gate, built from the configuration and the learned sensitivity.
-///
-/// The gate is stateless between calls: everything it needs to know about history —
-/// the day's count, the last delivery, the pending signatures, the recent signatures —
-/// is passed in. That is what makes it testable and what makes a crash cheap.
 pub struct GatePolicy<'a> {
     config: &'a ProactiveConfig,
     sensitivity: &'a SensitivityModel,
@@ -342,7 +279,6 @@ pub struct GatePolicy<'a> {
 }
 
 impl<'a> GatePolicy<'a> {
-    /// A gate for one tick.
     pub fn new(
         config: &'a ProactiveConfig,
         sensitivity: &'a SensitivityModel,
@@ -355,12 +291,6 @@ impl<'a> GatePolicy<'a> {
         }
     }
 
-    /// Decide about one signal.
-    ///
-    /// The checks run cheapest-first and every one of them is the restrictive
-    /// default: muted before duplicated, duplicated before capped, capped before
-    /// quiet. An urgent signal bypasses quiet hours and the severity floor but
-    /// nothing else — quiet hours make the agent considerate, not absent.
     pub fn decide(
         &self,
         signal: &Signal,
@@ -430,10 +360,6 @@ impl<'a> GatePolicy<'a> {
         GateDecision::admit()
     }
 
-    /// Whether `now` sits inside the configured quiet window.
-    ///
-    /// The window may cross midnight (`22:00`–`08:00`), which is the common case
-    /// and the one a naive comparison gets wrong.
     pub fn in_quiet_hours(&self, now: chrono::DateTime<chrono::Local>) -> bool {
         let (Some(start), Some(end)) = (
             self.config.quiet_start.as_deref(),
@@ -453,7 +379,6 @@ impl<'a> GatePolicy<'a> {
     }
 }
 
-/// Parse `HH:MM` into minutes from midnight, refusing everything else.
 pub fn parse_hhmm(value: &str) -> Option<u32> {
     let (hours, minutes) = value.split_once(':')?;
     let hours: u32 = hours.trim().parse().ok()?;
@@ -623,7 +548,6 @@ mod tests {
 
     #[test]
     fn advanced_config_fields_have_serde_defaults() {
-        // A config written before the advanced fields existed still parses.
         let legacy = serde_json::json!({
             "enabled": true,
             "tick_seconds": 20,
@@ -688,11 +612,9 @@ mod tests {
         let sens = SensitivityModel::default();
         let gate = GatePolicy::new(&cfg, &sens, false);
 
-        // No source_id -> unchanged
         let plain = gate.decide(&signal(Severity::Notable), at(14, 0), 0, None, &[], &[]);
         assert_eq!(plain.outcome, GateOutcome::Admit);
 
-        // Explicit github -> Admit
         let gh_explicit = signal(Severity::Notable)
             .with_source_id("github")
             .with_strength(Strength::Explicit);
@@ -702,7 +624,6 @@ mod tests {
             GateOutcome::Admit
         );
 
-        // Inferred github -> Drop(AdmissionDenied)
         let gh_inferred = signal(Severity::Notable)
             .with_source_id("github")
             .with_strength(Strength::Inferred);
@@ -712,7 +633,6 @@ mod tests {
             GateOutcome::Drop(DropReason::AdmissionDenied)
         );
 
-        // Inferred ci -> Defer(Admission)
         let ci_inferred = signal(Severity::Notable)
             .with_source_id("ci")
             .with_strength(Strength::Inferred);
@@ -722,7 +642,6 @@ mod tests {
             GateOutcome::Defer(DeferralReason::Admission)
         );
 
-        // Serde defaults for AdmissionRule
         let parsed: AdmissionRule =
             serde_json::from_value(serde_json::json!({"id": "a", "source_id": "github"}))
                 .expect("parses minimal admission rule");

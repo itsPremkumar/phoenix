@@ -1,27 +1,8 @@
-//! Bounded, inert MCP server guidance shared by the active TUI transports.
-//!
-//! The legacy client pool and aggregating stdio proxy were removed in Phase 0.
-//! Client/session authority stays in the existing TUI MCP pool; native server
-//! mode uses its shared Rust tool registry through `serve --mcp`.
-
 use serde_json::Value;
 
-/// Upper bound, in bytes, on the `instructions` an MCP server may supply at
-/// `initialize`. Longer guidance is cut on a character boundary and ends with
-/// [`SERVER_INSTRUCTIONS_TRUNCATED_MARKER`].
 pub const MAX_SERVER_INSTRUCTIONS_BYTES: usize = 4096;
-/// Appended to guidance cut at [`MAX_SERVER_INSTRUCTIONS_BYTES`].
 pub const SERVER_INSTRUCTIONS_TRUNCATED_MARKER: &str = "\n[truncated]";
 
-/// Normalize the optional `instructions` string of an MCP `initialize` result.
-///
-/// The spec defines it as free-form usage guidance from the server. It is
-/// third-party text, so it is kept only in a bounded, inert form: a non-string
-/// value is ignored (with a debug log) rather than failing the handshake,
-/// control and bidirectional-override characters other than newline and tab
-/// are dropped, surrounding whitespace is trimmed, empty guidance becomes
-/// `None`, and anything past [`MAX_SERVER_INSTRUCTIONS_BYTES`] is truncated
-/// with an explicit marker.
 #[must_use]
 pub fn sanitize_server_instructions(server_name: &str, value: Option<&Value>) -> Option<String> {
     let raw = match value? {

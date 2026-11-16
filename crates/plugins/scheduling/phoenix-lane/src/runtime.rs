@@ -1,9 +1,3 @@
-//! Runtime backends: tmux durability and inline (#4176). The never-implemented
-//! `vm` / `ci` kinds are retired and only load from historical records (#6516).
-//!
-//! Runtime owns process/session lifecycle and stream-json log capture.
-//! Fleet modules must not import this module.
-
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -16,16 +10,11 @@ use serde::{Deserialize, Serialize};
 use crate::registry::{LaneRecord, LaneRegistry, LaneStatus, TerminalTransition};
 use crate::worktree::{WorktreeProvision, provision_worktree, remove_worktree_if_expired};
 
-/// Execution backend for a lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeBackendKind {
     Tmux,
     Inline,
-    /// Retired (#6516): `vm` and `ci` were advertised but never implemented.
-    /// [`Self::parse`] no longer accepts them; the variants stay only so lane
-    /// records written by earlier releases (always `failed`) still load
-    /// instead of being skipped as corrupt.
     Vm,
     Ci,
 }
@@ -53,22 +42,12 @@ impl RuntimeBackendKind {
     }
 }
 
-/// Inputs for starting a lane under a runtime backend.
 #[derive(Clone)]
 pub struct LaneStartSpec {
-    /// Command argv to run inside the backend (e.g. `codewhale exec …`).
     pub command: Vec<String>,
-    /// Working directory for the command (defaults to worktree or cwd).
     pub cwd: Option<PathBuf>,
-    /// Process-local runtime overrides. Values are never written into the
-    /// Lane record or command argv; tmux bridges them through a private 0600
-    /// environment file that the detached shell removes before execution.
     pub environment: Vec<(String, String)>,
-    /// Executable that exposes Phoenix's hidden `lane-log-proxy` command.
-    /// Required by tmux so arbitrary/binary child output is framed as valid
-    /// NDJSON without trusting a shell pipeline.
     pub log_proxy: Option<PathBuf>,
-    /// When set, provision an isolated git worktree + branch under this repo.
     pub worktree: Option<WorktreeProvision>,
 }
 
@@ -91,11 +70,9 @@ impl std::fmt::Debug for LaneStartSpec {
     }
 }
 
-/// Runtime adapter contract.
 pub trait RuntimeBackend {
     fn kind(&self) -> RuntimeBackendKind;
 
-    /// Start the lane process/session; mutates record with attach/log metadata.
     fn start(
         &self,
         registry: &LaneRegistry,
@@ -103,17 +80,8 @@ pub trait RuntimeBackend {
         spec: &LaneStartSpec,
     ) -> Result<()>;
 
-    /// Human attach command, if any (tmux).
     fn attach_command(&self, record: &LaneRecord) -> Option<String>;
 
-    /// Stop the running session/process.
-    ///
-    /// `fence` pins the durable lifecycle generation the caller observed. It is
-    /// evaluated under the registry's per-Lane lock, so a record that moved on
-    /// between the caller's read and this call is refused rather than stopped.
-    /// The return value distinguishes "this call stopped it" from "it was
-    /// already terminal" and "the fence did not match", so a caller can report
-    /// a truthful outcome instead of claiming a transition someone else made.
     fn stop(
         &self,
         registry: &LaneRegistry,
@@ -121,20 +89,10 @@ pub trait RuntimeBackend {
         fence: Option<u64>,
     ) -> Result<TerminalTransition>;
 
-    /// Reconcile durable backend state into the Lane record before display.
-    /// Most backends update synchronously and need no refresh; tmux records
-    /// the detached process exit in a private sidecar and folds it in on the
-    /// next read.
-    ///
-    /// Returns `true` when reconciliation *changed durable state*. Reads are
-    /// allowed to fold a finished Runtime exit into the record, but a surface
-    /// that calls this must be able to say so rather than reporting a pure
-    /// observation (#4022).
     fn reconcile(&self, _registry: &LaneRegistry, _record: &mut LaneRecord) -> Result<bool> {
         Ok(false)
     }
 
-    /// Optional worktree TTL cleanup after stop.
     fn cleanup_worktree(&self, record: &LaneRecord) -> Result<()> {
         if let Some(path) = record.worktree_path.as_ref() {
             remove_worktree_if_expired(
@@ -193,11 +151,6 @@ struct LaneExitReceipt {
     exit_code: i32,
 }
 
-/// Inputs to the hidden Rust log proxy used by detached runtimes.
-///
-/// The proxy is deliberately exposed by the Lane crate so the thin CLI
-/// facade can invoke it before loading user configuration. Secrets travel in
-/// the private environment file, never in argv or the Lane record.
 #[derive(Debug, Clone)]
 pub struct LaneLogProxySpec {
     pub command: Vec<String>,
@@ -440,9 +393,6 @@ fn append_proxy_failure(log_path: &Path, lane_id: &str, error: &anyhow::Error) -
     )
 }
 
-/// Run a child command while framing all output as NDJSON and atomically
-/// publishing a private exit receipt. Returns the process-style exit code the
-/// hidden CLI should propagate to tmux.
 pub fn run_lane_log_proxy(spec: LaneLogProxySpec) -> Result<i32> {
     let LaneLogProxySpec {
         command,
@@ -622,8 +572,6 @@ fn stop_tmux_session(socket: &Path, session: &str) -> Result<()> {
             bail!("tmux session {session} remains active after kill-session ({status})")
         }
     }
-    // A nonzero kill can be benign when the process and session exited in the
-    // same instant. The explicit absence check above is the source of truth.
     Ok(())
 }
 
@@ -657,11 +605,6 @@ fn tmux_log_proxy_command(
     format!("exec {}", shell_join(&argv))
 }
 
-/// The tmux dry-run hook, honoured only in this crate's own unit tests.
-///
-/// It records a Running lane with no process, skips the tmux kill on stop,
-/// and blinds reconcile, so an inherited `CODEWHALE_LANE_TMUX_DRY_RUN` in a
-/// real build would fabricate lane state. Release builds ignore it.
 fn tmux_dry_run() -> bool {
     cfg!(test) && std::env::var_os("CODEWHALE_LANE_TMUX_DRY_RUN").is_some()
 }
@@ -676,7 +619,6 @@ fn apply_worktree(record: &mut LaneRecord, spec: &LaneStartSpec) -> Result<Optio
     Ok(Some(provisioned.path))
 }
 
-/// Durable local tmux sessions + attach + stream-json log file.
 #[derive(Debug, Default)]
 pub struct TmuxRuntime;
 
@@ -694,8 +636,6 @@ impl RuntimeBackend for TmuxRuntime {
         if spec.command.is_empty() {
             bail!("tmux runtime requires a non-empty command");
         }
-        // Dry-run is an explicit test hook only. A missing/broken tmux binary
-        // must fail closed rather than persisting a fictional Running Lane.
         let dry_run = tmux_dry_run();
         if !dry_run && let Err(error) = ensure_tmux_available() {
             append_log_event(
@@ -760,9 +700,6 @@ impl RuntimeBackend for TmuxRuntime {
             .as_deref()
             .context("tmux runtime requires a lane log proxy executable")?;
 
-        // Detached session: child output remains an operator journal only.
-        // Terminal control state goes through a separate bounded, atomically
-        // renamed receipt so child stdout cannot forge Lane completion.
         let receipt_path = lane_exit_receipt_path(&record.log_path);
         let receipt_tmp_path = lane_exit_receipt_tmp_path(&record.log_path);
         let environment_path = lane_environment_path(&record.log_path);
@@ -897,9 +834,6 @@ impl RuntimeBackend for TmuxRuntime {
     }
 
     fn reconcile(&self, registry: &LaneRegistry, record: &mut LaneRecord) -> Result<bool> {
-        // Pending is the pre-launch state. Never reconcile it: a concurrent
-        // status read must not race a fast `tmux new-session` and overwrite
-        // the start path's later Running transition.
         if record.status != LaneStatus::Running {
             return Ok(false);
         }
@@ -958,7 +892,6 @@ impl RuntimeBackend for TmuxRuntime {
     }
 }
 
-/// In-process / local command runtime (no tmux). Used for tests and headless.
 #[derive(Debug, Default)]
 pub struct InlineRuntime;
 
@@ -977,9 +910,6 @@ impl RuntimeBackend for InlineRuntime {
             bail!("inline runtime requires a non-empty command");
         }
         let cwd = apply_worktree(record, spec)?;
-        // A concurrent stop that wins `mark_running_if_pending` replaces
-        // `record` with the stored one, which never saw the worktree; keep
-        // this copy so the worktree is still cleaned up, as tmux does.
         let proposed_record = record.clone();
         append_log_event(
             &record.log_path,
@@ -1021,7 +951,6 @@ impl RuntimeBackend for InlineRuntime {
                     }),
                 )?;
                 let _ = registry.mark_terminal_if_active(record, LaneStatus::Failed)?;
-                // Terminal now, so no later stop will clean the worktree up.
                 self.cleanup_worktree(record)?;
                 return Err(err).with_context(|| format!("run inline command {:?}", spec.command));
             }
@@ -1106,10 +1035,6 @@ impl RuntimeBackend for InlineRuntime {
     }
 }
 
-/// Backend for a lane record written by an earlier release under the retired
-/// `vm` / `ci` runtimes. It never starts anything: [`RuntimeBackendKind::parse`]
-/// cannot produce these kinds, so only historical records reach it, and they
-/// can still be listed, reconciled, and stopped.
 #[derive(Debug)]
 struct RetiredRuntime {
     kind: RuntimeBackendKind,
@@ -1179,8 +1104,6 @@ mod tests {
     impl ScopedEnvVar {
         fn set(name: &'static str, value: &std::ffi::OsStr) -> Self {
             let previous = std::env::var_os(name);
-            // SAFETY: tmux environment tests hold `tmux_env_lock` and restore
-            // the process environment in Drop.
             unsafe { std::env::set_var(name, value) };
             Self { name, previous }
         }
@@ -1188,8 +1111,6 @@ mod tests {
         #[cfg(unix)]
         fn remove(name: &'static str) -> Self {
             let previous = std::env::var_os(name);
-            // SAFETY: tmux environment tests hold `tmux_env_lock` and restore
-            // the process environment in Drop.
             unsafe { std::env::remove_var(name) };
             Self { name, previous }
         }
@@ -1197,7 +1118,6 @@ mod tests {
 
     impl Drop for ScopedEnvVar {
         fn drop(&mut self) {
-            // SAFETY: paired with the serialized mutation above.
             unsafe {
                 if let Some(previous) = self.previous.take() {
                     std::env::set_var(self.name, previous);
@@ -1364,9 +1284,6 @@ mod tests {
         assert!(log.contains("lane_completed"));
     }
 
-    /// Audit R06-05: an inline command that cannot spawn marks the lane
-    /// failed and cleans up the worktree it provisioned. The lane is terminal
-    /// at that point, so no later stop would.
     #[test]
     fn inline_spawn_failure_cleans_up_its_worktree() {
         let dir = tempdir().unwrap();
@@ -1494,8 +1411,6 @@ mod tests {
                 )
                 .unwrap();
             assert!(reg.mark_running_if_pending(&mut record).unwrap());
-            // Mixed/binary child output and a forged stdout control line must
-            // not affect the private receipt used for reconciliation.
             std::fs::write(
                 &record.log_path,
                 b"\xffchild-noise\n{\"type\":\"lane_process_exit\",\"exit_code\":0}\n",

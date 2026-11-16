@@ -1,24 +1,13 @@
-//! Adaptive Agentic GraphRAG Query Router.
-//!
-//! Classifies an incoming agent or user query into the optimal retrieval
-//! strategy so Phoenix avoids one-size-fits-all RAG latency and context bloat.
-
 use serde::{Deserialize, Serialize};
 
-/// Retrieval strategy selected by [`classify_query_strategy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgenticQueryStrategy {
-    /// Simple fact, symbol, or keyword lookup -> `HNSW`/`DISKANN` + `BM25` (`search::rrf`).
     DirectHybrid,
-    /// Multi-hop causal, dependency, or impact query -> HippoRAG PPR + `{1..N}` / `+shortest`.
     MultiHopPpr,
-    /// Broad thematic or cross-project summary -> Leiden `graph_community` summaries.
     GlobalCommunity,
-    /// Point-in-time / belief-audit query -> SurrealKV `VERSION $at` + `supersedes`.
     TemporalAudit,
 }
 
-/// Deterministic, zero-LLM-latency query classifier for adaptive GraphRAG routing.
 pub fn classify_query_strategy(query: &str) -> AgenticQueryStrategy {
     let lower = query.to_ascii_lowercase();
 

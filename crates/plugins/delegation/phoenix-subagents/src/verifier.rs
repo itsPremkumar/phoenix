@@ -1,18 +1,3 @@
-//! Verification: the independent gate between "the executor returned" and "the
-//! result is promoted to `completed`".
-//!
-//! The platform document's rule is explicit: *independent, evidence-based
-//! review; no unverified completion promotion*. A verifier sees the request, the
-//! resolved spec and the raw result, and either approves or refuses with named
-//! reasons. Verification never rewrites the result — it only promotes or
-//! refuses.
-//!
-//! Three reusable verifiers ship here: [`EvidenceVerifier`] (the answer exists,
-//! is not a bare refusal, and respects the preset's citation guidelines),
-//! [`OutputSchemaVerifier`] (the structured output satisfies the run's schema),
-//! and [`VerifierChain`] (all verifiers must approve). A run with no verifier
-//! configured promotes directly.
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,21 +5,15 @@ use serde_json::Value;
 use crate::error::SubagentResult;
 use crate::spawn::{ChildContext, ChildResult};
 
-/// What a verifier concluded about one result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Verdict {
-    /// Whether the result may be promoted to `completed`.
     pub approved: bool,
-    /// A 0.0–1.0 confidence score the verifier assigns; advisory, never a gate
-    /// by itself (relevance is not truth).
     pub score: f64,
-    /// The named reasons behind the verdict, human-readable.
     pub reasons: Vec<String>,
 }
 
 impl Verdict {
-    /// An approving verdict with reasons.
     pub fn approve(reasons: Vec<String>) -> Self {
         Self {
             approved: true,
@@ -43,7 +22,6 @@ impl Verdict {
         }
     }
 
-    /// A refusing verdict with reasons.
     pub fn refuse(reasons: Vec<String>) -> Self {
         Self {
             approved: false,
@@ -53,41 +31,32 @@ impl Verdict {
     }
 }
 
-/// The input one verifier receives: everything the run knows, read-only.
 #[derive(Debug, Clone)]
 pub struct VerifyInput<'a> {
     pub ctx: &'a ChildContext,
     pub result: &'a ChildResult,
 }
 
-/// The verifier port. Implementations must be deterministic and side-effect
-/// free: verification judges, it never mutates.
 #[async_trait]
 pub trait SubagentVerifier: Send + Sync {
     async fn verify(&self, input: &VerifyInput<'_>) -> SubagentResult<Verdict>;
 
-    /// The verifier's stable short name.
     fn verifier_name(&self) -> &str {
         "verifier"
     }
 }
 
-/// The baseline evidence check: the answer is non-empty, is not a bare
-/// apology/refusal, and — when the preset contributes citation guidelines —
-/// the answer either cites sources or says plainly that none were found.
 pub struct EvidenceVerifier {
     require_citations: bool,
 }
 
 impl EvidenceVerifier {
-    /// The strict form: citation guidelines are enforced when present.
     pub fn strict() -> Self {
         Self {
             require_citations: true,
         }
     }
 
-    /// The lenient form: only the baseline checks run.
     pub fn lenient() -> Self {
         Self {
             require_citations: false,
@@ -153,15 +122,9 @@ impl SubagentVerifier for EvidenceVerifier {
     }
 }
 
-/// The structured-output check: when the run declared an `output_schema`, the
-/// child's structured result must satisfy its `type`, `required` and `enum`
-/// constraints. This is a deliberately small JSON-Schema subset — the one the
-/// platform's tool schemas already use — not a full validator.
 pub struct OutputSchemaVerifier;
 
 impl OutputSchemaVerifier {
-    /// Validate one value against the small schema subset. `path` names the
-    /// position for the refusal message.
     pub fn validate(schema: &Value, value: &Value, path: &str, reasons: &mut Vec<String>) {
         let schema_type = schema.get("type").and_then(Value::as_str);
         let matches_type = match schema_type {
@@ -249,28 +212,22 @@ impl SubagentVerifier for OutputSchemaVerifier {
     }
 }
 
-/// The chain: every verifier in order must approve; the first refusal ends the
-/// gate and carries all reasons collected so far.
 #[derive(Clone)]
 pub struct VerifierChain {
     verifiers: Vec<std::sync::Arc<dyn SubagentVerifier>>,
 }
 
 impl VerifierChain {
-    /// An empty chain: nothing is verified, every result promotes.
     pub fn empty() -> Self {
         Self {
             verifiers: Vec::new(),
         }
     }
 
-    /// Whether the chain holds any verifier.
     pub fn is_empty(&self) -> bool {
         self.verifiers.is_empty()
     }
 
-    /// Stable verifier IDs in evaluation order, used for diagnostics and
-    /// plugin inventory without exposing mutable chain internals.
     pub fn verifier_names(&self) -> Vec<&str> {
         self.verifiers
             .iter()
@@ -278,20 +235,16 @@ impl VerifierChain {
             .collect()
     }
 
-    /// Append a verifier.
     pub fn push(&mut self, verifier: Box<dyn SubagentVerifier>) {
         self.verifiers.push(std::sync::Arc::from(verifier));
     }
 
-    /// Return a chain that runs this chain first, followed by one contributed
-    /// verifier. Shared verifier instances remain alive for in-flight runs.
     pub fn with_appended(&self, verifier: Box<dyn SubagentVerifier>) -> Self {
         let mut chain = self.clone();
         chain.verifiers.push(std::sync::Arc::from(verifier));
         chain
     }
 
-    /// Shared-instance form used by lifecycle-managed plugins.
     pub fn with_appended_shared(&self, verifier: std::sync::Arc<dyn SubagentVerifier>) -> Self {
         let mut chain = self.clone();
         chain.verifiers.push(verifier);

@@ -1,5 +1,3 @@
-//! Knowledge Graph with Multi-Source Claim Extraction & Contradiction Detection.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -41,7 +39,7 @@ pub struct KnowledgeClaim {
     pub subject_entity_id: String,
     pub predicate: String,
     pub object_value: String,
-    pub confidence: f32, // 0.0 - 1.0
+    pub confidence: f32,
     pub source_url: String,
     pub source_name: String,
     pub extraction_method: String,
@@ -54,7 +52,7 @@ pub struct KnowledgeClaim {
 pub struct KnowledgeGraphManager {
     entities: HashMap<String, KnowledgeEntity>,
     claims: HashMap<String, KnowledgeClaim>,
-    entity_claims: HashMap<String, Vec<String>>, // entity_id -> claim_ids
+    entity_claims: HashMap<String, Vec<String>>,
 }
 
 impl KnowledgeGraphManager {
@@ -62,7 +60,6 @@ impl KnowledgeGraphManager {
         Self::default()
     }
 
-    /// Registers or updates an entity.
     pub fn upsert_entity(&mut self, entity: KnowledgeEntity) {
         self.entities.insert(entity.id.clone(), entity);
     }
@@ -119,7 +116,6 @@ impl KnowledgeGraphManager {
         self.claims.len()
     }
 
-    /// Records a factual claim with provenance, evaluating for potential contradictions.
     pub fn record_claim(
         &mut self,
         subject_entity_id: impl Into<String>,
@@ -139,17 +135,14 @@ impl KnowledgeGraphManager {
         let mut status = VerificationStatus::Unverified;
         let mut contradiction_notes = None;
 
-        // Check for existing claims with same subject + predicate
         if let Some(existing_claim_ids) = self.entity_claims.get(&sub_id) {
             for existing_id in existing_claim_ids {
                 if let Some(existing) = self.claims.get_mut(existing_id) {
                     if existing.predicate == pred {
                         if existing.object_value.to_lowercase() == val.to_lowercase() {
-                            // Multiple sources agree -> Verified!
                             existing.status = VerificationStatus::Verified;
                             status = VerificationStatus::Verified;
                         } else {
-                            // Conflict detected!
                             existing.status = VerificationStatus::Contradicted;
                             status = VerificationStatus::Contradicted;
                             let note = format!(
@@ -187,7 +180,6 @@ impl KnowledgeGraphManager {
         claim_id
     }
 
-    /// Retrieves all claims for an entity with their verification status.
     pub fn get_claims_for_entity(&self, entity_id: &str) -> Vec<&KnowledgeClaim> {
         self.entity_claims
             .get(entity_id)
@@ -195,7 +187,6 @@ impl KnowledgeGraphManager {
             .unwrap_or_default()
     }
 
-    /// Returns all claims currently in a Contradicted state requiring human attention or investigation.
     pub fn get_contradicted_claims(&self) -> Vec<&KnowledgeClaim> {
         self.claims
             .values()
@@ -212,7 +203,6 @@ mod tests {
     fn test_claim_verification_and_contradiction() {
         let mut kg = KnowledgeGraphManager::new();
 
-        // 1. First claim: Company Alpha pricing is $99
         let c1 = kg.record_claim(
             "comp-alpha",
             "price",
@@ -226,7 +216,6 @@ mod tests {
             VerificationStatus::Unverified
         );
 
-        // 2. Second claim from blog: Company Alpha pricing is $49 (Conflicting!)
         let c2 = kg.record_claim(
             "comp-alpha",
             "price",
@@ -236,7 +225,6 @@ mod tests {
             "TechBlog",
         );
 
-        // Both should now be marked Contradicted!
         assert_eq!(
             kg.claims.get(&c1).unwrap().status,
             VerificationStatus::Contradicted

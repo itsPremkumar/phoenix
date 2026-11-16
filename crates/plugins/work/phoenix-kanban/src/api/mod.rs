@@ -1,5 +1,3 @@
-//! HTTP API for Kanban plugin.
-
 pub mod handlers;
 pub mod router;
 

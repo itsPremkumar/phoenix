@@ -1,38 +1,12 @@
-//! Pure routing decisions for the Responses wire dialect (#2059).
-//!
-//! Dialect selection is deliberately config-first, with a narrow
-//! error-based fallback, never a model-name list: routing reasoning models
-//! by name already broke twice here (a new model id silently bypasses the
-//! list and the request goes to the wrong endpoint). The rule this module
-//! implements is:
-//!
-//! 1. An explicit `wire_dialect` in the provider section wins outright.
-//! 2. Otherwise the official OpenAI host resolves to `Auto`, which starts on
-//!    Chat Completions and moves to Responses only when the endpoint refuses
-//!    the request there (see [`is_dialect_rejection`]).
-//! 3. Every other endpoint stays on Chat, which is what all existing
-//!    OpenAI-compatible providers expect.
-
 use super::error::ProviderError;
 
-/// Base path of the Chat Completions endpoint this provider posts to.
 const CHAT_SUFFIX: &str = "/chat/completions";
 
-/// Derive the Responses endpoint from the URL this provider posts to.
-///
-/// Handles the shapes a configured `base_url` actually takes:
-/// - a full Chat Completions URL (`.../v1/chat/completions`),
-/// - a legacy completions URL (`.../v1/completions`),
-/// - a version-root base (`.../v1`).
-///
-/// Returns `None` for any other shape, so an unrecognised endpoint stays on
-/// Chat instead of being rewritten into a guess.
 pub(crate) fn responses_url(chat_url: &str) -> Option<String> {
     let trimmed = chat_url.trim();
     if trimmed.is_empty() {
         return None;
     }
-    // A trailing slash would defeat suffix matching.
     let url = trimmed.strip_suffix('/').unwrap_or(trimmed);
     if let Some(base) = url.strip_suffix(CHAT_SUFFIX) {
         return non_empty_base(base).map(|b| format!("{b}/responses"));
@@ -50,10 +24,6 @@ fn non_empty_base(base: &str) -> Option<&str> {
     if base.is_empty() { None } else { Some(base) }
 }
 
-/// Endpoint-shaped phrases that mean "this URL does not speak that dialect".
-///
-/// Deliberately narrow: a plain validation error on a supported endpoint must
-/// NOT trigger a dialect switch, or every bad request would be retried twice.
 const DIALECT_REJECTION_NEEDLES: &[&str] = &[
     "unknown url",
     "unknown endpoint",
@@ -69,12 +39,6 @@ const DIALECT_REJECTION_NEEDLES: &[&str] = &[
     "please use v1/responses",
 ];
 
-/// True when a failure means the endpoint does not accept this dialect, so
-/// exactly one attempt on the other dialect is worth making.
-///
-/// A 404 is the unambiguous signal (the route does not exist there); 400/422
-/// need an endpoint-shaped message because a plain validation error means the
-/// route exists and the request was wrong.
 pub(crate) fn is_dialect_rejection(status: u16, message: &str) -> bool {
     if status == 404 {
         return true;
@@ -86,9 +50,6 @@ pub(crate) fn is_dialect_rejection(status: u16, message: &str) -> bool {
     DIALECT_REJECTION_NEEDLES.iter().any(|n| lower.contains(n))
 }
 
-/// [`is_dialect_rejection`] over a provider error, if it carries an HTTP
-/// status at all. Transport errors, timeouts and rate limits never count:
-/// they say nothing about which dialect the endpoint speaks.
 pub(crate) fn is_dialect_rejection_error(err: &ProviderError) -> bool {
     match err {
         ProviderError::ApiError {

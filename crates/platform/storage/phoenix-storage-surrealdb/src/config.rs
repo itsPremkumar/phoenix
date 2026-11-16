@@ -1,20 +1,7 @@
-//! How Phoenix reaches its database.
-//!
-//! SurrealDB can be reached three ways, and Phoenix supports all three because the
-//! right one depends on how the installation is deployed.
-//!
-//! | Deployment | Endpoint | Notes |
-//! |---|---|---|
-//! | A single process that owns the data | `Local` | The `SurrealKV` engine, pure Rust, no C compiler. One process, one directory |
-//! | A local server with several Phoenix processes | `Remote` | `ws://` on loopback. Phoenix's CLI commands and the server then share one datastore |
-//! | A test | `Memory` | Nothing is written to disk |
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// Canonical persisted-connection settings, shared with application configuration.
-/// Storage never imports the application configuration or a service crate.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DatabaseSettings {
@@ -25,7 +12,6 @@ pub struct DatabaseSettings {
     pub password: Option<String>,
     pub path: Option<String>,
     pub endpoint: Option<String>,
-    /// Bounded RAM cache (in MB) for `DISKANN` vector indexes on local hardware.
     #[serde(default)]
     pub diskann_cache_size_mb: Option<usize>,
 }
@@ -58,25 +44,6 @@ impl std::fmt::Debug for DatabaseSettings {
 }
 
 impl DatabaseSettings {
-    /// Apply the `PHOENIX_SURREAL_*` environment overrides.
-    ///
-    /// This is what makes a container or a hosted installation configurable without
-    /// editing TOML: the deployment sets the environment and Phoenix connects to that
-    /// datastore. Each variable overrides the matching key in `[database.surreal]`:
-    ///
-    /// | Variable | Key |
-    /// |---|---|
-    /// | `PHOENIX_SURREAL_ENDPOINT` | `endpoint` (`ws://` or `wss://`) |
-    /// | `PHOENIX_SURREAL_PATH` | `path` (an embedded datastore directory) |
-    /// | `PHOENIX_SURREAL_NAMESPACE` | `namespace` |
-    /// | `PHOENIX_SURREAL_DATABASE` | `database` |
-    /// | `PHOENIX_SURREAL_USERNAME` | `username` |
-    /// | `PHOENIX_SURREAL_PASSWORD` | `password` (a literal or a reference) |
-    ///
-    /// A location variable replaces the configured location completely: setting
-    /// `PHOENIX_SURREAL_ENDPOINT` clears a configured `path`, and the other way round,
-    /// so the two can never disagree. Setting both at once is refused rather than
-    /// resolved by precedence, because a deployment that does both meant one of them.
     pub fn apply_env_overrides(&mut self) -> Result<(), String> {
         let endpoint = non_empty_var("PHOENIX_SURREAL_ENDPOINT");
         let path = non_empty_var("PHOENIX_SURREAL_PATH");
@@ -109,11 +76,6 @@ impl DatabaseSettings {
         Ok(())
     }
 
-    /// Resolve `env:NAME`, `$NAME`, `${NAME}` and `file:/path` references in the
-    /// credentials, so a configuration file never has to hold a SurrealDB password.
-    ///
-    /// The rules match the rest of Phoenix's configuration: an unresolved environment
-    /// reference is an error, not an empty password, and a plain value is a literal.
     pub fn resolve_credentials(&mut self) -> Result<(), String> {
         if let Some(username) = self.username.as_deref() {
             self.username = Some(
@@ -130,8 +92,6 @@ impl DatabaseSettings {
         Ok(())
     }
 
-    /// Resolve local paths against the configuration directory before startup.
-    /// This does not open, create, migrate, or otherwise modify the datastore.
     pub fn resolve_relative_to(&mut self, base: &std::path::Path) -> Result<(), String> {
         if self
             .path
@@ -159,20 +119,14 @@ impl DatabaseSettings {
     }
 }
 
-/// Where the database is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SurrealEndpoint {
-    /// In memory. Nothing survives the process, and nothing touches the disk.
     Memory,
-    /// A local directory owned by the `SurrealKV` engine. Pure Rust.
     Local {
-        /// The directory the datastore lives in.
         path: PathBuf,
     },
-    /// A SurrealDB server. Phoenix talks to it over WebSocket.
     Remote {
-        /// The server URL, for example `ws://127.0.0.1:8000`.
         url: String,
     },
 }
@@ -186,7 +140,6 @@ impl Default for SurrealEndpoint {
 }
 
 impl SurrealEndpoint {
-    /// The endpoint string the `any` engine understands.
     pub fn as_url(&self) -> String {
         match self {
             Self::Memory => "memory".to_string(),
@@ -196,21 +149,15 @@ impl SurrealEndpoint {
     }
 }
 
-/// Everything Phoenix needs to open its database.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SurrealConfig {
-    /// Where the database is.
     pub endpoint: SurrealEndpoint,
-    /// The namespace. Phoenix uses one namespace per installation.
     #[serde(default = "default_namespace")]
     pub namespace: String,
-    /// The database inside the namespace. Phoenix uses one database per installation.
     #[serde(default = "default_database")]
     pub database: String,
-    /// The user to sign in as. `root` owns the schema.
     #[serde(default)]
     pub username: Option<String>,
-    /// The password to sign in with. Never written to the log.
     #[serde(default, skip_serializing)]
     pub password: Option<String>,
 }
@@ -227,7 +174,6 @@ impl std::fmt::Debug for SurrealConfig {
     }
 }
 
-/// Read an environment variable, treating an empty value as unset.
 fn non_empty_var(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -235,11 +181,6 @@ fn non_empty_var(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Expand one configuration reference.
-///
-/// `env:NAME`, `$NAME` and `${NAME}` read the environment variable; `file:/path`
-/// reads a file and trims it. Anything else is a literal. An unset variable is
-/// refused instead of silently becoming an empty credential.
 fn resolve_reference(raw: &str) -> Result<String, String> {
     let reference = raw.trim();
     let variable = reference
@@ -295,7 +236,6 @@ impl Default for SurrealConfig {
 }
 
 impl SurrealConfig {
-    /// Build the same validated connection configuration for every entry point.
     pub fn from_settings(settings: &DatabaseSettings) -> Result<Self, String> {
         for (name, raw) in [
             ("namespace", &settings.namespace),
@@ -457,7 +397,6 @@ mod tests {
         };
         settings.apply_env_overrides().expect("the overrides apply");
 
-        // The endpoint replaces the configured directory instead of conflicting with it.
         assert_eq!(settings.path, None);
         assert_eq!(settings.endpoint.as_deref(), Some("ws://127.0.0.1:8000"));
         assert_eq!(settings.namespace, "test-ns");
@@ -471,8 +410,6 @@ mod tests {
             }
         );
 
-        // Both environment locations at once are a configuration mistake, not a precedence
-        // puzzle.
         std::env::set_var("PHOENIX_SURREAL_PATH", "embedded.surrealdb");
         assert!(settings.apply_env_overrides().is_err());
         std::env::remove_var("PHOENIX_SURREAL_PATH");

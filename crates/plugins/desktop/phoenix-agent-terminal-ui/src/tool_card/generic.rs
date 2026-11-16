@@ -1,5 +1,3 @@
-//! Generic tool-panel rendering and count-only geometry share one preview traversal.
-
 use super::layout::{panel_content_width, RowOutput};
 use super::ToolCallCard;
 use crate::chat::Detail;
@@ -70,7 +68,6 @@ fn traverse(
     out.images(card.result.as_ref(), show_images, theme);
 }
 
-/// Preview the first three source lines, not the first three wrapped rows.
 fn fallback_preview(
     text: &str,
     expanded: bool,

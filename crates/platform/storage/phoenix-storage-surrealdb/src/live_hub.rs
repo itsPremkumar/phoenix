@@ -1,11 +1,3 @@
-//! SurrealDB 4.0 `LIVE SELECT` push hub for Bot Mode, Company OS, Projects, and Swarms.
-//!
-//! In `surrealdb 4.0.1`, `db.select(table).live()` wires the engine's internal
-//! `subscribe_live` notification stream on both embedded `kv-mem` / `kv-surrealkv`
-//! and remote `ws://` datastores, whereas `db.query("LIVE SELECT ... WHERE ...")`
-//! does not expose a public notification receiver. This module subscribes via
-//! `db.select(table).live()` and applies owner/scope/project/swarm filtering in Rust.
-
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -17,7 +9,6 @@ use tracing::{debug, warn};
 use crate::engine::SurrealEngine;
 use crate::error::{SurrealError, SurrealResult};
 
-/// Filter applied to live notifications before delivery to a bot or service.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveScopeFilter {
     #[serde(default)]
@@ -69,7 +60,6 @@ impl LiveScopeFilter {
     }
 }
 
-/// Action type emitted by a SurrealDB live query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LiveAction {
     Create,
@@ -77,7 +67,6 @@ pub enum LiveAction {
     Delete,
 }
 
-/// A filtered live record event pushed from SurrealDB to collaborating bots.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveRecordEvent {
     pub table: String,
@@ -85,8 +74,6 @@ pub struct LiveRecordEvent {
     pub record: Json,
 }
 
-/// Handle to a running `db.select(table).live()` subscription.
-/// Dropping the handle aborts the background forwarder and closes the stream.
 pub struct LiveSubscription {
     pub table: String,
     pub events: mpsc::Receiver<LiveRecordEvent>,
@@ -99,8 +86,6 @@ impl Drop for LiveSubscription {
     }
 }
 
-/// Multi-subscriber broadcast hub for one SurrealDB table.
-/// Allows multiple bots in a Company/Project/Swarm to share a single live query.
 pub struct SharedTableLiveHub {
     pub table: String,
     sender: broadcast::Sender<LiveRecordEvent>,
@@ -114,7 +99,6 @@ impl Drop for SharedTableLiveHub {
 }
 
 impl SharedTableLiveHub {
-    /// Open a shared `db.select(table).live()` stream fanning out to all subscribers.
     pub async fn start(
         engine: &SurrealEngine,
         table: impl Into<String>,
@@ -168,7 +152,6 @@ impl SharedTableLiveHub {
         })
     }
 
-    /// Subscribe to this table's live events, optionally filtered by owner/scope/project/swarm.
     pub fn subscribe(&self, filter: LiveScopeFilter) -> mpsc::Receiver<LiveRecordEvent> {
         let mut rx = self.sender.subscribe();
         let (tx, out) = mpsc::channel(128);
@@ -191,7 +174,6 @@ impl SharedTableLiveHub {
     }
 }
 
-/// Open a dedicated filtered `db.select(table).live()` subscription for a single consumer.
 pub async fn subscribe_table_live(
     engine: &SurrealEngine,
     table: impl Into<String>,
@@ -270,7 +252,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Create a project first to satisfy record<project> FK.
         engine
             .execute_with(
                 "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Alpha', status: 'active', created_at: time::now(), updated_at: time::now() };",
@@ -279,7 +260,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Write a handoff for another owner (must be filtered out) and for alice (must arrive).
         engine
             .execute_with(
                 "CREATE project_handoff:h_bob CONTENT { record_id: 'h_bob', owner_id: 'bob', project_id: project:p1, from_agent: 'bot1', to_agent: 'bot2', summary: 'ignore me', context: '{}', state: 'offered', created_at: time::now() };",
@@ -309,10 +289,6 @@ mod tests {
     }
 }
 
-/// Multi-table reactive watcher for Bot Mode, Company OS, Projects, and Swarms.
-/// Subscribes to `project_handoff`, `project_lock`, `project_conflict`,
-/// `memory_blackboard`, and `swarm_member` via `db.select(table).live()` and
-/// merges all filtered events into one `mpsc::Receiver<LiveRecordEvent>`.
 pub struct BotCollaborationWatcher {
     pub events: mpsc::Receiver<LiveRecordEvent>,
     _subs: Vec<LiveSubscription>,
@@ -336,7 +312,6 @@ impl BotCollaborationWatcher {
         "swarm_member",
     ];
 
-    /// Start watching all default collaboration tables for the given filter.
     pub async fn start(
         engine: &SurrealEngine,
         filter: LiveScopeFilter,
@@ -350,7 +325,6 @@ impl BotCollaborationWatcher {
             let mut sub = subscribe_table_live(engine, table, filter.clone(), 64).await?;
             let tx_clone = tx.clone();
             let mut rx = {
-                // Swap out the receiver so `LiveSubscription` stays alive for Drop cleanup.
                 let (_dummy_tx, dummy_rx) = mpsc::channel(1);
                 std::mem::replace(&mut sub.events, dummy_rx)
             };

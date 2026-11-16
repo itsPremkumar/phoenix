@@ -1,8 +1,3 @@
-//! Agent Service Implementation
-//!
-//! Core service for managing AI agent conversations, coordinating between
-//! LLM providers, context management, and data persistence.
-
 pub(crate) mod announcement_loop;
 pub(crate) mod background_tasks;
 pub(crate) mod boot_report;
@@ -15,7 +10,7 @@ pub(crate) mod compaction_stream;
 pub(crate) mod context;
 pub(crate) mod context_rows;
 pub(crate) mod work_status;
-#[allow(unused_imports)] // only used in test code
+#[allow(unused_imports)]
 pub(crate) use context::{format_editing_reminder, format_plan_reminder, plan_state_block};
 pub(crate) mod failure_window;
 pub(crate) mod fallback_suggest;

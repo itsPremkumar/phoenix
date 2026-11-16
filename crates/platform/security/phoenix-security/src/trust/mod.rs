@@ -1,25 +1,3 @@
-//! The trust perimeter.
-//!
-//! Everything a capability invocation must pass through lives here:
-//!
-//! * [`trust`] — trust classes, and the host policy that assigns them.
-//! * [`origin`] — the per-origin gate matrix, and the fold to `Forbidden`.
-//! * [`lease`] — the approval lease lifecycle, with its single-winner claim.
-//! * [`policy`] — standing approvals, per-capability overrides, auto-approval.
-//! * [`mode`] — the session permission modes, and how a mode folds into a decision.
-//! * [`messaging`] — the cross-session messaging policy.
-//! * [`evidence`] — sealed trusted requests, and the untrusted kind everybody can build.
-//! * [`actor`] — the exact actor binding a resume must match.
-//!
-//! The design follows one principle throughout: **unconfigured is not permitted.** An
-//! unknown capability is external and forbidden. An unknown origin entry is forbidden.
-//! An unknown request is untrusted. Every default is the restrictive one, so the cost of
-//! forgetting to configure something is a refusal, not a hole.
-//!
-//! A *mode* is the one exception to that rule, and it earns the exception by never
-//! widening a refusal: a mode may approve what the policy only asked about, but a
-//! denial is a denial in every mode.
-
 pub mod actor;
 pub mod evidence;
 pub mod lease;
@@ -50,29 +28,19 @@ pub use trust::{
     StagedPolicy, TrustChange, TrustDecision,
 };
 
-/// The decision on a dispatch, after trust and the gate matrix are folded together.
-///
-/// The order matters. Trust is checked first, then the origin matrix, then the standing
-/// approvals. A capability that is forbidden at an origin is forbidden regardless of
-/// whether somebody granted it a standing approval: a standing approval is permission to
-/// *ask*, not permission to bypass a prohibition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DispatchOutcome {
-    /// The dispatch may proceed.
     Allow {
         class: EffectiveTrustClass,
         requirement: GateRequirement,
     },
-    /// The dispatch must wait for a human.
     NeedsApproval {
         requirement: GateRequirement,
         reason: String,
     },
-    /// The dispatch is refused.
     Deny { reason: String },
 }
 
-/// The decision engine.
 pub struct Dispatcher {
     policy: HostTrustPolicy,
     matrix: OriginGateMatrix,
@@ -82,7 +50,6 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    /// Build a dispatcher.
     pub fn new(
         policy: HostTrustPolicy,
         matrix: OriginGateMatrix,
@@ -99,25 +66,18 @@ impl Dispatcher {
         }
     }
 
-    /// The host's trust policy.
     pub fn policy(&self) -> &HostTrustPolicy {
         &self.policy
     }
 
-    /// The gate matrix.
     pub fn matrix(&self) -> &OriginGateMatrix {
         &self.matrix
     }
 
-    /// The standing approvals.
     pub fn standing(&self) -> &PersistentApprovalPolicy {
         &self.standing
     }
 
-    /// Decide whether a dispatch may proceed.
-    ///
-    /// `fingerprint` identifies the exact call, so a standing approval can be pinned to
-    /// one command rather than to a whole capability.
     pub fn decide(
         &self,
         capability: &str,
@@ -244,7 +204,6 @@ mod tests {
 
     #[test]
     fn a_standing_approval_does_not_override_a_prohibition() {
-        // A standing approval is permission to *ask*, not permission to bypass a ban.
         let mut matrix = OriginGateMatrix::new();
         matrix.set("shell_exec", Origin::Automation, GateRequirement::Forbidden);
         let mut standing = PersistentApprovalPolicy::new();

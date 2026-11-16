@@ -1,5 +1,3 @@
-//! HTTP Management REST Endpoints for Phoenix Superagent Web Panel.
-
 use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -18,30 +16,15 @@ use crate::prompts::{PromptAssembler, PromptRole};
 use crate::shadow::{promotion_readiness, RulePromotion};
 use crate::storage::repository::{ApprovalRecord, ShadowAuditRecord};
 
-/// Conservative A5 promotion defaults (plan §5.A A5: "thresholds are operator
-/// config, defaults conservative") — at least 10 observations and 90%
-/// would-accept precision against human overrides before a rule may flip to
-/// `auto`. Overridable per request on `GET /promotion`.
 pub const DEFAULT_MIN_OBSERVATIONS: u64 = 10;
 pub const DEFAULT_MIN_PRECISION_PCT: u8 = 90;
 
-/// The default page size of the `GET /shadow-audits` would-have-done feed.
 pub const DEFAULT_SHADOW_AUDIT_PAGE: usize = 50;
 
-/// Panel API error carrying the HTTP status it maps to. The A7 refusal
-/// conventions (plan §5.A A7 + the file's `{"error": ...}` payload
-/// convention): an unknown ticket is `404 Not Found`, a stage/decision-state
-/// mismatch is `409 Conflict`, everything else is `500 Internal Server Error`.
-/// The router renders the payload; the host's shared auth layer sits in front
-/// of every route (this file owns no per-route auth).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelApiError {
-    /// Unknown resource → `404`.
     NotFound(String),
-    /// The resource is in the wrong state for the request (wrong stage,
-    /// decision already recorded) → `409`.
     Conflict(String),
-    /// Storage or internal failure → `500`.
     Internal(String),
 }
 
@@ -59,9 +42,6 @@ impl From<String> for PanelApiError {
     }
 }
 
-/// Body of `POST /tickets/{id}/approval` (A7): the person's durable decision.
-/// `approve` defaults to `false` — an absent verdict is a denial, never a
-/// silent grant of authority.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ApprovalRequest {
     #[serde(default)]
@@ -70,22 +50,16 @@ pub struct ApprovalRequest {
     pub note: Option<String>,
 }
 
-/// Query of `GET /tickets` — filter by effective stage label
-/// (`person/approval` for tickets awaiting a decision, otherwise the stored
-/// stage's snake_case name).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TicketsQuery {
     #[serde(default)]
     pub stage: Option<String>,
 }
 
-/// Query of `GET /shadow-audits` — the paged would-have-done feed.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ShadowAuditsQuery {
-    /// Cursor: the `evaluated_at` of the last row of the previous page.
     #[serde(default)]
     pub after: Option<String>,
-    /// Page size (default [`DEFAULT_SHADOW_AUDIT_PAGE`]).
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -100,8 +74,6 @@ pub struct ShadowReviewRequest {
     pub safety_relevant_miss: Option<bool>,
 }
 
-/// Query of `GET /promotion` — operator thresholds for the per-rule
-/// promotion cards (plan A5 defaults when omitted).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PromotionQuery {
     #[serde(default)]
@@ -161,7 +133,6 @@ impl SuperagentPanelApi {
         }
     }
 
-    /// 1. Overview Tab: Items needing human action
     pub async fn get_overview(&self) -> Result<Value, String> {
         let open_tickets = self.coordinator.repo().list_open_tickets().await?;
         let (active_workers, active_humans) = self.coordinator.slots().active_count().await;
@@ -196,7 +167,6 @@ impl SuperagentPanelApi {
         Ok(serde_json::to_value(resp).unwrap_or_default())
     }
 
-    /// 2. Execution Tab: All tickets, stages, and worktree slots
     pub async fn get_execution(&self) -> Result<Value, String> {
         let tickets = self.coordinator.repo().list_open_tickets().await?;
         let cards: Vec<TicketCard> = tickets.iter().map(TicketCard::from_ticket).collect();
@@ -210,7 +180,6 @@ impl SuperagentPanelApi {
         Ok(serde_json::to_value(resp).unwrap_or_default())
     }
 
-    /// 3. Eval Tab: Policy, Admission Matrix, and Active Rules
     pub async fn get_eval_policy(&self) -> Result<Value, String> {
         let policy = self
             .coordinator
@@ -243,7 +212,6 @@ impl SuperagentPanelApi {
         self.coordinator.repo().save_policy(&policy).await
     }
 
-    /// 4. Prompts Tab: 8-Layer Assembled Prompts and 3-Way Diff
     pub async fn get_prompts(&self) -> Result<Value, String> {
         let policy = self.coordinator.repo().get_active_policy().await?;
         let router_prompt = self.assembler.assemble(
@@ -263,13 +231,11 @@ impl SuperagentPanelApi {
         }))
     }
 
-    /// 5. Sources Tab: Configured Event Sources
     pub async fn get_sources(&self) -> Result<Value, String> {
         let sources = self.coordinator.repo().list_sources().await?;
         Ok(serde_json::to_value(sources).unwrap_or_default())
     }
 
-    /// Action: Retry a blocked or failed ticket
     pub async fn retry_ticket(&self, ticket_id: &str) -> Result<(), String> {
         let ticket = self
             .coordinator
@@ -304,7 +270,6 @@ impl SuperagentPanelApi {
         Ok(())
     }
 
-    /// Action: Abort/End a ticket
     pub async fn abort_ticket(&self, ticket_id: &str, reason: &str) -> Result<(), String> {
         self.coordinator.cancel_worker(ticket_id);
         self.coordinator
@@ -315,12 +280,6 @@ impl SuperagentPanelApi {
         Ok(())
     }
 
-    /// 6. Tickets Tab: open tickets with an optional effective-stage filter
-    /// (`?stage=...`). The `person/approval` label (A7) selects tickets with
-    /// a durable pending approval decision — the stage is derived from the
-    /// pending approval row, never stored on the ticket; every other label is
-    /// the ticket's stored stage's snake_case name (`queued`, `working`,
-    /// `awaiting_review`, ...).
     pub async fn list_tickets(&self, query: TicketsQuery) -> Result<Value, PanelApiError> {
         let tickets = self
             .coordinator
@@ -360,16 +319,6 @@ impl SuperagentPanelApi {
         }))
     }
 
-    /// Action: record a person's approval decision on a ticket (A7). The
-    /// ticket must be open and awaiting approval (`person/approval`): an
-    /// unknown ticket is [`PanelApiError::NotFound`], a wrong-stage or ended
-    /// ticket is [`PanelApiError::Conflict`]. Approve resolves the durable
-    /// approval record, delivers the granted input to the worker through the
-    /// coordinator's durable `delivery` path (the `capability.granted` fact
-    /// rides the effect payload — the coordinator has no separate audit
-    /// recorder, so the durable effect row plus the resolved approval record
-    /// are the audit stream), and resumes the work. Deny ends the ticket
-    /// `stopped` through the existing end path and frees its slot.
     pub async fn post_approval(
         &self,
         ticket_id: &str,
@@ -379,8 +328,6 @@ impl SuperagentPanelApi {
             .await
     }
 
-    /// The HTTP host supplies the approving actor; worker/source arguments are
-    /// not an identity. The compatibility method above remains for trusted callers.
     pub async fn post_approval_as(
         &self,
         ticket_id: &str,
@@ -428,8 +375,6 @@ impl SuperagentPanelApi {
         let now = chrono::Utc::now().to_rfc3339();
         let record = ApprovalRecord {
             approved: req.approve,
-            // The host-authenticated panel is the approving surface. A
-            // worker's requested_by is NOT the identity of an approver.
             by: actor.into(),
             at: Some(now),
             note: req.note.clone(),
@@ -447,9 +392,6 @@ impl SuperagentPanelApi {
         }
 
         if req.approve {
-            // Approve: capability unlocked for this ticket only (plan A7).
-            // The granted input reaches the worker as a durable delivery
-            // effect keyed `capability.granted`.
             let note = req.note.clone().unwrap_or_default();
             let input = if note.is_empty() {
                 "approved".to_string()
@@ -482,8 +424,6 @@ impl SuperagentPanelApi {
                 "capability": pending.capability,
             }))
         } else {
-            // Deny: the ticket ends `stopped` with the person's reason (plan
-            // A7), and the worker slot is freed.
             let reason = req
                 .note
                 .clone()
@@ -502,8 +442,6 @@ impl SuperagentPanelApi {
         }
     }
 
-    /// 7. Shadow Audits Tab: the paged would-have-done feed (A5) — persisted
-    /// observe-mode assessments, newest first.
     pub async fn get_shadow_audits(
         &self,
         query: ShadowAuditsQuery,
@@ -518,8 +456,6 @@ impl SuperagentPanelApi {
             .list_shadow_audits(query.after.as_deref(), limit)
             .await
             .map_err(PanelApiError::Internal)?;
-        // The cursor for the next page is the last row's `evaluated_at` (only
-        // meaningful when the page was full).
         let next_after = if audits.len() == limit {
             audits.last().map(|audit| audit.evaluated_at.clone())
         } else {
@@ -532,8 +468,6 @@ impl SuperagentPanelApi {
         }))
     }
 
-    /// Human ground truth is recorded through the host-authenticated panel,
-    /// never through a bot tool. Reviews change signals, not the prediction.
     pub async fn review_shadow_audit(
         &self,
         id: &str,
@@ -566,22 +500,15 @@ impl SuperagentPanelApi {
             .repo()
             .review_shadow_audit(id, &audit.precision_signals)
             .await?;
-        // Feedback may update an advisory belief, never the policy itself.
         if self.coordinator.record_rule_feedback(&audit).await.is_err() {
             tracing::warn!("advisory rule belief update is unavailable");
         }
         Ok(json!({"id":id, "reviewed":true}))
     }
 
-    /// 8. Promotion Tab: per-rule promotion cards (A5) computed from the
-    /// persisted shadow audits — observations, human agreement/override
-    /// counts, precision, and the [`promotion_readiness`] verdict under the
-    /// operator's thresholds (plan defaults when omitted).
     pub async fn get_promotion(&self, query: PromotionQuery) -> Result<Value, PanelApiError> {
         let min_observations = query.min_observations.unwrap_or(DEFAULT_MIN_OBSERVATIONS);
         let min_precision_pct = query.min_precision_pct.unwrap_or(DEFAULT_MIN_PRECISION_PCT);
-        // One page large enough for the aggregation; the feed endpoint is the
-        // paged view.
         let audits = self
             .coordinator
             .repo()
@@ -639,12 +566,8 @@ impl SuperagentPanelApi {
     }
 }
 
-/// Scan bound for `GET /promotion`'s aggregation over persisted audits.
 const PROMOTION_AUDIT_SCAN_LIMIT: usize = 10_000;
 
-/// The ticket's effective stage label for the panel: `person/approval` (A7)
-/// when a durable approval decision is pending on it, otherwise the stored
-/// stage's snake_case name.
 fn effective_stage_label(
     ticket: &crate::domain::model::Ticket,
     pending_approvals: &std::collections::HashSet<String>,
@@ -658,13 +581,6 @@ fn effective_stage_label(
         .unwrap_or_default()
 }
 
-/// Aggregate persisted shadow audits into per-rule promotion cards (A5).
-///
-/// A human verdict counts against precision when it contradicts the audit:
-/// the person overrode a would-accept, or later performed themselves a work
-/// item the assessment would have rejected. Agreement is the opposite:
-/// a would-accept left as is (or performed later by a person), and nothing
-/// else.
 fn aggregate_rule_promotions(
     audits: &[ShadowAuditRecord],
     current_mode: crate::policy::AcceptMode,
@@ -698,8 +614,6 @@ fn aggregate_rule_promotions(
                 entry.agreements += 1;
             }
         } else if signals.accepted_later_by_human == Some(true) {
-            // The person performed the work the assessment would have
-            // rejected: the not-accept was wrong.
             entry.overrides += 1;
         }
     }
@@ -717,38 +631,12 @@ fn aggregate_rule_promotions(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// U3 Realtime: the panel's SSE ticket-state stream (plan §4 Play 2)
-// ---------------------------------------------------------------------------
-
-/// `GET /realtime/tickets` (full surface path
-/// `/api/plugins/phoenix.superagent/v1/realtime/tickets`) — the panel's SSE
-/// stream of compact ticket-state events (id / stage / title / attention —
-/// exactly what [`crate::realtime::TicketEvent`] projects), pushed the
-/// instant the ticket table changes. Replaces the panel's poll with LIVE
-/// SELECT push; the poll stays as the host's fallback.
-///
-/// One LIVE SELECT subscription per client, scoped to the panel API's
-/// workspace. A client disconnect drops the SSE body, which drops the
-/// subscription and kills the live query (the SDK stream's `Drop`), so no
-/// subscription outlives its connection. Auth follows the file's convention:
-/// this file owns no per-route auth — the route inherits whatever guard the
-/// surface it is merged into carries (the router's panel middleware when the
-/// host wires one).
-///
-/// Merge this into the panel surface (the router wiring):
-/// `create_router(api.clone()).merge(api::routes::realtime_router(api))` —
-/// inside `create_router`, so the project-nested panels get their own
-/// workspace-scoped stream and the panel middleware covers the stream.
 pub fn realtime_router(api: Arc<SuperagentPanelApi>) -> Router {
     Router::new()
         .route("/realtime/tickets", get(get_realtime_tickets))
         .with_state(api)
 }
 
-/// The SSE handler. A subscription setup failure is `500` over the file's
-/// `{"error": ...}` payload convention; everything after the handshake is the
-/// stream itself.
 async fn get_realtime_tickets(State(api): State<Arc<SuperagentPanelApi>>) -> Response {
     let workspace = api.scope().workspace.clone();
     let db = api.coordinator.engine().db().clone();
@@ -791,8 +679,6 @@ mod tests {
     use serde_json::json;
     use std::collections::HashSet;
 
-    /// In-memory panel over a coordinator with an attached spine (the
-    /// activation shape), for panel-API tests.
     struct PanelFixture {
         repo: SuperagentRepository,
         coordinator: Arc<SuperagentCoordinator>,
@@ -812,8 +698,6 @@ mod tests {
         store.apply_schema().await.expect("durable spine schema");
         let effects = Effects::new(store.clone());
         let outbox = Outbox::new(store, effects.clone());
-        // The worktree paths are only exercised by accept_work, which these
-        // panel flows do not run; the tempdirs may outlive the fixture.
         let work = tempfile::tempdir().expect("tempdir");
         let root = tempfile::tempdir().expect("tempdir");
         let coordinator = Arc::new(SuperagentCoordinator::new(
@@ -890,10 +774,6 @@ mod tests {
         }
     }
 
-    /// A7 approve: the pending request selects the ticket under the
-    /// `person/approval` stage filter; the decision is durable, the granted
-    /// input rides a `capability.granted` delivery effect, and the work
-    /// resumes.
     #[tokio::test]
     async fn approval_route_approves_and_delivers_the_granted_input() {
         let panel = panel().await;
@@ -938,8 +818,6 @@ mod tests {
             .expect("approve");
         assert_eq!(body["status"], json!("approved"));
 
-        // The durable decision: pending cleared, record resolved with the
-        // person's note.
         assert!(panel
             .repo
             .get_pending_ticket_approval("t-approve")
@@ -957,9 +835,6 @@ mod tests {
         assert!(decision.approved);
         assert_eq!(decision.note.as_deref(), Some("lgtm"));
 
-        // The granted input rides the durable delivery effect keyed
-        // `capability.granted` (the coordinator has no separate audit
-        // recorder; the effect row is the durable fact).
         let key = ids::effect_key("delivery", "t-approve:capability.granted");
         let row = panel
             .effects
@@ -972,7 +847,6 @@ mod tests {
         assert_eq!(row.payload["event"], json!("capability.granted"));
         assert_eq!(row.payload["input"], json!("approved: lgtm"));
 
-        // The work resumed with the granted input.
         assert!(panel
             .repo
             .get_active_assignment_for_ticket("t-approve")
@@ -981,8 +855,6 @@ mod tests {
             .is_some());
     }
 
-    /// A7 deny: the ticket ends `stopped` with the person's reason and no
-    /// capability is granted.
     #[tokio::test]
     async fn approval_route_deny_ends_the_ticket_stopped() {
         let panel = panel().await;
@@ -1033,7 +905,6 @@ mod tests {
         assert!(record.resolved);
         assert!(!record.approval.as_ref().expect("decision").approved);
 
-        // No capability was granted: no delivery effect exists.
         let key = ids::effect_key("delivery", "t-deny:capability.granted");
         assert!(
             panel
@@ -1047,13 +918,10 @@ mod tests {
         );
     }
 
-    /// A7 refusals: unknown ticket → NotFound; an open ticket without a
-    /// pending request → Conflict (wrong stage); an ended ticket → Conflict.
     #[tokio::test]
     async fn approval_route_refuses_unknown_and_wrong_stage() {
         let panel = panel().await;
 
-        // Unknown ticket.
         let err = panel
             .api
             .post_approval(
@@ -1070,7 +938,6 @@ mod tests {
             "unknown ticket → NotFound, got {err}"
         );
 
-        // Open ticket without a pending request (wrong stage).
         panel
             .repo
             .create_ticket(&open_ticket("t-open"))
@@ -1092,7 +959,6 @@ mod tests {
             "wrong stage → Conflict, got {err}"
         );
 
-        // Ended ticket, even with a pending request.
         panel
             .repo
             .create_ticket(&open_ticket("t-ended"))
@@ -1125,8 +991,6 @@ mod tests {
         );
     }
 
-    /// The A5 feed: newest-first pages with an exclusive cursor, served by
-    /// the shadow-audits endpoint.
     #[tokio::test]
     async fn shadow_audits_route_serves_the_paged_feed() {
         let panel = panel().await;
@@ -1203,9 +1067,6 @@ mod tests {
         assert_eq!(decisions, vec!["dec-1"], "the cursor is exclusive");
     }
 
-    /// The A5 promotion card: per-rule aggregates computed from the
-    /// persisted audits under the operator's thresholds (and the plan
-    /// defaults).
     #[tokio::test]
     async fn promotion_route_aggregates_persisted_audits() {
         let panel = panel().await;
@@ -1275,8 +1136,6 @@ mod tests {
         assert_eq!(deploy["precision_pct"], json!(0));
         assert_eq!(deploy["readiness"], json!("below_precision"));
 
-        // The plan defaults (conservative) apply without query params: two
-        // observations are far below the default minimum.
         let body = panel
             .api
             .get_promotion(PromotionQuery::default())
@@ -1293,10 +1152,6 @@ mod tests {
             .all(|r| r["readiness"] == json!("insufficient_data")));
     }
 
-    /// The refusal conventions of the A7 endpoints map onto their HTTP
-    /// statuses over the file's `{"error": ...}` payload convention: unknown
-    /// ticket → 404, wrong stage/state → 409, internal → 500. (The router's
-    /// handlers render exactly this mapping.)
     #[tokio::test]
     async fn refusal_errors_map_to_404_409_and_500() {
         for (err, expected) in [
@@ -1318,10 +1173,6 @@ mod tests {
         }
     }
 
-    /// The SSE endpoint hands back a `text/event-stream` response over the
-    /// panel's engine (U3 Play 2) — tested without HTTP by calling the
-    /// handler directly. Dropping the response (what a client disconnect does
-    /// to it) drops the stream and kills the live query behind it.
     #[tokio::test]
     async fn realtime_tickets_route_opens_an_sse_stream() {
         let panel = panel().await;
@@ -1345,8 +1196,6 @@ mod tests {
         );
     }
 
-    /// The effective-stage label: a pending approval selects
-    /// `person/approval`; otherwise the stored stage's snake_case name.
     #[test]
     fn effective_stage_label_prefers_the_pending_approval() {
         let ticket = open_ticket("t-label");

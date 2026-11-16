@@ -1,5 +1,3 @@
-//! Bounded parsing of HTTP/3 CONNECT metadata and bearer input.
-//! Extension values remain sensitive and may never replace authorization or forwarding headers.
 use std::io::BufRead;
 
 use anyhow::Context;

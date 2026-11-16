@@ -1,19 +1,8 @@
-//! Live differential test against the prime-inference endpoint.
-//!
-//! Streams the captured `z-ai/glm-5.3-flash` SSE exchange through a local replay server, runs the
-//! TS reference provider and this Rust port against it, and requires identical text and usage.
-//! Ignored by default; run:
-//!
-//! ```sh
-//! tests/differential/run.sh
-//! ```
-
 use serde_json::{json, Map, Value};
 
 use crate::providers::openai_completions::{stream_openai_completions, OpenAICompletionsOptions};
 use crate::types::{AssistantContent, Model, StopReason, StreamOptions};
 
-/// Mirrors the prime-inference catalog entry for `z-ai/glm-5.3-flash`.
 fn glm_53_flash(base_url: &str) -> Model {
     let compat_json = json!({
         "supportsStore": false,
@@ -53,7 +42,6 @@ fn glm_53_flash(base_url: &str) -> Model {
     }
 }
 
-// `context` and `content`: the local mirrors the `content` JSON field it builds; a rename would churn the differential harness.
 #[allow(clippy::similar_names)]
 async fn normalized_result(model: &Model) -> Value {
     let context = crate::types::Context {
@@ -79,8 +67,6 @@ async fn normalized_result(model: &Model) -> Value {
         .iter()
         .map(|block| match block {
             AssistantContent::Thinking(thinking) => {
-                // Match the TS driver normalization: `redacted` is omitted when
-                // unset (undefined fields are dropped by JSON.stringify).
                 let mut value = json!({
                     "type": "thinking",
                     "thinking": thinking.thinking,
@@ -159,7 +145,6 @@ async fn differential_prime_inference_glm_53_flash() {
         "error message differs from the TS reference"
     );
 
-    // Usage accounting: token counts exact, costs within float epsilon.
     for field in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
         assert_eq!(
             actual["usage"][field], expected["usage"][field],

@@ -1,7 +1,3 @@
-//! Axum HTTP Router for `phoenix.persistence.core` Plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.persistence.core/v1/*`.
-
 use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},

@@ -1,25 +1,10 @@
-//! Schedule kinds for automations.
-//!
-//! Phoenix supports the three time-based schedule kinds the OpenClaw 2.0 reference
-//! exposes for wall-clock work:
-//!
-//! * `at` — a one-shot timestamp.
-//! * `every` — a fixed interval measured from an anchor.
-//! * `cron` — a cron expression, evaluated in UTC.
-//!
-//! The reference's `on-exit` and `stream` kinds are *event-driven*: they need a supervised,
-//! long-lived process tree that outlives a single turn. Phoenix's execution model is
-//! spawn-and-kill per turn, so there is no honest equivalent and neither kind is ported.
-
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::automations::cron::{CronError, CronExpr};
 
-/// The largest interval a recurring automation may use (one year).
 pub const MAX_INTERVAL_SECONDS: i64 = 365 * 24 * 60 * 60;
 
-/// Errors raised while building or evaluating a schedule.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ScheduleError {
     #[error("a one-shot schedule needs a timestamp in the future")]
@@ -36,45 +21,30 @@ pub enum ScheduleError {
     CronUnreachable,
 }
 
-/// How often an automation fires.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Schedule {
-    /// Fire once at a fixed instant.
     At {
-        /// RFC 3339 timestamp in UTC.
         at: String,
     },
-    /// Fire on a fixed interval measured from `anchor`.
     Every {
-        /// The interval, in seconds.
         every_seconds: i64,
-        /// The RFC 3339 anchor the interval is measured from.
         anchor: String,
     },
-    /// Fire on a cron expression.
     Cron {
-        /// The cron expression.
         expr: String,
-        /// The stagger window, in seconds.
-        ///
-        /// `None` means the default: a recurring top-of-hour expression is staggered by
-        /// [`crate::automations::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS`], anything else is not
-        /// staggered at all. `Some(0)` means "run exactly on schedule".
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stagger_seconds: Option<u64>,
     },
 }
 
 impl Schedule {
-    /// A one-shot schedule at the given instant.
     pub fn at(instant: DateTime<Utc>) -> Self {
         Schedule::At {
             at: instant.to_rfc3339(),
         }
     }
 
-    /// An interval schedule anchored at the given instant.
     pub fn every(every: Duration, anchor: DateTime<Utc>) -> Self {
         Schedule::Every {
             every_seconds: every.num_seconds(),
@@ -82,7 +52,6 @@ impl Schedule {
         }
     }
 
-    /// A cron schedule.
     pub fn cron(expr: &str) -> Self {
         Schedule::Cron {
             expr: expr.trim().to_string(),
@@ -90,7 +59,6 @@ impl Schedule {
         }
     }
 
-    /// A cron schedule with an explicit stagger window.
     pub fn cron_staggered(expr: &str, stagger_seconds: u64) -> Self {
         Schedule::Cron {
             expr: expr.trim().to_string(),
@@ -98,11 +66,6 @@ impl Schedule {
         }
     }
 
-    /// The stagger window of this schedule, if it has one.
-    ///
-    /// A recurring top-of-hour expression is staggered by default, because every operator
-    /// schedules their work for the top of the hour and the provider should not see a spike.
-    /// Any other expression is not staggered unless the operator asked for it.
     pub fn stagger_window(&self) -> Option<Duration> {
         match self {
             Schedule::Cron {
@@ -123,7 +86,6 @@ impl Schedule {
         }
     }
 
-    /// A short human-readable description, used by the CLI and the web UI.
     pub fn describe(&self) -> String {
         match self {
             Schedule::At { at } => format!("once at {at}"),
@@ -143,10 +105,6 @@ impl Schedule {
         }
     }
 
-    /// The next occurrence strictly after `now`.
-    ///
-    /// Returns `None` for a one-shot schedule whose moment has passed, and for a cron
-    /// expression with no reachable occurrence.
     pub fn next_after(&self, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, ScheduleError> {
         match self {
             Schedule::At { at } => {
@@ -180,7 +138,6 @@ impl Schedule {
         }
     }
 
-    /// Validate the schedule without needing a reference time.
     pub fn validate(&self) -> Result<(), ScheduleError> {
         match self {
             Schedule::At { at } => {

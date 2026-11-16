@@ -1,11 +1,8 @@
-//! Compact Model-Facing Projections (Cards) for Attention and Context Optimization.
-
 use serde::{Deserialize, Serialize};
 
 use crate::domain::model::{Ticket, Trigger};
 use crate::domain::stage::TicketStage;
 
-/// Generates a collapsed 160-char display preview for prompt context optimization.
 pub fn preview_text(text: &str, max_len: usize) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= max_len {
@@ -16,7 +13,6 @@ pub fn preview_text(text: &str, max_len: usize) -> String {
     }
 }
 
-/// Compact Trigger Card representation sent to LLM Router / Assessor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TriggerCard {
     pub trigger_id: String,
@@ -45,7 +41,6 @@ impl TriggerCard {
     }
 }
 
-/// Compact Ticket Card representation sent in context lists.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TicketCard {
     pub ticket_id: String,

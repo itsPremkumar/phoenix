@@ -1,32 +1,3 @@
-//! The agent memory store, on SurrealDB.
-//!
-//! The SurrealDB memory repository uses the engine's native search and graph features.
-//! Retrieval combines four native capabilities:
-//!
-//! | Capability | Implementation |
-//! |---|---|
-//! | Keyword search | `FULLTEXT`, BM25, and the `phoenix_prose` analyzer |
-//! | Vector search | The engine-maintained HNSW index |
-//! | Rank fusion | In-database `search::rrf()` |
-//! | Knowledge graph | Record links, relation records, and bounded traversal |
-//!
-//! On top of those four, SurrealDB gives Phoenix two things it did not have at all:
-//!
-//! * **a retrieval trace.** Every recall records the candidates it considered, the
-//!   signal each one came from, and how long the search took. Phoenix's own rule is
-//!   that *"a search that can lie about what was said"* is a broken search; a trace is
-//!   how a search is made auditable.
-//! * **live queries.** A caller can subscribe to the records that changed instead of
-//!   polling for them.
-//!
-//! # The two tables
-//!
-//! `memory_item` holds the record. `memory_vector` holds the embedding, and carries
-//! the HNSW index. The split is deliberate: the record is authoritative and the vector
-//! is derived, so the embedding model can be changed, or the vectors rebuilt, without
-//! touching a single record. It is the same rule Phoenix already applies to its
-//! full-text index.
-
 use std::collections::{BTreeMap, HashMap};
 
 use async_trait::async_trait;
@@ -41,78 +12,42 @@ use crate::schema::{
     MEMORY_TRACE_TABLE, MEMORY_VECTOR_TABLE,
 };
 
-/// The record of one memory, as SurrealDB stores it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MemoryRecord {
-    /// The record id, in the table's own namespace.
     pub id: RecordId,
-    /// Phoenix's own identifier for the record. A UUID.
     pub record_id: String,
-    /// The fine-grained memory type: `semantic`, `episodic`, `procedural`, and so on.
     pub memory_type: String,
-    /// The coarse kind, kept for compatibility with the original API.
     pub kind: String,
-    /// Who may read the record.
     pub scope: String,
-    /// The owner. Phoenix enforces owner scoping in Rust.
     pub owner_id: String,
-    /// The workspace the record belongs to.
     pub workspace: Option<String>,
-    /// The agent the record belongs to.
     pub agent_id: Option<String>,
-    /// A stable key inside the scope. A keyed record is updated in place.
     pub key: Option<String>,
-    /// The record's text.
     pub content: String,
-    /// A short form of the content.
     pub summary: Option<String>,
-    /// Free-form labels.
     pub tags: Vec<String>,
-    /// Where the record came from.
     pub source_kind: Option<String>,
-    /// The specific thing it came from.
     pub source_ref: Option<String>,
-    /// How sure the system is, in `[0, 1]`.
     pub confidence: f64,
-    /// How relevant it is right now, in `[0, 1]`.
     pub salience: f64,
-    /// How much it matters, in `[0, 1]`.
     pub importance: f64,
-    /// How unsure the system is, in `[0, 1]`.
     pub uncertainty: f64,
-    /// The emotional tone: `{ valence, arousal, label }`.
     pub affect: surrealdb::types::Value,
-    /// The lifecycle state.
     pub state: String,
-    /// The chain of sources that produced the record.
     pub provenance: Vec<surrealdb::types::Value>,
-    /// When the record started being true.
     pub valid_from: Option<Datetime>,
-    /// When the record stopped being true.
     pub valid_to: Option<Datetime>,
-    /// When the system learned the record.
     pub observed_at: Option<Datetime>,
-    /// When the record was last retrieved.
     pub accessed_at: Option<Datetime>,
-    /// How often the record has been retrieved.
     pub access_count: i64,
-    /// How many times a procedure succeeded.
     pub success_count: i64,
-    /// How many times a procedure failed.
     pub failure_count: i64,
-    /// When the record was last used. This resets its decay.
     pub last_reinforced_at: Option<Datetime>,
-    /// When the record was created.
     pub created_at: Datetime,
-    /// When the record was last changed.
     pub updated_at: Datetime,
-    /// When the record expires.
     pub expires_at: Option<Datetime>,
-    /// A digest of the content, used to skip work.
     pub content_hash: Option<String>,
-    /// The record that superseded this one.
     pub superseded_by: Option<String>,
-    /// Anything else the record carries.
     pub metadata: Option<surrealdb::types::Value>,
 }
 
@@ -433,74 +368,44 @@ fn prospective_row(record: ProspectiveRecord) -> crate::ProspectiveRow {
     }
 }
 
-/// A record as it comes back out of a search, with the signals that found it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MemoryHit {
-    /// The record id, as SurrealDB spells it.
     pub id: RecordId,
-    /// Phoenix's own identifier.
     pub record_id: String,
-    /// The record's content.
     pub content: String,
-    /// The record's summary.
     pub summary: Option<String>,
-    /// The fused relevance score. Higher is better.
     pub rrf_score: f64,
-    /// The BM25 score, when the lexical half found it.
     pub bm25: Option<f64>,
-    /// The vector distance, when the semantic half found it.
     pub distance: Option<f64>,
-    /// Position in the native BM25 result set, when present.
     pub lexical_rank: Option<usize>,
-    /// Position in the native vector result set, when present.
     pub vector_rank: Option<usize>,
 }
 
-/// The shape of one edge in the memory knowledge graph.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MemoryEdge {
-    /// The record the edge leaves.
     pub in_id: RecordId,
-    /// The record the edge arrives at.
     pub out_id: RecordId,
-    /// What kind of relation this is.
     pub kind: String,
-    /// How strong the relation is.
     pub weight: f64,
-    /// When the relation started holding.
     pub valid_from: Option<Datetime>,
-    /// When the relation stopped holding.
     pub valid_to: Option<Datetime>,
 }
 
-/// A record of one recall: what was asked, what was considered, what was returned.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RecallTrace {
-    /// The trace's own identifier.
     pub trace_id: String,
-    /// The scope the recall ran in.
     pub scope: String,
-    /// The owner the recall ran for.
     pub owner_id: String,
-    /// The query.
     pub query: String,
-    /// Which strategy produced the result.
     pub strategy: String,
-    /// The signals that were consulted.
     pub tiers: Vec<String>,
-    /// The identifiers that were returned.
     pub hits: Vec<String>,
-    /// The identifiers that were considered.
     pub candidates: Vec<String>,
-    /// The per-signal contribution of each candidate.
     pub signals: Vec<surrealdb::types::Value>,
-    /// How long the recall took, in microseconds.
     pub duration_us: f64,
-    /// When the recall ran.
     pub created_at: Datetime,
 }
 
-/// A reviewable consolidation plan stored as a native SurrealDB record.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ConsolidationRecord {
     id: RecordId,
@@ -514,7 +419,6 @@ struct ConsolidationRecord {
     applied_at: Option<Datetime>,
 }
 
-/// A detected conflict, including its review state and resolution history.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ConflictRecord {
     id: RecordId,
@@ -542,27 +446,18 @@ struct ReviewBoundary {
     scope: String,
 }
 
-/// How a recall should be run.
 #[derive(Debug, Clone)]
 pub struct RecallQuery {
-    /// The text to search for.
     pub text: String,
-    /// The owner whose records may be returned.
     pub owner_id: String,
-    /// The scope to search within.
     pub scope: String,
-    /// Search every scope belonging to this owner.
     pub all_scopes: bool,
-    /// The embedding of the query, when the semantic half should run.
     pub vector: Option<Vec<f32>>,
-    /// How many results to return.
     pub limit: usize,
-    /// How many candidates each half may consider.
     pub candidate_pool: usize,
 }
 
 impl RecallQuery {
-    /// A lexical-only recall.
     pub fn lexical(text: &str, owner_id: &str, scope: &str, limit: usize) -> Self {
         Self {
             text: text.to_string(),
@@ -575,7 +470,6 @@ impl RecallQuery {
         }
     }
 
-    /// A hybrid recall, with an embedding for the semantic half.
     pub fn hybrid(text: &str, owner_id: &str, scope: &str, vector: Vec<f32>, limit: usize) -> Self {
         Self {
             text: text.to_string(),
@@ -589,25 +483,19 @@ impl RecallQuery {
     }
 }
 
-/// The result of a recall.
 #[derive(Debug, Clone)]
 pub struct RecallResult {
-    /// The hits, best first.
     pub hits: Vec<MemoryHit>,
-    /// The trace of how they were found.
     pub trace: RecallTrace,
 }
 
-/// The store.
 #[derive(Clone)]
 pub struct SurrealMemoryStore {
     engine: SurrealEngine,
-    /// Set only on the trait-object view handed to one authenticated caller.
     repository_owner: Option<String>,
 }
 
 impl SurrealMemoryStore {
-    /// Open the store over an already-open engine.
     pub fn new(engine: SurrealEngine) -> Self {
         Self {
             engine,
@@ -623,28 +511,14 @@ impl SurrealMemoryStore {
         })
     }
 
-    /// The engine underneath, for the code that needs the SDK.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
 
-    /// The agent-memory substrate over this store's engine
-    /// ([`crate::memory_substrate`], `docs/AGENTIC_MEMORY_SURREALDB_PLAN.md`
-    /// §2-§3).
-    ///
-    /// Plugins reach the substrate through this constructor instead of opening
-    /// a second engine: the substrate shares this store's connection, namespace
-    /// and applied schema, so a substrate write and a repository read see the
-    /// same records.
     pub fn substrate(&self) -> crate::memory_substrate::MemorySubstrate {
         crate::memory_substrate::MemorySubstrate::new(self.engine.clone())
     }
 
-    /// Write Phoenix's canonical memory row into SurrealDB's native record table.
-    ///
-    /// The embedding remains derived data in `memory_vector`, where SurrealDB owns
-    /// the HNSW index. The owner is supplied by the authenticated runtime boundary,
-    /// never trusted from a client-provided row.
     pub async fn write_phoenix_row(
         &self,
         owner_id: &str,
@@ -690,10 +564,6 @@ impl SurrealMemoryStore {
         Ok(())
     }
 
-    /// Read a Phoenix memory row only when it belongs to the authenticated owner.
-    ///
-    /// The vector lookup repeats the same owner predicate, so a stale or malformed
-    /// derived row cannot cross the canonical record's boundary.
     pub async fn get_phoenix_row(
         &self,
         owner_id: &str,
@@ -744,11 +614,6 @@ impl SurrealMemoryStore {
         Ok(Some(row))
     }
 
-    /// List Phoenix memory rows with SurrealQL filters and an owner predicate.
-    ///
-    /// Text matching uses the database-maintained `search_text` field; callers that
-    /// need ranked lexical/vector recall should use [`Self::recall`] so BM25, KNN,
-    /// and RRF stay inside SurrealDB.
     pub async fn list_phoenix_rows(
         &self,
         owner_id: &str,
@@ -796,8 +661,6 @@ impl SurrealMemoryStore {
         records.into_iter().map(memory_row_from_record).collect()
     }
 
-    /// Run native SurrealDB BM25/KNN/RRF recall and return Phoenix rows plus the
-    /// database's per-recall trace.
     pub async fn recall_phoenix_rows(
         &self,
         owner_id: &str,
@@ -813,7 +676,6 @@ impl SurrealMemoryStore {
         self.rows_from_recall(query).await
     }
 
-    /// Run native recall across all scopes owned by one principal.
     pub async fn recall_phoenix_rows_all_scopes(
         &self,
         owner_id: &str,
@@ -867,7 +729,6 @@ impl SurrealMemoryStore {
         Ok(())
     }
 
-    /// Store a detected contradiction between two memory records.
     pub async fn insert_memory_conflict(
         &self,
         owner_id: &str,
@@ -907,7 +768,6 @@ impl SurrealMemoryStore {
         Ok(())
     }
 
-    /// List conflict evidence in one scope, optionally filtered by review status.
     pub async fn list_memory_conflicts(
         &self,
         owner_id: &str,
@@ -935,7 +795,6 @@ impl SurrealMemoryStore {
         Ok(records.into_iter().map(conflict_row).collect())
     }
 
-    /// Resolve an open conflict once, retaining the decision and its timestamp.
     pub async fn resolve_memory_conflict(
         &self,
         owner_id: &str,
@@ -959,8 +818,6 @@ impl SurrealMemoryStore {
         Ok(!updated.is_empty())
     }
 
-    /// Store a consolidation plan for an owner's review. The serialized plan is
-    /// canonical; its pending/applied/rejected state and timestamps are typed fields.
     pub async fn insert_consolidation_proposal(
         &self,
         owner_id: &str,
@@ -996,7 +853,6 @@ impl SurrealMemoryStore {
         Ok(())
     }
 
-    /// Read a consolidation proposal by Phoenix's stable ID.
     pub async fn get_consolidation_proposal(
         &self,
         owner_id: &str,
@@ -1013,7 +869,6 @@ impl SurrealMemoryStore {
         Ok(rows.into_iter().next().map(consolidation_row))
     }
 
-    /// List the plans in a scope, newest first, optionally filtered by review state.
     pub async fn list_consolidation_proposals(
         &self,
         owner_id: &str,
@@ -1041,7 +896,6 @@ impl SurrealMemoryStore {
         Ok(rows.into_iter().map(consolidation_row).collect())
     }
 
-    /// Resolve a pending plan exactly once. A repeated decision returns `false`.
     pub async fn resolve_consolidation_proposal(
         &self,
         owner_id: &str,
@@ -1072,11 +926,6 @@ impl SurrealMemoryStore {
         Ok(!updated.is_empty())
     }
 
-    /// Create an explicit local memory with Phoenix's deterministic local embedding.
-    ///
-    /// This helper is for the standalone CLI path. The application repository adapter
-    /// should call `write` with policy-validated records and enqueue embeddings through
-    /// its durable worker instead.
     pub async fn write_text(
         &self,
         owner_id: &str,
@@ -1170,20 +1019,14 @@ impl SurrealMemoryStore {
         Ok(record_id)
     }
 
-    /// The record id of a memory record.
     fn record_id(id: &str) -> RecordId {
         RecordId::new(MEMORY_TABLE, id)
     }
 
-    /// The record id of a vector row.
     fn vector_id(id: &str) -> RecordId {
         RecordId::new(MEMORY_VECTOR_TABLE, id)
     }
 
-    /// Write a record.
-    ///
-    /// The write is an upsert, so a keyed record that is written again is updated in
-    /// place rather than duplicated.
     pub async fn write(&self, record: &MemoryRecord) -> SurrealResult<()> {
         let id = Self::record_id(&record.record_id);
         let existing: Vec<MemoryBoundary> = self
@@ -1213,7 +1056,6 @@ impl SurrealMemoryStore {
         Ok(())
     }
 
-    /// Read one record.
     pub async fn get(&self, record_id: &str) -> SurrealResult<Option<MemoryRecord>> {
         let id = Self::record_id(record_id);
         let records: Vec<MemoryRecord> = self
@@ -1223,7 +1065,6 @@ impl SurrealMemoryStore {
         Ok(records.into_iter().next())
     }
 
-    /// List the records in a scope, newest first.
     pub async fn list(
         &self,
         owner_id: &str,
@@ -1244,10 +1085,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// Store the embedding for a record.
-    ///
-    /// The vector goes into the derived table, never into the record, so a change of
-    /// embedding model rebuilds one table and touches no records.
     pub async fn set_embedding(
         &self,
         record_id: &str,
@@ -1315,12 +1152,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// Run a recall.
-    ///
-    /// This is the heart of the store. The lexical half runs a BM25 query over the
-    /// full-text index, the semantic half runs an HNSW nearest-neighbour search over
-    /// the vector table, and the two rankings are fused by reciprocal rank fusion
-    /// **inside the database**, so only the fused result crosses the wire.
     pub async fn recall(&self, query: &RecallQuery) -> SurrealResult<RecallResult> {
         let started = std::time::Instant::now();
         let pool = query.candidate_pool.clamp(1, 512);
@@ -1491,18 +1322,6 @@ impl SurrealMemoryStore {
         Ok(RecallResult { hits, trace })
     }
 
-    /// Run the one-query hybrid recall (integration plan §4 Play 1).
-    ///
-    /// A single SurrealQL statement combines the HNSW KNN over `memory_vector`, the
-    /// BM25 full-text search over `memory_item`'s stemming `memory_text_analyzer`
-    /// index, and the `memory_rel` graph context, scoped by owner and the
-    /// workspace/project tenancy stamp, and returns one weighted, ranked hit list.
-    /// The statement shape and the scoring model live in [`crate::recall`]; this
-    /// method is the repository entry point so callers never need the engine handle.
-    ///
-    /// This is distinct from [`Self::recall`], which is the RRF-fused recall over the
-    /// `search_text` index: the two coexist because they rank different corpora with
-    /// different fusion models.
     pub async fn recall_hybrid(
         &self,
         query: &crate::recall::RecallQuery,
@@ -1510,8 +1329,6 @@ impl SurrealMemoryStore {
         crate::recall::recall_hybrid(self, query).await
     }
 
-    /// Stamp the workspace/project tenancy axes onto one of the owner's memory
-    /// records. See [`crate::recall::stamp_memory_tenancy`].
     pub async fn stamp_memory_tenancy(
         &self,
         owner: &str,
@@ -1522,7 +1339,6 @@ impl SurrealMemoryStore {
         crate::recall::stamp_memory_tenancy(self, owner, record_id, workspace, project).await
     }
 
-    /// Persist a retrieval trace.
     pub async fn write_trace(&self, trace: &RecallTrace) -> SurrealResult<()> {
         let id = RecordId::new(MEMORY_TRACE_TABLE, trace.trace_id.clone());
         self.engine
@@ -1536,7 +1352,6 @@ impl SurrealMemoryStore {
         Ok(())
     }
 
-    /// The traces of a scope, newest first.
     pub async fn traces(
         &self,
         owner_id: &str,
@@ -1557,8 +1372,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// Delete one owner's memory record and its derived vector and graph edges in one
-    /// transaction. Owner predicates prevent guessed IDs from crossing boundaries.
     pub async fn forget(&self, owner_id: &str, record_id: &str) -> SurrealResult<bool> {
         let id = Self::record_id(record_id);
         let deleted: Vec<MemoryRecord> = self
@@ -1580,7 +1393,6 @@ impl SurrealMemoryStore {
         Ok(!deleted.is_empty())
     }
 
-    /// Read owner- and scope-isolated graph neighbours, excluding retired memories.
     pub async fn related_scoped(
         &self,
         owner_id: &str,
@@ -1602,10 +1414,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// Link two records in the knowledge graph.
-    ///
-    /// The edge is a real SurrealDB relation, so the graph can be walked with the
-    /// graph operators rather than with a join.
     pub async fn link(
         &self,
         from_id: &str,
@@ -1739,7 +1547,6 @@ impl SurrealMemoryStore {
             .collect())
     }
 
-    /// The edges leaving a record.
     pub async fn links(&self, record_id: &str) -> SurrealResult<Vec<MemoryEdge>> {
         self.engine
             .query_with(
@@ -1750,9 +1557,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// The records reachable from a record, one hop out.
-    ///
-    /// The walk is a graph traversal, so it is one query rather than a join.
     pub async fn related(&self, record_id: &str, limit: usize) -> SurrealResult<Vec<MemoryRecord>> {
         self.engine
             .query_with(
@@ -1765,10 +1569,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// Supersede a record.
-    ///
-    /// A record is never deleted in place. It is marked `superseded` and points at the
-    /// record that replaced it, so the history of what the agent believed survives.
     pub async fn supersede(&self, record_id: &str, by: &str) -> SurrealResult<()> {
         let current = self
             .get(record_id)
@@ -1796,10 +1596,6 @@ impl SurrealMemoryStore {
             .await
     }
 
-    /// Expire the records whose expiry has passed.
-    ///
-    /// Expiry is a filter over the `expires_at` index, so this is one statement and
-    /// it touches only the records that are actually due.
     pub async fn expire(&self, now: &Datetime) -> SurrealResult<usize> {
         let expired: Vec<MemoryRecord> = self
             .engine
@@ -1812,7 +1608,6 @@ impl SurrealMemoryStore {
         Ok(expired.len())
     }
 
-    /// Count the records in a scope, by type.
     pub async fn overview(
         &self,
         owner_id: &str,
@@ -1832,10 +1627,6 @@ impl SurrealMemoryStore {
             .collect())
     }
 
-    /// Subscribe to the records that change in a scope.
-    ///
-    /// Uses `db.select(MEMORY_TABLE).live()` (the SurrealDB 4.0-verified push path)
-    /// and filters incoming notifications by `owner_id` and `scope` in Rust.
     pub async fn subscribe(
         &self,
         owner_id: &str,
@@ -1847,7 +1638,6 @@ impl SurrealMemoryStore {
     }
 }
 
-/// A row as the recall query returns it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct FusedRecallRow {
     id: String,
@@ -1862,7 +1652,6 @@ struct MemoryBoundary {
     scope: String,
 }
 
-/// A count of one memory type.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct TypeCount {
     memory_type: String,
@@ -1885,8 +1674,6 @@ fn memory_record_from_row(owner_id: &str, row: &crate::MemoryRow) -> SurrealResu
             match parsed {
                 serde_json::Value::Array(values) => values,
                 serde_json::Value::Object(map) => {
-                    // The compat `Provenance` wrapper carries its chain under
-                    // `sources`; the substrate stores the bare array of sources.
                     if let Some(serde_json::Value::Array(sources)) = map.get("sources") {
                         sources.clone()
                     } else if map.is_empty() {
@@ -2058,7 +1845,6 @@ fn embedding_from_bytes(bytes: &[u8], dimension: i64) -> SurrealResult<Vec<f32>>
     Ok(vector)
 }
 
-/// The lexical half of a recall: BM25 over the full-text index.
 const LEXICAL_RECALL: &str = r#"
 LET $lexical = (
     SELECT record_id AS id, search::score(0) AS bm25
@@ -2070,11 +1856,6 @@ LET $lexical = (
 RETURN search::rrf([$lexical], $limit, 60);
 "#;
 
-/// The hybrid recall: BM25 and an HNSW nearest-neighbour search, fused by
-/// reciprocal rank fusion inside the database.
-///
-/// The KNN operator's syntax is `field <|K, EF|> [vector]`: the candidate count and
-/// the search breadth are literals, and the query vector follows the operator.
 const HYBRID_RECALL: &str = r#"
 LET $lexical = (
     SELECT record_id AS id, search::score(0) AS bm25
@@ -2093,7 +1874,6 @@ LET $vector = (
 RETURN search::rrf([$lexical, $vector], $limit, 60);
 "#;
 
-/// The current time, in the format Phoenix stores timestamps in.
 fn now() -> Datetime {
     Datetime::now()
 }
@@ -2371,11 +2151,6 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         patch: &crate::MemoryRecordPatch,
     ) -> phoenix_core::Result<bool> {
         let owner = self.repository_owner()?;
-        // A targeted UPDATE touches only the patched fields. The compat row does
-        // not carry the substrate's pillar/category/trust/about/tri-temporal
-        // stamps, so a full read->write round-trip would drop them and the
-        // schema's non-optional `category`/`pillar` would reject the resulting
-        // NONE. This mirrors the sibling reinforce/supersede/touch writers.
         let mut sets = vec!["updated_at = time::now()".to_string()];
         let mut params = vec![("id", value(id)), ("owner", value(owner))];
         if let Some(content) = &patch.content {
@@ -3527,9 +3302,6 @@ impl crate::MemoryRepository for SurrealMemoryStore {
 
         let mut duplicates = Vec::new();
         for mut ids in groups.into_values().filter(|ids| ids.len() > 1) {
-            // Match Phoenix's deterministic legacy policy: retain the lexicographically
-            // greatest ID. The database finds duplicate groups; this small adapter only
-            // applies the policy and delegates each purge to the owner-bound transaction.
             ids.sort();
             ids.pop();
             duplicates.extend(ids);
@@ -3611,7 +3383,6 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             vectors: vector_total
                 .first()
                 .map_or(0, |row| row.total.max(0) as usize),
-            // SurrealDB maintains its full-text index transactionally with the canonical record.
             missing_from_index: 0,
             orphaned_index: 0,
             open_conflicts: conflicts.first().map_or(0, |row| row.total.max(0) as usize),
@@ -3804,17 +3575,14 @@ impl crate::MemoryRepository for SurrealMemoryStore {
     }
 
     async fn update_memory_fts(&self, _record_id: &str, _body: &str) -> phoenix_core::Result<()> {
-        // SurrealDB maintains its FULLTEXT index from the canonical record fields.
         Ok(())
     }
 
     async fn delete_memory_fts(&self, _record_id: &str) -> phoenix_core::Result<bool> {
-        // There is no separate FTS row to delete; deleting memory_item updates the index.
         Ok(false)
     }
 
     async fn rebuild_memory_fts(&self) -> phoenix_core::Result<usize> {
-        // SurrealDB's native index is maintained transactionally with the record.
         Ok(0)
     }
 
@@ -3937,7 +3705,6 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         _tiers: &[String],
         _hits: &[String],
     ) -> phoenix_core::Result<()> {
-        // Native recall persists the full query, candidate set, signals and duration.
         Ok(())
     }
 }

@@ -425,7 +425,6 @@ pub fn get_providers_by_format(
         })
         .collect();
 
-    // Sort by name
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     entries
 }
@@ -497,7 +496,6 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
                 .get_all_models_for_provider(provider_id)
                 .into_iter()
                 .map(|model| {
-                    // Extract just the model ID (without provider prefix)
                     let model_id = model
                         .id
                         .strip_prefix(&format!("{}/", provider_id))
@@ -514,7 +512,7 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
                             attachment: model.attachment.unwrap_or(false),
                             temperature: model.temperature.unwrap_or(false),
                         },
-                        deprecated: false, // Canonical models don't have deprecated flag
+                        deprecated: false,
                     }
                 })
                 .collect()
@@ -533,7 +531,7 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
         format: format.as_str().to_string(),
         api_url,
         models,
-        supports_streaming: true, // Default to true
+        supports_streaming: true,
         env_var,
         doc_url: metadata.doc.clone().unwrap_or_default(),
     })

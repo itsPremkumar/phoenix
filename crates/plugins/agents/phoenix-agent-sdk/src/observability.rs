@@ -1,13 +1,3 @@
-//! Structured provider request/response observability for GDK callers.
-//!
-//! Kotlin and Python consumers register an [`ObservabilityHook`] to receive
-//! typed lifecycle events (start, response metadata, completion) for both
-//! streaming and non-streaming provider calls instead of scraping logs.
-//!
-//! Hooks are opt-in: with no hook registered nothing is emitted and no work is
-//! performed on the request path. The hook is invoked synchronously, wrapped in
-//! `catch_unwind` so a throwing foreign callback cannot fail the request.
-
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
@@ -22,7 +12,6 @@ use rmcp::model::Tool;
 
 use crate::bindings::{GooseError, GooseStreamError, Usage};
 
-/// Receives structured provider request lifecycle events.
 #[uniffi::export(callback_interface)]
 pub trait ObservabilityHook: Send + Sync {
     fn on_request_start(&self, event: RequestStartEvent);
@@ -52,8 +41,6 @@ pub struct RequestStartEvent {
     pub payload: Option<RequestPayload>,
 }
 
-/// Emitted when the provider response becomes available: when the stream is
-/// opened for streaming requests, or when the body is received otherwise.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ResponseStartEvent {
     pub request_id: String,
@@ -84,10 +71,6 @@ pub enum RequestOutcome {
 static HOOK: RwLock<Option<Arc<RegisteredHook>>> = RwLock::new(None);
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Registers the process-wide observability hook, replacing any previous one.
-///
-/// Payloads are omitted unless `capture_payloads` is enabled because system
-/// prompts, conversations and tool results routinely contain sensitive data.
 #[uniffi::export(default(capture_payloads = false))]
 pub fn set_observability_hook(hook: Box<dyn ObservabilityHook>, capture_payloads: bool) {
     let registered = Arc::new(RegisteredHook {
@@ -104,8 +87,6 @@ pub fn set_observability_hook(hook: Box<dyn ObservabilityHook>, capture_payloads
     }
 }
 
-/// Removes the observability hook, after which no further events are emitted,
-/// including for requests that are still in flight.
 #[uniffi::export]
 pub fn clear_observability_hook() {
     if let Some(previous) = HOOK.write().expect("observability hook lock").take() {
@@ -141,8 +122,6 @@ pub(crate) struct RequestDescriptor<'a> {
     pub tools: &'a [Tool],
 }
 
-/// Tracks one provider request and emits its lifecycle events. Disabled (and
-/// free) when no hook is registered.
 pub(crate) struct RequestObserver {
     active: Option<ActiveRequest>,
 }
@@ -298,7 +277,6 @@ mod tests {
         }
     }
 
-    /// Serializes access to the process-wide hook and clears it on drop.
     struct RegisteredRecorder {
         recorder: Arc<Recorder>,
         _lock: MutexGuard<'static, ()>,

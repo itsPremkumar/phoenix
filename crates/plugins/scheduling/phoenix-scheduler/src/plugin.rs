@@ -1,5 +1,3 @@
-//! Lifecycle adapter for the durable scheduler service.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -7,7 +5,6 @@ use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginMan
 
 use crate::Scheduler;
 
-/// Hosts the configured scheduler behind its stable plugin service boundary.
 pub struct SchedulerPlugin {
     manifest: PluginManifest,
     service: Arc<Scheduler>,

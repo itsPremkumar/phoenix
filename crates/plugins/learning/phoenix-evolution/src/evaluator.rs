@@ -1,10 +1,3 @@
-//! Evaluation: running a candidate against a fixed dataset and comparing it with the baseline.
-//!
-//! The reference implementation evaluates the baseline and the evolved skill on the holdout
-//! set and compares the averages. Phoenix does the same, with two additions: the evaluation is
-//! deterministic by default (a heuristic judge), and every metric beyond the score is recorded
-//! so a comparison can be inspected rather than trusted.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,36 +10,23 @@ use crate::error::{EvolutionError, Result};
 use crate::fitness::{task_messages, FitnessScore, HeuristicJudge, Judge};
 use crate::trace::{ExecutionTrace, TraceCollector, TraceEvent};
 
-/// The metrics an evaluation produced.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metrics {
-    /// The mean composite score.
     pub score: f64,
-    /// The mean correctness score.
     pub correctness: f64,
-    /// The mean procedure-following score.
     pub procedure_following: f64,
-    /// The mean conciseness score.
     pub conciseness: f64,
-    /// The mean length penalty.
     pub length_penalty: f64,
-    /// How many examples the attempt succeeded on.
     pub successes: usize,
-    /// How many examples were attempted.
     pub attempts: usize,
-    /// The total time the evaluation took, in milliseconds.
     pub duration_ms: u64,
-    /// The tokens the evaluation consumed.
     pub tokens_in: i64,
     pub tokens_out: i64,
-    /// The cost the evaluation incurred, in micro-units.
     pub cost_micros: i64,
-    /// How many provider calls failed.
     pub provider_failures: usize,
 }
 
 impl Metrics {
-    /// The success rate, 0..1.
     pub fn success_rate(&self) -> f64 {
         if self.attempts == 0 {
             return 0.0;
@@ -54,43 +34,29 @@ impl Metrics {
         self.successes as f64 / self.attempts as f64
     }
 
-    /// The mean score, used when comparing two candidates.
     pub fn mean_score(&self) -> f64 {
         self.score
     }
 }
 
-/// The result of evaluating one artifact against one dataset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvaluationReport {
-    /// What was evaluated.
     pub target: String,
-    /// The split the evaluation used.
     pub split: String,
-    /// How many examples were evaluated.
     pub examples: usize,
-    /// The metrics.
     pub metrics: Metrics,
-    /// The per-example scores.
     pub scores: Vec<FitnessScore>,
-    /// The traces the evaluation produced.
     pub traces: Vec<ExecutionTrace>,
 }
 
 impl EvaluationReport {
-    /// The mean composite score.
     pub fn score(&self) -> f64 {
         self.metrics.score
     }
 }
 
-/// The score below which an attempt counts as a failure.
-///
-/// A run that produced an answer but scored poorly is still a failure: that is precisely the
-/// weakness a reflection needs to find.
 pub const SUCCESS_THRESHOLD: f64 = 0.5;
 
-/// Runs evaluations.
 pub struct EvaluationEngine {
     router: Option<ModelRouter>,
     model: String,
@@ -99,10 +65,6 @@ pub struct EvaluationEngine {
 }
 
 impl EvaluationEngine {
-    /// Build an engine that scores with a deterministic heuristic.
-    ///
-    /// This is the default: a reproducible benchmark cannot depend on a model call for every
-    /// score.
     pub fn deterministic() -> Self {
         Self {
             router: None,
@@ -112,7 +74,6 @@ impl EvaluationEngine {
         }
     }
 
-    /// Build an engine that scores with a model and runs the task with a model.
     pub fn with_provider(router: ModelRouter, model: impl Into<String>) -> Self {
         let model = model.into();
         Self {
@@ -123,7 +84,6 @@ impl EvaluationEngine {
         }
     }
 
-    /// Build an engine with a custom judge and an optional provider.
     pub fn with_judge(
         router: Option<ModelRouter>,
         model: impl Into<String>,
@@ -137,10 +97,6 @@ impl EvaluationEngine {
         }
     }
 
-    /// Evaluate an artifact against a set of examples.
-    ///
-    /// The artifact is the instruction text the agent follows. Every example is attempted; the
-    /// attempt's output is scored, and the traces are collected so a reflection can act on them.
     pub async fn evaluate(
         &self,
         target_name: &str,
@@ -237,13 +193,8 @@ impl EvaluationEngine {
         })
     }
 
-    /// Run one example, producing the agent's answer.
     async fn run_example(&self, artifact_text: &str, example: &EvalExample) -> Result<String> {
         let Some(router) = self.router.as_ref() else {
-            // Without a provider the artifact cannot be executed, so the evaluation is a
-            // *static* one: the artifact itself is scored against the rubric. This keeps the
-            // pipeline exercisable end to end without a model, and the score is clearly
-            // attributable to the artifact rather than to a run.
             return Ok(artifact_text.to_string());
         };
         let messages = task_messages(artifact_text, &example.task_input);
@@ -262,7 +213,6 @@ impl EvaluationEngine {
 }
 
 impl Split {
-    /// The stable wire name of a split.
     pub fn as_str(&self) -> &'static str {
         match self {
             Split::Train => "train",

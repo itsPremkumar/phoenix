@@ -1,5 +1,3 @@
-//! Batch execution and barrier synchronization.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

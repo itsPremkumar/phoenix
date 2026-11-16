@@ -1,13 +1,3 @@
-//! Phoenix's in-process plugin lifecycle and typed service extension points.
-//!
-//! Plugins are trusted Rust code linked into the application. Untrusted plugins must use a
-//! separately sandboxed transport; this crate deliberately does not load native libraries.
-//!
-//! The `manifest` module holds the *external* plugin contract: a plugin that runs as its
-//! own process, declares what it provides in a `plugin.toml`, and is pinned by SHA-256 when
-//! it comes from a catalog. The `host` module starts those processes and proxies their tool
-//! calls; the `catalog` module holds the pinned list.
-
 pub mod capability_registry;
 pub mod catalog;
 pub mod composition;
@@ -29,8 +19,6 @@ use scoped_context::{ActivationGuard, ScopedContext};
 pub use catalog::{
     default_catalog_path, load_catalog, Catalog, CatalogError, VerifiedCatalogPlugin, CATALOG_FILE,
 };
-// The capability registry has its own error type. It is reached through the module path so
-// that the crate root's `RegistryError` stays the declarative package registry's.
 pub use capability_registry::{CapabilityRegistry, Provider};
 pub use host::{
     default_plugin_directory, ExternalPluginHost, HostError, HostedPlugin, HostedTool,
@@ -73,12 +61,6 @@ pub use registry::{
     ToolKind,
 };
 
-/// A reusable plugin adapter for a domain service that already has a concrete implementation.
-///
-/// This lets Phoenix expose existing services (memory, bot catalogs, schedulers, repositories,
-/// and similar capabilities) through the same dependency, permission, configuration, status,
-/// and shutdown boundary as tool plugins. It deliberately does not create a second service or
-/// persistence layer: callers pass the existing shared service instance.
 pub struct SharedServicePlugin<T> {
     manifest: PluginManifest,
     service_name: String,
@@ -115,13 +97,11 @@ where
         })
     }
 
-    /// Declare a hard dependency that must be active before this service plugin starts.
     pub fn depends_on(mut self, plugin_id: impl Into<String>) -> Self {
         self.manifest.dependencies.push(plugin_id.into());
         self
     }
 
-    /// Add a stable capability label for inventory and operator surfaces.
     pub fn provides(mut self, capability: impl Into<String>) -> Self {
         self.manifest.capabilities.push(capability.into());
         self
@@ -156,13 +136,8 @@ where
     }
 }
 
-/// Default maximum time allowed for one plugin health check.
 pub const DEFAULT_PLUGIN_HEALTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A reusable view over the active plugin instances for health endpoints and operators.
-///
-/// The checker holds the active instances, not a copy of their health result, so each call
-/// observes current plugin state. It does not change activation, permissions, or routing.
 #[derive(Clone)]
 pub struct PluginHealthChecker {
     plugins: Vec<(String, Arc<dyn PhoenixPlugin>)>,
@@ -183,7 +158,6 @@ impl Default for PluginHealthChecker {
 }
 
 impl PluginHealthChecker {
-    /// Set a positive per-plugin deadline for live health checks.
     pub fn with_timeout(mut self, timeout: std::time::Duration) -> Result<Self, PluginError> {
         if timeout.is_zero() {
             return Err(PluginError::InvalidHealthTimeout);
@@ -192,8 +166,6 @@ impl PluginHealthChecker {
         Ok(self)
     }
 
-    /// Combine health probes captured from multiple lifecycle hosts. The stricter timeout
-    /// applies to the combined snapshot so composition cannot silently loosen a deadline.
     pub fn merge(mut self, other: Self) -> Self {
         self.plugins.extend(other.plugins);
         self.external_transports.extend(other.external_transports);
@@ -202,13 +174,11 @@ impl PluginHealthChecker {
         self
     }
 
-    /// Attach the host's registered capability seam inventory to this operator view.
     pub fn with_seam_inventory(mut self, inventory: Vec<SeamStatus>) -> Self {
         self.seam_inventory = inventory;
         self
     }
 
-    /// Return the registered capability seams captured by this host view.
     pub fn seam_inventory(&self) -> &[SeamStatus] {
         &self.seam_inventory
     }
@@ -221,7 +191,6 @@ impl PluginHealthChecker {
         self
     }
 
-    /// Check every plugin that was active when this checker was created.
     pub async fn check(&self) -> Vec<PluginHealth> {
         use futures_util::FutureExt;
 
@@ -297,7 +266,6 @@ impl PluginHealthChecker {
 
 type ServiceStoreKey = (String, TypeId);
 type ToolStore = HashMap<String, (String, Arc<dyn PhoenixTool>)>;
-/// Route contributions collected through the `api.routes` seam, in activation order.
 pub(crate) type RouteStore = Vec<ApiRouteContribution>;
 
 #[derive(Default)]
@@ -305,8 +273,6 @@ struct ServiceStore {
     values: HashMap<ServiceStoreKey, (String, ErasedService)>,
 }
 
-/// Deterministic in-process plugin host. It validates all declarations before running any
-/// plugin code, then activates dependencies first and rolls back registrations on failure.
 pub struct PluginHost {
     services: Arc<RwLock<ServiceStore>>,
     tools: Arc<RwLock<ToolStore>>,
@@ -318,9 +284,6 @@ pub struct PluginHost {
     kernel: PluginKernel,
 }
 
-/// A validated composition unit for one application boundary (for example, an agent runtime,
-/// memory subsystem, or tool category). Build sets in one place, then let `PluginHost` own the
-/// single activation and shutdown lifecycle for the application.
 #[derive(Default)]
 pub struct PluginSet {
     plugins: Vec<Arc<dyn PhoenixPlugin>>,
@@ -334,7 +297,6 @@ impl PluginSet {
         Self::default()
     }
 
-    /// Add a plugin after validating its stable manifest and preventing duplicate identities.
     pub fn register(&mut self, plugin: Arc<dyn PhoenixPlugin>) -> Result<(), PluginError> {
         let manifest = plugin.manifest();
         validate_manifest(&manifest)?;
@@ -349,7 +311,6 @@ impl PluginSet {
         self.register(Arc::new(FactoryPlugin::new(factory)?))
     }
 
-    /// Host policy, not author metadata: profiles cannot disable these registrations.
     pub fn require(&mut self, plugin_id: &str) -> Result<(), PluginError> {
         if !self.ids.contains(plugin_id) {
             return Err(PluginError::UnknownPluginConfiguration(plugin_id.into()));
@@ -405,7 +366,6 @@ impl PluginSet {
         self.ids.contains(plugin_id)
     }
 
-    /// Set explicit activation, grants, accessible services and settings for a registered plugin.
     pub fn configure(
         &mut self,
         plugin_id: &str,
@@ -420,7 +380,6 @@ impl PluginSet {
         Ok(())
     }
 
-    /// Inspect stable manifests before activation for diagnostics and operator inventory.
     pub fn manifests(&self) -> Vec<PluginManifest> {
         self.plugins
             .iter()
@@ -428,15 +387,11 @@ impl PluginSet {
             .collect()
     }
 
-    /// Activate this complete composition through the host's normal dependency, permission,
-    /// rollback and status logic.
     pub async fn mount(self, host: &mut PluginHost) -> Result<(), PluginError> {
         self.check_required(&self.activation)?;
         host.mount(self.plugins, &self.activation).await
     }
 
-    /// Mount a composition using operator configuration assembled by the application. Any
-    /// configuration set directly on this builder takes precedence over the supplied map.
     pub async fn mount_with_config(
         self,
         host: &mut PluginHost,
@@ -582,9 +537,6 @@ impl PluginHost {
             })
             .collect();
 
-        // Validate every enabled plugin's configuration before the first activation.
-        // This avoids transient external side effects when a later plugin has invalid
-        // settings and makes startup preflight deterministic for the entire composition.
         for id in &order {
             let (plugin, _) = &declared[id];
             let activation = config.get(id).cloned().unwrap_or_default();
@@ -607,7 +559,6 @@ impl PluginHost {
         for id in order {
             let (plugin, manifest) = declared[&id].clone();
             let mut activation = config.get(&id).cloned().unwrap_or_default();
-            // Configuration can contain extra grants, but a plugin may use only what it declared.
             activation
                 .grants
                 .retain(|permission| manifest.requested_permissions.contains(permission));
@@ -670,12 +621,6 @@ impl PluginHost {
         Ok(())
     }
 
-    /// Activate one host-constructed plugin after the initial composition is mounted.
-    ///
-    /// This is for capabilities whose concrete dependencies are created by the first phase of
-    /// host composition (for example, an API plugin that serves the final tool registry). The
-    /// added plugin uses this host's service store, route seam, kernel, limits and shutdown
-    /// lifecycle. Its declared dependencies must already be active.
     pub async fn mount_additional(
         &mut self,
         plugin: Arc<dyn PhoenixPlugin>,
@@ -815,17 +760,10 @@ impl PluginHost {
         &self.statuses
     }
 
-    /// The host's reversible-effect, event and seam kernel.
-    ///
-    /// Status endpoints and integration tests read it directly; plugins reach the same kernel
-    /// through their `PluginContext`.
     pub fn kernel(&self) -> &PluginKernel {
         &self.kernel
     }
 
-    /// Retrieve a registered service from trusted application composition code. Plugin-to-plugin
-    /// access must still go through `PluginContext::service`, which enforces the consumer's
-    /// explicit `accessible_services` grant.
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {
         let store = self
             .services
@@ -851,13 +789,10 @@ impl PluginHost {
         })
     }
 
-    /// Query all active plugins for a diagnostic health result.
     pub async fn health(&self) -> Vec<PluginHealth> {
         self.health_checker().check().await
     }
 
-    /// Create a checker that can perform live health checks without borrowing the host.
-    /// The checker includes only plugins active at the time it is created.
     pub fn health_checker(&self) -> PluginHealthChecker {
         PluginHealthChecker {
             plugins: self
@@ -880,10 +815,6 @@ impl PluginHost {
             .collect()
     }
 
-    /// The API route surfaces contributed through the `api.routes` seam, in activation order.
-    ///
-    /// The host application mounts them behind its shared transport policy; a contribution
-    /// whose router does not match the host's router type is reported by the mount path.
     pub fn route_contributions(&self) -> Vec<ApiRouteContribution> {
         self.routes
             .read()
@@ -940,15 +871,11 @@ impl PluginHost {
     async fn stop_plugin(&self, active: &ActivePlugin) -> Option<String> {
         let deadline = tokio::time::Instant::now() + self.limits.shutdown_timeout;
         active.scope.begin_shutdown();
-        // Dependency services remain available while consumers dispose their resources.
         let mut errors = Vec::new();
         if let Err(message) = bounded_callback(deadline, active.plugin.deactivate()).await {
             errors.push(message);
         }
         errors.extend(active.scope.shutdown(deadline).await);
-        // Every registration the plugin made through the kernel is reversed here, whether or
-        // not its own `deactivate` did anything. The remaining deadline bounds the unwind, so a
-        // plugin cannot extend shutdown by installing many slow disposers.
         let remaining = deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .max(std::time::Duration::from_millis(1));
@@ -1009,8 +936,6 @@ impl Drop for PluginHost {
     fn drop(&mut self) {
         for active in self.active.iter().chain(self.pending.iter()) {
             active.scope.discard();
-            // The host is being dropped without an awaited shutdown, so disposers cannot run.
-            // Drop the bookkeeping instead of leaving stale effects attributed to a dead host.
             self.kernel.effects.forget_plugin(&active.manifest.id);
             self.remove_services(&active.manifest.id);
         }
@@ -1820,7 +1745,6 @@ mod tests {
             contributions[0].namespace(),
             "/api/plugins/phoenix.test.surface/v1"
         );
-        // The contribution carries its router for the API host to downcast.
         let router = contributions[0]
             .downcast_router::<String>()
             .expect("the contributed router type");
@@ -1855,8 +1779,6 @@ mod tests {
                         id: "phoenix.test.first",
                         namespace: "/api/plugins/phoenix.test.first/v1",
                     }),
-                    // A namespace is bound to its plugin at the seam, so the second plugin
-                    // cannot even construct a claim on the first plugin's surface.
                     Arc::new(RouteContributionPlugin {
                         id: "phoenix.test.second",
                         namespace: "/api/plugins/phoenix.test.first/v1",
@@ -1870,7 +1792,6 @@ mod tests {
             error.to_string().contains("outside its own"),
             "unexpected error: {error}"
         );
-        // Rollback removes the first plugin's surface too: no half-mounted composition.
         assert!(host.route_contributions().is_empty());
     }
 

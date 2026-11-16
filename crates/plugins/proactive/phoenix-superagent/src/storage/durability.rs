@@ -1,16 +1,3 @@
-//! Durable-Effect and Outbox-Receipt Queries for Phoenix Superagent (C1 + C2).
-//!
-//! Every new SurrealQL statement for the durability spine lives in this one
-//! file (per the Wave 1b rule that queries are not scattered). The statement
-//! style mirrors [`crate::storage::repository`]: string-built SurrealQL run
-//! through the shared [`SurrealEngine`], rows parsed with a serde round-trip.
-//!
-//! The claim idiom mirrors the scheduler's at-most-once lease machinery in
-//! `phoenix-storage-surrealdb` (`repositories/automation.rs`): select due rows
-//! oldest-first, then win each row with a conditional
-//! `UPDATE ... WHERE <still claimable> RETURN AFTER` — the embedded engine
-//! serializes writers, so exactly one caller gets the row back.
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,47 +10,36 @@ use crate::effects::EffectRow;
 
 pub type DurabilityResult<T> = Result<T, String>;
 
-/// A minimal per-effect sample used to compute kind health.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EffectHealthSample {
-    /// Effect kind the row belongs to.
     #[serde(default)]
     pub kind: String,
-    /// Queue state of the sampled row.
     #[serde(default)]
     pub state: String,
-    /// Consecutive failures recorded on the sampled row.
     #[serde(default)]
     pub consecutive_failures: u32,
-    /// Last error message recorded on the sampled row, if any.
     #[serde(default)]
     pub error: Option<String>,
 }
 
-/// SurrealQL access layer for the durable effect queue and the outbox receipts.
 #[derive(Clone)]
 pub struct DurabilityStore {
     engine: Arc<SurrealEngine>,
 }
 
 impl DurabilityStore {
-    /// Build a store on top of the shared SurrealDB engine.
     pub fn new(engine: Arc<SurrealEngine>) -> Self {
         Self { engine }
     }
 
-    /// The underlying engine handle.
     pub fn engine(&self) -> &Arc<SurrealEngine> {
         &self.engine
     }
 
-    /// Render a timestamp as an RFC 3339 string usable inside a
-    /// `<datetime>` cast.
     fn ts(time: DateTime<Utc>) -> String {
         time.to_rfc3339_opts(SecondsFormat::Micros, true)
     }
 
-    /// Escape a string for interpolation into a single-quoted SurrealQL literal.
     fn esc(value: &str) -> String {
         value.replace('\\', "\\\\").replace('\'', "\\'")
     }
@@ -94,29 +70,17 @@ impl DurabilityStore {
             .map_err(|e| format!("{e}\n{statement}"))
     }
 
-    // ------------------------------------------------------------------------
-    // Effects (C1) — table `superagent_effect`
-    // ------------------------------------------------------------------------
-
-    /// Fetch one effect row by its deterministic key.
     pub async fn get_effect(&self, key: &str) -> DurabilityResult<Option<EffectRow>> {
         let stmt = format!("SELECT * FROM superagent_effect:`{key}` LIMIT 1;");
         Ok(self.query_typed::<EffectRow>(&stmt).await?.into_iter().next())
     }
 
-    /// Insert a fresh effect row. Fails if the deterministic key already
-    /// exists (INSERT never overwrites in SurrealDB) — callers treat that as
-    /// "someone coalesced first" and fall back to [`Self::coalesce_effect`].
     pub async fn insert_effect(&self, row: &EffectRow) -> DurabilityResult<()> {
         let content = serde_json::to_string(row).map_err(|e| e.to_string())?;
         let stmt = format!("INSERT INTO superagent_effect:`{}` CONTENT {content};", row.key);
         self.execute(&stmt).await
     }
 
-    /// Coalesce an already-queued effect: replace its payload and make it due
-    /// immediately, preserving its queue position (`seq`). Only rows still in
-    /// `pending` state are touched — running work keeps its lease, and done
-    /// work is never resurrected by a late duplicate write.
     pub async fn coalesce_effect(
         &self,
         key: &str,
@@ -134,13 +98,6 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Claim due effects of one kind, oldest-first, atomically.
-    ///
-    /// Each claimed row transitions `pending -> running` with its generation
-    /// bumped, so a slow previous worker holding an older generation cannot
-    /// overwrite the row afterwards. For ordered kinds the queue is walked in
-    /// strict `seq` order and stops at the first row that is not due (or whose
-    /// claim was lost), holding back later rows until the head clears.
     pub async fn claim_effects(
         &self,
         kind: &str,
@@ -151,9 +108,6 @@ impl DurabilityStore {
         let kind = Self::esc(kind);
         let now = Self::ts(now);
         let limit = limit.clamp(1, 1024);
-        // Ordered kinds must NOT filter by due in SQL: the head of the line is
-        // picked first even while it is backing off, so later rows stay held
-        // back. The per-row due check happens below, in order.
         let due_filter = if ordered {
             String::new()
         } else {
@@ -169,7 +123,6 @@ impl DurabilityStore {
         let mut claimed = Vec::new();
         for row in candidates {
             if ordered && row.due > now {
-                // Head of the ordered line is backing off: hold everything.
                 break;
             }
             let claim = format!(
@@ -181,8 +134,6 @@ impl DurabilityStore {
             let won: Vec<EffectRow> = self.query_typed(&claim).await?;
             match won.into_iter().next() {
                 Some(row) => claimed.push(row),
-                // Another worker won the race. For ordered kinds the head is
-                // being processed elsewhere, so later rows must stay held back.
                 None if ordered => break,
                 None => continue,
             }
@@ -190,9 +141,6 @@ impl DurabilityStore {
         Ok(claimed)
     }
 
-    /// Mark a claimed effect done. Conditional on the worker's generation so a
-    /// slow worker cannot complete work that was re-claimed by someone else.
-    /// Returns `true` when this caller owned the row.
     pub async fn complete_effect(
         &self,
         key: &str,
@@ -209,10 +157,6 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Record a retryable failure: attempts and consecutive-failure counters
-    /// advance and the row goes back to `pending` with exponential backoff.
-    /// Conditional on the worker's generation. Returns `true` when this caller
-    /// owned the row.
     pub async fn fail_effect(
         &self,
         key: &str,
@@ -236,8 +180,6 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Defer a claimed effect (`Later`): push `due` out without counting a
-    /// failure attempt. Conditional on the worker's generation.
     pub async fn defer_effect(
         &self,
         key: &str,
@@ -256,18 +198,12 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Sample the non-done effect rows for kind-level health aggregation.
     pub async fn effect_samples(&self) -> DurabilityResult<Vec<EffectHealthSample>> {
         let stmt = "SELECT kind, state, consecutive_failures, error \
                     FROM superagent_effect WHERE state != 'done';";
         self.query_typed(stmt).await
     }
 
-    // ------------------------------------------------------------------------
-    // Outbox receipts (C2) — table `superagent_outbox`
-    // ------------------------------------------------------------------------
-
-    /// Fetch one receipt by its deterministic key.
     pub async fn receipt(&self, key: &str) -> DurabilityResult<Option<crate::outbox::OutboxReceiptRow>> {
         let stmt = format!("SELECT * FROM superagent_outbox:`{key}` LIMIT 1;");
         Ok(self
@@ -277,11 +213,6 @@ impl DurabilityStore {
             .next())
     }
 
-    /// Store a fresh receipt and queue its reply effect in ONE transaction.
-    ///
-    /// Returns `false` when the transaction failed (typically because a
-    /// concurrent first writer stored the same deterministic receipt id);
-    /// the caller then re-reads the existing row (first-writer-wins).
     pub async fn insert_receipt_with_effect(
         &self,
         receipt_json: &str,
@@ -298,14 +229,11 @@ impl DurabilityStore {
         match self.execute(&stmt).await {
             Ok(()) => Ok(true),
             Err(_) => {
-                // Rollback already happened inside the engine. Report the
-                // conflict so the caller re-reads the surviving row.
                 Ok(false)
             }
         }
     }
 
-    /// Highest conversation sequence number recorded so far (0 if none).
     pub async fn max_conversation_seq(&self, conversation_key: &str) -> DurabilityResult<i64> {
         let ck = Self::esc(conversation_key);
         let stmt =
@@ -320,8 +248,6 @@ impl DurabilityStore {
         Ok(max)
     }
 
-    /// Due pending receipts, oldest attempt first. Conversation-order gating
-    /// happens on top of this (see `crate::outbox`).
     pub async fn due_receipts(
         &self,
         limit: usize,
@@ -337,7 +263,6 @@ impl DurabilityStore {
         self.query_typed(&stmt).await
     }
 
-    /// All pending receipts of the given conversations (for head-of-line checks).
     pub async fn pending_receipts_for_conversations(
         &self,
         conversation_keys: &[String],
@@ -358,8 +283,6 @@ impl DurabilityStore {
         self.query_typed(&stmt).await
     }
 
-    /// Mark a receipt sent. Only pending rows transition; returns `true` when
-    /// this caller won the row.
     pub async fn mark_receipt_sent(
         &self,
         key: &str,
@@ -384,9 +307,6 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Record a retryable delivery failure: attempts advance and the next
-    /// attempt is scheduled with backoff. Returns `true` when this caller won
-    /// the row.
     pub async fn mark_receipt_retry(
         &self,
         key: &str,
@@ -405,9 +325,6 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Permanently drop a receipt with a provably-gone reason. The row is also
-    /// parked (next attempt pushed far into the future) so the legacy
-    /// `delivered_at IS NONE` outbox query can never pick it up again.
     pub async fn drop_receipt(
         &self,
         key: &str,
@@ -429,10 +346,6 @@ impl DurabilityStore {
         Ok(!rows.is_empty())
     }
 
-    /// Withdraw a receipt and cancel its queued effect in ONE transaction.
-    /// Withdrawn receipts are terminal and never requeued; only a still-pending
-    /// effect is deleted (a running one finishes harmlessly: the receipt is no
-    /// longer deliverable).
     pub async fn withdraw_receipt(
         &self,
         key: &str,
@@ -456,7 +369,6 @@ impl DurabilityStore {
         }
     }
 
-    /// List receipts (panel/tests): only rows written by the durable outbox.
     pub async fn list_receipts(
         &self,
         limit: usize,

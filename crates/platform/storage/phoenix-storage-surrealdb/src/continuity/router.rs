@@ -1,7 +1,3 @@
-//! Axum HTTP Router for `phoenix.continuity.core` Plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.continuity.core/v1/*`.
-
 use axum::http::StatusCode;
 use axum::{
     extract::{Query, State},

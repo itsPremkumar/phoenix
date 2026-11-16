@@ -1,75 +1,39 @@
-//! The structured execution contract.
-//!
-//! A scheduled job that carries a free-form prompt fails at 3am, in a way nobody sees.
-//! The prompt is wrong, or it asks for something the job is not allowed to do, or it
-//! produces a paragraph of filler. The failure is discovered the next morning, in a
-//! notification nobody reads.
-//!
-//! A **structured** contract moves that failure to the moment the job is created. The
-//! operator writes what the job is for, how success is judged, what the output should
-//! look like, and what to say when there is nothing to say. A fail-closed preflight
-//! checks the contract against the job's own configuration *before the job is armed*,
-//! so a job that could not succeed is never scheduled in the first place.
-
 use serde::{Deserialize, Serialize};
 
-/// The contract version. A contract that changes shape gets a new version.
 pub const SPEC_VERSION: u32 = 1;
 
-/// The largest a goal may be, in bytes.
 pub const MAX_GOAL_BYTES: usize = 4 * 1024;
-/// The most success criteria one job may declare.
 pub const MAX_SUCCESS_CRITERIA: usize = 32;
-/// The largest the success criteria may be together, in bytes.
 pub const MAX_SUCCESS_CRITERIA_BYTES: usize = 8 * 1024;
-/// The largest an output instruction may be, in bytes.
 pub const MAX_OUTPUT_INSTRUCTIONS_BYTES: usize = 4 * 1024;
-/// The largest the nothing-to-report text may be, in bytes.
 pub const MAX_NO_RESULT_TEXT_BYTES: usize = 2 * 1024;
-/// The most capabilities one job may be allowed to use.
 pub const MAX_ALLOWED_CAPABILITIES: usize = 64;
-/// The most skills one job may require.
 pub const MAX_REQUIRED_SKILLS: usize = 8;
 
-/// How a run is allowed to behave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum TurnExecutionPolicy {
-    /// The run may use the job's allowed capabilities, and nothing more.
     #[default]
     Restricted,
-    /// The run may use the job's allowed capabilities, and may ask for a decision it
-    /// cannot make itself.
     MayRequestApproval,
-    /// The run may not ask anything. It reports or it does not run.
     Unattended,
 }
 
-/// A structured execution contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionSpec {
-    /// The contract version.
     #[serde(default = "default_version")]
     pub version: u32,
-    /// What the job is for, in one statement.
     pub goal: String,
-    /// How success is judged. Every criterion is independently checkable.
     #[serde(default)]
     pub success_criteria: Vec<String>,
-    /// What the output should look like.
     #[serde(default)]
     pub output_instructions: String,
-    /// What to say when there is nothing to report. `None` means the run may not
-    /// report nothing: a job with no nothing-to-report text has to produce something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_result_text: Option<String>,
-    /// How the run may behave.
     #[serde(default)]
     pub policy: TurnExecutionPolicy,
-    /// The capabilities the run may use. A subset of the job's own allowlist.
     #[serde(default)]
     pub allowed_capabilities: Vec<String>,
-    /// The skills the run must have loaded.
     #[serde(default)]
     pub required_skills: Vec<String>,
 }
@@ -80,25 +44,19 @@ fn default_version() -> u32 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpecError {
-    /// The contract is not the version this build understands.
     UnsupportedVersion { found: u32, expected: u32 },
-    /// A field is empty where it may not be.
     Empty { field: &'static str },
-    /// A field is larger than its bound.
     TooLarge {
         field: &'static str,
         size: usize,
         limit: usize,
     },
-    /// The contract asks for more items than the bound allows.
     TooMany {
         field: &'static str,
         count: usize,
         limit: usize,
     },
-    /// The contract permits a capability the job is not allowed to use.
     CapabilityNotAllowed { capability: String },
-    /// The contract requires a skill the job does not declare.
     SkillNotRequired { skill: String },
 }
 
@@ -137,7 +95,6 @@ impl std::fmt::Display for SpecError {
 impl std::error::Error for SpecError {}
 
 impl ExecutionSpec {
-    /// A contract with just a goal.
     pub fn new(goal: impl Into<String>) -> Self {
         Self {
             version: SPEC_VERSION,
@@ -151,15 +108,6 @@ impl ExecutionSpec {
         }
     }
 
-    /// The preflight.
-    ///
-    /// The check is **fail-closed**: a contract that cannot be satisfied is refused, not
-    /// accepted with a warning. The job is then never armed, so it never runs into the
-    /// failure the operator would have found at 3am.
-    ///
-    /// `job_capabilities` is the job's own tool allowlist. A contract may narrow it and
-    /// never widen it: a contract that asks for a capability the job does not have is
-    /// a mistake, and treating it as a request would silently widen the job.
     pub fn preflight(
         &self,
         job_capabilities: &[String],
@@ -250,11 +198,6 @@ impl ExecutionSpec {
         Ok(())
     }
 
-    /// The prompt the run is given.
-    ///
-    /// The prompt is *assembled from the contract*, not written freely. A free-form
-    /// prompt can drift from the contract; an assembled one cannot, because there is
-    /// only one source.
     pub fn render_prompt(&self) -> String {
         let mut prompt = String::new();
         prompt.push_str("Goal:\n");
@@ -349,12 +292,10 @@ mod tests {
     fn a_contract_may_not_widen_the_jobs_capabilities() {
         let mut spec = spec();
         spec.allowed_capabilities = vec!["shell_exec".to_string()];
-        // The job does not allow it, so the contract is refused rather than honoured.
         assert!(matches!(
             spec.preflight(&[], &[]),
             Err(SpecError::CapabilityNotAllowed { .. })
         ));
-        // The job does allow it, so the contract is accepted.
         assert!(spec.preflight(&["shell_exec".to_string()], &[]).is_ok());
     }
 

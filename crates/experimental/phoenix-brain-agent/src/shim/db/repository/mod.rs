@@ -1,15 +1,3 @@
-//! Typed repositories over the brain agent's SurrealDB tables.
-//!
-//! Each repository owns one table family and takes a [`BrainStore`] handle
-//! (the cheap-clone replacement for the old rusqlite connection pool).
-//! Queries follow the house form: one SurrealQL string, values bound by
-//! name, `check()` before `take()`, `Result<T, String>` out — the callers'
-//! `anyhow` layers `.context()` the strings.
-//!
-//! Timestamps are stored as RFC 3339 text (the SQL layer's own encoding)
-//! and converted at the repository boundary; rows carry their UUID in a
-//! `record_id` column because SurrealDB reserves `id` for the record id.
-
 pub mod analytics_event;
 pub mod background_task;
 pub mod channel_message;
@@ -52,20 +40,16 @@ pub use tool_execution::ToolExecutionRepository;
 pub use turn_retrieval::TurnRetrievalRepository;
 pub use usage_ledger::UsageLedgerRepository;
 
-/// The decision-stats snapshot type `decisions::report` reads.
 pub use decision_stats::DecisionStats;
 
 use chrono::{DateTime, Utc};
 
-/// Parse an RFC 3339 column; a malformed value degrades to "now" rather
-/// than failing the whole read.
 pub(crate) fn parse_time(raw: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(raw)
         .map(|t| t.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now())
 }
 
-/// Encode a timestamp column.
 pub(crate) fn encode_time(t: DateTime<Utc>) -> String {
     t.to_rfc3339()
 }

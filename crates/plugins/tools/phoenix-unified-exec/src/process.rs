@@ -1,22 +1,5 @@
-//! Process-tree containment for spawned children.
-//!
-//! A session owns more than its direct child: shells start pipelines, build tools start
-//! compilers, and a killed child can leave those descendants running. On Windows the child is
-//! assigned to a job object with `KILL_ON_JOB_CLOSE`, so closing the handle tears down the whole
-//! tree. On Unix the child is placed in its own process group and the group is signalled.
-//!
-//! Portions of this module are adapted from Terax AI
-//! (`src-tauri/src/modules/proc/job.rs`), commit
-//! `5502f826a6476556182ddbe1466ec2ba94c0fd47`, licensed under Apache-2.0. See
-//! `THIRD_PARTY_NOTICES.md`.
-
 use std::io;
 
-/// A handle to the process tree rooted at a spawned child.
-///
-/// `Drop` closes the Windows job handle, which kills every process still in the job. Unix has
-/// no equivalent object, so `Drop` is inert there and [`ProcessTree::terminate`] must be called
-/// explicitly. Terminating an already-empty tree is harmless.
 pub struct ProcessTree {
     #[cfg(windows)]
     job: Option<JobHandle>,
@@ -25,14 +8,6 @@ pub struct ProcessTree {
 }
 
 impl ProcessTree {
-    /// Attach to a child that is already running.
-    ///
-    /// On Windows this creates a kill-on-close job object and assigns `pid` to it. Assignment
-    /// can fail when the child already belongs to a job that forbids nested jobs; callers should
-    /// log the error and continue without containment rather than fail the spawn.
-    ///
-    /// On Unix `pid` must be a process-group leader. Pipe children are started with
-    /// `process_group(0)` and PTY children are session leaders, so the child pid is the group id.
     pub fn attach(pid: u32) -> io::Result<Self> {
         #[cfg(windows)]
         {
@@ -51,12 +26,9 @@ impl ProcessTree {
         }
     }
 
-    /// Kill every process in the tree. Best-effort: a process that already exited, or one the
-    /// operating system refuses to signal, is not an error.
     pub fn terminate(&self) {
         #[cfg(windows)]
         if let Some(job) = &self.job {
-            // The return value is deliberately ignored: the job may already be empty.
             unsafe {
                 windows_sys::Win32::System::JobObjects::TerminateJobObject(job.0, 1);
             }
@@ -64,8 +36,6 @@ impl ProcessTree {
         #[cfg(unix)]
         if let Some(pgid) = self.pgid {
             if pgid > 0 {
-                // SAFETY: `kill` only reads the integer arguments. A negative pid addresses the
-                // process group `pgid`; ESRCH means the group is already gone.
                 let result = unsafe { libc::kill(-pgid, libc::SIGKILL) };
                 if result != 0 {
                     let error = io::Error::last_os_error();
@@ -95,8 +65,6 @@ impl JobHandle {
             OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
         };
 
-        // SAFETY: the job and process handles are checked before use and closed on every error
-        // path. The structures are plain-old-data initialised with `zeroed`.
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() || job == INVALID_HANDLE_VALUE {
@@ -145,7 +113,6 @@ impl Drop for JobHandle {
     fn drop(&mut self) {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
-            // SAFETY: the handle was created by `CreateJobObjectW` and is owned by this value.
             unsafe {
                 CloseHandle(self.0);
             }
@@ -204,14 +171,12 @@ mod tests {
             .spawn()
             .expect("spawn shell");
         let tree = ProcessTree::attach(child.id()).expect("attach process group");
-        // Give the shell a moment to start its child.
         std::thread::sleep(Duration::from_millis(100));
         tree.terminate();
         assert!(
             wait_for_exit(&mut child),
             "the shell survived the process-group kill"
         );
-        // The whole group is gone, so the orphaned sleep cannot outlive it.
         let result = unsafe { libc::kill(-(child.id() as libc::pid_t), 0) };
         assert_eq!(result, -1);
     }

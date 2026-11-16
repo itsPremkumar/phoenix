@@ -1,9 +1,3 @@
-//! Elevated Workflow plan assessment for approval cards (#4126).
-//!
-//! Pure, UI-free analysis of a [`WorkflowSpec`] (and optional planner risk
-//! string) so callers can decide whether an operator approval card is required
-//! and what fields that card should show.
-
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -11,22 +5,13 @@ use crate::{
     leaf_is_write_capable, leaf_wants_worktree,
 };
 
-/// Fallback high-budget flag threshold for approval display when a caller
-/// does not thread `[workflow].default_token_budget` through. Display-only:
-/// it never caps a run.
 pub const DEFAULT_HIGH_BUDGET_THRESHOLD: u64 = 120_000;
 
-/// Options that refine elevation assessment beyond the IR itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ElevationOptions {
-    /// Token budget declared on the tool call (may outrank `spec.budget`).
     pub token_budget: Option<u64>,
-    /// Threshold above which a token budget is considered high. `0` disables
-    /// the flag — with no configured baseline there is nothing to exceed.
     pub high_budget_threshold: u64,
-    /// Whether the parent session currently allows writes.
     pub parent_allows_write: bool,
-    /// Whether the parent session currently allows network.
     pub parent_allows_network: bool,
 }
 
@@ -35,14 +20,12 @@ impl Default for ElevationOptions {
         Self {
             token_budget: None,
             high_budget_threshold: DEFAULT_HIGH_BUDGET_THRESHOLD,
-            // Assume Act/read-write parent unless callers narrow posture.
             parent_allows_write: true,
             parent_allows_network: true,
         }
     }
 }
 
-/// Summary of why a Workflow plan needs (or does not need) elevated approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowPlanElevation {
     pub elevated: bool,
@@ -56,14 +39,11 @@ pub struct WorkflowPlanElevation {
     pub worktree: bool,
     pub high_budget: bool,
     pub broader_authority: bool,
-    /// Human-readable budget line for the approval card.
     pub budget_label: String,
-    /// Distinct elevation reasons (for audit / impact lines).
     pub reasons: Vec<String>,
 }
 
 impl WorkflowPlanElevation {
-    /// Card field labels/values used by the TUI approval modal (#4126).
     #[must_use]
     pub fn card_fields(&self) -> Vec<(&'static str, String)> {
         vec![
@@ -76,7 +56,6 @@ impl WorkflowPlanElevation {
         ]
     }
 
-    /// True when the plan is fully inside the read-only envelope.
     #[must_use]
     pub fn is_read_only_envelope(&self) -> bool {
         !self.elevated
@@ -98,7 +77,6 @@ fn yes_no(flag: bool) -> String {
     }
 }
 
-/// Assess elevation for a compiled [`WorkflowSpec`].
 #[must_use]
 pub fn assess_workflow_elevation(
     spec: &WorkflowSpec,
@@ -113,7 +91,7 @@ pub fn assess_workflow_elevation(
 
     walk_nodes(
         &spec.nodes,
-        /* parallel */ false,
+         false,
         &mut child_ids,
         &mut writes,
         &mut shell,
@@ -122,7 +100,6 @@ pub fn assess_workflow_elevation(
         &mut worktree,
     );
 
-    // Spec-level permissions also elevate.
     merge_permissions(
         &spec.permissions,
         &mut writes,
@@ -131,12 +108,6 @@ pub fn assess_workflow_elevation(
         &mut secrets,
     );
 
-    // The structured-plan lowerer stores its validated risk enum on
-    // `description`, while authored Workflow specs use that field for ordinary
-    // prose. Only consume recognized enum values here: treating free-form
-    // descriptions as unknown risk would falsely report writes, shell, and
-    // network in the approval receipt. Unknown planner risk remains fail-closed
-    // in `assess_plan_risk_string` and is rejected before structured lowering.
     if let Some(risk) = embedded_plan_risk_hint(spec.description.as_deref()) {
         apply_plan_risk_hint(Some(risk), &mut writes, &mut shell, &mut network);
     }
@@ -214,7 +185,6 @@ pub fn assess_workflow_elevation(
     }
 }
 
-/// Lightweight assessment from a planner `risk` string alone (before IR lower).
 #[must_use]
 pub fn assess_plan_risk_string(risk: Option<&str>) -> PlanRiskHint {
     match risk.map(str::trim).filter(|s| !s.is_empty()) {
@@ -230,7 +200,6 @@ pub fn assess_plan_risk_string(risk: Option<&str>) -> PlanRiskHint {
     }
 }
 
-/// Coarse risk classification from the structured plan `risk` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanRiskHint {
     ReadOnly,
@@ -413,7 +382,6 @@ fn walk_nodes(
                 }
             }
             WorkflowNode::Reduce(_) | WorkflowNode::TeacherReview(_) => {
-                // Control/reduce nodes do not spawn write-capable leaves themselves.
             }
         }
     }
@@ -438,8 +406,6 @@ fn inspect_leaf(
     if leaf_wants_worktree(leaf, parallel) || matches!(leaf.isolation, IsolationMode::Worktree) {
         *worktree = true;
     }
-    // Explicit read_write mode with shell tools already handled; implementer
-    // without a tool denylist can run shell.
     if leaf.mode == TaskMode::ReadWrite
         && leaf.permissions.allowed_tools.is_empty()
         && matches!(
@@ -447,8 +413,6 @@ fn inspect_leaf(
             crate::AgentType::Implementer | crate::AgentType::General
         )
     {
-        // Write-capable implementers/general agents may run shell beyond
-        // read-only — flag shell as elevated for the approval card.
         *shell = true;
     }
 }
@@ -483,14 +447,6 @@ fn merge_permissions(
     }
 }
 
-/// True for a tool that can modify files.
-///
-/// This is the one list. It previously existed twice — here and as half of
-/// the TUI's `is_write_or_shell_tool` — and the two drifted: `Edit`, the
-/// model-visible canonical name for the write tool, was in the TUI copy and
-/// missing here, so a branch or sequence whose `allowed_tools` was `["Edit"]`
-/// produced an approval card reporting `writes: false` for a spec that could
-/// in fact write.
 pub fn is_write_tool(tool: &str) -> bool {
     matches!(
         tool.trim(),
@@ -498,7 +454,6 @@ pub fn is_write_tool(tool: &str) -> bool {
     )
 }
 
-/// True for a tool that can run a shell command.
 pub fn is_shell_tool(tool: &str) -> bool {
     matches!(
         tool.trim(),
@@ -560,9 +515,6 @@ mod tests {
 
     #[test]
     fn edit_is_recognized_as_a_write_tool() {
-        // #4730: `Edit` is the model-visible canonical write-tool name. It
-        // lived only in the TUI's copy of this list, so the risk assessor
-        // didn't know it was a write.
         assert!(is_write_tool("Edit"));
         assert!(is_write_tool(" Edit "));
         for tool in [
@@ -580,9 +532,6 @@ mod tests {
 
     #[test]
     fn branch_allowing_edit_reports_writes_in_its_risk_summary() {
-        // The tool-allowlist path is what produces branch/sequence-level
-        // permission summaries; a spec that can write must not present an
-        // approval card saying it cannot.
         let spec = spec_with(
             vec![WorkflowNode::BranchSet(BranchSpec {
                 id: "edits".to_string(),

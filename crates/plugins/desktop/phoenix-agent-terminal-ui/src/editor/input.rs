@@ -1,13 +1,8 @@
-//! Editor key dispatch: decodes TS-style key ids to editor actions through the
-//! user's keybindings.
-
 use super::text_utils::{char_at, decode_printable};
 use super::{Editor, EditorEvent, JumpDirection};
 use crate::keybindings::TUI_KEYBINDINGS;
 
 impl Editor {
-    /// Handle one key event (already decoded to a TS-style key id, e.g.
-    /// "ctrl+k", or a literal character for printable input).
     pub fn handle_input(&mut self, input: &str) {
         let kb_ids: Vec<String> = TUI_KEYBINDINGS
             .iter()
@@ -48,9 +43,6 @@ impl Editor {
             self.redo();
             return;
         }
-        // The selection families (standard editors' shift+arrow set; no TS
-        // counterpart — see selection.rs): every plain motion below
-        // collapses the selection, so these arms run first.
         if self.kb_matches(input, "tui.editor.selectAll") {
             self.select_all();
             return;
@@ -72,9 +64,6 @@ impl Editor {
             return;
         }
         if self.kb_matches(input, "tui.editor.selectLeft") {
-            // Selection motions move the cursor away from the completion
-            // token: the dropdown closes instead of holding a stale
-            // anchor for the next Enter.
             self.cancel_autocomplete();
             self.select_left();
             return;
@@ -163,8 +152,6 @@ impl Editor {
                     let is_typed_exact = self.is_slash_name_completion_at_prompt_start();
                     self.push_undo_snapshot();
                     self.last_action = None;
-                    // A completion rewrites the buffer at the cursor: the
-                    // selection collapses with it.
                     self.selection_anchor = None;
                     let (cl, cc) = (self.cursor_line, self.cursor_col);
                     let prefix = self
@@ -185,7 +172,6 @@ impl Editor {
                         self.emit(EditorEvent::Changed(self.get_text()));
                         return;
                     }
-                    // Exact slash command typed: fall through so Enter submits.
                 }
             }
         }
@@ -238,9 +224,6 @@ impl Editor {
             return;
         }
         if self.kb_matches(input, "tui.editor.cursorDocStart") {
-            // Doc/paragraph jumps have no TS counterpart, so an open
-            // completion dropdown has no anchor semantics for them: the
-            // dropdown closes instead of staying stale at the old token.
             self.cancel_autocomplete();
             self.clear_selection();
             self.move_to_doc_start();
@@ -373,9 +356,6 @@ mod tests {
         assert_eq!(e.get_cursor(), (0, 6));
     }
 
-    /// A keystroke burst (typed command + Enter in one batch, the tmux
-    /// send-keys pattern) submits as typed: the request is parked, so the
-    /// dropdown never opens between the keys.
     #[test]
     fn typed_slash_burst_submits_as_typed() {
         let mut e = ed();
@@ -396,8 +376,6 @@ mod tests {
         assert_eq!(e.get_text(), "");
     }
 
-    /// The TS async-suggestion behavior for character-by-character typing
-    /// with pauses.
     #[test]
     fn materialized_dropdown_enter_completes_into_args() {
         let mut e = ed();
@@ -417,9 +395,6 @@ mod tests {
         assert_eq!(e.get_text(), "/goal ");
     }
 
-    /// A typed ZWJ family sequence lands in the buffer byte-exact: one key
-    /// event per cluster char, each char inserted at the cursor (the
-    /// 2026-09-22 harness reproduction of the audit crash class).
     #[test]
     fn typed_zwj_family_lands_intact() {
         let mut e = ed();

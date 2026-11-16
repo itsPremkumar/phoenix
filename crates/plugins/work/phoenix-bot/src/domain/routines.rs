@@ -1,5 +1,3 @@
-//! Bot scheduled routines, background tasks, and trigger conditions.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

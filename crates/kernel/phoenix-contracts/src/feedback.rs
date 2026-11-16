@@ -1,38 +1,22 @@
-//! The feedback contract: what the operator said about a run.
-//!
-//! A rating is `+1` or `-1`. The counts are the measured ones, and the
-//! per-category breakdown is the server's: a category nobody rated is absent
-//! from the breakdown, not present with a zero.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// How one category of feedback was received.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CategoryTally {
     pub positive: u64,
     pub negative: u64,
 }
 
-/// The tally the operator's feedback panel shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedbackStats {
-    /// The ratings that were positive.
     pub positive: u64,
-    /// The ratings that were negative.
     pub negative: u64,
-    /// The tally per category. A category nobody rated is absent.
     #[serde(default)]
     pub by_category: BTreeMap<String, CategoryTally>,
 }
 
 impl FeedbackStats {
-    /// The tally of a set of ratings, with their categories.
-    ///
-    /// A rating the server did not record — neither positive nor negative — is
-    /// counted in neither column and in no category, because a rating that was
-    /// not given is not a negative one.
     pub fn from_ratings(ratings: &[(i64, Option<&str>)]) -> FeedbackStats {
         let mut stats = FeedbackStats::default();
         for (rating, category) in ratings {

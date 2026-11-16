@@ -1,5 +1,3 @@
-//! Verifies overlapping root loads, fresh trust generations, and panic recovery.
-
 use super::*;
 use pretty_assertions::assert_eq;
 use rustls_pki_types::CertificateDer;
@@ -24,7 +22,6 @@ fn concurrent_loads_share_roots_but_completed_loads_are_never_reused() {
         started.recv().unwrap();
         let pending = loader.in_flight.lock().unwrap().upgrade().unwrap();
         let second = scope.spawn(|| loader.load(|| panic!("overlapping load must be shared")));
-        // Wait for the second caller to own this generation before allowing it to finish.
         while Arc::strong_count(&pending) < 3 {
             thread::yield_now();
         }
@@ -34,7 +31,6 @@ fn concurrent_loads_share_roots_but_completed_loads_are_never_reused() {
         let second = second.join().unwrap();
         assert!(Arc::ptr_eq(&first, &second));
 
-        // Keep the old generation alive: completion, not refcount expiry, must force a reload.
         let updated = loader.load(|| {
             let mut roots = RootCertStore::empty();
             roots.add_parsable_certificates(

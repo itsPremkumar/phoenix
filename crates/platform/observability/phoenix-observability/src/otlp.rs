@@ -1,13 +1,7 @@
-//! Best-effort OTLP/HTTP JSON export of run and tool metrics.
-//!
-//! The export is off by default, bounded, and never blocks a run: a failed export is
-//! logged and dropped.
-
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-/// One exported measurement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportRecord {
     pub name: String,
@@ -30,7 +24,6 @@ impl ExportRecord {
     }
 }
 
-/// The exporter configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exporter {
     endpoint: String,
@@ -39,7 +32,6 @@ pub struct Exporter {
 }
 
 impl Exporter {
-    /// Build an exporter for an OTLP/HTTP JSON endpoint.
     pub fn new(endpoint: impl Into<String>) -> Self {
         Self {
             endpoint: endpoint.into(),
@@ -48,12 +40,10 @@ impl Exporter {
         }
     }
 
-    /// The endpoint the exporter posts to.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 
-    /// Build the OTLP/HTTP JSON payload for a batch of records.
     pub fn payload(&self, records: &[ExportRecord]) -> Value {
         let metrics: Vec<Value> = records
             .iter()
@@ -88,8 +78,6 @@ impl Exporter {
         })
     }
 
-    /// Post a batch of records. The export is best-effort: an error is returned to the
-    /// caller, which logs it and carries on.
     pub async fn export(&self, records: &[ExportRecord]) -> Result<(), String> {
         if records.is_empty() {
             return Ok(());

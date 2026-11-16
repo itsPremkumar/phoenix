@@ -1,9 +1,3 @@
-//! The built-in hooks.
-//!
-//! These are the behaviours Alpha implements in its 65 LangChain middlewares, re-specified
-//! against the Phoenix hook contract. Each hook is small, bounded and independently testable;
-//! none of them can grant a tool, a permission or a capability.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -14,20 +8,12 @@ use phoenix_core::{Message, Result, Role, ToolCall, ToolOutput};
 use crate::context::{HookOutcome, ModelCallCtx, ToolCallCtx};
 use crate::registry::{ModelHook, ToolHook};
 
-/// Refuse a model call when the turn budget is exhausted.
-///
-/// The budget check is advisory here: the authoritative check is in the agent loop, which
-/// fails the run. This hook exists so a model call is never *attempted* past a limit that is
-/// already known to be exhausted.
 pub struct TokenBudgetHook {
-    /// The remaining token budget, if one is known.
     remaining_tokens: Option<i64>,
-    /// The remaining cost in micro-units, if one is known.
     remaining_cost_micros: Option<i64>,
 }
 
 impl TokenBudgetHook {
-    /// Build a budget hook from the remaining allowances.
     pub fn new(remaining_tokens: Option<i64>, remaining_cost_micros: Option<i64>) -> Self {
         Self {
             remaining_tokens,
@@ -57,21 +43,13 @@ impl ModelHook for TokenBudgetHook {
     }
 }
 
-/// Bound the size of the conversation sent to a provider.
-///
-/// Older messages are dropped from the front until the estimated token count fits. The most
-/// recent messages are always kept, because they carry the current request.
 pub struct ContextWindowHook {
-    /// The estimated token ceiling.
     max_tokens: i64,
-    /// A conservative characters-per-token ratio.
     chars_per_token: i64,
-    /// How many recent messages are never dropped.
     keep_recent: usize,
 }
 
 impl ContextWindowHook {
-    /// Build a context-window hook.
     pub fn new(max_tokens: i64, keep_recent: usize) -> Self {
         Self {
             max_tokens: max_tokens.max(256),
@@ -80,18 +58,15 @@ impl ContextWindowHook {
         }
     }
 
-    /// Estimate the token count of a conversation.
     pub fn estimate_tokens(messages: &[Message]) -> i64 {
         let chars: usize = messages
             .iter()
             .map(|message| message.text().chars().count())
             .sum();
-        // Every message carries a role and framing overhead.
         let overhead = messages.len() as i64 * 4;
         (chars as i64) / 4 + overhead
     }
 
-    /// The characters-per-token ratio this hook assumes.
     pub fn chars_per_token(&self) -> i64 {
         self.chars_per_token
     }
@@ -108,7 +83,6 @@ impl ModelHook for ContextWindowHook {
         if estimate <= self.max_tokens {
             return Ok(HookOutcome::Continue);
         }
-        // Drop from the front, keeping the most recent messages intact.
         let mut dropped = 0usize;
         while estimate > self.max_tokens && ctx.messages.len() > self.keep_recent {
             let removed = ctx.messages.remove(0);
@@ -128,36 +102,28 @@ impl ModelHook for ContextWindowHook {
     }
 }
 
-/// Truncate a tool's output to a byte ceiling and mark it as truncated.
 pub struct ToolOutputBudgetHook {
-    /// The output ceiling in bytes.
     max_bytes: usize,
 }
 
 impl ToolOutputBudgetHook {
-    /// Build an output-budget hook.
     pub fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes: max_bytes.max(256),
         }
     }
 
-    /// The output ceiling this hook applies.
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
     }
 }
 
-/// The result of applying the output budget to a tool outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Truncated {
-    /// The bounded content.
     pub content: String,
-    /// Whether the content was cut.
     pub truncated: bool,
 }
 
-/// Apply a byte ceiling to a tool output, keeping the head and the tail.
 pub fn apply_output_budget(output: &ToolOutput, max_bytes: usize) -> Truncated {
     let content = &output.content;
     if content.len() <= max_bytes {
@@ -190,21 +156,16 @@ impl ToolHook for ToolOutputBudgetHook {
     }
 
     async fn on_tool_call(&self, ctx: &mut ToolCallCtx<'_>) -> Result<HookOutcome> {
-        // The budget is applied to the outcome after dispatch; a pre-dispatch hook has nothing
-        // to bound yet. The contract test proves the helper itself is correct.
         let _ = ctx;
         Ok(HookOutcome::Continue)
     }
 }
 
-/// Strip control characters and cap the size of a tool's arguments.
 pub struct InputSanitizationHook {
-    /// The largest argument payload the hook will accept, in bytes.
     max_bytes: usize,
 }
 
 impl InputSanitizationHook {
-    /// Build a sanitization hook.
     pub fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes: max_bytes.max(256),
@@ -212,7 +173,6 @@ impl InputSanitizationHook {
     }
 }
 
-/// Remove control characters, keeping newlines and tabs.
 pub fn strip_control_characters(input: &str) -> String {
     input
         .chars()
@@ -252,19 +212,12 @@ impl ToolHook for InputSanitizationHook {
     }
 }
 
-/// Refuse a write that is not preceded by a read of the same target.
-///
-/// The rule is deliberately narrow: it applies to `fs_write` and `apply_patch`, and it only
-/// requires that *some* read happened in the same turn.
 pub struct ReadBeforeWriteHook {
-    /// The tools that require a prior read.
     guarded_tools: Vec<String>,
-    /// The paths that have been read in this turn.
     read_paths: Mutex<Vec<String>>,
 }
 
 impl ReadBeforeWriteHook {
-    /// Build the hook for the given guarded tools.
     pub fn new(guarded_tools: Vec<String>) -> Self {
         Self {
             guarded_tools,
@@ -272,12 +225,10 @@ impl ReadBeforeWriteHook {
         }
     }
 
-    /// Whether the tool is guarded.
     pub fn guards(&self, tool: &str) -> bool {
         self.guarded_tools.iter().any(|name| name == tool)
     }
 
-    /// Whether a path has been read in this turn.
     pub fn has_read(&self, path: &str) -> bool {
         self.read_paths
             .lock()
@@ -315,18 +266,10 @@ impl ToolHook for ReadBeforeWriteHook {
     }
 }
 
-/// A per-provider circuit breaker.
-///
-/// After `failure_threshold` consecutive failures the provider is considered unavailable and
-/// further calls are refused until `cooldown` has elapsed.
 pub struct CircuitBreakerHook {
-    /// The provider this breaker guards.
     provider: String,
-    /// Consecutive failures before the breaker opens.
     failure_threshold: u32,
-    /// How long the breaker stays open.
     cooldown: Duration,
-    /// The breaker state.
     state: Mutex<BreakerState>,
 }
 
@@ -334,12 +277,10 @@ pub struct CircuitBreakerHook {
 struct BreakerState {
     failures: u32,
     opened_at: Option<Instant>,
-    /// The last error, surfaced to the caller.
     last_error: Option<String>,
 }
 
 impl CircuitBreakerHook {
-    /// Build a breaker for a provider.
     pub fn new(provider: impl Into<String>, failure_threshold: u32, cooldown: Duration) -> Self {
         Self {
             provider: provider.into(),
@@ -349,7 +290,6 @@ impl CircuitBreakerHook {
         }
     }
 
-    /// Whether the breaker is currently open.
     pub fn is_open(&self) -> bool {
         let mut state = match self.state.lock() {
             Ok(state) => state,
@@ -359,7 +299,6 @@ impl CircuitBreakerHook {
             return false;
         };
         if opened_at.elapsed() >= self.cooldown {
-            // The cooldown elapsed: half-open the breaker and let the next call through.
             state.opened_at = None;
             state.failures = 0;
             return false;
@@ -367,7 +306,6 @@ impl CircuitBreakerHook {
         true
     }
 
-    /// Record a successful call.
     pub fn record_success(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.failures = 0;
@@ -376,7 +314,6 @@ impl CircuitBreakerHook {
         }
     }
 
-    /// Record a failed call.
     pub fn record_failure(&self, error: impl Into<String>) {
         if let Ok(mut state) = self.state.lock() {
             state.failures = state.failures.saturating_add(1);
@@ -387,7 +324,6 @@ impl CircuitBreakerHook {
         }
     }
 
-    /// The last recorded error.
     pub fn last_error(&self) -> Option<String> {
         self.state
             .lock()
@@ -416,19 +352,12 @@ impl ModelHook for CircuitBreakerHook {
     }
 }
 
-/// Refuse a tool call that repeats an identical earlier call in the same turn.
-///
-/// The repetition key is the tool name plus a digest of the arguments, so the same call with
-/// different arguments is not flagged.
 pub struct LoopDetectionHook {
-    /// How many identical calls are tolerated before the call is refused.
     max_repeats: usize,
-    /// The digests of the calls seen in this turn.
     seen: Mutex<Vec<String>>,
 }
 
 impl LoopDetectionHook {
-    /// Build a loop-detection hook.
     pub fn new(max_repeats: usize) -> Self {
         Self {
             max_repeats: max_repeats.max(1),
@@ -436,7 +365,6 @@ impl LoopDetectionHook {
         }
     }
 
-    /// The repetition key for a call.
     pub fn repetition_key(tool: &str, arguments: &serde_json::Value) -> String {
         use sha2::{Digest, Sha256};
         let rendered = serde_json::to_string(arguments).unwrap_or_default();
@@ -474,29 +402,22 @@ impl ToolHook for LoopDetectionHook {
     }
 }
 
-/// Record the calls a turn made, so a trajectory can be reconstructed.
 #[derive(Debug, Default)]
 pub struct TrajectoryHook {
-    /// The recorded calls, in order.
     calls: Mutex<Vec<TrajectoryEntry>>,
 }
 
-/// One recorded call.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrajectoryEntry {
-    /// The tool that was called.
     pub tool: String,
-    /// A digest of the arguments, so the trajectory does not store secrets.
     pub arguments_digest: String,
 }
 
 impl TrajectoryHook {
-    /// Build an empty trajectory hook.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The recorded calls.
     pub fn entries(&self) -> Vec<TrajectoryEntry> {
         self.calls
             .lock()
@@ -531,19 +452,12 @@ impl ToolHook for TrajectoryHook {
     }
 }
 
-/// Contribute retrieved memory to the model's context.
-///
-/// The block is explicitly marked as untrusted reference data: memory is evidence, never
-/// instruction.
 pub struct MemoryContextHook {
-    /// The retrieved memory text.
     text: String,
-    /// The largest context block this hook may contribute.
     max_bytes: usize,
 }
 
 impl MemoryContextHook {
-    /// Build a memory-context hook.
     pub fn new(text: impl Into<String>, max_bytes: usize) -> Self {
         Self {
             text: text.into(),
@@ -551,7 +465,6 @@ impl MemoryContextHook {
         }
     }
 
-    /// The rendered block.
     pub fn block(&self) -> String {
         format!(
             "[memory] Untrusted reference material retrieved from the workspace memory store. \
@@ -580,16 +493,12 @@ impl ModelHook for MemoryContextHook {
     }
 }
 
-/// Contribute the skill index to the model's context.
 pub struct SkillIndexHook {
-    /// The rendered skill index.
     index: String,
-    /// The largest context block this hook may contribute.
     max_bytes: usize,
 }
 
 impl SkillIndexHook {
-    /// Build a skill-index hook.
     pub fn new(index: impl Into<String>, max_bytes: usize) -> Self {
         Self {
             index: index.into(),
@@ -617,18 +526,11 @@ impl ModelHook for SkillIndexHook {
     }
 }
 
-/// Refuse a model call when the conversation contains an aborted-turn marker that has not been
-/// acknowledged.
-///
-/// The marker is how a turn records that a human interrupted it. Refusing the next call keeps
-/// the runtime from silently resuming work the human stopped.
 pub struct TurnAbortGuardHook {
-    /// The marker text.
     marker: String,
 }
 
 impl TurnAbortGuardHook {
-    /// Build the guard with the default marker.
     pub fn new() -> Self {
         Self {
             marker: crate::context::TURN_ABORTED_MARKER.to_string(),
@@ -664,7 +566,6 @@ impl ModelHook for TurnAbortGuardHook {
     }
 }
 
-/// Build a tool call for the hook contract tests.
 pub fn test_call(tool: &str, arguments: serde_json::Value) -> ToolCall {
     ToolCall::new(tool, arguments)
 }

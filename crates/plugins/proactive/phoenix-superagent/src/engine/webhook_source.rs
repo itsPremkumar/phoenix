@@ -1,14 +1,3 @@
-//! Signed, replay-protected generic webhook source. The host supplies an
-//! inbox and resolves the named signing secret from its secret store at use
-//! time; no key bytes are stored in config, cursors, triggers, or logs.
-//!
-//! Signature format: `sha256=<64 hex chars>`, over the exact bytes
-//! `timestamp_ms.delivery_id.body`. Signing the timestamp AND delivery id
-//! prevents an attacker relabelling a captured body to defeat replay checks.
-//! Cursor: `{version, inbox_cursor?, seen:[{id, timestamp_ms}]}`. Seen ids are
-//! retained for the whole timestamp window, not evicted to admit a replay.
-//! Overflow and malformed batches fail closed without advancing the cursor.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -30,9 +19,6 @@ const MAX_SEEN: usize = 1_024;
 const MAX_TEXT_CHARS: usize = 4_000;
 const MAX_WINDOW_MS: u64 = 900_000;
 
-/// This envelope has no Deserialize implementation: authentication headers
-/// are supplied by the host's inbox adapter, never reconstructed from body
-/// fields supplied by a caller.
 #[derive(Clone)]
 pub struct WebhookDelivery {
     pub id: String,
@@ -49,11 +35,7 @@ pub struct WebhookBatch {
 
 #[async_trait::async_trait]
 pub trait WebhookInbox: Send + Sync {
-    /// Reading must be retryable: do not remove messages before the caller
-    /// persists the returned cursor. Inbox I/O remains a host capability.
     async fn read(&self, after: Option<&str>, limit: usize) -> Result<WebhookBatch, String>;
-    /// Resolve an OS-secret-store reference at use time. Error strings are
-    /// deliberately not propagated (they can contain sensitive provider data).
     async fn signing_key(&self, secret_ref: &str) -> Result<Vec<u8>, String>;
 }
 
@@ -61,8 +43,6 @@ pub trait WebhookInbox: Send + Sync {
 pub struct WebhookSourceCfg {
     #[serde(default)]
     pub secret_ref: String,
-    /// Identity attested by this inbox's signing key. A JSON body cannot
-    /// relabel itself as an allowed human sender.
     #[serde(default = "default_actor")]
     pub actor_identity: String,
     #[serde(default = "default_window")]
@@ -98,10 +78,6 @@ impl Default for WebhookSourceCfg {
     }
 }
 
-/// Body contract for a generic signed event. Fields default for old senders,
-/// but validation refuses missing thread/text before anything reaches intake.
-/// A payload cannot assert human identity or capabilities: all deliveries
-/// remain machine-trusted, even a body saying `is_bot: false`.
 #[derive(Debug, Default, Deserialize)]
 struct WebhookEvent {
     #[serde(default)]
@@ -136,17 +112,12 @@ struct WebhookCursor {
     last_poll_ms: Option<i64>,
 }
 
-/// Exact signed bytes for the generic delivery contract (also used by inbox
-/// adapters). A delivery id must not contain `.` or control characters so the
-/// separator encoding is unambiguous.
 pub fn signed_bytes(delivery: &WebhookDelivery) -> Vec<u8> {
     let mut bytes = format!("{}.{}.", delivery.timestamp_ms, delivery.id).into_bytes();
     bytes.extend_from_slice(&delivery.body);
     bytes
 }
 
-/// RFC 2104 HMAC-SHA256; `verify_slice` performs the digest comparison in
-/// constant time. Uses the existing workspace `hmac` + `sha2` dependencies.
 pub fn verify_hmac_sha256(key: &[u8], message: &[u8], signature: &str) -> bool {
     if key.is_empty() {
         return false;
@@ -237,8 +208,6 @@ impl WebhookSource {
             return Err("webhook replay cursor exceeds its bound".into());
         }
         let window = self.cfg.timestamp_window_ms;
-        // Do not expire future-timestamp entries early; absolute clock
-        // difference handles skew/overflow without integer arithmetic panics.
         cursor.seen.retain(|seen| {
             seen.timestamp_ms > now_ms || now_ms.abs_diff(seen.timestamp_ms) <= window
         });
@@ -308,8 +277,6 @@ impl WebhookSource {
                 timestamp_ms: delivery.timestamp_ms,
             });
         }
-        // A missing transport cursor retains the prior position; seen ids
-        // still suppress inclusive-boundary duplicates on the next poll.
         if batch.next_cursor.is_some() {
             cursor.inbox_cursor = batch.next_cursor;
         }
@@ -365,7 +332,6 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    // Public RFC 4231 test vector key, not an operator secret.
     const VECTOR_KEY: &[u8] = b"Jefe";
     const NOW: i64 = 1_700_000_000_000;
     struct FakeInbox {

@@ -1,35 +1,3 @@
-//! The transactional core, on SurrealDB.
-//!
-//! This is the part of Phoenix that must not lose a write and must not let two
-//! workers claim the same thing. Ownership and related journal writes are fenced
-//! in the same SurrealDB transaction as the state change.
-//!
-//! # The claim is fenced by the database, not by a lock
-//!
-//! Phoenix's task scheduler lets several workers claim tasks at once. A conditional
-//! update fences the persisted state, while transaction conflict detection prevents
-//! concurrent writers from committing incompatible claims:
-//!
-//! ```surql
-//! UPDATE task SET state = 'running', lease_owner = $owner, ...
-//! WHERE record_id = $id AND state = 'ready' RETURN record_id;
-//! ```
-//!
-//! An empty result or an aborted write conflict is not a successful claim. Workers
-//! can act only after the enclosing transaction commits.
-//!
-//! # The graph is a graph
-//!
-//! The task dependency graph and the swarm membership are record links, so a
-//! dependency walk is a traversal rather than a join, and deleting a task removes
-//! its edges with it.
-//!
-//! # The cascade is the engine's
-//!
-//! `message.thread_id` is declared `REFERENCE ON DELETE CASCADE`, so
-//! deleting a thread removes its messages without a trigger and without a hand-written
-//! sweep.
-
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
@@ -42,141 +10,81 @@ use crate::{
 };
 use phoenix_core::{Budget, BudgetSnapshot};
 
-/// A conversation thread.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ThreadRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The thread's title.
     pub title: Option<String>,
-    /// The workspace the thread belongs to.
     pub workspace: Option<String>,
-    /// The session's permission posture.
     #[serde(default)]
     pub mode: String,
-    /// A unique local name other sessions may use to address this thread.
     #[serde(default)]
     pub session_name: Option<String>,
-    /// Source thread for a fork, when this thread was forked.
     #[serde(default)]
     pub forked_from: Option<String>,
-    /// Optional message id at which the fork transcript ends.
     #[serde(default)]
     pub forked_at_message_id: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last changed.
     pub updated_at: Datetime,
-    /// Monotonic sequence assigned to appended thread history entries.
     pub history_seq: i64,
 }
 
-/// One message in a thread.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct MessageRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The thread the message belongs to.
     pub thread_id: RecordId,
-    /// The run that produced it, when it came from one.
     pub run_id: Option<RecordId>,
-    /// `user`, `assistant`, `system` or `tool`.
     pub role: String,
-    /// The message's text.
     pub parts: String,
-    /// The tool's name, when the message is a tool result.
     pub name: Option<String>,
-    /// The tool call's identifier.
     pub tool_call_id: Option<String>,
-    /// The tool calls the message asked for.
     pub tool_calls: Option<String>,
-    /// When it was written.
     pub created_at: Datetime,
 }
 
-/// One agent run.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RunRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The thread the run belongs to.
     pub thread_id: Option<RecordId>,
-    /// The goal this run advances, when it belongs to a goal loop.
     pub goal_id: Option<RecordId>,
-    /// The parent run when this is a delegated child.
     pub parent_run_id: Option<RecordId>,
-    /// The agent profile that owns the run.
     pub agent_id: Option<String>,
-    /// `running`, `completed`, `failed` or `cancelled`.
     pub state: String,
-    /// The run's input prompt or payload.
     pub input: Option<String>,
-    /// The final output, when one has been produced.
     pub output: Option<String>,
-    /// Why it failed.
     pub error: Option<String>,
-    /// Phoenix classification for a failed run, when one is available.
     pub failure_class: Option<String>,
-    /// The model selected for this run.
     pub model: Option<String>,
-    /// When Phoenix created the run.
     pub created_at: Datetime,
-    /// When Phoenix last changed the run projection.
     pub updated_at: Option<Datetime>,
-    /// When it started.
     pub started_at: Datetime,
-    /// The authoritative run end timestamp.
     pub ended_at: Option<Datetime>,
-    /// When it finished.
     pub finished_at: Option<Datetime>,
-    /// Number of agent/tool steps completed.
     pub steps: i64,
-    /// Input tokens used.
     pub tokens_in: i64,
-    /// Output tokens used.
     pub tokens_out: i64,
-    /// Provider cost in micros.
     pub cost_micros: i64,
-    /// Whether cancellation has been requested.
     pub cancel_requested: bool,
-    /// Serialized checkpoint data, if one exists.
     pub checkpoint: Option<String>,
 }
 
-/// One entry in a run's event journal.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RunEventRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The run the event belongs to.
     pub run_id: RecordId,
-    /// The event's position in the run's journal.
     pub seq: i64,
-    /// The event's kind.
     pub kind: String,
-    /// The event's payload.
     pub payload: Option<String>,
-    /// When it happened.
     pub created_at: Datetime,
 }
 
-/// One provider-usage observation.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct UsageRecordRow {
     pub id: RecordId,
@@ -201,7 +109,6 @@ struct RunParentRecord {
     parent_run_id: Option<RecordId>,
 }
 
-/// Aggregated usage for one owner or run.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, SurrealValue, Default)]
 pub struct UsageTotalsRecord {
     pub requests: Option<i64>,
@@ -213,7 +120,6 @@ pub struct UsageTotalsRecord {
     pub cost_micros: Option<i64>,
 }
 
-/// One immutable event in a task's state history.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct TaskEventRecord {
     pub id: RecordId,
@@ -229,7 +135,6 @@ pub struct TaskEventRecord {
     pub created_at: Datetime,
 }
 
-/// One persisted conditional edge between two tasks in a goal plan.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct TaskRouteRecord {
     pub id: RecordId,
@@ -244,125 +149,67 @@ pub struct TaskRouteRecord {
     pub evaluated_at: Option<Datetime>,
 }
 
-/// One native task dependency relation selected as `(task, prerequisite)`.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct TaskDependencyEdgeRecord {
     pub task: RecordId,
     pub dependency: RecordId,
 }
 
-/// A goal an agent is pursuing.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GoalRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The goal's title.
     pub title: String,
-    /// Optional explanatory text supplied with the goal.
     pub description: Option<String>,
-    /// `draft`, `planning`, `active`, `completed` or `cancelled`.
     pub state: String,
-    /// The saved execution plan, when the goal has been planned.
     pub plan: Option<String>,
-    /// When the goal reached a terminal completed state.
     pub completed_at: Option<Datetime>,
-    /// The execution budget encoded by Phoenix.
     pub budget: Option<String>,
-    /// The final result, when one has been recorded.
     pub result: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last changed.
     pub updated_at: Datetime,
 }
 
-/// A task an agent is executing.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct TaskRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The goal the task belongs to.
     pub goal_id: Option<RecordId>,
-    /// The parent task when this task is a child in the execution graph.
     pub parent_id: Option<RecordId>,
-    /// The task's title.
     pub title: String,
-    /// The task's full description.
     pub description: Option<String>,
-    /// `pending`, `waiting_dependency`, `ready`, `running`, `verifying`, `completed`,
-    /// `failed` or `cancelled`.
     pub state: String,
-    /// The specialist role, when the task names one.
     pub role: Option<String>,
-    /// The priority within its goal.
     pub priority: i64,
-    /// The acceptance conditions for the result.
     pub acceptance: Option<String>,
-    /// Who holds the lease.
     pub lease_owner: Option<String>,
-    /// When the lease expires.
     pub lease_expires: Option<Datetime>,
-    /// How many times the task has been attempted.
     pub attempt: i64,
-    /// Maximum retries before the task becomes terminal.
     pub max_attempts: i64,
-    /// The selected model, when one is pinned.
     pub model: Option<String>,
-    /// The task's result.
     pub result: Option<String>,
-    /// Why the task failed.
     pub error: Option<String>,
-    /// When execution began.
     pub started_at: Option<Datetime>,
-    /// When execution ended.
     pub ended_at: Option<Datetime>,
-    /// Input token usage.
     pub tokens_in: i64,
-    /// Output token usage.
     pub tokens_out: i64,
-    /// Provider cost in micros.
     pub cost_micros: i64,
-    /// The bot assigned to execute this task.
     pub assigned_bot: Option<RecordId>,
-    /// Whether cancellation has been requested.
     pub cancel_requested: bool,
-    /// The agent identity recorded as the result owner.
     pub owner_agent: Option<String>,
-    /// The board the card is pinned to.
-    ///
-    /// A board is a scope, not a row: `default`, `project:{id}` or
-    /// `company:{id}`.
     pub board_id: String,
-    /// The column the card is shown in.
     pub column_id: String,
-    /// The project the card belongs to, when it belongs to one.
     pub project_id: Option<String>,
-    /// The project's name, carried for the card's presentation.
     pub project_name: Option<String>,
-    /// The company the card belongs to, when it belongs to one.
     pub company_id: Option<String>,
-    /// Why the card is blocked.
     pub blocked_reason: Option<String>,
-    /// The evidence the card produced.
     pub evidence: Option<String>,
-    /// When the card is due.
     pub deadline: Option<String>,
-    /// How far the card has got, 0..=1.
     pub progress: Option<f64>,
-    /// The card's rich data (dependencies, history, attachments, work
-    /// sessions) as one JSON document.
     pub payload: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last changed.
     pub updated_at: Datetime,
 }
 
@@ -394,265 +241,146 @@ struct SwarmBudgetUsage {
     steps: i64,
 }
 
-/// A routing decision recorded for operator review.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RoutingDecisionRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The run that made the decision.
     pub run_id: Option<RecordId>,
-    /// The parent run, when the decision was made in a delegated context.
     pub parent_run_id: Option<RecordId>,
-    /// A digest of the task being routed.
     pub task_digest: String,
-    /// Required capabilities for the route.
     pub required_capabilities: String,
-    /// Candidates considered, as JSON.
     pub candidates_json: String,
-    /// The selected bot's id.
     pub selected_bot_id: Option<String>,
-    /// The selected bot's name.
     pub selected_bot_name: Option<String>,
-    /// How the decision was reached.
     pub method: String,
-    /// The reason for the decision.
     pub reason: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
 }
 
-/// A goal loop (persistent objective with acceptance criteria).
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GoalLoopRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The thread this goal loop belongs to.
     pub thread_id: RecordId,
-    /// The objective.
     pub objective: String,
-    /// Acceptance criteria as JSON array.
     pub acceptance: String,
-    /// Current state.
     pub state: String,
-    /// Maximum turns allowed.
     pub max_turns: i64,
-    /// Turns used so far.
     pub turns_used: i64,
-    /// Last verdict.
     pub last_verdict: Option<String>,
-    /// Last reason.
     pub last_reason: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last changed.
     pub updated_at: Datetime,
 }
 
-/// One turn of a goal loop.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GoalLoopTurnRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The goal loop this turn belongs to.
     pub goal_loop_id: RecordId,
-    /// Turn number.
     pub turn: i64,
-    /// The run that produced this turn.
     pub run_id: Option<RecordId>,
-    /// The verdict.
     pub verdict: String,
-    /// The reason.
     pub reason: Option<String>,
-    /// The raw verdict from the judge.
     pub raw_verdict: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
 }
 
-/// A worker profile.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct BotRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The bot's name.
     pub name: String,
-    /// A human-readable label distinct from the unique stable name.
     pub display_name: Option<String>,
-    /// The specialist role.
     pub role: Option<String>,
-    /// The model pinned for this bot.
     pub model: Option<String>,
-    /// The bot's identity and operating instructions.
     pub soul: Option<String>,
-    /// The organizational department.
     pub department: String,
-    /// Declared capabilities (metadata, not permission grants).
     pub capabilities: Vec<String>,
-    /// Declared toolsets (metadata, not permission grants).
     pub toolsets: Vec<String>,
-    /// Declared skills (metadata, not permission grants).
     pub skills: Vec<String>,
-    /// The configured execution budget.
     pub budget: Option<String>,
-    /// Maximum parallel tasks for this bot.
     pub max_concurrency: i64,
-    /// Why dispatch is paused.
     pub paused_reason: Option<String>,
-    /// When dispatch was paused.
     pub paused_at: Option<Datetime>,
-    /// `active`, `sleeping`, `suspended` or `archived`.
     pub state: String,
-    /// When it last reported in.
     pub heartbeat_at: Option<Datetime>,
-    /// The task associated with its last heartbeat.
     pub heartbeat_task_id: Option<RecordId>,
-    /// Additional heartbeat diagnostics.
     pub heartbeat_details: Option<String>,
-    /// The profile version.
     pub version: i64,
-    /// Monotonic sequence for the bot's workforce event stream.
     pub event_seq: Option<i64>,
-    /// Free-form structured profile metadata.
     pub metadata: Option<surrealdb::types::Value>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last changed.
     pub updated_at: Datetime,
-    /// When the profile was archived.
     pub archived_at: Option<Datetime>,
 }
 
-/// A group of bots working a goal.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct SwarmRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The goal the swarm works.
     pub goal_id: Option<RecordId>,
-    /// Optional operator-facing name.
     pub name: Option<String>,
-    /// `planning`, `running`, `paused`, `completed` or `cancelled`.
     pub state: String,
-    /// The strategy used to build the task graph.
     pub strategy: String,
-    /// How many bots may work at once.
     pub max_concurrency: i64,
-    /// The configured swarm budget.
     pub budget: Option<String>,
-    /// A summary of the plan.
     pub plan_summary: Option<String>,
-    /// The final result.
     pub result: Option<String>,
-    /// Why the swarm failed.
     pub error: Option<String>,
-    /// The terminal transition reason.
     pub terminal_reason: Option<String>,
-    /// Monotonic sequence for the swarm's workforce event stream.
     #[serde(default)]
     pub event_seq: i64,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last changed.
     pub updated_at: Datetime,
-    /// When the swarm started executing.
     pub started_at: Option<Datetime>,
-    /// When the swarm ended.
     pub ended_at: Option<Datetime>,
 }
 
-/// A tool call waiting for an operator's decision.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ApprovalRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The run that asked.
     pub run_id: Option<RecordId>,
-    /// The conversation thread in which it was raised.
     pub thread_id: Option<RecordId>,
-    /// The tool call's identifier.
     pub call_id: String,
-    /// The tool's name.
     pub tool_name: String,
-    /// The arguments the tool was called with.
     pub arguments: Option<String>,
-    /// Redacted arguments safe for audit display.
     pub args_redacted: Option<String>,
-    /// Digest of the exact argument payload being approved.
     pub argument_digest: Option<String>,
-    /// Risk classification recorded by Phoenix.
     pub risk: Option<String>,
-    /// `pending`, `approved` or `denied`.
     pub state: String,
-    /// Who decided.
     pub decided_by: Option<String>,
-    /// When they decided.
     pub decided_at: Option<Datetime>,
-    /// When an undecided approval expires.
     pub expires_at: Option<Datetime>,
-    /// When the approved invocation was consumed.
     pub consumed_at: Option<Datetime>,
-    /// Scope to which an approval decision applies.
     pub decision_scope: Option<String>,
-    /// Operator note attached to the decision.
     pub note: Option<String>,
-    /// Why.
     pub reason: Option<String>,
-    /// When the call was parked.
     pub created_at: Datetime,
 }
 
-/// A durable write-ahead record for one tool invocation.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ToolInvocationRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner of the run.
     pub owner_id: String,
-    /// The run that invoked the tool.
     pub run_id: RecordId,
-    /// The tool call's identifier.
     pub call_id: String,
-    /// The tool's name.
     pub tool_name: String,
-    /// Digest of the exact arguments.
     pub args_digest: String,
-    /// Whether the tool declares that replay is safe.
     pub retry_safe: bool,
-    /// `pending`, `completed`, `failed`, `denied`, `aborted`, or `indeterminate`.
     pub status: String,
-    /// When the intent was committed.
     pub started_at: Datetime,
-    /// When the terminal status was written.
     pub finished_at: Option<Datetime>,
 }
 
-/// Append-only reviewer decision for an invocation whose external side effect is uncertain.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ToolEffectReconciliationRecord {
     pub id: RecordId,
@@ -667,272 +395,155 @@ pub struct ToolEffectReconciliationRecord {
     pub created_at: Datetime,
 }
 
-/// A project record.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project's name.
     pub name: String,
-    /// Optional description.
     pub description: Option<String>,
-    /// The project's constitution.
     pub constitution: String,
-    /// The project's phase.
     pub phase: String,
-    /// The project's state.
     pub state: String,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was last updated.
     pub updated_at: Option<Datetime>,
-    /// When it was archived.
     pub archived_at: Option<Datetime>,
 }
 
-/// A recorded decision within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectDecisionRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this decision belongs to.
     pub project_id: RecordId,
-    /// The decision's title.
     pub title: String,
-    /// Optional detail.
     pub detail: Option<String>,
-    /// The options considered.
     pub options: String,
-    /// The decision state.
     pub state: String,
-    /// The author.
     pub author: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was decided.
     pub decided_at: Option<Datetime>,
 }
 
-/// A held resource lock within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectLockRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this lock belongs to.
     pub project_id: RecordId,
-    /// The resource being locked.
     pub resource: String,
-    /// The lock holder.
     pub holder: String,
-    /// The lock state.
     pub state: String,
-    /// Optional detail.
     pub detail: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was released.
     pub released_at: Option<Datetime>,
 }
 
-/// A request for a resource lock within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectLockRequestRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this request belongs to.
     pub project_id: RecordId,
-    /// The resource being requested.
     pub resource: String,
-    /// The requester.
     pub requester: String,
-    /// The request state.
     pub state: String,
-    /// Optional reason.
     pub reason: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was resolved.
     pub resolved_at: Option<Datetime>,
 }
 
-/// A handoff between agents within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectHandoffRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this handoff belongs to.
     pub project_id: RecordId,
-    /// The agent handing off.
     pub from_agent: String,
-    /// The agent receiving the handoff.
     pub to_agent: String,
-    /// The handoff summary.
     pub summary: String,
-    /// The handoff context.
     pub context: String,
-    /// The handoff state.
     pub state: String,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was accepted.
     pub accepted_at: Option<Datetime>,
 }
 
-/// A conflict between agents or artefacts within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectConflictRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this conflict belongs to.
     pub project_id: RecordId,
-    /// The conflict kind.
     pub kind: String,
-    /// The conflict subject.
     pub subject: String,
-    /// The conflict detail.
     pub detail: String,
-    /// The conflict state.
     pub state: String,
-    /// Optional resolution.
     pub resolution: Option<String>,
-    /// When it was created.
     pub created_at: Datetime,
-    /// When it was resolved.
     pub resolved_at: Option<Datetime>,
 }
 
-/// A restorable checkpoint within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectCheckpointRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this checkpoint belongs to.
     pub project_id: RecordId,
-    /// Optional label.
     pub label: Option<String>,
-    /// The checkpoint state.
     pub state: String,
-    /// The diff.
     pub diff: String,
-    /// When it was created.
     pub created_at: Datetime,
 }
 
-/// A crew member within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectCrewRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this crew member belongs to.
     pub project_id: RecordId,
-    /// The agent.
     pub agent: String,
-    /// Optional role.
     pub role: Option<String>,
-    /// The crew member state.
     pub state: String,
-    /// When they joined.
     pub joined_at: Datetime,
 }
 
-/// A presence record within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectPresenceRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this presence belongs to.
     pub project_id: RecordId,
-    /// The agent.
     pub agent: String,
-    /// The status.
     pub status: String,
-    /// Last seen at.
     pub last_seen_at: Datetime,
 }
 
-/// A journal entry within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectJournalRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this journal entry belongs to.
     pub project_id: RecordId,
-    /// The sequence number.
     pub seq: i64,
-    /// The entry kind.
     pub kind: String,
-    /// Optional actor.
     pub actor: Option<String>,
-    /// Optional message.
     pub message: Option<String>,
-    /// The payload.
     pub payload: String,
-    /// When it was created.
     pub created_at: Datetime,
 }
 
-/// A trajectory step within a project.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectTrajectoryRecord {
-    /// The record id.
     pub id: RecordId,
-    /// Phoenix's identifier.
     pub record_id: String,
-    /// The owner.
     pub owner_id: String,
-    /// The project this trajectory belongs to.
     pub project_id: RecordId,
-    /// The goal this trajectory belongs to.
     pub goal_id: RecordId,
-    /// The step number.
     pub step: i64,
-    /// The step state.
     pub state: String,
-    /// When it was created.
     pub created_at: Datetime,
 }
 
-/// The transactional core.
 #[derive(Clone)]
 pub struct SurrealCoreStore {
     engine: SurrealEngine,
@@ -1074,12 +685,10 @@ fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
 }
 
 impl SurrealCoreStore {
-    /// Open the store over an already-open engine.
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }
     }
 
-    /// The engine underneath.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
@@ -1088,18 +697,14 @@ impl SurrealCoreStore {
         RecordId::new(table, identifier)
     }
 
-    /// Build the native record links needed by the run repository adapter.
     pub fn run_record_id(&self, identifier: &str) -> RecordId {
         Self::id("run", identifier)
     }
 
-    /// Build the native record id used for an immutable run event.
     pub fn event_record_id(&self, identifier: &str) -> RecordId {
         Self::id("run_event", identifier)
     }
 
-    /// Append a task event and allocate its per-task sequence in the same
-    /// transaction. The task must belong to the supplied owner.
     pub async fn append_task_event_next(&self, event: &TaskEventRecord) -> SurrealResult<i64> {
         let event = event.clone();
         let event_key = Self::id("task_event", &event.record_id);
@@ -1134,8 +739,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Link a run to the live task attempt that produced it. The task lease,
-    /// run ownership, relation and `task.run_linked` event are one transaction.
     pub async fn link_task_run_claim_for_owner(
         &self,
         task_record_id: &str,
@@ -1275,7 +878,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The runs linked to a task's attempts, newest attempt first for its owner.
     pub async fn list_task_run_ids_for_owner(
         &self,
         task_record_id: &str,
@@ -1296,7 +898,6 @@ impl SurrealCoreStore {
         Ok(links.drain(..).map(|link| link.run_id).collect())
     }
 
-    /// Read one task's immutable event journal in sequence order for its owner.
     pub async fn list_task_events_for_owner(
         &self,
         task_record_id: &str,
@@ -1315,10 +916,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Atomically claim the highest-priority eligible task for one owner. Native
-    /// dependency edges are traversed and every prerequisite must be completed or
-    /// skipped. An assigned task is claimed by the worker pool, then dispatched by
-    /// the orchestrator to its persisted bot identity.
     pub async fn claim_next_unassigned_task(
         &self,
         owner_id: &str,
@@ -1481,7 +1078,6 @@ impl SurrealCoreStore {
                     let updated: Vec<TaskRecord> = updated_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode claimed task: {error}")))?;
                     let Some(task) = updated.into_iter().next() else { continue; };
 
-                    // Fence admission against profile/member/state changes read above.
                     for id in dispatch.fences {
                         let changed: Vec<Claimed> = super::task_dispatch::query(transaction,
                             "UPDATE $id SET updated_at = time::now() WHERE owner_id = $owner RETURN record_id;",
@@ -1490,10 +1086,6 @@ impl SurrealCoreStore {
                         if changed.is_empty() { return Err(SurrealError::Record("dispatch profile changed during admission".into())); }
                     }
 
-                    // Every finite-budget goal claim writes the same goal record. Under
-                    // SurrealDB snapshot isolation, concurrent claims for independent tasks
-                    // in one goal then conflict at commit instead of bypassing the single-run
-                    // budget observer in another worker process.
                     if let Some(goal_id) = goal_budget_guard {
                         let mut guard = transaction.query(
                             "UPDATE $goal SET budget_dispatch_epoch = (budget_dispatch_epoch ?? 0) + 1 WHERE owner_id = $owner RETURN AFTER;"
@@ -1540,8 +1132,6 @@ impl SurrealCoreStore {
         unreachable!("bounded SurrealDB task-claim retry always returns")
     }
 
-    /// Extend a task lease only while the worker still owns a live, uncancelled
-    /// claim. A stale worker receives `None` and cannot revive its lease.
     pub async fn renew_task_lease_for_owner(
         &self,
         task_record_id: &str,
@@ -1572,9 +1162,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Recover every expired running task for one owner. A cancellation request
-    /// wins; otherwise the attempt budget chooses retrying versus failed. Each
-    /// projection update and recovery event is part of one database transaction.
     pub async fn recover_expired_task_leases_for_owner(
         &self,
         owner_id: &str,
@@ -1700,8 +1287,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Fail a live task claim. The attempt budget decides whether it returns to
-    /// `retrying` or becomes terminal `failed`; state and event commit together.
     pub async fn fail_task_claim_for_owner(
         &self,
         task_record_id: &str,
@@ -1757,9 +1342,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Park a live task result for independent verification. The result and
-    /// report are retained, the lease is released, and the journal event commits
-    /// with the state change.
     pub async fn park_task_claim_for_verification_for_owner(
         &self,
         task_record_id: &str,
@@ -1819,8 +1401,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Complete a live worker claim with non-empty verification evidence. The
-    /// verifying and completed projections plus both journal records are atomic.
     pub async fn complete_task_claim_for_owner(
         &self,
         task_record_id: &str,
@@ -1886,8 +1466,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Resolve a task that is waiting for operator review. This transition is
-    /// separate from a live worker completion because parking releases the lease.
     pub async fn resolve_task_review_for_owner(
         &self,
         task_record_id: &str,
@@ -1953,8 +1531,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Request cancellation using the Phoenix task lifecycle: running work keeps
-    /// its lease until the executor stops, while queued work is cancelled now.
     pub async fn request_task_cancellation_for_owner(
         &self,
         task_record_id: &str,
@@ -2048,9 +1624,6 @@ impl SurrealCoreStore {
         })).await
     }
 
-    // ------------------------------------------------------------------ threads
-
-    /// Create a thread.
     pub async fn create_thread(&self, thread: &ThreadRecord) -> SurrealResult<()> {
         let id = Self::id("thread", &thread.record_id);
         let mut body = thread.clone();
@@ -2058,7 +1631,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read a thread.
     pub async fn get_thread(&self, record_id: &str) -> SurrealResult<Option<ThreadRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -2067,10 +1639,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Read a thread only when it belongs to the caller.
-    ///
-    /// Runtime/API repositories must use this owner-bound form. `get_thread` is
-    /// retained for trusted migration and local operator workflows.
     pub async fn get_thread_for_owner(
         &self,
         record_id: &str,
@@ -2083,7 +1651,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// List an owner's threads, newest first.
     pub async fn list_threads(
         &self,
         owner_id: &str,
@@ -2098,7 +1665,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// List one stable, owner-scoped page of threads.
     pub async fn list_threads_page(
         &self,
         owner_id: &str,
@@ -2117,10 +1683,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Delete a thread and everything under it.
-    ///
-    /// The messages are removed by the engine's own cascade, because `thread_id` is
-    /// declared `ON DELETE CASCADE`. Phoenix does not sweep them.
     pub async fn delete_thread(&self, record_id: &str) -> SurrealResult<()> {
         self.engine
             .execute_with(
@@ -2130,8 +1692,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Delete a caller-owned thread. SurrealDB's declared cascade removes its
-    /// messages in the same database operation.
     pub async fn delete_thread_for_owner(
         &self,
         record_id: &str,
@@ -2147,9 +1707,6 @@ impl SurrealCoreStore {
         Ok(!deleted.is_empty())
     }
 
-    // ----------------------------------------------------------------- messages
-
-    /// Append a message to a thread.
     pub async fn append_message(&self, message: &MessageRecord) -> SurrealResult<()> {
         let id = Self::id("message", &message.record_id);
         let mut body = message.clone();
@@ -2157,9 +1714,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Append a message only to a thread owned by the caller. The thread's owner
-    /// is immutable after creation; the native reference constraint also rejects
-    /// an append if the thread is concurrently deleted.
     pub async fn append_message_for_owner(
         &self,
         message: &MessageRecord,
@@ -2217,7 +1771,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The messages of a thread, oldest first.
     pub async fn list_messages(
         &self,
         thread_id: &str,
@@ -2235,7 +1788,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// List messages only when their parent thread belongs to the caller.
     pub async fn list_messages_for_owner(
         &self,
         thread_id: &str,
@@ -2258,8 +1810,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Return the newest bounded window of an owner's messages, chronological within
-    /// that window, preserving the established transcript ordering contract.
     pub async fn list_recent_messages_for_owner(
         &self,
         thread_id: &str,
@@ -2277,7 +1827,6 @@ impl SurrealCoreStore {
         ).await
     }
 
-    /// List messages attributed to a run, restricted to the owner's records.
     pub async fn list_run_messages_for_owner(
         &self,
         run_id: &str,
@@ -2300,10 +1849,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    // --------------------------------------------------------------------- runs
-
-    /// Create a run owned by the caller, linked to an owned thread and optional
-    /// parent run, with its initial journal event in the same transaction.
     pub async fn create_run_with_parent_for_owner(
         &self,
         record_id: &str,
@@ -2453,7 +1998,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Start a run.
     pub async fn start_run(&self, run: &RunRecord) -> SurrealResult<()> {
         let id = Self::id("run", &run.record_id);
         let mut body = run.clone();
@@ -2461,11 +2005,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read a run.
-    ///
-    /// The run row is a projection of its event journal: a terminal event closes it
-    /// through `DEFINE EVENT run_event_closes_run`, so reading it back is how the
-    /// projection is observed.
     pub async fn get_run(&self, record_id: &str) -> SurrealResult<Option<RunRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -2474,7 +2013,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Read a run only when it belongs to the caller.
     pub async fn get_run_for_owner(
         &self,
         record_id: &str,
@@ -2487,11 +2025,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Recover interrupted runs for every owner in the installation.
-    ///
-    /// Each owner's reconciliation is one transaction, so an error cannot leave a
-    /// partially reconciled owner. Owners already reconciled remain durable and a
-    /// subsequent startup safely continues with the remaining owners.
     pub async fn recover_all_in_flight_runs(&self) -> SurrealResult<crate::RunRecoverySummary> {
         #[derive(Deserialize, SurrealValue)]
         struct RunOwnerId {
@@ -2515,11 +2048,6 @@ impl SurrealCoreStore {
         Ok(total)
     }
 
-    /// Reconcile interrupted owner runs and uncertain tool intents in one transaction.
-    ///
-    /// A run is resumable only when it is a root, unclaimed interactive chat with a
-    /// persisted user message and no active approval. Every other interrupted run is
-    /// failed closed (or cancelled if cancellation was already requested).
     pub async fn recover_in_flight_runs_for_owner(
         &self,
         owner_id: &str,
@@ -2558,8 +2086,6 @@ impl SurrealCoreStore {
                             .ok_or_else(|| SurrealError::Record(format!("invalid persisted run state: {}", run.state)))?;
                         let run_id = run.id.clone();
 
-                        // A pending or accepted approval is an explicit parked checkpoint;
-                        // leave it for the approval lifecycle to expire or resume.
                         let mut approval_response = transaction
                             .query("SELECT count() AS total FROM approval WHERE owner_id = $owner AND run_id = $run AND state IN ['pending','approved'] GROUP ALL;")
                             .bind(("owner", value(owner.clone())))
@@ -2666,8 +2192,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Validate and persist an owner-bound state transition together with its
-    /// journal event in one SurrealDB transaction.
     pub async fn transition_run_state_for_owner(
         &self,
         record_id: &str,
@@ -2785,7 +2309,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Attribute a run to the bot profile that owns it.
     pub async fn set_run_agent_for_owner(
         &self,
         record_id: &str,
@@ -2810,7 +2333,6 @@ impl SurrealCoreStore {
         Ok(())
     }
 
-    /// Record Phoenix's coarse failure classification on a terminal run.
     pub async fn classify_run_failure_for_owner(
         &self,
         record_id: &str,
@@ -2839,8 +2361,6 @@ impl SurrealCoreStore {
         Ok(!updated.is_empty())
     }
 
-    /// Persist one provider-usage observation and fold it into the owning run and its
-    /// ancestors in one transaction.
     pub async fn apply_provider_usage_for_owner(
         &self,
         owner_id: &str,
@@ -2977,7 +2497,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// List an owner's provider-usage observations, newest first.
     pub async fn list_usage_records_for_owner(
         &self,
         owner_id: &str,
@@ -3002,7 +2521,6 @@ impl SurrealCoreStore {
         self.engine.query_with(sql, bindings).await
     }
 
-    /// Aggregate an owner's (or one run's) provider usage.
     pub async fn usage_totals_for_owner(
         &self,
         owner_id: &str,
@@ -3038,7 +2556,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next().unwrap_or_default())
     }
 
-    /// Complete a run and persist its bounded final response atomically.
     pub async fn complete_run_with_output_for_owner(
         &self,
         record_id: &str,
@@ -3149,9 +2666,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Persist an idempotent cancellation request. Parked runs transition to
-    /// `cancelled` immediately; a running run only records the request and is
-    /// finalized by its worker.
     pub async fn request_run_cancellation_for_owner(
         &self,
         record_id: &str,
@@ -3330,7 +2844,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Append an entry to a run's event journal.
     pub async fn append_run_event(&self, event: &RunEventRecord) -> SurrealResult<()> {
         let id = Self::id("run_event", &event.record_id);
         let mut body = event.clone();
@@ -3338,9 +2851,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Append a new immutable journal record and allocate its sequence inside a
-    /// SurrealDB transaction. Concurrent writers are protected by the unique
-    /// `(run_id, seq)` index declared in the schema.
     pub async fn append_run_event_next(&self, event: &RunEventRecord) -> SurrealResult<i64> {
         let event = event.clone();
         let event_id = Self::id("run_event", &event.record_id);
@@ -3405,10 +2915,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The journal of a run, after a sequence number.
-    ///
-    /// This is the replay a client performs after a dropped connection, and it is
-    /// what `Last-Event-ID` asks for.
     pub async fn list_run_events(
         &self,
         run_id: &str,
@@ -3428,7 +2934,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Replay events only if the parent run is owned by the caller.
     pub async fn list_run_events_for_owner(
         &self,
         run_id: &str,
@@ -3453,7 +2958,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Read the current journal cursor only when the run belongs to the caller.
     pub async fn latest_run_event_seq_for_owner(
         &self,
         run_id: &str,
@@ -3476,7 +2980,6 @@ impl SurrealCoreStore {
         Ok(rows.first().map_or(0, |row| row.seq))
     }
 
-    /// Read the newest event of a kind for an owner-visible run.
     pub async fn latest_run_event_kind_for_owner(
         &self,
         run_id: &str,
@@ -3498,12 +3001,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next())
     }
 
-    /// The changes made to the run journal, from a versionstamp.
-    ///
-    /// This is SurrealDB's changefeed: the journal can be replayed exactly, from a
-    /// precise position, without re-reading the table. The `run_event` table declares
-    /// `CHANGEFEED 30d`, so a client that has been away for less than thirty days
-    /// can catch up exactly.
     pub async fn run_event_changes(
         &self,
         since: &str,
@@ -3519,9 +3016,6 @@ impl SurrealCoreStore {
         self.engine.query(&statement).await
     }
 
-    // -------------------------------------------------------------------- goals
-
-    /// Create a goal.
     pub async fn create_goal(&self, goal: &GoalRecord) -> SurrealResult<()> {
         let id = Self::id("goal", &goal.record_id);
         let mut body = goal.clone();
@@ -3529,7 +3023,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read a goal.
     pub async fn get_goal(&self, record_id: &str) -> SurrealResult<Option<GoalRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -3553,7 +3046,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next())
     }
 
-    /// Transition a goal within the owner's scope.
     pub async fn update_goal_state_for_owner(
         &self,
         record_id: &str,
@@ -3601,7 +3093,6 @@ impl SurrealCoreStore {
         ).await
     }
 
-    /// List tasks in one lifecycle state for an owner-scoped operator queue.
     pub async fn list_tasks_for_owner_state(
         &self,
         owner_id: &str,
@@ -3618,12 +3109,6 @@ impl SurrealCoreStore {
         ).await
     }
 
-    // -------------------------------------------------------------------- tasks
-
-    /// Delete a task.
-    ///
-    /// A card that is removed from a board is removed from the work too: its
-    /// events and its dependencies go with it.
     pub async fn delete_task(
         &self,
         owner_id: &str,
@@ -3642,7 +3127,6 @@ impl SurrealCoreStore {
         Ok(!deleted.is_empty())
     }
 
-    /// The owner's task events, newest first.
     pub async fn list_owner_task_events(
         &self,
         owner_id: &str,
@@ -3659,11 +3143,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// List the cards on a board.
-    ///
-    /// A board is a scope, not a row: `default`, `project:{id}` or
-    /// `company:{id}`. The cards are owner-scoped, so two operators on one
-    /// machine never see each other's boards.
     pub async fn list_tasks_for_owner_board(
         &self,
         owner_id: &str,
@@ -3681,7 +3160,6 @@ impl SurrealCoreStore {
         ).await
     }
 
-    /// Create a task.
     pub async fn create_task(&self, task: &TaskRecord) -> SurrealResult<()> {
         let id = Self::id("task", &task.record_id);
         let mut body = task.clone();
@@ -3689,7 +3167,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Atomically apply a bounded owner-scoped task plan and its native graph.
     pub async fn apply_goal_task_plan(
         &self,
         owner_id: &str,
@@ -3846,7 +3323,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Install a goal task DAG and approve its swarm-plan revision in one transaction.
     pub async fn apply_goal_task_plan_and_approve_swarm_revision(
         &self,
         owner_id: &str,
@@ -4030,7 +3506,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Read a task.
     pub async fn get_task(&self, record_id: &str) -> SurrealResult<Option<TaskRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -4039,7 +3514,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Read a task only within its owner scope.
     pub async fn get_task_for_owner(
         &self,
         record_id: &str,
@@ -4055,7 +3529,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next())
     }
 
-    /// Find the owner-scoped task associated with a run.
     pub async fn task_for_run_for_owner(
         &self,
         run_id: &str,
@@ -4074,11 +3547,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next())
     }
 
-    /// Apply a bounded operator transition to one owned task.
-    ///
-    /// Worker-owned states are rejected here: those require the corresponding
-    /// lease-fenced operation so an operator cannot bypass claim fencing. A move to
-    /// `ready` is refused while any dependency is still unfinished.
     pub async fn update_task_state_for_owner(
         &self,
         task_record_id: &str,
@@ -4251,7 +3719,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The tasks that are ready to be claimed.
     pub async fn ready_tasks(
         &self,
         owner_id: &str,
@@ -4266,14 +3733,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Claim a task, and take its lease.
-    ///
-    /// The claim is **fenced by the database**. The statement matches only a task
-    /// that is still `ready`, so two workers racing for the same task produce
-    /// exactly one winner: the loser gets no row back.
-    ///
-    /// This is the one operation in Phoenix where a lost update would corrupt the
-    /// workflow; callers must also handle an aborted transaction conflict.
     pub async fn claim_task(
         &self,
         record_id: &str,
@@ -4297,10 +3756,6 @@ impl SurrealCoreStore {
         Ok(!claimed.is_empty())
     }
 
-    /// Renew a lease.
-    ///
-    /// The lease is only renewed by the worker that holds it, so a worker that has
-    /// lost its task cannot extend it.
     pub async fn renew_lease(
         &self,
         record_id: &str,
@@ -4324,7 +3779,6 @@ impl SurrealCoreStore {
         Ok(!renewed.is_empty())
     }
 
-    /// Complete a task.
     pub async fn complete_task(
         &self,
         record_id: &str,
@@ -4355,9 +3809,6 @@ impl SurrealCoreStore {
         Ok(!completed.is_empty())
     }
 
-    /// Make one task depend on another.
-    ///
-    /// The dependency is a record link, so the task graph is a graph.
     pub async fn add_task_dependency(&self, task_id: &str, depends_on: &str) -> SurrealResult<()> {
         self.engine
             .execute_with(
@@ -4371,7 +3822,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The tasks a task depends on.
     pub async fn task_dependencies(&self, task_id: &str) -> SurrealResult<Vec<TaskRecord>> {
         self.engine
             .query_with(
@@ -4381,7 +3831,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The tasks a task depends on, restricted to one owner.
     pub async fn task_dependencies_for_owner(
         &self,
         task_record_id: &str,
@@ -4398,7 +3847,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Completed direct prerequisites with a stored result, for bounded workflow context.
     pub async fn completed_task_dependency_results_for_owner(
         &self,
         task_record_id: &str,
@@ -4415,7 +3863,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The native dependency relations of one goal as `(task, prerequisite)` pairs.
     pub async fn list_goal_task_dependency_edges_for_owner(
         &self,
         goal_record_id: &str,
@@ -4432,7 +3879,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The persisted conditional route edges of one owned goal.
     pub async fn list_goal_task_routes_for_owner(
         &self,
         goal_record_id: &str,
@@ -4449,7 +3895,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The tasks that depend on a task.
     pub async fn task_dependents(&self, task_id: &str) -> SurrealResult<Vec<TaskRecord>> {
         self.engine
             .query_with(
@@ -4459,9 +3904,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    // -------------------------------------------------------------- bots, swarms
-
-    /// Write a bot profile.
     pub async fn upsert_bot(&self, bot: &BotRecord) -> SurrealResult<()> {
         let id = Self::id("bot", &bot.record_id);
         let mut body = bot.clone();
@@ -4469,7 +3911,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read a bot profile.
     pub async fn get_bot(&self, record_id: &str) -> SurrealResult<Option<BotRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -4478,7 +3919,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Write a swarm.
     pub async fn upsert_swarm(&self, swarm: &SwarmRecord) -> SurrealResult<()> {
         let id = Self::id("swarm", &swarm.record_id);
         let mut body = swarm.clone();
@@ -4486,7 +3926,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read a swarm together with its stored execution state.
     pub async fn get_swarm(&self, record_id: &str) -> SurrealResult<Option<SwarmRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -4495,7 +3934,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Add a bot to a swarm.
     pub async fn add_swarm_member(&self, swarm_id: &str, bot_id: &str) -> SurrealResult<()> {
         self.engine
             .execute_with(
@@ -4510,7 +3948,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The bots in a swarm.
     pub async fn swarm_members(&self, swarm_id: &str) -> SurrealResult<Vec<BotRecord>> {
         self.engine
             .query_with(
@@ -4520,12 +3957,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    // ------------------------------------------------------------ tool ledger
-
-    /// Commit the intent to run a tool before its body executes.
-    ///
-    /// The record id is deterministic for `(run, call)`, so a retried dispatch reuses
-    /// the existing row instead of creating a second ledger entry.
     pub async fn begin_tool_invocation_for_owner(
         &self,
         run_record_id: &str,
@@ -4629,7 +4060,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Write the terminal status of one journaled invocation.
     pub async fn finish_tool_invocation_for_owner(
         &self,
         run_record_id: &str,
@@ -4662,7 +4092,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The most recent invocation of one exact call, whatever its status.
     pub async fn latest_tool_invocation_for_owner(
         &self,
         run_record_id: &str,
@@ -4674,8 +4103,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// The most recent invocation of one exact non-retry-safe call whose side
-    /// effect is unknown.
     pub async fn indeterminate_tool_invocation_for_owner(
         &self,
         run_record_id: &str,
@@ -4720,7 +4147,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next())
     }
 
-    /// Mark every still-pending invocation of this owner as indeterminate.
     pub async fn mark_pending_tool_invocations_indeterminate_for_owner(
         &self,
         owner_id: &str,
@@ -4728,7 +4154,6 @@ impl SurrealCoreStore {
         self.mark_pending_invocations(owner_id, None).await
     }
 
-    /// Mark every still-pending invocation of one run as indeterminate.
     pub async fn mark_pending_tool_invocations_indeterminate_for_run(
         &self,
         run_record_id: &str,
@@ -4803,7 +4228,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// List one run's ledger entries, oldest first.
     pub async fn list_tool_invocations_for_owner(
         &self,
         run_record_id: &str,
@@ -4821,8 +4245,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Append a reviewer decision for a tool call whose external effect is uncertain.
-    /// The invocation remains indeterminate, so this audit record never enables replay.
     pub async fn reconcile_indeterminate_tool_invocation_for_owner(
         &self,
         run_record_id: &str,
@@ -4901,7 +4323,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Read append-only reconciliation decisions for one owner-scoped tool call.
     pub async fn list_tool_effect_reconciliations_for_owner(
         &self,
         run_record_id: &str,
@@ -4918,9 +4339,6 @@ impl SurrealCoreStore {
         ).await
     }
 
-    // ----------------------------------------------------------------- approvals
-
-    /// Park a tool call for an operator's decision.
     pub async fn create_approval(&self, approval: &ApprovalRecord) -> SurrealResult<()> {
         let id = Self::id("approval", &approval.record_id);
         let mut body = approval.clone();
@@ -4928,7 +4346,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read an approval record by its Phoenix identifier.
     pub async fn get_approval(&self, record_id: &str) -> SurrealResult<Option<ApprovalRecord>> {
         self.fetch(
             "SELECT * FROM $id",
@@ -4937,7 +4354,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// The approvals waiting for a decision.
     pub async fn pending_approvals(
         &self,
         owner_id: &str,
@@ -4952,10 +4368,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Decide a parked call.
-    ///
-    /// The decision is conditional on the call still being pending, so a decision that
-    /// arrives twice does not overwrite the first one.
     pub async fn decide_approval(
         &self,
         record_id: &str,
@@ -4985,7 +4397,6 @@ impl SurrealCoreStore {
         Ok(!decided.is_empty())
     }
 
-    /// Create an approval for a specific owner.
     pub async fn create_approval_for_owner(&self, approval: &ApprovalRecord) -> SurrealResult<()> {
         let id = Self::id("approval", &approval.record_id);
         let mut body = approval.clone();
@@ -4993,7 +4404,6 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
-    /// Read an approval record by its Phoenix identifier for a specific owner.
     pub async fn get_approval_for_owner(
         &self,
         owner_id: &str,
@@ -5009,7 +4419,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Read an approval record by run and call ID for a specific owner.
     pub async fn get_approval_for_call_for_owner(
         &self,
         owner_id: &str,
@@ -5029,7 +4438,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// List pending approvals for a specific owner.
     pub async fn list_pending_approvals_for_owner(
         &self,
         owner_id: &str,
@@ -5044,8 +4452,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Keep decided exact calls discoverable until their continuation is consumed.
-    /// Both sides of the run/approval link must belong to the selected owner.
     pub async fn list_resumable_approvals_for_owner(
         &self,
         owner_id: &str,
@@ -5067,7 +4473,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Atomically consume an approved or denied approval for a specific owner.
     pub async fn consume_tool_approval_for_owner(
         &self,
         owner_id: &str,
@@ -5088,7 +4493,6 @@ impl SurrealCoreStore {
         Ok(!consumed.is_empty())
     }
 
-    /// Expire an approval and terminate its parked run in the same transaction.
     pub async fn expire_tool_approval_for_owner(
         &self,
         owner_id: &str,
@@ -5135,7 +4539,6 @@ impl SurrealCoreStore {
             })
         }).await
     }
-    /// Create a tool approval (alias for create_approval_for_owner with additional validation).
     pub async fn create_tool_approval_for_owner(
         &self,
         approval: &ApprovalRecord,
@@ -5143,7 +4546,6 @@ impl SurrealCoreStore {
         self.create_approval_for_owner(approval).await
     }
 
-    /// Park a running tool call and its continuation checkpoint atomically.
     pub async fn create_tool_approval_for_owner_with_checkpoint(
         &self,
         approval: &ApprovalRecord,
@@ -5227,7 +4629,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Apply an owner-scoped operator decision and resume the parked run.
     pub async fn decide_tool_approval_for_owner(
         &self,
         approval_id: &str,
@@ -5327,7 +4728,6 @@ impl SurrealCoreStore {
         }).await?.ok_or_else(|| SurrealError::Record("approval is expired or its run is no longer awaiting approval".into()))
     }
 
-    /// Consume an approval once and return the exact authorized arguments to the caller.
     pub async fn consume_tool_approval_for_owner_record(
         &self,
         owner_id: &str,
@@ -5378,7 +4778,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    /// Revoke an approval when resume-time policy validation no longer matches it.
     pub async fn revoke_tool_approval_for_owner(
         &self,
         owner_id: &str,
@@ -5426,9 +4825,6 @@ impl SurrealCoreStore {
         }).await
     }
 
-    // ------------------------------------------------------------- audit and kv
-
-    /// Write an audit record.
     pub async fn append_audit(
         &self,
         record_id: &str,
@@ -5495,7 +4891,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Read a key.
     pub async fn get_kv(&self, key: &str) -> SurrealResult<Option<String>> {
         let row: Option<KeyValue> = self
             .engine
@@ -5506,7 +4901,6 @@ impl SurrealCoreStore {
         Ok(row.map(|row| row.value))
     }
 
-    /// Write a key.
     pub async fn set_kv(&self, key: &str, value_to_store: &str) -> SurrealResult<()> {
         self.engine
             .execute_with(
@@ -5521,13 +4915,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    // ----------------------------------------------------------------- time travel
-
-    /// A thread as it was at a point in time.
-    ///
-    /// SurrealDB keeps the history of every record, so a query can ask for the state
-    /// of a record as it was. The `as_of` argument is a moment; the answer is the
-    /// record as it stood then.
     pub async fn thread_at(
         &self,
         record_id: &str,
@@ -5546,9 +4933,6 @@ impl SurrealCoreStore {
         Ok(rows.into_iter().next())
     }
 
-    // ----------------------------------------------------------------- routing decisions
-
-    /// Record a routing decision for operator review.
     pub async fn record_routing_decision(
         &self,
         decision: &crate::RoutingDecision,
@@ -5582,7 +4966,6 @@ impl SurrealCoreStore {
         Ok(record_id)
     }
 
-    /// List recent routing decisions, newest first.
     pub async fn list_routing_decisions(
         &self,
         owner_id: &str,
@@ -5600,9 +4983,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    // ------------------------------------------------------------ goal loops
-
-    /// Create a goal loop.
     pub async fn create_goal_loop_for_owner(
         &self,
         thread_record_id: &str,
@@ -5635,7 +5015,6 @@ impl SurrealCoreStore {
         Ok(record_id)
     }
 
-    /// Get the active goal loop for a thread.
     pub async fn active_goal_loop_for_owner(
         &self,
         thread_record_id: &str,
@@ -5652,7 +5031,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// Get a goal loop by id.
     pub async fn get_goal_loop_for_owner(
         &self,
         record_id: &str,
@@ -5665,7 +5043,6 @@ impl SurrealCoreStore {
         .await
     }
 
-    /// List all goal loops for a thread.
     pub async fn list_goal_loops_for_owner(
         &self,
         thread_record_id: &str,
@@ -5683,7 +5060,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    /// Record a judged turn and advance the goal loop.
     pub async fn record_goal_turn_for_owner(
         &self,
         goal_record_id: &str,
@@ -5699,7 +5075,6 @@ impl SurrealCoreStore {
         let run_key = run_id.map(|r| Self::id("run", r));
         let now = Datetime::now();
 
-        // Insert the turn record
         let turn_record_id = format!("{}:{}", goal_record_id, turn);
         let turn_record = GoalLoopTurnRecord {
             id: Self::id("goal_loop_turn", &turn_record_id),
@@ -5715,7 +5090,6 @@ impl SurrealCoreStore {
         };
         self.upsert(turn_record.id.clone(), turn_record).await?;
 
-        // Update the goal loop state
         let goal_response = self
             .engine
             .query_with::<GoalLoopRecord>(
@@ -5742,9 +5116,6 @@ impl SurrealCoreStore {
         } else {
             crate::GoalState::Active
         };
-        // An operator pause/cancel outranks the turn's own continuation: the
-        // judged turn is still recorded, but it must not resurrect a loop the
-        // operator stopped.
         let next_state = match current_state {
             crate::GoalState::Paused | crate::GoalState::Cancelled => current_state,
             _ => next_state,
@@ -5760,12 +5131,6 @@ impl SurrealCoreStore {
         Ok(next_state)
     }
 
-    /// Set a goal loop's state directly (`Paused`, `Cancelled`, back to `Active`).
-    ///
-    /// The operator control behind `/goal pause|resume|cancel` and
-    /// `/loop pause|resume`; transition validity is the caller's policy.
-    /// Fails when no loop with this record id exists for the owner, so a
-    /// stale id cannot silently no-op.
     pub async fn set_goal_state_for_owner(
         &self,
         goal_record_id: &str,
@@ -5794,7 +5159,6 @@ impl SurrealCoreStore {
         Ok(state)
     }
 
-    /// List the turns of a goal loop.
     pub async fn list_goal_turns_for_owner(
         &self,
         goal_record_id: &str,
@@ -5812,9 +5176,6 @@ impl SurrealCoreStore {
             .await
     }
 
-    // ------------------------------------------------------------------- helpers
-
-    /// Write a record, replacing any record with the same id.
     async fn upsert<T>(&self, id: RecordId, body: T) -> SurrealResult<()>
     where
         T: SurrealValue,
@@ -5828,7 +5189,6 @@ impl SurrealCoreStore {
         Ok(())
     }
 
-    /// Read one record by id.
     async fn fetch<T>(
         &self,
         statement: &str,
@@ -5842,13 +5202,11 @@ impl SurrealCoreStore {
     }
 }
 
-/// The shape of a conditional update's answer: the record that was changed.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Claimed {
     record_id: String,
 }
 
-/// A key and its value.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct KeyValue {
     value: String,

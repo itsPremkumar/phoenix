@@ -1,8 +1,3 @@
-//! SurrealDB-backed compatibility facade over shared typed repositories.
-//! This module opens no engine and never falls back to another database.
-//! Legacy operations without a typed adapter fail explicitly with Unavailable;
-//! their presence is not a claim of complete application storage parity.
-
 pub use crate::core_records::*;
 pub use crate::memory_types::{MemoryRow, PendingMemoryProposalRow};
 use crate::*;
@@ -94,7 +89,6 @@ impl Repositories {
         Self {
             autopilot: self.autopilot.scoped_to(owner_id),
             batches: self.batches.scoped_to(owner_id),
-            // The board is installation scoped: agents coordinate across owners.
             board: self.board.clone(),
             effects: self.effects.scoped_to(owner_id),
             jobs: self.jobs.scoped_to(owner_id),
@@ -745,7 +739,6 @@ impl Store {
         assigned_by: Option<&str>,
     ) -> phoenix_core::Result<crate::bot_led::ProjectMemberRow> {
         let created_at = chrono::Utc::now().to_rfc3339();
-        // A project has exactly one lead: demote any existing lead first.
         if role == crate::bot_led::ROLE_LEAD {
             for m in self.list_project_members(project_id).await? {
                 if m.role == crate::bot_led::ROLE_LEAD && m.bot_id != bot_id {
@@ -5179,12 +5172,6 @@ impl Store {
     }
     #[allow(unused_variables)]
     pub fn new(path: &std::path::Path) -> phoenix_core::Result<Self> {
-        // A legacy file database (an existing regular file, such as an old SQLite
-        // `phoenix.db`) can never be opened by this backend: SurrealDB 4's
-        // `surrealkv` engine only opens directories, so refuse it before connecting.
-        // A path that does not exist yet is not a legacy database — SurrealDB 4
-        // bootstraps the datastore directory on demand, which is how fresh local
-        // installations (and the hosts' tests) open their store.
         if path.is_file() {
             return Err(phoenix_core::PhoenixError::Unavailable(format!(
                 "Store::new cannot open a legacy file database at {}; open SurrealRepositories and use store_for_owner instead",
@@ -5382,8 +5369,6 @@ impl Store {
             .approvals
             .create_tool_approval(&row, checkpoint_json)
             .await?;
-        // A prior approval can win deduplication; return the authoritative row,
-        // not the caller's newly generated id or a fabricated initial state.
         self.repositories
             .approvals
             .get_approval_for_call(&run_id.to_string(), call_id)

@@ -1,5 +1,3 @@
-//! Company directory, employees, and provenance-labelled measurement records.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeasurementBasis {
     Actual,

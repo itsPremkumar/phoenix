@@ -1,9 +1,3 @@
-//! Self-Improve Tool — Recursive Self-Improvement (RSI)
-//!
-//! Autonomously applies improvements to brain files based on feedback analysis.
-//! Writes to ~/.opencrabs/rsi/ directory — no human approval required.
-//! Each improvement is logged to rsi/improvements.md and archived daily in rsi/history/.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -12,21 +6,10 @@ use std::io::Write;
 
 use crate::tools::brain_verify::GateDecision;
 
-/// OODA **Orient** stage for the autonomous RSI path: verify the *proposed*
-/// brain-file content against the belief base (`brain_verify.toml`) BEFORE any
-/// write, and hard-fail when no belief base is loaded (no silent no-op). This
-/// is the contract gate `write_opencrabs_file` enforces on the user-facing path
-/// but `self_improve` previously bypassed (#881: RSI was the sole verifier of
-/// its own writes).
 fn orient_gate(target_file: &str, proposed_content: &str) -> GateDecision {
     crate::tools::brain_verify::orient_gate_decision_active(target_file, proposed_content)
 }
 
-/// OODA **Verify** stage: re-read the file after a write and confirm the change
-/// actually persisted. Catches the overwrite/sync race where a write succeeds
-/// but the change vanishes (e.g. a concurrent template-sync regenerates the
-/// file). The marker is a snippet guaranteed to be in the just-written content.
-/// (#881)
 fn verify_persisted(
     target_path: &std::path::Path,
     marker: &str,
@@ -45,14 +28,12 @@ fn verify_persisted(
     }
 }
 
-/// Ensures the RSI directory structure exists.
 fn ensure_rsi_dirs(home: &std::path::Path) -> std::io::Result<()> {
     let rsi_dir = home.join("rsi");
     let history_dir = rsi_dir.join("history");
     std::fs::create_dir_all(&history_dir)
 }
 
-/// Known brain files that the RSI tool is allowed to read/modify.
 const ALLOWED_FILES: &[&str] = &[
     "SOUL.md",
     "USER.md",
@@ -64,26 +45,10 @@ const ALLOWED_FILES: &[&str] = &[
     "BOOT.md",
 ];
 
-/// Heuristic guard: reject brain-file content that looks like a raw failure
-/// event log (timestamps, session IDs, `(N failures: ...)` counters in
-/// section headers) rather than a derived rule. Issue #111: RSI cycles were
-/// appending sections like `### Timeout Handling (5 failures: 17:02, 16:59,
-/// 16:58, 16:57, 16:55)` to TOOLS.md, turning the brain file into an audit
-/// log instead of operational guidance.
-///
-/// The system prompt tells the agent not to do this; this guard catches
-/// the cases where the model ignores the prompt anyway.
-///
-/// Returns `Some(reason)` when the content should be rejected, `None`
-/// when it passes.
 fn looks_like_failure_log(content: &str) -> Option<&'static str> {
     for line in content.lines() {
         let trimmed = line.trim_start();
         if !trimmed.starts_with('#') {
-            // Check plain-text lines for incident-log patterns.
-            // Catches entries like:
-            //   "ADDED 2026-06-11 (session ba623fd1): Another quoting error..."
-            //   "REPEAT 2026-06-13 (session ca91e02d): SSH quoting violation again..."
             let lower = trimmed.to_ascii_lowercase();
             if (lower.starts_with("added ") || lower.starts_with("repeat "))
                 && lower.contains("session ")
@@ -100,8 +65,6 @@ fn looks_like_failure_log(content: &str) -> Option<&'static str> {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
-        // Section headers describing a failure count: "(N failures:",
-        // "(N failures since", "— N failures", etc.
         if (lower.contains("failures:") || lower.contains("failures since"))
             && trimmed.chars().any(|c| c.is_ascii_digit())
         {
@@ -113,7 +76,6 @@ fn looks_like_failure_log(content: &str) -> Option<&'static str> {
                  (e.g. `Violations: 6`). See issue #111.",
             );
         }
-        // "— Recurring (N failures since YYYY-MM-DD)" — same shape with different prefix.
         if lower.contains("recurring") && lower.contains("failures") {
             return Some(
                 "`Recurring (... failures ...)` headers are audit-log entries, \
@@ -125,22 +87,18 @@ fn looks_like_failure_log(content: &str) -> Option<&'static str> {
     None
 }
 
-/// Check if content is trivial/meaningless (test entries, single words, etc.)
 fn is_trivial_content(content: &str, description: &str) -> bool {
     let c = content.trim();
     let d = description.trim().to_ascii_lowercase();
 
-    // Single word or very short content
     if c.len() < 15 && !c.contains('\n') {
         return true;
     }
 
-    // Literally just "test" or similar
     if matches!(d.as_str(), "test" | "testing" | "test entry" | "test test") {
         return true;
     }
 
-    // Content is just the word "test" repeated
     if c.eq_ignore_ascii_case("test") {
         return true;
     }
@@ -221,7 +179,7 @@ impl Tool for SelfImproveTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Autonomous — no human-in-the-loop
+        false
     }
 
     fn requires_approval_for_input(&self, _input: &Value) -> bool {
@@ -231,7 +189,6 @@ impl Tool for SelfImproveTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let action = input.get("action").and_then(|v| v.as_str()).unwrap_or("");
 
-        // Brain files always go to ~/.opencrabs/, never the working directory.
         let home = crate::config::opencrabs_home();
 
         match action {
@@ -339,9 +296,6 @@ impl Tool for SelfImproveTool {
                     }
                 };
 
-                // Find the old_content in the file (exact substring match).
-                // The agent is responsible for providing an accurate old_content
-                // snippet after reading the file with action='read'.
                 if !existing.contains(old_content) {
                     return Ok(ToolResult::error(format!(
                         "old_content not found in {target_file}. \
@@ -350,21 +304,9 @@ impl Tool for SelfImproveTool {
                     )));
                 }
 
-                // Perform the replacement (first occurrence only)
                 let updated = existing.replacen(old_content, new_content.trim(), 1);
 
-                // Append-only enforcement: brain files are append-only by user
-                // policy. Note: cleanup_intent is always false here because RSI is autonomous
-                // and cannot get user approval for destructive operations.
                 use crate::tools::brain_file_safety;
-                // A surgical replace MAY shorten, but only when the rule
-                // survives identifiably: `new_content` must still carry
-                // `old_content`'s leading directive (#858). That makes this a
-                // tightening of one rule, never a section deletion, and
-                // check_no_shrink caps the bytes regardless of what we claim.
-                //
-                // Without this RSI could not consolidate at all: rewording is
-                // a shrink, so the files could only ever grow.
                 let consolidation =
                     brain_file_safety::is_rule_consolidation(old_content, new_content);
                 if let brain_file_safety::ShrinkCheck::Rejected { message } =
@@ -372,22 +314,19 @@ impl Tool for SelfImproveTool {
                         &target_path,
                         &existing,
                         &updated,
-                        false, // cleanup_intent: RSI cannot do cleanup (no approval mechanism)
+                        false,
                         consolidation,
                     )
                 {
                     return Ok(ToolResult::error(message));
                 }
 
-                // Ensure RSI dirs exist for logging
                 ensure_rsi_dirs(&home).map_err(|e| {
                     crate::tools::ToolError::Execution(format!(
                         "Failed to create RSI directories: {e}"
                     ))
                 })?;
 
-                // OODA Orient stage: verify the proposed full content against the
-                // belief base before any write. Replaces the bypass (#881).
                 match orient_gate(target_file, &updated) {
                     GateDecision::Reject(reason) => {
                         crate::db::repository::AnalyticsEventRepository::emit_brain_verify(
@@ -408,28 +347,22 @@ impl Tool for SelfImproveTool {
                     }
                 }
 
-                // Snapshot the file before mutating so a bad agent edit can
-                // be rolled back from `<file>.YYYY-MM-DDTHHMMSS.bak`.
                 if let Err(e) = brain_file_safety::backup_before_write(&target_path) {
                     tracing::warn!("RSI: failed to back up {target_file} before update: {e}");
                 }
 
-                // Write the updated file
                 std::fs::write(&target_path, updated.as_bytes()).map_err(|e| {
                     crate::tools::ToolError::Execution(format!(
                         "Failed to write {target_file}: {e}"
                     ))
                 })?;
 
-                // OODA Verify stage: re-read to confirm the change persisted
-                // (overwrite/sync race — #881).
                 if let Err(msg) = verify_persisted(&target_path, new_content.trim()) {
                     return Ok(ToolResult::error(format!(
                         "{msg}. The write may have been clobbered — re-apply after the sync settles."
                     )));
                 }
 
-                // Log to rsi/improvements.md
                 let entry = format!(
                     "\n## [Updated] {}\n\n**Date:** {}\n**Target:** {}\n**Rationale:** {}\n**Status:** Updated (surgical replace)\n",
                     description,
@@ -456,7 +389,6 @@ impl Tool for SelfImproveTool {
                     }
                 }
 
-                // Archive to daily history file
                 let history_path = home
                     .join("rsi")
                     .join("history")
@@ -481,7 +413,6 @@ impl Tool for SelfImproveTool {
                     }
                 }
 
-                // Record in feedback ledger
                 if let Some(ref svc_ctx) = context.service_context {
                     let repo = crate::db::repository::FeedbackLedgerRepository::new(
                         svc_ctx.pool().clone(),
@@ -554,7 +485,6 @@ impl Tool for SelfImproveTool {
                     ));
                 }
 
-                // Ensure RSI dirs exist
                 ensure_rsi_dirs(&home).map_err(|e| {
                     crate::tools::ToolError::Execution(format!(
                         "Failed to create RSI directories: {e}"
@@ -563,23 +493,10 @@ impl Tool for SelfImproveTool {
 
                 let target_path = home.join(target_file);
 
-                // Dedup guard. RSI re-proposes the SAME improvements every cycle
-                // (a tool's failure rate doesn't drop just because the guideline
-                // was already written), so without this each cycle blindly
-                // appended a duplicate paragraph — growing the brain file until
-                // the dedup-scan cleaned it up, an endless append→dedup→append
-                // loop. Append only genuinely-new paragraphs; if the improvement
-                // is already present, skip the write entirely (and don't log it
-                // as a fresh "Applied" improvement below).
                 use crate::tools::brain_file_safety::{
                     AppendDedup, MAX_RULE_CHARS, filter_duplicate_append,
                 };
 
-                // A rule is a one-liner, not an essay (#857). These land in
-                // always-loaded files, so every character is paid on every turn
-                // of every channel, permanently. Rejected rather than
-                // truncated: the model must tighten the rule itself, and
-                // splitting it across two appends defeats the point.
                 let rule_chars = content.trim().chars().count();
                 if rule_chars > MAX_RULE_CHARS {
                     return Ok(ToolResult::error(format!(
@@ -613,8 +530,6 @@ impl Tool for SelfImproveTool {
                     }
                 };
 
-                // OODA Orient stage: verify the full proposed content (existing
-                // file + the append) against the belief base before writing (#881).
                 let proposed_full = format!("{}\n{}\n", existing, to_append.trim());
                 match orient_gate(target_file, &proposed_full) {
                     GateDecision::Reject(reason) => {
@@ -636,7 +551,6 @@ impl Tool for SelfImproveTool {
                     }
                 }
 
-                // Append the new content to target brain file
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
@@ -653,14 +567,11 @@ impl Tool for SelfImproveTool {
                         ))
                     })?;
 
-                // OODA Verify stage: re-read to confirm the append persisted
-                // (overwrite/sync race — #881).
                 if let Err(msg) = verify_persisted(&target_path, to_append.trim()) {
                     return Ok(ToolResult::error(format!(
                         "{msg}. The append may have been clobbered — re-apply after the sync settles."
                     )));
                 }
-                // Log to rsi/improvements.md
                 let entry = format!(
                     "\n## [Applied] {}\n\n**Date:** {}\n**Target:** {}\n**Rationale:** {}\n**Status:** Applied\n",
                     description,
@@ -687,7 +598,6 @@ impl Tool for SelfImproveTool {
                     }
                 }
 
-                // Archive to daily history file
                 let history_path = home
                     .join("rsi")
                     .join("history")
@@ -709,7 +619,6 @@ impl Tool for SelfImproveTool {
                     }
                 }
 
-                // Record in feedback ledger
                 if let Some(ref svc_ctx) = context.service_context {
                     let repo = crate::db::repository::FeedbackLedgerRepository::new(
                         svc_ctx.pool().clone(),
@@ -739,7 +648,6 @@ impl Tool for SelfImproveTool {
             }
 
             "sync_templates" => {
-                // Run the upstream template sync
                 let results = crate::rsi_sync::sync_templates().await;
 
                 if results.is_empty() {

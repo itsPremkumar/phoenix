@@ -1,20 +1,3 @@
-//! Evolution: candidates, gating, rollback and the update lifecycle.
-//!
-//! Phoenix already had the self-evolution *experiment* surface
-//! (`/api/evolution/{experiment_id}`, approvals, promotion, rollback). Alpha's frontend
-//! additionally drives a lighter **candidate** flow and an installation **update**
-//! lifecycle. Both are implemented here on the capability ledger so they share owner
-//! scoping, version guards and a journal.
-//!
-//! Gating is evidence-bound: a candidate cannot pass its gate until a benchmark has
-//! been recorded for it, and a promoted candidate cannot be re-promoted. Rollback is
-//! available from any non-terminal state and is final.
-//!
-//! The update lifecycle records operator intent. It does **not** download or swap a
-//! binary: `update-check` records that a check was requested, and `apply` records the
-//! requested version. Each response says so; pretending an installation updated itself
-//! would be worse than the gap.
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -34,7 +17,6 @@ const IDENTITY: &str = "evolution_identity";
 const IDENTITY_ID: &str = "identity";
 const UPDATE: &str = "evolution_update_check";
 
-/// The evolution routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/evolution/candidates", post(create_candidate))

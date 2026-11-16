@@ -1,8 +1,3 @@
-//! Knowledge Graph Domain (KG) Specification.
-//!
-//! Models what Phoenix knows: Entities, Concepts, Documents, Chunks, and Claims,
-//! with strict cryptographic provenance, bi-temporal validity, and contradiction tracking.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,7 +48,6 @@ pub struct KnowledgeClaim {
     pub object_value: String,
     pub confidence: f32,
     pub status: ClaimStatus,
-    /// Bi-temporal validity: observation time vs asserted fact lifetime
     pub valid_from: Option<DateTime<Utc>>,
     pub valid_until: Option<DateTime<Utc>>,
     pub source_chunk_hash: String,

@@ -1,5 +1,3 @@
-//! Plugin-owned API surface for the workspace learning graph.
-
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
@@ -13,7 +11,6 @@ use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginMan
 use phoenix_security::identity::{Action, Permission, Principal, RbacPolicy, Resource};
 use serde_json::{json, Value};
 
-/// Lifecycle-managed owner of the learning graph endpoint.
 pub struct LearningGraphPlugin {
     manifest: PluginManifest,
     policy: Arc<RbacPolicy>,

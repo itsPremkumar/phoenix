@@ -1,42 +1,3 @@
-//! Dynamic workflows built **only** on subagents.
-//!
-//! Every pattern here composes children through the [`SpawnGate`] — no direct
-//! model calls, no second executor, no storage of its own. A workflow run *is*
-//! a subagent run: it costs a budget slot, inherits lineage, is cancellable,
-//! resumable and journaled like any other child. That is the whole point: the
-//! orchestration layer is made of the same parts it orchestrates.
-//!
-//! The pattern catalog follows the taxonomy the field converged on —
-//! Anthropic's building-effective-agents patterns (prompt chaining, routing,
-//! parallelization, orchestrator–workers, evaluator–optimizer), the swarm
-//! patterns Phoenix's platform document names (goal DAG, sequential and
-//! concurrent workflows), and the panel patterns (debate, voting, arena
-//! judging, plan-and-execute, hierarchical teams, handoff chains, blackboard,
-//! reflexion) that CrewAI, AutoGen and LangGraph popularized:
-//!
-//! | Pattern | Shape | Typical use |
-//! |---|---|---|
-//! | [`SequentialPipeline`] | A → B → C, each sees the last output | staged transforms |
-//! | [`ParallelFanOut`] | N workers → merge | independent subquestions |
-//! | [`MapReduce`] | fan-out → one reducer over all answers | summarizing many sources |
-//! | [`RouterPattern`] | classifier child → one specialist | triage |
-//! | [`OrchestratorWorkers`] | decomposer → workers → synthesizer (dynamic) | open-ended goals |
-//! | [`EvaluatorOptimizer`] | generator ⇄ evaluator loop until pass | quality gates |
-//! | [`PlanExecute`] | planner → ordered steps → report | multi-step delivery |
-//! | [`HierarchicalTeams`] | manager → team children (each a nested workflow) | large goals |
-//! | [`Debate`] | N positions × R rounds → judge | contested questions |
-//! | [`Voting`] | N answers → judge picks | reliability |
-//! | [`Arena`] | N competitors on different presets → judge ranks all | best-output contests |
-//! | [`HandoffChain`] | each child may transfer to the next | specialist relays |
-//! | [`Blackboard`] | contributors append to shared state → moderator ends it | converging research |
-//! | [`Reflexion`] | draft → critique → refined draft | single-worker polish |
-//! | [`DagWorkflow`] | dependency graph, ready nodes run concurrently | build-like graphs |
-//!
-//! Usage: spawn with `strategy = "workflow"` and a `workflow` parameter naming
-//! the pattern (registered in the runtime's strategy registry as `workflow`).
-//! Every pattern reads its knobs from the request's `parameters` map and
-//! degrades to a sensible default when a knob is absent.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -49,13 +10,9 @@ use crate::registry::{Named, TypedRegistry};
 use crate::spawn::{ChildContext, ChildResult, SpawnRequest};
 use crate::strategy::{DelegationStrategy, SpawnGate};
 
-/// The default preset a control-plane child (router, planner, judge) runs as.
 const CONTROL_PRESET: &str = "planner";
-/// The default preset a judging child runs as.
 const JUDGE_PRESET: &str = "reviewer";
 
-/// One workflow execution: the gate to compose children through and the
-/// workflow run's own context (its request carries the pattern's knobs).
 #[derive(Clone, Copy)]
 pub struct WorkflowRun<'a> {
     pub gate: &'a dyn SpawnGate,
@@ -63,12 +20,10 @@ pub struct WorkflowRun<'a> {
 }
 
 impl WorkflowRun<'_> {
-    /// The workflow run's id.
     pub fn run_id(&self) -> &RunId {
         &self.ctx.run_id
     }
 
-    /// A named knob from the request parameters, as a string.
     pub fn param(&self, name: &str) -> Option<&str> {
         self.ctx
             .request
@@ -77,12 +32,10 @@ impl WorkflowRun<'_> {
             .and_then(Value::as_str)
     }
 
-    /// A named knob from the request parameters, as JSON.
     pub fn param_value(&self, name: &str) -> Option<&Value> {
         self.ctx.request.parameters.get(name)
     }
 
-    /// A numeric knob with a default.
     pub fn param_usize(&self, name: &str, default: usize) -> usize {
         self.ctx
             .request
@@ -93,14 +46,12 @@ impl WorkflowRun<'_> {
             .unwrap_or(default)
     }
 
-    /// A preset knob with a default.
     pub fn preset_or(&self, name: &str, default: &str) -> String {
         self.param(name)
             .map(str::to_string)
             .unwrap_or_else(|| default.to_string())
     }
 
-    /// The goal and context every worker starts from.
     pub fn base_context(&self, extra: &str) -> String {
         let mut context = self.ctx.request.context.clone();
         if !extra.is_empty() {
@@ -112,7 +63,6 @@ impl WorkflowRun<'_> {
         context
     }
 
-    /// Spawn one worker child and await its answer.
     pub async fn spawn_worker(
         &self,
         goal: &str,
@@ -135,7 +85,6 @@ impl WorkflowRun<'_> {
         self.gate.spawn_child(self.ctx, request).await
     }
 
-    /// Spawn several workers and await them in order (per-slot errors).
     pub async fn spawn_workers(
         &self,
         workers: Vec<(String, String, Option<String>)>,
@@ -147,7 +96,6 @@ impl WorkflowRun<'_> {
         outcomes
     }
 
-    /// Report the route a workflow produced, merged over the executor's.
     fn report(&self, result: &mut ChildResult, extra: Value) {
         let mut report = match result.route_report.take() {
             Some(mut existing) => {
@@ -176,24 +124,16 @@ impl WorkflowRun<'_> {
     }
 }
 
-/// The workflow pattern port. Implementations must be deterministic for a
-/// given scripted environment and must compose children **only** through the
-/// gate.
 #[async_trait]
 pub trait WorkflowPattern: Send + Sync {
-    /// Run the pattern; the returned result is what the workflow run's parent
-    /// collects.
     async fn run(&self, run: WorkflowRun<'_>) -> SubagentResult<ChildResult>;
 
-    /// The pattern's stable registry name.
     fn name(&self) -> &str;
 
-    /// Whether the pattern composes children of its own (inventory metadata).
     fn composes_children(&self) -> bool {
         false
     }
 
-    /// One user-facing line; never sent to the model.
     fn describe(&self) -> String {
         String::new()
     }
@@ -205,12 +145,8 @@ impl Named for Box<dyn WorkflowPattern> {
     }
 }
 
-/// The registry of workflow patterns.
 pub type WorkflowRegistry = TypedRegistry<Box<dyn WorkflowPattern>>;
 
-/// Extract the first balanced JSON object from a child's reply. Control-plane
-/// children are instructed to answer with one JSON object; models wrap them in
-/// prose or fences, so the extractor tolerates both.
 pub fn extract_json(text: &str) -> Option<Value> {
     let bytes = text.as_bytes();
     let start = text.find('{')?;
@@ -238,7 +174,6 @@ pub fn extract_json(text: &str) -> Option<Value> {
     None
 }
 
-/// The JSON object a control-plane child answered with, or a named refusal.
 fn control_json(reply: &ChildResult, role: &str) -> SubagentResult<Value> {
     extract_json(&reply.answer).ok_or_else(|| SubagentError::ExecutionFailed {
         run_id: reply.run_id.clone(),
@@ -246,11 +181,6 @@ fn control_json(reply: &ChildResult, role: &str) -> SubagentResult<Value> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// The built-in patterns
-// ---------------------------------------------------------------------------
-
-/// Sequential prompt chaining: every stage sees the previous stage's answer.
 pub struct SequentialPipeline;
 
 #[async_trait]
@@ -321,7 +251,6 @@ impl WorkflowPattern for SequentialPipeline {
     }
 }
 
-/// Parallel fan-out with a merge child: independent workers, one synthesizer.
 pub struct ParallelFanOut;
 
 #[async_trait]
@@ -385,8 +314,6 @@ impl WorkflowPattern for ParallelFanOut {
     }
 }
 
-/// Map-reduce: the fan-out pattern's explicit reduce form (the reducer sees
-/// every answer and is told to reduce, not merely merge).
 pub struct MapReduce;
 
 #[async_trait]
@@ -465,7 +392,6 @@ impl WorkflowPattern for MapReduce {
     }
 }
 
-/// Routing: one classifier child picks the specialist, one worker runs.
 pub struct RouterPattern;
 
 #[async_trait]
@@ -519,8 +445,6 @@ impl WorkflowPattern for RouterPattern {
     }
 }
 
-/// Orchestrator–workers: a decomposer child plans the subtasks at runtime
-/// (the dynamic workflow), workers run them, a synthesizer merges.
 pub struct OrchestratorWorkers;
 
 #[async_trait]
@@ -615,7 +539,6 @@ impl WorkflowPattern for OrchestratorWorkers {
     }
 }
 
-/// One worker task inside a fan-out family of patterns.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct WorkerTask {
     pub goal: String,
@@ -643,7 +566,6 @@ fn tasks_of(value: Option<&Value>, ctx: &ChildContext) -> SubagentResult<Vec<Wor
         })
         .unwrap_or_default();
     if tasks.is_empty() {
-        // No explicit split: the goal itself is the single task.
         return Ok(vec![WorkerTask {
             goal: ctx.request.goal.clone(),
             context: ctx.request.context.clone(),
@@ -653,8 +575,6 @@ fn tasks_of(value: Option<&Value>, ctx: &ChildContext) -> SubagentResult<Vec<Wor
     Ok(tasks)
 }
 
-/// Evaluator–optimizer: a generator is critiqued in a loop until it passes or
-/// the round budget runs out; the best attempt is returned either way.
 pub struct EvaluatorOptimizer;
 
 #[async_trait]
@@ -746,8 +666,6 @@ impl WorkflowPattern for EvaluatorOptimizer {
     }
 }
 
-/// Plan-and-execute: a planner child produces ordered steps; each step sees
-/// the outputs before it; a reporter closes.
 pub struct PlanExecute;
 
 #[async_trait]
@@ -834,8 +752,6 @@ impl WorkflowPattern for PlanExecute {
     }
 }
 
-/// Hierarchical teams: a manager child splits the goal into teams; each team
-/// is itself a nested workflow child, so depth does the recursion.
 pub struct HierarchicalTeams;
 
 #[async_trait]
@@ -934,7 +850,6 @@ impl WorkflowPattern for HierarchicalTeams {
     }
 }
 
-/// Multi-agent debate: positions argue for R rounds, a judge decides.
 pub struct Debate;
 
 #[async_trait]
@@ -956,8 +871,6 @@ impl WorkflowPattern for Debate {
         let rounds = run.param_usize("rounds", 2);
         let mut positions: Vec<String> = (0..debaters).map(|_| String::new()).collect();
         for round in 1..=rounds {
-            // Snapshot the positions first: every debater argues against the
-            // round's opening state, not against live edits.
             let snapshot = positions.clone();
             for (index, position) in positions.iter_mut().enumerate() {
                 let others: Vec<String> = snapshot
@@ -1028,7 +941,6 @@ impl WorkflowPattern for Debate {
     }
 }
 
-/// Voting: N children answer independently, a judge child picks the best.
 pub struct Voting;
 
 #[async_trait]
@@ -1101,8 +1013,6 @@ impl WorkflowPattern for Voting {
     }
 }
 
-/// The arena: N competitors on named presets, a judge scores every entry, the
-/// best answer wins and the full scoreboard is in the report.
 pub struct Arena;
 
 #[async_trait]
@@ -1203,8 +1113,6 @@ impl WorkflowPattern for Arena {
     }
 }
 
-/// Handoff chain: each child may transfer to the next specialist; the chain
-/// ends at the first child that answers without a transfer.
 pub struct HandoffChain;
 
 #[async_trait]
@@ -1291,8 +1199,6 @@ impl WorkflowPattern for HandoffChain {
     }
 }
 
-/// Blackboard: contributors read and append to one shared state; a moderator
-/// child ends the session when the state answers the goal.
 pub struct Blackboard;
 
 #[async_trait]
@@ -1382,7 +1288,6 @@ impl WorkflowPattern for Blackboard {
     }
 }
 
-/// Reflexion: a draft, a self-critique, a refined answer — one pass by default.
 pub struct Reflexion;
 
 #[async_trait]
@@ -1437,8 +1342,6 @@ impl WorkflowPattern for Reflexion {
     }
 }
 
-/// DAG workflow: named nodes with dependencies; ready nodes run concurrently
-/// and every child sees its dependencies' answers.
 pub struct DagWorkflow;
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -1557,7 +1460,6 @@ impl WorkflowPattern for DagWorkflow {
                 completed.push(node.id.clone());
             }
         }
-        // The sink: the last-completed node's output is the workflow answer.
         let last_id = completed.last().cloned().unwrap_or_default();
         let answer = outputs.get(&last_id).cloned().unwrap_or_default();
         let mut result = ChildResult::simple(run.run_id(), answer);
@@ -1573,11 +1475,6 @@ impl WorkflowPattern for DagWorkflow {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Registry + the `workflow` strategy
-// ---------------------------------------------------------------------------
-
-/// Every built-in pattern, in registry order.
 pub fn builtin_patterns() -> Vec<Box<dyn WorkflowPattern>> {
     vec![
         Box::new(SequentialPipeline),
@@ -1598,7 +1495,6 @@ pub fn builtin_patterns() -> Vec<Box<dyn WorkflowPattern>> {
     ]
 }
 
-/// A registry with every built-in pattern installed.
 pub fn workflow_registry() -> Arc<WorkflowRegistry> {
     let registry: WorkflowRegistry = TypedRegistry::new("workflow");
     for pattern in builtin_patterns() {
@@ -1607,25 +1503,19 @@ pub fn workflow_registry() -> Arc<WorkflowRegistry> {
     Arc::new(registry)
 }
 
-/// The `workflow` strategy: one strategy name that dispatches to the pattern
-/// registry. Spawn with `strategy = "workflow"` and `parameters.workflow =
-/// "<pattern>"`; the pattern's knobs ride the same parameter map.
 pub struct WorkflowStrategy {
     registry: Arc<WorkflowRegistry>,
 }
 
 impl WorkflowStrategy {
-    /// The strategy over one pattern registry.
     pub fn new(registry: Arc<WorkflowRegistry>) -> Self {
         Self { registry }
     }
 
-    /// The strategy over the built-in patterns.
     pub fn with_builtins() -> Self {
         Self::new(workflow_registry())
     }
 
-    /// The pattern registry, so operators can extend it.
     pub fn registry(&self) -> &Arc<WorkflowRegistry> {
         &self.registry
     }
@@ -1659,7 +1549,6 @@ impl DelegationStrategy for WorkflowStrategy {
         let pattern = self.registry.require(&pattern_name)?;
         let run = WorkflowRun { gate, ctx: &ctx };
         let mut result = pattern.run(run).await?;
-        // Clamp through the budget like every strategy's answer.
         let (clamped, truncated) = ctx.budget.clamp_summary(&result.answer);
         result.answer = clamped;
         result.truncated = truncated;
@@ -1668,7 +1557,6 @@ impl DelegationStrategy for WorkflowStrategy {
     }
 }
 
-/// The pattern names a runtime with built-ins always has.
 pub fn builtin_pattern_names() -> Vec<String> {
     builtin_patterns()
         .into_iter()
@@ -1687,7 +1575,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    /// A gate whose children answer from a scripted list, in spawn order.
     struct ScriptedGate {
         replies: Mutex<VecDeque<String>>,
     }

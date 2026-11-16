@@ -1,14 +1,7 @@
-//! The subagent-family data layer shared by the session view's summary
-//! box and the agents view's scoped mode: which roster entries descend
-//! from a session, and how their statuses classify. Pure functions over
-//! `roster_subscribe` wire entries.
-
 use serde_json::Value;
 
 use phoenix_agent_types::daemon::agent_roster::{classify_summary_value, AgentRosterStatus};
 
-/// One session's family-addressing identity: the keys its child rows
-/// reference it by.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionIdentity {
     pub active_session_id: Option<String>,
@@ -30,8 +23,6 @@ impl SessionIdentity {
         }
     }
 
-    /// The keys this session is referenced by as a parent (the same
-    /// `active:`/`session:`/`file:` vocabulary the roster rows speak).
     pub(crate) fn keys(&self) -> Vec<String> {
         let mut keys = Vec::new();
         if let Some(id) = self.active_session_id.as_deref() {
@@ -47,9 +38,6 @@ impl SessionIdentity {
     }
 }
 
-/// Live descendant counts of one session's subtree, with the
-/// operator's 2026-09-25 running split: `running_direct` counts
-/// immediately-running children, `running_nested` the deeper ones.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SubagentCounts {
     pub total: usize,
@@ -67,8 +55,6 @@ fn get_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-/// The parent-reference keys of one summary: `active:<id>`,
-/// `session:<id>`, `file:<path>` over the parent fields.
 pub(crate) fn summary_parent_keys(summary: &Value) -> Vec<String> {
     let mut keys = Vec::new();
     if let Some(id) = get_str(summary, "parentActiveSessionId") {
@@ -83,7 +69,6 @@ pub(crate) fn summary_parent_keys(summary: &Value) -> Vec<String> {
     keys
 }
 
-/// The keys a session is referenced by as a parent.
 pub(crate) fn summary_identity_keys(summary: &Value) -> Vec<String> {
     let mut keys = Vec::new();
     if let Some(id) = get_str(summary, "activeSessionId") {
@@ -98,9 +83,6 @@ pub(crate) fn summary_identity_keys(summary: &Value) -> Vec<String> {
     keys
 }
 
-/// Whether a summary is a spawned subagent (TS `isSubagentSummary`): the
-/// runtime kind decides when present; summaries from daemons that predate
-/// it still carry subagent linkage and never surface as top-level agents.
 pub(crate) fn is_subagent_summary(summary: &Value) -> bool {
     match summary.get("runtimeKind").and_then(Value::as_str) {
         Some(kind) => kind == "subagent",
@@ -121,13 +103,6 @@ pub(crate) fn is_subagent_summary(summary: &Value) -> bool {
     }
 }
 
-/// Whether `child` carries a spawn-consistent parent binding to the
-/// session whose file is `parent_file` at `parent_depth`: its
-/// `parentSessionPath` names that file and it runs exactly one level
-/// below it. A fork's source binding sits at the SAME depth and is a
-/// sibling, never a parent. Any runtime counts, so a session a user
-/// created under a parent (the scoped agents view's new action) is that
-/// parent's child exactly like a spawned one.
 pub(crate) fn depth_consistent_binding(
     child: &Value,
     parent_file: Option<&str>,
@@ -147,30 +122,11 @@ pub(crate) fn depth_consistent_binding(
     else {
         return false;
     };
-    // The binding compares the SAME file's two Windows string forms (the
-    // raw summary form against the ledger's verbatim form), so it folds
-    // through the shared normalizer - an exact compare detaches the
-    // ledger's children exactly where the forest's keys do.
     let parent_file = parent_file.map(crate::agents_view_state::normalize_session_file_path);
     let normalized_path = crate::agents_view_state::normalize_session_file_path(parent_path);
     parent_file.as_deref() == Some(normalized_path.as_str()) && parent_depth == Some(depth - 1)
 }
 
-/// Every row whose summary descends from `parent`, breadth-first over the
-/// parent linkage, with each row's depth below `parent` (TS
-/// `collectSubagentDescendantSummaries`): child rows link through their
-/// parent keys, and each linked row extends the walk with its own
-/// identity keys so deeper descendants stay reachable. The depth pairs
-/// the direct/nested running counts (depth 1 = a direct child).
-///
-/// Operator ruling (2026-09-28, a deliberate TS divergence - "agents and
-/// users should be seen as equal collaborators working on the same
-/// project"): a LIVE top-level session with a depth-consistent parent
-/// binding (the scoped agents view's new action) links exactly like a
-/// spawned subagent, and linked rows extend the walk with themselves as
-/// the binding owner. A same-depth binding is a fork (a sibling, never a
-/// child); a message-less draft stays out of the walk, exactly as the
-/// agents view hides it.
 #[must_use]
 pub fn descendant_positions_with_depth(
     summaries: &[&Value],
@@ -184,9 +140,6 @@ pub fn descendant_positions_with_depth(
         }
     }
     let root_keys: std::collections::HashSet<String> = parent.keys().into_iter().collect();
-    // The binding owner at the root is the session's own roster row; a
-    // session missing from the roster it subscribed to keeps subagent-only
-    // links.
     let root_owner = summaries.iter().copied().find(|summary| {
         summary_identity_keys(summary)
             .iter()
@@ -201,8 +154,6 @@ pub fn descendant_positions_with_depth(
     let mut linked: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut index = 0;
     while index < queue.len() {
-        // The owned copy ends the slice borrow before the extend
-        // mutates the queue.
         let (key, owner_depth, owner) = queue[index].clone();
         for position in by_parent_key.get(&key).into_iter().flatten() {
             let candidate = summaries[*position];
@@ -229,12 +180,6 @@ pub fn descendant_positions_with_depth(
     positions
 }
 
-/// The roster entries that descend from `parent`, with each entry's
-/// depth below it (1 = a direct child).
-///
-/// # Panics
-///
-/// Cannot panic: the `expect` re-reads the `"summary"` key the filter kept.
 #[must_use]
 pub fn descendant_entries_with_depth<'a>(
     roster: &'a [Value],
@@ -254,9 +199,6 @@ pub fn descendant_entries_with_depth<'a>(
         .collect()
 }
 
-/// The roster status of one entry: the supervisor's classification,
-/// with the shared formula as the fallback (TS `rosterStatus ??
-/// classifySessionRosterStatus`).
 #[must_use]
 pub fn entry_status(entry: &Value) -> AgentRosterStatus {
     match get_str(entry, "status") {
@@ -277,10 +219,6 @@ pub fn entry_status(entry: &Value) -> AgentRosterStatus {
     }
 }
 
-/// Count the live subagent descendants of one session (TS
-/// `countRosterSubagentStatuses`; callers that mix saved catalog rows
-/// filter their input). The running split rides the depths: depth 1
-/// direct, deeper nested (the operator's 2026-09-28 one-number readout).
 #[must_use]
 pub fn count_descendants(roster: &[Value], parent: &SessionIdentity) -> SubagentCounts {
     let mut counts = SubagentCounts::default();
@@ -302,9 +240,6 @@ pub fn count_descendants(roster: &[Value], parent: &SessionIdentity) -> Subagent
     counts
 }
 
-/// The session's whole-family spend: the `compute_rollups` total the
-/// agents view bills the session's row. `None` when the roster holds no
-/// record for the session.
 pub(crate) fn family_cost(roster: &[Value], session: &SessionIdentity) -> Option<f64> {
     let records = crate::agents_view_state::reconcile_unified_sessions(roster, &[], None);
     let rollups = crate::agents_view_forest::compute_rollups(&records);
@@ -427,8 +362,6 @@ mod tests {
         child["rlmChildId"] = json!("child-a");
         child["parentActiveSessionId"] = json!("root-live");
         child["parentSessionId"] = json!("root");
-        // The grandchild links by its durable session id alone (its
-        // parent is no longer live), the shape a ledger-seeded row has.
         let mut grandchild = summary("grand", 2, 0.25);
         grandchild["runtimeKind"] = json!("subagent");
         grandchild["rlmChildId"] = json!("child-b");
@@ -445,8 +378,6 @@ mod tests {
             Some("/sessions/root.jsonl".to_string()),
         );
         assert_eq!(family_cost(&roster, &identity), Some(2.30));
-        // Pinned against the agents-view row itself, not a second copy
-        // of the formula.
         let records = crate::agents_view_state::reconcile_unified_sessions(&roster, &[], None);
         let rollups = crate::agents_view_forest::compute_rollups(&records);
         let rows = crate::agents_view_forest::build_rows(
@@ -476,8 +407,6 @@ mod tests {
         );
     }
 
-    /// One top-level session summary bound to `parent` (the user-created
-    /// child's shape: no spawn ids, a depth-consistent parent binding).
     fn top_level(id: &str, rlm_depth: u64, parent: &str, lifecycle: &str) -> Value {
         json!({
             "sessionId": id,
@@ -490,10 +419,6 @@ mod tests {
         })
     }
 
-    /// The operator's 2026-09-28 ruling (agents and users are equal
-    /// collaborators): a live top-level session bound one level below
-    /// `parent` counts exactly like a spawned subagent; a same-depth fork
-    /// and a message-less draft never do.
     #[test]
     fn a_bound_session_counts_as_a_child_and_a_fork_or_draft_does_not() {
         let mut root = parent_summary("p1");

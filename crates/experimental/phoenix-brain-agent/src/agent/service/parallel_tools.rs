@@ -1,14 +1,3 @@
-//! Concurrent execution of an auto-approved tool batch (#361).
-//!
-//! When one assistant response carries several tool calls and none of them
-//! needs interactive approval, they run concurrently, capped by
-//! `[agent] max_concurrent`. Result blocks are reassembled in the original
-//! tool_use order (providers require results to match the request order);
-//! per-tool bookkeeping runs sequentially after the join so no shared
-//! mutable state crosses the parallel region. Batches with any
-//! approval-gated tool, single-tool batches, and `max_concurrent = 1` all
-//! take the existing sequential path untouched.
-
 use super::tool_loop::{
     build_tool_result_content, extract_path_for_recent_buffer, strip_ansi_output,
 };
@@ -20,8 +9,6 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Outcome of one concurrently executed tool, carried back for in-order
-/// assembly and bookkeeping.
 struct ToolOutcome {
     tool_id: String,
     tool_name: String,
@@ -29,30 +16,19 @@ struct ToolOutcome {
     success: bool,
     content: String,
     images: Vec<(String, String)>,
-    /// Tool never ran (unknown name / invalid args): a model miss, bucketed
-    /// as discovery_miss instead of a tool failure.
     pre_execution_miss: bool,
-    /// True when the execution returned Err (vs a failed ToolResult).
     exec_error: bool,
 }
 
-/// What the batch produced, in original order.
 pub(crate) struct ParallelBatchOutcome {
     pub results: Vec<ContentBlock>,
     pub descriptions: Vec<String>,
     pub outputs: Vec<(bool, String)>,
-    /// Count of successful tool runs (drives the phantom-detection counters).
     pub successes: usize,
-    /// The cancel token fired mid-batch; later tools did not run.
     pub cancelled: bool,
 }
 
 impl super::AgentService {
-    /// True when every tool in the batch is auto-approved under the current
-    /// flags, so the whole batch can run concurrently. Any approval-gated
-    /// tool keeps the batch on the sequential path (interactive prompts
-    /// cannot be parallelized sensibly), and so does a batch in which two
-    /// calls write one path (#593).
     pub(crate) fn batch_is_parallel_eligible(
         &self,
         tool_uses: &[(String, String, Value)],
@@ -70,31 +46,15 @@ impl super::AgentService {
                         && !tool_context.auto_approve;
                     !needs_approval
                 }
-                // Unknown tool: the sequential path has dedicated handling.
                 None => false,
             }
         });
         if !all_auto_approved {
             return false;
         }
-        // Two calls that write one path must not overlap (#593). Each writer
-        // is a whole-file read-modify-write: run concurrently they both read
-        // the same original, and the later write replaces the file outright,
-        // silently dropping the earlier edit while both report success. The
-        // per-path lock is advisory — a contended write waits briefly and
-        // then proceeds anyway — so it cannot order two writers within one
-        // turn; this gate can, and the ordering costs nothing here. Refusing
-        // parallelism sends the batch down the sequential path, where each
-        // call reads its predecessor's output and both edits land.
         !self.batch_writes_one_path(tool_uses, tool_context)
     }
 
-    /// True when two calls in the batch resolve to the same write target.
-    ///
-    /// Targets come from [`crate::tools::Tool::write_target`], so a
-    /// tool that addresses its file through a key other than `path` is
-    /// covered by its own implementation rather than by a name table here.
-    /// A reader has no write target and so never collides with a writer.
     fn batch_writes_one_path(
         &self,
         tool_uses: &[(String, String, Value)],
@@ -109,9 +69,6 @@ impl super::AgentService {
             let Some(target) = tool.write_target(input, &working_directory) else {
                 continue;
             };
-            // Canonicalise where the file exists, so two spellings of one
-            // file compare equal; a not-yet-created path keeps the resolved
-            // form, which is the same resolution the writing tool applies.
             let target = std::fs::canonicalize(&target).unwrap_or(target);
             if seen.contains(&target) {
                 return true;
@@ -121,10 +78,6 @@ impl super::AgentService {
         false
     }
 
-    /// Run the batch concurrently (capped at `max_concurrent`), preserving
-    /// result order. Mirrors the sequential non-approval branch: same
-    /// progress events, feedback recording, dashboard records, recent-path
-    /// capture, and result/output shapes.
     pub(crate) async fn execute_tools_parallel(
         &self,
         session_id: Uuid,
@@ -187,8 +140,6 @@ impl super::AgentService {
                             exec_error: true,
                         },
                     };
-                    // Completion event fires as each tool finishes (real-time
-                    // display), even though bookkeeping waits for the join.
                     if let Some(ref cb) = cb {
                         let summary: String = strip_ansi_output(&outcome.content)
                             .chars()
@@ -209,9 +160,6 @@ impl super::AgentService {
                 }
             },
         ))
-        // `buffered` polls up to N futures concurrently while yielding
-        // outcomes in ORIGINAL order — exactly the ordering contract
-        // providers need for tool_result blocks.
         .buffered(self.max_concurrent);
 
         let mut outcomes: Vec<ToolOutcome> = Vec::with_capacity(total);
@@ -239,9 +187,8 @@ impl super::AgentService {
                 None => break,
             }
         }
-        drop(stream); // aborts any still-running futures on cancellation
+        drop(stream);
 
-        // ── In-order bookkeeping and assembly (sequential, single-threaded) ──
         let mut out = ParallelBatchOutcome {
             results: Vec::new(),
             descriptions: Vec::new(),
@@ -289,9 +236,6 @@ impl super::AgentService {
                     if o.success { None } else { Some(&o.content) },
                 );
             }
-            // Record tool execution for usage dashboard.
-            // #687: skip pre-execution misses (unknown tool / bad args)
-            // so garbage names don't pollute stats.
             if !o.pre_execution_miss
                 && let Some(pool) = crate::db::global_pool()
             {
@@ -327,9 +271,6 @@ impl super::AgentService {
                     }
                 });
 
-                // Audit READ row (#1705), parallel twin of the sequential
-                // site: same flag gate + read-class filter BEFORE any repo
-                // work, so an off flag costs a bool check per call.
                 if self.audit_recording
                     && let Some(kind) =
                         crate::db::repository::turn_retrieval::retrieval_kind(&o.tool_name)

@@ -1,22 +1,8 @@
-// Credits go to https://github.com/ihrwein/backoff/pull/50
 use std::{pin::Pin, task::Poll, time::Duration};
 
 use backoff::{backoff::Backoff, future::Sleeper};
 use futures_util::{Stream, TryStream};
 use pin_project::pin_project;
-
-// /// Applies a [`Backoff`] policy to a [`Stream`]
-// ///
-// /// After any [`Err`] is emitted, the stream is paused for [`Backoff::next_backoff`]. The
-// /// [`Backoff`] is [`reset`](`Backoff::reset`) on any [`Ok`] value.
-// ///
-// /// If [`Backoff::next_backoff`] returns [`None`] then the backing stream is given up on, and
-// closed. pub fn backoff<S: TryStream, B: Backoff>(
-//     stream: S,
-//     backoff: B,
-// ) -> StreamBackoff<S, B, impl Sleeper> {
-//     StreamBackoff::new(stream, backoff, TokioSleeper)
-// }
 
 pub(crate) struct TokioSleeper;
 impl Sleeper for TokioSleeper {
@@ -26,7 +12,6 @@ impl Sleeper for TokioSleeper {
     }
 }
 
-/// See [`backoff`]
 #[pin_project]
 pub struct StreamBackoff<S, B, Sl: Sleeper> {
     #[pin]
@@ -72,22 +57,13 @@ where
         match this.state.as_mut().project() {
             StateProj::BackingOff { mut backoff_sleep } => match backoff_sleep.as_mut().poll(cx) {
                 Poll::Ready(()) => {
-                    // tracing::debug!(deadline = ?backoff_sleep.deadline(), "Backoff complete,
-                    // waking up");
                     this.state.set(State::Awake);
                 }
                 Poll::Pending => {
-                    // let deadline = backoff_sleep.deadline();
-                    // tracing::trace!(
-                    //     ?deadline,
-                    //     remaining_duration = ?deadline.saturating_duration_since(Instant::now()),
-                    //     "Still waiting for backoff sleep to complete"
-                    // );
                     return Poll::Pending;
                 }
             },
             StateProj::GivenUp => {
-                // tracing::debug!("Backoff has given up, stream is closed");
                 return Poll::Ready(None);
             }
             StateProj::Awake => {}
@@ -98,19 +74,12 @@ where
             Poll::Ready(Some(Err(_))) => {
                 if let Some(backoff_duration) = this.backoff.next_backoff() {
                     let backoff_sleep = this.sleeper.sleep(backoff_duration);
-                    // tracing::debug!(
-                    //     deadline = ?backoff_sleep.deadline(),
-                    //     duration = ?backoff_duration,
-                    //     "Error received, backing off"
-                    // );
                     this.state.set(State::BackingOff { backoff_sleep });
                 } else {
-                    // tracing::debug!("Error received, giving up");
                     this.state.set(State::GivenUp);
                 }
             }
             Poll::Ready(_) => {
-                // tracing::trace!("Non-error received, resetting backoff");
                 this.backoff.reset();
             }
             Poll::Pending => {}
@@ -119,7 +88,6 @@ where
     }
 }
 
-// Tokio clock is required to be able to freeze time during marble tests
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,7 +156,6 @@ mod tests {
         );
     }
 
-    /// Dynamic backoff policy that is still deterministic and testable
     struct LinearBackoff {
         interval: Duration,
         current_duration: Duration,

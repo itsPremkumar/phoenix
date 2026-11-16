@@ -1,22 +1,3 @@
-//! Store — the memory database, owned by the brain agent.
-//!
-//! This is the SurrealDB port of the upstream SQLite store: same public
-//! surface, same semantics, one engine. The SQLite schema's three tables
-//! map onto two denormalized ones (see `shim::db::schema`):
-//!
-//! | SQLite | SurrealDB |
-//! |---|---|
-//! | `content` + `documents` | `brain_document` (body inline — the old three-table join is one table) |
-//! | `documents_fts` (FTS5) | the `brain_document_fts` BM25 index |
-//! | `content_vectors` + `vectors_vec` | `brain_chunk_vector` (chunk metadata + embedding inline) |
-//! | `symbols` / `call_edges` / `imports` | `brain_symbol` / `brain_call_edge` / `brain_import` (code-graph feature) |
-//!
-//! The store is SYNCHRONOUS by design: every method blocks on its own
-//! embedded runtime, exactly as the SQLite calls blocked under the mutex.
-//! Callers keep their `Mutex<Store>` patterns untouched; the blocking is
-//! bounded datastore I/O, not a nested-runtime hazard, because the runtime
-//! is owned by the store and never re-enters the caller's executor.
-
 use std::path::{Path, PathBuf};
 
 use surrealdb::types::SurrealValue;
@@ -24,7 +5,6 @@ use surrealdb::types::SurrealValue;
 use crate::shim::db::store::BrainStore;
 use crate::shim::db::store::{optional, value};
 
-/// One indexed document row plus its body when loaded.
 #[derive(Debug, Clone)]
 pub struct DocumentResult {
     pub collection_name: String,
@@ -36,32 +16,20 @@ pub struct DocumentResult {
     pub body: Option<String>,
 }
 
-/// A scored search hit.
 #[derive(Debug, Clone)]
 pub struct SearchResult {
     pub doc: DocumentResult,
     pub score: f64,
 }
 
-/// How much of the store is vectorised (#1067).
-///
-/// `documents_unembedded` and `last_embedded_at` are the two numbers that make
-/// a stalled backfill visible: a store with 65 of 66 documents waiting and a
-/// last-embedded date three months old is broken, and nothing said so before.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VectorStats {
-    /// Active documents in the index.
     pub documents_active: usize,
-    /// Active documents with no vector row at all.
     pub documents_unembedded: usize,
-    /// Rows in the chunk-vector table, one per embedded chunk.
     pub vector_rows: usize,
-    /// UTC timestamp of the most recent embedding, if any.
     pub last_embedded_at: Option<String>,
 }
 
-/// The database store: one embedded SurrealDB datastore per database path,
-/// owned by the caller behind a Mutex (see `super::store`).
 #[derive(Debug)]
 pub struct Store {
     pool: BrainStore,
@@ -69,14 +37,11 @@ pub struct Store {
 }
 
 impl Store {
-    /// Open (or create) the store at `db_path` and initialize the schema.
     pub fn open(db_path: &Path) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create store dir: {e}"))?;
         }
-        // Owned current-thread runtime: the store blocks on its own engine,
-        // so callers never need an async context to touch memory.
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -90,14 +55,11 @@ impl Store {
         })
     }
 
-    /// Database file path — now the datastore directory.
     #[must_use]
     pub fn db_path(&self) -> &Path {
         &self.db_path
     }
 
-    /// Hash content using SHA256. Must stay byte-compatible with hashes
-    /// already stored (they are the foreign keys into `content`).
     #[must_use]
     pub fn hash_content(content: &str) -> String {
         use sha2::{Digest, Sha256};
@@ -106,7 +68,6 @@ impl Store {
         format!("{:x}", hasher.finalize())
     }
 
-    /// Extract title from markdown content (first `#` or `##` heading).
     #[must_use]
     pub fn extract_title(content: &str) -> String {
         for line in content.lines() {
@@ -121,7 +82,6 @@ impl Store {
         String::new()
     }
 
-    /// Insert content into content-addressable storage.
     pub fn insert_content(
         &self,
         hash: &str,
@@ -146,8 +106,6 @@ impl Store {
         })
     }
 
-    /// Insert (or reactivate/update) a document record. The body rides in
-    /// from the content-addressable row the caller just wrote.
     pub fn insert_document(
         &self,
         collection: &str,
@@ -182,9 +140,6 @@ impl Store {
         })
     }
 
-    /// Find an active document by collection and path. The first tuple slot
-    /// is a compatibility placeholder for the old SQLite rowid, which no
-    /// downstream code uses.
     pub fn find_active_document(
         &self,
         collection: &str,
@@ -219,7 +174,6 @@ impl Store {
             .map(|row| (0, row.hash, row.title)))
     }
 
-    /// Deactivate a document (soft delete).
     pub fn deactivate_document(&self, collection: &str, path: &str) -> Result<(), String> {
         let key = format!("{collection}|{path}");
         self.runtime.block_on(async {
@@ -239,7 +193,6 @@ impl Store {
         })
     }
 
-    /// All active document paths in a collection.
     pub fn get_active_document_paths(&self, collection: &str) -> Result<Vec<String>, String> {
         #[derive(SurrealValue)]
         struct Row {
@@ -263,7 +216,6 @@ impl Store {
         Ok(rows.into_iter().map(|r| r.path).collect())
     }
 
-    /// Load one active document with its full body.
     pub fn get_document(
         &self,
         collection: &str,
@@ -303,9 +255,6 @@ impl Store {
         }))
     }
 
-    /// Full-text search (BM25) over active documents, optionally restricted
-    /// to one collection. The engine's BM25 scores are already
-    /// higher-is-better, so no negation is needed.
     pub fn search_fts(
         &self,
         query: &str,
@@ -364,22 +313,15 @@ impl Store {
             .collect())
     }
 
-    /// No-op: the chunk-vector table exists in the schema from the first
-    /// open. Dimensions are not enforced; rows carry whatever the
-    /// configured backend produced.
     pub fn ensure_vector_table(&self, _dimensions: usize) -> Result<(), String> {
         Ok(())
     }
 
-    /// Create symbol graph tables for the code-graph feature. The tables
-    /// exist in the schema from the first open; this stays for surface
-    /// compatibility.
     #[cfg(feature = "code-graph")]
     pub fn ensure_symbol_tables(&self) -> Result<(), String> {
         Ok(())
     }
 
-    /// Row counts for the symbol graph tables: (symbols, call_edges, imports).
     #[cfg(feature = "code-graph")]
     pub fn symbol_graph_counts(&self) -> Result<(i64, i64, i64), String> {
         let symbols = self.scalar("SELECT count() AS total FROM brain_symbol GROUP ALL;")?;
@@ -388,7 +330,6 @@ impl Store {
         Ok((symbols, edges, imports))
     }
 
-    /// Insert a symbol into the symbol graph.
     #[cfg(feature = "code-graph")]
     pub fn insert_symbol(
         &self,
@@ -420,7 +361,6 @@ impl Store {
         })
     }
 
-    /// Insert a call edge (caller → callee).
     #[cfg(feature = "code-graph")]
     pub fn insert_call_edge(
         &self,
@@ -450,7 +390,6 @@ impl Store {
         })
     }
 
-    /// Insert an import.
     #[cfg(feature = "code-graph")]
     pub fn insert_import(
         &self,
@@ -478,7 +417,6 @@ impl Store {
         })
     }
 
-    /// Query symbols by name (exact match): (kind, file, start, end).
     #[cfg(feature = "code-graph")]
     pub fn query_symbols_by_name(
         &self,
@@ -512,7 +450,6 @@ impl Store {
             .collect())
     }
 
-    /// Callers of a symbol: (caller, file, call_line).
     #[cfg(feature = "code-graph")]
     pub fn query_callers_of(&self, callee: &str) -> Result<Vec<(String, String, usize)>, String> {
         #[derive(SurrealValue)]
@@ -542,7 +479,6 @@ impl Store {
             .collect())
     }
 
-    /// Callees of a symbol: (callee, file, call_line).
     #[cfg(feature = "code-graph")]
     pub fn query_callees_of(&self, caller: &str) -> Result<Vec<(String, String, usize)>, String> {
         #[derive(SurrealValue)]
@@ -572,10 +508,6 @@ impl Store {
             .collect())
     }
 
-    /// Transitive callers up to `max_depth` hops, computed in Rust (the
-    /// graph is small; the recursive SQL the SQLite version used maps to a
-    /// BFS over the edge rows). Returns (caller, file, line, depth) with
-    /// each caller at its SHALLOWEST depth.
     #[cfg(feature = "code-graph")]
     pub fn query_transitive_callers(
         &self,
@@ -610,11 +542,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Insert (or replace) an embedding for one chunk of a content hash.
-    ///
-    /// Writes the denormalized `brain_chunk_vector` row; the document's
-    /// collection/path/title ride in from the `brain_document` row the
-    /// hash belongs to, so the vector search table stays self-contained.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_embedding(
         &self,
@@ -658,7 +585,6 @@ impl Store {
         })
     }
 
-    /// Check if a chunk needs re-embedding based on its content hash (#1107).
     pub fn chunk_needs_embedding(
         &self,
         hash: &str,
@@ -690,7 +616,6 @@ impl Store {
         })
     }
 
-    /// Counts describing how much of the store is actually vectorised (#1067).
     pub fn vector_stats(&self) -> Result<VectorStats, String> {
         let documents_active = self.scalar(
             "SELECT count() AS total FROM brain_document WHERE active = true GROUP ALL;",
@@ -728,7 +653,6 @@ impl Store {
         })
     }
 
-    /// Active documents with no `seq = 0` vector row yet: (hash, path, body).
     pub fn get_hashes_needing_embedding(
         &self,
     ) -> Result<Vec<(String, String, String)>, String> {
@@ -759,7 +683,6 @@ impl Store {
             .collect())
     }
 
-    /// A single `count()` scalar, 0 when the table is empty.
     fn scalar(&self, sql: &str) -> Result<i64, String> {
         #[derive(SurrealValue)]
         struct Count {
@@ -779,10 +702,6 @@ impl Store {
         Ok(rows.first().map(|c| c.total).unwrap_or(0))
     }
 
-    /// Delete the `skipped-too-large` placeholder chunks (#998): the
-    /// pre-chunking embedder wrote zero-length vectors so oversized content
-    /// stopped retrying; with chunking those documents can now be embedded,
-    /// and the placeholders are the only thing preventing it. Idempotent.
     pub fn clear_skipped_placeholders(&self) -> Result<usize, String> {
         #[derive(SurrealValue)]
         struct Row {

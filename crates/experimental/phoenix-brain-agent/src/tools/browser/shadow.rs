@@ -1,46 +1,7 @@
-//! Shadow-DOM aware JS source builders for the browser tools.
-//!
-//! Every selector path in this module used to resolve against the light
-//! DOM only: `document.querySelectorAll` never enters a shadow root, and
-//! CDP's `DOM.querySelector` rooted at the document node does not cross a
-//! shadow boundary either. On a web-component-heavy page that made every
-//! control inside a custom element invisible to `browser_find` and
-//! unreachable for `browser_click` / `browser_type` / `browser_act`.
-//!
-//! This module owns the JS half of the fix: a small preamble of helpers
-//! that walk the *composed* tree (light DOM plus every OPEN shadow root)
-//! instead of a single document. The CDP half lives in
-//! [`super::manager::resolve_element`], which is the only path that can
-//! reach a CLOSED shadow root — `el.shadowRoot` is `null` for a closed
-//! root by spec, so JS structurally cannot enumerate one, while
-//! `DOM.getDocument { pierce: true }` returns it.
-//!
-//! Everything here is pure: fns return JS source strings and perform no
-//! I/O, so tests pin the emitted shape exactly like `build_find_js` does.
-
-/// Hard cap on elements visited by one composed-tree walk. A page that
-/// generates nodes faster than we consume them (infinite scroll, a
-/// mutation-observer loop) must not hang the `Runtime.evaluate` call.
 pub(crate) const MAX_WALK_NODES: usize = 20_000;
 
-/// Hard cap on shadow roots collected in one pass. Cheap insurance on
-/// top of the cycle guard: a root can only be visited once, but a page
-/// can still host more roots than is worth enumerating.
 pub(crate) const MAX_ROOTS: usize = 500;
 
-/// The `__ocDeep` preamble: composed-tree helpers, declared as `const`s
-/// in the caller's function scope rather than on `window`, so we leave no
-/// globals behind on the page.
-///
-/// Emitted helpers (names pinned by `src/tests/browser_shadow_test.rs`):
-/// - `__ocRoots()` — `[document, ...every open shadow root]`, cycle-guarded.
-/// - `__ocQueryAll(sel, limit)` — `querySelectorAll` across all roots.
-/// - `__ocQueryOne(sel)` — first match across all roots, or `null`.
-/// - `__ocWalk()` — every Element in the composed tree, in per-root order.
-/// - `__ocComposedContains(a, b)` — is `a` a composed-tree ancestor of `b`?
-/// - `__ocHitTest(el, x, y)` — `elementFromPoint` scoped to `el`'s root.
-/// - `__ocClearStamps()` — deep `data-opencrabs-match` cleanup.
-/// - `__ocInShadow(el)` — does `el` live behind a shadow boundary?
 pub(crate) fn deep_helpers_js() -> String {
     format!(
         r#"
@@ -136,11 +97,6 @@ pub(crate) fn deep_helpers_js() -> String {
     )
 }
 
-/// Wrap a JS statement body in an arrow IIFE with the deep helpers in
-/// scope. Used by the tools whose script is a standalone expression
-/// (`content.rs`) or its own function body (`type_text.rs`, `act.rs`);
-/// `find.rs` splices [`deep_helpers_js`] into its existing wrapper
-/// instead, so it keeps one IIFE rather than two.
 pub(crate) fn with_deep_helpers(body: &str) -> String {
     let helpers = deep_helpers_js();
     format!("(() => {{{helpers}\n{body}\n}})()")

@@ -1,54 +1,25 @@
-//! Compiling a recipe into an executable plan.
-//!
-//! A recipe says *what* the job is. A plan says *in what order* the work happens, and that
-//! order is a graph: steps may depend on each other, and a step that nobody depends on is a
-//! step that can run in parallel with the rest of its layer.
-//!
-//! The compiler is where a recipe becomes Phoenix's own plan format, so a recipe can be run
-//! by the workflow engine (as a plan graph), by the agent (as a single turn), or by both.
-//!
-//! Steps come from one of three places, in order of preference:
-//!
-//! 1. The recipe's explicit `steps` list. This is the best case: the graph is reviewable
-//!    before anything runs.
-//! 2. `## Step …` headings inside the instructions. A recipe written as prose still yields
-//!    a graph.
-//! 3. Nothing. The recipe becomes a single step.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
 use crate::manifest::{Recipe, RecipeOutput, RecipeResponse, RetryConfig, SubRecipe};
 
-/// The maximum number of steps in a plan.
 pub const MAX_PLAN_STEPS: usize = 64;
 
-/// The maximum number of dependency edges in a plan.
 pub const MAX_PLAN_EDGES: usize = 512;
 
-/// One step of a compiled plan.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PlanStep {
-    /// The step's identifier, unique within the plan.
     pub id: String,
-    /// A short title.
     pub title: String,
-    /// What the step does.
     pub description: String,
-    /// The specialist role the step runs under.
     pub role: Option<String>,
-    /// The steps that must finish first.
     pub depends_on: Vec<String>,
-    /// The observable criteria that decide whether the step is done.
     pub acceptance: Option<String>,
-    /// The child recipe this step runs, by name.
     pub sub_recipe: Option<String>,
-    /// The step's priority, from -100 to 100.
     pub priority: i64,
 }
 
-/// The model settings a plan runs under.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlanSettings {
     pub provider: Option<String>,
@@ -57,44 +28,25 @@ pub struct PlanSettings {
     pub max_turns: Option<usize>,
 }
 
-/// A compiled, executable plan.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RecipePlan {
-    /// A one-line summary of what the plan does.
     pub summary: String,
-    /// The steps, in declaration order.
     pub steps: Vec<PlanStep>,
-    /// The model settings.
     pub settings: PlanSettings,
-    /// The tools the plan may use. Empty means "inherit".
     pub tools: Vec<String>,
-    /// The named bot profiles the plan may delegate to.
     pub agents: Vec<String>,
-    /// The files the plan asks the agent to write.
     pub outputs: Vec<RecipeOutput>,
-    /// The retry policy.
     pub retry: Option<RetryConfig>,
-    /// The structured response the plan must produce.
     pub response: Option<RecipeResponse>,
-    /// The child recipes the plan composes.
     pub sub_recipes: Vec<SubRecipe>,
-    /// The directory the recipe was loaded from.
-    ///
-    /// A sub-recipe's path is relative to this directory, and an `{% include %}` is
-    /// sandboxed to it. It is `None` for a recipe that was built in memory.
     pub base_dir: Option<std::path::PathBuf>,
 }
 
 impl RecipePlan {
-    /// Compile a recipe into a plan.
     pub fn from_recipe(recipe: &Recipe) -> Result<Self, crate::RecipeError> {
         Self::from_recipe_in(recipe, None)
     }
 
-    /// Compile a recipe into a plan, remembering where it came from.
-    ///
-    /// The base directory is what a sub-recipe's path and an `{% include %}` resolve
-    /// against, so a plan loaded from disk carries it and a plan built in memory does not.
     pub fn from_recipe_in(
         recipe: &Recipe,
         base_dir: Option<std::path::PathBuf>,
@@ -157,12 +109,10 @@ impl RecipePlan {
         })
     }
 
-    /// The child recipe a name refers to.
     pub fn sub_recipe(&self, name: &str) -> Option<&SubRecipe> {
         self.sub_recipes.iter().find(|sub| sub.name == name)
     }
 
-    /// The steps that can run right now, given the finished steps.
     pub fn ready_steps(&self, finished: &BTreeSet<String>) -> Vec<&PlanStep> {
         self.steps
             .iter()
@@ -175,12 +125,6 @@ impl RecipePlan {
             .collect()
     }
 
-    /// The plan layers, in dependency order.
-    ///
-    /// A layer holds the steps that can run at the same time. The layers are computed once,
-    /// so a plan with a cycle would loop forever — but [`validate_steps`] has already
-    /// refused a cycle, and this function returns an empty list rather than looping if one
-    /// is ever constructed by hand.
     pub fn layers(&self) -> Vec<Vec<&PlanStep>> {
         let mut finished: BTreeSet<String> = BTreeSet::new();
         let mut layers = Vec::new();
@@ -197,10 +141,6 @@ impl RecipePlan {
         layers
     }
 
-    /// The plan in Phoenix's plan-graph shape.
-    ///
-    /// This is the JSON the goal-plan API accepts, so a recipe can be turned into a plan
-    /// without the caller reshaping it.
     pub fn to_plan_json(&self) -> Value {
         json!({
             "summary": self.summary,
@@ -222,7 +162,6 @@ impl RecipePlan {
         })
     }
 
-    /// The plan in the workflow graph shape: `{"nodes": {…}, "edges": […]}`.
     pub fn to_graph_json(&self) -> Value {
         let mut nodes = serde_json::Map::new();
         let mut edges = Vec::new();
@@ -244,7 +183,6 @@ impl RecipePlan {
         json!({"nodes": nodes, "edges": edges})
     }
 
-    /// The steps grouped into layers, as plain data.
     pub fn layer_summary(&self) -> Vec<Vec<String>> {
         self.layers()
             .into_iter()
@@ -258,18 +196,13 @@ impl RecipePlan {
     }
 }
 
-/// Split the instructions on `## Step …` headings.
-///
-/// A heading looks like `## Step 1: Collect the sources` or `## Step 1 — Collect the
-/// sources`. The text before the first heading is the plan's preamble and is prepended to
-/// the first step, because it usually holds shared context.
 fn steps_from_instructions(recipe: &Recipe) -> Vec<PlanStep> {
     let Some(instructions) = recipe.instructions.as_deref() else {
         return Vec::new();
     };
     let mut steps: Vec<PlanStep> = Vec::new();
     let mut preamble = String::new();
-    let mut current: Option<(String, String, String)> = None; // (id, title, body)
+    let mut current: Option<(String, String, String)> = None;
 
     let flush = |current: &mut Option<(String, String, String)>, steps: &mut Vec<PlanStep>| {
         if let Some((id, title, body)) = current.take() {
@@ -308,14 +241,12 @@ fn steps_from_instructions(recipe: &Recipe) -> Vec<PlanStep> {
             }
             continue;
         };
-        // The keyword check is case-insensitive, but the title keeps the author's casing.
         let after_step = if heading.len() >= 4 && heading[..4].eq_ignore_ascii_case("step") {
             Some(&heading[4..])
         } else {
             None
         };
         let Some(after_step) = after_step else {
-            // Not a step heading: treat it as ordinary text.
             match &mut current {
                 Some((_, _, body)) => {
                     body.push('\n');
@@ -350,19 +281,16 @@ fn steps_from_instructions(recipe: &Recipe) -> Vec<PlanStep> {
     if steps.is_empty() {
         return Vec::new();
     }
-    // The preamble belongs to the first step: it is shared context, not a step of its own.
     let preamble = preamble.trim();
     if !preamble.is_empty() {
         steps[0].description = format!("{preamble}\n\n{}", steps[0].description);
     }
-    // Each step depends on the one before it: prose recipes are sequential by nature.
     for index in 1..steps.len() {
         steps[index].depends_on = vec![steps[index - 1].id.clone()];
     }
     steps
 }
 
-/// Split `3 Collect the sources` into `("3", "Collect the sources")`.
 fn split_number(text: &str) -> (Option<String>, Option<String>) {
     let text = text.trim();
     let digits: String = text.chars().take_while(|ch| ch.is_ascii_digit()).collect();
@@ -380,7 +308,6 @@ fn split_number(text: &str) -> (Option<String>, Option<String>) {
     )
 }
 
-/// Check a plan's shape: unique ids, resolvable dependencies, no cycle.
 fn validate_steps(steps: &[PlanStep]) -> Result<(), crate::RecipeError> {
     if steps.is_empty() {
         return Err(crate::RecipeError::Invalid(
@@ -437,8 +364,6 @@ fn validate_steps(steps: &[PlanStep]) -> Result<(), crate::RecipeError> {
             "a plan may have at most {MAX_PLAN_EDGES} dependency edges, this one has {edges}"
         )));
     }
-    // A cycle would make the plan unschedulable, so it is refused rather than detected
-    // later by an executor that cannot make progress.
     let mut incoming: BTreeMap<&str, usize> = steps
         .iter()
         .map(|step| (step.id.as_str(), 0usize))

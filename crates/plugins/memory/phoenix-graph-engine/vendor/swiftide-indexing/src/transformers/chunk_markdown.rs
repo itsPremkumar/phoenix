@@ -1,4 +1,3 @@
-//! Chunk markdown content into smaller pieces
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,40 +9,16 @@ const DEFAULT_MAX_CHAR_SIZE: usize = 2056;
 
 #[derive(Clone, Builder)]
 #[builder(setter(strip_option))]
-/// A transformer that chunks markdown content into smaller pieces.
-///
-/// The transformer will split the markdown content into smaller pieces based on the specified
-/// `max_characters` or `range` of characters.
-///
-/// For further customization, you can use the builder to create a custom splitter.
-///
-/// Technically that might work with every splitter `text_splitter` provides.
 pub struct ChunkMarkdown {
-    /// Defaults to `None`. If you use a splitter that is resource heavy, this parameter can be
-    /// tuned.
     #[builder(default)]
     concurrency: Option<usize>,
 
-    /// Optional maximum number of characters per chunk.
-    ///
-    /// Defaults to [`DEFAULT_MAX_CHAR_SIZE`].
     #[builder(default = "DEFAULT_MAX_CHAR_SIZE")]
     max_characters: usize,
 
-    /// A range of minimum and maximum characters per chunk.
-    ///
-    /// Chunks smaller than the range min will be ignored. `max_characters` will be ignored if this
-    /// is set.
-    ///
-    /// If you provide a custom chunker with a range, you might want to set the range as well.
-    ///
-    /// Defaults to 0..[`max_characters`]
     #[builder(default = "0..DEFAULT_MAX_CHAR_SIZE")]
     range: std::ops::Range<usize>,
 
-    /// The markdown splitter from [`text_splitter`]
-    ///
-    /// Defaults to a new [`MarkdownSplitter`] with the specified `max_characters`.
     #[builder(setter(into), default = "self.default_client()")]
     chunker: Arc<MarkdownSplitter<Characters>>,
 }
@@ -69,7 +44,6 @@ impl ChunkMarkdown {
         ChunkMarkdownBuilder::default()
     }
 
-    /// Create a new transformer with a maximum number of characters per chunk.
     #[allow(clippy::missing_panics_doc)]
     pub fn from_max_characters(max_characters: usize) -> Self {
         Self::builder()
@@ -78,15 +52,11 @@ impl ChunkMarkdown {
             .expect("Cannot fail")
     }
 
-    /// Create a new transformer with a range of characters per chunk.
-    ///
-    /// Chunks smaller than the range will be ignored.
     #[allow(clippy::missing_panics_doc)]
     pub fn from_chunk_range(range: std::ops::Range<usize>) -> Self {
         Self::builder().range(range).build().expect("Cannot fail")
     }
 
-    /// Set the number of concurrent chunks to process.
     #[must_use]
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {
         self.concurrency = Some(concurrency);
@@ -194,7 +164,6 @@ mod test {
                 .try_collect()
                 .await
                 .unwrap();
-            // Assert all nodes chunk length within the range
             assert!(
                 nodes.iter().all(|node| {
                     let len = node.chunk.len();

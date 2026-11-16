@@ -1,14 +1,8 @@
-//! Filesystem adapter for the learning graph, used by the plugin HTTP surface.
-
 use std::path::Path;
 
 use crate::{build_learning_graph, MemoryCard, MemoryStore, SkillCard, StoreTarget};
 use phoenix_skills::SkillLibrary;
 
-/// Build the current learning graph from agent-owned skills and curated memory files.
-///
-/// The function intentionally reads only the workspace's `.phoenix` directory and does not
-/// expose file paths or contents outside the graph's existing content contract.
 pub fn from_workspace(root: &Path) -> crate::LearningGraph {
     let library = SkillLibrary::new(root.join(".phoenix").join("skills"), None);
     let skills: Vec<SkillCard> = library

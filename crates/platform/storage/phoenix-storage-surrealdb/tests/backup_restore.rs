@@ -1,5 +1,3 @@
-//! Recovery rehearsals use only disposable datastores, never the operator's database.
-
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -54,7 +52,6 @@ async fn query_value(engine: &SurrealEngine, statement: &str) -> Value {
     canonical(value.into_json_value())
 }
 
-/// Compare every table's ordered records, not just the engine marker or row counts.
 async fn logical_snapshot(engine: &SurrealEngine) -> Value {
     let schema = query_value(engine, "INFO FOR DB;").await;
     let table_names = schema["tables"].as_object().unwrap();
@@ -217,7 +214,6 @@ fn event(run: RunId, message: &str) -> EventRow {
 async fn persistent_restore_preserves_all_tables_schema_lineage_usage_and_owner_fences() {
     let fixture = Fixture::new().await;
     let before = logical_snapshot(&fixture.repositories.engine).await;
-    // State transitions also append events; preserve the real cursor, not an assumed fixture count.
     let cursor_before = fixture
         .repositories
         .runs
@@ -250,7 +246,6 @@ async fn persistent_restore_preserves_all_tables_schema_lineage_usage_and_owner_
     assert_eq!(before, after);
     assert_eq!(before, logical_snapshot(&fixture.repositories.engine).await);
 
-    // Use the returned handle; do not race SurrealKV's asynchronous lock release on Windows.
     let restored = SurrealRepositories::from_engine(restored_engine, "alice");
     let run = restored.runs.get_run(fixture.run).await.unwrap().unwrap();
     assert_eq!(

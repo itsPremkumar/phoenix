@@ -1,5 +1,3 @@
-//! Company OS service layer.
-
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -68,11 +66,6 @@ impl CompanyService {
         self.repository.delete_company(id_or_slug).await
     }
 
-    /// Edit a company's charter facts in place.
-    ///
-    /// Only the fields the caller supplied change; the slug, archetype, and
-    /// org structure stay as they are, because renaming a company is not the
-    /// same as re-founding it.
     pub async fn update_company(
         &self,
         id_or_slug: &str,

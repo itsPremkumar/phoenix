@@ -1,7 +1,3 @@
-//! Jupyter Notebook Edit Tool
-//!
-//! Modify Jupyter notebook files (.ipynb) cell by cell.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -9,53 +5,41 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::fs;
 
-/// Jupyter notebook edit tool
 pub struct NotebookEditTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "operation")]
 enum NotebookOperation {
-    /// Add a new cell
     #[serde(rename = "add_cell")]
     AddCell {
         cell_type: String,
         source: Vec<String>,
-        /// Position to insert (if None, append to end)
         #[serde(skip_serializing_if = "Option::is_none")]
         position: Option<usize>,
     },
 
-    /// Edit an existing cell
     #[serde(rename = "edit_cell")]
     EditCell {
-        /// Cell index (0-based)
         index: usize,
-        /// New cell source
         source: Vec<String>,
     },
 
-    /// Delete a cell
     #[serde(rename = "delete_cell")]
     DeleteCell {
-        /// Cell index (0-based)
         index: usize,
     },
 
-    /// Clear all cell outputs
     #[serde(rename = "clear_outputs")]
     ClearOutputs,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct NotebookInput {
-    /// Path to notebook file
     path: String,
 
-    /// Operation to perform
     #[serde(flatten)]
     operation: NotebookOperation,
 
-    /// Create backup before editing
     #[serde(default = "default_true")]
     create_backup: bool,
 }
@@ -64,7 +48,6 @@ fn default_true() -> bool {
     true
 }
 
-// Simplified Jupyter notebook structure
 #[derive(Debug, Deserialize, Serialize)]
 struct Notebook {
     cells: Vec<Cell>,
@@ -90,9 +73,6 @@ impl Tool for NotebookEditTool {
         "notebook_edit"
     }
 
-    /// The one path this invocation writes, resolved against the working
-    /// directory (#593). Same read-modify-write shape as `edit_file`: without
-    /// this, two notebook edits on one path in a parallel batch lose an edit.
     fn write_target(
         &self,
         input: &Value,
@@ -159,7 +139,7 @@ impl Tool for NotebookEditTool {
     }
 
     fn requires_approval(&self) -> bool {
-        true // Modifying notebooks requires approval
+        true
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -171,10 +151,8 @@ impl Tool for NotebookEditTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: NotebookInput = serde_json::from_value(input)?;
 
-        // Resolve path (tilde expansion + absolute/relative resolution).
         let path = super::error::resolve_tool_path(&input.path, &context.working_dir());
 
-        // Check if file exists and is a notebook
         if !path.exists() {
             return Ok(ToolResult::error(format!(
                 "Notebook file not found: {}",
@@ -188,12 +166,10 @@ impl Tool for NotebookEditTool {
             ));
         }
 
-        // Read notebook
         let content = fs::read_to_string(&path).await.map_err(ToolError::Io)?;
         let mut notebook: Notebook = serde_json::from_str(&content)
             .map_err(|e| ToolError::InvalidInput(format!("Invalid notebook format: {}", e)))?;
 
-        // Create backup if requested
         if input.create_backup {
             let backup_path = path.with_extension("ipynb.backup");
             fs::write(&backup_path, &content)
@@ -201,14 +177,12 @@ impl Tool for NotebookEditTool {
                 .map_err(ToolError::Io)?;
         }
 
-        // Perform operation
         let result_message = match input.operation {
             NotebookOperation::AddCell {
                 cell_type,
                 source,
                 position,
             } => {
-                // Validate cell type
                 if !["code", "markdown", "raw"].contains(&cell_type.as_str()) {
                     return Ok(ToolResult::error(format!(
                         "Invalid cell type: {}. Must be 'code', 'markdown', or 'raw'",
@@ -262,7 +236,6 @@ impl Tool for NotebookEditTool {
                 }
 
                 notebook.cells[index].source = source;
-                // Clear outputs when editing code cells
                 if notebook.cells[index].cell_type == "code" {
                     notebook.cells[index].outputs = Some(vec![]);
                     notebook.cells[index].execution_count = Some(Value::Null);
@@ -305,7 +278,6 @@ impl Tool for NotebookEditTool {
             }
         };
 
-        // Write modified notebook
         let new_content = serde_json::to_string_pretty(&notebook)
             .map_err(|e| ToolError::Execution(format!("Failed to serialize notebook: {}", e)))?;
 

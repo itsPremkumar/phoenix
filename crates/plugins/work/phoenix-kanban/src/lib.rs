@@ -1,8 +1,3 @@
-//! Phoenix Kanban Plugin (`phoenix.kanban.core`).
-//!
-//! Provides task board management, card lifecycle, and progress tracking
-//! as an independent, enterprise-grade plugin crate.
-
 pub mod api;
 pub mod domain;
 pub mod kanban;
@@ -126,8 +121,6 @@ impl PhoenixTool for KanbanServiceTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         let action = arguments["action"].as_str().unwrap_or("list");
         let board_id = arguments["board_id"].as_str().unwrap_or("default");
-        // Who is acting on the board. The tool has no operator identity of its
-        // own, so every mutation is recorded against the agent that ran it.
         let actor = "agent";
         match action {
             "list" => {
@@ -449,9 +442,6 @@ impl PhoenixPlugin for KanbanPlugin {
             let _ = context.register_tool(Arc::new(KanbanServiceTool {
                 service: Arc::clone(service),
             }));
-            // The board's HTTP surface is plugin-owned and required: the API host mounts this
-            // contribution behind its shared auth and request-bounds policy, and a host that
-            // cannot mount it fails this activation instead of reporting a surfaceless board.
             context
                 .register_required_route(
                     format!("/api/plugins/{}/v1", Self::ID),
@@ -473,7 +463,6 @@ impl PhoenixPlugin for KanbanPlugin {
     }
 }
 
-/// A human word for a duration in seconds.
 fn humantime_word(seconds: u64) -> String {
     if seconds >= 3600 {
         format!("{:.1}h", seconds as f64 / 3600.0)

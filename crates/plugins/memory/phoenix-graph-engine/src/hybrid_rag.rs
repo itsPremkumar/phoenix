@@ -1,12 +1,3 @@
-//! Staged Hybrid GraphRAG Retrieval Pipeline.
-//!
-//! Executes multi-stage retrieval:
-//! 1. Query Decomposition & Candidate Generation (BM25 + Vector)
-//! 2. Reciprocal Rank Fusion (RRF) Seed Merging
-//! 3. Bounded Neighborhood Expansion (1-2 hops along typed edges)
-//! 4. Multi-Signal Evidence Reranking with Contradiction Penalties
-//! 5. Citation Formatting with Provenance Hashes `[Source:ChunkHash]`
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -47,10 +38,9 @@ pub struct StagedRetrievalResult {
 pub struct StagedHybridGraphRag;
 
 impl StagedHybridGraphRag {
-    /// Merges BM25 full-text ranks and vector similarity ranks using Reciprocal Rank Fusion.
     pub fn reciprocal_rank_fusion(
-        bm25_hits: &[(String, f64)],   // (entity_id, score) sorted desc
-        vector_hits: &[(String, f64)], // (entity_id, score) sorted desc
+        bm25_hits: &[(String, f64)],
+        vector_hits: &[(String, f64)],
         k_constant: usize,
     ) -> Vec<HybridSeed> {
         let mut scores: HashMap<String, (f64, Option<usize>, Option<usize>)> = HashMap::new();
@@ -88,8 +78,6 @@ impl StagedHybridGraphRag {
         seeds
     }
 
-    /// Computes the multi-dimensional evidence score:
-    /// Score = 0.35 * Vector + 0.25 * BM25 + 0.20 * GraphRel + 0.10 * Trust + 0.10 * Recency - ContradictionPenalty
     pub fn compute_evidence_score(
         vector_sim: f64,
         bm25_norm: f64,
@@ -110,7 +98,6 @@ impl StagedHybridGraphRag {
         (raw_score.max(0.0), contradiction_penalty)
     }
 
-    /// Reranks evidence items and compiles a compact formatted context with citation tags.
     pub fn build_evidence_bundle(
         query: &str,
         seeds: Vec<HybridSeed>,
@@ -151,14 +138,12 @@ impl StagedHybridGraphRag {
             });
         }
 
-        // Sort descending by final score
         ranked.sort_by(|a, b| {
             b.final_score
                 .partial_cmp(&a.final_score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        // Build compact evidence context string for LLM
         let mut context_buf = String::new();
         context_buf.push_str("### Verified Graph Evidence\n\n");
 

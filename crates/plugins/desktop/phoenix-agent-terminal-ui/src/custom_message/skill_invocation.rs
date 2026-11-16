@@ -1,25 +1,13 @@
-//! The skill-invocation card: a user message whose text is one `<skill ...>` block (what a
-//! `/skill:<name>` submission expands into) renders the compact expandable card — the `[skill]`
-//! label and skill name header, the content markdown under the branch gutter when expanded; the
-//! block parse lives in `phoenix_agent_types::skill_blocks`, shared with the session engine.
-
 use crate::chat::{ChatEntry, Detail};
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
 
-/// One skill-invocation card: the `[skill]` label and the skill name
-/// header, the content markdown under the branch gutter when expanded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillInvocationRow {
-    /// The invoked skill's name.
     pub name: String,
-    /// The skill content.
     pub content: String,
 }
 
-/// The skill-invocation decode for a user message: one `<skill ...>` block renders the
-/// expandable card, and a trailing user message after the block renders as its own user block
-/// below it. `None` means the text is an ordinary user prompt.
 #[must_use]
 pub fn skill_invocation_entries(text: &str) -> Option<Vec<ChatEntry>> {
     let block = phoenix_agent_types::skill_blocks::parse_skill_block(text)?;
@@ -33,8 +21,6 @@ pub fn skill_invocation_entries(text: &str) -> Option<Vec<ChatEntry>> {
     Some(entries)
 }
 
-/// The card's header row: the bold `[skill]` label, a space, and the
-/// skill name — the same row in both states.
 fn skill_header(row: &SkillInvocationRow, theme: &Theme) -> Line {
     vec![
         super::render::custom_message_label("skill", theme),
@@ -66,8 +52,6 @@ pub(crate) fn count_skill_invocation(
         }
 }
 
-/// One skill-invocation card: the optional leading blank, the `[skill]` + name header, then the
-/// content markdown under the branch gutter when expanded (the name never duplicates in the body).
 #[must_use]
 pub fn render_skill_invocation(
     row: &SkillInvocationRow,
@@ -108,8 +92,6 @@ mod tests {
 
     #[test]
     fn entries_decode_the_card_and_args() {
-        // The block card plus the trailing argument text as its own user
-        // block.
         let entries = skill_invocation_entries(
             "<skill name=\"websearch\" location=\"/s/SKILL.md\">\nRun one query.\n</skill>\n\nfind parity tuis",
         )
@@ -138,7 +120,6 @@ mod tests {
         assert!(skill_invocation_entries("/skill:websearch find tuis").is_none());
     }
 
-    /// The collapsed card is the header row alone.
     #[test]
     fn collapsed_header_row() {
         let row = SkillInvocationRow {

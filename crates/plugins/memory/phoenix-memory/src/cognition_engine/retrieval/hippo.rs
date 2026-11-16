@@ -1,40 +1,19 @@
-//! HippoRAG-style multi-hop retrieval: personalized PageRank over the fact graph.
-//!
-//! The hippocampus indexes episodic memories by their co-activation patterns, so a
-//! single cue pulls in the whole associative neighborhood rather than one record.
-//! Personalized PageRank over the (undirected projection of the) entity-fact graph
-//! reproduces that here: query-matched entities seed the walk, mass spreads along
-//! fact edges, and the nodes that accumulate the most mass are the multi-hop
-//! neighborhood the lexical retriever cannot see. SurrealQL has no propagation
-//! operator, so the walk runs in Rust over one loaded snapshot and only its
-//! *results* are written back through the repo.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::cognition_engine::repo::CognitionRepo;
 use crate::cognition_engine::types::{CognitionResult, FactRecord, GraphSnapshot, OwnerScope};
 
-/// The knobs of the personalized-PageRank walk.
 #[derive(Debug, Clone)]
 pub struct PprConfig {
-    /// The teleport probability's complement: each step, `damping` of the mass
-    /// follows edges and `1 - damping` returns to the seed vector.
     pub damping: f64,
-    /// The iteration cap. The walk converges geometrically, so the cap only bounds
-    /// the tail.
     pub max_iterations: usize,
-    /// Stop early when the L1 change across one iteration falls below this.
     pub tolerance: f64,
-    /// How many seeds may start the walk.
     pub top_k_seeds: usize,
 }
 
 impl Default for PprConfig {
     fn default() -> Self {
         Self {
-            // Personalized retrieval, not web PageRank: the teleport back to the
-            // seed must dominate so the query cue outranks its neighbors (on a
-            // chain the seed stops being the top hit above a damping of ~0.78).
             damping: 0.5,
             max_iterations: 24,
             tolerance: 1e-6,
@@ -43,15 +22,6 @@ impl Default for PprConfig {
     }
 }
 
-/// Personalized PageRank over the undirected projection of a graph snapshot.
-///
-/// Each undirected edge carries the mean of its two directed weights when both
-/// exist (a fact asserted in one direction is still evidence of association in
-/// both). The seed vector is the given `(node_id, weight)` pairs normalized to sum
-/// 1; each iteration computes `ranks = (1 - d)·seed + d·M·ranks` with `M` the
-/// column-stochastic transition matrix, dangling nodes' mass returning through the
-/// seed vector. The walk is deterministic: ties in the final ordering break by node
-/// id. Returns every node as `(node_id, score)`, sorted by score descending.
 pub fn personalized_pagerank(
     snapshot: &GraphSnapshot,
     seeds: &[(String, f64)],
@@ -68,9 +38,6 @@ pub fn personalized_pagerank(
         .collect();
     let count = snapshot.nodes.len();
 
-    // The seed vector: seed weights (entity salience, in practice) normalized to a
-    // probability distribution. Seeds outside the snapshot cannot hold mass; if no
-    // seed carries positive weight, valid seeds share it equally instead.
     let mut seed_vector = vec![0.0f64; count];
     let mut seed_total = 0.0f64;
     for (id, weight) in seeds {
@@ -95,8 +62,6 @@ pub fn personalized_pagerank(
         *weight /= seed_total;
     }
 
-    // Undirected projection: collect per-direction mean weights, then average the
-    // directions of each pair. Zero-weight edges carry no mass and are dropped.
     let mut directed: HashMap<(usize, usize), (f64, usize)> = HashMap::new();
     for edge in &snapshot.edges {
         let (Some(&from), Some(&to)) = (index.get(edge.from.as_str()), index.get(edge.to.as_str()))
@@ -138,8 +103,6 @@ pub fn personalized_pagerank(
         out_weight[to] += weight;
     }
 
-    // The walk: (1 - d)·seed + d·(M·ranks), with dangling mass teleporting through
-    // the seed vector so total probability is conserved.
     let damping = config.damping.clamp(0.0, 1.0);
     let mut ranks = seed_vector.clone();
     for _ in 0..config.max_iterations {
@@ -186,22 +149,12 @@ pub fn personalized_pagerank(
     ranked
 }
 
-/// The output of one PPR expansion: the ranked nodes and their supporting facts.
 #[derive(Debug, Clone)]
 pub struct PprResult {
-    /// Every ranked node as `(node_id, name_normalized, score)`, best first.
     pub ranked: Vec<(String, String, f64)>,
-    /// The valid outgoing facts of the top-ranked nodes, deduplicated.
     pub facts: Vec<FactRecord>,
 }
 
-/// Expand seed entities into their multi-hop neighborhood.
-///
-/// Seeds resolve by exact name first, then by fuzzy match, because retrieval cues
-/// are typed by a model, not copy-pasted; duplicate record ids collapse. Seed
-/// weights are the entities' salience, so repeatedly-reinforced nodes pull the walk
-/// harder. The top 12 ranked nodes contribute their valid outgoing facts, capped at
-/// 32, which is the budget a recall context can render.
 pub async fn expand(
     repo: &CognitionRepo,
     owner: &OwnerScope,
@@ -275,11 +228,6 @@ pub async fn expand(
     Ok(PprResult { ranked, facts })
 }
 
-/// Render an expansion for a recall context: the ranked nodes first, then the
-/// facts that justify them.
-///
-/// Node and fact names resolve through the ranked list where possible so the text
-/// carries names rather than record ids.
 pub fn render(result: &PprResult, max_nodes: usize, max_facts: usize) -> String {
     let names: HashMap<&str, &str> = result
         .ranked
@@ -367,7 +315,6 @@ mod tests {
             tolerance: 1e-12,
             ..Default::default()
         };
-        // Weight scale is irrelevant: both seeds normalize into the same vector.
         let ranked = personalized_pagerank(
             &snapshot,
             &[("a".to_string(), 100.0), ("c".to_string(), 50.0)],
@@ -376,7 +323,6 @@ mod tests {
         assert_eq!(ranked.len(), 4);
         let total: f64 = ranked.iter().map(|(_, score)| *score).sum();
         assert!((total - 1.0).abs() < 1e-6);
-        // The connected triangle's members outrank the pendant node.
         assert_eq!(ranked[3].0, "d");
     }
 

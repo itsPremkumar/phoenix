@@ -1,10 +1,6 @@
-//! Decision stats over `brain_decision_stats` — per-tier hit/miss/skip
-//! counters for the cached-decision gate.
-
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 use crate::shim::db::store::{value, BrainStore};
-/// One tier's counter snapshot, as the reports read it.
 #[derive(Debug, Clone, surrealdb::types::SurrealValue)]
 pub struct DecisionStats {
     pub tier: String,
@@ -12,7 +8,6 @@ pub struct DecisionStats {
     pub misses: i64,
     pub skips: i64,
 }
-/// Per-tier counters over `brain_decision_stats`.
 pub struct DecisionStatsRepository {
     pool: BrainStore,
 }
@@ -20,8 +15,6 @@ impl DecisionStatsRepository {
     pub fn new(pool: BrainStore) -> Self {
         Self { pool }
     }
-    /// Bump a tier's counters: `hit` for a cache hit, `would_hit` for a
-    /// miss the cache WOULD have caught, `skip` for a bypass.
     pub async fn bump(&self, tier: &str, hit: bool, would_hit: bool) -> Result<(), String> {
         let (hits, misses, skips) = match (hit, would_hit) {
             (true, _) => (1, 0, 0),
@@ -45,7 +38,6 @@ impl DecisionStatsRepository {
             .map_err(|e| format!("decision stats bump failed: {e}"))?;
         Ok(())
     }
-    /// Every tier's counters.
     pub async fn all(&self) -> Result<Vec<DecisionStats>, String> {
         let mut response = self
             .pool

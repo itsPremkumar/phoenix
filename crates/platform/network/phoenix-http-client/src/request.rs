@@ -6,11 +6,6 @@ use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 
-/// A JSON request body serialized once into reference-counted bytes.
-///
-/// Clones share the encoded allocation. Internally, the body can also hold the
-/// final compressed wire bytes while retaining the original JSON only when
-/// request-body trace logging is enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedJsonBody {
     bytes: Bytes,
@@ -19,7 +14,6 @@ pub struct EncodedJsonBody {
 }
 
 impl EncodedJsonBody {
-    /// Serializes `value` into a reusable JSON body.
     pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Self, serde_json::Error> {
         serde_json::to_vec(value).map(|bytes| Self {
             bytes: Bytes::from(bytes),
@@ -28,7 +22,6 @@ impl EncodedJsonBody {
         })
     }
 
-    /// Returns the encoded bytes currently stored by this body.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -81,8 +74,6 @@ pub struct Request {
     pub body: Option<RequestBody>,
     pub compression: RequestCompression,
     pub timeout: Option<Duration>,
-    /// Maximum accepted response-body bytes, including streaming and error bodies.
-    /// `None` leaves the response unbounded.
     pub response_body_limit_bytes: Option<usize>,
 }
 
@@ -114,11 +105,6 @@ impl Request {
         self
     }
 
-    /// Prepares the body once and stores the exact bytes that will be sent.
-    ///
-    /// Cloning the returned request shares the body bytes, so retry attempts do
-    /// not repeat JSON serialization or compression. Request-signing auth also
-    /// sees the same final headers and bytes that the transport will send.
     pub fn into_prepared(mut self) -> Result<Self, String> {
         let is_json = matches!(
             self.body,
@@ -152,11 +138,6 @@ impl Request {
         Ok(self)
     }
 
-    /// Convert the request body into the exact bytes that will be sent.
-    ///
-    /// Auth schemes such as AWS SigV4 need to sign the final body bytes, including
-    /// compression and content headers. Calling this method does not mutate the
-    /// request.
     pub fn prepare_body_for_send(&self) -> Result<PreparedRequestBody, String> {
         let headers = self.headers.clone();
         match self.body.as_ref() {

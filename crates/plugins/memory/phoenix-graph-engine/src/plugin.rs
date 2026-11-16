@@ -1,8 +1,3 @@
-//! Lifecycle-managed knowledge graph capability.
-//!
-//! The plugin owns no datastore: it publishes the already constructed graph engine, which
-//! in turn uses Phoenix's primary SurrealDB handle (or the configured compatibility store).
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -25,8 +20,6 @@ impl GraphPlugin {
         plugin
     }
 
-    /// A manifest-only plugin entry for an explicitly configured but feature-disabled graph.
-    /// It can remain visible as disabled in the host inventory without opening a datastore.
     pub fn disabled() -> Self {
         let mut plugin = Self::new_manifest();
         plugin.engine = None;
@@ -71,10 +64,6 @@ impl PhoenixPlugin for GraphPlugin {
             .register_service(Self::SERVICE, engine.clone())
             .map_err(|error| error.to_string())?;
 
-        // The graph panel's HTTP surface is plugin-owned and required: the API host mounts this
-        // contribution behind its shared auth and request-bounds policy, and a host that cannot
-        // mount it fails this activation instead of reporting a surfaceless graph. A disabled
-        // graph never reaches activation, so it contributes nothing.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
@@ -92,8 +81,6 @@ impl PhoenixPlugin for GraphPlugin {
     }
 
     async fn health_check(&self) -> Result<(), String> {
-        // Engine construction validates the embedder configuration; the repository ping also
-        // catches a datastore that became unavailable after startup.
         self.engine
             .as_ref()
             .ok_or_else(|| "graph engine is not configured".to_string())?

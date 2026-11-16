@@ -70,13 +70,6 @@ type OpenAiBaseUrlParts = (String, Vec<(String, String)>, bool);
 
 pub type OpenAiSessionIdProvider = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// Ensure a base URL has an explicit scheme.
-///
-/// Users frequently enter hosts like `localhost:1234` without a scheme. The
-/// `url` crate parses such input as `scheme="localhost"`, `path="1234"`,
-/// silently dropping both the host and the port. When no `://` is present we
-/// prepend a sensible scheme (`http://` for local hosts, `https://`
-/// otherwise) so the host and port survive parsing.
 pub fn ensure_url_scheme(raw_url: &str) -> String {
     let trimmed = raw_url.trim();
     if trimmed.contains("://") {
@@ -155,11 +148,6 @@ impl std::fmt::Debug for OpenAiProvider {
     }
 }
 
-/// Builder for [`OpenAiProvider`].
-///
-/// Exposes every field of the provider so that constructors living outside
-/// `openai.rs` (e.g. in `openai_def.rs`) can assemble a provider without
-/// needing direct access to the struct's private fields.
 pub struct OpenAiProviderBuilder {
     api_client: ApiClient,
     base_path: String,
@@ -448,11 +436,6 @@ impl OpenAiProvider {
 
     fn should_use_responses_api(model_name: &str, base_path: &str) -> bool {
         let normalized_base_path = Self::normalize_base_path(base_path);
-        // Only the standard "v1/chat/completions" is treated as a default
-        // path that defers to model-based routing.  The versionless
-        // "chat/completions" (derived from an OPENAI_BASE_URL without /v1)
-        // is treated as custom because versionless gateways typically do not
-        // support the Responses API.
         let has_custom_base_path = normalized_base_path != OPEN_AI_DEFAULT_BASE_PATH;
 
         if has_custom_base_path {
@@ -467,8 +450,6 @@ impl OpenAiProvider {
         Self::is_responses_model(model_name)
     }
 
-    /// Providers known to reject `max_completion_tokens` and require
-    /// the legacy `max_tokens` field instead.
     const PROVIDERS_NEEDING_MAX_TOKENS_REMAP: &[&str] = &[
         "cerebras",
         "custom_deepseek",
@@ -484,23 +465,10 @@ impl OpenAiProvider {
 
     const PROVIDERS_NEEDING_STANDARD_CHAT_PARAMS: &[&str] = &["nearai", "pleumrouter"];
 
-    /// Providers whose endpoints require the non-standard `tool_stream`
-    /// field to stream tool-call arguments incrementally.
     const PROVIDERS_NEEDING_TOOL_STREAM: &[&str] = &["zai_coding_plan"];
 
-    /// Providers whose reasoning models accept an OpenAI-style
-    /// `reasoning_effort` field on chat-completions requests but aren't
-    /// matched by [`is_openai_responses_model`] (which only recognises
-    /// OpenAI's own `o*`/`gpt-5*` model names). These need the unified
-    /// [`ThinkingEffort`] mapped onto the request explicitly.
     const PROVIDERS_NEEDING_REASONING_EFFORT_MAPPING: &[&str] = &["meta"];
 
-    /// Maps the unified thinking effort onto Meta's Muse Spark
-    /// `reasoning_effort` levels: `low`, `medium`, `high`, `xhigh`.
-    ///
-    /// Muse Spark always reasons and has no supported "disable reasoning"
-    /// level, so `Off` is clamped to `low` (the lightest level Meta
-    /// supports) rather than sent as-is or omitted.
     fn meta_reasoning_effort(effort: ThinkingEffort) -> &'static str {
         match effort {
             ThinkingEffort::Off | ThinkingEffort::Low => "low",
@@ -638,9 +606,6 @@ impl OpenAiProvider {
         parse_model_ids(&json)
     }
 
-    /// llama.cpp and Ollama expose the actual allocated context window in the
-    /// non-standard `meta.n_ctx` field of `/v1/models`. Returns `None` when absent
-    /// (e.g. real OpenAI).
     async fn fetch_n_ctx_from_api(&self, model_name: &str) -> Result<Option<usize>, ProviderError> {
         let models_path =
             Self::map_base_path(&self.base_path, "models", OPEN_AI_DEFAULT_MODELS_PATH);
@@ -675,7 +640,6 @@ fn parse_model_ids(json: &serde_json::Value) -> Result<Vec<String>, ProviderErro
     Ok(model_ids)
 }
 
-/// Extract `meta.n_ctx` for `model_name` from a `/v1/models` response body.
 fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option<usize> {
     let data = json.get("data")?.as_array()?;
 
@@ -694,9 +658,6 @@ fn parse_n_ctx_from_models(json: &serde_json::Value, model_name: &str) -> Option
         return n_ctx(entry);
     }
 
-    // For single-model servers without --alias, llama.cpp reports the loaded model
-    // file path as id rather than the client's alias, so no entry matches above.
-    // Fall back to the sole entry's n_ctx.
     match data.as_slice() {
         [only] => n_ctx(only),
         _ => None,
@@ -933,9 +894,6 @@ impl Provider for OpenAiProvider {
     }
 }
 
-/// Merges a model's declared `request_params` into an already-built payload.
-///
-/// Reserved keys are skipped so a declaration cannot clobber the streaming setup.
 fn apply_declared_request_params(
     payload: &mut serde_json::Value,
     params: &HashMap<String, serde_json::Value>,
@@ -1287,9 +1245,6 @@ mod tests {
 
     #[test]
     fn sanitize_meta_clamps_off_thinking_effort_to_low() {
-        // Muse Spark always reasons and has no "disable reasoning" level,
-        // so an explicit `Off` must be clamped to the lightest supported
-        // level rather than omitted or sent as-is.
         let provider = make_provider("meta");
         let payload = json!({
             "model": "muse-spark-1.1",
@@ -1450,8 +1405,6 @@ mod tests {
 
     #[test]
     fn custom_host_with_chat_completions_path_avoids_responses_routing() {
-        // Custom hosts must use versionless "chat/completions" to keep should_use_responses_api
-        // returning false — the path is detected as custom AND matches chat completions.
         assert!(!OpenAiProvider::should_use_responses_api(
             "o3",
             "chat/completions"

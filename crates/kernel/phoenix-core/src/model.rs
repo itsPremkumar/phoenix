@@ -1,23 +1,11 @@
-//! Model, capability and usage domain types.
-//!
-//! Capability reporting is deliberately explicit: a value is either verified from provider
-//! documentation/discovery, declared by configuration, or unknown. Phoenix never infers a
-//! capability from a model's name.
-
 use serde::{Deserialize, Serialize};
 
-/// Wire protocol family of a provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
-    /// OpenAI `/v1/chat/completions` shape. Covers OpenAI, Azure-style gateways, DeepSeek,
-    /// Groq, OpenRouter, Together, Fireworks, Mistral, xAI, vLLM, LM Studio and similar.
     OpenAiCompatible,
-    /// Anthropic `/v1/messages`.
     Anthropic,
-    /// Google Generative Language API.
     Gemini,
-    /// Native Ollama `/api/chat`.
     Ollama,
 }
 
@@ -38,8 +26,6 @@ impl Default for ProviderKind {
     }
 }
 
-/// Tri-state capability value. `NotVerified` is distinct from `Unsupported`: the former means
-/// "we have no evidence", the latter means "the provider documents this as unavailable".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityState {
@@ -65,21 +51,15 @@ impl CapabilityState {
     }
 }
 
-/// Where a capability value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilitySource {
-    /// Curated table shipped with Phoenix, verified against provider docs on the recorded date.
     Curated,
-    /// Read from the provider's own model discovery endpoint.
     Discovered,
-    /// Explicitly set by the operator in configuration.
     Configured,
-    /// No evidence.
     None,
 }
 
-/// Pricing in USD per one million tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct Pricing {
     pub input_per_million: f64,
@@ -93,8 +73,6 @@ impl Pricing {
         self.input_per_million == 0.0 && self.output_per_million == 0.0
     }
 
-    /// Estimate cost for a usage record. Returns `None` when no pricing is known, rather than
-    /// pretending the call was free.
     pub fn estimate(&self, usage: &Usage) -> Option<f64> {
         if self.is_zero() {
             return None;
@@ -112,12 +90,6 @@ impl Pricing {
     }
 }
 
-/// Declared capabilities of one model.
-///
-/// Every field defaults to the state `Capabilities::default()` carries, so a
-/// configuration may declare the one capability it means — the tool-calling one, say —
-/// without listing the other thirteen, and without demoting the ones Phoenix already
-/// assumes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
     #[serde(default = "supported_capability")]
@@ -150,12 +122,10 @@ pub struct Capabilities {
     pub streaming: CapabilityState,
 }
 
-/// The capability state a model is assumed to have unless it is told otherwise.
 fn supported_capability() -> CapabilityState {
     CapabilityState::Supported
 }
 
-/// The capability state a model is not known to have.
 fn not_verified_capability() -> CapabilityState {
     CapabilityState::NotVerified
 }
@@ -181,28 +151,19 @@ impl Default for Capabilities {
     }
 }
 
-/// How a model may move to another model after a failed request.
-///
-/// Phoenix never chooses an alternate model on its own: `Configured` only permits the
-/// operator-authored `fallbacks` list, and every switch is reported to the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum FallbackMode {
-    /// Never use an alternate model.
     #[default]
     Disabled,
-    /// Use only the ordered `fallbacks` named in configuration.
     Configured,
 }
 
-/// A model as Phoenix knows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelDescriptor {
-    /// Phoenix-facing identifier, unique across the installation.
     pub id: String,
     pub provider: String,
     pub kind: ProviderKind,
-    /// The model name sent on the wire.
     pub upstream_model: String,
     pub display_name: String,
     pub context_window: Option<u32>,
@@ -213,10 +174,8 @@ pub struct ModelDescriptor {
     pub pricing: Pricing,
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Ordered fallback model ids. Only consulted when `fallback_mode` is `Configured`.
     #[serde(default)]
     pub fallbacks: Vec<String>,
-    /// Whether this model may use its configured fallbacks.
     #[serde(default)]
     pub fallback_mode: FallbackMode,
 }
@@ -235,7 +194,6 @@ impl ModelDescriptor {
     }
 }
 
-/// Token and cost accounting for one provider request.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -244,10 +202,8 @@ pub struct Usage {
     pub cached_input_tokens: Option<u64>,
     #[serde(default)]
     pub reasoning_tokens: Option<u64>,
-    /// Cost reported by the provider itself, when it reports one.
     #[serde(default)]
     pub reported_cost_usd: Option<f64>,
-    /// Phoenix estimate derived from the pricing table.
     #[serde(default)]
     pub estimated_cost_usd: Option<f64>,
 }
@@ -278,13 +234,11 @@ impl Usage {
         };
     }
 
-    /// Best available cost figure.
     pub fn cost_usd(&self) -> Option<f64> {
         self.reported_cost_usd.or(self.estimated_cost_usd)
     }
 }
 
-/// Why the model stopped generating.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FinishReason {
@@ -300,10 +254,6 @@ pub enum FinishReason {
 mod tests {
     use super::*;
 
-    /// A configuration may name the one capability it means.
-    ///
-    /// The capabilities it does not name keep the defaults, so confirming the
-    /// tool-calling one does not quietly demote text input and output.
     #[test]
     fn a_partial_capability_map_keeps_the_other_defaults() {
         let capabilities: Capabilities =
@@ -329,7 +279,6 @@ mod tests {
             cached_input_tokens: Some(500_000),
             ..Default::default()
         };
-        // 500k uncached @1 + 500k cached @0.1 + 1M output @2
         let cost = pricing.estimate(&usage).unwrap();
         assert!((cost - (0.5 + 0.05 + 2.0)).abs() < 1e-9);
     }

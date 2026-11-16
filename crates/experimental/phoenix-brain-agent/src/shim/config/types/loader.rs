@@ -1,53 +1,29 @@
-//! Config loading, defaults/merge, auto-repair, and provider resolution.
-//!
-//! Split out of `types.rs` to separate config *behaviour* (loading, merging,
-//! recovery) from the config *data definitions* that remain there.
-
 use super::*;
 use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// What one `Config::load()` had to do to produce a usable config.
-///
-/// Returned by value from [`Config::load_with_status`] so a caller learns the
-/// outcome of ITS OWN load. The flags this replaced were process-wide and
-/// consumed on read, so two threads loading config at once raced for a single
-/// signal and one of them lost it (#912).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigLoadStatus {
-    /// A broken config file was mechanically repaired in place and re-loaded.
     pub autofixed: bool,
-    /// The load fell back to the last-known-good snapshot.
     pub recovered: bool,
-    /// Why it fell back, so the user is told WHAT failed rather than only that
-    /// something did (#909). Set only alongside `recovered`.
     pub recovery_reason: Option<String>,
 }
 
 impl ConfigLoadStatus {
-    /// Nothing went wrong: the config on disk parsed as written.
     fn clean() -> Self {
         Self::default()
     }
 }
 
 impl Config {
-    /// Build a runtime `VoiceConfig` from `providers.stt` / `providers.tts`.
     pub fn voice_config(&self) -> VoiceConfig {
         let stt = self.providers.stt.as_ref();
         let tts = self.providers.tts.as_ref();
 
-        // The session's active provider can carry the audio models itself
-        // (`stt_model` / `tts_model`), exactly as it carries `vision_model`
-        // and `generation_model`. When it does, transcription and speech work
-        // with no `[providers.stt.*]` block written by hand, which is what
-        // makes voice available out of the box on an install whose provider
-        // ships the models.
         let provider_stt = crate::brain::provider::factory::active_provider_stt(self);
         let provider_tts = crate::brain::provider::factory::active_provider_tts(self);
 
-        // STT: detect all modes
         let groq_enabled = stt.and_then(|s| s.groq.as_ref()).is_some_and(|g| g.enabled);
         let local_stt_enabled = stt
             .and_then(|s| s.local.as_ref())
@@ -73,19 +49,9 @@ impl Config {
             .and_then(|s| s.local.as_ref())
             .map(|l| l.model.clone())
             .unwrap_or_else(default_local_stt_model);
-        // A disabled engine contributes NOTHING to the runtime view (#1399).
-        // The dispatcher picks providers by the presence of these fields, so
-        // a disabled openai_compatible block that still carries its
-        // base_url used to be dispatched first and fail on every voice note
-        // while the enabled provider waited behind it.
         let stt_compat = stt
             .and_then(|s| s.openai_compatible.as_ref())
             .filter(|c| c.enabled);
-        // The active provider's own audio route wins over the standalone
-        // `[providers.stt.openai_compatible]` block, the same precedence
-        // `generation_model` has over the global `image.generation.model`.
-        // The #1399 rule is untouched: a DISABLED block still contributes
-        // nothing, and this is an additional source, not a re-enable.
         let stt_base_url = provider_stt
             .as_ref()
             .map(|(_, url, _)| url.clone())
@@ -106,7 +72,6 @@ impl Config {
                     .and_then(|g| g.api_key.clone())
             });
 
-        // TTS: detect all modes
         let openai_tts_enabled = tts
             .and_then(|t| t.openai.as_ref())
             .is_some_and(|o| o.enabled);
@@ -138,8 +103,6 @@ impl Config {
                     .and_then(|c| c.voice.clone())
             })
             .unwrap_or_else(default_tts_voice);
-        // The active provider's `tts_model` is the primary synthesis route,
-        // mirroring the STT precedence above.
         let tts_model = provider_tts
             .as_ref()
             .map(|(_, _, m)| m.clone())
@@ -152,11 +115,6 @@ impl Config {
                     .and_then(|c| c.model.clone())
             })
             .unwrap_or_else(default_tts_model);
-        // Same rule as STT (#1399): only an ENABLED openai_compatible block
-        // feeds tts_base_url / tts_api_key, and only an enabled openai block
-        // lends its key. The OpenAI kind never reads tts_base_url, so no
-        // synthetic api.openai.com URL is planted here any more; it only
-        // made the dispatcher label real OpenAI calls as openai_compatible.
         let tts_compat = tts
             .and_then(|t| t.openai_compatible.as_ref())
             .filter(|c| c.enabled);
@@ -179,7 +137,6 @@ impl Config {
             .map(|l| l.voice.clone())
             .unwrap_or_else(default_local_tts_voice);
 
-        // Voicebox config
         let voicebox_stt_base_url = stt
             .and_then(|s| s.voicebox.as_ref())
             .map(|v| v.base_url.clone())
@@ -197,20 +154,13 @@ impl Config {
             .map(|v| v.engine.clone())
             .unwrap_or_default();
 
-        // The provider blocks the Groq and OpenAI kinds read their key from
-        // are present only while enabled (#1399), so a switched-off engine
-        // with a stored key is not a candidate.
         let stt_provider = stt.and_then(|s| s.groq.clone()).filter(|g| g.enabled);
         let tts_provider = tts.and_then(|t| t.openai.clone()).filter(|o| o.enabled);
 
-        // STT fallback chain: empty by default (dispatcher uses its built-
-        // in priority). User configures via [providers.stt].fallback_chain
-        // in config.toml, e.g. fallback_chain = ["voicebox", "groq", "local"].
         let stt_fallback_chain = stt
             .and_then(|s| s.fallback_chain.clone())
             .unwrap_or_default();
 
-        // TTS fallback chain: same shape, [providers.tts].fallback_chain.
         let tts_fallback_chain = tts
             .and_then(|t| t.fallback_chain.clone())
             .unwrap_or_default();
@@ -242,32 +192,15 @@ impl Config {
         }
     }
 
-    /// Load configuration from default locations
-    ///
-    /// Priority (lowest to highest):
-    /// 1. Default values
-    /// 2. System config: ~/.opencrabs/config.toml
-    /// 3. Local config: ./opencrabs.toml
-    /// 4. Environment variables
     pub fn load() -> Result<Self> {
         Self::load_with_status().map(|(config, _)| config)
     }
 
-    /// `load()`, plus what it had to do to succeed.
-    ///
-    /// Use this over `load()` + a global flag whenever the outcome of a
-    /// particular load matters: the status is returned to the caller that
-    /// asked for it and cannot be observed, cleared, or stolen by another
-    /// thread loading config at the same time (#912).
     pub fn load_with_status() -> Result<(Self, ConfigLoadStatus)> {
         let loaded = match Self::load_inner() {
             Ok(config) => Ok((config, ConfigLoadStatus::clean())),
             Err(e) => {
                 tracing::error!("Config load failed: {e:#} — attempting auto-repair");
-                // First: try to mechanically fix a syntactically-broken config
-                // file (e.g. an unterminated array left by a hand edit), save
-                // the fix back to disk, and re-load. This heals the typo on
-                // disk instead of silently running on a stale copy.
                 if let Some(fixed) = Self::try_autofix_configs() {
                     Ok((
                         fixed,
@@ -277,15 +210,8 @@ impl Config {
                         },
                     ))
                 } else {
-                    // If we can't safely auto-fix it, fall back to last-known-good
-                    // so a typo never changes behaviour (e.g. flipping auto-always
-                    // approvals into prompts).
                     tracing::error!("Auto-repair did not resolve it — trying last-known-good");
                     match load_last_good_config() {
-                        // Keep the reason: the warning used to name a file and
-                        // give no cause, so a transient truncated read looked
-                        // identical to a genuine syntax error in the user's
-                        // edit (#909).
                         Some(good) => Ok((
                             good,
                             ConfigLoadStatus {
@@ -300,9 +226,6 @@ impl Config {
             }
         };
 
-        // Record the first outcome for the startup notification. Ignored on
-        // every later load — `FIRST_LOAD_STATUS` describes the config the
-        // process started on, which is what the user is being told about.
         if let Ok((_, ref status)) = loaded {
             crate::config::types::FIRST_LOAD_STATUS.get_or_init(|| status.clone());
         }
@@ -310,8 +233,6 @@ impl Config {
         loaded
     }
 
-    /// Outcome of the first `Config::load()` in this process, for the startup
-    /// notification. Non-destructive: reading it never clears it.
     pub fn first_load_status() -> ConfigLoadStatus {
         crate::config::types::FIRST_LOAD_STATUS
             .get()
@@ -319,9 +240,6 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// On a parse failure, mechanically repair the broken config file(s) in
-    /// place (see [`crate::config::repair`]) and re-load. Returns the loaded
-    /// Config only if a repair was written AND loading then succeeds.
     fn try_autofix_configs() -> Option<Self> {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(p) = Self::system_config_path() {
@@ -329,9 +247,6 @@ impl Config {
         }
         candidates.push(Self::local_config_path());
 
-        // Hold the file lock only for the read/repair/write; it is released
-        // before re-entering load_inner (which re-locks via migrate_if_needed)
-        // to avoid a self-deadlock.
         let repaired_any = {
             let _guard = CONFIG_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             crate::config::repair::autofix_config_files(&candidates)
@@ -348,27 +263,17 @@ impl Config {
         }
     }
 
-    /// Bring config.toml up to date with the current schema, rewriting it in
-    /// place if anything changed.
-    ///
-    /// Call this once at process start, before the first `load()`. It used to
-    /// run inside `load_inner`, which made every config read a potential write
-    /// to disk — including reads from background threads and from code that
-    /// only wanted to look at a value (#912).
     pub fn migrate_config_files() {
         if let Some(ref path) = Self::system_config_path() {
             Self::migrate_if_needed(path);
         }
     }
 
-    /// Inner load implementation — separated so `load()` can wrap with recovery.
     fn load_inner() -> Result<Self> {
         tracing::trace!("Loading configuration...");
 
-        // Start with defaults
         let mut config = Self::default();
 
-        // 1. Try to load system config
         if let Some(system_config_path) = Self::system_config_path()
             && system_config_path.exists()
         {
@@ -376,25 +281,16 @@ impl Config {
             config = Self::merge_from_file(config, &system_config_path)?;
         }
 
-        // 2. Try to load local config
         let local_config_path = Self::local_config_path();
         if local_config_path.exists() {
             tracing::trace!("Loading local config from: {:?}", local_config_path);
             config = Self::merge_from_file(config, &local_config_path)?;
         }
 
-        // Migration used to run here, so every `load()` REWROTE config.toml —
-        // a read that mutates the file it read. Startup calls
-        // `migrate_config_files()` instead (#912): loading config is now a pure
-        // read, and the migration happens once, where it can be reasoned about.
-
-        // 3. Load API keys from keys.toml (overrides config.toml keys)
-        //    On parse failure, try keys.last_good.toml before giving up.
         match load_keys_from_file() {
             Err(e) => {
                 tracing::error!("Failed to load keys.toml: {:#}", e);
 
-                // Try recovering from last-good keys snapshot
                 let keys_good = opencrabs_home().join("keys.last_good.toml");
                 if keys_good.exists() {
                     match fs::read_to_string(&keys_good)
@@ -432,16 +328,12 @@ impl Config {
             Ok(keys) => {
                 config.providers = merge_provider_keys(config.providers, keys.providers);
                 config.channels = merge_channel_keys(config.channels, keys.channels);
-                // Merge A2A API key from keys.toml
                 if let Some(a2a_keys) = keys.a2a
                     && let Some(key) = a2a_keys.api_key
                     && !key.is_empty()
                 {
                     config.a2a.api_key = Some(key);
                 }
-                // Merge image API key into config.image (generation + vision)
-                // New path: [providers.image.gemini] (already merged above)
-                // Legacy fallback: flat [image] section in keys.toml
                 let image_key = config
                     .providers
                     .image
@@ -462,13 +354,10 @@ impl Config {
             }
         }
 
-        // 4. Apply environment variable overrides
         config = Self::apply_env_overrides(config)?;
 
-        // Expand tilde in database path (TOML doesn't expand ~)
         config.database.path = expand_tilde(&config.database.path);
 
-        // Warn about unknown top-level keys in config.toml
         if let Some(path) = Self::system_config_path()
             && path.exists()
         {
@@ -479,8 +368,6 @@ impl Config {
         Ok(config)
     }
 
-    /// Check for unknown top-level keys and log warnings.
-    /// Only collects warnings once — subsequent calls are no-ops.
     fn warn_unknown_keys(path: &Path) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static CHECKED: AtomicBool = AtomicBool::new(false);
@@ -488,11 +375,6 @@ impl Config {
             return;
         }
 
-        // #83: the same serde_ignored pass the write guard uses — the
-        // compiled `Config` struct is the registry, so this warning can
-        // never drift (its predecessor, the hand-maintained
-        // `KNOWN_TOP_LEVEL_KEYS` list, was missing `doctor`, so a live
-        // [doctor] section warned as a possible typo).
         let Ok(raw) = std::fs::read_to_string(path) else {
             return;
         };
@@ -511,7 +393,6 @@ impl Config {
         }
     }
 
-    /// Returns any config typo warnings collected during load (drains the list).
     pub fn take_typo_warnings() -> Vec<String> {
         CONFIG_TYPO_WARNINGS
             .lock()
@@ -520,53 +401,29 @@ impl Config {
             .collect()
     }
 
-    /// Load configuration from a specific file path
-    ///
-    /// Priority (lowest to highest):
-    /// 1. Default values
-    /// 2. Custom config file (specified path)
-    /// 3. Environment variables
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
         tracing::debug!("Loading configuration from custom path: {:?}", path);
 
-        // Start with defaults
         let mut config = Self::default();
 
-        // Load from custom path
         if path.exists() {
             config = Self::merge_from_file(config, path)?;
         } else {
             anyhow::bail!("Config file not found: {:?}", path);
         }
 
-        // Apply environment variable overrides
         config = Self::apply_env_overrides(config)?;
 
-        // Expand tilde in database path (TOML doesn't expand ~)
         config.database.path = expand_tilde(&config.database.path);
 
         tracing::debug!("Configuration loaded successfully from custom path");
         Ok(config)
     }
 
-    /// Migrate old config keys in-place.
-    ///
-    /// Currently handles: `channels.trello.allowed_channels` → `board_ids`.
-    /// Called once after loading so old configs are silently upgraded on first run.
     pub(crate) fn migrate_if_needed(path: &Path) {
-        // Hold lock to prevent races between main thread and config watcher
         let _guard = CONFIG_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-        // Converge the legacy section name onto the current one, on disk.
-        // The read-time fold keeps both spellings working, but leaves the file
-        // as written, so an old config keeps its old name forever and the two
-        // names persist. Renaming it once means nobody carries the legacy
-        // spelling afterwards (#1116).
-        //
-        // Its own read/write via toml_edit rather than joining the
-        // `toml::Value` pass below, because that round-trip discards comments
-        // and these files are mostly comments.
         match crate::config::alias_merge::migrate_file(path) {
             Ok(renamed) if !renamed.is_empty() => {
                 tracing::info!(
@@ -577,7 +434,6 @@ impl Config {
             }
             Ok(_) => {}
             Err(e) => {
-                // Not fatal: the read-time fold still makes the file load.
                 tracing::warn!(
                     "Config migration: could not rename legacy section(s) in {}: {e}",
                     path.display()
@@ -595,7 +451,6 @@ impl Config {
         };
         let mut changed = false;
 
-        // ── Migration 1: channels.trello.allowed_channels → board_ids ──
         if let Some(trello) = doc
             .get_mut("channels")
             .and_then(|c| c.get_mut("trello"))
@@ -607,13 +462,11 @@ impl Config {
             changed = true;
         }
 
-        // ── Migration 2: [voice] → providers.stt.* / providers.tts.* ──
         let mut voice_migrated = false;
         if let Some(voice) = doc.get("voice").and_then(|v| v.as_table()).cloned() {
             voice_migrated = true;
             let root = doc.as_table_mut().unwrap();
 
-            // Ensure providers.stt and providers.tts tables exist
             if !root.contains_key("providers") {
                 root.insert(
                     "providers".to_string(),
@@ -627,7 +480,6 @@ impl Config {
             if !providers.contains_key("tts") {
                 providers.insert("tts".to_string(), toml::Value::Table(toml::map::Map::new()));
             }
-            // STT: stt_enabled + stt_mode → providers.stt.groq / providers.stt.local
             let stt_enabled = voice
                 .get("stt_enabled")
                 .and_then(|v| v.as_bool())
@@ -637,10 +489,6 @@ impl Config {
                 .and_then(|v| v.as_str())
                 .unwrap_or("api")
                 .to_string();
-            // A legacy [voice] that says enabled MEANS enabled (#1399). The
-            // old `entry("enabled").or_insert(true)` was a no-op whenever the
-            // provider table already carried `enabled = false`, so the
-            // migration could never re-enable what the user had on.
             if stt_enabled {
                 let stt = providers.get_mut("stt").unwrap().as_table_mut().unwrap();
                 let engine = if stt_mode == "local" { "local" } else { "groq" };
@@ -659,7 +507,6 @@ impl Config {
                 }
             }
 
-            // TTS: tts_enabled + tts_mode → providers.tts.openai / providers.tts.local
             let tts_enabled = voice
                 .get("tts_enabled")
                 .and_then(|v| v.as_bool())
@@ -698,12 +545,10 @@ impl Config {
                 }
             }
 
-            // Remove the old [voice] section
             root.remove("voice");
             changed = true;
         }
 
-        // ── Migration 4: seed channel bot_owner from the first allow-list entry ──
         for (channel, list_key) in Self::OWNER_SEED_CHANNELS {
             if Self::owner_seed_needed(&doc, channel, list_key) {
                 changed = true;
@@ -711,8 +556,6 @@ impl Config {
         }
 
         if !changed {
-            // Migration 3: inject commented subagent defaults into [agent] section
-            // Uses text-level injection (comments can't survive toml::Value round-trip)
             let content = fs::read_to_string(path).unwrap_or_default();
             let has_subagent =
                 content.contains("subagent_provider") || content.contains("subagent_model");
@@ -727,9 +570,6 @@ impl Config {
                     ),
                 }
             }
-            // Migration 5: inject commented plan-mode routing defaults (#793).
-            // Re-read: the subagent injection above may have just rewritten the
-            // file, and writing a stale copy would drop it.
             let content = fs::read_to_string(path).unwrap_or_default();
             if !content.contains("plan_provider")
                 && !content.contains("execute_provider")
@@ -738,13 +578,9 @@ impl Config {
             {
                 tracing::warn!("Config migration: failed to inject plan-mode defaults: {e}");
             }
-            // No structural migration needed — do NOT re-serialize with
-            // toml::to_string_pretty as that destroys comments and ordering.
             return;
         }
 
-        // Voice/trello migration occurred — need to write structural changes.
-        // Use toml_edit to preserve formatting of untouched sections.
         let Ok(mut edit_doc) = content.parse::<toml_edit::DocumentMut>() else {
             tracing::warn!(
                 "Config migration: failed to parse config.toml for format-preserving write"
@@ -752,8 +588,6 @@ impl Config {
             return;
         };
 
-        // Apply the same structural changes via toml_edit
-        // Migration 1: trello rename
         if let Some(trello) = edit_doc
             .get_mut("channels")
             .and_then(|c| c.as_table_mut())
@@ -764,15 +598,11 @@ impl Config {
         {
             trello.insert("board_ids", val);
         }
-        // Migration 2: remove [voice] section and carry the provider
-        // enablement it produced into this document (#1399); the removal
-        // alone left every migrated flag on the value document only.
         edit_doc.as_table_mut().remove("voice");
         if voice_migrated {
             super::voice_port::port_voice_providers(&doc, &mut edit_doc);
         }
 
-        // Migration 4: seed bot_owner per channel where missing.
         for (channel, list_key) in Self::OWNER_SEED_CHANNELS {
             Self::seed_bot_owner_edit(&mut edit_doc, channel, list_key);
         }
@@ -785,7 +615,6 @@ impl Config {
             );
         }
 
-        // Migration 3: inject subagent defaults after structural migration
         let updated_content = fs::read_to_string(path).unwrap_or_default();
         let has_subagent = updated_content.contains("subagent_provider")
             || updated_content.contains("subagent_model");
@@ -796,8 +625,6 @@ impl Config {
             tracing::warn!("Config migration: failed to inject subagent defaults: {e}");
         }
 
-        // Migration 5: inject plan-mode routing defaults after structural
-        // migration. Re-read for the same reason as above.
         let updated_content = fs::read_to_string(path).unwrap_or_default();
         if !updated_content.contains("plan_provider")
             && !updated_content.contains("execute_provider")
@@ -808,9 +635,6 @@ impl Config {
         }
     }
 
-    /// Channels whose `bot_owner` is seeded from the first allow-list entry on
-    /// migration, paired with that channel's allow-list key (WhatsApp keys off
-    /// `allowed_phones`, the rest off `allowed_users`).
     const OWNER_SEED_CHANNELS: &'static [(&'static str, &'static str)] = &[
         ("telegram", "allowed_users"),
         ("discord", "allowed_users"),
@@ -819,9 +643,6 @@ impl Config {
         ("whatsapp", "allowed_phones"),
     ];
 
-    /// True when `channel` has a non-empty allow list but no `bot_owner` yet, so
-    /// the owner must be seeded. Owner identity used to be the implicit first
-    /// allow-list entry; this makes it explicit and stable (#243).
     fn owner_seed_needed(doc: &toml::Value, channel: &str, list_key: &str) -> bool {
         let Some(t) = doc
             .get("channels")
@@ -841,30 +662,11 @@ impl Config {
         !has_owner && has_first
     }
 
-    /// Insert `bot_owner = [<first allow-list entry>]` for `channel` when it is
-    /// missing, preserving the entry's TOML type (string id or numeric id).
-    /// Documentation values from `config.toml.example`, which must never become
-    /// an owner (#1440).
-    ///
-    /// The template ships an example id in each channel's allow-list to show
-    /// the shape of the field. Seeded verbatim into a real config, the
-    /// migration below used to promote the first one to `bot_owner`, and an
-    /// explicit `bot_owner` IS the owner set, so the positional fallback that
-    /// makes the first real user the owner could never fire. The operator was
-    /// silently not the owner of their own bot, and anyone holding the account
-    /// that happens to match the placeholder was.
-    ///
-    /// Compared as text so one list covers the numeric ids and the string ones.
-    /// `template_placeholders_are_all_listed` pins this against the template
-    /// itself, so an id added there cannot drift past this list unnoticed.
     pub(crate) const OWNER_SEED_PLACEHOLDERS: &[&str] = &[
         "+15551234567",
         "123456789012345",
         "123456789",
         "U12345678",
-        // The per-group allow-list example. Commented in the template
-        // today, listed anyway so uncommenting it cannot make a
-        // placeholder an owner.
         "222333444",
         "555666777",
     ];
@@ -878,8 +680,6 @@ impl Config {
         else {
             return;
         };
-        // A channel nobody has turned on has no operator to pin yet (#1440).
-        // Seeding one now only records whatever the template happened to carry.
         if !t.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
             return;
         }
@@ -917,9 +717,6 @@ impl Config {
             );
             return;
         }
-        // Silent before (#1440): an owner appeared on disk with nothing saying
-        // where it came from, so the operator had no way to tell a seeded value
-        // from one they set.
         tracing::info!(
             "channels.{channel}: seeded bot_owner = [{shown}] from the first \
              {list_key} entry (no bot_owner was set)"
@@ -927,27 +724,18 @@ impl Config {
         t.insert("bot_owner", toml_edit::value(owner));
     }
 
-    /// Get the system config path: ~/.opencrabs/config.toml
     pub fn system_config_path() -> Option<PathBuf> {
         Some(opencrabs_home().join("config.toml"))
     }
 
-    /// Get the local config path: ./opencrabs.toml
     pub(crate) fn local_config_path() -> PathBuf {
         PathBuf::from("./opencrabs.toml")
     }
 
-    /// Load and merge configuration from a TOML file
     fn merge_from_file(base: Self, path: &Path) -> Result<Self> {
         let contents = fs::read_to_string(path)
             .with_context(|| format!("Failed to read config file: {:?}", path))?;
 
-        // Fold a legacy section name into its canonical one before serde sees
-        // the document. A file carrying both `[gateway]` and `[a2a]` is one
-        // feature written twice, and serde reads an alias as a second spelling
-        // of the same field rather than a second field — so it failed with
-        // `duplicate field` pointing at line 1, and the load path then treated
-        // that like a syntax error and fell back to a stale snapshot (#1116).
         let mut doc: toml::Value = toml::from_str(&contents)
             .with_context(|| format!("Failed to parse config file: {:?}", path))?;
         let folded = crate::config::alias_merge::fold_legacy_sections(&mut doc);
@@ -965,10 +753,7 @@ impl Config {
         Ok(Self::merge(base, file_config))
     }
 
-    /// Merge two configs (file_config overwrites base where specified)
     fn merge(_base: Self, overlay: Self) -> Self {
-        // For now, we'll do a simple overlay merge where overlay completely replaces base
-        // In the future, we could make this more sophisticated with field-level merging
         Self {
             provider_registry: overlay.provider_registry,
             database: overlay.database,
@@ -991,24 +776,19 @@ impl Config {
         }
     }
 
-    /// Apply environment variable overrides
     fn apply_env_overrides(mut config: Self) -> Result<Self> {
-        // Database path
         if let Ok(db_path) = std::env::var("OPENCRABS_DB_PATH") {
             config.database.path = PathBuf::from(db_path);
         }
 
-        // Log level
         if let Ok(log_level) = std::env::var("OPENCRABS_LOG_LEVEL") {
             config.logging.level = log_level;
         }
 
-        // Log file
         if let Ok(log_file) = std::env::var("OPENCRABS_LOG_FILE") {
             config.logging.file = Some(PathBuf::from(log_file));
         }
 
-        // Debug options
         if let Ok(debug_lsp) = std::env::var("OPENCRABS_DEBUG_LSP") {
             config.debug.debug_lsp = debug_lsp.parse().unwrap_or(false);
         }
@@ -1017,10 +797,7 @@ impl Config {
             config.debug.profiling = profiling.parse().unwrap_or(false);
         }
 
-        // provider registry options
         if let Ok(enabled) = std::env::var("OPENCRABS_PROVIDER_REGISTRY_ENABLED") {
-            // Unparseable means off, not on (#972): an opt-in integration must
-            // not switch itself on because someone typo'd the env var.
             config.provider_registry.enabled = enabled.parse().unwrap_or(false);
         }
 
@@ -1035,35 +812,17 @@ impl Config {
         Ok(config)
     }
 
-    /// Reload configuration from disk (re-runs `Config::load()`).
     pub fn reload() -> Result<Self> {
         tracing::info!("Reloading configuration from disk");
         Self::load()
     }
 
-    /// Write a key-value pair into the system config.toml using TOML merge.
-    ///
-    /// `section` is a dotted path like "agent" or "providers.tts.local".
-    /// `key` is the field name inside that section.
-    /// `value` is the TOML-serialisable value.
-    ///
-    /// JSON arrays and objects convert faithfully — objects become inline
-    /// tables, arrays recurse (so arrays-of-tables like `memory.extra_paths`
-    /// survive instead of being silently dropped, #87). Values TOML cannot
-    /// represent (`null`, mixed-type arrays) hard-error BEFORE the file is
-    /// touched. On success the returned `String` is the TOML rendering of the
-    /// value actually written, so callers can echo reality, not the raw input.
     pub fn write_key(section: &str, key: &str, value: &str) -> Result<String> {
-        // Sanitize: trim whitespace/newlines that may leak from TUI input
         let value = value.trim();
 
-        // Parse the value — try JSON array/object, integer, float, bool, then
-        // fall back to string.
         let parsed: toml_edit::Item = if value.starts_with('[') || value.starts_with('{') {
             match serde_json::from_str::<serde_json::Value>(value) {
                 Ok(json) => toml_edit::Item::Value(json_to_toml_value(&json)?),
-                // Bracketed but not valid JSON — a plain string that happens
-                // to start with '['/'{' stays a string (e.g. "[in progress]").
                 Err(_) => toml_edit::value(value),
             }
         } else if let Ok(v) = value.parse::<i64>() {
@@ -1081,43 +840,20 @@ impl Config {
         Ok(written)
     }
 
-    /// Write a config key as a TOML string, whatever the text looks like.
-    ///
-    /// [`Self::write_key`] infers the type, which is right for settings the
-    /// user types but wrong for captured free text: a group named `2026` would
-    /// land as an integer and no longer deserialize into a `String` field.
     pub fn write_key_string(section: &str, key: &str, value: &str) -> Result<()> {
         Self::write_item(section, key, toml_edit::value(value.trim()))
     }
 
-    /// Shared read-modify-write behind [`Self::write_key`] and
-    /// [`Self::write_key_string`]: navigate to the section, insert the
-    /// already-typed item, and re-validate before touching the file.
     fn write_item(section: &str, key: &str, parsed: toml_edit::Item) -> Result<()> {
         use toml_edit::DocumentMut;
 
-        // Hold lock for entire read-modify-write to prevent races between
-        // concurrent write_key calls (e.g. fallback provider switching fires
-        // multiple writes in rapid succession).
         let _guard = CONFIG_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         let path =
             Self::system_config_path().unwrap_or_else(|| opencrabs_home().join("config.toml"));
 
-        // A config.toml that does not exist yet is seeded from the shipped
-        // example rather than conjured empty (#1437). The example is where
-        // every provider section a user might want to edit comes from, and
-        // seeding only ever fires while the file is absent, so writing one
-        // bare key into an empty document used to lock it out for good.
         crate::config::seed::ensure_config_seeded();
 
-        // Converge legacy spellings before the write: a file still carrying
-        // [providers.zhipu] plus this write's [providers.zai] is one field
-        // written twice as far as serde is concerned (the alias is another
-        // spelling, not a second field), so the guard below would deny the
-        // write with `duplicate field` until the file was hand-edited.
-        // Renaming first converges the file with comments kept, same as the
-        // load path already does.
         if let Err(e) = crate::config::alias_merge::migrate_file(&path) {
             tracing::warn!(
                 "alias_merge: pre-write migration failed for {}: {e}",
@@ -1125,20 +861,16 @@ impl Config {
             );
         }
 
-        // Format-preserving parse — only the targeted key is modified
         let mut doc: DocumentMut = if path.exists() {
             fs::read_to_string(&path)?.parse()?
         } else {
             DocumentMut::new()
         };
 
-        // Navigate/create the section table (supports dotted paths like "channels.slack")
-        // Normalize custom provider names (e.g. "Qwen_2.5_4B" → "qwen-2-5-4b")
         let parts: Vec<String> = section
             .split('.')
             .enumerate()
             .map(|(i, p)| {
-                // providers.custom.<name> — normalize the <name> part
                 if i >= 2 && section.starts_with("providers.custom") {
                     normalize_toml_key(p)
                 } else {
@@ -1161,12 +893,10 @@ impl Config {
 
         current.insert(key, parsed);
 
-        // Write back
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
 
-        // Defense in depth (#714): never write a config.toml that won't load.
         let serialized = doc.to_string();
         if let Err(e) =
             crate::config::guard::parses(crate::config::guard::ProtectedFile::Config, &serialized)
@@ -1181,14 +911,6 @@ impl Config {
             );
         }
 
-        // Schema guard (#83): deserialize the candidate through `Config`
-        // with serde_ignored and refuse iff the struct would ignore a key at
-        // the target path. The compiled struct is the registry — a section
-        // the struct knows ([memory], [daemon], ...) writes without ceremony;
-        // anything the struct would discard on load is an orphan by
-        // construction and is refused (the #1199 rule, now struct-derived so
-        // no hand-maintained section list can drift). The parse guard above
-        // runs first, so a type error keeps surfacing with the #714 message.
         let doc_path_owned = parts.join(".");
         let doc_path = if doc_path_owned.is_empty() {
             section
@@ -1203,7 +925,6 @@ impl Config {
             anyhow::bail!("config write denied: {e}");
         }
 
-        // Back up before overwriting
         Self::backup_config(&path, 7);
 
         crate::config::types::io::atomic_write(&path, &serialized)?;
@@ -1211,8 +932,6 @@ impl Config {
         Ok(())
     }
 
-    /// Write a key-value pair into the system keys.toml using TOML merge.
-    /// Same as write_key but targets keys.toml instead of config.toml.
     pub fn write_keys_key(section: &str, key: &str, value: &str) -> Result<()> {
         use toml_edit::DocumentMut;
 
@@ -1221,14 +940,8 @@ impl Config {
 
         let path = opencrabs_home().join("keys.toml");
 
-        // Seeded for the same reason config.toml is: the example carries a
-        // slot per provider, and a file created around one written key has
-        // none of them (#1437).
         crate::config::seed::ensure_keys_seeded();
 
-        // Same pre-write convergence as write_item: an old keys.toml still
-        // carrying [providers.zhipu] plus this write's [providers.zai] fails
-        // the guard below as a duplicate field. Rename first, comments kept.
         if let Err(e) = crate::config::alias_merge::migrate_file(&path) {
             tracing::warn!(
                 "alias_merge: pre-write keys migration failed for {}: {e}",
@@ -1264,8 +977,6 @@ impl Config {
             fs::create_dir_all(parent)?;
         }
 
-        // Defense in depth (#714): never write a keys.toml that won't load — a
-        // broken secrets file loses every API key and the bot token.
         let serialized = doc.to_string();
         if let Err(e) =
             crate::config::guard::parses(crate::config::guard::ProtectedFile::Keys, &serialized)
@@ -1287,14 +998,6 @@ impl Config {
         Ok(())
     }
 
-    /// Remove a dotted section from keys.toml. Mirror of `remove_section`
-    /// but targets the secrets file. Used by the custom-provider rename
-    /// path so the old `[providers.custom.<old>]` entry doesn't survive
-    /// in keys.toml and get re-materialised on next load via
-    /// `merge_provider_keys`'s "create minimal entry from keys.toml"
-    /// fallback. Returns Ok(()) when the file or section doesn't exist
-    /// — same shape as `remove_section` so callers can fire-and-forget
-    /// with a single `.is_err()` check for the actual write failure.
     pub fn remove_secret_section(section: &str) -> Result<()> {
         use toml_edit::DocumentMut;
 
@@ -1333,8 +1036,6 @@ impl Config {
         Ok(())
     }
 
-    /// Remove a dotted section from config.toml.
-    /// e.g. `remove_section("providers.custom.default")` removes `[providers.custom.default]`.
     pub fn remove_section(section: &str) -> Result<()> {
         use toml_edit::DocumentMut;
 
@@ -1353,7 +1054,6 @@ impl Config {
             return Ok(());
         }
 
-        // Navigate to the parent table and remove the last key
         let parent_parts = &parts[..parts.len() - 1];
         let leaf = parts[parts.len() - 1];
 
@@ -1363,7 +1063,7 @@ impl Config {
                 Some(v) if v.is_table() => {
                     current = v.as_table_mut().unwrap();
                 }
-                _ => return Ok(()), // parent doesn't exist, nothing to remove
+                _ => return Ok(()),
             }
         }
 
@@ -1375,16 +1075,6 @@ impl Config {
         Ok(())
     }
 
-    /// Move a config section to a new key, keeping its contents.
-    ///
-    /// Returns `true` if the section existed and was moved. A destination that
-    /// already exists is left alone and `false` is returned: the newer entry is
-    /// the live one, and overwriting it with the stale copy would undo whatever
-    /// has been configured since.
-    ///
-    /// Written for a Telegram group that migrates to a supergroup and takes a
-    /// new chat id (#946) — the settings are still the user's, only the key
-    /// they hang from changed.
     pub fn rename_section(from: &str, to: &str) -> Result<bool> {
         use toml_edit::DocumentMut;
 
@@ -1403,8 +1093,6 @@ impl Config {
             return Ok(false);
         };
 
-        // Both keys are resolved under their own parents, so this also handles a
-        // move between different parent tables.
         let Some(parent) = Self::descend_mut(doc.as_table_mut(), &from_parts) else {
             return Ok(false);
         };
@@ -1431,8 +1119,6 @@ impl Config {
         Ok(true)
     }
 
-    /// Walk to the parent table of a dotted section path. `None` when any
-    /// component is missing or is not a table.
     fn descend_mut<'a>(
         root: &'a mut toml_edit::Table,
         parts: &[&str],
@@ -1444,14 +1130,7 @@ impl Config {
         Some(current)
     }
 
-    /// Clean up custom provider entries that have no base_url and no default_model.
-    /// These are ghost entries created when disabling all providers on save.
-    ///
-    /// Calls `cleanup_keys_custom_providers` at the end so a keys.toml entry
-    /// left behind by a rename / delete (whose corresponding config entry no
-    /// longer exists) gets pruned in the same pass.
     pub fn cleanup_empty_custom_providers() {
-        // Clean config.toml
         if let Ok(config) = Self::load()
             && let Some(customs) = &config.providers.custom
         {
@@ -1468,17 +1147,9 @@ impl Config {
             }
         }
 
-        // Clean keys.toml — remove empty-key entries and entries with no
-        // matching config (ghost keys left by normalization mismatches).
         Self::cleanup_keys_custom_providers();
     }
 
-    /// Remove ghost custom provider entries from keys.toml.
-    ///
-    /// Uses `raw_config_custom_provider_names()` (NOT `Self::load()`) to
-    /// determine "what's in config.toml" — going through the loader's
-    /// merge step would feed keys.toml back into itself and turn the
-    /// orphan check into a no-op. See the inline note below.
     pub(crate) fn cleanup_keys_custom_providers() {
         use toml_edit::DocumentMut;
 
@@ -1493,7 +1164,6 @@ impl Config {
             return;
         };
 
-        // Navigate to providers.custom table
         let custom_table = match doc
             .as_table_mut()
             .get_mut("providers")
@@ -1505,23 +1175,6 @@ impl Config {
             None => return,
         };
 
-        // Collect keys to remove: empty names or entries with no config
-        // counterpart. CRITICAL: read config.toml RAW here — going
-        // through `Self::load()` would invoke `merge_provider_keys`,
-        // which RE-CREATES entries in config.providers.custom from
-        // keys.toml itself (see line ~1878 "creating minimal entry").
-        // That feedback loop made cleanup a no-op for orphans: a key
-        // in keys.toml without a config entry was always rescued by
-        // the merge, then "found" in config_names, then skipped. The
-        // 2026-06-05 modelscope-qwen rename surfaced this — renaming
-        // removed the config section but the old keys.toml section
-        // survived, and the next /models open re-materialised the
-        // ghost via merge_provider_keys.
-        // If config.toml cannot be read or parsed, provider presence is
-        // UNKNOWN. Removing keys based on unknown state is exactly how
-        // #1458 happened: a duplicate-key parse error made every keys.toml
-        // entry look like a ghost and the cleanup wiped all 21 custom
-        // providers at startup. Fail open — keep everything.
         let Some(config_names) = raw_config_custom_provider_names() else {
             tracing::warn!(
                 "config.toml unreadable or unparseable — skipping ghost-key cleanup; \
@@ -1551,9 +1204,6 @@ impl Config {
         }
     }
 
-    /// Write a string array to a dotted config section.
-    /// e.g. `write_array("channels.slack", "allowed_users", &["U123"])` →
-    /// `[channels.slack] allowed_users = ["U123"]`
     pub fn write_array(section: &str, key: &str, values: &[String]) -> Result<()> {
         use toml_edit::DocumentMut;
 
@@ -1566,7 +1216,6 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Navigate/create nested section
         let parts: Vec<&str> = section.split('.').collect();
         let mut current = doc.as_table_mut();
 
@@ -1590,7 +1239,6 @@ impl Config {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        // Defense in depth (#714): never write a config.toml that won't load.
         let serialized = doc.to_string();
         if let Err(e) =
             crate::config::guard::parses(crate::config::guard::ProtectedFile::Config, &serialized)
@@ -1613,8 +1261,6 @@ impl Config {
         Ok(())
     }
 
-    /// Validate configuration
-    /// Check if any provider has an API key configured (from config).
     pub fn has_any_api_key(&self) -> bool {
         let has_anthropic = self
             .providers
@@ -1638,7 +1284,6 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         tracing::debug!("Validating configuration...");
 
-        // Validate database path parent directory exists
         if let Some(parent) = self.database.path.parent()
             && !parent.exists()
         {
@@ -1648,7 +1293,6 @@ impl Config {
             );
         }
 
-        // Validate log level
         let valid_levels = ["trace", "debug", "info", "warn", "error"];
         if !valid_levels.contains(&self.logging.level.as_str()) {
             anyhow::bail!(
@@ -1658,13 +1302,10 @@ impl Config {
             );
         }
 
-        // Validate provider registry URL if enabled
         if self.provider_registry.enabled && self.provider_registry.base_url.is_empty() {
             anyhow::bail!("provider registry is enabled but base_url is empty");
         }
 
-        // #1648: [decisions] tiers are opt-in contracts; a half-written one
-        // must stop the load rather than run a ring on undefined semantics.
         for (tier_id, tier) in &self.decisions.tiers {
             if tier.policy_version.trim().is_empty() {
                 anyhow::bail!(
@@ -1691,25 +1332,21 @@ impl Config {
         Ok(())
     }
 
-    /// Daily backup before writing. Delegates to the standalone function.
     fn backup_config(path: &Path, max_days: usize) {
         daily_backup(path, max_days);
     }
 
-    /// Save configuration to a file
     pub fn save(&self, path: &Path) -> Result<()> {
         let _guard = CONFIG_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         let toml_string =
             toml::to_string_pretty(self).context("Failed to serialize config to TOML")?;
 
-        // Create parent directory if it doesn't exist
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("Failed to create config directory: {:?}", parent))?;
         }
 
-        // Back up before overwriting
         Self::backup_config(path, 7);
 
         crate::config::types::io::atomic_write(path, &toml_string)
@@ -1720,31 +1357,17 @@ impl Config {
     }
 }
 
-/// Inject commented-out subagent provider/model defaults into the [agent] section.
-///
-/// Used by migration so users can discover the feature by uncommenting lines in config.toml.
-/// Pure text-level operation — preserves all existing formatting and comments.
 fn inject_subagent_defaults(content: &str) -> Result<String> {
     let comment_block = "\n# Sub-agent routing — override the parent session's provider for\n# spawned agents, team members, and background workers.\n# subagent_provider = \"anthropic\"    # e.g. openrouter, minimax, or a [providers.custom.<name>] name such as ollama\n# subagent_model = \"claude-sonnet-4-6\"  # only used when subagent_provider is set\n";
     inject_into_agent_section(content, comment_block)
 }
 
-/// Commented plan-mode routing defaults, so the keys are discoverable in an
-/// existing config rather than only in the README (#793).
-///
-/// All four stay commented: uncommenting is opt-in, and an untouched config
-/// must keep routing every turn to the session's own provider.
 fn inject_plan_mode_defaults(content: &str) -> Result<String> {
     let comment_block = "\n# Plan-mode routing: run /plan and /execute on their own provider+model.\n# Drafting applies between /plan and approval; executing applies from\n# approval until the plan is 100% complete, then the session returns to\n# its own pair. Unset (the default) changes nothing.\n# plan_provider = \"anthropic\"          # omit to keep the session's provider\n# plan_model = \"claude-opus-4-6\"       # alone, swaps the model only\n# execute_provider = \"openrouter\"\n# execute_model = \"qwen3.8-max\"\n";
     inject_into_agent_section(content, comment_block)
 }
 
-/// Append a comment block to the end of the `[agent]` section.
-///
-/// Text-level insertion because comments cannot survive a `toml::Value`
-/// round-trip, which is why this is not done with the structural editor.
 fn inject_into_agent_section(content: &str, comment_block: &str) -> Result<String> {
-    // Find [agent] section boundary
     let marker = "[agent]";
     let agent_pos = content
         .find(marker)
@@ -1752,7 +1375,6 @@ fn inject_into_agent_section(content: &str, comment_block: &str) -> Result<Strin
 
     let section_start = agent_pos + marker.len();
 
-    // Find end of [agent] section: next section header or EOF
     let rest = &content[section_start..];
     let next_section = rest.find("\n[");
     let section_end = if let Some(pos) = next_section {
@@ -1761,7 +1383,6 @@ fn inject_into_agent_section(content: &str, comment_block: &str) -> Result<Strin
         content.len()
     };
 
-    // Insert the comment block at the end of the section
     let mut out = String::with_capacity(content.len() + comment_block.len());
     out.push_str(&content[..section_end]);
     let before = &content[..section_end];
@@ -1774,16 +1395,6 @@ fn inject_into_agent_section(content: &str, comment_block: &str) -> Result<Strin
     Ok(out)
 }
 
-/// Recursively convert a JSON value into a `toml_edit::Value`.
-///
-/// Faithful for every JSON shape TOML can represent: strings, integers,
-/// floats, booleans, arrays (recursively) and objects → inline tables. Two
-/// shapes hard-error BEFORE any file access because TOML cannot represent
-/// them without silent loss (#87):
-/// - `null` — TOML has no null;
-/// - mixed-type arrays — TOML v1.0 arrays must be homogeneous; integer and
-///   float count as one family (`[0.1, 1, 2]` is legal TOML), but e.g. a
-///   string next to a table would have to be dropped or stringified.
 fn json_to_toml_value(json: &serde_json::Value) -> Result<toml_edit::Value> {
     use serde_json::Value as J;
     let v = match json {
@@ -1835,8 +1446,6 @@ fn json_to_toml_value(json: &serde_json::Value) -> Result<toml_edit::Value> {
     Ok(v)
 }
 
-/// The TOML type family of a value, used for the array-homogeneity check.
-/// Integer and float share one family (`[0.1, 1, 2]` is legal TOML #87).
 fn toml_family(v: &toml_edit::Value) -> &'static str {
     match v {
         toml_edit::Value::Integer(_) | toml_edit::Value::Float(_) => "number",
@@ -1848,17 +1457,6 @@ fn toml_family(v: &toml_edit::Value) -> &'static str {
     }
 }
 
-/// Resolve provider display name and model from config.
-///
-/// Walks `ProviderConfigs::provider_registry()` (the single source of
-/// truth) in priority order and returns the display name + active model
-/// for the first matching provider. Falls through to the first active
-/// custom provider, otherwise `("Not configured", "N/A")`.
-///
-/// Replaces the prior 130-line if-else ladder that hardcoded a subset of
-/// providers and silently omitted `opencode`, `ollama`, `bedrock`, and
-/// `vertex` from the TUI display for months (#141). Adding a new
-/// provider now only requires one new line in `provider_registry()`.
 #[allow(clippy::items_after_test_module)]
 pub fn resolve_provider_from_config(config: &Config) -> (&str, &str) {
     for (_id, display, requires_api_key, cfg) in config.providers.provider_registry() {

@@ -1,20 +1,12 @@
-//! Collaboration modes: how a scheduled task is worked on.
-//!
-//! `single` runs one worker. `pair` runs the worker and a reviewer over the same task.
-//! `swarm` keeps the existing keyed plan DAG, where the plan's keys decide the workers.
-
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CollaborationMode {
-    /// One worker per task.
     #[default]
     Single,
-    /// One worker plus one reviewer per task.
     Pair,
-    /// The keyed plan DAG decides the workers.
     Swarm,
 }
 
@@ -27,7 +19,6 @@ impl CollaborationMode {
         }
     }
 
-    /// Parse a mode; an unknown name is an error rather than a silent default.
     pub fn parse(raw: &str) -> Result<Self, CollaborationError> {
         match raw.trim() {
             "single" => Ok(CollaborationMode::Single),
@@ -37,7 +28,6 @@ impl CollaborationMode {
         }
     }
 
-    /// Whether the mode needs a second, reviewing worker.
     pub fn needs_reviewer(self) -> bool {
         matches!(self, CollaborationMode::Pair)
     }

@@ -1,27 +1,15 @@
-//! The agents-view session search: a picker over the display NAME (primary), the durable session
-//! ID, and the CWD — the name target is the SESSION column's own title, so a prompt-derived title
-//! is searchable exactly as far as the column displays it. The TS corpus fields (first message,
-//! transcript, file paths) never match — a deliberate divergence (the query language stays
-//! TS-shaped).
-
 use crate::fuzzy::fuzzy_match;
 
-/// The strict fuzzy ceiling above which a token counts as unmatched.
 const STRICT_FUZZY_MAX_TOKEN_SCORE: f64 = 25.0;
 
-/// One record's match targets, in rank order (lower tier ranks first).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionSearchText {
-    /// The SESSION column's title: the `session_title` ladder over the merged summary, clipped to
-    /// the column's width cap.
     pub name: String,
-    /// The durable session id (daemon `sessionId`, saved `id`).
     pub id: String,
     pub cwd: String,
 }
 
 impl SessionSearchText {
-    /// The regex-mode corpus: the same restricted fields, joined.
     fn corpus(&self) -> String {
         [self.name.as_str(), self.id.as_str(), self.cwd.as_str()]
             .into_iter()
@@ -31,12 +19,9 @@ impl SessionSearchText {
     }
 }
 
-/// One parsed search query: `re:` enters regex mode; otherwise whitespace tokens with
-/// `"quoted phrase"` support.
 pub struct ParsedSearchQuery {
     regex: Option<fancy_regex::Regex>,
     tokens: Vec<SearchToken>,
-    /// A query that cannot match anything (an invalid `re:` pattern).
     matches_never: bool,
 }
 
@@ -45,12 +30,8 @@ enum SearchToken {
     Phrase(String),
 }
 
-/// The `re:` backtrack budget: `fancy-regex` backtracks (no worst-case bound), and the search
-/// runs synchronously on the TUI thread for every record on every keystroke — one `find` is
-/// bounded to this many backtracking attempts.
 const REGEX_BACKTRACK_LIMIT: usize = 10_000;
 
-/// Parse a query; invalid `re:` patterns parse to no matches.
 #[must_use]
 pub fn parse_search_query(query: &str) -> ParsedSearchQuery {
     let trimmed = query.trim();
@@ -110,13 +91,11 @@ fn tokenize(trimmed: &str) -> Vec<SearchToken> {
         buffer.push(ch);
     }
     if in_quote {
-        // Unbalanced quotes fall back to plain whitespace tokenization.
         return trimmed
             .split_whitespace()
             .map(|token| SearchToken::Fuzzy(token.to_string()))
             .collect();
     }
-    // Whatever is left in the buffer belongs to the last quote state.
     let kind = if in_quote {
         SearchToken::Phrase
     } else {
@@ -134,15 +113,11 @@ fn push_token(tokens: &mut Vec<SearchToken>, buffer: &mut String, kind: fn(Strin
     }
 }
 
-/// One token's match: the tier it reached (lower ranks first) and its within-tier quality (lower
-/// ranks better); quality aggregates stay inside one tier stride.
 struct TokenMatch {
     tier: f64,
     quality: f64,
 }
 
-/// Score one record's targets against the query: `Some(score)` when the query matches (lower is
-/// better). Every token must match at least one target; the record's rank follows its WORST token.
 #[must_use]
 pub fn score_search(targets: &SessionSearchText, query: &ParsedSearchQuery) -> Option<f64> {
     if query.matches_never {
@@ -153,7 +128,6 @@ pub fn score_search(targets: &SessionSearchText, query: &ParsedSearchQuery) -> O
         if corpus.is_empty() {
             return None;
         }
-        // A find that blows its backtrack budget fails here: the record just does not match.
         return regex
             .find(&corpus)
             .ok()
@@ -177,13 +151,8 @@ pub fn score_search(targets: &SessionSearchText, query: &ParsedSearchQuery) -> O
     Some(worst_tier * TIER_STRIDE + quality)
 }
 
-/// The tier stride: the worst token's tier decides a record's rank before any quality does, and
-/// `score_search` clamps the summed quality inside one stride so it can never cross a tier
-/// boundary.
 const TIER_STRIDE: f64 = 100_000.0;
 
-/// One fuzzy token: the best tier it reaches across the targets (TS kept
-/// the contiguous-first-then-fuzzy order; this generalizes it per field).
 fn token_score(token: &str, targets: &SessionSearchText) -> Option<TokenMatch> {
     contiguous_token_score(token, targets).or_else(|| {
         let score = fuzzy_match(token, &targets.name)?;
@@ -194,9 +163,6 @@ fn token_score(token: &str, targets: &SessionSearchText) -> Option<TokenMatch> {
     })
 }
 
-/// One contiguous token (or the contiguous phase of a fuzzy token). The tiers mirror VS Code
-/// quick-open scoring: the identity match is highest, then the name ranks exact > prefix >
-/// substring, then the id prefix and substring, then the CWD basename and full path.
 fn contiguous_token_score(token: &str, targets: &SessionSearchText) -> Option<TokenMatch> {
     let needle = normalize(token);
     if needle.is_empty() {
@@ -214,7 +180,6 @@ fn contiguous_token_score(token: &str, targets: &SessionSearchText) -> Option<To
     if let Some(name) = label_score(&needle, &targets.name) {
         return Some(name);
     }
-    // Targets normalize like the needle: ids and paths match case-insensitively.
     if let Some(found) = normalize(&targets.id).find(&needle) {
         let tier = if found == 0 { 5.0 } else { 6.0 };
         return Some(TokenMatch {
@@ -236,7 +201,6 @@ fn contiguous_token_score(token: &str, targets: &SessionSearchText) -> Option<To
         })
 }
 
-/// The name tiers: exact, prefix (shorter labels win), then substring (earlier wins).
 fn label_score(needle: &str, name: &str) -> Option<TokenMatch> {
     let name = normalize(name);
     if name.is_empty() {
@@ -260,7 +224,6 @@ fn label_score(needle: &str, name: &str) -> Option<TokenMatch> {
     })
 }
 
-/// Lowercase and collapse whitespace.
 fn normalize(text: &str) -> String {
     text.to_lowercase()
         .split_whitespace()
@@ -268,7 +231,6 @@ fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-/// The CWD's last path segment (`Path::file_name`), the directory label.
 fn cwd_basename(cwd: &str) -> String {
     std::path::Path::new(cwd)
         .file_name()
@@ -282,7 +244,6 @@ mod tests {
 
     fn targets() -> SessionSearchText {
         SessionSearchText {
-            // One word: tier comparisons below stay single-token queries.
             name: "gatewayworker".to_string(),
             id: "01a0b6b3-2e8d-71ab-b1c2-2a7db1bf8077".to_string(),
             cwd: "/home/dev/work/prime-agent".to_string(),
@@ -295,7 +256,6 @@ mod tests {
 
     #[test]
     fn name_exact_outranks_prefix_outranks_substring_outranks_fuzzy() {
-        // Single-token queries: a whitespace query tokenizes and sums.
         let exact = score("gatewayworker").expect("exact name matches");
         let prefix = score("gatewaywork").expect("name prefix matches");
         let substring = score("tewaywor").expect("name substring matches");
@@ -331,8 +291,6 @@ mod tests {
     #[test]
     fn the_session_id_targets_by_paste_prefix_and_fragment() {
         assert!(score("01a0b6b3").is_some(), "pasted uuid prefix matches");
-        // The name is primary: a name fuzzy match outranks a bare id
-        // fragment; only the identity paste outranks the name.
         let fragment = score("b1c2").expect("middle fragment matches");
         let name_fuzzy = score("gtwy").expect("name fuzzy matches");
         assert!(
@@ -355,8 +313,6 @@ mod tests {
 
     #[test]
     fn transcript_and_roster_fields_never_match() {
-        // The corpus is name + id + cwd only: first messages, transcript
-        // text, and session paths have no tier to hit.
         for query in ["backoff", "deploy", "sessions", "jsonl"] {
             assert!(
                 score(query).is_none(),
@@ -399,7 +355,6 @@ mod tests {
 
     #[test]
     fn fuzzy_keeps_the_strict_ceiling() {
-        // A sprawling subsequence over a long name scores past the strict ceiling and rejects.
         let sprawled = SessionSearchText {
             name: "primary agent session worker running in the forest temple of doom".to_string(),
             ..targets()
@@ -408,7 +363,6 @@ mod tests {
             score_search(&sprawled, &parse_search_query("podm")).is_none(),
             "weak sprawling fuzzy matches reject"
         );
-        // A compact subsequence still reaches the fuzzy tier.
         assert!(
             score_search(&sprawled, &parse_search_query("prm")).is_some(),
             "compact fuzzy matches stay"
@@ -417,8 +371,6 @@ mod tests {
 
     #[test]
     fn the_worst_token_tier_decides_multi_token_ranking() {
-        // The same two-token query against two records: summing per-token scores would rank the
-        // id paste first; the record's rank follows its WORST token, so the all-name record wins.
         let strong = SessionSearchText {
             name: "gw x 01a0b6b3".to_string(),
             id: "ffff0000".to_string(),
@@ -440,8 +392,6 @@ mod tests {
 
     #[test]
     fn long_fuzzy_hits_stay_inside_their_tier() {
-        // A sprawling consecutive fuzzy match over a long name scores far below zero; the quality
-        // term is clamped inside one tier stride, so it can never cross into the name-exact range.
         let query = parse_search_query(&format!("{}q", "x".repeat(500)));
         let exact = SessionSearchText {
             name: format!("{}q", "x".repeat(500)),
@@ -466,8 +416,6 @@ mod tests {
 
     #[test]
     fn pathological_re_patterns_stop_at_the_backtrack_budget() {
-        // A catastrophic-backtracking pattern over a near-miss corpus stops at the budget and
-        // simply does not match — the keystroke rebuild can never stall on it.
         let near_miss = SessionSearchText {
             name: format!("{}b", "a".repeat(40)),
             id: "fff-fff".to_string(),
@@ -478,8 +426,6 @@ mod tests {
             score_search(&near_miss, &parsed).is_none(),
             "a blown backtrack budget matches nothing"
         );
-        // The budget does not narrow the feature set: lookarounds still run through the fancy
-        // engine and match.
         let lookahead = parse_search_query("re:gateway(?=worker)");
         assert!(score_search(&targets(), &lookahead).is_some());
     }

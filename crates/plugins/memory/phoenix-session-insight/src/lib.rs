@@ -1,37 +1,20 @@
-//! Session insight (phoenix.session.insight).
-//!
-//! Three read-side facts a session should be able to answer about itself:
-//!
-//! * how many tokens it has spent, split by kind;
-//! * what it has done (turns, steps, tool calls, errors);
-//! * what it is called, and who decided that.
-//!
-//! A user rename pins the title: automatic generation stops scheduling, and a
-//! later provider title is ignored rather than overwriting a human decision.
-
 use std::sync::{Arc, Mutex};
 
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The service name.
 pub const INSIGHT_SERVICE: &str = "session.insight";
 
-/// Token counts for one request or a whole session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UsageRecord {
-    /// Prompt tokens.
     pub input_tokens: u64,
-    /// Completion tokens.
     pub output_tokens: u64,
-    /// Tokens served from a cache.
     pub cached_tokens: u64,
 }
 
 impl UsageRecord {
-    /// Total tokens across all kinds.
     pub fn total(&self) -> u64 {
         self.input_tokens
             .saturating_add(self.output_tokens)
@@ -39,19 +22,16 @@ impl UsageRecord {
     }
 }
 
-/// Accumulates usage.
 #[derive(Debug, Default)]
 pub struct TokenMeter {
     total: Mutex<UsageRecord>,
 }
 
 impl TokenMeter {
-    /// Build an empty meter.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add one request's usage and return the running total.
     pub fn record(&self, input_tokens: u64, output_tokens: u64, cached_tokens: u64) -> UsageRecord {
         let mut total = self.total.lock().unwrap_or_else(|error| error.into_inner());
         total.input_tokens = total.input_tokens.saturating_add(input_tokens);
@@ -60,43 +40,33 @@ impl TokenMeter {
         *total
     }
 
-    /// The running total.
     pub fn total(&self) -> UsageRecord {
         *self.total.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Forget everything.
     pub fn reset(&self) {
         *self.total.lock().unwrap_or_else(|error| error.into_inner()) = UsageRecord::default();
     }
 }
 
-/// What a session has done.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionStats {
-    /// Turns opened.
     pub turns: u64,
-    /// Model requests.
     pub steps: u64,
-    /// Tool calls issued.
     pub tool_calls: u64,
-    /// Tool calls that failed.
     pub tool_errors: u64,
 }
 
 impl SessionStats {
-    /// Record one turn.
     pub fn turn(&mut self) {
         self.turns = self.turns.saturating_add(1);
     }
 
-    /// Record one model step.
     pub fn step(&mut self) {
         self.steps = self.steps.saturating_add(1);
     }
 
-    /// Record one tool call.
     pub fn tool_call(&mut self, is_error: bool) {
         self.tool_calls = self.tool_calls.saturating_add(1);
         if is_error {
@@ -105,40 +75,29 @@ impl SessionStats {
     }
 }
 
-/// Who produced the current title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TitleSource {
-    /// Derived without a model.
     Fallback,
-    /// Produced by a model.
     Provider,
-    /// Chosen by the user. Pins the title.
     User,
 }
 
-/// The title and its provenance.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TitleState {
-    /// Current title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Who set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<TitleSource>,
-    /// Whether a user rename pinned it.
     pub pinned: bool,
 }
 
-/// Why a title write was refused.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum InsightError {
-    /// The title text was empty or too long.
     #[error("a session title must be 1..=120 characters")]
     InvalidTitle,
 }
 
-/// The session-level read model.
 #[derive(Debug, Default)]
 pub struct SessionInsight {
     meter: TokenMeter,
@@ -147,28 +106,23 @@ pub struct SessionInsight {
 }
 
 impl SessionInsight {
-    /// Build an empty insight.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The token meter.
     pub fn meter(&self) -> &TokenMeter {
         &self.meter
     }
 
-    /// Record usage.
     pub fn record_usage(&self, input_tokens: u64, output_tokens: u64, cached_tokens: u64) {
         self.meter
             .record(input_tokens, output_tokens, cached_tokens);
     }
 
-    /// A snapshot of the counters.
     pub fn stats(&self) -> SessionStats {
         *self.stats.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Count one turn.
     pub fn turn(&self) {
         self.stats
             .lock()
@@ -176,7 +130,6 @@ impl SessionInsight {
             .turn();
     }
 
-    /// Count one step.
     pub fn step(&self) {
         self.stats
             .lock()
@@ -184,7 +137,6 @@ impl SessionInsight {
             .step();
     }
 
-    /// Count one tool call.
     pub fn tool_call(&self, is_error: bool) {
         self.stats
             .lock()
@@ -192,7 +144,6 @@ impl SessionInsight {
             .tool_call(is_error);
     }
 
-    /// Set an automatically produced title. Ignored once the user pinned one.
     pub fn set_title(&self, source: TitleSource, title: &str) -> Result<TitleState, InsightError> {
         let trimmed = title.trim();
         if trimmed.is_empty() || trimmed.chars().count() > 120 {
@@ -207,7 +158,6 @@ impl SessionInsight {
         Ok(state.clone())
     }
 
-    /// A user rename. Pins the title.
     pub fn rename(&self, title: &str) -> Result<TitleState, InsightError> {
         let trimmed = title.trim();
         if trimmed.is_empty() || trimmed.chars().count() > 120 {
@@ -220,7 +170,6 @@ impl SessionInsight {
         Ok(state.clone())
     }
 
-    /// The current title state.
     pub fn title(&self) -> TitleState {
         self.title
             .lock()
@@ -229,17 +178,14 @@ impl SessionInsight {
     }
 }
 
-/// The plugin (phoenix.session.insight).
 pub struct SessionInsightPlugin {
     manifest: PluginManifest,
     insight: Arc<SessionInsight>,
 }
 
 impl SessionInsightPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.session.insight";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("memory", "session_insight"));
@@ -257,7 +203,6 @@ impl SessionInsightPlugin {
         }
     }
 
-    /// The shared insight.
     pub fn insight(&self) -> Arc<SessionInsight> {
         self.insight.clone()
     }

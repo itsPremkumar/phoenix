@@ -1,12 +1,3 @@
-// Adapted from path-absolutize 3.1.1:
-// Copyright (c) 2018 magiclen.org (Ron Li)
-// Licensed under the MIT License.
-//
-// Keep this implementation local so explicit-base normalization can be
-// infallible for `AbsolutePathBuf::resolve_path_against_base` and
-// `AbsolutePathBuf::join`; only current-working-directory lookup remains
-// fallible.
-
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;

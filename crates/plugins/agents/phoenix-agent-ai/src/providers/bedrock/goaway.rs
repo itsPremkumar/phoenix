@@ -1,9 +1,3 @@
-//! Passive inbound GOAWAY tracking for the bedrock h2c transport.
-//!
-//! The `h2` crate files a received GOAWAY as the connection's pending error, but a later
-//! failure overwrites it before a mid-body read observes it; this module scans the wire for
-//! GOAWAYs and feeds the classification to [`super::h2`].
-
 use std::sync::{Arc, Mutex};
 
 use crate::utils_inner::h2_classify::classify_h2_error;
@@ -12,21 +6,17 @@ use crate::utils_inner::stream_failure::H2Failure;
 const H2_FRAME_HEADER_LEN: usize = 9;
 const H2_FRAME_GOAWAY: u8 = 0x7;
 
-/// The inbound frame scanner. `h2` reads through it, so every inbound byte is observed in order;
-/// frame headers are self-delimiting so no HPACK knowledge is needed to track boundaries.
 #[derive(Default)]
 struct GoAwayTracker {
     header: [u8; H2_FRAME_HEADER_LEN],
     header_filled: usize,
     payload_remaining: usize,
     tracking_goaway: bool,
-    /// First bytes of a GOAWAY payload (`last_stream_id` + error code prefix).
     goaway_prefix: Vec<u8>,
     last_goaway_code: Option<u32>,
 }
 
 impl GoAwayTracker {
-    /// Feed the bytes just read from the wire.
     fn observe(&mut self, chunk: &[u8]) {
         let mut rest = chunk;
         loop {
@@ -63,7 +53,6 @@ impl GoAwayTracker {
                 self.goaway_prefix
                     .extend_from_slice(&consumed[..consumed.len().min(need)]);
                 if self.goaway_prefix.len() == 8 {
-                    // GOAWAY payload: last-stream-id (4) + error code (4).
                     self.last_goaway_code = Some(u32::from_be_bytes(
                         self.goaway_prefix[4..8].try_into().unwrap(),
                     ));
@@ -81,23 +70,18 @@ impl GoAwayTracker {
     }
 }
 
-/// The shared tracker a transport response reads its GOAWAY state from.
 #[derive(Clone, Default)]
 pub(crate) struct GoAwayObserver {
     inner: Arc<Mutex<GoAwayTracker>>,
 }
 
 impl GoAwayObserver {
-    /// The last GOAWAY error code the peer sent, if any.
     fn last_goaway_code(&self) -> Option<u32> {
         self.inner
             .lock()
             .map_or(None, |tracker| tracker.last_goaway_code)
     }
 
-    /// The mid-body failure detail behind an `h2` error, preferring a received GOAWAY over the
-    /// stream/socket failure that followed it (the TS transport reports the session error even when
-    /// a reset clobbers it).
     pub(crate) fn classify_mid_body(&self, error: &h2::Error) -> H2Failure {
         if let Some(code) = self.last_goaway_code() {
             return H2Failure::SessionClosed { code };
@@ -106,7 +90,6 @@ impl GoAwayObserver {
     }
 }
 
-/// The pass-through read half: observes the inbound bytes, then hands them to the socket untouched.
 pub(crate) struct TrackedReadHalf {
     inner: tokio::net::tcp::OwnedReadHalf,
     observer: GoAwayObserver,
@@ -142,7 +125,6 @@ impl tokio::io::AsyncRead for TrackedReadHalf {
     }
 }
 
-/// The stream handed to `h2::client::handshake`: tracked inbound half, pass-through outbound half.
 pub(crate) struct TrackedStream {
     read: TrackedReadHalf,
     write: tokio::net::tcp::OwnedWriteHalf,
@@ -194,7 +176,6 @@ mod tests {
 
     fn frame(ftype: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        // Test frames are tiny; the HTTP/2 length prefix is 24 bits (u32 wire with the top byte dropped).
         #[allow(clippy::cast_possible_truncation)]
         out.extend_from_slice(&(payload.len() as u32).to_be_bytes()[1..]);
         out.push(ftype);
@@ -204,20 +185,17 @@ mod tests {
         out
     }
 
-    /// Byte-chunked observation: HEADERS, DATA, then GOAWAY(1) split across arbitrary read
-    /// boundaries is still recognized.
     #[test]
     fn tracks_goaway_across_chunk_boundaries() {
         let observer = GoAwayObserver::default();
         let mut tracker = observer.inner.lock().unwrap();
         let mut wire = Vec::new();
-        wire.extend_from_slice(&frame(0x1, 0x4, 1, &[0x88])); // HEADERS
-        wire.extend_from_slice(&frame(0x0, 0x0, 1, &[0u8; 16])); // DATA
+        wire.extend_from_slice(&frame(0x1, 0x4, 1, &[0x88]));
+        wire.extend_from_slice(&frame(0x0, 0x0, 1, &[0u8; 16]));
         let mut goaway_payload = Vec::new();
-        goaway_payload.extend_from_slice(&1u32.to_be_bytes()); // last stream id
-        goaway_payload.extend_from_slice(&1u32.to_be_bytes()); // error code
+        goaway_payload.extend_from_slice(&1u32.to_be_bytes());
+        goaway_payload.extend_from_slice(&1u32.to_be_bytes());
         wire.extend_from_slice(&frame(0x7, 0x0, 0, &goaway_payload));
-        // Feed in odd-size chunks.
         let mut rest = wire.as_slice();
         while !rest.is_empty() {
             let take = rest.len().min(7);
@@ -227,14 +205,12 @@ mod tests {
         assert_eq!(tracker.last_goaway_code, Some(1));
     }
 
-    /// A connection-level GOAWAY (stream 0) only; a stream-scoped frame with the same type is
-    /// ignored (reserved-bit stripped on read).
     #[test]
     fn ignores_non_connection_frames() {
         let observer = GoAwayObserver::default();
         {
             let mut tracker = observer.inner.lock().unwrap();
-            let wire = frame(0x7, 0x0, 3, &[0u8; 8]); // GOAWAY-shaped, wrong stream
+            let wire = frame(0x7, 0x0, 3, &[0u8; 8]);
             tracker.observe(&wire);
             assert_eq!(tracker.last_goaway_code, None);
         }

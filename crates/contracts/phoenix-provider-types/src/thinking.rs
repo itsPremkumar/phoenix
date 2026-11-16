@@ -224,9 +224,6 @@ fn parse_think_tag(buffer: &str, start: usize) -> Option<(ThinkTag, usize)> {
         return None;
     }
 
-    // Require a real tag boundary immediately after the name (>, /, or whitespace).
-    // Without this, `<thinking-mode>` or `<thinking123>` would be classified as a
-    // think tag and stripped from normal content.
     let valid_open_boundary = match bytes.get(idx) {
         Some(&b) => b == b'>' || b == b'/' || b.is_ascii_whitespace(),
         None => false,
@@ -272,9 +269,6 @@ fn is_possible_partial_think_tag(suffix: &str) -> bool {
         return false;
     }
 
-    // Allow a trailing `/` so a chunk boundary that lands between `<think` and
-    // `>` in a self-closing `<think/>` (or `<thinking/>`) is still recognised
-    // as a partial tag and buffered until the `>` arrives in the next chunk.
     static OPEN_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?is)^<(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)(?:\s.*|/)?$").unwrap()
     });
@@ -338,31 +332,23 @@ impl fmt::Display for ThinkingEffort {
     }
 }
 
-/// A single selectable effort value advertised by a provider-managed harness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThinkingEffortOption {
     pub value: String,
     pub label: String,
 }
 
-/// A harness-advertised effort config option mirrored verbatim into goose's
-/// `thinking_effort` session option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThinkingEffortCapability {
-    /// The harness's config option id, e.g. "effort".
     pub option_id: String,
     pub values: Vec<ThinkingEffortOption>,
     pub current: Option<String>,
 }
 
-/// How a provider participates in thinking-effort selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThinkingEffortSupport {
-    /// The provider doesn't manage effort; callers keep the model-name-based path.
     Unspecified,
-    /// The provider manages reasoning itself but has no effort knob for the current model.
     Unsupported,
-    /// The provider passes through a harness-advertised effort option.
     Options(ThinkingEffortCapability),
 }
 
@@ -532,9 +518,6 @@ mod tests {
 
     #[test]
     fn test_think_filter_treats_self_closing_as_noop() {
-        // `<think/>` carries no reasoning payload. It must not flip the filter
-        // into "inside_think" mode, and the tag itself must not leak into
-        // visible content.
         for input in [
             "before <think/> after",
             "before <think /> after",
@@ -561,9 +544,6 @@ mod tests {
 
     #[test]
     fn test_think_filter_self_closing_does_not_swallow_following_content() {
-        // Regression: a self-closing `<think/>` used to be classified as an
-        // Open tag, which incremented think_depth and routed everything after
-        // it into the thinking bucket for the rest of the stream.
         let mut filter = ThinkFilter::new();
         let mut out = filter.push("<think/>visible chunk 1");
         let final_out = filter.push("visible chunk 2");
@@ -579,10 +559,6 @@ mod tests {
 
     #[test]
     fn test_think_filter_streaming_across_self_closing_boundary() {
-        // Regression: a chunk boundary between `<think` and `>` in a
-        // self-closing `<think/>` used to fall out of the partial-tag regex
-        // (which only allowed `<think<ws>...`), so the `<think/` prefix leaked
-        // into visible content before the `>` arrived.
         for (a, b) in [
             ("before <think/", "> after"),
             ("before <thinking/", "> after"),
@@ -630,8 +606,6 @@ mod tests {
 
     #[test]
     fn test_think_filter_self_closing_inside_open_block_closes_nothing() {
-        // `<think/>` inside an open `<think>` block is still a no-op: depth
-        // should stay at 1 until the real `</think>` arrives.
         let mut filter = ThinkFilter::new();
         let mut out = filter.push("before <think>hidden1 <think/> hidden2</think>visible");
         let final_out = filter.finish();

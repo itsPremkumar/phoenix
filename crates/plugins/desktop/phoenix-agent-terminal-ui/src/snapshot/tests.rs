@@ -638,9 +638,6 @@ fn a_leftover_settle_keeps_its_own_orphan_card() {
     );
 }
 
-/// The rebuild's loader anchor (the operator's 2026-09-28 rule: the
-/// timer counts since the LAST HUMAN PROMPT): the reconstruct reads the
-/// NEWEST user message's readable wall-clock time.
 #[test]
 fn reconstructs_the_last_user_prompt_timestamp() {
     let mut attach = slim_attach();
@@ -676,9 +673,6 @@ fn reconstructs_the_last_user_prompt_timestamp() {
     messages[0]["timestamp"] = json!("2026-09-28T12:00:01.000Z");
     let view = reconstruct(&attach_data_from_response(attach).unwrap());
     assert_eq!(view.last_user_prompt_ms, Some(1_790_596_801_000));
-    // A newer user prompt with NO readable time does not strand the
-    // anchor (Macroscope 2026-09-28): the scan takes the newest user
-    // message that HAS a readable time.
     let mut attach = slim_attach();
     let messages = attach
         .get_mut("snapshot")
@@ -738,8 +732,6 @@ fn reconstructs_slim_attach() {
     );
 }
 
-/// A cursor-less attach reconstructs to collapsed key values that could
-/// alias across attaches, so the handoff refuses to key on them.
 #[test]
 fn a_cursorless_attach_reconstructs_as_unkeyed_for_the_layout_handoff() {
     let mut attach = slim_attach();
@@ -766,8 +758,6 @@ fn a_cursorless_attach_reconstructs_as_unkeyed_for_the_layout_handoff() {
     );
 }
 
-/// The model block carries the provider next to the id: the picker
-/// disambiguates the same id across providers.
 #[test]
 fn reconstructs_the_model_provider_alongside_the_id() {
     let mut attach = slim_attach();
@@ -1129,9 +1119,6 @@ fn decodes_the_preparing_turn_label_as_the_starting_row() {
     );
 }
 
-/// The rebuild side of the single-line retry UX (operator ruling
-/// 2026-09-23): the `provider_retry_outcome` row replaces the superseded
-/// attempts — ONE line per episode, never TS's per-attempt rows.
 #[test]
 fn retry_outcome_row_collapses_the_superseded_attempts() {
     let user = json!({"role": "user", "content": "run the deploy"});
@@ -1464,8 +1451,6 @@ fn session_command_rows_decode_once() {
             },
         },
     });
-    // The outcome row is a status row, never a user block (the
-    // operator's 2026-09-25 ruling: command output is not user text).
     assert_eq!(
         event_to_update(&result),
         Some(TurnUpdate::CustomRow(ChatEntry::Status {
@@ -1660,7 +1645,6 @@ fn push_message_completes_pending_tool_card() {
     );
 }
 
-/// One component per assistant message, even a content-less failure.
 #[test]
 fn transcript_replay_stacks_provider_failure_rows() {
     let failed_attempt = |timestamp: u64| {
@@ -1791,7 +1775,6 @@ fn decodes_compaction_events() {
             error_severity: Some("warning".to_string()),
         })
     );
-    // The settling end stays the summary's only durable source.
     assert_eq!(
         event_to_update(&json!({
             "type": "compaction_summary_delta",
@@ -1849,8 +1832,6 @@ fn transcript_replay_renders_the_compaction_outcome_row() {
         ChatEntry::Status { kind: StatusKind::Error, text }
             if text == "Compaction cancelled"
     ));
-    // An envelope TS `isCompactionOutcomeMessage` rejects renders the
-    // malformed notice.
     for details in [
         json!({ "reason": "manual", "outcome": "skipped" }),
         json!({ "reason": "threshold", "outcome": "compacted" }),
@@ -1986,8 +1967,6 @@ fn attach_snapshot_carries_the_goal_state() {
     assert_eq!(goal.objective.as_deref(), Some("keep shipping"));
 }
 
-/// The tray's context usage rides the attach snapshot's state: the
-/// reconstruct hands it to the rebuild that follows every attach.
 #[test]
 fn attach_snapshot_carries_the_tray_context_usage() {
     let mut attach = slim_attach();
@@ -2003,7 +1982,6 @@ fn attach_snapshot_carries_the_tray_context_usage() {
     assert_eq!(usage.tokens, 9_400);
     assert_eq!(usage.context_window, 128_000);
 
-    // Unknown tokens (a fresh compaction) clear the tray display.
     let mut attach = slim_attach();
     attach
         .get_mut("snapshot")
@@ -2014,13 +1992,10 @@ fn attach_snapshot_carries_the_tray_context_usage() {
     let data = attach_data_from_response(attach).unwrap();
     assert_eq!(reconstruct(&data).context_usage, None);
 
-    // A state without the field (a model-less session) stays `None`.
     let data = attach_data_from_response(slim_attach()).unwrap();
     assert_eq!(reconstruct(&data).context_usage, None);
 }
 
-/// A `role: "toolResult"` message with one 500KB image payload block
-/// (the `attach_image` emit's stored shape).
 fn image_heavy_tool_result(payload: &str) -> serde_json::Value {
     json!({
         "role": "toolResult",
@@ -2064,9 +2039,6 @@ fn line_text(line: &crate::Line) -> String {
 
 #[test]
 fn an_image_heavy_transcript_replays_and_renders_its_first_frame() {
-    // A transcript whose tail carries many half-megabyte image tool
-    // results: the fold and layout must complete without payload
-    // processing.
     let payload = "A".repeat(500 * 1024);
     let mut messages = Vec::new();
     for index in 0..16 {
@@ -2096,8 +2068,6 @@ fn an_image_heavy_transcript_replays_and_renders_its_first_frame() {
 
 #[test]
 fn elided_image_tool_results_render_their_marker_metadata() {
-    // The elision marker the daemon writes for an `elide_snapshot_images`
-    // client: the expanded card renders the marker's dimensions.
     let entries = transcript_to_entries(&[elided_image_tool_result(500 * 1024, 64, 32)]);
     let card = entries
         .iter()
@@ -2264,8 +2234,6 @@ fn backfill_preserves_errors_before_an_unrelated_status() {
     });
     joined_matches_full(&[attempt(1), outcome.clone()], 1);
     joined_matches_full(&[attempt(1), attempt(2), outcome.clone()], 1);
-    // An empty assistant is a legal worker cut but renders no row, exposing
-    // the unrelated custom status as the first entry of the tail.
     let empty = json!({ "role": "assistant", "content": [], "stopReason": "stop" });
     joined_matches_full(&[attempt(1), empty, outcome], 1);
 }

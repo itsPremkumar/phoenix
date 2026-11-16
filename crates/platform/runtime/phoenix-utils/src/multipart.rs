@@ -1,11 +1,3 @@
-//! `multipart/form-data` request-body framing.
-//!
-//! The workspace-canonical builder (formerly re-rolled by the multimodal
-//! audio path and the models image-edit path): fields first, then one
-//! optional file part, then the closing boundary. The returned content type
-//! carries the boundary.
-
-/// Build a multipart form body. The returned content type carries the boundary.
 #[must_use]
 pub fn multipart_body(
     boundary: &str,

@@ -1,70 +1,31 @@
-//! The APEX executive control plane.
-//!
-//! APEX is not a new engine. It is the thin layer that decides *which* existing engine
-//! acts, under *which* contract, and refuses when the answer is "none". Autonomy without
-//! a plane is a pile of engines each doing what they think is right; the plane exists so
-//! that the refusal is one place's decision and not a race between four.
-//!
-//! The plane holds five things:
-//!
-//! * **One autonomy contract.** What the executive may do, how much it may do per cycle,
-//!   and which actions always need an approval.
-//! * **One bounded decision cycle.** The executive takes decisions until the cycle's
-//!   budget is spent. A cycle is bounded so a runaway executive cannot act forever.
-//! * **One read-only status projection.** What the operator sees. It is built from the
-//!   state and changes nothing.
-//! * **Refusals that outrank decisions.** An emergency stop, a terminal state and an
-//!   unmet approval gate each stop the cycle before any decision is taken.
-//! * **One control surface.** The stop, the approval and the status are operations on
-//!   the plane, not on the engines underneath.
-//!
-//! Around the plane sit the roles (what an agent may be), the factory (how one is
-//! made), the acceptance gate (when its work is done), the locks (so two executives do
-//! not decide at once) and the strategy (how a goal becomes a plan).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// Why the plane refused to act.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Refusal {
-    /// The emergency stop is engaged.
     EmergencyStop,
-    /// The subject is already in a state nothing can act on.
     TerminalState {
-        /// The subject that terminal.
         subject: String,
-        /// The state it is in.
         state: String,
     },
-    /// The action always needs an approval and none was given.
     ApprovalRequired {
-        /// The action that needs one.
         action: String,
     },
-    /// The action is not in the contract's allowlist.
     NotAllowed {
-        /// The action that is not allowed.
         action: String,
     },
-    /// The cycle's decision budget is spent.
     BudgetExhausted {
-        /// How many decisions the cycle may take.
         budget: usize,
     },
-    /// Two executives hold the lock.
     LockHeld {
-        /// The lock's name.
         lock: String,
-        /// Who holds it.
         holder: String,
     },
 }
 
 impl Refusal {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             Refusal::EmergencyStop => "emergency_stop",
@@ -77,14 +38,10 @@ impl Refusal {
     }
 }
 
-/// The autonomy contract in force.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutonomyContract {
-    /// The most decisions one cycle may take.
     pub max_decisions_per_cycle: usize,
-    /// The actions the executive may take at all.
     pub allowed_actions: BTreeSet<String>,
-    /// The actions that always need an approval, even when they are allowed.
     pub require_approval: BTreeSet<String>,
 }
 
@@ -102,68 +59,43 @@ impl Default for AutonomyContract {
     }
 }
 
-/// One thing the executive considered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionCandidate {
-    /// The action to take.
     pub action: String,
-    /// The thing the action is about.
     pub subject: String,
-    /// Why the action is worth taking.
     pub rationale: String,
-    /// Whether an approval was given for the action.
     #[serde(default)]
     pub approved: bool,
 }
 
-/// One decision the executive took.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
-    /// The action taken.
     pub action: String,
-    /// The thing it was about.
     pub subject: String,
-    /// Why.
     pub rationale: String,
-    /// Whether the decision waits for an approval before it runs.
     pub awaiting_approval: bool,
-    /// The cycle that took it.
     pub cycle: usize,
 }
 
-/// The outcome of one decision cycle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionCycle {
-    /// The decisions that were taken, in the order they were considered.
     pub decisions: Vec<Decision>,
-    /// The refusals the cycle hit.
     pub refusals: Vec<Refusal>,
-    /// Whether the cycle ran at all.
     pub ran: bool,
 }
 
-/// The subject details the cycle reads before it decides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubjectState {
-    /// The subject's identifier.
     pub id: String,
-    /// The subject's state.
     pub state: String,
 }
 
-/// The states that nothing may act on.
 pub const TERMINAL_STATES: &[&str] = &["archived", "cancelled", "rejected", "failed_permanently"];
 
-/// Whether a state is terminal.
 pub fn is_terminal(state: &str) -> bool {
     TERMINAL_STATES.contains(&state.trim().to_lowercase().as_str())
 }
 
-/// Run one bounded decision cycle.
-///
-/// The refusals come first: an emergency stop, a terminal subject and an unmet approval
-/// gate each stop everything, because a decision taken past them is a decision taken
-/// against the contract. The budget bounds the rest.
 pub fn decide(
     contract: &AutonomyContract,
     emergency_stopped: bool,
@@ -174,7 +106,6 @@ pub fn decide(
     let mut refusals = Vec::new();
 
     if emergency_stopped {
-        // The executive is stopped: nothing is decided, not even a no-op.
         return DecisionCycle {
             decisions,
             refusals: vec![Refusal::EmergencyStop],
@@ -236,33 +167,21 @@ pub fn decide(
     }
 }
 
-/// The read-only status of the plane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusProjection {
-    /// Whether the emergency stop is engaged.
     pub emergency_stopped: bool,
-    /// The contract in force.
     pub contract: AutonomyContract,
-    /// How many decisions the last cycle took.
     pub last_cycle_decisions: usize,
-    /// The refusals the last cycle hit, as their wire names.
     pub last_cycle_refusals: Vec<String>,
-    /// The locks currently held.
     pub held_locks: Vec<String>,
 }
 
-/// The planes' own state: what the control surface changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlPlane {
-    /// The contract in force.
     pub contract: AutonomyContract,
-    /// Whether the emergency stop is engaged.
     emergency_stopped: bool,
-    /// The locks held, by name.
     locks: BTreeMap<String, LockEntry>,
-    /// How many decisions the last cycle took.
     last_cycle_decisions: usize,
-    /// The refusals of the last cycle.
     last_cycle_refusals: Vec<Refusal>,
 }
 
@@ -279,7 +198,6 @@ impl Default for ControlPlane {
 }
 
 impl ControlPlane {
-    /// A plane with a contract.
     pub fn with_contract(contract: AutonomyContract) -> Self {
         Self {
             contract,
@@ -287,10 +205,6 @@ impl ControlPlane {
         }
     }
 
-    /// The read-only projection the operator sees.
-    ///
-    /// `StatusProjection` is built here and nowhere else, so what an operator sees is
-    /// what the plane knows: there is no second read path that could disagree.
     pub fn status(&self) -> StatusProjection {
         StatusProjection {
             emergency_stopped: self.emergency_stopped,
@@ -305,26 +219,20 @@ impl ControlPlane {
         }
     }
 
-    /// Engage the emergency stop.
     pub fn engage_emergency_stop(&mut self) {
         self.emergency_stopped = true;
-        // Everything the plane holds is released with it: a stopped plane does not keep
-        // the resources a running one needed.
         self.locks.clear();
     }
 
-    /// Release the emergency stop.
     pub fn release_emergency_stop(&mut self) {
         self.emergency_stopped = false;
     }
 
-    /// Record a cycle's outcome.
     pub fn record_cycle(&mut self, cycle: &DecisionCycle) {
         self.last_cycle_decisions = cycle.decisions.len();
         self.last_cycle_refusals = cycle.refusals.clone();
     }
 
-    /// Run a cycle through the plane, recording what it did.
     pub fn run_cycle(
         &mut self,
         subjects: &[SubjectState],
@@ -337,40 +245,23 @@ impl ControlPlane {
     }
 }
 
-// ---- locking ---------------------------------------------------------------
-
-/// One held lock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockEntry {
-    /// The holder of the lock.
     pub holder: String,
-    /// When the lock was taken, in milliseconds since the epoch.
     pub taken_at: i64,
-    /// When the lock expires, in milliseconds since the epoch.
     pub expires_at: i64,
 }
 
-/// The registry of the executive's locks.
-///
-/// A lock is held until it is released or it expires. An expired lock is free: a holder
-/// that stops responding must not be able to block decisions forever, which is the
-/// failure mode of a lock registry with no clock.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockRegistry {
     locks: BTreeMap<String, LockEntry>,
 }
 
 impl LockRegistry {
-    /// An empty registry.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Take a lock.
-    ///
-    /// The lock is refused when another holder holds it and it has not expired. Taking
-    /// a lock the same holder already holds refreshes it, so a long-running executive
-    /// does not have to drop its own lock to keep it.
     pub fn acquire(
         &mut self,
         name: &str,
@@ -397,10 +288,6 @@ impl LockRegistry {
         Ok(())
     }
 
-    /// Release a lock.
-    ///
-    /// Only the holder may release it: releasing someone else's lock is how one
-    /// executive ends up scheduling over another.
     pub fn release(&mut self, name: &str, holder: &str) -> bool {
         match self.locks.get(name) {
             Some(entry) if entry.holder == holder => {
@@ -411,7 +298,6 @@ impl LockRegistry {
         }
     }
 
-    /// The holders of the live locks.
     pub fn held(&self, now: i64) -> Vec<(String, String)> {
         self.locks
             .iter()
@@ -420,32 +306,22 @@ impl LockRegistry {
             .collect()
     }
 
-    /// The live lock with a name.
     pub fn entry(&self, name: &str, now: i64) -> Option<&LockEntry> {
         self.locks.get(name).filter(|entry| entry.expires_at > now)
     }
 }
 
-// ---- roles -----------------------------------------------------------------
-
-/// What an agent is, in the executive's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApexAgentRole {
-    /// The agent that decides.
     Executive,
-    /// The agent that plans.
     Planner,
-    /// The agent that acts.
     Worker,
-    /// The agent that checks the work.
     Reviewer,
-    /// The agent that only looks.
     Observer,
 }
 
 impl ApexAgentRole {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             ApexAgentRole::Executive => "executive",
@@ -456,7 +332,6 @@ impl ApexAgentRole {
         }
     }
 
-    /// The role with a name.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value.trim().to_lowercase().as_str() {
             "executive" => ApexAgentRole::Executive,
@@ -468,7 +343,6 @@ impl ApexAgentRole {
         })
     }
 
-    /// The role's specialization, as a short assessment.
     pub fn specialization(self) -> &'static str {
         match self {
             ApexAgentRole::Executive => "decides under the autonomy contract; never edits the tree",
@@ -479,7 +353,6 @@ impl ApexAgentRole {
         }
     }
 
-    /// How deep the role may delegate.
     pub fn delegation_limit(self) -> usize {
         match self {
             ApexAgentRole::Executive => 4,
@@ -490,51 +363,32 @@ impl ApexAgentRole {
         }
     }
 
-    /// Whether the role requires an isolated workspace.
     pub fn requires_isolated_workspace(self) -> bool {
         matches!(self, ApexAgentRole::Worker)
     }
 
-    /// Whether the role is a reviewer.
     pub fn is_reviewer(self) -> bool {
         matches!(self, ApexAgentRole::Reviewer)
     }
 }
 
-// ---- factory ---------------------------------------------------------------
-
-/// A spawn request the factory reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSpawnRequest {
-    /// The role the agent takes.
     pub role: ApexAgentRole,
-    /// Whether the agent is ephemeral: it stops when its task is done.
     pub ephemeral: bool,
-    /// Whether the request wants an isolated workspace.
     pub isolated_workspace: bool,
-    /// The agent's name.
     pub name: String,
 }
 
-/// What the factory answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSpawnResult {
-    /// Whether the agent was made.
     pub accepted: bool,
-    /// The agent's identifier, when it was made.
     pub agent_id: Option<String>,
-    /// Why it was refused, when it was.
     pub refusals: Vec<Refusal>,
 }
 
-/// The factory that makes agents.
-///
-/// The factory does not run agents; it answers whether one *may* be made, and marks the
-/// result with every refusal it hit, so a caller that sees `accepted: false` also sees
-/// exactly why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentFactory {
-    /// The names the factory has already given out.
     taken_names: BTreeSet<String>,
 }
 
@@ -547,16 +401,10 @@ impl Default for AgentFactory {
 }
 
 impl AgentFactory {
-    /// An empty factory.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Spawn an agent.
-    ///
-    /// A worker without an isolated workspace is refused: a worker that shares a
-    /// workspace writes over another's results. A reviewer is never ephemeral, because
-    /// a check that disappears cannot be appealed. The name has to be free.
     pub fn spawn(
         &mut self,
         request: &AgentSpawnRequest,
@@ -601,20 +449,14 @@ impl AgentFactory {
         }
     }
 
-    /// Give a name back, as when an agent stops.
     pub fn release_name(&mut self, name: &str) -> bool {
         self.taken_names.remove(name)
     }
 }
 
-// ---- acceptance ------------------------------------------------------------
-
-/// The acceptance contract for a piece of work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcceptanceContract {
-    /// The conditions the work has to satisfy.
     pub conditions: Vec<String>,
-    /// The checks that are run automatically, by their name.
     pub automated_checks: Vec<String>,
 }
 
@@ -627,22 +469,13 @@ impl Default for AcceptanceContract {
     }
 }
 
-/// Whether the work passed the gate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcceptanceDecision {
-    /// Whether the work was accepted.
     pub accepted: bool,
-    /// Why.
     pub reason: String,
-    /// The conditions that were not met.
     pub unmet: Vec<String>,
 }
 
-/// Run the automatic acceptance gate.
-///
-/// The gate accepts work when every check passed and every condition was met. An
-/// unknown check is not a pass: a report that a human did not write and the contract
-/// did not ask for cannot satisfy a condition, so the gate says so instead of guessing.
 pub fn auto_accept(
     contract: &AcceptanceContract,
     report: &BTreeMap<String, bool>,
@@ -673,22 +506,15 @@ pub fn auto_accept(
     }
 }
 
-// ---- strategy --------------------------------------------------------------
-
-/// How a goal is turned into a plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StrategyKind {
-    /// One agent does the whole thing.
     Solo,
-    /// The plan is split and the parts run beside each other.
     Parallel,
-    /// A reviewer signs off each step.
     Reviewed,
 }
 
 impl StrategyKind {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             StrategyKind::Solo => "solo",
@@ -698,31 +524,19 @@ impl StrategyKind {
     }
 }
 
-/// One step of an execution plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanStep {
-    /// What the step does.
     pub action: String,
-    /// The role that runs it.
     pub role: ApexAgentRole,
-    /// Whether the step needs an acceptance check before the next one runs.
     pub gated: bool,
 }
 
-/// The plan a strategy resolves to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionPlan {
-    /// The strategy the plan came from.
     pub strategy: StrategyKind,
-    /// The steps, in the order they run.
     pub steps: Vec<PlanStep>,
 }
 
-/// Resolve a goal into a plan.
-///
-/// The strategy is picked by what the goal carries: a goal that has review conditions
-/// is executed reviewed; one that has independent parts is executed in parallel;
-/// otherwise one agent executes it. The same goal always resolves to the same plan.
 pub fn resolve_strategy(
     goal: &str,
     independent_parts: usize,
@@ -900,7 +714,6 @@ mod tests {
         plane.engage_emergency_stop();
         let status = plane.status();
         assert!(status.emergency_stopped);
-        // Engaging the stop released the locks.
         assert!(status.held_locks.is_empty());
     }
 
@@ -912,9 +725,7 @@ mod tests {
             locks.acquire("decide", "executive-2", 100, 1_099),
             Err(Refusal::LockHeld { .. })
         ));
-        // The same holder renews its own lock.
         assert!(locks.acquire("decide", "executive-1", 100, 1_099).is_ok());
-        // And the lock expires.
         assert!(locks.entry("decide", 1_300).is_none());
     }
 
@@ -983,7 +794,6 @@ mod tests {
             false,
         );
         assert!(!second.accepted);
-        // The name is given back when the agent stops.
         assert!(factory.release_name("eyes"));
         assert!(
             factory
@@ -1065,7 +875,6 @@ mod tests {
         assert!(ApexAgentRole::Reviewer.is_reviewer());
     }
 
-    /// Get the current APEX mode.
     pub fn get_mode() -> &'static str {
         "off"
     }

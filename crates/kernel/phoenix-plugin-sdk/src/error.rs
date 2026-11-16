@@ -1,6 +1,5 @@
 use thiserror::Error;
 
-/// Existing host errors plus explicit failures for revoked/resource-bound contexts.
 #[derive(Debug, Error)]
 pub enum PluginError {
     #[error("invalid plugin composition: {0}")]

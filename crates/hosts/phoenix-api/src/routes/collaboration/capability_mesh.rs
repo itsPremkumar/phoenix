@@ -1,9 +1,3 @@
-//! The capability mesh routes.
-//!
-//! The mesh records which capability each bot has, how well it performs, and how a piece of
-//! work should be routed to a team. A capability is *declared*: recording one narrows what a
-//! bot may do and never widens the host's tool policy.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -27,7 +21,6 @@ async fn query_records(
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))
 }
 
-/// The capability mesh routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/capability-mesh/capability", get(list_capabilities))
@@ -48,7 +41,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/capability-mesh/team", post(team))
 }
 
-/// Body of `POST /api/capability-mesh/records`.
 #[derive(Debug, Deserialize)]
 pub struct RecordRequest {
     pub bot_name: String,
@@ -61,7 +53,6 @@ pub struct RecordRequest {
     pub detail: Option<String>,
 }
 
-/// Body of `POST /api/capability-mesh/compose`.
 #[derive(Debug, Deserialize)]
 pub struct ComposeRequest {
     pub name: String,
@@ -71,7 +62,6 @@ pub struct ComposeRequest {
     pub intent: Option<String>,
 }
 
-/// Body of `POST /api/capability-mesh/route`.
 #[derive(Debug, Deserialize)]
 pub struct RouteRequest {
     pub capability: String,
@@ -79,7 +69,6 @@ pub struct RouteRequest {
     pub limit: Option<usize>,
 }
 
-/// Body of `POST /api/capability-mesh/team`.
 #[derive(Debug, Deserialize)]
 pub struct TeamRequest {
     pub capability: String,
@@ -87,7 +76,6 @@ pub struct TeamRequest {
     pub size: Option<usize>,
 }
 
-/// Query for `GET /api/capability-mesh/records`.
 #[derive(Debug, Deserialize)]
 pub struct RecordsQuery {
     #[serde(default)]
@@ -314,8 +302,6 @@ async fn policy(State(state): State<AppState>) -> Response {
         Ok(records) => records,
         Err(response) => return response,
     };
-    // A declared capability may only narrow what a bot may do. The policy therefore reports
-    // the declared set and never a grant.
     let data = records
         .iter()
         .filter(|record| record.status == "assigned")

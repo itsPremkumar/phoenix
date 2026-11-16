@@ -1,9 +1,3 @@
-//! Incremental `CHANGEFEED` (`SHOW CHANGES`) cursor store & reader.
-//!
-//! Avoids full-table scans on local consumer hardware by letting background
-//! cognition ("dreaming"), Ebbinghaus decay, and Company/Project `DISKANN`
-//! indexers consume only records mutated since their last persisted versionstamp.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use surrealdb::types::{Datetime, SurrealValue, Value};
@@ -11,7 +5,6 @@ use surrealdb::types::{Datetime, SurrealValue, Value};
 use crate::engine::{record_id, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 
-/// A persisted cursor tracking how far a background consumer has read a table's changefeed.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ChangefeedCursor {
     pub consumer_id: String,
@@ -20,14 +13,12 @@ pub struct ChangefeedCursor {
     pub updated_at: Datetime,
 }
 
-/// One changefeed batch entry returned by `SHOW CHANGES FOR TABLE ...`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChangefeedBatch {
     pub versionstamp: u64,
     pub changes: Vec<Json>,
 }
 
-/// Manages `changefeed_cursor` records and reads `SHOW CHANGES` batches.
 #[derive(Clone)]
 pub struct ChangefeedPipeline {
     engine: SurrealEngine,
@@ -38,7 +29,6 @@ impl ChangefeedPipeline {
         Self { engine }
     }
 
-    /// Fetch the last persisted versionstamp for `(consumer_id, table_name)`, or `0` if none.
     pub async fn get_cursor(&self, consumer_id: &str, table_name: &str) -> SurrealResult<u64> {
         let rows: Vec<ChangefeedCursor> = self
             .engine
@@ -55,7 +45,6 @@ impl ChangefeedPipeline {
         Ok(rows.first().map(|r| r.last_versionstamp).unwrap_or(0))
     }
 
-    /// Persist the consumer's new versionstamp checkpoint.
     pub async fn advance_cursor(
         &self,
         consumer_id: &str,
@@ -82,10 +71,6 @@ impl ChangefeedPipeline {
             .await
     }
 
-    /// Read up to `limit` changefeed entries for `table_name` since `since_versionstamp`.
-    ///
-    /// Note: `table_name` is validated to contain only ASCII alphanumeric/underscore
-    /// characters before interpolating into `SHOW CHANGES FOR TABLE`.
     pub async fn read_changes_since(
         &self,
         table_name: &str,
@@ -126,8 +111,6 @@ impl ChangefeedPipeline {
         Ok(out)
     }
 
-    /// Convenience helper: read the next batch from the stored cursor, invoke `handler`,
-    /// and advance the cursor to the highest observed versionstamp + 1.
     pub async fn poll_and_advance<F, Fut>(
         &self,
         consumer_id: &str,
@@ -183,7 +166,6 @@ mod tests {
         let cursor_after = pipeline.get_cursor("dreamer_v1", "memory_item").await.unwrap();
         assert!(cursor_after >= 1);
 
-        // Second poll with no new writes should return 0.
         let processed_again = pipeline
             .poll_and_advance("dreamer_v1", "memory_item", 50, |_| async move { Ok(()) })
             .await

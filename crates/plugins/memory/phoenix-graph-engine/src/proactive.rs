@@ -1,9 +1,3 @@
-//! Proactive Changefeed Engine & Autonomous Graph Watcher.
-//!
-//! Subscribes to SurrealDB changefeeds and graph mutations, evaluates proactive
-//! rules, checks 2-hop neighborhood impacts, and issues autonomous suggestions
-//! or human attention tickets within bounded mandates.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,7 +16,7 @@ pub enum ProactiveTriggerType {
 pub struct ChangefeedEvent {
     pub sequence_id: u64,
     pub table_name: String,
-    pub action: String, // "CREATE", "UPDATE", "DELETE"
+    pub action: String,
     pub record_id: String,
     pub data: Value,
     pub timestamp: DateTime<Utc>,
@@ -57,7 +51,6 @@ impl ProactiveChangefeedWatcher {
         self.last_processed_seq
     }
 
-    /// Evaluates a batch of changefeed events from SurrealDB.
     pub fn process_events(&mut self, events: Vec<ChangefeedEvent>) -> Vec<ProactiveSuggestion> {
         let mut emitted = Vec::new();
 
@@ -68,7 +61,6 @@ impl ProactiveChangefeedWatcher {
 
             self.last_processed_seq = event.sequence_id;
 
-            // 1. Contradiction Detection Trigger
             if event.table_name == "graph_claim" && event.action == "UPDATE" {
                 if let Some(status) = event.data.get("status").and_then(|s| s.as_str()) {
                     if status == "contradicted" {
@@ -87,7 +79,6 @@ impl ProactiveChangefeedWatcher {
                 }
             }
 
-            // 2. Unblocked Workflow Dependency Trigger
             if event.table_name == "task" && event.action == "UPDATE" {
                 if let Some(status) = event.data.get("status").and_then(|s| s.as_str()) {
                     if status == "completed" {

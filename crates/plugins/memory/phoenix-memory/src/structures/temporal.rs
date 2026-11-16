@@ -1,25 +1,3 @@
-//! The temporal knowledge graph (plan W3.2): bi-temporal facts.
-//!
-//! Entity facts with two clocks, the Zep/Graphiti shape on the substrate's own
-//! tri-temporal fields:
-//!
-//! * **asserted_at** — when someone said it (the statement clock);
-//! * **valid_from / valid_until** — when it was actually true (the validity
-//!   clock).
-//!
-//! [`TemporalGraph::assert_fact`] writes the fact with both clocks stamped and
-//! automatically closes any still-open fact with the same subject+predicate
-//! (the supersession chain: price changed, role changed — history stays
-//! queryable). [`TemporalGraph::retract`] closes a fact without a replacement.
-//! [`TemporalGraph::facts_as_of`] answers the plan's gate question — "what was
-//! true when the incident happened" — with the validity window only
-//! (`valid_from <= at < valid_until` or open), so a fact asserted *later* about
-//! an *earlier* truth still shows up.
-//!
-//! Facts ride the substrate's fact writer ([`SubstrateApi::remember_fact`]),
-//! which stores the predicate and object structurally alongside the record; the
-//! human-readable content is always `{about} {predicate} {object}`.
-
 use serde::{Deserialize, Serialize};
 
 use crate::lifecycle_jobs::{
@@ -27,43 +5,30 @@ use crate::lifecycle_jobs::{
     MemoryRecord, Substrate, SubstrateCategory, SubstratePillar,
 };
 
-/// The `source_kind` stamp every temporal fact carries.
 pub const TEMPORAL_FACT_SOURCE_KIND: &str = "temporal_fact";
 
-/// The default confidence an asserted fact carries when the caller passes none.
 pub const FACT_DEFAULT_CONFIDENCE: f64 = 0.75;
 
-/// How many of a subject's facts one scan considers at most.
 pub const FACT_SCAN_LIMIT: usize = 256;
 
-/// A (predicate, object) pair — what a fact asserts about its subject.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Predicate {
-    /// The relation (`uses`, `runs_on`, `reports_to`, `status`, ...).
     #[serde(default)]
     pub predicate: String,
-    /// The value the relation points at.
     #[serde(default)]
     pub object: String,
 }
 
-/// The bi-temporal fact surface over the substrate.
 #[derive(Clone)]
 pub struct TemporalGraph {
     substrate: Substrate,
 }
 
 impl TemporalGraph {
-    /// Build the graph over a substrate handle.
     pub fn new(substrate: Substrate) -> Self {
         TemporalGraph { substrate }
     }
 
-    /// Assert one fact about `about`: content `{about} {predicate} {object}`,
-    /// `asserted_at = valid_from = at`, and — the W3.2 supersession chain — any
-    /// still-open fact with the same subject+predicate is closed with
-    /// `valid_until = at` and `supersedes` pointing at the new fact. Returns
-    /// the new fact's record id.
     pub async fn assert_fact(
         &self,
         owner: &str,
@@ -102,8 +67,6 @@ impl TemporalGraph {
             .await
             .map_err(|error| storage_error(format!("temporal: assert: {error}")))?;
 
-        // The supersession chain: close every still-open fact carrying the
-        // same subject+predicate. Older facts about other predicates stay open.
         let open = self
             .substrate
             .facts(&FactSelector {
@@ -130,9 +93,6 @@ impl TemporalGraph {
         Ok(fact_id)
     }
 
-    /// Retract one fact at `at`: `valid_until = at`, `state = 'superseded'` —
-    /// the fact stops being true at that instant and stays queryable in
-    /// history. Returns whether a record was closed.
     pub async fn retract(&self, fact_id: &str, at: &str) -> JobResult<bool> {
         self.substrate
             .close_record(fact_id, None, at)
@@ -140,10 +100,6 @@ impl TemporalGraph {
             .map_err(|error| storage_error(format!("temporal: retract: {error}")))
     }
 
-    /// The facts about `about` that were TRUE at `at` (the validity window
-    /// only — the plan's "what was true when the incident happened"), oldest
-    /// assertion first. Retracted and superseded facts appear exactly when
-    /// their window covers `at`; the currently-true set is `facts_as_of(now)`.
     pub async fn facts_as_of(
         &self,
         owner: &str,
@@ -168,8 +124,6 @@ impl TemporalGraph {
             .collect())
     }
 
-    /// The currently-open facts about `about` (the graph's live view), with
-    /// their full tri-temporal stamps.
     pub async fn open_facts(
         &self,
         owner: &str,
@@ -192,7 +146,6 @@ impl TemporalGraph {
             .collect())
     }
 
-    /// Convenience read: one fact's record, for provenance inspection.
     pub async fn fact_record(&self, fact_id: &str) -> JobResult<Option<MemoryRecord>> {
         self.substrate
             .record(fact_id)
@@ -200,8 +153,6 @@ impl TemporalGraph {
             .map_err(|error| storage_error(format!("temporal: fetch: {error}")))
     }
 
-    /// Retract-with-replacement sugar: close the old fact and assert the new
-    /// one in one call, returning the new fact's id.
     pub async fn replace_fact(
         &self,
         owner: &str,
@@ -212,14 +163,12 @@ impl TemporalGraph {
         at: &str,
         confidence: Option<f64>,
     ) -> JobResult<String> {
-        // assert_fact's supersession chain IS the replacement path.
         self.assert_fact(
             owner, workspace, about, predicate, new_object, at, confidence,
         )
         .await
     }
 
-    /// The instant "now" as the graph's callers usually need it.
     pub fn now(&self) -> String {
         now_rfc3339()
     }
@@ -256,7 +205,6 @@ mod tests {
             .await
             .unwrap();
 
-        // As of the first instant: version 14.
         let at_t1 = graph
             .facts_as_of("owner-a", "ws", "postgres", T1)
             .await
@@ -265,7 +213,6 @@ mod tests {
         assert_eq!(at_t1[0].object, "14");
         assert_eq!(at_t1[0].record_id, old);
 
-        // As of after the change: version 16 only.
         let at_t3 = graph
             .facts_as_of("owner-a", "ws", "postgres", T3)
             .await
@@ -273,7 +220,6 @@ mod tests {
         assert_eq!(at_t3.len(), 1);
         assert_eq!(at_t3[0].object, "16");
 
-        // The chain: the old fact closed at T2 pointing at the new one.
         let state = mock.lock();
         let old_fact = state
             .fact_rows
@@ -305,7 +251,6 @@ mod tests {
         let retracted = graph.retract(&fact, T2).await.unwrap();
         assert!(retracted);
 
-        // Before the retraction instant the fact was true; after it, not.
         let at_t1 = graph
             .facts_as_of("owner-a", "ws", "atlas", T1)
             .await
@@ -317,7 +262,6 @@ mod tests {
             .unwrap();
         assert!(at_t2.is_empty());
 
-        // But the row survives for audit.
         let state = mock.lock();
         assert_eq!(state.state_of(&fact).as_deref(), Some("superseded"));
         assert!(state.find(&fact).is_some());
@@ -346,9 +290,6 @@ mod tests {
 
     #[tokio::test]
     async fn as_of_before_the_validity_start_is_empty() {
-        // assert_fact stamps asserted_at AND valid_from together at `at`, so a
-        // fact is not true before its assertion instant: the as-of query
-        // answers on the validity window, and the window starts at T2.
         let (substrate, _mock) = setup();
         let graph = TemporalGraph::new(substrate);
         graph

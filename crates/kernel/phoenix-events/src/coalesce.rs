@@ -1,56 +1,27 @@
-//! The coalescing sink.
-//!
-//! A run produces a lot of events, and most of them are intermediate. A tool call
-//! starts, a tool call progresses, a tool call ends. Writing every one of them to
-//! disk costs a write per step, and the intermediate states are worthless: a consumer
-//! cares that the tool finished, not that it was halfway through being called.
-//!
-//! The coalescing sink keeps the **latest** state per key and writes only at the edges
-//! that matter:
-//!
-//! * a **gate** edge, where the invocation is waiting for a human, and
-//! * a **terminal** edge, where it finished, failed or was cancelled.
-//!
-//! Everything in between is coalesced into the last value. The write count falls by
-//! an order of magnitude, and the log still tells the truth about the states that
-//! matter.
-//!
-//! The rule that keeps this honest: **a coalesced event is never silently lost**. If
-//! the process dies with a pending coalesced event, the sink says so rather than
-//! pretending the event never happened.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use crate::log::{EventCursor, EventSink, RuntimeEvent, RuntimeEventKind};
 
-/// Where in a call's life an event sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Edge {
-    /// An intermediate state. Coalesced into the next flushable edge.
     Intermediate,
-    /// The call is waiting for a human.
     Gate,
-    /// The call finished, failed or was cancelled.
     Terminal,
 }
 
 impl Edge {
-    /// Whether this edge is written immediately.
     pub fn is_flushable(&self) -> bool {
         matches!(self, Edge::Gate | Edge::Terminal)
     }
 }
 
-/// A sink that coalesces intermediate state and writes the edges.
 pub struct CoalescingSink<S: EventSink> {
     inner: S,
-    /// The pending state of each key.
     pending: Mutex<BTreeMap<String, (RuntimeEventKind, String)>>,
 }
 
 impl<S: EventSink> CoalescingSink<S> {
-    /// Wrap a sink.
     pub fn new(inner: S) -> Self {
         Self {
             inner,
@@ -58,11 +29,6 @@ impl<S: EventSink> CoalescingSink<S> {
         }
     }
 
-    /// Record an event.
-    ///
-    /// A flushable edge is written straight away. Anything else replaces whatever was
-    /// pending for the key, because only the latest intermediate state is worth
-    /// keeping.
     pub fn record(
         &self,
         key: &str,
@@ -72,7 +38,6 @@ impl<S: EventSink> CoalescingSink<S> {
         occurred_at: &str,
     ) -> EventCursor {
         if edge.is_flushable() {
-            // The pending state for this key is superseded by the edge.
             let mut pending = self.lock();
             pending.remove(key);
             drop(pending);
@@ -80,15 +45,9 @@ impl<S: EventSink> CoalescingSink<S> {
         }
         let mut pending = self.lock();
         pending.insert(key.to_string(), (kind, summary.to_string()));
-        // The cursor is consumed by the caller to track progress, so the intermediate
-        // event still gets a position. It is simply not written yet.
         self.inner.oldest()
     }
 
-    /// Write every pending state.
-    ///
-    /// Called at the end of a run, and by anything that needs the log to be complete
-    /// before it reads it.
     pub fn flush(&self, occurred_at: &str) -> usize {
         let entries: Vec<(String, (RuntimeEventKind, String))> = {
             let mut pending = self.lock();
@@ -101,12 +60,10 @@ impl<S: EventSink> CoalescingSink<S> {
         count
     }
 
-    /// The number of events waiting to be written.
     pub fn pending_count(&self) -> usize {
         self.lock().len()
     }
 
-    /// The inner sink.
     pub fn inner(&self) -> &S {
         &self.inner
     }
@@ -118,7 +75,6 @@ impl<S: EventSink> CoalescingSink<S> {
     }
 }
 
-/// A sink that records everything, for comparison and for tests.
 pub struct RecordingSink {
     events: Mutex<Vec<RuntimeEvent>>,
     sequence: std::sync::atomic::AtomicU64,
@@ -138,7 +94,6 @@ impl RecordingSink {
         }
     }
 
-    /// The events written so far.
     pub fn events(&self) -> Vec<RuntimeEvent> {
         self.events
             .lock()
@@ -146,7 +101,6 @@ impl RecordingSink {
             .clone()
     }
 
-    /// The number of events written.
     pub fn len(&self) -> usize {
         self.events
             .lock()
@@ -222,7 +176,6 @@ mod tests {
             Edge::Intermediate,
             "2026-10-20T00:00:00Z",
         );
-        // An intermediate state is not written.
         assert_eq!(sink.inner().len(), 0);
         assert_eq!(sink.pending_count(), 1);
     }
@@ -237,7 +190,6 @@ mod tests {
             Edge::Intermediate,
             "2026-10-20T00:00:00Z",
         );
-        // A non-flushable edge is held.
         sink.record(
             "call-2",
             RuntimeEventKind::ModelCalled,
@@ -302,7 +254,6 @@ mod tests {
             Edge::Intermediate,
             "2026-10-20T00:00:00Z",
         );
-        // One key, one pending state: the second replaced the first.
         assert_eq!(sink.pending_count(), 1);
         sink.flush("2026-10-20T00:01:00Z");
         let events = sink.inner().events();

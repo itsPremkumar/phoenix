@@ -1,13 +1,3 @@
-//! Settings forms (phoenix.settings).
-//!
-//! A plugin declares the fields its configuration has. The service resolves a
-//! value from three layers - schema default, composition base, user document -
-//! and hands a form to the UI. Every write validates the complete result and
-//! carries a revision, so a stale editor cannot overwrite a newer value.
-//!
-//! Secrets are double-guarded: a secret field never returns its value, only
-//! whether one is set.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -16,105 +6,70 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use thiserror::Error;
 
-/// The service name.
 pub const SETTINGS_SERVICE: &str = "settings.forms";
-/// Default maximum string length.
 pub const DEFAULT_MAX_LEN: usize = 512;
 
 fn default_max_len() -> usize {
     DEFAULT_MAX_LEN
 }
 
-/// The value family a field accepts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FieldKind {
-    /// A bounded string.
     String {
-        /// Maximum characters.
         #[serde(default = "default_max_len")]
         max_len: usize,
     },
-    /// A bounded integer.
     Integer {
-        /// Inclusive minimum.
         min: i64,
-        /// Inclusive maximum.
         max: i64,
     },
-    /// A boolean.
     Boolean,
-    /// One of a fixed set. The first value is the default when none is declared.
     Enum {
-        /// Allowed values.
         values: Vec<String>,
     },
-    /// A secret. Never returned by the form.
     Secret,
 }
 
-/// One configuration field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsField {
-    /// Stable key.
     pub key: String,
-    /// Display label.
     pub label: String,
-    /// Value family.
     pub kind: FieldKind,
-    /// Default value, or null when the field is secret.
     #[serde(default)]
     pub default: Value,
 }
 
-/// A plugin's configuration declaration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsSchema {
-    /// Namespace, usually the plugin id.
     pub namespace: String,
-    /// Fields in display order.
     pub fields: Vec<SettingsField>,
 }
 
-/// One resolved form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsForm {
-    /// Namespace.
     pub namespace: String,
-    /// Fully resolved values. Secret fields are masked.
     pub values: Value,
-    /// The user layer alone, for an editor to diff.
     pub overrides: Value,
-    /// Optimistic revision.
     pub revision: u64,
 }
 
-/// Why a settings operation failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SettingsError {
-    /// Two schemas claimed one namespace.
     #[error("settings namespace {0} is already registered")]
     DuplicateNamespace(String),
-    /// No schema owns that namespace.
     #[error("settings namespace {0} is not registered")]
     UnknownNamespace(String),
-    /// The key is not declared by the schema.
     #[error("settings key {0} is not declared")]
     UnknownKey(String),
-    /// The value does not fit the declared field.
     #[error("settings key {key} is invalid: {reason}")]
     InvalidValue {
-        /// Offending key.
         key: String,
-        /// What is wrong.
         reason: String,
     },
-    /// The editor's revision is stale.
     #[error("settings revision is stale: editor {expected}, current {actual}")]
     StaleRevision {
-        /// Revision the editor held.
         expected: u64,
-        /// Current revision.
         actual: u64,
     },
 }
@@ -127,19 +82,16 @@ struct Entry {
     revision: u64,
 }
 
-/// The service.
 #[derive(Debug, Default)]
 pub struct SettingsService {
     entries: Mutex<BTreeMap<String, Entry>>,
 }
 
 impl SettingsService {
-    /// Build an empty service.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Declare one namespace.
     pub fn register(&self, schema: SettingsSchema) -> Result<(), SettingsError> {
         validate_schema(&schema).map_err(|reason| SettingsError::InvalidValue {
             key: schema.namespace.clone(),
@@ -164,7 +116,6 @@ impl SettingsService {
         Ok(())
     }
 
-    /// Set the composition layer for one namespace.
     pub fn set_base(
         &self,
         namespace: &str,
@@ -183,7 +134,6 @@ impl SettingsService {
         Ok(())
     }
 
-    /// Resolve one namespace into a form.
     pub fn form(&self, namespace: &str) -> Result<SettingsForm, SettingsError> {
         let entries = self
             .entries
@@ -195,7 +145,6 @@ impl SettingsService {
         Ok(render(entry))
     }
 
-    /// Apply a partial user update.
     pub fn update(
         &self,
         namespace: &str,
@@ -218,7 +167,6 @@ impl SettingsService {
         Ok(render(entry))
     }
 
-    /// Reset to the inherited layers, then apply the supplied values.
     pub fn replace(
         &self,
         namespace: &str,
@@ -239,7 +187,6 @@ impl SettingsService {
         Ok(render(entry))
     }
 
-    /// Address one key without touching the rest.
     pub fn mutate(
         &self,
         namespace: &str,
@@ -252,7 +199,6 @@ impl SettingsService {
         self.update(namespace, &patch, expected_revision)
     }
 
-    /// The current revision.
     pub fn revision(&self, namespace: &str) -> Result<u64, SettingsError> {
         let entries = self
             .entries
@@ -389,17 +335,14 @@ fn render(entry: &Entry) -> SettingsForm {
     }
 }
 
-/// The plugin (phoenix.settings).
 pub struct SettingsPlugin {
     manifest: PluginManifest,
     service: std::sync::Arc<SettingsService>,
 }
 
 impl SettingsPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.settings";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "settings"));
@@ -416,7 +359,6 @@ impl SettingsPlugin {
         }
     }
 
-    /// The shared service.
     pub fn service(&self) -> std::sync::Arc<SettingsService> {
         self.service.clone()
     }

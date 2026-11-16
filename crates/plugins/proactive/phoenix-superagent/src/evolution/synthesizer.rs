@@ -1,8 +1,3 @@
-//! Autonomous Skill Synthesizer & Prompt Optimizer.
-//!
-//! Converts recurring successful tool call sequences and friction resolutions into
-//! persistent, reusable Skill definitions (`SKILL.md`) and optimized prompt directives.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +15,6 @@ pub struct SynthesizedSkill {
 pub struct SkillSynthesizer;
 
 impl SkillSynthesizer {
-    /// Generates a structured SKILL.md specification from an observed resolution pattern.
     pub fn synthesize_skill(
         name: &str,
         description: &str,

@@ -1,5 +1,3 @@
-//! HTTP-level ownership/RBAC regressions for exact tool decisions and continuation.
-
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
@@ -172,8 +170,6 @@ async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decis
     );
     let (viewer_cookie, viewer_id) = login(&app, "viewer@fixture.test").await;
     let viewer = repositories.scoped_to(&viewer_id);
-    // Represents a call owned before a role downgrade. Ownership alone must not
-    // grant execution privileges to the viewer's retained session.
     let (approval, run) = parked(&viewer).await;
     for (path, body) in [
         (
@@ -342,7 +338,6 @@ async fn transcript_results_keep_call_identity_and_use_only_owner_scoped_matchin
                 .await
                 .unwrap();
         } else {
-            // Another run's success under the same call ID must not supply this verdict.
             scoped
                 .tool_ledger
                 .begin_tool_invocation(

@@ -1,5 +1,3 @@
-//! Owner-scoped transcript search and session discovery repository contract.
-
 use crate::{SearchQuery, SearchResults};
 use async_trait::async_trait;
 use phoenix_core::Result;

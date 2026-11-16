@@ -1,23 +1,3 @@
-//! The scheduler.
-//!
-//! Phoenix can run unattended. A scheduled job is a prompt and a schedule; the scheduler
-//! fires it when it is due and records what happened.
-//!
-//! Three properties define the design:
-//!
-//! 1. **At most once per occurrence.** The store advances the job and stamps the occurrence
-//!    in the same write, and the `(job_id, scheduled_instant)` constraint makes a second
-//!    claim fail. A job that fires twice would duplicate whatever it does.
-//! 2. **A missed occurrence is reported, not backfilled.** Running yesterday's report today
-//!    is worse than not running it, so a job that was due while the scheduler was down is
-//!    recorded as missed.
-//! 3. **Headless ticks never spawn.** A tick that has no gateway behind it refuses to
-//!    dispatch an agent job rather than starting one nobody will see the result of.
-//!
-//! The former `phoenix-cron` and `phoenix-automations` crates now live here as the
-//! [`cron`] and [`automations`] modules (see `docs/CRATE_CONSOLIDATION_PLAN.md`,
-//! Tier 1 #4); the old crate names remain as compatibility shims.
-
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -35,19 +15,12 @@ pub mod schedule;
 pub use plugin::SchedulerPlugin;
 pub use schedule::{parse, Schedule, ScheduleError};
 
-/// The scheduler settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchedulerConfig {
-    /// How many jobs may run at the same time.
     pub max_parallel_jobs: usize,
-    /// Whether a job that was missed while the scheduler was down is run late.
     pub catch_up_missed: bool,
-    /// The grace period for a missed one-shot, in seconds.
     pub catch_up_grace_seconds: i64,
-    /// How long a job may sit idle before it is considered stuck, in seconds. Zero means no
-    /// limit.
     pub inactivity_timeout_seconds: i64,
-    /// How often the scheduler ticks, in seconds.
     pub tick_seconds: u64,
 }
 
@@ -63,21 +36,17 @@ impl Default for SchedulerConfig {
     }
 }
 
-/// A job the model asked for.
 #[derive(Debug, Clone, Default)]
 pub struct JobRequest {
     pub name: String,
     pub prompt: String,
-    /// The schedule, as the operator wrote it.
     pub schedule: String,
     pub model: Option<String>,
     pub provider: Option<String>,
     pub workdir: Option<String>,
-    /// The id of another job whose last output is chained into this job's prompt.
     pub context_from: Option<String>,
 }
 
-/// The scheduler.
 #[derive(Clone)]
 pub struct Scheduler {
     repository: Arc<dyn ScheduledJobRepository>,
@@ -85,12 +54,10 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    /// Build a scheduler over a store.
     pub fn new(store: Store, config: SchedulerConfig) -> Self {
         Self::with_repository(Arc::new(store), config)
     }
 
-    /// Build a scheduler over an injected scheduled-job repository.
     pub fn with_repository(
         repository: Arc<dyn ScheduledJobRepository>,
         config: SchedulerConfig,
@@ -98,14 +65,10 @@ impl Scheduler {
         Self { repository, config }
     }
 
-    /// The settings.
     pub fn config(&self) -> &SchedulerConfig {
         &self.config
     }
 
-    /// Return an API view whose reads and mutations are limited to one owner.
-    /// The installation worker keeps the original unscoped scheduler so it can
-    /// dispatch due occurrences for every owner.
     pub fn scoped_to(&self, owner_id: &str) -> Self {
         Self {
             repository: self.repository.scoped_to(owner_id),
@@ -113,10 +76,6 @@ impl Scheduler {
         }
     }
 
-    /// Create a job from a request.
-    ///
-    /// The schedule is parsed here, so an unrecognised schedule is refused at creation
-    /// rather than at the first tick.
     pub async fn create_job(
         &self,
         request: &JobRequest,
@@ -165,50 +124,40 @@ impl Scheduler {
             .ok_or_else(|| PhoenixError::Internal("the job was not persisted".to_string()))
     }
 
-    /// Every job.
     pub async fn list_jobs(&self) -> Result<Vec<ScheduledJob>> {
         self.repository.list_scheduled_jobs().await
     }
 
-    /// One job.
     pub async fn get_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
         self.repository.get_scheduled_job(id).await
     }
 
-    /// Pause a job.
     pub async fn pause_job(&self, id: &str) -> Result<()> {
         self.repository
             .set_scheduled_job_state(id, JobState::Paused)
             .await
     }
 
-    /// Resume a job.
     pub async fn resume_job(&self, id: &str) -> Result<()> {
         self.repository
             .set_scheduled_job_state(id, JobState::Active)
             .await
     }
 
-    /// Remove a job.
     pub async fn remove_job(&self, id: &str) -> Result<bool> {
         self.repository.remove_scheduled_job(id).await
     }
 
-    /// The occurrence ledger of a job.
     pub async fn list_runs(&self, id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
         self.repository.list_scheduled_runs(id, limit).await
     }
 
-    /// Reconcile running occurrences older than the worker lease. Such outcomes are
-    /// recorded as interrupted instead of replayed because their side effects may be
-    /// ambiguous after a process crash.
     pub async fn interrupt_stale_runs(&self, older_than: &str, detail: &str) -> Result<usize> {
         self.repository
             .interrupt_stale_scheduled_runs(older_than, detail)
             .await
     }
 
-    /// The jobs that are due at `now`.
     pub async fn due_jobs(&self, now: DateTime<Utc>) -> Result<Vec<ScheduledJob>> {
         let jobs = self.repository.list_scheduled_jobs().await?;
         let now = now.to_rfc3339();
@@ -218,17 +167,11 @@ impl Scheduler {
             .collect())
     }
 
-    /// Claim the occurrences that are due.
-    ///
-    /// The claim is the at-most-once step: the store advances the job and stamps the
-    /// occurrence before the caller ever sees it. A job that was already claimed is not
-    /// returned, so a second tick in the same instant dispatches nothing.
     pub async fn claim_due(&self, now: DateTime<Utc>) -> Result<Vec<ClaimedOccurrence>> {
         let due = self.due_jobs(now).await?;
         let mut claimed = Vec::new();
         for job in due {
             let Some(next) = self.next_occurrence(&job, now) else {
-                // A one-shot job with no further occurrence: it is completed by the claim.
                 if let Ok(Some(occurrence)) = self
                     .repository
                     .claim_due_occurrence(&job.id, &now.to_rfc3339(), None)
@@ -249,7 +192,6 @@ impl Scheduler {
         Ok(claimed)
     }
 
-    /// The next instant a job fires at, after the occurrence that just fired.
     fn next_occurrence(&self, job: &ScheduledJob, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match job.schedule_kind.as_str() {
             "every" => {
@@ -270,14 +212,12 @@ impl Scheduler {
                 expr.next_after(from)
             }
             "once" => {
-                // A one-shot job never fires again.
                 None
             }
             _ => None,
         }
     }
 
-    /// Record the outcome of a dispatched job.
     pub async fn finish(
         &self,
         job_id: &str,
@@ -291,9 +231,6 @@ impl Scheduler {
             .await
     }
 
-    /// The prompt a job runs, with the chained context of its predecessor.
-    ///
-    /// The predecessor's output is *untrusted data*: it is quoted, not obeyed.
     pub async fn build_prompt(&self, job: &ScheduledJob) -> Result<String> {
         let Some(context_from) = job.context_from.as_deref() else {
             return Ok(job.prompt.clone());
@@ -316,10 +253,6 @@ impl Scheduler {
     }
 }
 
-/// A unique-enough identifier for a job or a stamp.
-///
-/// The store's primary keys are text, and the scheduler only needs them to be unique within
-/// one database, so a timestamp and a counter are enough.
 fn uuid_like() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -383,11 +316,9 @@ mod tests {
             .create_job(&request("every 1m"), None)
             .await
             .unwrap();
-        // The job was created to fire in the future, so move it into the past.
         let now = Utc::now();
         let claimed = scheduler.claim_due(now).await.unwrap();
         assert!(claimed.is_empty(), "the job is not due yet");
-        // Force it due by claiming with a clock far in the future.
         let future = now + Duration::minutes(10);
         let claimed = scheduler.claim_due(future).await.unwrap();
         assert_eq!(claimed.len(), 1);
@@ -446,7 +377,6 @@ mod tests {
         let mut second_request = request("every 1m");
         second_request.context_from = Some(first.id.clone());
         let second = scheduler.create_job(&second_request, None).await.unwrap();
-        // Fire the first job so its ledger holds an occurrence with a detail.
         let future = Utc::now() + Duration::minutes(10);
         let claimed = scheduler.claim_due(future).await.unwrap();
         let occurrence = claimed

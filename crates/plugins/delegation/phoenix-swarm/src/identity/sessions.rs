@@ -1,11 +1,3 @@
-//! Worker session lifecycle: registration, heartbeats, reconnect, staleness sweep, and
-//! operator-initiated draining.
-//!
-//! A session is the liveness counterpart to a [`Credential`]. Where a credential proves
-//! *who* a worker is for a bounded window, a session tracks *that it is still alive* and
-//! carries the [`FencingToken`] the worker must stamp on every write. Reconnecting mints a
-//! fresh, higher fence so any late write from the previous connection is rejected.
-
 use uuid::Uuid;
 
 use crate::error::{Result, SwarmError};
@@ -15,12 +7,6 @@ use crate::types::*;
 use super::{add_secs_rfc3339, IdentityService};
 
 impl IdentityService {
-    /// Register a new worker session for `swarm_id`.
-    ///
-    /// Enforces `config.worker_capacity`: if the swarm already has that many active
-    /// sessions, returns [`SwarmError::PolicyDenied`]. The session starts in `Registered`
-    /// with fence `FencingToken(0)` and a freshly minted `reconnect_token`. Persisted and
-    /// announced with a `WorkerRegistered` event.
     pub async fn register_session(
         &self,
         owner_id: &str,
@@ -66,9 +52,6 @@ impl IdentityService {
         Ok(session)
     }
 
-    /// Record a heartbeat for `session_id`, advancing `last_heartbeat` and marking the
-    /// session `Active` (or `Idle` if it has been quiet beyond three heartbeat intervals).
-    /// Persisted with a `Heartbeat` event.
     pub async fn heartbeat(&self, session_id: &str, now: &str) -> Result<WorkerSession> {
         let mut session = self
             .store
@@ -102,12 +85,6 @@ impl IdentityService {
         Ok(session)
     }
 
-    /// Reconnect a worker using a previously issued `reconnect_token`.
-    ///
-    /// The old session is revoked (status `Revoked`) and a *new* session is created for the
-    /// same worker with its fence bumped by one. Any write the old connection still tries
-    /// to make will carry the now-stale, lower fence and be rejected. Returns the new
-    /// session.
     pub async fn reconnect(&self, reconnect_token: &str, now: &str) -> Result<WorkerSession> {
         let old = self
             .store
@@ -137,9 +114,6 @@ impl IdentityService {
         Ok(new_session)
     }
 
-    /// Sweep `swarm_id` for sessions whose last heartbeat is older than
-    /// `config.session_timeout_secs` and mark them `Disconnected`. Emits a
-    /// `WorkerDisconnected` event per transition. Returns the affected sessions.
     pub async fn disconnect_stale(&self, swarm_id: &str, now: &str) -> Result<Vec<WorkerSession>> {
         let mut changed = Vec::new();
         let sessions = self.store.active_sessions(swarm_id).await?;
@@ -165,8 +139,6 @@ impl IdentityService {
         Ok(changed)
     }
 
-    /// Operator control: set a session to `Draining` so it receives no new leases. Audited
-    /// via a `RecoveryAction` event carrying `reason`.
     pub async fn drain_session(
         &self,
         session_id: &str,

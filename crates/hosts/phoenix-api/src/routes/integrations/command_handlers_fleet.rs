@@ -1,10 +1,3 @@
-//! Fleet slash commands: bots, kanban board, rooms, projects, company,
-//! workspace files, tools/permissions, and the evolution pipeline.
-//!
-//! Every handler delegates to the same canonical stores and routes the HTTP
-//! surface uses — no second store, no governance bypass. Responses keep the
-//! Alpha contract (`status`/`command`/`output`/`data`).
-
 use std::path::PathBuf;
 
 use axum::response::{IntoResponse, Response};
@@ -17,7 +10,6 @@ use crate::AppState;
 
 use super::command_handlers::{failure, success};
 
-/// The catalog entries this module serves.
 pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
     use phoenix_memory::brain::{Command, CommandAction, CommandCatalog};
     let system = |name: &str, description: &str, aliases: &[&str]| Command {
@@ -40,7 +32,6 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
     };
     CommandCatalog {
         commands: vec![
-            // ── fleet / bots ──
             system("bots", "Fleet roster: state, unread counts, latest message per bot.", &["bot list"]),
             system("bot:create", "Forge a bot (transactional: name, role).", &["bot create"]),
             system("bot:pause", "Pause a bot by name; it stops taking work.", &["bot pause"]),
@@ -53,7 +44,6 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
             system("fleet:health", "Fleet health overview (active, paused, stale, dead).", &["fleet health"]),
             system("fleet:pause", "Engage the fleet kill switch.", &["fleet pause"]),
             system("fleet:resume", "Release the fleet kill switch so bots resume taking work.", &["fleet resume"]),
-            // ── board / kanban ──
             system("board", "Board metrics and column counts.", &[]),
             system("card:create", "Create a kanban card on a board.", &["card new"]),
             system("card:move", "Move a card to another column with an audit note.", &[]),
@@ -63,7 +53,6 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
             system("recurring:list", "List recurring card definitions and due state.", &[]),
             system("recurring:set", "Define a recurring card (title + trigger).", &[]),
             system("recurring:instantiate", "Instantiate a due recurring card now.", &[]),
-            // ── rooms / messages ──
             system("rooms", "List rooms with unread counts.", &[]),
             system("room:create", "Create a room (optionally with initial members).", &[]),
             system("say", "Post a message to a room.", &[]),
@@ -71,7 +60,6 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
             system("poll", "Create a room poll.", &[]),
             system("pin", "Pin a message and record a durable link.", &[]),
             system("routemode", "Set room routing: lead, everyone, auto, broadcast.", &[]),
-            // ── projects / workspace files ──
             system("projects", "List projects with bound folder and company.", &["project list"]),
             prompt(
                 "project:create",
@@ -87,25 +75,21 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
                 "Record a milestone decision. Summarize the milestone title, scope, acceptance criteria, and any risks or dependencies before recording it.",
                 &[],
             ),
-            // ── company ──
             system("company", "Company overview: charter, headcount, open work.", &["company list"]),
             system("company:tick", "Run one governance loop tick.", &["company tick"]),
             system("hire", "Hire a bot into a company.", &[]),
             system("work", "Create a company work item.", &[]),
-            // ── sessions / context (V2 parity) ──
             system("resume", "List past conversation threads or resume one by id.", &[]),
             system("undo", "Revert the last turn in the current thread.", &[]),
             system("export", "Export the current thread transcript (markdown, json, or html).", &[]),
             system("context", "Token budget breakdown for the current thread (system, prompt, history, tools).", &[]),
             system("clear", "Clear the visible thread while preserving durable history.", &[]),
-            // ── tools / permissions / config ──
             system("tools", "Registered tools per bot/session with enable state.", &[]),
             system("tools:off", "Disable a tool (capability scope).", &[]),
             system("permissions", "Current approval policy and pending approvals.", &[]),
             system("permissions:auto", "Set the autonomy tier (T0–T4).", &[]),
             system("config", "Effective configuration summary.", &[]),
             system("mcp", "MCP server connections and tools.", &[]),
-            // ── evolution ──
             system("evolve", "Draft an evolution proposal for a bot (from chat context).", &[]),
             system("evolution", "A bot's proposal ledger + soul revision timeline.", &["evolution ledger"]),
             prompt(
@@ -114,7 +98,6 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
                 "Run a memory consolidation pass: review recent conversations and episodic memories, extract durable facts and decisions, resolve contradictions, and propose what to retain or archive.",
                 &[],
             ),
-            // ── V2 upgrades to built-in commands ──
             system("cost", "Report token and cost usage from the durable usage ledger, with per-bot breakdown.", &[]),
             system("review", "Gather the pending git diff natively and review it as an agent turn.", &[]),
             system("model", "Show configured models and active model, or switch the session model.", &[]),
@@ -123,20 +106,16 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
     }
 }
 
-/// Whether this name is a fleet system command.
 pub(crate) fn has_fleet_name(name: &str) -> bool {
     fleet_catalog().commands.iter().any(|command| {
         command.name == name && command.action == phoenix_memory::brain::CommandAction::System
     })
 }
 
-/// Whether this catalog command is served by the fleet module.
 pub(crate) fn has_fleet_handler(command: &phoenix_memory::brain::Command) -> bool {
     has_fleet_name(&command.name)
 }
 
-/// Two-token family resolution for the fleet families. Returns the canonical
-/// name and remaining arguments, mirroring `family_remapping`'s contract.
 pub(crate) fn fleet_remapping(family: &str, arguments: &str) -> Option<(&'static str, String)> {
     let verb = arguments
         .split_whitespace()
@@ -237,8 +216,6 @@ fn fail(command: &str, output: String, data: Value) -> Response {
     }
 }
 
-/// Execute a fleet command. The caller has authenticated the principal and
-/// enforced `Threads:Execute`; handlers scope durable state to `owner`.
 pub(crate) async fn execute_fleet(
     state: &AppState,
     principal: &Principal,
@@ -262,9 +239,6 @@ pub(crate) async fn execute_fleet(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    // The bot this command arrived for. In Bot Mode the channel is bound to a
-    // bot, and a card raised there is that bot's work — so the card is owned
-    // by it instead of floating unassigned on the board.
     let bot_name = context
         .and_then(|value| value.get("bot_name"))
         .and_then(Value::as_str)
@@ -272,7 +246,6 @@ pub(crate) async fn execute_fleet(
         .filter(|name| !name.is_empty());
 
     let response = match name {
-        // ── fleet / bots ────────────────────────────────────────────────────
         "bots" => fleet_bots(state).await,
         "bot:create" => bot_create(state, &owner, arguments).await,
         "bot:pause" => bot_pause_resume(state, first, true).await,
@@ -285,7 +258,6 @@ pub(crate) async fn execute_fleet(
         "fleet:health" => fleet_health(state).await,
         "fleet:pause" => fleet_pause(state, arguments).await,
         "fleet:resume" => fleet_resume(state).await,
-        // ── board / kanban ──────────────────────────────────────────────────
         "board" => board_metrics(state).await,
         "card:create" => card_create(state, arguments, bot_name).await,
         "card:move" => card_move(state, arguments, "in_progress", false).await,
@@ -295,7 +267,6 @@ pub(crate) async fn execute_fleet(
         "recurring:list" => recurring_list(state).await,
         "recurring:set" => recurring_set(state, arguments).await,
         "recurring:instantiate" => recurring_instantiate(state, first).await,
-        // ── rooms / messages ────────────────────────────────────────────────
         "rooms" => rooms(state).await,
         "room:create" => room_create(state, arguments).await,
         "say" => say(state, arguments, context).await,
@@ -303,32 +274,26 @@ pub(crate) async fn execute_fleet(
         "poll" => poll(state, arguments, &thread_id).await,
         "pin" => pin(state, arguments, &thread_id).await,
         "routemode" => routemode(state, first, &rest).await,
-        // ── projects / files ────────────────────────────────────────────────
         "projects" => projects(state, &owner).await,
         "project:bind" => project_bind(state, &owner, arguments).await,
         "files" => files(state, first).await,
-        // ── company ─────────────────────────────────────────────────────────
         "company" => company_overview(state, &owner, first).await,
         "company:tick" => company_tick(state, &owner, first).await,
         "hire" => hire(state, arguments).await,
         "work" => work(state, &owner, arguments).await,
-        // ── sessions / context ──────────────────────────────────────────────
         "resume" => resume_session(state, &owner, first).await,
         "undo" => undo_session(state, &owner, &thread_id).await,
         "export" => export_session(state, &owner, &thread_id, first).await,
         "context" => context_budget(state, &owner, &thread_id).await,
         "clear" => clear_session(state, &owner, &thread_id).await,
-        // ── tools / permissions / config ────────────────────────────────────
         "tools" => tools(state, principal, first).await,
         "tools:off" => tools_off(state, principal, arguments).await,
         "permissions" => permissions(state, &owner).await,
         "permissions:auto" => permissions_auto(state, &owner, first).await,
         "config" => config_summary(state).await,
         "mcp" => mcp(state, principal).await,
-        // ── evolution ───────────────────────────────────────────────────────
         "evolve" => evolve(state, first, context).await,
         "evolution" => evolution(state, first).await,
-        // ── V2 upgrades ─────────────────────────────────────────────────────
         "cost" => cost_report(state, &owner).await,
         "review" => review_diff(state, &owner, arguments, &thread_id).await,
         "model" => model_cmd(state, arguments, &thread_id).await,
@@ -345,8 +310,6 @@ fn take_name(arguments: &str) -> Option<String> {
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
 }
-
-// ── fleet / bots ───────────────────────────────────────────────────────────
 
 async fn fleet_bots(state: &AppState) -> Response {
     let bots = state.store.list_bots(None, None, 500).await.unwrap_or_default();
@@ -679,8 +642,6 @@ async fn fleet_resume(state: &AppState) -> Response {
     }
 }
 
-// ── board / kanban ─────────────────────────────────────────────────────────
-
 use phoenix_storage_surrealdb::TaskRepository as _;
 
 fn task_row_json(row: &phoenix_storage_surrealdb::store::TaskRow, now: chrono::DateTime<chrono::Utc>) -> Value {
@@ -708,10 +669,6 @@ fn task_row_json(row: &phoenix_storage_surrealdb::store::TaskRow, now: chrono::D
     })
 }
 
-/// A task row, as the card the board shows.
-///
-/// The durable row is not a serde type, so a card is projected field by field
-/// rather than serialized whole.
 fn task_row_card_json(row: &phoenix_storage_surrealdb::store::TaskRow) -> Value {
     json!({
         "id": row.id,
@@ -732,7 +689,6 @@ fn task_row_card_json(row: &phoenix_storage_surrealdb::store::TaskRow) -> Value 
     })
 }
 
-/// A bot's routine, as the command reports it.
 fn routine_json(routine: &phoenix_storage_surrealdb::BotRoutineRow) -> Value {
     json!({
         "id": routine.id,
@@ -764,11 +720,6 @@ async fn board_metrics(state: &AppState) -> Response {
     )
 }
 
-/// Create a card on the default board.
-///
-/// `assignee` is the bot the card is being raised for — the channel-bound bot
-/// in the Bot Mode path, so a card raised from a chat is owned by the bot that
-/// will work it rather than left unowned.
 async fn card_create(state: &AppState, arguments: &str, assignee: Option<&str>) -> Response {
     let title = arguments.trim();
     if title.is_empty() {
@@ -1095,8 +1046,6 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
     }
 }
 
-// ── rooms / messages ───────────────────────────────────────────────────────
-
 async fn rooms(state: &AppState) -> Response {
     let groups = state.store.list_groups(None, 50).await.unwrap_or_default();
     let rows: Vec<Value> = groups
@@ -1343,8 +1292,6 @@ async fn routemode(state: &AppState, mode: Option<&str>, room: &str) -> Response
     }
 }
 
-// ── projects / files ───────────────────────────────────────────────────────
-
 async fn projects(state: &AppState, owner: &str) -> Response {
     use phoenix_storage_surrealdb::ProjectRepository as _;
     let project_repo = phoenix_storage_surrealdb::ProjectRepository::scoped_to(&state.store, owner);
@@ -1451,8 +1398,6 @@ async fn files(state: &AppState, path: Option<&str>) -> Response {
     }
 }
 
-// ── company ────────────────────────────────────────────────────────────────
-
 async fn company_overview(state: &AppState, owner: &str, slug: Option<&str>) -> Response {
     let Some(repository) = state.company_os() else {
         return fail("company", "no Company OS repository configured".into(), json!({}));
@@ -1474,7 +1419,6 @@ async fn company_overview(state: &AppState, owner: &str, slug: Option<&str>) -> 
                 "archetype": doc.archetype,
                 "state": doc.state,
                 "charter": doc.charter,
-                // A company's departments are its org units.
                 "departments": doc.units.len(),
                 "roles": doc.roles.len(),
             }),
@@ -1514,8 +1458,6 @@ async fn hire(state: &AppState, arguments: &str) -> Response {
     let Some(bot) = tokens.next() else {
         return fail("hire", "usage: /hire <company> <bot>".into(), json!({ "company": company }));
     };
-    // The hire plane is the Company OS employment route; route the operator
-    // there rather than duplicating its validation here.
     ok(
         "hire",
         format!("Hire via POST /api/companies/{company}/employees with {{\"handle\": \"{bot}\"}} — the employment plane owns the validation"),
@@ -1567,8 +1509,6 @@ async fn work(state: &AppState, owner: &str, arguments: &str) -> Response {
         Err(error) => fail("work", error.to_string(), json!({ "title": title })),
     }
 }
-
-// ── sessions / context ─────────────────────────────────────────────────────
 
 fn conv_repo(
     state: &AppState,
@@ -1838,8 +1778,6 @@ async fn clear_session(state: &AppState, owner: &str, thread_raw: &str) -> Respo
     }
 }
 
-// ── tools / permissions / config ───────────────────────────────────────────
-
 async fn tools(state: &AppState, _principal: &Principal, filter: Option<&str>) -> Response {
     let all = phoenix_tools::router::tools_json(&state.tools);
     let visible = phoenix_tools::router::visible_tools_json(&state.tools);
@@ -1983,8 +1921,6 @@ async fn mcp(state: &AppState, principal: &Principal) -> Response {
     )
 }
 
-// ── evolution ──────────────────────────────────────────────────────────────
-
 async fn evolve(state: &AppState, name: Option<&str>, context: Option<&Value>) -> Response {
     let resolved_name = name
         .map(str::to_string)
@@ -2055,8 +1991,6 @@ async fn evolution(state: &AppState, name: Option<&str>) -> Response {
         }),
     )
 }
-
-// ── V2 upgrades to built-in commands ───────────────────────────────────────
 
 async fn cost_report(state: &AppState, owner: &str) -> Response {
     use phoenix_storage_surrealdb::UsageRepository as _;

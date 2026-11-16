@@ -1,9 +1,3 @@
-//! `phoenix failures` — the taxonomy of why a node's work stopped.
-//!
-//! A run that fails says what happened in a free-form message. The taxonomy adds the class
-//! and the rule that produced it, so an operator can see whether the work may be tried
-//! again, whether a human has to look at it, and how the class was reached.
-
 use anyhow::Result;
 use phoenix_core::NodeFailureClass;
 

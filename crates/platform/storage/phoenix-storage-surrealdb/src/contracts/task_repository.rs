@@ -1,5 +1,3 @@
-//! Owner-scoped task graphs, budgets, fenced leases, and verification contract.
-
 use crate::{
     GoalRow, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
     TaskEventRow, TaskGraphRow, TaskReviewDecision, TaskRoute, TaskRouteRow, TaskRow,
@@ -27,17 +25,10 @@ pub trait TaskRepository: Send + Sync {
         state: phoenix_core::GoalState,
     ) -> Result<()>;
     async fn list_tasks_by_goal(&self, goal_id: phoenix_core::GoalId) -> Result<Vec<TaskRow>>;
-    /// List the cards on a board.
-    ///
-    /// A board is a scope: `default`, `project:{id}` or `company:{id}`.
     async fn list_tasks_by_board(&self, board_id: &str, limit: usize) -> Result<Vec<TaskRow>>;
-    /// Remove a task, and with it its events and its dependencies.
     async fn delete_task(&self, id: &str) -> Result<bool>;
-    /// One task, by its record id.
     async fn get_task_by_record_id(&self, record_id: &str) -> Result<Option<TaskRow>>;
-    /// The owner's task events, newest first.
     async fn list_owner_task_events(&self, limit: usize) -> Result<Vec<TaskEventRow>>;
-    /// Record an event against a task.
     async fn append_task_event(&self, event: &TaskEventRow) -> Result<i64>;
     async fn list_tasks_by_state(
         &self,
@@ -105,7 +96,6 @@ pub trait TaskRepository: Send + Sync {
         lease_seconds: u64,
     ) -> Result<Option<String>>;
     async fn recover_expired_task_leases(&self) -> Result<usize>;
-    /// Return the state committed by the fenced failure transaction, not a later reread.
     async fn fail_task_claim(
         &self,
         task_id: TaskId,

@@ -1,24 +1,3 @@
-//! The plugin lifecycle adapters: how the subagent platform mounts as plugins.
-//!
-//! Three adapters, one pattern each — the same fail-closed register/
-//! pointer-equal-unregister discipline the delegation provider plugin uses:
-//!
-//! - **[`SubagentRuntimePlugin`]** — the platform itself: one plugin that
-//!   registers the runtime as a host service (`phoenix.subagents.runtime`) and
-//!   contributes the two tools. On deactivate it closes the runtime: live runs
-//!   are cancelled, records are sealed, and the tools disappear.
-//! - **Preset, role, strategy, planner, verifier and recovery contribution plugins** — third-party contributions: a
-//!   plugin wraps its presets/roles/strategies, registers them into the
-//!   runtime's registries on activate, and removes exactly its own entries on
-//!   deactivate. It can never replace the built-ins (the registries refuse a
-//!   duplicate name) and can never evict a later plugin with the same name
-//!   (unregister is pointer-equal).
-//!
-//! Every adapter declares its stable plugin id, category
-//! (`subagents/<subcategory>`), capabilities and requested permissions in its
-//! manifest; the host's grant machinery does the rest. A plugin cannot grant
-//! itself anything.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -41,7 +20,6 @@ use crate::SubagentRuntime;
 #[cfg(feature = "surreal")]
 use crate::{store::SubagentRunStore, surreal_store::SurrealSubagentStore};
 
-/// Build a manifest for one subagent plugin.
 fn manifest(
     id: String,
     subcategory: &str,
@@ -55,14 +33,12 @@ fn manifest(
     manifest
 }
 
-/// The platform plugin: runtime service + tools, one lifecycle.
 pub struct SubagentRuntimePlugin {
     manifest: PluginManifest,
     runtime: Arc<SubagentRuntime>,
 }
 
 impl SubagentRuntimePlugin {
-    /// The plugin over one constructed runtime.
     pub fn new(runtime: Arc<SubagentRuntime>) -> Self {
         Self {
             manifest: manifest(
@@ -82,7 +58,6 @@ impl SubagentRuntimePlugin {
         }
     }
 
-    /// The runtime the plugin mounts.
     pub fn runtime(&self) -> &Arc<SubagentRuntime> {
         &self.runtime
     }
@@ -95,9 +70,6 @@ impl PhoenixPlugin for SubagentRuntimePlugin {
     }
 
     fn validate_settings(&self, settings: &serde_json::Value) -> Result<(), String> {
-        // Plugin-owned settings are optional; validate supplied fields against
-        // the config the runtime was already built from, so a mismatch is a
-        // startup error rather than a silently ignored override.
         if settings.is_null() || settings.as_object().is_some_and(|object| object.is_empty()) {
             return Ok(());
         }
@@ -164,8 +136,6 @@ impl PhoenixPlugin for SubagentRuntimePlugin {
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        // Seal history: cancel live runs, close their records. The tools and
-        // service registrations are removed by the host's rollback.
         self.runtime
             .close(true)
             .await
@@ -174,18 +144,12 @@ impl PhoenixPlugin for SubagentRuntimePlugin {
     }
 }
 
-/// Typed host service for the shared subagent run store.
 #[cfg(feature = "surreal")]
 pub struct SubagentRunStoreService(pub Arc<dyn SubagentRunStore>);
 
-/// Typed host service for the same database's durable subagent event journal.
 #[cfg(feature = "surreal")]
 pub struct SubagentEventSinkService(pub Arc<dyn crate::events::EventSink>);
 
-/// The primary SurrealDB storage contribution for subagent history.
-///
-/// The caller supplies a store built from Phoenix's already-selected database handle;
-/// activation applies its namespaced schema and registers the same instance for consumers.
 #[cfg(feature = "surreal")]
 pub struct SurrealSubagentStorePlugin {
     manifest: PluginManifest,
@@ -308,18 +272,14 @@ mod surreal_store_plugin_tests {
     }
 }
 
-/// A third-party preset contribution as a plugin.
 pub struct SubagentPresetContributionPlugin {
     manifest: PluginManifest,
     presets: Vec<SubagentPresetSpec>,
-    /// The exact instances registered at activate, so deactivate removes
-    /// precisely what this plugin installed.
     registered: Vec<Arc<SubagentPresetSpec>>,
     runtime: Arc<SubagentRuntime>,
 }
 
 impl SubagentPresetContributionPlugin {
-    /// A plugin contributing named presets.
     pub fn new(
         provider_name: impl Into<String>,
         presets: Vec<SubagentPresetSpec>,
@@ -346,7 +306,6 @@ impl SubagentPresetContributionPlugin {
         })
     }
 
-    /// The presets the plugin contributes.
     pub fn presets(&self) -> &[SubagentPresetSpec] {
         &self.presets
     }
@@ -379,8 +338,6 @@ impl PhoenixPlugin for SubagentPresetContributionPlugin {
         let mut installed: Vec<Arc<SubagentPresetSpec>> = Vec::new();
         for preset in &self.registered {
             if let Err(error) = registry.register_plugin(preset.clone()) {
-                // Activation is atomic from the host's point of view. A later conflict
-                // must not leave earlier entries from this contribution installed.
                 for registered in installed.into_iter().rev() {
                     registry.unregister_plugin(&registered.id, &registered);
                 }
@@ -403,7 +360,6 @@ impl PhoenixPlugin for SubagentPresetContributionPlugin {
     }
 }
 
-/// A third-party role contribution as a plugin.
 pub struct SubagentRoleContributionPlugin {
     manifest: PluginManifest,
     roles: Vec<RoleSpec>,
@@ -412,7 +368,6 @@ pub struct SubagentRoleContributionPlugin {
 }
 
 impl SubagentRoleContributionPlugin {
-    /// A plugin contributing named roles.
     pub fn new(
         provider_name: impl Into<String>,
         roles: Vec<RoleSpec>,
@@ -465,7 +420,6 @@ impl PhoenixPlugin for SubagentRoleContributionPlugin {
     }
 }
 
-/// A third-party strategy contribution as a plugin.
 pub struct SubagentStrategyContributionPlugin {
     manifest: PluginManifest,
     strategies: Vec<Arc<Box<dyn DelegationStrategy>>>,
@@ -473,7 +427,6 @@ pub struct SubagentStrategyContributionPlugin {
 }
 
 impl SubagentStrategyContributionPlugin {
-    /// A plugin contributing named strategies.
     pub fn new(
         provider_name: impl Into<String>,
         strategies: Vec<Box<dyn DelegationStrategy>>,
@@ -531,11 +484,6 @@ impl PhoenixPlugin for SubagentStrategyContributionPlugin {
     }
 }
 
-/// A lifecycle-managed workflow pattern contribution plugin. The plugin wraps a
-/// set of advanced [`WorkflowPattern`]s (built from [`crate::advanced::SubagentMode`]
-/// selection or supplied directly) and registers them into the runtime's
-/// workflow pattern registry on activate, removing exactly its own entries on
-/// deactivate via the registry's pointer-equal unregister.
 pub struct SubagentWorkflowContributionPlugin {
     manifest: PluginManifest,
     patterns: Vec<Arc<Box<dyn WorkflowPattern>>>,
@@ -543,7 +491,6 @@ pub struct SubagentWorkflowContributionPlugin {
 }
 
 impl SubagentWorkflowContributionPlugin {
-    /// A plugin contributing the advanced patterns enabled by a mode selection.
     pub fn from_modes(
         provider_name: impl Into<String>,
         modes: &[crate::advanced::SubagentMode],
@@ -556,7 +503,6 @@ impl SubagentWorkflowContributionPlugin {
         )
     }
 
-    /// A plugin contributing a fixed set of workflow patterns.
     pub fn new(
         provider_name: impl Into<String>,
         patterns: Vec<Box<dyn WorkflowPattern>>,
@@ -611,9 +557,6 @@ impl PhoenixPlugin for SubagentWorkflowContributionPlugin {
     }
 }
 
-/// A lifecycle-managed planner plugin. The planner is the exact implementation
-/// used by `spawn_planned`; deactivation restores the prior planner only when
-/// this contribution is still selected.
 pub struct SubagentPlannerContributionPlugin {
     manifest: PluginManifest,
     planner: Arc<dyn SubagentPlanner>,
@@ -685,9 +628,6 @@ impl PhoenixPlugin for SubagentPlannerContributionPlugin {
     }
 }
 
-/// A recovery policy contribution. The runtime calls this implementation from
-/// `recover`; it is not a catalog-only marker. Deactivation restores the
-/// previous policy only while this exact instance remains selected.
 pub struct SubagentRecoveryContributionPlugin {
     manifest: PluginManifest,
     recovery: Arc<dyn SubagentRecovery>,
@@ -756,8 +696,6 @@ impl PhoenixPlugin for SubagentRecoveryContributionPlugin {
     }
 }
 
-/// An additive verifier plugin. It appends to the active verifier chain, so
-/// activating an extension never silently removes existing verification.
 pub struct SubagentVerifierContributionPlugin {
     manifest: PluginManifest,
     verifier: Arc<dyn SubagentVerifier>,
@@ -765,7 +703,6 @@ pub struct SubagentVerifierContributionPlugin {
     active: std::sync::Mutex<Option<(Arc<VerifierChain>, Arc<VerifierChain>)>>,
 }
 
-/// A lifecycle-managed durable result collector contribution.
 pub struct SubagentCollectorContributionPlugin {
     manifest: PluginManifest,
     collector: Arc<dyn SubagentResultCollector>,
@@ -773,7 +710,6 @@ pub struct SubagentCollectorContributionPlugin {
     previous: std::sync::Mutex<Option<Arc<dyn SubagentResultCollector>>>,
 }
 
-/// Lifecycle-managed child executor contribution.
 pub struct SubagentExecutorContributionPlugin {
     manifest: PluginManifest,
     executor: Arc<dyn SubagentExecutor>,
@@ -801,7 +737,6 @@ impl SubagentExecutorContributionPlugin {
         }
     }
 
-    /// Require another plugin to be active before this executor is installed.
     pub fn depends_on(mut self, plugin_id: impl Into<String>) -> Self {
         self.manifest.dependencies.push(plugin_id.into());
         self
@@ -878,7 +813,6 @@ impl SubagentCollectorContributionPlugin {
         }
     }
 
-    /// Require another plugin to be active before this collector is installed.
     pub fn depends_on(mut self, plugin_id: impl Into<String>) -> Self {
         self.manifest.dependencies.push(plugin_id.into());
         self
@@ -1005,10 +939,8 @@ impl PhoenixPlugin for SubagentVerifierContributionPlugin {
     }
 }
 
-/// The stable prefix every contribution plugin's id starts with.
 pub const CONTRIBUTION_PREFIX: &str = "phoenix.subagents.providers";
 
-/// A contribution name becomes a slug: lowercase, `_` for `-`.
 fn slugify(name: &str) -> String {
     let spaced = name
         .trim()
@@ -1029,7 +961,6 @@ fn slugify(name: &str) -> String {
     }
 }
 
-/// Validate one contributed preset before it can activate.
 fn validate_preset(preset: &SubagentPresetSpec) -> Result<(), SubagentError> {
     if preset.id.trim().is_empty() {
         return Err(SubagentError::InvalidRequest(
@@ -1438,8 +1369,6 @@ mod tests {
         let contribution = SubagentStrategyContributionPlugin::new(
             "atomic-strategies",
             vec![
-                // The first entry installs; the second conflicts with a
-                // built-in, so activation fails and the first is rolled back.
                 Box::new(crate::strategy::TestOnlyStrategy {
                     name: "plugin_extra_strategy",
                 }),
@@ -1457,7 +1386,6 @@ mod tests {
             .is_err());
         let names = runtime.strategies().names();
         assert!(!names.contains(&"plugin_extra_strategy".to_string()));
-        // The built-in is untouched: a contribution can never evict it.
         assert!(names.contains(&"delegate".to_string()));
         assert!(names.contains(&"spawn".to_string()));
     }

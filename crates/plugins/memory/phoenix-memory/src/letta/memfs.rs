@@ -1,68 +1,3 @@
-//! MemFS: the memory filesystem.
-//!
-//! Phoenix's agent memory is a *record store*: a typed, scored, decaying collection
-//! of things the agent learned. MemFS is the other half — a **filesystem** the agent
-//! reads and writes with ordinary file tools, where a memory is a Markdown file with
-//! a name and a description, and where the shape of the memory is something the
-//! agent can see and rearrange.
-//!
-//! # The layout
-//!
-//! ```text
-//! $MEMORY_DIR/
-//! ├── MEMORY.md              the index: what is in here and where
-//! ├── persona.md             a block: who I am
-//! ├── human.md               a block: who I work for
-//! ├── reference/
-//! │   ├── MEMORY.md          the index for this directory
-//! │   └── project-notes.md   a memory that is not always in context
-//! └── skills/
-//!     └── my-skill/SKILL.md  a skill, versioned with the memory
-//! ```
-//!
-//! Three rules give the layout its meaning.
-//!
-//! **Files at the root are in context.** A Markdown file at the root of the memory
-//! directory is loaded into the system prompt on every turn. It is the agent's
-//! standing context, and it costs tokens on every turn, so it is deliberately small.
-//!
-//! **A directory with its own `MEMORY.md` is out of context.** Deeper material —
-//! project notes, references, long prose — is reachable but not resident. The agent
-//! reads it when it needs it, and the cost is paid only then.
-//!
-//! **The root `MEMORY.md` is the signpost.** It lists the root files and the
-//! directories, so the agent can find the thing it needs by name without reading
-//! everything. This is why a directory's *name* is part of the interface: renaming
-//! `reference/` to `archive/` changes what the agent will look in.
-//!
-//! # Why the index is not a frontmatter file
-//!
-//! `MEMORY.md` is the one file in the tree with no frontmatter. It is the index, not
-//! a memory, and an index that listed itself would be a loop.
-//!
-//! # The projection
-//!
-//! A memory *block* (see [`crate::letta::blocks`]) and a memory *file* are two views of one
-//! thing. [`project`] turns blocks into files; [`parse`] turns files back into
-//! blocks. The round trip is the contract: what the agent edits on disk is what the
-//! agent's standing context says, and what the operator configures as a block is
-//! what the agent sees on disk.
-//!
-//! # The constraints
-//!
-//! A memory filesystem is a context window, and a context window is finite. The
-//! constraints ([`MemoryConstraints`]) are the rules that keep it finite:
-//!
-//! * a **depth** limit, so the tree stays shallow enough to navigate;
-//! * a **per-file character limit**, so no one file can eat the window;
-//! * a **core character limit**, so the files that are always in context cannot
-//!   collectively eat it either;
-//! * **read-only files**, which the agent may read but not change.
-//!
-//! The read-only rule is enforced against the *previous* tree, not against the
-//! proposed one. A rule that only looked at the new content could be satisfied by a
-//! change that removed the protection.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -75,25 +10,18 @@ use crate::letta::glob::Glob;
 use crate::letta::schema::{MEMFS_COMMIT_TABLE, MEMFS_FILE_TABLE};
 use crate::letta::store::LettaStore;
 
-/// The name of the index file.
 pub const INDEX_FILE: &str = "MEMORY.md";
 
-/// The directory skills live in. It is excluded from the memory files.
 pub const SKILLS_DIR: &str = "skills";
 
-/// A file in the memory filesystem.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryFile {
-    /// The path, relative to the memory directory, with `/` separators.
     pub path: String,
-    /// The content.
     pub content: String,
-    /// The file mode. A regular file is `100644`.
     pub mode: String,
 }
 
 impl MemoryFile {
-    /// A regular file.
     pub fn new(path: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             path: path.into(),
@@ -102,51 +30,32 @@ impl MemoryFile {
         }
     }
 
-    /// Whether the path is a regular file.
     pub fn is_regular(&self) -> bool {
         self.mode.starts_with("100")
     }
 
-    /// The number of characters in the file.
     pub fn characters(&self) -> usize {
         character_count(&self.content)
     }
 }
 
-/// The rules that keep the memory filesystem finite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryConstraints {
-    /// The version of the constraint format. Only `1` exists.
     pub version: u32,
-    /// The deepest a memory file may sit.
     pub max_depth: Option<usize>,
-    /// The most characters one file may hold.
     pub max_file_characters: Option<usize>,
-    /// The most characters the files that are always in context may hold together.
     pub max_core_memory_characters: Option<usize>,
-    /// Per-path overrides of the file limit.
     pub file_character_limits: Vec<FileCharacterLimit>,
-    /// The paths the agent may not change.
     pub read_only_files: Vec<String>,
 }
 
-/// A per-path override of the file character limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileCharacterLimit {
-    /// The glob the override applies to.
     pub pattern: String,
-    /// The limit, or `None` for no limit.
     pub max_characters: Option<usize>,
 }
 
 impl Default for MemoryConstraints {
-    /// The defaults Phoenix ships with.
-    ///
-    /// They are the same numbers the reference implementation uses, and they are
-    /// chosen to fit: 20 000 characters is about one dense page per file, two levels
-    /// deep is deep enough to separate a reference from a memory, and 65 536
-    /// characters of always-resident context is a large but survivable share of a
-    /// modern window.
     fn default() -> Self {
         Self {
             version: 1,
@@ -160,7 +69,6 @@ impl Default for MemoryConstraints {
 }
 
 impl MemoryConstraints {
-    /// Compile the read-only globs.
     pub fn read_only_globs(&self) -> LettaResult<Vec<Glob>> {
         let mut globs = Vec::new();
         for pattern in &self.read_only_files {
@@ -171,7 +79,6 @@ impl MemoryConstraints {
         Ok(globs)
     }
 
-    /// The limit that applies to a path.
     pub fn limit_for(&self, path: &str) -> Option<usize> {
         for override_limit in &self.file_character_limits {
             if let Ok(glob) = Glob::new(&override_limit.pattern) {
@@ -184,20 +91,15 @@ impl MemoryConstraints {
     }
 }
 
-/// The layout of a memory filesystem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layout {
-    /// The current layout: a root `MEMORY.md` and a tree beneath it.
     RootMarker,
-    /// The older layout, where only `system/` and `reference/` were memory.
     LegacyOnly,
-    /// A shared memory tree, where every Markdown file is memory.
     SharedMemory,
 }
 
 impl Layout {
-    /// The layout's name.
     pub fn as_str(self) -> &'static str {
         match self {
             Layout::RootMarker => "root-marker",
@@ -207,23 +109,12 @@ impl Layout {
     }
 }
 
-/// Project the blocks into the files of a memory filesystem.
-///
-/// A block named `persona` becomes `persona.md`. A block whose label names a path
-/// (`reference/notes`) becomes `reference/notes.md`, and the directory that holds it
-/// gets an index of its own, because a directory without an index would be invisible
-/// to the signpost rule.
-///
-/// The index is built last, because it is the one file that describes the others.
 pub fn project(blocks: &[MemoryBlock], layout: Layout) -> Vec<MemoryFile> {
     let mut files: Vec<MemoryFile> = Vec::new();
     let mut directories: BTreeSet<String> = BTreeSet::new();
 
     for block in blocks {
         let path = block_path(&block.label);
-        // A nested block (`reference/notes`) registers its directories so each
-        // gets an index; a root-level block (`persona`) has none and still
-        // projects to its file.
         if let Some((directory, _)) = path.rsplit_once('/') {
             let mut current = String::new();
             for segment in directory.split('/') {
@@ -252,8 +143,6 @@ pub fn project(blocks: &[MemoryBlock], layout: Layout) -> Vec<MemoryFile> {
     files.sort_by(|left, right| left.path.cmp(&right.path));
 
     if layout == Layout::RootMarker {
-        // Every directory that holds a memory gets an index, and the index of a
-        // directory lists what that directory holds.
         for directory in directories {
             let index_path = format!("{directory}/{INDEX_FILE}");
             if files.iter().any(|file| file.path == index_path) {
@@ -280,7 +169,6 @@ pub fn project(blocks: &[MemoryBlock], layout: Layout) -> Vec<MemoryFile> {
     files
 }
 
-/// The path a block's label projects to.
 pub fn block_path(label: &str) -> String {
     let trimmed = label.trim();
     if trimmed.ends_with(".md") {
@@ -290,11 +178,6 @@ pub fn block_path(label: &str) -> String {
     }
 }
 
-/// Build the root index of a memory filesystem.
-///
-/// The index names the root files and the directories. It is the one part of the
-/// filesystem the agent is guaranteed to be able to read, so it has to be enough to
-/// find everything else.
 pub fn build_index(files: &[MemoryFile], layout: Layout) -> String {
     let mut index = String::from("# Memory\n\n");
 
@@ -346,11 +229,6 @@ pub fn build_index(files: &[MemoryFile], layout: Layout) -> String {
     index
 }
 
-/// Read the blocks back out of a memory filesystem.
-///
-/// A file that does not parse is *not* a block, and the reason is reported rather
-/// than swallowed. A memory the agent wrote with a broken header is still a file
-/// the agent can fix; hiding the parse error would leave it invisible.
 pub fn parse(files: &[MemoryFile], layout: Layout) -> (Vec<MemoryBlock>, Vec<String>) {
     let mut blocks = Vec::new();
     let mut errors = Vec::new();
@@ -385,7 +263,6 @@ pub fn parse(files: &[MemoryFile], layout: Layout) -> (Vec<MemoryBlock>, Vec<Str
     (blocks, errors)
 }
 
-/// Whether a path is a memory file under a layout.
 pub fn is_memory_file(path: &str, layout: Layout) -> bool {
     if !path.ends_with(".md") {
         return false;
@@ -405,10 +282,6 @@ pub fn is_memory_file(path: &str, layout: Layout) -> bool {
     }
 }
 
-/// The files that are loaded into the context on every turn.
-///
-/// These are the root files. A directory's contents are reachable but not resident,
-/// and the index is the map to them.
 pub fn context_files(files: &[MemoryFile], layout: Layout) -> Vec<MemoryFile> {
     files
         .iter()
@@ -425,31 +298,17 @@ pub fn context_files(files: &[MemoryFile], layout: Layout) -> Vec<MemoryFile> {
         .collect()
 }
 
-/// The outcome of validating a memory tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValidationReport {
-    /// The problems found.
     pub errors: Vec<String>,
 }
 
 impl ValidationReport {
-    /// Whether the tree is acceptable.
     pub fn is_ok(&self) -> bool {
         self.errors.is_empty()
     }
 }
 
-/// Check a memory tree against the constraints.
-///
-/// The check mirrors the reference implementation's rules:
-///
-/// * the root index must exist in the `root-marker` layout;
-/// * every directory that holds a memory must have an index of its own;
-/// * a memory file must be a regular file, not a link;
-/// * no file may sit deeper than the depth limit;
-/// * no file may exceed its character limit, and the root files may not exceed the
-///   core limit between them;
-/// * a read-only file may not be created, changed or removed.
 pub fn validate_tree(
     files: &[MemoryFile],
     constraints: &MemoryConstraints,
@@ -574,43 +433,31 @@ pub fn validate_tree(
     ValidationReport { errors }
 }
 
-/// A commit in the memory repository.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryCommit {
-    /// The commit's own identifier.
     pub commit_id: String,
-    /// The revision the commit points at.
     pub revision: String,
-    /// The commit message.
     pub message: String,
-    /// Who made the commit.
     pub author: String,
-    /// The owner.
     pub owner_id: String,
-    /// The scope.
     pub scope: String,
-    /// When the commit was made.
     pub created_at: String,
 }
 
-/// The store of the memory filesystem.
 #[derive(Clone)]
 pub struct MemFsStore {
     store: LettaStore,
 }
 
 impl MemFsStore {
-    /// Open the store.
     pub fn new(store: LettaStore) -> Self {
         Self { store }
     }
 
-    /// The store underneath.
     pub fn store(&self) -> &LettaStore {
         &self.store
     }
 
-    /// Write a file into the memory filesystem.
     pub async fn write_file(
         &self,
         owner_id: &str,
@@ -634,7 +481,6 @@ impl MemFsStore {
             .await
     }
 
-    /// Write a whole tree.
     pub async fn write_tree(
         &self,
         owner_id: &str,
@@ -647,7 +493,6 @@ impl MemFsStore {
         Ok(())
     }
 
-    /// Read the tree.
     pub async fn read_tree(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<MemoryFile>> {
         #[derive(Deserialize)]
         struct Row {
@@ -681,13 +526,11 @@ impl MemFsStore {
             .collect())
     }
 
-    /// Remove a file.
     pub async fn remove_file(&self, owner_id: &str, scope: &str, path: &str) -> LettaResult<()> {
         let key = crate::letta::blocks::block_key(owner_id, scope, path);
         self.store.engine().delete(MEMFS_FILE_TABLE, &key).await
     }
 
-    /// Record a commit.
     pub async fn record_commit(
         &self,
         owner_id: &str,
@@ -713,7 +556,6 @@ impl MemFsStore {
             .await
     }
 
-    /// The commit history, newest first.
     pub async fn commits(
         &self,
         owner_id: &str,
@@ -735,11 +577,6 @@ impl MemFsStore {
             .await
     }
 
-    /// Project the blocks into the filesystem, write the tree, and record a commit.
-    ///
-    /// This is the write path the whole layer is built around: the blocks are the
-    /// truth, the files are the projection, and the commit says *when* the
-    /// projection changed and *why*.
     pub async fn sync(
         &self,
         owner_id: &str,

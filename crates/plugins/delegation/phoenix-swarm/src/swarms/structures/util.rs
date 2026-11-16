@@ -1,14 +1,9 @@
-//! Shared helpers for structures: concurrency, roster rendering, typed-context
-//! extraction, and the collaboration prompts.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::Result;
 use crate::swarms::types::ChatTurn;
 use std::sync::Arc;
 
-/// Multi-agent collaboration preamble injected by structures that opt in
-/// (`MULTI_AGENT_COLLAB_PROMPT`).
 pub const MULTI_AGENT_COLLAB_PROMPT: &str =
     "You are working in a multi-agent system. Follow these principles: \
 (1) Interpret the task carefully and do only the part assigned to you. \
@@ -16,17 +11,13 @@ pub const MULTI_AGENT_COLLAB_PROMPT: &str =
 (3) Verify claims you rely on from other agents and flag disagreements explicitly. \
 (4) Keep your contribution focused and clear so the next agent can build on it.";
 
-/// Secondary collaboration preamble (`MULTI_AGENT_COLLAB_PROMPT_TWO`) used by
-/// SwarmRouter's `multi_agent_collab_prompt`.
 pub const MULTI_AGENT_COLLAB_PROMPT_TWO: &str = "In this multi-agent collaboration: be concise, stay in your role, \
 reference prior contributions by agent name, and when the task is complete produce a definitive, self-contained answer.";
 
-/// Extract an agent's final answer from the shared conversation (`agent_answer`).
 pub fn agent_answer(conversation: &Conversation) -> String {
     conversation.last_agent_content().unwrap_or_default()
 }
 
-/// Markdown roster of agents (`get_agents_info` / `list_all_agents`).
 pub fn roster(agents: &[Arc<SwarmAgent>]) -> String {
     let mut lines = vec![
         "| Agent Name | Description |".to_owned(),
@@ -43,8 +34,6 @@ pub fn roster(agents: &[Arc<SwarmAgent>]) -> String {
     lines.join("\n")
 }
 
-/// Run async jobs with bounded concurrency, preserving input order, capturing
-/// per-slot errors (`run_agents_concurrently` semantics without thread pools).
 pub async fn run_bounded<T, F>(jobs: Vec<F>, max_workers: usize) -> Vec<Result<T>>
 where
     F: std::future::Future<Output = Result<T>>,
@@ -56,8 +45,6 @@ where
         .await
 }
 
-/// Render typed shared context plus the newest user turn for one agent
-/// (`split_last_turn`): used by structures that drive agents manually.
 pub fn context_turns(conversation: &Conversation, for_agent: &str) -> (Vec<ChatTurn>, String) {
     let turns = conversation.messages_for(for_agent, 0);
     let newest_task = conversation

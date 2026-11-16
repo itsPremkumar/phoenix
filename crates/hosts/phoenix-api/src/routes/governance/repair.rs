@@ -1,14 +1,3 @@
-//! The repair queue routes.
-//!
-//! The self-healing loop is bounded, and when the bound is reached or the failure is one
-//! no automatic fix is known for, the work is handed to a human rather than dropped.
-//! These routes are that handoff: the queue, the attempts behind it, and the closure of
-//! one that somebody has picked up.
-//!
-//! The routes do not run commands. The classification of a failure and the decision to
-//! hand it over are exposed, but the execution of a test command goes through the
-//! policy-gated tool registry, not through the API.
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,7 +9,6 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The repair routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/repair/handoffs", get(list_handoffs))
@@ -32,41 +20,30 @@ pub fn router() -> Router<AppState> {
         .route("/api/repair/classify", axum::routing::post(classify))
 }
 
-/// The query for the handoff list.
 #[derive(Debug, Deserialize)]
 pub struct HandoffQuery {
-    /// The state to filter by: `open` or `resolved`.
     #[serde(default)]
     pub state: Option<String>,
-    /// The maximum number of handoffs to return.
     limit: Option<usize>,
 }
 
-/// The query for the attempts.
 #[derive(Debug, Deserialize)]
 pub struct AttemptQuery {
-    /// The loop whose attempts are wanted.
     pub loop_id: String,
-    /// The maximum number of attempts to return.
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
-/// The body of a classification.
 #[derive(Debug, Deserialize)]
 pub struct ClassifyRequest {
-    /// What the test run printed.
     pub output: String,
 }
 
-/// The body of a closure.
 #[derive(Debug, Deserialize)]
 pub struct ResolveRequest {
-    /// How the work was closed.
     pub resolution: String,
 }
 
-/// The JSON shape of one attempt.
 fn attempt_json(attempt: &phoenix_storage_surrealdb::repair::RepairAttempt) -> serde_json::Value {
     json!({
         "id": attempt.id,
@@ -80,7 +57,6 @@ fn attempt_json(attempt: &phoenix_storage_surrealdb::repair::RepairAttempt) -> s
     })
 }
 
-/// The JSON shape of one handoff.
 fn handoff_json(handoff: &phoenix_storage_surrealdb::repair::RepairHandoff) -> serde_json::Value {
     json!({
         "id": handoff.id,
@@ -96,7 +72,6 @@ fn handoff_json(handoff: &phoenix_storage_surrealdb::repair::RepairHandoff) -> s
     })
 }
 
-/// The handoffs waiting for a human.
 async fn list_handoffs(
     State(state): State<AppState>,
     Query(query): Query<HandoffQuery>,
@@ -116,7 +91,6 @@ async fn list_handoffs(
     }
 }
 
-/// The attempts of one loop.
 async fn list_attempts(
     State(state): State<AppState>,
     Query(query): Query<AttemptQuery>,
@@ -135,7 +109,6 @@ async fn list_attempts(
     }
 }
 
-/// Close a handoff somebody has picked up.
 async fn resolve_handoff(
     State(state): State<AppState>,
     principal: crate::Principal,
@@ -156,10 +129,6 @@ async fn resolve_handoff(
     }
 }
 
-/// Classify what a test run printed and say whether a fix is known.
-///
-/// The answer is deterministic: the same output always gives the same class and the same
-/// proposal, or the same refusal.
 async fn classify(Json(body): Json<ClassifyRequest>) -> Response {
     let class = repair::classify_output(&body.output);
     let fix = repair::propose_fix(class, &body.output);

@@ -1,17 +1,3 @@
-//! Tier 1 & Tier 2 Comprehensive Integration Tests for Phoenix Agentic Memory Substrate
-//!
-//! Covers:
-//! - F1: Canonical Substrate `memory_item` (tri-temporal, pillars, categories, graph relations, tenancy)
-//! - F2: Calibration & Trust Gating (`CALIBRATION_FLOOR = 0.35`, reconciliation modes)
-//! - F3: Prospective Intentions Query & States (`due_intentions`, `mark_intention_done`, state transitions)
-//! - F4: Serde Default & Schema Durability (compatibility across empty, partial, extra fields)
-//! - F5: Single-Query Hybrid Retrieval (lexical, vector cosine, graph degree saturation, trace boost)
-//! - F7: Durable Lifecycle Watermarks (`_lifecycle_watermark` blackboard read/post/isolation)
-//! - Tier 2 Boundary & Corner Cases: empty strings, zero confidence, calibration edge, large payload,
-//!   meta-character escaping, far future timestamps, procedural outcome boundaries.
-//!
-//! Mandatory harness: All tests run inside a dedicated 64MB thread stack for SurrealQL recursion safety.
-
 use std::future::Future;
 
 use chrono::{Duration, Utc};
@@ -28,7 +14,6 @@ const OWNER_A: &str = "alice-tenant";
 const OWNER_B: &str = "bob-tenant";
 const DIMENSION: usize = 384;
 
-/// Spawn an async test body on a 64MB stack thread with an isolated tokio runtime.
 fn run_test<F, Fut>(body: F)
 where
     F: FnOnce() -> Fut + Send + 'static,
@@ -48,7 +33,6 @@ where
         .expect("test body panicked");
 }
 
-/// Initialize a fresh in-memory SurrealDB engine with the substrate schema applied.
 async fn fresh_substrate() -> MemorySubstrate {
     let engine = SurrealEngine::open_in_memory()
         .await
@@ -69,10 +53,6 @@ fn embed(text: &str) -> Vec<f32> {
 fn rfc3339_offset(hours: i64) -> String {
     (Utc::now() + Duration::hours(hours)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 1 — CANONICAL SUBSTRATE `memory_item`
-// ===========================================================================
 
 #[test]
 fn test_f1_canonical_substrate_tri_temporal_fields() {
@@ -172,11 +152,9 @@ fn test_f1_canonical_substrate_tenancy_isolation() {
             .await
             .expect("remember a");
 
-        // Owner B inspecting Owner A's record must return None
         let inspect_b = sub.get_record(OWNER_B, &id_a).await.expect("query");
         assert!(inspect_b.is_none(), "Owner B must not see Owner A's record");
 
-        // Owner B forgetting Owner A's record must not affect Owner A's active record
         let _ = sub.forget(OWNER_B, &id_a).await;
         let still_a = sub
             .get_record(OWNER_A, &id_a)
@@ -187,10 +165,6 @@ fn test_f1_canonical_substrate_tenancy_isolation() {
     });
 }
 
-// ===========================================================================
-// TIER 1: FEATURE 2 — CALIBRATION & TRUST GATING
-// ===========================================================================
-
 #[test]
 fn test_f2_calibration_below_floor_routes_to_uncertainty() {
     run_test(|| async {
@@ -198,7 +172,7 @@ fn test_f2_calibration_below_floor_routes_to_uncertainty() {
         let mut req = RememberRequest::new(OWNER_A, "Unverified hearsay about maintenance window");
         req.pillar = "experiential".to_string();
         req.category = "knowledge".to_string();
-        req.confidence = 0.20; // strictly below CALIBRATION_FLOOR (0.35)
+        req.confidence = 0.20;
 
         let id = sub.remember(&req).await.expect("remember low confidence");
         let record = sub
@@ -282,7 +256,6 @@ fn test_f2_reconcile_cross_stream_creates_dilemma() {
             .expect("reconcile");
         assert_eq!(outcome.mode, ReconcileMode::Uncertainty);
 
-        // Both original records should remain active
         let auth_rec = sub
             .get_record(OWNER_A, &existing_id)
             .await
@@ -291,10 +264,6 @@ fn test_f2_reconcile_cross_stream_creates_dilemma() {
         assert_eq!(auth_rec.state, "active");
     });
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 3 — PROSPECTIVE INTENTIONS QUERY & STATES
-// ===========================================================================
 
 #[test]
 fn test_f3_prospective_due_intentions_surfaces_past_due() {
@@ -394,10 +363,6 @@ fn test_f3_due_intentions_fences_owner() {
         );
     });
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 4 — SERDE DEFAULT & SCHEMA DURABILITY
-// ===========================================================================
 
 #[test]
 fn test_f4_serde_default_full_roundtrip() {
@@ -504,10 +469,6 @@ fn test_f4_serde_default_explicit_null_fields_handled() {
     assert!(rec.valid_until.is_none());
 }
 
-// ===========================================================================
-// TIER 1: FEATURE 5 — SINGLE-QUERY HYBRID RETRIEVAL
-// ===========================================================================
-
 #[test]
 fn test_f5_hybrid_recall_vector_similarity_ordering() {
     run_test(|| async {
@@ -589,7 +550,6 @@ fn test_f5_hybrid_recall_filters_superseded_and_forgotten() {
         req.embedding = Some(emb.clone());
         let id = sub.remember(&req).await.expect("r1");
 
-        // Soft forget r1
         sub.forget(OWNER_A, &id).await.expect("forget");
 
         let query = RecallQuery::new(OWNER_A, "Archival storage", emb);
@@ -619,10 +579,6 @@ fn test_f5_hybrid_recall_preserves_owner_fencing() {
         );
     });
 }
-
-// ===========================================================================
-// TIER 1: FEATURE 7 — DURABLE LIFECYCLE WATERMARKS
-// ===========================================================================
 
 #[test]
 fn test_f7_blackboard_lifecycle_watermark_roundtrip() {
@@ -782,10 +738,6 @@ fn test_f7_blackboard_list_scoped_to_section() {
     });
 }
 
-// ===========================================================================
-// TIER 2: BOUNDARY & CORNER CASES
-// ===========================================================================
-
 #[test]
 fn test_tier2_zero_confidence_boundary() {
     run_test(|| async {
@@ -928,12 +880,10 @@ fn test_tier2_corroboration_distinct_agent_promotion() {
 
         let id = sub.remember(&req).await.expect("write assertion");
 
-        // Corroborate with 3 distinct agents
         sub.corroborate(OWNER_A, &id, "agent_1").await.expect("c1");
         sub.corroborate(OWNER_A, &id, "agent_2").await.expect("c2");
         sub.corroborate(OWNER_A, &id, "agent_3").await.expect("c3");
 
-        // Duplicate agent corroboration does not count as distinct
         sub.corroborate(OWNER_A, &id, "agent_1")
             .await
             .expect("c1 dup");
@@ -941,7 +891,6 @@ fn test_tier2_corroboration_distinct_agent_promotion() {
         let count = sub.corroboration_count(OWNER_A, &id).await.expect("count");
         assert_eq!(count, 3);
 
-        // Threshold = 3 distinct agents promotes to authoritative
         let promoted = sub
             .promote_if_corroborated(OWNER_A, &id, 3)
             .await

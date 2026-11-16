@@ -1,7 +1,3 @@
-//! Task Management Tool
-//!
-//! Organize and track multi-step workflows and tasks.
-
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -14,7 +10,6 @@ use std::time::Duration;
 use tokio::fs;
 use uuid::Uuid;
 
-/// Task management tool
 pub struct TaskTool;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -59,22 +54,18 @@ struct TaskStore {
     tasks: HashMap<String, Task>,
 }
 
-/// File lock guard that releases the lock when dropped
 struct FileLock {
     lock_path: PathBuf,
 }
 
 impl FileLock {
-    /// Acquire an exclusive lock on the task store file
     async fn acquire(store_path: &Path) -> Result<Self> {
         let lock_path = store_path.with_extension("lock");
 
-        // Ensure parent directory exists
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent).await.map_err(ToolError::Io)?;
         }
 
-        // Try to acquire lock with retries and exponential backoff
         let max_attempts = 10;
         let mut attempt = 0;
         let mut delay = Duration::from_millis(50);
@@ -82,7 +73,6 @@ impl FileLock {
         loop {
             attempt += 1;
 
-            // Try to create lock file exclusively (fails if exists)
             match fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -90,7 +80,6 @@ impl FileLock {
                 .await
             {
                 Ok(mut file) => {
-                    // Write PID and timestamp to lock file for debugging
                     use tokio::io::AsyncWriteExt;
                     let lock_info = format!(
                         "pid: {}\ntimestamp: {}\n",
@@ -104,7 +93,6 @@ impl FileLock {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if attempt >= max_attempts {
-                        // Check if lock is stale (older than 60 seconds)
                         if let Ok(metadata) = fs::metadata(&lock_path).await
                             && let Ok(modified) = metadata.modified()
                         {
@@ -112,7 +100,6 @@ impl FileLock {
                                 .duration_since(modified)
                                 .unwrap_or_default();
                             if age > Duration::from_secs(60) {
-                                // Stale lock, force remove it
                                 tracing::warn!("Removing stale lock file (age: {:?})", age);
                                 if let Err(e) = fs::remove_file(&lock_path).await {
                                     tracing::warn!(error = %e, "failed to remove task lock file");
@@ -128,7 +115,6 @@ impl FileLock {
                         )));
                     }
 
-                    // Wait before retrying
                     tokio::time::sleep(delay).await;
                     delay = (delay * 2).min(Duration::from_secs(2));
                 }
@@ -139,7 +125,6 @@ impl FileLock {
         }
     }
 
-    /// Release the lock (called automatically on drop)
     async fn release(&self) -> Result<()> {
         fs::remove_file(&self.lock_path)
             .await
@@ -149,8 +134,6 @@ impl FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        // Best-effort synchronous cleanup on drop
-        // This handles cases where the lock isn't explicitly released
         let _ = std::fs::remove_file(&self.lock_path);
     }
 }
@@ -176,12 +159,10 @@ impl TaskStore {
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| ToolError::Execution(format!("Failed to serialize tasks: {}", e)))?;
 
-        // Ensure parent directory exists
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).await.map_err(ToolError::Io)?;
         }
 
-        // Atomic write: write to temp file, then rename
         let temp_path = path.with_extension("tmp");
         fs::write(&temp_path, content)
             .await
@@ -191,24 +172,18 @@ impl TaskStore {
         Ok(())
     }
 
-    /// Load, modify, and save with file locking to prevent race conditions
     async fn with_lock<F, T>(path: &Path, operation: F) -> Result<T>
     where
         F: FnOnce(&mut Self) -> Result<T>,
     {
-        // Acquire exclusive lock
         let lock = FileLock::acquire(path).await?;
 
-        // Load current state
         let mut store = Self::load(path).await?;
 
-        // Perform operation
         let result = operation(&mut store)?;
 
-        // Save updated state
         store.save(path).await?;
 
-        // Release lock explicitly (also released on drop)
         if let Err(e) = lock.release().await {
             tracing::warn!(error = %e, "failed to release task lock");
         }
@@ -377,7 +352,7 @@ impl Tool for TaskTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Task management is safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -390,14 +365,12 @@ impl Tool for TaskTool {
         let input: TaskInput = serde_json::from_value(input)?;
         let store_path = get_store_path(context);
 
-        // Read-only operations don't need locking
         let result = match input.operation {
             TaskOperation::List {
                 status,
                 priority,
                 show_completed,
             } => {
-                // Read-only: acquire lock briefly just for reading
                 let lock = FileLock::acquire(&store_path).await?;
                 let store = TaskStore::load(&store_path).await?;
                 if let Err(e) = lock.release().await {
@@ -431,7 +404,6 @@ impl Tool for TaskTool {
                     return Ok(ToolResult::success("No tasks found".to_string()));
                 }
 
-                // Sort by priority (Critical > High > Medium > Low) then by created_at
                 filtered_tasks.sort_by(|a, b| {
                     let priority_order = |p: &TaskPriority| match p {
                         TaskPriority::Critical => 0,
@@ -476,7 +448,6 @@ impl Tool for TaskTool {
             }
 
             TaskOperation::Get { task_id } => {
-                // Read-only: acquire lock briefly just for reading
                 let lock = FileLock::acquire(&store_path).await?;
                 let store = TaskStore::load(&store_path).await?;
                 if let Err(e) = lock.release().await {
@@ -522,7 +493,6 @@ impl Tool for TaskTool {
                 output
             }
 
-            // Write operations use atomic locking
             TaskOperation::Create {
                 description,
                 priority,
@@ -536,7 +506,6 @@ impl Tool for TaskTool {
                         TaskPriority::Medium
                     };
 
-                    // Check dependencies exist
                     for dep_id in &dependencies {
                         if !store.tasks.contains_key(dep_id) {
                             return Err(ToolError::InvalidInput(format!(
@@ -578,7 +547,6 @@ impl Tool for TaskTool {
                 blocked_reason,
             } => {
                 TaskStore::with_lock(&store_path, |store| {
-                    // Check if task exists first
                     if !store.tasks.contains_key(&task_id) {
                         return Err(ToolError::InvalidInput(format!(
                             "Task not found: {}",
@@ -588,11 +556,9 @@ impl Tool for TaskTool {
 
                     let mut updates = Vec::new();
 
-                    // Check dependencies before updating status
                     if let Some(ref new_status) = status {
                         let parsed_status = parse_status(new_status)?;
 
-                        // Check dependencies before moving to in_progress or completed
                         if matches!(
                             parsed_status,
                             TaskStatus::InProgress | TaskStatus::Completed
@@ -621,7 +587,6 @@ impl Tool for TaskTool {
                         }
                     }
 
-                    // Now get mutable reference and update all fields
                     let task = store.tasks.get_mut(&task_id).ok_or_else(|| {
                         ToolError::Internal(format!("Task {} not found after check", task_id))
                     })?;
@@ -664,7 +629,6 @@ impl Tool for TaskTool {
 
             TaskOperation::Delete { task_id } => {
                 TaskStore::with_lock(&store_path, |store| {
-                    // Check if any other tasks depend on this task
                     let dependents: Vec<String> = store
                         .tasks
                         .values()

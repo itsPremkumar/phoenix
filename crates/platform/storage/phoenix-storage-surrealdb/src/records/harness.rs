@@ -1,5 +1,3 @@
-//! Harness execution, candidate selection, and learned lesson record types.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HarnessRunRow {
     pub id: String,

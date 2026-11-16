@@ -1,8 +1,3 @@
-//! The `tool_search` extension: deferred tools are not advertised in the
-//! prompt; the model searches for them and loads them mid-run. Loaded tools
-//! are recorded in `px.agent.tools_loaded` (with a committed `px.system`
-//! delta), so they survive compaction.
-
 use std::sync::Arc;
 
 use phoenix_durable_core::doc::{AgentConfig, DOC_AGENT};
@@ -14,8 +9,6 @@ use phoenix_durable_core::registry::{
 use phoenix_durable_core::Ctx;
 use serde_json::json;
 
-/// Create the `tool_search` extension. Install it alongside any extensions
-/// carrying `deferred: true` tools.
 pub fn tool_search_extension() -> ExtensionSpec {
     let search = DurableTool {
         name: "tool_search".to_string(),
@@ -76,8 +69,6 @@ pub fn tool_search_extension() -> ExtensionSpec {
                     });
                 }
 
-                // Merge into the current agent config, then commit the update
-                // plus the positional px.system delta in one atomic commit.
                 let mut agent: AgentConfig = api
                     .doc(DOC_AGENT)
                     .and_then(|v| serde_json::from_value(v).ok())

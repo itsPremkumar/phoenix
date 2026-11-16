@@ -1,6 +1,3 @@
-//! Bedrock Converse request conversion: messages, system prompt, tool config, and model-capability
-//! classification.
-
 #[allow(unused_imports)]
 pub use phoenix_provider_types::formats::anthropic as contract;
 
@@ -33,7 +30,6 @@ pub(crate) fn get_model_match_candidates(model_id: &str, model_name: Option<&str
         .collect()
 }
 
-/// Adaptive thinking support (Opus 4.6+, Sonnet 4.6+, Haiku 5+).
 pub fn supports_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
     get_model_match_candidates(model_id, model_name)
         .iter()
@@ -51,8 +47,6 @@ pub fn supports_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> b
         })
 }
 
-/// Fable/Mythos models — and Claude Opus 5.5 — think every turn and reject sampling params with a
-/// 400.
 pub fn supports_always_on_adaptive_thinking(model_id: &str, model_name: Option<&str>) -> bool {
     get_model_match_candidates(model_id, model_name)
         .iter()
@@ -79,8 +73,6 @@ pub fn supports_prompt_caching(model: &Model) -> bool {
     let candidates = get_model_match_candidates(&model.id, Some(&model.name));
     let has_claude_ref = candidates.iter().any(|s| s.contains("claude"));
     if !has_claude_ref {
-        // Application inference profiles don't contain the model name in the ARN. Allow users to
-        // force cache points via environment variable.
         return std::env::var("AWS_BEDROCK_FORCE_CACHE").as_deref() == Ok("1");
     }
     candidates.iter().any(|s| {
@@ -91,8 +83,6 @@ pub fn supports_prompt_caching(model: &Model) -> bool {
     })
 }
 
-/// The generation number in a `claude-<family>-<generation>` id (`claude-opus-5-5` is 5), so Claude 5
-/// and later models are recognised without listing each release.
 fn claude_generation(candidate: &str) -> Option<u32> {
     ["fable", "mythos", "opus", "sonnet", "haiku"]
         .iter()
@@ -111,7 +101,6 @@ pub fn supports_thinking_signature(model: &Model) -> bool {
     is_anthropic_claude_model(model)
 }
 
-/// Bedrock tool-use IDs are `[a-zA-Z0-9_-]{1,64}`.
 pub fn normalize_tool_call_id(id: &str) -> String {
     let sanitized: String = id
         .chars()
@@ -130,8 +119,6 @@ pub fn normalize_tool_call_id(id: &str) -> String {
     }
 }
 
-/// Validates the mime type and passes the base64 bytes straight through (the AWS JSON protocol
-/// transmits blobs as base64).
 fn create_image_block(mime_type: &str, data: &str) -> Value {
     let format = match mime_type {
         "image/jpeg" | "image/jpg" => "jpeg",
@@ -140,7 +127,6 @@ fn create_image_block(mime_type: &str, data: &str) -> Value {
         "image/webp" => "webp",
         other => panic!("Unknown image type: {other}"),
     };
-    // Fail fast on invalid base64 so the request never leaves with bad bytes.
     if base64::engine::general_purpose::STANDARD
         .decode(data)
         .is_err()
@@ -173,7 +159,6 @@ pub fn build_system_prompt(
     Some(blocks)
 }
 
-// Long by design: mirrors the provider's stream shape.
 #[allow(clippy::too_many_lines)]
 pub fn convert_messages(
     context: &Context,
@@ -212,7 +197,6 @@ pub fn convert_messages(
                 i += 1;
             }
             Message::Assistant(assistant) => {
-                // Bedrock rejects messages with empty content arrays.
                 if assistant.content.is_empty() {
                     i += 1;
                     continue;
@@ -239,14 +223,7 @@ pub fn convert_messages(
                             if thinking.thinking.trim().is_empty() {
                                 continue;
                             }
-                            // Only Anthropic models support the signature field in reasoningText.
-                            // For other models we omit it to avoid: "This model doesn't support the
-                            // reasoningContent.reasoningText.signature field".
                             if supports_thinking_signature(model) {
-                                // Signatures arrive after thinking deltas. If a partial or
-                                // externally persisted message lacks a signature, Bedrock rejects
-                                // the replayed reasoning block. Fall back to plain text, matching
-                                // Anthropic.
                                 let signature = thinking
                                     .thinking_signature
                                     .as_deref()
@@ -284,8 +261,6 @@ pub fn convert_messages(
                 i += 1;
             }
             Message::ToolResult(_) => {
-                // Collect all consecutive toolResult messages into a single user message: Bedrock
-                // requires all tool results in one message.
                 let mut tool_results: Vec<Value> = Vec::new();
                 let mut j = i;
                 while j < transformed.len() {
@@ -317,8 +292,6 @@ pub fn convert_messages(
         }
     }
 
-    // Add a cache point to the last user message for supported Claude models when caching is
-    // enabled.
     if cache_retention != CacheRetention::None
         && supports_prompt_caching(model)
         && !result.is_empty()
@@ -380,8 +353,7 @@ pub fn convert_tool_config(
     Some(Value::Object(config))
 }
 
-/// Tool selection.
-#[allow(dead_code)] // full TS option surface; variants set by callers
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BedrockToolChoice {
     Auto,
@@ -391,8 +363,6 @@ pub enum BedrockToolChoice {
 }
 
 pub fn map_thinking_level_to_effort(model: &Model, level: ModelThinkingLevel) -> &'static str {
-    // Clamp to what the model actually supports so callers that bypass clampThinkingLevel can't
-    // send an effort the model lacks.
     let effective = clamp_thinking_level(model, level);
     let mapped = model
         .thinking_level_map
@@ -430,7 +400,6 @@ pub fn map_stop_reason(reason: Option<&str>) -> crate::types::StopReason {
 mod supports_adaptive_thinking_tests {
     use super::supports_adaptive_thinking;
 
-    /// Discussion #3710: Haiku 5.x rejects budget-based thinking, so it must take the adaptive path.
     #[test]
     fn bedrock_haiku_5_uses_adaptive_thinking() {
         assert!(supports_adaptive_thinking(

@@ -1,5 +1,3 @@
-//! Specialist councils and consensus deliberations.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

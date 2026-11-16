@@ -1,16 +1,3 @@
-//! The self-knowledge plane: what this Phoenix actually contains.
-//!
-//! The inventory answers one question honestly: *what is here?* It reads the registries
-//! that already exist — the tools, the skills, the MCP servers, the models, the bots, the
-//! capabilities, the plugins and the memory — and reports what each one holds.
-//!
-//! Two rules shape the report:
-//!
-//! * A registry that could not be read reports `count: null`, never `0`. An unreadable
-//!   registry is not an empty one, and a reader must be able to tell the two apart.
-//! * A registry that is empty reports `count: 0` and says so. "Nothing is configured" is
-//!   a fact worth stating.
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,26 +7,20 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The inventory routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/intelligence/inventory", get(inventory))
         .route("/api/intelligence/inventory/{registry}", get(describe))
 }
 
-/// The health of one registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistryHealth {
-    /// The registry was read and holds what it should.
     Ok,
-    /// The registry was read but is empty or degraded.
     Degraded,
-    /// The registry could not be read.
     Unavailable,
 }
 
 impl RegistryHealth {
-    /// The stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
             RegistryHealth::Ok => "ok",
@@ -49,29 +30,20 @@ impl RegistryHealth {
     }
 }
 
-/// One registry in the inventory.
 #[derive(Debug, Clone)]
 pub struct Registry {
-    /// The registry's name.
     pub name: &'static str,
-    /// What the registry holds.
     pub kind: &'static str,
-    /// The number of entries, or `None` when the registry could not be read.
     pub count: Option<usize>,
-    /// The health of the registry.
     pub health: RegistryHealth,
-    /// A short description of what was found.
     pub detail: String,
 }
 
 impl Registry {
-    /// The JSON shape of a registry.
     pub fn to_json(&self) -> Value {
         json!({
             "registry": self.name,
             "kind": self.kind,
-            // A registry that could not be read reports null, never 0: an empty registry
-            // and an unreadable one are different facts.
             "count": self.count,
             "health": self.health.as_str(),
             "detail": self.detail,
@@ -79,11 +51,9 @@ impl Registry {
     }
 }
 
-/// Read every registry.
 pub async fn read(state: &AppState) -> Vec<Registry> {
     let mut registries = Vec::new();
 
-    // The tools the model may call.
     let tools = state.tools.specs();
     registries.push(Registry {
         name: "tools",
@@ -97,7 +67,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         detail: format!("{} tool(s) are offered to the model", tools.len()),
     });
 
-    // The skills that are installed.
     let skill_dirs = phoenix_skills::default_skill_dirs(
         state
             .config
@@ -119,7 +88,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         detail: format!("{} skill(s) are installed", skills.len()),
     });
 
-    // The configured MCP servers.
     let mcp_servers = state
         .config
         .tools
@@ -139,7 +107,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         detail: format!("{mcp_servers} MCP server(s) are enabled"),
     });
 
-    // The configured models.
     let models = state.config.models.len();
     registries.push(Registry {
         name: "models",
@@ -153,7 +120,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         detail: format!("{models} model(s) are configured"),
     });
 
-    // The bots.
     match state.store.list_bots(None, None, 500).await {
         Ok(bots) => registries.push(Registry {
             name: "bots",
@@ -175,7 +141,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         }),
     }
 
-    // The capability mesh.
     match state.store.list_capability_records(None).await {
         Ok(records) => registries.push(Registry {
             name: "capabilities",
@@ -197,7 +162,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         }),
     }
 
-    // The linked plugins.
     let plugins = state.plugin_statuses.len();
     registries.push(Registry {
         name: "wiring",
@@ -211,7 +175,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         detail: format!("{plugins} plugin(s) are mounted"),
     });
 
-    // The stored memory.
     match state.store.search_memory_terms(&[], None, 500).await {
         Ok(memories) => registries.push(Registry {
             name: "memory",
@@ -233,7 +196,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
         }),
     }
 
-    // The persisted goals.
     match state.store.list_goals(500).await {
         Ok(goals) => registries.push(Registry {
             name: "goals",
@@ -258,7 +220,6 @@ pub async fn read(state: &AppState) -> Vec<Registry> {
     registries
 }
 
-/// The whole inventory.
 async fn inventory(State(state): State<AppState>) -> Response {
     let registries = read(&state).await;
     let unavailable = registries
@@ -273,7 +234,6 @@ async fn inventory(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// One registry, read on its own.
 async fn describe(
     State(state): State<AppState>,
     axum::extract::Path(name): axum::extract::Path<String>,

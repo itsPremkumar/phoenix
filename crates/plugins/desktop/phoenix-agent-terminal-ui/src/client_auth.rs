@@ -1,41 +1,15 @@
-//! Client-side MCP auth commands: the interactive surface behind
-//! `/mcp login <name>` and `/mcp logout <name>` (the TS interactive
-//! client's MCP login/logout branches, which run the OAuth flow in the
-//! client process and persist through the shared auth store) plus the
-//! `/mcp` view's api-key credential flow (`key <id>`, the view's stored
-//! keys such as the web-search one). The TUI owns the command UX and the
-//! inline auth panel; the composition root runs the flow against it
-//! (pa-core owns the flow — this crate stays phoenix-agent-types-only).
-
 use std::pin::Pin;
 use std::sync::Arc;
 
-/// The boxed-future shape of [`ClientAuthCommands`] methods (the same
-/// contract the pa-core login UI uses for dyn dispatch across crates).
 pub type AuthFuture = Pin<Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send>>;
 
-/// `/mcp login` and `/mcp logout`, implemented by the composition root.
 pub trait ClientAuthCommands: Send + Sync {
-    /// Run one interactive MCP OAuth login against the inline auth panel
-    /// (the flow's progress, URL block, and prompts render there).
-    /// Resolves with the status line to show or the error to surface.
     fn login(&self, server: &str, panel: crate::auth_panel::AuthPanelHandle) -> AuthFuture;
-    /// The inline paste panel's client surface: prompt for one pasted
-    /// static token, store it bound to the service endpoint, and verify.
-    /// Resolves with the status line to show.
     fn paste_token(&self, server: &str, panel: crate::auth_panel::AuthPanelHandle) -> AuthFuture;
-    /// The api-key credential flow (the `/mcp` view's stored keys, e.g.
-    /// the web-search one): prompt (masked) for one pasted key and store
-    /// it in the credential's auth slot — the slot the runtime reads.
-    /// Resolves with the status line to show.
     fn api_key(&self, credential: &str, panel: crate::auth_panel::AuthPanelHandle) -> AuthFuture;
-    /// Remove a stored MCP credential. Resolves with the status line
-    /// (TS: `<name> is not connected.` / `Disconnected <name>.`).
     fn logout(&self, server: &str) -> AuthFuture;
 }
 
-/// The handle the interactive options carry (a manual `Debug`: the hook
-/// is opaque to the options printer).
 #[derive(Clone)]
 pub struct ClientAuthCommandsHandle(pub Arc<dyn ClientAuthCommands>);
 
@@ -45,12 +19,6 @@ impl std::fmt::Debug for ClientAuthCommandsHandle {
     }
 }
 
-/// Run `/mcp login` / `/mcp key` / `/mcp logout` against the hook and
-/// return the note line to show (status, surfaced error, or the TS usage
-/// wording). Argument shapes and wording follow the TS interactive
-/// client's `handleMcpCommand` login/logout branches. The login, paste,
-/// and key flows drive the inline auth `panel` (the TUI mounts it before
-/// spawning the flow).
 pub async fn run_mcp_auth_command(
     auth: &dyn ClientAuthCommands,
     args: &str,
@@ -98,14 +66,11 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// A panel handle over a dead channel: the dispatch tests script the
-    /// hook, so no request ever crosses the channel.
     fn panel() -> crate::auth_panel::AuthPanelHandle {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         crate::auth_panel::AuthPanelHandle::new(tx)
     }
 
-    /// A scripted hook recording the calls it served.
     struct ScriptedAuth {
         log: Arc<Mutex<Vec<(String, String)>>>,
     }
@@ -156,7 +121,6 @@ mod tests {
         }
     }
 
-    /// A hook that fails, to cover the error surfacing.
     struct FailingAuth;
 
     impl ClientAuthCommands for FailingAuth {
@@ -209,7 +173,6 @@ mod tests {
                 ("logout".to_string(), "notion".to_string()),
             ]
         );
-        // The api-key credential dispatch (the `/mcp` view's key rows).
         assert_eq!(
             run_mcp_auth_command(&auth, "key serper", panel()).await,
             "Saved API key for serper."
@@ -222,7 +185,6 @@ mod tests {
             run_mcp_auth_command(&auth, "key a b", panel()).await,
             "Usage: /mcp key <name> (an api-key credential)"
         );
-        // TS usage wording: missing server, extra args, unknown subcommand.
         assert_eq!(
             run_mcp_auth_command(&auth, "login", panel()).await,
             "Usage: /mcp login <name> (e.g. /mcp login linear)"
@@ -243,7 +205,6 @@ mod tests {
             run_mcp_auth_command(&auth, "add http://x", panel()).await,
             "Usage: /mcp login <name> | /mcp paste <name> | /mcp key <name> | /mcp logout <name>"
         );
-        // Errors surface with their chain.
         assert_eq!(
             run_mcp_auth_command(&FailingAuth, "login nope", panel()).await,
             "Unknown MCP integration: nope"

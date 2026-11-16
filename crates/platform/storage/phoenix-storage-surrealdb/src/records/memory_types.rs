@@ -1,5 +1,3 @@
-//! Stable memory row vocabulary shared with the real SurrealDB repository.
-
 #[derive(Debug, Clone)]
 pub struct MemoryRow {
     pub id: String,
@@ -41,7 +39,6 @@ pub struct MemoryRow {
 }
 
 impl MemoryRow {
-    /// Construct a data record with neutral defaults, without opening a datastore.
     pub fn new(
         id: impl Into<String>,
         kind: impl Into<String>,

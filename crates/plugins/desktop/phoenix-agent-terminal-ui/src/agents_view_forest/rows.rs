@@ -24,19 +24,14 @@ struct BaseRow {
     age: String,
     own_cost: f64,
     recursive_cost: f64,
-    /// Every descendant's spend: the rollup's descendant total, status-independent.
     descendant_cost: f64,
     descendant_count: usize,
     running_subagent_count: usize,
-    /// The session's own shells and factory runs (never subtree-aggregated).
     activity: SessionActivity,
     record: usize,
     search_score: Option<f64>,
 }
 
-/// Build the session-list rows (plus the operator's one-line subagent summary): top-level
-/// agents, each with its ONE subagents line expanding to the whole roster in one group, running
-/// rows first; a scope excludes its root and lifts its direct children to top-level rows.
 pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
     records: &[UnifiedRecord],
     scope: Option<&AgentsViewScope>,
@@ -47,7 +42,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
     anchor: Option<&str>,
 ) -> Vec<AgentsViewRow> {
     let now = now_ms();
-    // The scope root's keys, used to lift its direct children to top-level rows.
     let scope_root = scope.and_then(|scope| {
         records
             .iter()
@@ -128,7 +122,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
             record: position,
         });
     }
-    // Parent linkage: a subagent row nests under the first row its parent keys resolve to.
     let by_summary_key: HashMap<String, usize> = base
         .iter()
         .enumerate()
@@ -150,13 +143,9 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
             .find_map(|key| by_summary_key.get(key).copied())
             .filter(|parent| *parent != index);
         let Some(parent) = parent else {
-            // Saved catalogs stream progressively, so a child can arrive before its parent: keep
-            // it reachable as a root until the parent record appears.
             base[index].kind = RowKind::Agent;
             continue;
         };
-        // A branched/forked session links to its source but is a top-level chat in its own
-        // right, so it must not nest (nor count in the expander).
         if !is_subagent_descendant(&records[base[index].record], &records[base[parent].record]) {
             base[index].kind = RowKind::Agent;
             continue;
@@ -165,9 +154,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
         children_by_parent.entry(parent).or_default().push(index);
         parent_by_child.insert(index, parent);
     }
-    // Busy-descendant tally from the live rows, iterative over the parent forest so deep chains
-    // cannot overflow. The traversal is dynamically bounded — every row appended during the walk
-    // is itself traversed — so a chain of any depth folds before its parent.
     let mut tally_order: Vec<usize> = (0..base.len())
         .filter(|index| !nested.contains(index))
         .collect();
@@ -193,17 +179,12 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
             descendants_cost += base[*child].recursive_cost;
         }
         base[*index].running_subagent_count = running;
-        // Rollups follow the unfiltered hierarchy; the per-pass walk is the fallback when the
-        // caller passed none.
         if !rollups.contains_key(&base[*index].identity) {
             base[*index].descendant_count = descendants;
             base[*index].descendant_cost = descendants_cost;
             base[*index].recursive_cost = base[*index].own_cost + descendants_cost;
         }
     }
-    // An active query renders the picker as one flat, globally ranked run: every hit and every
-    // retained ancestor gets one row (no nesting, no `N subagents` summaries), hits rank by
-    // relevance and recency, unscored ancestors sink below every hit.
     if records.iter().any(|record| record.search_score.is_some()) {
         let scope_root_record = scope_root.as_ref().map(|(root, _)| *root);
         let mut flat: Vec<usize> = (0..base.len())
@@ -220,8 +201,6 @@ pub(crate) fn build_rows<S: std::hash::BuildHasher + Default>(
             })
             .collect();
     }
-    // Flatten: roots in list order, each followed by its summary row and, when expanded, its
-    // children.
     let roots: Vec<usize> = (0..base.len())
         .filter(|index| !nested.contains(index))
         .collect();
@@ -249,14 +228,11 @@ struct RowForest<'a, S: std::hash::BuildHasher + Default> {
     base: &'a [BaseRow],
     children_by_parent: &'a HashMap<usize, Vec<usize>>,
     expanded: &'a HashSet<String, S>,
-    /// The parents whose spawn programs render inside their open list.
     program_shown: &'a HashSet<String, S>,
     anchor: Option<&'a str>,
 }
 
 impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
-    /// Emit one row, then its subagents block, then its shells and factory-run lines (after the
-    /// block, so an expanded summary line stays directly above its children).
     fn emit(
         &self,
         index: usize,
@@ -272,8 +248,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
         rows.extend(activity_rows(row, depth + 1));
     }
 
-    /// The ONE summary line, then its expanded children: the line expands to the FULL roster in
-    /// one group, the running children first.
     fn emit_subagents(
         &self,
         row: &BaseRow,
@@ -295,15 +269,11 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
         }
         let mut sorted = children.to_vec();
         sorted.sort_by(|a, b| compare_base(&self.base[*a], &self.base[*b], self.anchor));
-        // One group, one order (the operator's contract): the running rows first — the
-        // partition is explicit rather than left to the comparator's section ordering.
         let (running_kids, other_kids): (Vec<usize>, Vec<usize>) = sorted
             .iter()
             .copied()
             .partition(|child| self.base[*child].section == Section::Running);
         let ordered: Vec<usize> = running_kids.into_iter().chain(other_kids).collect();
-        // While the program shows, each spawn cell's code renders once above the children it
-        // launched; hidden keeps the flat running-first order.
         let groups: Vec<(Option<&str>, Vec<usize>)> = if self.program_shown.contains(&row.identity)
         {
             let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
@@ -329,8 +299,6 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     }
 }
 
-/// One session row's rendered fields (the display-side slice the layout
-/// and the open action read).
 fn agents_row(row: &BaseRow, depth: usize, parent_identity: Option<&str>) -> AgentsViewRow {
     AgentsViewRow {
         kind: row.kind,
@@ -350,12 +318,6 @@ fn agents_row(row: &BaseRow, depth: usize, parent_identity: Option<&str>) -> Age
     }
 }
 
-/// The subagents line under one agent (the operator's 2026-09-28 one-dropdown directive):
-/// `"{total} subagents · {running} running"` — `total` = the FULL descendant roster, `running` =
-/// the running subset — expanding to the whole roster in one group, the running rows first (a
-/// sanctioned divergence: TS titles one `"{n} subagents running"` line). The line reuses its
-/// parent's summary so the open action and selection keys resolve the parent; the `cost` cell is
-/// the whole descendant tree's spend (TS pins `recursiveCost: 0` there, a deliberate divergence).
 fn merged_summary_row(parent: &BaseRow, depth: usize, expanded: bool) -> AgentsViewRow {
     let total = parent.descendant_count;
     let running = parent.running_subagent_count;
@@ -380,9 +342,6 @@ fn merged_summary_row(parent: &BaseRow, depth: usize, expanded: bool) -> AgentsV
     }
 }
 
-/// The node's own `$ N shells` and `⚙ N factory runs` lines, each only when its count is nonzero;
-/// paused runs read apart from the running ones (`⚙ 0 factory runs · 1 paused`).
-/// Like the summary line they reuse the parent's summary, so the open action resolves the parent.
 fn activity_rows(parent: &BaseRow, depth: usize) -> Vec<AgentsViewRow> {
     let line = |kind: RowKind, prefix: &str, title: String| AgentsViewRow {
         kind,
@@ -431,18 +390,13 @@ fn activity_rows(parent: &BaseRow, depth: usize) -> Vec<AgentsViewRow> {
     rows
 }
 
-/// The summary's `spawnCode` is a string with a non-blank trim — the ONE predicate and the
-/// value the program rows render, never a second read.
 fn spawn_code(summary: &Value) -> Option<&str> {
     let code = summary.get("spawnCode").and_then(Value::as_str)?;
     (!code.trim().is_empty()).then_some(code)
 }
 
-/// The program body's row cap, so a long spawn cell cannot flood the view.
 const MAX_SPAWN_CODE_LINES: usize = 10;
 
-/// One spawn cell's program as read-only rows: the code's lines (stripped, capped, the remainder
-/// counted), wrapped in blank pad rows, the code line in `title` (never selected or searched).
 fn spawn_code_rows(
     parent: &BaseRow,
     code: &str,
@@ -465,11 +419,8 @@ fn spawn_code_rows(
         expanded: false,
         has_spawn_code: false,
     };
-    // Strip the trailing whitespace editors leave, then split into lines — the cap reads the
-    // first lines and counts the rest from the one iterator, with no intermediate collection.
     let mut lines = code.trim_end().split('\n');
     let mut rows: Vec<AgentsViewRow> = Vec::new();
-    // A blank panel line above and below pads the program into a clean block.
     rows.push(make_row("", "pad-top"));
     for (line_index, line) in lines.by_ref().take(MAX_SPAWN_CODE_LINES).enumerate() {
         rows.push(make_row(line, &line_index.to_string()));
@@ -488,7 +439,6 @@ fn spawn_code_rows(
     rows
 }
 
-/// Section rank, then unnamed empty sessions sink, then recency, then title, then session id.
 fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     fn get_str<'a>(summary: &'a Value, field: &str) -> Option<&'a str> {
@@ -502,8 +452,6 @@ fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ord
             crate::agents_view_state::timestamp_ms(Some(value))
         })
     };
-    // Search hits rank relevance first: the score decides before anything else, retained
-    // ancestors sink below every hit; section grouping only orders rows the query did not rank.
     if let (Some(left), Some(right)) = (a.search_score, b.search_score) {
         let by_score = left.total_cmp(&right);
         if by_score != Ordering::Equal {
@@ -521,14 +469,12 @@ fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ord
         return finalize_base(a, b);
     }
     if a.search_score.is_some() != b.search_score.is_some() {
-        // The scored hit renders before the retained ancestor.
         return b.search_score.is_some().cmp(&a.search_score.is_some());
     }
     let section = section_rank(a.section).cmp(&section_rank(b.section));
     if section != Ordering::Equal {
         return section;
     }
-    // Unnamed message-less rows sink to the bottom of their section (anchor exempt).
     let empty = |row: &BaseRow| {
         is_unnamed_empty(&row.summary) && get_str(&row.summary, "sessionId") != anchor
     };
@@ -556,7 +502,6 @@ fn compare_base(a: &BaseRow, b: &BaseRow, anchor: Option<&str>) -> std::cmp::Ord
     finalize_base(a, b)
 }
 
-/// The shared final tiebreaks: title, then session id.
 fn finalize_base(a: &BaseRow, b: &BaseRow) -> std::cmp::Ordering {
     fn session_id(row: &BaseRow) -> Option<&str> {
         row.summary

@@ -1,15 +1,3 @@
-//! The whole-codebase dependency map.
-//!
-//! The map reads the files of a workspace, takes out what each one imports, and resolves
-//! those imports to the files they name. What comes out is the shape of the codebase: what
-//! depends on what, which modules everything leans on, and which groups of files depend
-//! on each other in a circle.
-//!
-//! The extraction is lexical rather than a full parse. It reads the import statements of
-//! the five languages the index covers and it says which ones it could not resolve
-//! instead of guessing: an import that names something outside the map is reported as
-//! external, and an import that could name two files is reported as ambiguous.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -17,12 +5,9 @@ use serde_json::{json, Value};
 
 use crate::codeintel::code_index::Language;
 
-/// The bounds of one map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapLimits {
-    /// The maximum number of files that are read.
     pub max_files: usize,
-    /// The maximum size of a file that is read, in bytes.
     pub max_file_bytes: u64,
 }
 
@@ -35,34 +20,23 @@ impl Default for MapLimits {
     }
 }
 
-/// One file in the map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoNode {
-    /// The workspace-relative path.
     pub path: String,
-    /// The language the file was read as.
     pub language: &'static str,
-    /// The imports as they were written.
     pub imports: Vec<String>,
-    /// The files in the map that the imports resolve to.
     pub depends_on: Vec<String>,
 }
 
-/// The map of a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoMap {
-    /// The files, in path order.
     pub nodes: Vec<RepoNode>,
-    /// The imports that name something outside the map: the file and what it named.
     pub external: Vec<(String, String)>,
-    /// The groups of files that depend on each other in a circle.
     pub cycles: Vec<Vec<String>>,
-    /// Whether the walk stopped at the file bound.
     pub truncated: bool,
 }
 
 impl RepoMap {
-    /// The JSON shape of the map.
     pub fn to_json(&self) -> Value {
         json!({
             "files": self.nodes.len(),
@@ -91,9 +65,6 @@ impl RepoMap {
         })
     }
 
-    /// The files that the most other files depend on.
-    ///
-    /// This is the fan-in: the modules a change is most likely to break.
     pub fn most_depended_on(&self, count: usize) -> Vec<(String, usize)> {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for node in &self.nodes {
@@ -105,22 +76,18 @@ impl RepoMap {
             .into_iter()
             .map(|(path, count)| (path.to_string(), count))
             .collect();
-        // The count decides; the path breaks the tie so the answer never depends on the
-        // order the files were read in.
         ordered.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
         ordered.truncate(count);
         ordered
     }
 }
 
-/// One file as the walk found it.
 struct FileEntry {
     path: String,
     language: Language,
     imports: Vec<String>,
 }
 
-/// The directories that are never walked.
 const SKIPPED_DIRECTORIES: &[&str] = &[
     "target",
     "node_modules",
@@ -137,7 +104,6 @@ const SKIPPED_DIRECTORIES: &[&str] = &[
     "coverage",
 ];
 
-/// Build the dependency map of a workspace.
 pub fn build(root: &Path, roots: &[PathBuf], limits: &MapLimits) -> Result<RepoMap, String> {
     let mut entries: Vec<FileEntry> = Vec::new();
     let mut files_read = 0usize;
@@ -157,15 +123,12 @@ pub fn build(root: &Path, roots: &[PathBuf], limits: &MapLimits) -> Result<RepoM
     }
     entries.sort_by(|left, right| left.path.cmp(&right.path));
 
-    // The index: every file under the keys it could be named by.
     let mut index: BTreeMap<String, String> = BTreeMap::new();
     for entry in &entries {
         for key in keys_for(&entry.path) {
             index.entry(key).or_insert_with(|| entry.path.clone());
         }
     }
-    // The buckets make the suffix lookup cheap: only the files whose last segment
-    // matches can be the answer.
     let mut buckets: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for key in index.keys() {
         let last = key.rsplit('/').next().unwrap_or(key).to_string();
@@ -209,15 +172,11 @@ pub fn build(root: &Path, roots: &[PathBuf], limits: &MapLimits) -> Result<RepoM
     })
 }
 
-/// What an import resolved to.
 enum Resolved {
-    /// A file in the map.
     File(String),
-    /// More than one file could answer.
     Ambiguous,
 }
 
-/// The keys a file may be named by.
 fn keys_for(path: &str) -> Vec<String> {
     let without_extension = match path.rfind('.') {
         Some(index) if index > path.rfind('/').map(|slash| slash + 1).unwrap_or(0) => {
@@ -238,7 +197,6 @@ fn keys_for(path: &str) -> Vec<String> {
     keys
 }
 
-/// Walk one directory and read the files it holds.
 fn walk(
     root: &Path,
     directory: &Path,
@@ -279,7 +237,6 @@ fn walk(
         *files_read += 1;
         let content = match std::fs::read_to_string(&path) {
             Ok(content) => content,
-            // A file that is not UTF-8 is skipped rather than failing the whole map.
             Err(_) => continue,
         };
         let relative = path
@@ -302,11 +259,6 @@ fn walk(
     Ok(())
 }
 
-/// The imports a file makes.
-///
-/// A line that is not an import contributes nothing, and a string that happens to look
-/// like an import inside a comment is not read as one: the reader only accepts a line
-/// that starts the way an import starts.
 pub fn extract_imports(content: &str, language: Language) -> Vec<String> {
     let mut imports = Vec::new();
     for raw in content.lines() {
@@ -371,7 +323,6 @@ pub fn extract_imports(content: &str, language: Language) -> Vec<String> {
     imports
 }
 
-/// The quoted string after a marker.
 fn quoted_after(line: &str, marker: &str) -> Option<String> {
     let rest = line.split(marker).nth(1)?;
     let rest = rest.trim_start();
@@ -380,14 +331,12 @@ fn quoted_after(line: &str, marker: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// The text between two markers.
 fn between(line: &str, open: &str, close: &str) -> Option<String> {
     let rest = line.split(open).nth(1)?;
     let end = rest.find(close)?;
     Some(rest[..end].trim().trim_matches(['"', '\'']).to_string())
 }
 
-/// Resolve an import to a file in the map.
 fn resolve(
     entry: &FileEntry,
     import: &str,
@@ -419,11 +368,9 @@ fn resolve(
     }
 }
 
-/// The candidate module paths an import could name.
 fn candidates_for(entry: &FileEntry, import: &str) -> Vec<String> {
     let mut candidates = Vec::new();
     if let Some(module) = import.strip_prefix("mod:") {
-        // A Rust `mod foo;` names a file next to the one that declares it.
         let directory = match entry.path.rfind('/') {
             Some(index) => entry.path[..index].to_string(),
             None => String::new(),
@@ -469,7 +416,6 @@ fn candidates_for(entry: &FileEntry, import: &str) -> Vec<String> {
                 .trim_start_matches("self::")
                 .trim_start_matches("super::");
             let segments: Vec<&str> = spec.split("::").collect();
-            // The last segment is usually the item; the module path is what is left.
             for take in (1..segments.len()).rev() {
                 let candidate = segments[..take].join("/");
                 if !candidate.is_empty() {
@@ -499,19 +445,13 @@ fn candidates_for(entry: &FileEntry, import: &str) -> Vec<String> {
     candidates
 }
 
-/// What a lookup found.
 enum Lookup {
-    /// The key is the candidate itself.
     Exact(String),
-    /// A key ends with the candidate.
     Suffix(String),
-    /// More than one file answers the candidate.
     Ambiguous,
-    /// Nothing.
     None,
 }
 
-/// Look a candidate up.
 fn lookup(
     candidate: &str,
     index: &BTreeMap<String, String>,
@@ -533,8 +473,6 @@ fn lookup(
         if key == candidate || key.ends_with(&needle) {
             match &found {
                 Some(existing) if existing != key => {
-                    // Two files answer the same candidate: the map says so rather than
-                    // picking one.
                     return Lookup::Ambiguous;
                 }
                 _ => found = Some(key.clone()),
@@ -547,10 +485,6 @@ fn lookup(
     }
 }
 
-/// The groups of files that depend on each other in a circle.
-///
-/// The algorithm is Tarjan's: the strongly connected components with more than one
-/// member are the cycles, and a file that depends on itself is a cycle of one.
 fn find_cycles(nodes: &[RepoNode]) -> Vec<Vec<String>> {
     let mut names: Vec<&str> = nodes.iter().map(|node| node.path.as_str()).collect();
     names.sort_unstable();
@@ -586,7 +520,6 @@ fn find_cycles(nodes: &[RepoNode]) -> Vec<Vec<String>> {
         if index_of[start] != usize::MAX {
             continue;
         }
-        // An explicit stack: the recursion would be a stack overflow on a large codebase.
         let mut work: Vec<(usize, usize)> = vec![(start, 0)];
         while let Some((node, child)) = work.pop() {
             if child == 0 {
@@ -631,7 +564,6 @@ fn find_cycles(nodes: &[RepoNode]) -> Vec<Vec<String>> {
     components
 }
 
-/// The set of paths a node depends on, for callers that want the transitive view.
 pub fn transitive_dependencies(nodes: &[RepoNode], start: &str) -> BTreeSet<String> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut pending = vec![start.to_string()];

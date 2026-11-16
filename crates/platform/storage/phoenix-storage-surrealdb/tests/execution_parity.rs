@@ -1,5 +1,3 @@
-//! Behavioral ports from f44afab^, exercised against real SurrealDB.
-
 use phoenix_core::{GoalId, RunId, ThreadId};
 use phoenix_storage_surrealdb::effects::EffectVerdict;
 use phoenix_storage_surrealdb::{GoalRow, SurrealRepositories};
@@ -171,7 +169,6 @@ async fn batch_progress_is_atomic_ordered_and_duplicate_completion_is_idempotent
         .unwrap());
     let end = repositories.batches.get(&batch.id).await.unwrap().unwrap();
     assert_eq!((end.completed, end.failed), (1, 1));
-    // The reference calls a settled batch completed even when a child failed.
     assert_eq!(end.state, "completed");
     assert!(end.ended_at.is_some());
     assert!(repositories

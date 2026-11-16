@@ -1,6 +1,3 @@
-//! Headless e2e for the compaction-window queued prompt: a queued prompt
-//! renders once and the compaction path never refetches. The mock still
-//! answers `get_messages`, so a refetch would be recorded.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -25,7 +22,6 @@ fn session_event(event: &Value, sequence: u64) -> Value {
     })
 }
 
-/// The compaction summary message the store walk synthesizes.
 fn compaction_summary_message() -> Value {
     json!({
         "role": "compactionSummary",
@@ -36,8 +32,6 @@ fn compaction_summary_message() -> Value {
     })
 }
 
-/// The manual compaction's settled pair, then the queued prompt's delivery
-/// frames — one burst, in wire order.
 fn compaction_and_queued_frames() -> Vec<Value> {
     let user_message = json!({
         "role": "user",
@@ -76,8 +70,6 @@ fn compaction_and_queued_frames() -> Vec<Value> {
     ]
 }
 
-/// A compaction pair with no turn frames around it: the settled-compaction
-/// refresh must fire on the transition alone.
 fn compaction_only_frames() -> Vec<Value> {
     vec![
         session_event(
@@ -106,8 +98,6 @@ struct MockSupervisor {
 }
 
 impl MockSupervisor {
-    /// Serve one client connection; returns the command types it saw.
-    /// `attach_frames` rides the wire right after the attach response.
     fn serve(self, attach_frames: &[Value]) -> Vec<String> {
         let (stream, _) = self.listener.accept().expect("accept mock client");
         let mut writer = stream.try_clone().expect("clone mock socket");
@@ -148,8 +138,6 @@ impl MockSupervisor {
                         write_json(&mut writer, frame);
                     }
                 }
-                // The PRE-FIX tree's rebuild fetch: the queued row is already
-                // persisted, so the fetched transcript contains it too.
                 "get_messages" => write_json(&mut writer, &raced_fetch_response(id)),
                 command => write_json(&mut writer, &generic_response(id, command)),
             }
@@ -192,7 +180,6 @@ fn attach_response(id: &str) -> Value {
     })
 }
 
-/// The `create` response: a fresh durable session identity.
 fn create_response(id: &str) -> Value {
     json!({
         "type": "response", "id": id, "command": "create",
@@ -205,7 +192,6 @@ fn create_response(id: &str) -> Value {
     })
 }
 
-/// The raced transcript fetch the PRE-FIX tree issues.
 fn raced_fetch_response(id: &str) -> Value {
     json!({
         "type": "response", "id": id, "command": "get_messages",
@@ -219,7 +205,6 @@ fn raced_fetch_response(id: &str) -> Value {
     })
 }
 
-/// The catch-all success envelope every other command answers with.
 fn generic_response(id: &str, command: &str) -> Value {
     json!({
         "type": "response", "id": id, "command": command,
@@ -272,11 +257,8 @@ fn options(socket: PathBuf) -> InteractiveOptions {
     }
 }
 
-/// The queued row renders once and the compaction path never refetches.
 #[test]
 fn a_row_racing_the_post_compaction_collapse_renders_once() {
-    // The ambient TMUX variable adds a startup notice to the
-    // transcript; scrub it so the run is the same inside tmux and out.
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -318,9 +300,6 @@ fn a_row_racing_the_post_compaction_collapse_renders_once() {
     );
 }
 
-/// A compaction with no turn frames around it still refreshes the tray's
-/// context usage: the mock must see the stats command land after the
-/// collapse.
 #[test]
 fn a_settled_compaction_refreshes_the_tray_stats() {
     std::env::remove_var("TMUX");
@@ -357,7 +336,6 @@ fn a_settled_compaction_refreshes_the_tray_stats() {
     );
 }
 
-/// Replay both sides of the daemon's atomic custom-row/collapse ordering.
 #[test]
 fn custom_rows_before_and_after_collapse_render_once() {
     std::env::remove_var("TMUX");

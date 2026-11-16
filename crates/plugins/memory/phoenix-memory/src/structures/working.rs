@@ -1,29 +1,19 @@
-//! Working memory (plan W1.1): one rolling context snapshot per owner/thread.
-//!
-//! The snapshot lives in the canonical substrate as `category = context`, with
-//! the thread id in `about`. Replacing it creates a tri-temporal successor;
-//! reading it excludes expired snapshots. This adapter owns no durable state.
-
 use crate::lifecycle_jobs::{
     is_valid_at, JobResult, MemoryRecord, RecordSelector, RememberRequest, Substrate,
     SubstrateCategory, SubstratePillar,
 };
 use crate::lifecycle_jobs::{states, storage_error};
 
-/// Rolling per-thread context over the canonical memory substrate.
 #[derive(Clone)]
 pub struct WorkingMemory {
     substrate: Substrate,
 }
 
 impl WorkingMemory {
-    /// Build the strategy over a shared substrate handle.
     pub fn new(substrate: Substrate) -> Self {
         Self { substrate }
     }
 
-    /// Save a new context snapshot, superseding the latest active snapshot for
-    /// this owner/thread. `valid_until` is optional RFC3339 session expiry.
     pub async fn replace(
         &self,
         owner: &str,
@@ -58,7 +48,6 @@ impl WorkingMemory {
             self.substrate.remember(&request).await?
         };
 
-        // Repair duplicate active snapshots left by a prior interrupted writer.
         for duplicate in prior.iter().take(prior.len().saturating_sub(1)) {
             self.substrate
                 .close_record(
@@ -71,7 +60,6 @@ impl WorkingMemory {
         Ok(new_id)
     }
 
-    /// Read the latest active, unexpired context snapshot for one thread.
     pub async fn latest(
         &self,
         owner: &str,

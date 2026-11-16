@@ -1,18 +1,7 @@
-//! The bot's JSON projection.
-//!
-//! The host had this. So did the enterprise routes, in a slightly different
-//! shape. Two projections of one bot is how a panel shows two different
-//! fleets.
-//!
-//! So the projection lives with the bot, and the host asks for it. The JSON is
-//! exactly what it was — same keys, same nulls — because a projection that
-//! changes shape is a broken client, not a refactor.
-
 use serde_json::{json, Value};
 
 use crate::presets::get_role_preset;
 
-/// The bot as the fleet sees it.
 pub fn bot_json(row: &phoenix_storage_surrealdb::BotRow) -> Value {
     let capabilities: Value = serde_json::from_str(&row.capabilities).unwrap_or_else(|_| json!([]));
     let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
@@ -78,7 +67,6 @@ pub fn bot_json(row: &phoenix_storage_surrealdb::BotRow) -> Value {
     })
 }
 
-/// One workforce event, as the audit trail shows it.
 pub fn event_json(row: &phoenix_storage_surrealdb::WorkforceEventRow) -> Value {
     let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
     json!({

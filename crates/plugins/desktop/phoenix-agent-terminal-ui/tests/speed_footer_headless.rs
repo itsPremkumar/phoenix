@@ -1,22 +1,13 @@
-//! Headless e2e for the `/speed` footer readout (TS `FooterComponent`):
-//! `/speed` toggles the dim footer row over the session's completed
-//! responses — the readout appears after the first completed response
-//! with positive usage and span; off clears both the stats and the row.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -40,7 +31,6 @@ impl MockSupervisor {
         }
     }
 
-    /// Serve one connection: stream one scripted assistant turn per prompt.
     fn serve(self) {
         let (stream, _) = self.listener.accept().expect("accept");
         let write_stream = stream.try_clone().expect("clone mock socket");
@@ -155,7 +145,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str) -> Value {
     json!({
         "type": "response",
@@ -189,8 +178,6 @@ fn attach_data(id: &str) -> Value {
     })
 }
 
-/// One scripted assistant turn: a streamed start, one delta, and a completed message carrying
-/// usage and a stream-start timestamp (`message_end` is set at provider stream start).
 fn stream_turn(writer: &mut UnixStream) {
     let event = |payload: Value| json!({ "type": "session_event", "activeSessionId": "s1", "event": payload });
     let stream_start_ms = std::time::SystemTime::now()
@@ -305,8 +292,6 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
     outcome.frames
 }
 
-/// `/speed` toggles the footer readout over completed responses: the status note carries the TS
-/// wording, and the first completed response renders the dim `tok/s` row (the dock's last row).
 #[test]
 fn speed_command_toggles_the_footer_readout() {
     let steps = vec![
@@ -334,8 +319,6 @@ fn speed_command_toggles_the_footer_readout() {
         all.contains("Speed display off"),
         "the disable note rendered:\n{all}"
     );
-    // The readout row: a dock line that starts with the rate (the dim footer renders exactly the
-    // speed text) — distinct from the status notes, which carry "tok/s" mid-sentence.
     let readout_row = |frame: &str| {
         frame.lines().any(|line| {
             line.trim_start().starts_with(|c: char| c.is_ascii_digit()) && line.contains("tok/s")

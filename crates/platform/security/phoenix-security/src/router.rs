@@ -1,8 +1,3 @@
-//! Security Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Security services:
-//! `/api/plugins/phoenix.security.core/v1/*`
-
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};

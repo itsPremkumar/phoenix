@@ -1,8 +1,3 @@
-//! Tools Plugin API Routes.
-//!
-//! Provides namespaced HTTP endpoints for Phoenix Tools & MCP services:
-//! `/api/plugins/phoenix.tools.core/v1/*`
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -47,12 +42,10 @@ pub fn create_router(registry: Arc<ToolRegistry>) -> Router {
         .with_state(state)
 }
 
-/// The compatibility API's complete tool list envelope.
 pub fn tools_json(registry: &ToolRegistry) -> Value {
     json!({"data": registry.specs()})
 }
 
-/// The compatibility API's model-visible and deferred tool list envelope.
 pub fn visible_tools_json(registry: &ToolRegistry) -> Value {
     let plan = registry.tool_search_plan();
     let visible_specs = registry.visible_specs();
@@ -73,7 +66,6 @@ pub fn visible_tools_json(registry: &ToolRegistry) -> Value {
     })
 }
 
-/// The compatibility API's toolset summary envelope.
 pub fn toolsets_json(registry: &ToolRegistry) -> Value {
     let toolsets = registry.toolsets();
     let active = toolsets

@@ -1,5 +1,3 @@
-//! Hierarchical supervisor trees and recovery restart backoff.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

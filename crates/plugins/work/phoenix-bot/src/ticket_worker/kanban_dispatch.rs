@@ -1,6 +1,3 @@
-//! Kanban Card Dispatcher: converts admitted proactive [`SuggestionCard`]s
-//! into durable [`phoenix_kanban::KanbanCard`] tickets on a configured board.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -9,7 +6,6 @@ use phoenix_proactive::dispatch::{CardDispatcher, DispatchContext};
 use phoenix_proactive::SuggestionCard;
 use serde_json::json;
 
-/// Dispatches non-shadow proactive cards onto a Kanban board.
 pub struct KanbanCardDispatcher {
     kanban: Arc<KanbanService>,
     board_id: String,
@@ -101,8 +97,6 @@ impl CardDispatcher for KanbanCardDispatcher {
             .await
             .map_err(|e| e.to_string())?;
 
-        // Attach structured proactive provenance in the card's `evidence` field
-        // so the TicketWorker can attribute feedback to the right SignalKind.
         let metadata = json!({
             "proactive_card_id": card.id,
             "signature": ctx.signature,

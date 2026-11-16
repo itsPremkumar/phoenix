@@ -1,31 +1,9 @@
-//! The structural code graph tool.
-//!
-//! The existing `code_index` answers "where is this defined?" with a text heuristic. It
-//! is fast, it needs no parser, and it is right often enough. It cannot answer "who
-//! calls this?", and it misses a definition whose signature is split across lines.
-//!
-//! This tool answers the structural questions by **parsing** the sources:
-//!
-//! * `symbols` — the definitions, with their signature, container and documentation.
-//! * `callers` — who calls a function, with the file and the line of each call.
-//! * `callees` — what a function calls.
-//! * `duplicates` — the same name defined in more than one place.
-//! * `importers` — which files import a path.
-//!
-//! # The honest limitation
-//!
-//! The graph resolves **text**, not types. An edge says "this text calls that text".
-//! Turning that into "this function calls that function" needs type information, and a
-//! graph that pretends to have it is worse than one that admits it does not. The
-//! `callers` action therefore reports the *call sites* and lets the caller judge.
-
 use std::path::PathBuf;
 
 use crate::codegraph::{CodeGraph, IndexLimits, SymbolKind};
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
-/// The catalog entry for the structural code graph tool.
 pub fn code_graph_spec() -> ToolSpec {
     ToolSpec::new(
         "code_graph",
@@ -70,7 +48,6 @@ pub fn code_graph_spec() -> ToolSpec {
     .with_idempotent(true)
 }
 
-/// The arguments of the tool.
 #[derive(Debug, Clone, Default)]
 pub struct CodeGraphArguments {
     pub action: String,
@@ -80,7 +57,6 @@ pub struct CodeGraphArguments {
 }
 
 impl CodeGraphArguments {
-    /// Read the arguments, rejecting anything unexpected.
     pub fn parse(arguments: &Value) -> Result<Self, String> {
         let object = arguments
             .as_object()
@@ -115,7 +91,6 @@ impl CodeGraphArguments {
     }
 }
 
-/// The kind a caller asked for.
 fn kind_of(raw: Option<&str>) -> Option<SymbolKind> {
     Some(match raw? {
         "function" => SymbolKind::Function,
@@ -133,7 +108,6 @@ fn kind_of(raw: Option<&str>) -> Option<SymbolKind> {
     })
 }
 
-/// Run the tool.
 pub fn execute(roots: &[PathBuf], arguments: &CodeGraphArguments) -> ToolOutput {
     if roots.is_empty() {
         return ToolOutput::error("no workspace roots are configured");
@@ -311,7 +285,6 @@ pub fn execute(roots: &[PathBuf], arguments: &CodeGraphArguments) -> ToolOutput 
     }
 }
 
-/// The graph of a set of roots, for a caller that wants it directly.
 pub fn graph_for(roots: &[PathBuf]) -> CodeGraph {
     crate::codegraph::index(roots, IndexLimits::default())
 }

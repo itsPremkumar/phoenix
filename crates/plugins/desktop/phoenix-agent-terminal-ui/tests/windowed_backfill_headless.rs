@@ -23,8 +23,6 @@ struct MockSupervisor {
     listener: UnixListener,
     windowed: bool,
     failures: usize,
-    /// Hold the history backfill page instead of answering it: the plan then
-    /// leaves the request in flight across an exit or a transcript rebuild.
     hold_backfill: bool,
     rebuild_response: RebuildResponse,
     history_leaf_id: Option<&'static str>,
@@ -88,8 +86,6 @@ impl MockSupervisor {
                     if command["page"].get("before").is_some() {
                         if self.hold_backfill {
                             held_backfill = Some(id.to_string());
-                            // The frame is proof the server received this request;
-                            // the headless plan cannot leave or reload before it.
                             write_json(
                                 &mut writer,
                                 &json!({
@@ -108,9 +104,6 @@ impl MockSupervisor {
                         write_json(&mut writer, &history_failure(id));
                         continue;
                     }
-                    // A cursor-less page is a transcript rebuild. Release the
-                    // obsolete response before it; the separate unit regression
-                    // injects an already-queued note to verify the epoch fence.
                     if let Some(held) = held_backfill.take() {
                         write_json(&mut writer, &get_messages_response(&held, &self));
                     }
@@ -308,7 +301,7 @@ fn options(socket: PathBuf) -> InteractiveOptions {
 }
 
 fn run_attached(windowed: bool, steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) {
-    run_attached_with_failures(windowed, /*failures*/ 0, steps)
+    run_attached_with_failures(windowed,  0, steps)
 }
 
 fn run_attached_with_failures(
@@ -416,8 +409,6 @@ fn first_marker_line(frame: &str) -> Option<String> {
         })
 }
 
-/// The history rows a frame renders, top to bottom: one entry per row, since a
-/// row's body repeats its marker across wrapped lines.
 fn collapsed_markers(frame: &str) -> Vec<String> {
     frame
         .split_whitespace()
@@ -478,13 +469,10 @@ fn a_windowed_open_backfills_history_above_the_tail() {
 
 #[test]
 fn an_unverified_history_leaf_echo_keeps_the_attached_tail_and_reports_incomplete_history() {
-    // An older worker omits the echo; a wrong echo belongs to another branch.
-    // Both otherwise return a successful prefix and matching session/compaction
-    // state, so only the branch-anchor validation can reject these responses.
     for history_leaf_id in [None, Some("another-branch-leaf")] {
         let (frames, requests) = run_attached_with_validation(
-            /*windowed*/ true,
-            /*failures*/ 0,
+             true,
+             0,
             history_leaf_id,
             vec![HeadlessStep::WaitRender {
                 needle: "History could not be loaded".to_string(),
@@ -556,7 +544,7 @@ fn a_full_snapshot_attach_never_backfills() {
 fn a_rejected_backfill_retries_then_reports_incomplete_history() {
     let (frames, requests) = run_attached_with_failures(
         true,
-        /*failures*/ 2,
+         2,
         vec![HeadlessStep::WaitRender {
             needle: "History could not be loaded".to_string(),
             timeout_ms: 5000,
@@ -572,7 +560,7 @@ fn a_rejected_backfill_retries_then_reports_incomplete_history() {
 #[test]
 fn an_exit_with_backfill_in_flight_releases_the_daemon_connection() {
     let (frames, requests) = run_attached_holding_backfill(
-        /*windowed*/ true,
+         true,
         RebuildResponse::FullHistory,
         30,
         vec![HeadlessStep::WaitRender {
@@ -601,7 +589,7 @@ fn an_exit_with_backfill_in_flight_releases_the_daemon_connection() {
 #[test]
 fn a_reload_rebuild_during_an_in_flight_backfill_keeps_rows_unique_and_ordered() {
     let (frames, requests) = run_attached_holding_backfill(
-        /*windowed*/ true,
+         true,
         RebuildResponse::FullHistory,
         50,
         vec![
@@ -657,7 +645,7 @@ fn a_reload_rebuild_during_an_in_flight_backfill_keeps_rows_unique_and_ordered()
 #[test]
 fn a_failed_rebuild_reports_cancelled_incomplete_history() {
     let (frames, requests) = run_attached_holding_backfill(
-        /*windowed*/ true,
+         true,
         RebuildResponse::Reject,
         100,
         vec![

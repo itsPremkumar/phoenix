@@ -13,14 +13,11 @@ use serde::{Deserialize, Serialize};
 
 static TUTORIALS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/servers/tutorial/tutorials");
 
-/// Parameters for the load_tutorial tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct LoadTutorialParams {
-    /// Name of the tutorial to load, e.g. 'getting-started' or 'developer-mcp'
     pub name: String,
 }
 
-/// Tutorial MCP Server using official RMCP SDK
 #[derive(Clone)]
 pub struct TutorialServer {
     tool_router: ToolRouter<Self>,
@@ -36,7 +33,6 @@ impl Default for TutorialServer {
 #[tool_router(router = tool_router)]
 impl TutorialServer {
     pub fn new() -> Self {
-        // Get base instructions and available tutorials
         let available_tutorials = Self::get_available_tutorials();
 
         let instructions = formatdoc! {r#"
@@ -66,7 +62,6 @@ impl TutorialServer {
     fn get_available_tutorials() -> String {
         let mut tutorials = String::new();
         for file in TUTORIALS_DIR.files() {
-            // Use first line for additional context
             let first_line = file
                 .contents_utf8()
                 .and_then(|s| s.lines().next().map(|line| line.to_string()))
@@ -79,8 +74,6 @@ impl TutorialServer {
         tutorials
     }
 
-    /// Load a specific tutorial by name.
-    /// The tutorial will be returned as markdown content that provides step by step instructions.
     #[tool(
         name = "load_tutorial",
         description = "Load a specific tutorial by name. The tutorial will be returned as markdown content that provides step by step instructions."
@@ -147,7 +140,6 @@ mod tests {
     async fn test_get_available_tutorials() {
         let tutorials = TutorialServer::get_available_tutorials();
         assert!(!tutorials.is_empty());
-        // Check for known tutorials that actually exist
         assert!(tutorials.contains("build-mcp-extension") || tutorials.contains("first-game"));
     }
 
@@ -155,7 +147,6 @@ mod tests {
     async fn test_load_tutorial_success() {
         let server = TutorialServer::new();
 
-        // Try to load a tutorial that should exist (build-mcp-extension)
         let params = LoadTutorialParams {
             name: "build-mcp-extension".to_string(),
         };
@@ -199,9 +190,7 @@ mod tests {
         let instructions = info.instructions.unwrap();
         assert!(instructions.contains("Available tutorials:"));
 
-        // Check that the instructions contain the tutorial list
         let available_tutorials = TutorialServer::get_available_tutorials();
-        // The instructions should contain at least some part of the tutorial list
         assert!(available_tutorials
             .lines()
             .any(|line| instructions.contains(line)));

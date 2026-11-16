@@ -1,8 +1,5 @@
-//! Machine-readable reason codes and audit annotations for decisions and transitions.
-
 use serde::{Deserialize, Serialize};
 
-/// Standard reason code representing domain decisions and states.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasonCode {
@@ -53,7 +50,6 @@ impl ReasonCode {
     }
 }
 
-/// An audit entry explaining why a decision or status transition occurred.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reason {
     pub code: ReasonCode,

@@ -1,27 +1,16 @@
-//! Configuration for an evolution run.
-//!
-//! The shape follows the reference implementation's `EvolutionConfig`, with the Hermes-specific
-//! paths replaced by Phoenix's own configuration and the hard-coded model names replaced by
-//! Phoenix model ids.
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::{EvolutionError, Result};
 
-/// What an evolution run optimises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
-    /// A `SKILL.md` skill.
     Skill,
-    /// A section of the system prompt.
     Prompt,
-    /// A tool's description and usage instructions.
     ToolDescription,
 }
 
 impl TargetKind {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             TargetKind::Skill => "skill",
@@ -30,7 +19,6 @@ impl TargetKind {
         }
     }
 
-    /// Parse a target kind.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "skill" => Some(TargetKind::Skill),
@@ -41,17 +29,13 @@ impl TargetKind {
     }
 }
 
-/// A target an evolution run optimises.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvolutionTarget {
-    /// The kind of artifact.
     pub kind: TargetKind,
-    /// The artifact's name, such as a skill name.
     pub name: String,
 }
 
 impl EvolutionTarget {
-    /// Build a target.
     pub fn new(kind: TargetKind, name: impl Into<String>) -> Self {
         Self {
             kind,
@@ -59,12 +43,10 @@ impl EvolutionTarget {
         }
     }
 
-    /// The key used to serialise the target, such as `skill:release`.
     pub fn key(&self) -> String {
         format!("{}:{}", self.kind.as_str(), self.name)
     }
 
-    /// Parse a target key.
     pub fn from_key(key: &str) -> Result<Self> {
         let (kind, name) = key
             .split_once(':')
@@ -78,76 +60,38 @@ impl EvolutionTarget {
     }
 }
 
-/// The constraints and budgets an evolution run operates under.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvolutionConfig {
-    /// How many optimization iterations to run.
     pub iterations: usize,
-    /// How many candidates to generate per iteration.
     pub population_size: usize,
-    /// The Phoenix model id used for candidate generation and reflection.
     pub optimizer_model: String,
-    /// The Phoenix model id used for evaluation.
     pub eval_model: String,
-    /// The Phoenix model id used for dataset generation.
     pub judge_model: String,
 
-    /// The largest a skill file may be, in bytes.
     pub max_skill_size: usize,
-    /// The largest a tool description may be, in characters.
     pub max_tool_desc_size: usize,
-    /// The largest a parameter description may be, in characters.
     pub max_param_desc_size: usize,
-    /// The largest relative growth a candidate may show against the baseline, as a fraction.
     pub max_growth: f64,
 
-    /// How many examples the evaluation dataset holds.
     pub eval_dataset_size: usize,
-    /// The fraction of examples used for training.
     pub train_ratio: f64,
-    /// The fraction used for validation.
     pub val_ratio: f64,
-    /// The fraction held out for the final comparison.
     pub holdout_ratio: f64,
 
-    /// The minimum improvement a candidate must show to be considered an improvement.
-    ///
-    /// A candidate that merely ties the baseline is not an improvement.
     pub min_improvement: f64,
-    /// The largest regression the gate tolerates, as a fraction of the baseline.
     pub max_regression: f64,
-    /// The number of standard deviations below which a score difference is treated as noise.
     pub confidence_threshold: f64,
 
-    /// The wall-clock budget for one iteration, in seconds.
     pub iteration_timeout_secs: u64,
-    /// The wall-clock budget for the whole run, in seconds.
     pub run_timeout_secs: u64,
-    /// How many times a failed provider call is retried.
     pub max_retries: u32,
-    /// How many evolution jobs may run at once.
     pub max_concurrent_jobs: usize,
-    /// The token budget for one run.
     pub max_tokens: Option<i64>,
-    /// The spending budget for one run, in micro-units.
     pub max_cost_micros: Option<i64>,
 
-    /// Whether a promoted candidate needs an explicit approval.
-    ///
-    /// On by default. It may only be turned off for narrowly scoped, low-risk targets, and the
-    /// promotion gate still refuses candidates that violate a policy.
     pub require_approval: bool,
-    /// Whether the run may read historical session traces as evaluation examples.
-    ///
-    /// Off by default: private conversation history must not be used for optimization without
-    /// an explicit authorization.
     pub allow_session_history: bool,
 
-    /// The bundle the run starts from, when it does not start from the live target.
-    ///
-    /// A run normally starts from the target's current body. Naming a bundle starts it
-    /// from that exact content instead, so a run can be repeated against a known
-    /// starting point.
     #[serde(default)]
     pub base_bundle_id: Option<String>,
 }
@@ -185,10 +129,6 @@ impl Default for EvolutionConfig {
 }
 
 impl EvolutionConfig {
-    /// Validate the configuration.
-    ///
-    /// The checks are deliberately strict: an evolution run that cannot be bounded is not
-    /// started.
     pub fn validate(&self) -> Result<()> {
         if self.iterations == 0 {
             return Err(EvolutionError::Config(
@@ -234,7 +174,6 @@ impl EvolutionConfig {
         Ok(())
     }
 
-    /// The model used for candidate generation, falling back to the evaluation model.
     pub fn optimizer_model(&self) -> &str {
         if self.optimizer_model.is_empty() {
             &self.eval_model
@@ -243,7 +182,6 @@ impl EvolutionConfig {
         }
     }
 
-    /// The model used for dataset generation, falling back to the evaluation model.
     pub fn judge_model(&self) -> &str {
         if self.judge_model.is_empty() {
             &self.eval_model
@@ -253,10 +191,6 @@ impl EvolutionConfig {
     }
 }
 
-/// Convert Phoenix's operator-facing settings into the engine's configuration.
-///
-/// The two shapes are kept separate on purpose: `phoenix-config` is the file the operator
-/// edits, and `EvolutionConfig` is the validated configuration the engine runs under.
 impl From<&phoenix_config::EvolutionSettings> for EvolutionConfig {
     fn from(settings: &phoenix_config::EvolutionSettings) -> Self {
         Self {
@@ -284,8 +218,6 @@ impl From<&phoenix_config::EvolutionSettings> for EvolutionConfig {
             max_cost_micros: settings.max_cost_micros,
             require_approval: settings.require_approval,
             allow_session_history: settings.allow_session_history,
-            // The operator's file does not name a bundle; the run starts from the live
-            // target unless the caller names one itself.
             base_bundle_id: None,
         }
     }

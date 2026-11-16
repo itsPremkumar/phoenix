@@ -1,19 +1,3 @@
-//! The reflector (Wave-4 job 3): traces become insights, at low trust.
-//!
-//! Cron- or on-demand-scheduled synthesis per the memory plan: fetch the
-//! records a topic's window actually touched, pull their recall traces (the
-//! metamemory layer — what was queried, when, at what rank), and assemble a
-//! reflection draft. The **caller's model** synthesizes the final text — this
-//! job assembles the inputs and, on commit, writes the reflect-pillar record
-//! with the given text at LOW trust ([`REFLECTION_TRUST`]): a synthesized
-//! insight is never ground truth, and its confidence must not let it outrank
-//! the observations it was built from.
-//!
-//! [`assemble_reflection`] is the read/assembly half (no writes);
-//! [`run_reflection`] commits the draft with either the caller's insight text
-//! or the mechanical extractive candidate. Both return the same
-//! [`ReflectionDraft`] so the caller can log provenance either way.
-
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -21,33 +5,22 @@ use super::{
     SubstrateCategory, SubstratePillar, REFLECTION_TRUST,
 };
 
-/// The `source_kind` stamp every reflection carries.
 pub const REFLECTION_SOURCE_KIND: &str = "reflect";
 
-/// The reflect record's own calibration confidence: mid-range — the insight is
-/// plausible by construction (it cites real traces) but unverified.
 pub const REFLECTION_CONFIDENCE: f64 = 0.5;
 
-/// How many candidate records the pass assembles at most.
 pub const REFLECTION_INPUT_LIMIT: usize = 16;
 
-/// How many traces per record the pass reads at most.
 pub const TRACE_LIMIT: usize = 8;
 
-/// How many distinct traced queries the draft cites at most.
 pub const QUERY_CITATION_LIMIT: usize = 16;
 
-/// The time window a reflection looks back over. `None` bounds mean "no bound
-/// on that side".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReflectionWindow {
-    /// Window start (RFC3339), inclusive.
     #[serde(default)]
     pub since: Option<String>,
-    /// Window end (RFC3339), inclusive.
     #[serde(default)]
     pub until: Option<String>,
-    /// How many candidate records to consider.
     #[serde(default = "default_window_limit")]
     pub limit: usize,
 }
@@ -66,42 +39,28 @@ impl Default for ReflectionWindow {
     }
 }
 
-/// One input record the draft stands on (the substrate record's projection the
-/// draft serializes — never the full record).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReflectionInput {
-    /// The record id.
     #[serde(default)]
     pub record_id: String,
-    /// The record's text.
     #[serde(default)]
     pub content: String,
-    /// When the record was created (RFC3339), when known.
     #[serde(default)]
     pub at: Option<String>,
 }
 
-/// A reflection: the assembled inputs, the cited traced queries, the mechanical
-/// candidate text, and — after [`run_reflection`] — the committed record id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReflectionDraft {
-    /// The topic the reflection is about.
     #[serde(default)]
     pub topic: String,
-    /// The window's records the insight is grounded in.
     #[serde(default)]
     pub inputs: Vec<ReflectionInput>,
-    /// The real traced queries about the topic (deduplicated, order kept).
     #[serde(default)]
     pub traced_queries: Vec<String>,
-    /// The mechanical extractive candidate — the text a caller WITHOUT a model
-    /// can commit, and the grounding scaffold for one that has a model.
     #[serde(default)]
     pub candidate_text: String,
-    /// The trust the committed record carries (always [`REFLECTION_TRUST`]).
     #[serde(default = "default_reflection_trust")]
     pub trust: f64,
-    /// The reflect-pillar record's id once committed.
     #[serde(default)]
     pub reflect_record_id: Option<String>,
 }
@@ -110,9 +69,6 @@ fn default_reflection_trust() -> f64 {
     REFLECTION_TRUST
 }
 
-/// Whether an RFC3339 stamp falls inside the window (inclusive both sides).
-/// Unparsable stamps are kept — a missing timestamp never silently drops an
-/// input from a reflection.
 fn in_window(at: Option<&str>, window: &ReflectionWindow) -> bool {
     let Some(at) = at else {
         return true;
@@ -138,10 +94,6 @@ fn in_window(at: Option<&str>, window: &ReflectionWindow) -> bool {
     true
 }
 
-/// The mechanical extractive draft: topic, the observed records (bounded,
-/// trimmed), and the recurring traced queries. Deterministic — same inputs,
-/// same text — so the caller's model has a stable scaffold to rewrite and the
-/// committed record always cites real material.
 pub fn assemble_draft(
     topic: &str,
     inputs: &[ReflectionInput],
@@ -169,10 +121,6 @@ pub fn assemble_draft(
     lines.join(&super::newline())
 }
 
-/// Read/assembly half: fetch the topic's windowed records and their traces and
-/// return the draft WITHOUT writing anything. The inputs are the recall hits
-/// for the topic whose creation time falls inside the window; the traced
-/// queries are the hits' recall traces, deduplicated in trace order.
 pub async fn assemble_reflection(
     substrate: &Substrate,
     owner: &str,
@@ -233,11 +181,6 @@ pub async fn assemble_reflection(
     })
 }
 
-/// The full job: assemble the draft, then commit a reflect-pillar record with
-/// the given text — the caller's model's synthesis when `insight` is `Some`,
-/// the mechanical candidate otherwise. The record carries LOW trust
-/// ([`REFLECTION_TRUST`]) per the plan: reflections cite experience, they do
-/// not outrank it.
 pub async fn run_reflection(
     substrate: &Substrate,
     owner: &str,

@@ -1,23 +1,3 @@
-//! Workflow authoring: plan versions, runs and triggers.
-//!
-//! Phoenix's workflow runtime is extensive. What it lacked was the authoring surface the
-//! frontend uses: adding a plan version to a workflow, starting a run from that plan,
-//! requesting a replan, and managing triggers.
-//!
-//! Storage is deliberate, not convenient:
-//!
-//! * **plans and runs go into the runtime's own tables** through
-//!   [`WorkflowRepository`]. A plan added here is the same plan the runtime executes, and
-//!   a run created here is a real `created` run row, not a parallel request record.
-//! * triggers live in the capability ledger, because the runtime's trigger table has its
-//!   own activation protocol; the ledger record is the authoring intent, and the response
-//!   says so with `armed: false`.
-//! * a replan is recorded as a durable request against a run that must exist. The
-//!   runtime's `update_workflow_run` mutates execution state, and a route that impersonated
-//!   that transition without the runtime's validation would corrupt a live run.
-//!
-//! `POST /api/workflows` is intentionally absent: the runtime already serves it.
-
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -35,11 +15,6 @@ use crate::AppState;
 
 const REPLAN: &str = "workflow_replan_request";
 
-/// The workflow authoring routes that the runtime does not already serve.
-///
-/// `POST /api/workflows`, `POST /api/workflows/{id}/plans`, `POST /api/workflows/triggers`
-/// and `DELETE /api/workflows/triggers/{id}` already exist in `routes/workflows.rs`; this
-/// module deliberately does not register them twice (axum panics on an overlapping route).
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/workflows/{workflow_id}/runs", post(start_run))

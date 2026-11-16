@@ -1,18 +1,3 @@
-//! SurrealDB-backed agent graph store.
-//!
-//! Directional thread-spawn edges persist in the `thread_spawn_edge` table. A
-//! child thread has at most one incoming edge, so the record id **is** the
-//! child's thread id (a plain string record id, built with the SDK's typed
-//! [`RecordId`] entry point — never interpolated into a query string). The
-//! parent and status are columns, so re-inserting a child replaces its parent
-//! and status, exactly as the trait requires.
-//!
-//! The store follows the `phoenix-storage-surrealdb` engine conventions:
-//! `SCHEMAFULL` definitions applied idempotently on construction, bound
-//! parameters for every caller-supplied value, every statement result checked,
-//! and a single atomic conditional `UPDATE … RETURN AFTER` for status
-//! transitions so a missing or already-equal row simply matches nothing.
-
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -30,15 +15,8 @@ use crate::agent_graph_store::AgentGraphStoreResult;
 use crate::agent_graph_store::ThreadId;
 use crate::agent_graph_store::ThreadSpawnEdgeStatus;
 
-/// The table holding directional thread-spawn edges.
 pub const THREAD_SPAWN_EDGE_TABLE: &str = "thread_spawn_edge";
 
-/// Idempotent schema for the edge table, applied on construction.
-///
-/// These statements follow the shared engine's schema conventions. They cannot
-/// be added to `phoenix-storage-surrealdb`'s schema module from this crate, so
-/// the store owns them and re-applies them on every construction, which is a
-/// no-op on an existing datastore.
 const SCHEMA_STATEMENTS: &[&str] = &[
     "DEFINE TABLE IF NOT EXISTS thread_spawn_edge SCHEMAFULL PERMISSIONS NONE;",
     "DEFINE FIELD IF NOT EXISTS parent_thread_id ON TABLE thread_spawn_edge TYPE string;",
@@ -47,15 +25,12 @@ const SCHEMA_STATEMENTS: &[&str] = &[
          DEFAULT 'open' ASSERT $value IN ['open', 'closed'];",
     "DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_spawn_edge TYPE datetime;",
     "DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread_spawn_edge TYPE datetime;",
-    // A child has at most one incoming edge, and the record id is the child id;
-    // the unique index enforces that invariant even for direct table writes.
     "DEFINE INDEX IF NOT EXISTS thread_spawn_edge_child_idx \
          ON TABLE thread_spawn_edge COLUMNS child_thread_id UNIQUE;",
     "DEFINE INDEX IF NOT EXISTS thread_spawn_edge_parent_idx \
          ON TABLE thread_spawn_edge COLUMNS parent_thread_id;",
 ];
 
-/// One persisted thread-spawn edge.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ThreadSpawnEdgeRecord {
     parent_thread_id: String,
@@ -65,32 +40,23 @@ struct ThreadSpawnEdgeRecord {
     updated_at: Datetime,
 }
 
-/// The projection read for child listings.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ChildRow {
     child_thread_id: String,
 }
 
-/// The projection read for the descendant walk.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct EdgeRow {
     parent_thread_id: String,
     child_thread_id: String,
 }
 
-/// SurrealDB-backed implementation of [`AgentGraphStore`].
-///
-/// Cloneable and cheap to clone: the engine handle is shared.
 #[derive(Clone)]
 pub struct SurrealAgentGraphStore {
     engine: SurrealEngine,
 }
 
 impl SurrealAgentGraphStore {
-    /// Wrap an opened engine and make sure the edge table exists.
-    ///
-    /// The schema statements are idempotent, so calling this repeatedly over
-    /// the same datastore is safe and never destroys data.
     pub async fn from_engine(engine: SurrealEngine) -> AgentGraphStoreResult<Self> {
         for statement in SCHEMA_STATEMENTS {
             engine
@@ -103,7 +69,6 @@ impl SurrealAgentGraphStore {
         Ok(Self { engine })
     }
 
-    /// The underlying engine, for callers that need direct access.
     pub fn engine(&self) -> &SurrealEngine {
         &self.engine
     }
@@ -135,8 +100,6 @@ impl AgentGraphStore for SurrealAgentGraphStore {
                 created_at: now.clone(),
                 updated_at: now,
             };
-            // The record id is the child id, so this insert-or-replace keeps
-            // the "at most one parent per child" invariant by construction.
             let id = RecordId::new(THREAD_SPAWN_EDGE_TABLE, child_thread_id.to_string());
             let _: Option<ThreadSpawnEdgeRecord> = self
                 .engine
@@ -157,9 +120,6 @@ impl AgentGraphStore for SurrealAgentGraphStore {
         status: ThreadSpawnEdgeStatus,
     ) -> AgentGraphStoreFuture<'_, ()> {
         Box::pin(async move {
-            // One atomic statement: rows that already carry the status match
-            // nothing, and so does a missing child — which the trait defines
-            // as a successful no-op. There is no read-then-write window.
             let _changed: Vec<ThreadSpawnEdgeRecord> = self
                 .engine
                 .query_with(
@@ -250,10 +210,6 @@ impl AgentGraphStore for SurrealAgentGraphStore {
                         message: format!("cannot read the thread-spawn edges: {error}"),
                     })?;
 
-            // The traversal is assembled in Rust, the same way the engine's
-            // repositories walk their graphs: grouping on a computed
-            // projection is not worth the SurrealQL dialect risk, and the
-            // level-by-level frontier keeps the depth-then-id ordering exact.
             let mut children: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             for row in rows {
                 children

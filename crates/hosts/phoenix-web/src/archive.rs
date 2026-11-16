@@ -1,42 +1,23 @@
-//! The web's own archives.
-//!
-//! A page that is gone is not lost: the Internet Archive keeps a copy of almost
-//! everything, and the Common Crawl keeps a copy of the parts of the web that the
-//! archive missed. Both are free, both are open, and both answer to a plain HTTP
-//! request.
-//!
-//! These are the sources a research tool reaches for when the live page cannot be read:
-//! a page that 404s, a page that has changed, a page that was published once and taken
-//! down.
-
 use std::io::Read;
 
 use serde_json::Value;
 
 use crate::http::{encode_query_value, WebClient};
 
-/// One snapshot in an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
-    /// The archived URL.
     pub url: String,
-    /// The timestamp of the snapshot, as the archive wrote it.
     pub timestamp: String,
-    /// The media type of the snapshot.
     pub mime_type: String,
-    /// The HTTP status the snapshot was taken with.
     pub status: String,
-    /// The size of the snapshot, in bytes.
     pub length: String,
 }
 
 impl Snapshot {
-    /// The URL of the snapshot, with the archive's timestamp.
     pub fn wayback_url(&self) -> String {
         if self.timestamp.is_empty() {
             return self.url.clone();
         }
-        // The `id_` modifier returns the original bytes, without the archive's toolbar.
         format!(
             "https://web.archive.org/web/{}id_/{}",
             self.timestamp, self.url
@@ -44,17 +25,11 @@ impl Snapshot {
     }
 }
 
-/// The result of an archive search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArchiveIndex {
-    /// The snapshots the archive holds.
     pub snapshots: Vec<Snapshot>,
 }
 
-/// Look a URL up in the Internet Archive.
-///
-/// The CDX index is queried with a `collapse` so the answer is one row per distinct
-/// page rather than one row per capture.
 pub async fn wayback_index(
     client: &WebClient,
     pattern: &str,
@@ -74,7 +49,6 @@ pub async fn wayback_index(
     let Some(rows) = parsed.as_array() else {
         return Ok(ArchiveIndex::default());
     };
-    // The first row is the header.
     let mut snapshots = Vec::new();
     for row in rows.iter().skip(1) {
         let Some(cells) = row.as_array() else {
@@ -98,7 +72,6 @@ pub async fn wayback_index(
     Ok(ArchiveIndex { snapshots })
 }
 
-/// The nearest snapshot of a URL, if the archive has one.
 pub async fn wayback_nearest(client: &WebClient, url: &str) -> Result<Option<Snapshot>, String> {
     let endpoint = format!(
         "https://archive.org/wayback/available?url={}",
@@ -136,7 +109,6 @@ pub async fn wayback_nearest(client: &WebClient, url: &str) -> Result<Option<Sna
     }))
 }
 
-/// The newest Common Crawl collection.
 pub async fn common_crawl_collection(client: &WebClient) -> Result<String, String> {
     let body = client
         .get("https://index.commoncrawl.org/collinfo.json")
@@ -155,25 +127,17 @@ pub async fn common_crawl_collection(client: &WebClient) -> Result<String, Strin
         .ok_or_else(|| "the collection list is empty".to_string())
 }
 
-/// One record in the Common Crawl index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrawlRecord {
-    /// The page's URL.
     pub url: String,
-    /// The WARC file the record lives in.
     pub filename: String,
-    /// The offset of the record in the file.
     pub offset: String,
-    /// The length of the record.
     pub length: String,
-    /// The media type of the record.
     pub mime_type: String,
-    /// The HTTP status of the record.
     pub status: String,
 }
 
 impl CrawlRecord {
-    /// The range request that reads this record.
     pub fn range(&self) -> Option<(u64, u64)> {
         let start: u64 = self.offset.parse().ok()?;
         let length: u64 = self.length.parse().ok()?;
@@ -181,7 +145,6 @@ impl CrawlRecord {
     }
 }
 
-/// Look a URL up in the Common Crawl index.
 pub async fn common_crawl_index(
     client: &WebClient,
     collection: &str,
@@ -245,10 +208,6 @@ pub async fn common_crawl_index(
     Ok(records)
 }
 
-/// Read the page a Common Crawl record points at.
-///
-/// The record is a range of a gzipped WARC file: a header block, the HTTP response
-/// headers, and then the page.
 pub async fn common_crawl_page(client: &WebClient, record: &CrawlRecord) -> Result<String, String> {
     let Some((start, end)) = record.range() else {
         return Err("the record has no usable offset".into());
@@ -266,13 +225,11 @@ pub async fn common_crawl_page(client: &WebClient, record: &CrawlRecord) -> Resu
     Ok(strip_warc_headers(&warc))
 }
 
-/// Remove the WARC and HTTP headers from a record, leaving the body.
 pub fn strip_warc_headers(record: &str) -> String {
     let Some(body_start) = record.find("\r\n\r\n") else {
         return record.to_string();
     };
     let after_first = &record[body_start + 4..];
-    // The HTTP headers follow the WARC headers.
     match after_first.find("\r\n\r\n") {
         Some(offset) => after_first[offset + 4..].to_string(),
         None => after_first.to_string(),

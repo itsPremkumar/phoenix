@@ -1,46 +1,24 @@
-//! The postmortem forensics.
-//!
-//! After something goes wrong, the question is what actually happened. The answer has to
-//! come from the record: the usage rows, the run events, the tool audit, the transcript.
-//!
-//! The rule that makes the output trustworthy: **every figure is labelled**. A number read
-//! out of the database is *observed*. A number reconstructed from what the database
-//! recorded is *modelled*. The two are never mixed, and a modelled figure never appears
-//! without saying so.
-//!
-//! The forensics read a *copy* of the database. A postmortem must never change the thing it
-//! is investigating.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Where a figure came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provenance {
-    /// Read directly from the record.
     Observed,
-    /// Reconstructed from what the record said.
     Modelled,
 }
 
-/// A figure with its provenance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Figure {
-    /// What the figure measures.
     pub name: String,
-    /// The value.
     pub value: f64,
-    /// Where the value came from.
     pub provenance: Provenance,
-    /// How the value was arrived at, when it was reconstructed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
 }
 
 impl Figure {
-    /// A figure read from the record.
     pub fn observed(name: impl Into<String>, value: f64) -> Self {
         Self {
             name: name.into(),
@@ -50,7 +28,6 @@ impl Figure {
         }
     }
 
-    /// A figure reconstructed from the record.
     pub fn modelled(name: impl Into<String>, value: f64, method: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -61,7 +38,6 @@ impl Figure {
     }
 }
 
-/// One usage record, as the forensics read it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageRow {
     pub model: String,
@@ -74,7 +50,6 @@ pub struct UsageRow {
     pub error_kind: Option<String>,
 }
 
-/// One tool call, as the forensics read it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCallRow {
     pub tool: String,
@@ -82,35 +57,25 @@ pub struct ToolCallRow {
     pub duration_ms: u64,
 }
 
-/// The record the forensics work from.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
-    /// The usage records.
     pub usage: Vec<UsageRow>,
-    /// The tool calls.
     pub tools: Vec<ToolCallRow>,
-    /// The number of runs.
     pub runs: u64,
-    /// The number of runs that failed.
     pub failed_runs: u64,
 }
 
-/// The postmortem report.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ForensicsReport {
-    /// The figures, each labelled with its provenance.
     pub figures: Vec<Figure>,
-    /// The problems the forensics found.
     pub findings: Vec<String>,
 }
 
 impl ForensicsReport {
-    /// Whether the findings are empty.
     pub fn ok(&self) -> bool {
         self.findings.is_empty()
     }
 
-    /// The figures that were read from the record.
     pub fn observed(&self) -> Vec<&Figure> {
         self.figures
             .iter()
@@ -118,7 +83,6 @@ impl ForensicsReport {
             .collect()
     }
 
-    /// The figures that were reconstructed.
     pub fn modelled(&self) -> Vec<&Figure> {
         self.figures
             .iter()
@@ -127,10 +91,6 @@ impl ForensicsReport {
     }
 }
 
-/// Run the forensics over the evidence.
-///
-/// The cost per model is *modelled*: the usage rows record the tokens, and the price is
-/// looked up in a table that is not in the record. Everything else is read.
 pub fn analyse(evidence: &Evidence) -> ForensicsReport {
     let mut report = ForensicsReport::default();
 
@@ -161,7 +121,6 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
         .figures
         .push(Figure::observed("cost_micros", total_cost as f64));
 
-    // The failure rate is *modelled*: it is a ratio computed from two observed counts.
     if evidence.runs > 0 {
         report.figures.push(Figure::modelled(
             "failure_rate",
@@ -170,7 +129,6 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
         ));
     }
 
-    // The cost per model is modelled too: the tokens are observed, the price is not.
     let mut per_model: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     for row in &evidence.usage {
         let entry = per_model.entry(row.model.clone()).or_insert((0, 0));
@@ -192,7 +150,6 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
         }
     }
 
-    // The tool friction: the calls that failed, and the slowest call.
     let tool_failures: Vec<&ToolCallRow> = evidence.tools.iter().filter(|row| !row.ok).collect();
     report.figures.push(Figure::observed(
         "tool_failures",
@@ -205,7 +162,6 @@ pub fn analyse(evidence: &Evidence) -> ForensicsReport {
         ));
     }
 
-    // The findings.
     if evidence.failed_runs > 0 && evidence.runs > 0 {
         let rate = evidence.failed_runs as f64 / evidence.runs as f64;
         if rate > 0.5 {

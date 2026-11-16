@@ -1,9 +1,3 @@
-//! Bounded GitHub Contents API adapter for public Alpha peer-card rendezvous.
-//!
-//! This is an on-demand adapter: it publishes only the public Agent Card, never
-//! pairing credentials or conversation content. The configured token is supplied
-//! only in the Authorization header and is never included in an error response.
-
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use phoenix_config::{valid_peer_github_branch, PeerGitHubConfig};
 use serde_json::{json, Value};

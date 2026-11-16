@@ -1,14 +1,3 @@
-//! The GitHub webhook route.
-//!
-//! A webhook turns a repository event into a turn. Two rules make it safe to expose:
-//!
-//! * The payload is **verified** with the shared secret before anything is read out of
-//!   it. The signature is compared in constant time, and a missing or wrong signature is
-//!   refused without touching the body.
-//! * The **event is narrowed** before it becomes a prompt. An event that is not in the
-//!   configured list is acknowledged and ignored, so an operator decides which events may
-//!   start work.
-
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -22,22 +11,14 @@ use uuid::Uuid;
 
 use crate::AppState;
 
-/// The webhook routes.
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/webhooks/github", post(github_webhook))
 }
 
-/// The header GitHub signs the payload with.
 const SIGNATURE_HEADER: &str = "x-hub-signature-256";
-/// The header that names the event.
 const EVENT_HEADER: &str = "x-github-event";
-/// GitHub's stable delivery identifier, used to make retries idempotent.
 const DELIVERY_HEADER: &str = "x-github-delivery";
 
-/// Verify the payload's signature.
-///
-/// The comparison is constant time: a timing difference must not tell an attacker whether
-/// the prefix of the signature was right.
 fn verify(secret: &str, body: &[u8], signature: &str) -> bool {
     let Some(provided) = signature.strip_prefix("sha256=") else {
         return false;
@@ -51,7 +32,6 @@ fn verify(secret: &str, body: &[u8], signature: &str) -> bool {
     mac.verify_slice(&provided).is_ok()
 }
 
-/// The turn prompt for one event.
 fn prompt_for(event: &str, payload: &Value) -> Option<String> {
     let repository = payload
         .get("repository")
@@ -153,14 +133,12 @@ Review the change and report what changed and whether it needs attention."
     Some(prompt)
 }
 
-/// Receive a GitHub event and start a turn for it.
 async fn github_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let Some(secret) = state.config.webhooks.github_secret.as_ref() else {
-        // Without a secret the endpoint is closed: an unverified payload is never read.
         return crate::api_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "the GitHub webhook is not configured",
@@ -187,7 +165,6 @@ async fn github_webhook(
     }
     let allowed = &state.config.webhooks.github_events;
     if !allowed.is_empty() && !allowed.iter().any(|name| name.trim() == event) {
-        // The event is acknowledged and ignored: the operator did not ask for it.
         return Json(json!({"accepted": true, "event": event, "started": false})).into_response();
     }
     let payload: Value = match serde_json::from_slice(&body) {
@@ -230,8 +207,6 @@ async fn github_webhook(
                 .create_thread(thread_id, Some(title.as_str()), workspace.as_deref())
                 .await
             {
-                // A concurrent retry may have won the unique-ID race. Accept it only if
-                // the durable row can now be read; otherwise return the storage failure.
                 match conversations.get_thread(thread_id).await {
                     Ok(Some(_)) => {}
                     Ok(None) | Err(_) => {
@@ -242,8 +217,6 @@ async fn github_webhook(
         }
         Err(error) => return crate::phoenix_error(error),
     }
-    // Persist and start through the normal run lifecycle. If capacity is full, GitHub
-    // receives 429 and can retry this same delivery ID without creating duplicate work.
     let started = match state
         .agent
         .start_api_run(run_id, thread_id, prompt, None)

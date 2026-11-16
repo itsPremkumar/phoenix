@@ -1,11 +1,3 @@
-//! cowork_connect — add OpenCrabs to a Telegram group from any channel.
-//!
-//! `/cowork` is a Telegram-group feature, but it can be *launched* from the
-//! TUI (or any channel) through this agent tool: it mints a session, registers
-//! it in the live `TelegramState`, and returns the `t.me/<bot>?startgroup=…`
-//! deep link the user taps to add the bot to a group. All group members
-//! auto-register in allowed_users. Telegram-gated; mirrors `whatsapp_connect`.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use crate::shim::channels::telegram::{TelegramState, cowork};
@@ -60,9 +52,6 @@ impl Tool for CoworkConnectTool {
             ));
         };
 
-        // Best-effort owner id for the cowork state. The group-join path keys
-        // off the session_id (take_cowork_by_session), so a missing owner id is
-        // non-fatal — it only labels who started the flow.
         let owner_id = crate::config::Config::load()
             .ok()
             .and_then(|c| {
@@ -75,15 +64,11 @@ impl Tool for CoworkConnectTool {
             .unwrap_or(0);
 
         let session_id = uuid::Uuid::new_v4().simple().to_string();
-        // Register the session so the bot recognizes the group when the deep
-        // link creates it (start_cowork inserts into cowork_sessions).
         self.telegram_state
             .start_cowork(owner_id, owner_id, session_id.clone())
             .await;
 
         let deep_link = cowork::build_cowork_deep_link(&bot_username, &session_id);
-        // QR for channels (the <<IMG:>> marker is sent as a photo); the TUI
-        // shows the clickable link, which terminals render but images they don't.
         let qr_marker = cowork::build_invite_qr(&deep_link)
             .map(|(_, path)| format!("\n\n<<IMG:{}>>", path.display()))
             .unwrap_or_default();

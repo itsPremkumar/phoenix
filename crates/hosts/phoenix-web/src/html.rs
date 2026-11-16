@@ -1,63 +1,39 @@
-//! A small HTML parser.
-//!
-//! The crate deliberately carries no HTML dependency: a full parser is a large dependency
-//! and a large attack surface, and the live-web stack needs exactly three things from an
-//! HTML document — its text, its metadata and its links. A small tree parser gives all
-//! three, and it is forgiving about the malformed markup that real pages ship.
-//!
-//! The parser is *not* a spec-compliant HTML5 tokenizer. It is a tag scanner that
-//! understands the parts of HTML that carry meaning for extraction: void elements, raw
-//! text elements, comments, attributes, and implied end tags for the common block
-//! elements. Malformed markup never panics; the worst case is a slightly wrong tree.
-
 use std::collections::HashMap;
 
-/// The elements that never have content.
 const VOID_ELEMENTS: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
 ];
 
-/// The elements whose content is text, not markup.
 const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style", "textarea", "title"];
 
-/// The elements that close an open element of the same kind when they are opened.
 const IMPLIED_CLOSE: &[&str] = &[
     "li", "p", "td", "th", "tr", "option", "dd", "dt", "thead", "tbody", "tfoot",
 ];
 
-/// One node in the parsed tree.
 #[derive(Debug, Clone, Default)]
 pub struct Node {
-    /// The tag name, lowercased. An empty name means the node is a text node.
     pub tag: String,
-    /// The attributes, lowercased keys.
     pub attrs: HashMap<String, String>,
-    /// The text of a text node.
     pub text: String,
-    /// The children of an element node.
     pub children: Vec<Node>,
 }
 
 impl Node {
-    /// Whether the node is a text node.
     pub fn is_text(&self) -> bool {
         self.tag.is_empty()
     }
 
-    /// The value of an attribute.
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.get(name).map(|value| value.as_str())
     }
 
-    /// The concatenated text of the node and its descendants.
     pub fn text_content(&self) -> String {
         let mut out = String::new();
         self.collect_text(&mut out);
         out
     }
 
-    /// Append the node's text to a buffer.
     fn collect_text(&self, out: &mut String) {
         if self.is_text() {
             out.push_str(&self.text);
@@ -68,15 +44,12 @@ impl Node {
         }
     }
 
-    /// The text of the node, with the text of its `<script>` and `<style>` children
-    /// removed. The script text is not prose and it can be large.
     pub fn visible_text(&self) -> String {
         let mut out = String::new();
         self.collect_visible(&mut out);
         out
     }
 
-    /// Append the visible text to a buffer.
     fn collect_visible(&self, out: &mut String) {
         if self.is_text() {
             out.push_str(&self.text);
@@ -93,7 +66,6 @@ impl Node {
         }
     }
 
-    /// Every descendant element with the given tag, in document order.
     pub fn find_all(&self, tag: &str) -> Vec<&Node> {
         let mut out = Vec::new();
         self.walk(&mut |node| {
@@ -104,12 +76,10 @@ impl Node {
         out
     }
 
-    /// The first descendant element with the given tag.
     pub fn find(&self, tag: &str) -> Option<&Node> {
         self.find_all(tag).into_iter().next()
     }
 
-    /// The first descendant element whose tag is in the list.
     pub fn find_any(&self, tags: &[&str]) -> Option<&Node> {
         let mut found = None;
         self.walk(&mut |node| {
@@ -120,7 +90,6 @@ impl Node {
         found
     }
 
-    /// Every link in the subtree, as `(href, text)` pairs.
     pub fn links(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for anchor in self.find_all("a") {
@@ -133,7 +102,6 @@ impl Node {
         out
     }
 
-    /// Every element in the subtree, in document order.
     pub fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Node)) {
         visit(self);
         for child in &self.children {
@@ -142,15 +110,8 @@ impl Node {
     }
 }
 
-/// The tag of the synthetic root the parser returns.
-///
-/// The root is an element, not a text node, so the walkers treat it as a container.
 pub const ROOT_TAG: &str = "#root";
 
-/// Parse a document into a tree.
-///
-/// The returned node is a synthetic root that holds the document's children. The root has
-/// the tag [`ROOT_TAG`], so the caller treats it as a container.
 pub fn parse(html: &str) -> Node {
     let root = Node {
         tag: ROOT_TAG.to_string(),
@@ -172,7 +133,6 @@ pub fn parse(html: &str) -> Node {
             }
             continue;
         }
-        // A comment or a doctype.
         if bytes.get(index + 1) == Some(&'!') {
             if bytes.get(index + 2) == Some(&'-') && bytes.get(index + 3) == Some(&'-') {
                 index = skip_to(&bytes, index, "-->")
@@ -185,7 +145,6 @@ pub fn parse(html: &str) -> Node {
             }
             continue;
         }
-        // A closing tag.
         if bytes.get(index + 1) == Some(&'/') {
             let end = match skip_to(&bytes, index, ">") {
                 Some(end) => end,
@@ -200,7 +159,6 @@ pub fn parse(html: &str) -> Node {
             close_tag(&mut stack, &name);
             continue;
         }
-        // An opening tag.
         let end = match skip_to(&bytes, index, ">") {
             Some(end) => end,
             None => break,
@@ -213,14 +171,12 @@ pub fn parse(html: &str) -> Node {
         if name.is_empty() {
             continue;
         }
-        // A raw-text element swallows its content.
         if RAW_TEXT_ELEMENTS.contains(&name.as_str()) {
             let closing = format!("</{name}");
             let content_end = find_case_insensitive(&bytes, index, &closing).unwrap_or(bytes.len());
             let content: String = bytes[index..content_end].iter().collect();
             index = match find_case_insensitive(&bytes, index, &closing) {
                 Some(position) => {
-                    // Skip past the closing tag.
                     match skip_to(&bytes, position, ">") {
                         Some(end) => end + 1,
                         None => bytes.len(),
@@ -228,9 +184,6 @@ pub fn parse(html: &str) -> Node {
                 }
                 None => bytes.len(),
             };
-            // The raw-text element is kept in the tree with its content, so a reader
-            // that wants the raw text — a `script` that carries structured data — can
-            // find it. The visible text of the page still excludes it.
             let node = Node {
                 tag: name.clone(),
                 attrs,
@@ -250,9 +203,6 @@ pub fn parse(html: &str) -> Node {
             continue;
         }
         if IMPLIED_CLOSE.contains(&name.as_str()) {
-            // An implied end tag: `<li>` closes an open `<li>`, `<p>` closes an open
-            // `<p>`. Only the innermost open element is closed, so a list inside a list
-            // keeps its own structure.
             if let Some(open) = stack.last() {
                 if open.tag == name {
                     let node = stack.pop().expect("the stack is not empty");
@@ -280,7 +230,6 @@ pub fn parse(html: &str) -> Node {
             stack.push(node);
         }
     }
-    // Unwind the stack into the root.
     let mut root = Node {
         tag: ROOT_TAG.to_string(),
         ..Node::default()
@@ -295,7 +244,6 @@ pub fn parse(html: &str) -> Node {
     root
 }
 
-/// Push a text node onto the current open element.
 fn push_text(stack: &mut Vec<Node>, text: &str) {
     if let Some(current) = stack.last_mut() {
         current.children.push(Node {
@@ -307,12 +255,10 @@ fn push_text(stack: &mut Vec<Node>, text: &str) {
     }
 }
 
-/// Close the innermost open element with the given name.
 fn close_tag(stack: &mut Vec<Node>, name: &str) {
     if name.is_empty() {
         return;
     }
-    // Find the innermost matching open element, but never unwind past the root.
     let mut target = None;
     for (position, node) in stack.iter().enumerate().skip(1).rev() {
         if node.tag == name {
@@ -333,7 +279,6 @@ fn close_tag(stack: &mut Vec<Node>, name: &str) {
     }
 }
 
-/// Split a raw tag into its name and its attributes.
 fn parse_tag(raw: &str) -> (String, HashMap<String, String>) {
     let mut attrs = HashMap::new();
     let mut chars = raw.chars().peekable();
@@ -353,7 +298,6 @@ fn parse_tag(raw: &str) -> (String, HashMap<String, String>) {
     (name, attrs)
 }
 
-/// Parse the attribute part of a tag.
 fn parse_attrs(raw: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let chars: Vec<char> = raw.chars().collect();
@@ -403,7 +347,6 @@ fn parse_attrs(raw: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Find the next occurrence of a marker, starting at an index.
 fn skip_to(chars: &[char], from: usize, marker: &str) -> Option<usize> {
     let needle: Vec<char> = marker.chars().collect();
     if needle.is_empty() {
@@ -419,7 +362,6 @@ fn skip_to(chars: &[char], from: usize, marker: &str) -> Option<usize> {
     None
 }
 
-/// Find a marker without regard to case.
 fn find_case_insensitive(chars: &[char], from: usize, marker: &str) -> Option<usize> {
     let needle: Vec<char> = marker.to_lowercase().chars().collect();
     if needle.is_empty() {
@@ -436,11 +378,6 @@ fn find_case_insensitive(chars: &[char], from: usize, marker: &str) -> Option<us
     None
 }
 
-/// Decode the HTML entities a document can carry.
-///
-/// The named entities that matter for text are handled explicitly; a numeric reference is
-/// decoded from its decimal or hexadecimal form. An unknown entity is left alone, because
-/// a stray `&` is more likely to be a typo than a custom entity.
 pub fn decode_entities(value: &str) -> String {
     if !value.contains('&') {
         return value.to_string();
@@ -454,7 +391,6 @@ pub fn decode_entities(value: &str) -> String {
             index += 1;
             continue;
         }
-        // Find the terminating semicolon within a reasonable window.
         let limit = (index + 12).min(chars.len());
         let end = (index + 1..limit).find(|position| chars[*position] == ';');
         let Some(end) = end else {
@@ -474,7 +410,6 @@ pub fn decode_entities(value: &str) -> String {
     out
 }
 
-/// Decode one entity body.
 fn decode_entity(entity: &str) -> Option<String> {
     match entity {
         "amp" => return Some("&".into()),

@@ -1,9 +1,3 @@
-//! `phoenix repair` — the repair queue and the failure classifier.
-//!
-//! The self-healing loop is bounded, and when the bound is reached or the failure is one
-//! no automatic fix is known for, the work is handed to a human rather than dropped.
-//! This command is that handoff from the terminal.
-
 use anyhow::Result;
 use phoenix_config::Config;
 use phoenix_orchestrator::repair;
@@ -18,7 +12,6 @@ async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
     Ok(repositories.repair)
 }
 
-/// The handoffs waiting for a human.
 pub async fn queue(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let handoffs = repository(&config)
@@ -56,7 +49,6 @@ pub async fn queue(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Close a handoff somebody has picked up.
 pub async fn resolve(id: &str, resolution: &str) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let repository = repository(&config).await?;
@@ -74,7 +66,6 @@ pub async fn resolve(id: &str, resolution: &str) -> Result<()> {
     }
 }
 
-/// Classify what a test run printed, and say whether a fix is known.
 pub fn classify(output: &str) -> Result<()> {
     let class = repair::classify_output(output);
     let fix = repair::propose_fix(class, output);

@@ -1,20 +1,3 @@
-//! The APEX control surface, and the enterprise's deterministic evaluators.
-//!
-//! The plane is a singleton: there is one autonomy contract, one emergency stop and
-//! one read-only status projection per installation, so the state lives here and not
-//! in a request. The enterprise endpoints are evaluators: they take the DAG, the RFC,
-//! the blackboard, the treasury or the attestation as given and answer the question
-//! about it. They change nothing.
-//!
-//! The executive cycle is the durable port of Alpha's `apex/executive.py`: a
-//! model-free pass that reads the session's frozen contract and durable state,
-//! decides the next action with attributable reason codes, parks blocked
-//! sessions behind real approval records, and applies only the transitions it
-//! owns. It decides, it does not execute — except that a profile granting
-//! autonomy may perform the exact durable dispatch claim the operator route
-//! performs. `POST /api/apex/executive/sweep` runs one bounded pass over every
-//! active session; no internal background loop drives it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{LazyLock, Mutex};
 
@@ -38,22 +21,16 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// The one control plane.
 static PLANE: LazyLock<Mutex<ControlPlane>> = LazyLock::new(|| Mutex::new(ControlPlane::default()));
 
-/// The one lock registry.
 static LOCKS: LazyLock<Mutex<LockRegistry>> = LazyLock::new(|| Mutex::new(LockRegistry::new()));
 
-/// The one agent factory.
 static FACTORY: LazyLock<Mutex<AgentFactory>> = LazyLock::new(|| Mutex::new(AgentFactory::new()));
 
 const APEX_SESSIONS: &str = "apex_session";
 const APEX_MODES: &str = "apex_mode";
 const APEX_GOALS: &str = "apex_goal";
 const APEX_APPROVALS: &str = "apex_approval";
-/// A claimed APEX dispatch that has not created a durable run for this long is
-/// treated as an unknown admission outcome. It is fenced for operator review;
-/// Phoenix must not guess whether starting it again would duplicate work.
 const APEX_STARTING_DISPATCH_STALE_SECONDS: i64 = 60;
 const ENTERPRISE_RFCS: &str = "enterprise_rfc";
 const ENTERPRISE_TREASURY: &str = "enterprise_treasury";
@@ -62,7 +39,6 @@ const ENTERPRISE_RUNTIME: &str = "enterprise_runtime";
 static ENTERPRISE_PROCESS_STARTED: LazyLock<std::time::Instant> =
     LazyLock::new(std::time::Instant::now);
 
-/// The APEX and enterprise routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/apex/status", get(status))
@@ -79,8 +55,6 @@ pub fn router() -> Router<AppState> {
             get(list_sessions).post(create_session),
         )
         .route("/api/apex/sessions/{session_id}", get(get_session))
-        // Legacy alias the shared frontend still calls. Same handler, same ledger
-        // record - not a second storage path.
         .route("/api/apex/{session_id}", get(get_session))
         .route(
             "/api/apex/sessions/{session_id}/dispatch",
@@ -194,8 +168,6 @@ struct ApexStatusQuery {
     include_invariants: Option<bool>,
 }
 
-/// Read the APEX capability surface using the frontend's public response
-/// contract. Unwired runtime enforcement is reported as unavailable.
 async fn status(
     State(state): State<AppState>,
     principal: Principal,
@@ -254,9 +226,6 @@ async fn status(
         }
     }
     let plane_status = PLANE.lock().unwrap().status();
-    // The per-session contract is enforced by the executive cycle (digest,
-    // profile, budgets), so fleet-level admission is now: the durable mode is
-    // enabled and the emergency stop is clear.
     let mode_enabled = mode
         .as_ref()
         .and_then(|r| r.body.get("enabled"))
@@ -311,8 +280,6 @@ struct ApexPolicyQuery {
     profile: Option<String>,
 }
 
-/// Explain the profile names without claiming that their permissions are
-/// enforced by the run adapter yet.
 async fn apex_policy(Query(query): Query<ApexPolicyQuery>) -> Response {
     let profile = query.profile.as_deref().unwrap_or("off");
     if !matches!(profile, "off" | "assist" | "autonomous" | "apex_max") {
@@ -340,57 +307,45 @@ async fn apex_policy(Query(query): Query<ApexPolicyQuery>) -> Response {
     })).into_response()
 }
 
-/// Engage the emergency stop.
 async fn engage() -> Response {
     let mut plane = PLANE.lock().unwrap();
     plane.engage_emergency_stop();
     Json(json!({ "data": plane.status(), "stopped": true })).into_response()
 }
 
-/// Release the emergency stop.
 async fn release() -> Response {
     let mut plane = PLANE.lock().unwrap();
     plane.release_emergency_stop();
     Json(json!({ "data": plane.status(), "stopped": false })).into_response()
 }
 
-/// The body of a decision cycle.
 #[derive(Debug, Deserialize)]
 pub struct CycleRequest {
-    /// The states the subjects are in, as the last observation saw them.
     #[serde(default)]
     pub subjects: Vec<SubjectState>,
-    /// The things the executive is considering.
     #[serde(default)]
     pub candidates: Vec<DecisionCandidate>,
 }
 
-/// Run one bounded decision cycle through the plane.
 async fn run_cycle(Json(body): Json<CycleRequest>) -> Response {
     let mut plane = PLANE.lock().unwrap();
     let cycle = plane.run_cycle(&body.subjects, &body.candidates);
     Json(json!({ "data": cycle })).into_response()
 }
 
-/// Replace the autonomy contract in force.
 async fn set_contract(Json(contract): Json<AutonomyContract>) -> Response {
     let mut plane = PLANE.lock().unwrap();
     plane.contract = contract;
     Json(json!({ "data": plane.status() })).into_response()
 }
 
-/// The body of a lock take.
 #[derive(Debug, Deserialize)]
 pub struct LockRequest {
-    /// The lock's name.
     pub name: String,
-    /// Who wants the lock.
     pub holder: String,
-    /// How long the lock lives, in milliseconds.
     pub ttl_ms: i64,
 }
 
-/// Take a lock.
 async fn take_lock(Json(body): Json<LockRequest>) -> Response {
     let now = chrono::Utc::now().timestamp_millis();
     let mut locks = LOCKS.lock().unwrap();
@@ -406,14 +361,11 @@ async fn take_lock(Json(body): Json<LockRequest>) -> Response {
     }
 }
 
-/// The query for dropping a lock.
 #[derive(Debug, Deserialize)]
 pub struct HolderQuery {
-    /// The holder that must want to release.
     pub holder: String,
 }
 
-/// Release a lock; only the holder may.
 async fn drop_lock(Path(name): Path<String>, Query(query): Query<HolderQuery>) -> Response {
     let now = chrono::Utc::now().timestamp_millis();
     let mut locks = LOCKS.lock().unwrap();
@@ -428,7 +380,6 @@ async fn drop_lock(Path(name): Path<String>, Query(query): Query<HolderQuery>) -
     }
 }
 
-/// The C-Suite, read from scratch.
 async fn the_hierarchy() -> Response {
     let chiefs: Vec<_> = [
         enterprise::Chief::Ceo,
@@ -1108,9 +1059,6 @@ async fn get_enterprise_treasury(State(state): State<AppState>, principal: Princ
     })).into_response()
 }
 
-/// Add budget to an existing department, or create an explicitly requested
-/// department allocation. This mirrors Alpha's allocate contract while making
-/// the mutation durable, owner-scoped, and concurrency guarded in SurrealDB.
 async fn allocate_enterprise_treasury_tokens(
     State(state): State<AppState>,
     principal: Principal,
@@ -1507,17 +1455,13 @@ async fn trigger_enterprise_heartbeat(
     }
 }
 
-/// The body of a DAG validation.
 #[derive(Debug, Deserialize)]
 pub struct DagRequest {
-    /// The tasks of the plan.
     pub tasks: Vec<String>,
-    /// The edges: `from` must finish before `to` may start.
     #[serde(default)]
     pub edges: Vec<enterprise::Depends>,
 }
 
-/// Whether the mission DAG has a cycle.
 async fn validate_dag(Json(body): Json<DagRequest>) -> Response {
     Json(json!({
         "data": {
@@ -1528,22 +1472,17 @@ async fn validate_dag(Json(body): Json<DagRequest>) -> Response {
     .into_response()
 }
 
-/// The verdict of one RFC, by counting.
 async fn rfc_verdict(Json(rfc): Json<enterprise::Rfc>) -> Response {
     Json(json!({ "data": enterprise::rfc_decision(&rfc) })).into_response()
 }
 
-/// The body of a blackboard read.
 #[derive(Debug, Deserialize)]
 pub struct BlackboardRequest {
-    /// The notes on the blackboard.
     pub notes: Vec<enterprise::BlackboardNote>,
-    /// How many distinct authors a consensus needs.
     #[serde(default)]
     pub min_distinct_authors: usize,
 }
 
-/// Whether the blackboard carries a consensus.
 async fn blackboard_consensus(Json(body): Json<BlackboardRequest>) -> Response {
     Json(json!({
         "data": {
@@ -1553,25 +1492,16 @@ async fn blackboard_consensus(Json(body): Json<BlackboardRequest>) -> Response {
     .into_response()
 }
 
-/// The body of a treasury simulation.
 #[derive(Debug, Deserialize)]
 pub struct TreasuryRequest {
-    /// The policy to simulate under. Absent means the default policy.
     #[serde(default)]
     pub policy: Option<enterprise::TreasuryPolicy>,
-    /// The draws in order: `amount` at wall-clock `at` (ms since the epoch).
     #[serde(default)]
     pub draws: Vec<enterprise::TreasuryDraw>,
 }
 
-/// Play the draws through a fresh treasury and report each outcome.
-///
-/// This is a simulator: it answers "what would happen", it is not the accounting
-/// ledger the runs write into, and the response says so.
 async fn treasury_simulate(Json(body): Json<TreasuryRequest>) -> Response {
     let mut treasury = match body.policy {
-        // The fields are public, so a policy without a treasury is a fresh treasury
-        // under that policy, and the simulation says it simulated.
         Some(policy) => enterprise::Treasury {
             remaining: policy.capacity,
             policy,
@@ -1601,18 +1531,13 @@ async fn treasury_simulate(Json(body): Json<TreasuryRequest>) -> Response {
     .into_response()
 }
 
-/// The body of an attestation check.
 #[derive(Debug, Deserialize)]
 pub struct AttestRequest {
-    /// The attestation to check.
     pub attestation: enterprise::ReleaseAttestation,
-    /// How many distinct signers the release needs.
     pub needed: usize,
-    /// The digest the signatures must match.
     pub digest: String,
 }
 
-/// Whether a release is attested.
 async fn release_attest(Json(body): Json<AttestRequest>) -> Response {
     Json(json!({
         "data": body.attestation.is_attested(body.needed, &body.digest)
@@ -1620,23 +1545,15 @@ async fn release_attest(Json(body): Json<AttestRequest>) -> Response {
     .into_response()
 }
 
-/// The body of a strategy resolution.
 #[derive(Debug, Deserialize)]
 pub struct StrategyRequest {
-    /// The goal to turn into a plan.
     pub goal: String,
-    /// How many independent parts the goal has, as the lower levels read it.
     #[serde(default)]
     pub independent_parts: usize,
-    /// Whether the goal's output needs a review before it is accepted.
     #[serde(default)]
     pub review_required: bool,
 }
 
-/// Resolve a goal to an execution plan.
-///
-/// The strategy is the deterministic part of APEX: the same goal, the same parts and
-/// the same review answer resolve to the same plan.
 async fn resolve_strategy(Json(body): Json<StrategyRequest>) -> Response {
     let plan = phoenix_orchestrator::apex::resolve_strategy(
         &body.goal,
@@ -1646,26 +1563,17 @@ async fn resolve_strategy(Json(body): Json<StrategyRequest>) -> Response {
     Json(json!({ "data": plan })).into_response()
 }
 
-/// The body of an agent spawn.
 #[derive(Debug, Deserialize)]
 pub struct SpawnAgentRequest {
-    /// The APEX role the agent takes.
     pub role: String,
-    /// A preferred name; the factory may refuse it and pick another.
     #[serde(default)]
     pub name: Option<String>,
-    /// Whether the agent stops when its task is done.
     #[serde(default)]
     pub ephemeral: bool,
-    /// Whether the request brings an isolated workspace. A role that requires one
-    /// and does not see one here is refused, not silently given one.
     #[serde(default)]
     pub isolated_workspace: bool,
 }
 
-/// Spawn an agent through the factory.
-///
-/// The spawn consults the emergency stop: a stopped plane makes nothing.
 async fn spawn_agent(Json(body): Json<SpawnAgentRequest>) -> Response {
     let Some(role) = phoenix_orchestrator::apex::ApexAgentRole::parse(body.role.trim()) else {
         return crate::api_error(
@@ -1707,9 +1615,6 @@ struct CreateSessionRequest {
     acceptance_criteria: Vec<String>,
     #[serde(default)]
     budget: Value,
-    /// Per-session authority may only narrow a profile. The current Phoenix
-    /// run adapter cannot enforce additional permission bits, so widening is
-    /// rejected and narrowing declarations are preserved in the contract.
     #[serde(default)]
     authority: BTreeMap<String, bool>,
     #[serde(default)]
@@ -2206,9 +2111,6 @@ async fn write_apex_goal(
         )
         .await
         .map_err(crate::routes::parity::map_error)?;
-    // The capability ledger currently exposes record writes and journal appends
-    // as separate operations. Surface a journal failure instead of implying the
-    // lifecycle audit entry was committed atomically with the goal update.
     let journal_warning = ledger
         .append_event(APEX_GOALS, &record.record_id, event_kind, event_body)
         .await
@@ -2729,9 +2631,6 @@ fn apex_session_json(record: &phoenix_storage_surrealdb::capability_ledger::Ledg
     record.body.clone()
 }
 
-/// Create a durable APEX mission record. Creating it does not execute or
-/// dispatch work; the response says so explicitly until a Phoenix run adapter
-/// owns this lifecycle.
 async fn create_session(
     State(state): State<AppState>,
     principal: Principal,
@@ -2848,9 +2747,6 @@ async fn create_session(
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(&owner)
         .to_owned();
-    // Alpha's APEX scope key is an arbitrary owner/scope string. Phoenix thread
-    // records require a UUID-backed ThreadId, so retain the original scope key
-    // separately and bind this session to a Phoenix thread identifier.
     let thread_id = requested_scope_key
         .parse::<ThreadId>()
         .map(|thread| thread.to_string())
@@ -3075,8 +2971,6 @@ async fn reconcile_apex_run(
             })
             .collect();
         if linked.is_empty() {
-            // The run state and approval row are written in separate durable
-            // operations; leave the session as-is until the exact approval is visible.
             return Ok(record);
         }
         for approval in &linked {
@@ -3235,8 +3129,6 @@ async fn fence_unknown_apex_dispatch(
     record: phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
 ) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
     let mut body = record.body.clone();
-    // Keep the session active so the existing explicit operator replan path
-    // remains available; the dispatch projection is failed and fenced.
     body["dispatch_state"] = json!("failed");
     body["run_status"] = json!("unknown");
     body["blocked_reason"] = json!(
@@ -3277,9 +3169,6 @@ async fn fence_unknown_apex_dispatch(
     }
 }
 
-/// Admit an APEX objective as one durable Phoenix agent run. The session is
-/// claimed with optimistic concurrency before the runner starts, making a
-/// retried HTTP request observe the same run instead of duplicating side effects.
 async fn dispatch_session(
     State(state): State<AppState>,
     principal: Principal,
@@ -3303,12 +3192,6 @@ async fn dispatch_session(
         Ok(record) => record,
         Err(response) => return response,
     };
-    // Runtime policy enforcement: the operator's policy engine is consulted
-    // before the run is admitted. A deny refuses the dispatch; an approval
-    // verdict proceeds but is carried on the claimed session body and the
-    // response, because APEX's own approval gate is the operator flow for
-    // this dispatch. The owner is computed here so every later admission step
-    // shares one scope.
     let owner = crate::memory_owner_for_principal(&principal);
     let policy_verdict = {
         let actor = record
@@ -3348,9 +3231,6 @@ async fn dispatch_session(
         }
         Some(word)
     };
-    // Fleet admission: the durable mode must be enabled and the emergency
-    // stop clear before a dispatch is admitted. This is the check the status
-    // surface's admits_work reports, now enforced at the dispatch site.
     {
         let mode_enabled = ledger
             .get(APEX_MODES, &apex_mode_record_id(&owner))
@@ -3600,16 +3480,6 @@ async fn dispatch_session(
     }
 }
 
-// ---- the executive cycle -----------------------------------------------------
-//
-// A durable port of Alpha's `apex/executive.py`: the model-free pass that reads
-// the frozen contract and the session's durable state, chooses the next action,
-// records the decision, and applies only the transitions it owns. It decides,
-// it does not execute — the one exception being dispatch admission for profiles
-// that grant autonomy, where the executive performs exactly the durable claim
-// the operator's dispatch route performs, gated by that profile.
-
-/// One budget number from the session's frozen contract snapshot.
 fn apex_contract_budget(body: &Value, key: &str) -> Option<u64> {
     body.get("contract_snapshot")
         .and_then(|contract| contract.get("budget"))
@@ -3617,7 +3487,6 @@ fn apex_contract_budget(body: &Value, key: &str) -> Option<u64> {
         .and_then(Value::as_u64)
 }
 
-/// One usage counter from the session's durable usage block.
 fn apex_usage_u64(body: &Value, key: &str) -> u64 {
     body.get("usage")
         .and_then(|usage| usage.get(key))
@@ -3625,10 +3494,6 @@ fn apex_usage_u64(body: &Value, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Does the session's stored acceptance report cover its declared criteria
-/// exactly once, and did every criterion hold? Outcomes: `passed`, `failed`,
-/// `pending` (no report yet — healthy waiting), or `refused` (a report that
-/// does not cover the declared criteria exactly once — Alpha parks that one).
 fn apex_acceptance_verdict(body: &Value) -> (&'static str, String) {
     let declared: Vec<&str> = body
         .get("acceptance_criteria")
@@ -3653,7 +3518,6 @@ fn apex_acceptance_verdict(body: &Value) -> (&'static str, String) {
         .flatten()
         .filter_map(|criterion| criterion.get("criterion").and_then(Value::as_str))
         .collect();
-    // Alpha's coverage rule: every declared criterion reported exactly once.
     let mut declared_counts: std::collections::BTreeMap<&str, usize> =
         std::collections::BTreeMap::new();
     for criterion in &declared {
@@ -3712,11 +3576,6 @@ fn apex_acceptance_verdict(body: &Value) -> (&'static str, String) {
     }
 }
 
-/// One executive cycle for one session: load, policy, decide, apply, checkpoint.
-///
-/// The response keeps Alpha's `ExecutiveResult` shape — decision with
-/// action/reason/confidence/detail/blocked, the evaluated steps, state before
-/// and after, and whether anything changed.
 async fn apex_executive_cycle(
     state: &AppState,
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
@@ -3733,9 +3592,6 @@ async fn apex_executive_cycle(
         }));
     };
 
-    // Step: load_session — the reconciliation inside is also the recovery half
-    // of the loop: stale dispatches fence, and linked-run state lands on the
-    // session before the executive reads it.
     let record = match ledger.get(APEX_SESSIONS, session_id).await {
         Ok(Some(record)) => record,
         Ok(None) => {
@@ -3772,10 +3628,6 @@ async fn apex_executive_cycle(
     let body = record.body.clone();
     let state_before = record.state.clone();
 
-    // Step: check_policy — the frozen contract is the session's authority
-    // boundary. Phoenix freezes the contract at session creation, so drift
-    // here is an integrity gate: the stored snapshot must still hash to the
-    // digest the session was created with, or the cycle refuses to decide.
     let stored_digest = body
         .get("contract_digest")
         .and_then(Value::as_str)
@@ -3826,7 +3678,6 @@ async fn apex_executive_cycle(
         ),
     );
 
-    // Step: select_decision — the deterministic derivation, in Alpha's order.
     let make_decision =
         |action: &str, reason: &str, confidence: f64, blocked: bool, detail: Value| -> Value {
             json!({
@@ -3858,8 +3709,6 @@ async fn apex_executive_cycle(
             json!({"state": record.state}),
         )
     } else if record.state == "paused" {
-        // Pause is the operator's act; a cycle that decided through a pause
-        // would make the pause advisory. Alpha leaves paused rows untouched.
         make_decision(
             "none",
             "session_paused",
@@ -3898,10 +3747,6 @@ async fn apex_executive_cycle(
             Value::Null
         }
     };
-    // The budget gate returns Value::Null when it did not decide; the
-    // acceptance and lifecycle branches follow. Keeping them as one chain makes
-    // Alpha's precedence explicit: budget outranks acceptance, which outranks
-    // mission presence, which outranks dispatch.
     let decision = if !decision.is_null() {
         decision
     } else if !body
@@ -3911,12 +3756,6 @@ async fn apex_executive_cycle(
     {
         let (verdict, refusal) = apex_acceptance_verdict(&body);
         match verdict {
-            // A stored report that does not cover the declared criteria exactly
-            // once is a refusal Alpha parks. Phoenix gives it its own reason
-            // word (`acceptance_refusal`) so the apply step can park it while
-            // healthy evidence-waiting stays unparked: the acceptance route
-            // requires an active session, and parking a healthy wait would
-            // dead-end the very gate it waits on.
             "refused" => make_decision(
                 "await_verification",
                 "acceptance_refusal",
@@ -3962,7 +3801,6 @@ async fn apex_executive_cycle(
         make_decision("create_mission", "no_mission", 1.0, false, json!({}))
     } else {
         match dispatch_state.as_str() {
-            // A linked run owns execution until its durable state changes.
             "starting" | "running" => make_decision(
                 "none",
                 "work_in_progress",
@@ -4047,10 +3885,6 @@ async fn apex_executive_cycle(
         .unwrap_or(false);
     let now = chrono::Utc::now().timestamp();
 
-    // Step: apply_decision. Blocked decisions park the session and ask an
-    // operator; autonomy cannot un-park itself. Paused sessions, and sessions
-    // that are already parked for the same reason, are left untouched so a
-    // repeated tick neither churns the row nor mints duplicate approvals.
     let mut changed = false;
     let mut state_after = state_before.clone();
     let mut applied = "noop";
@@ -4059,9 +3893,6 @@ async fn apex_executive_cycle(
     {
         applied = "noop";
     } else if blocked {
-        // Every blocked decision parks: healthy evidence-waiting selects
-        // `blocked: false` by construction, so a block here is always an
-        // operator ask.
         let mut parked = body.clone();
         parked["state"] = json!("blocked");
         parked["blocked_reason"] = json!(reason);
@@ -4079,9 +3910,6 @@ async fn apex_executive_cycle(
             .await
         {
             Ok((updated, _)) => {
-                // Alpha requests an operator approval for every parked cycle
-                // except the replan limit and policy drift, which are the two
-                // refusals that already name their operator exit.
                 if !matches!(reason.as_str(), "replan_limit_exhausted" | "policy_drift") {
                     let approval_id = crate::routes::parity::new_id("apexap");
                     let approval_body = json!({
@@ -4147,17 +3975,9 @@ async fn apex_executive_cycle(
             Err(error) => return Err(crate::routes::parity::map_error(error)),
         }
     } else if action == "recover" {
-        // Two recoveries, both bounded by the same durable replan budget: an
-        // acceptance failure re-opens the session for another bounded dispatch,
-        // and a failed run clears the dead linkage so the next tick can
-        // dispatch a fresh run. `usage.replans` is the counter the limit reads;
-        // with no configured limit the recovery is unbounded, which is what an
-        // unsigned contract means.
         let max_replans = apex_contract_budget(&body, "max_replans");
         let replans_used = apex_usage_u64(&body, "replans");
         if max_replans.is_some_and(|limit| replans_used >= limit) {
-            // The limit moved between selection and application; park instead
-            // of silently exceeding it.
             let mut parked = body.clone();
             parked["state"] = json!("blocked");
             parked["blocked_reason"] = json!("replan_limit_exhausted");
@@ -4220,10 +4040,6 @@ async fn apex_executive_cycle(
             }
         }
     } else if action == "dispatch" && matches!(profile.as_str(), "autonomous" | "apex_max") {
-        // The one execution the executive performs: dispatch admission for a
-        // profile that grants autonomy. It is the same durable claim the
-        // operator's dispatch route performs — optimistic claim, run start,
-        // then running or failed — never a duplicate path with looser rules.
         if !matches!(record.state.as_str(), "idle" | "active") {
             step(
                 "apply_decision",
@@ -4282,10 +4098,6 @@ async fn apex_executive_cycle(
                 }
             }
             let run_id = RunId::new();
-            // The executive's dispatch input matches the operator route's
-            // exactly: the objective plus the session's steered mission
-            // constraints, so an autonomous dispatch never carries less
-            // instruction than an operator-approved one.
             let constraints: Vec<&str> = body
                 .get("mission_constraints")
                 .and_then(Value::as_array)
@@ -4398,9 +4210,6 @@ async fn apex_executive_cycle(
             );
         }
     } else if action == "await_verification" {
-        // Alpha emits the dedicated awaiting event: the session is healthy and
-        // waiting for acceptance evidence, which is a different fact from a
-        // recorded dispatch decision.
         let _ = ledger
             .append_event(
                 APEX_SESSIONS,
@@ -4411,9 +4220,6 @@ async fn apex_executive_cycle(
             .await;
         applied = "awaiting";
     } else if !action.is_empty() && action != "none" {
-        // Every other decision is recorded, not executed: create_mission,
-        // plan, delegate, and dispatch for profiles that do not grant
-        // autonomy all name their host-adapter exit.
         let _ = ledger
             .append_event(
                 APEX_SESSIONS,
@@ -4426,9 +4232,6 @@ async fn apex_executive_cycle(
     }
     step("apply_decision", applied, format!("{action} ({reason})"));
 
-    // Step: checkpoint. Only cycles that decided something bump the count; a
-    // cycle that decided to do nothing writes nothing, so a parked session's
-    // repeated ticks stay byte-identical (Alpha's measured-cycle rule).
     if action != "none" && applied != "refused" {
         let current = match ledger.get(APEX_SESSIONS, session_id).await {
             Ok(Some(current)) => current,
@@ -4488,10 +4291,6 @@ async fn apex_executive_cycle(
     }))
 }
 
-/// `POST /api/apex/sessions/{session_id}/cycle` — run one bounded executive
-/// cycle for a session. This decides and applies state transitions; it never
-/// invents a completion, and the acceptance gate remains the only path to
-/// `completed`.
 async fn cycle_session(
     State(state): State<AppState>,
     principal: Principal,
@@ -4512,10 +4311,6 @@ async fn cycle_session(
     }
 }
 
-/// `POST /api/apex/executive/sweep` — one bounded executive pass over every
-/// non-terminal, non-paused session. There is no internal background loop:
-/// scheduling this endpoint is how an installation makes the executive
-/// continuous, and the response says so.
 async fn executive_sweep(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = require_apex_admin(&state, &principal) {
         return response;
@@ -4572,8 +4367,6 @@ fn default_steer_priority() -> String {
     "normal".to_owned()
 }
 
-/// Add a durable mission constraint. Constraints are included in future
-/// dispatch input; an already admitted Phoenix run is never rewritten.
 async fn steer_session(
     State(state): State<AppState>,
     principal: Principal,
@@ -4672,8 +4465,6 @@ struct ReplanSessionRequest {
     acknowledge_possible_side_effects: bool,
 }
 
-/// Make a failed mission dispatchable only after an operator acknowledges
-/// possible external side effects and Phoenix confirms the linked run failed.
 async fn replan_session(
     State(state): State<AppState>,
     principal: Principal,
@@ -4731,9 +4522,6 @@ async fn replan_session(
             .and_then(Value::as_bool)
             == Some(true);
     let (previous_run_id, previous_run_status) = if unknown_admission {
-        // The request's explicit acknowledgement is the operator's decision to
-        // proceed despite uncertainty; it is not evidence that no side effect
-        // occurred, and the audit keeps that distinction visible.
         (
             record.body.get("run_id").cloned().unwrap_or(json!("")),
             "unknown".to_owned(),
@@ -4882,9 +4670,6 @@ struct AcceptanceResultInput {
     evidence: String,
 }
 
-/// Evaluate a complete owner-submitted evidence report against the session's
-/// declared criteria. This route verifies run completion and criterion
-/// coverage; it does not independently verify the truth of the cited evidence.
 async fn submit_session_acceptance(
     State(state): State<AppState>,
     principal: Principal,
@@ -5085,8 +4870,6 @@ async fn submit_session_acceptance(
         updated_body["dispatch_state"] = json!("completed");
         updated_body["blocked_reason"] = json!("");
     } else {
-        // Keep the session open for an explicit operator recovery decision. A
-        // failed acceptance report does not silently launch another run.
         updated_body["blocked_reason"] =
             json!("one or more submitted acceptance criteria were not met");
     }
@@ -5147,7 +4930,6 @@ fn apex_approval_json(
     record.body.clone()
 }
 
-/// List APEX approvals mirrored from Phoenix's durable tool-approval ledger.
 async fn list_apex_approvals(
     State(state): State<AppState>,
     principal: Principal,
@@ -5365,8 +5147,6 @@ async fn decide_apex_approval(
             .map(|error| error.to_string());
         (updated, warning)
     } else {
-        // An approved request may be retried to recover the small window where
-        // Phoenix recorded the verdict but the APEX session projection did not.
         (mirror.clone(), None)
     };
 
@@ -5586,11 +5366,9 @@ async fn control_apex_scope(
     }
 }
 
-/// Run APEX invariants check.
 async fn run_apex_invariants(State(state): State<AppState>) -> Response {
     let mut registry = phoenix_core::invariants::InvariantRegistry::new();
 
-    // The failure taxonomy has to be complete: a class with no rule cannot be acted on.
     registry.register(phoenix_core::invariants::InvariantCheck::new(
         "core.failure.taxonomy",
         "every failure class has a rule and a name that reads back",
@@ -5612,7 +5390,6 @@ async fn run_apex_invariants(State(state): State<AppState>) -> Response {
         },
     ));
 
-    // Probe the selected primary engine rather than the removed SQLite migration list.
     let health = if state.config.database.engine != phoenix_config::DatabaseEngine::Surreal {
         Err("the runtime requires SurrealDB; there is no SQLite fallback".to_string())
     } else {
@@ -5627,9 +5404,6 @@ async fn run_apex_invariants(State(state): State<AppState>) -> Response {
         move || health.clone(),
     ));
 
-    // Two tools with one name would make the registry's choice of which one to run
-    // depend on the order they were registered in. The names are taken now, because a
-    // check outlives the request that asked for it.
     let tool_names: Vec<String> = state
         .tools
         .specs()
@@ -5659,8 +5433,6 @@ async fn run_apex_invariants(State(state): State<AppState>) -> Response {
     let status = if report.healthy {
         StatusCode::OK
     } else {
-        // The failure is loud on purpose: the caller asked whether the runtime is
-        // sound and the answer is that it is not.
         StatusCode::SERVICE_UNAVAILABLE
     };
     let checks: Vec<Value> = report
@@ -5752,8 +5524,6 @@ async fn apex_mode_response(
         .map(|session| apex_session_json(&session));
     Ok(json!({
         "enabled": enabled,
-        // The persisted switch is operator intent. Phoenix's run admission
-        // does not yet consult this value as an authority gate.
         "contract_enabled": false,
         "profile": profile,
         "scope_key": scope_key,
@@ -5769,8 +5539,6 @@ async fn apex_mode_response(
     }))
 }
 
-/// Read the durable mode for this owner's scope. The default profile is assist
-/// and the default mode is disabled.
 async fn get_apex_mode(
     State(state): State<AppState>,
     principal: Principal,

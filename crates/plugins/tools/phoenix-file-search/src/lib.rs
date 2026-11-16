@@ -39,18 +39,6 @@ mod snapshot;
 
 pub use cli::Cli;
 
-/// A single match result returned from the search.
-///
-/// * `score` – Relevance score returned by `nucleo`.
-/// * `path`  – Path to the matched entry (file or directory), relative to the
-///   search directory.
-/// * `match_type` – Whether this match is a file or directory.
-/// * `indices` – Optional list of character indices that matched the query.
-///   These are only filled when the caller of [`run`] sets
-///   `options.compute_indices` to `true`. The indices vector follows the
-///   guidance from `nucleo::pattern::Pattern::indices`: they are
-///   unique and sorted in ascending order so that callers can use
-///   them directly for highlighting.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FileMatch {
     pub score: u32,
@@ -58,7 +46,7 @@ pub struct FileMatch {
     pub match_type: MatchType,
     pub root: PathBuf,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub indices: Option<Vec<u32>>, // Sorted & deduplicated when present
+    pub indices: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -68,7 +56,6 @@ pub enum MatchType {
     Directory,
 }
 
-/// Carries the selected root and entry type without duplicating ASCII matcher paths.
 enum IndexedEntry {
     Ascii {
         root_idx: usize,
@@ -77,7 +64,6 @@ enum IndexedEntry {
     Unicode(Box<UnicodeEntry>),
 }
 
-// Unicode matcher columns retain only one codepoint per grapheme.
 struct UnicodeEntry {
     root_idx: usize,
     relative_path: Box<str>,
@@ -90,7 +76,6 @@ impl FileMatch {
     }
 }
 
-/// Returns the final path component for a matched path, falling back to the full path.
 pub fn file_name_from_path(path: &str) -> String {
     Path::new(path)
         .file_name()
@@ -119,13 +104,6 @@ pub struct FileSearchOptions {
     pub exclude: Vec<String>,
     pub threads: NonZero<usize>,
     pub compute_indices: bool,
-    /// Toggle ignore-file processing in the walker.
-    ///
-    /// When enabled, `.gitignore` files are scoped by
-    /// `WalkBuilder::require_git(true)`, so they are honored only when the
-    /// traversed path is inside a git repository. When disabled, the walker
-    /// turns off `.gitignore`, git-global/exclude rules, `.ignore`, and
-    /// parent-directory ignore scanning.
     pub respect_gitignore: bool,
 }
 
@@ -144,10 +122,8 @@ impl Default for FileSearchOptions {
 }
 
 pub trait SessionReporter: Send + Sync + 'static {
-    /// Called when the debounced top-N changes.
     fn on_update(&self, snapshot: &FileSearchSnapshot);
 
-    /// Called when the session becomes idle or is cancelled. Guaranteed to be called at least once per update_query.
     fn on_complete(&self);
 }
 
@@ -156,7 +132,6 @@ pub struct FileSearchSession {
 }
 
 impl FileSearchSession {
-    /// Update the query. This should be cheap relative to re-walking.
     pub fn update_query(&self, pattern_text: &str) {
         let _ = self
             .inner
@@ -288,7 +263,7 @@ pub async fn run_main<T: Reporter>(
             compute_indices,
             respect_gitignore: true,
         },
-        /*cancel_flag*/ None,
+         None,
     )?;
     let match_count = matches.len();
     let matches_truncated = total_match_count > match_count;
@@ -303,8 +278,6 @@ pub async fn run_main<T: Reporter>(
     Ok(())
 }
 
-/// The worker threads will periodically check `cancel_flag` to see if they
-/// should stop processing files.
 pub fn run(
     pattern_text: &str,
     roots: Vec<PathBuf>,
@@ -323,7 +296,6 @@ pub fn run(
     })
 }
 
-/// Sort matches in-place by descending score, then ascending path.
 #[cfg(test)]
 fn sort_matches(matches: &mut [(u32, String)]) {
     matches.sort_by(cmp_by_score_desc_then_path_asc::<(u32, String), _, _>(
@@ -332,8 +304,6 @@ fn sort_matches(matches: &mut [(u32, String)]) {
     ));
 }
 
-/// Returns a comparator closure suitable for `slice.sort_by(...)` that orders
-/// items by descending score and then ascending path using the provided accessors.
 pub fn cmp_by_score_desc_then_path_asc<T, FScore, FPath>(
     score_of: FScore,
     path_of: FPath,
@@ -413,18 +383,6 @@ fn get_file_path<'a>(path: &'a Path, search_directories: &[PathBuf]) -> Option<(
     rel_path.to_str().map(|p| (root_idx, p))
 }
 
-/// Walks the search directories and feeds discovered paths into `nucleo`
-/// via the injector.
-///
-/// The walker uses `require_git(true)` to match git's own ignore semantics:
-/// git never reads `.gitignore` files from directories above the repository
-/// root. Without this flag, the `ignore` crate reads `.gitignore` files from
-/// *all* ancestor directories—a deliberate divergence from git intended for
-/// non-git use cases—allowing a broad parent ignore (e.g. `~/.gitignore`
-/// containing `*`) to silently suppress every file in the walk.
-///
-/// When `respect_gitignore` is `false`, all git-related ignore processing is
-/// disabled regardless of this flag.
 fn walker_worker(
     inner: Arc<SessionInner>,
     override_matcher: Option<ignore::overrides::Override>,
@@ -441,12 +399,8 @@ fn walker_worker(
     }
     walk_builder
         .threads(inner.threads)
-        // Allow hidden entries.
         .hidden(false)
-        // Follow symlinks to search their contents.
         .follow_links(true)
-        // Keep ignore behavior aligned with git repositories: only apply
-        // gitignore rules when a git context exists.
         .require_git(true);
     if !inner.respect_gitignore {
         walk_builder
@@ -586,7 +540,6 @@ fn matcher_worker(
                 }
             }
             default(Duration::from_millis(100)) => {
-                // Occasionally check the cancel flag.
             }
         }
 
@@ -595,7 +548,6 @@ fn matcher_worker(
         }
     }
 
-    // If we cancelled or otherwise exited the loop, make sure the reporter is notified.
     inner.reporter.on_complete();
 
     Ok(())

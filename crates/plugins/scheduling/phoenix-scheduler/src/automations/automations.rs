@@ -1,14 +1,3 @@
-//! The `automation_manage` tool: the agent's own view of the scheduler.
-//!
-//! OpenClaw 2.0 gives the agent an `automations` tool so a repeated request can be promoted
-//! into a schedule. This is the Phoenix equivalent: the agent can list, create, show, enable,
-//! disable and remove automations, and every action goes through the same
-//! [`crate::automations::AutomationService`] the CLI and the API use.
-//!
-//! The tool cannot widen anything. A job's tool allowlist is what the creator stored, and the
-//! service validates the payload bounds on every path, so a model cannot create a job that
-//! reaches further than the operator's configuration allows.
-
 use std::sync::Arc;
 
 use crate::automations::{
@@ -18,7 +7,6 @@ use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixTool, PluginContext};
 use serde_json::{json, Value};
 
-/// Linked extension: the persisted automation scheduler.
 pub struct AutomationManageTool {
     service: AutomationService,
 }
@@ -26,7 +14,6 @@ pub struct AutomationManageTool {
 impl AutomationManageTool {
     pub const ID: &'static str = "phoenix.tools.automations";
 
-    /// Build the tool over the shared store.
     pub fn new(store: phoenix_storage_surrealdb::Store) -> Self {
         Self {
             service: AutomationService::new(Arc::new(store)),
@@ -34,7 +21,6 @@ impl AutomationManageTool {
     }
 }
 
-/// The tool's schema.
 fn automation_manage_spec() -> ToolSpec {
     ToolSpec::new(
         "automation_manage",
@@ -280,17 +266,12 @@ impl AutomationManageTool {
         }))
     }
 
-    /// Record a proposal for when the running automation should next check.
-    ///
-    /// The proposal applies to the automation whose turn is running now, and to no other:
-    /// a turn that is not an automation cannot pace anything.
     async fn next_check(&self, arguments: &Value) -> Result<Value, String> {
         let Some(current) = crate::automations::current_automation() else {
             return Err(
                 "a next check can only be proposed from inside an automation's own turn".into(),
             );
         };
-        // A named id must be the running automation. A turn may not pace somebody else's job.
         if let Some(id) = arguments.get("id").and_then(Value::as_str) {
             if !id.trim().is_empty() && id.trim() != current {
                 return Err(format!(
@@ -318,7 +299,6 @@ impl AutomationManageTool {
     }
 }
 
-/// Parse a duration such as `30m`, `2h` or `1d` into seconds.
 fn parse_duration_seconds(value: &str) -> Option<u64> {
     let trimmed = value.trim().to_ascii_lowercase();
     if trimmed.is_empty() {
@@ -464,7 +444,6 @@ fn parse_payload(arguments: &Value) -> Result<Payload, String> {
     }
 }
 
-/// Register the tool with a plugin host.
 pub async fn register(
     context: &PluginContext,
     store: phoenix_storage_surrealdb::Store,

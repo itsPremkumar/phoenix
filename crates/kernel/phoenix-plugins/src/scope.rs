@@ -1,5 +1,3 @@
-//! Cooperative resource ownership for one linked plugin instance.
-
 use std::{future::Future, sync::Mutex, time::Duration};
 
 use futures_util::FutureExt;
@@ -8,7 +6,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Cleanup, PluginError, PluginTask};
 
-/// Host ceilings, independent of plugin-requested permissions.
 #[derive(Debug, Clone)]
 pub struct PluginHostLimits {
     pub max_owned_tasks: usize,
@@ -78,7 +75,6 @@ impl PluginScope {
         }
     }
 
-    /// Only registry mutations run under this gate, never plugin callbacks or awaits.
     pub(crate) fn with_active<T>(
         &self,
         action: impl FnOnce() -> Result<T, PluginError>,
@@ -146,7 +142,6 @@ impl PluginScope {
                 resources.tasks.push(handle);
                 continue;
             }
-            // Polling a completed join handle does not poll plugin code under this lock.
             let failure = match (&mut handle).now_or_never() {
                 Some(Ok(Ok(()))) => None,
                 Some(Ok(Err(message))) => Some(message),
@@ -191,7 +186,6 @@ impl PluginScope {
         self.cancellation.cancel();
     }
 
-    /// Drop-time/cancel-time safety net; explicit shutdown still awaits cleanup.
     pub(crate) fn abort_tasks(&self) {
         self.begin_shutdown();
         let resources = self
@@ -203,7 +197,6 @@ impl PluginScope {
         }
     }
 
-    /// Break callback/context ownership cycles if an owner is dropped without awaiting shutdown.
     pub(crate) fn discard(&self) {
         let (tasks, cleanups) = {
             let mut resources = self
@@ -221,7 +214,6 @@ impl PluginScope {
         for task in tasks {
             task.abort();
         }
-        // User-owned Drop implementations must never run while our registry/scope lock is held.
         drop(cleanups);
     }
 
@@ -251,7 +243,6 @@ impl PluginScope {
                 Err(_) => errors.push("owned plugin task exceeded shutdown deadline".into()),
             }
         }
-        // Ordered async disposal is deliberate; later registrations depend on earlier ones.
         for cleanup in cleanups.into_iter().rev() {
             match bounded_callback(deadline, cleanup).await {
                 Ok(()) => {}

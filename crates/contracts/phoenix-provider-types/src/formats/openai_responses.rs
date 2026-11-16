@@ -25,8 +25,6 @@ use std::collections::HashSet;
 pub struct ResponsesApiResponse {
     pub id: String,
     pub object: String,
-    // Not every OpenAI-compatible provider echoes created_at back; the value
-    // is carried but never used, so tolerate its absence.
     #[serde(default)]
     pub created_at: i64,
     pub status: String,
@@ -68,9 +66,6 @@ pub enum ResponseOutputItem {
         summary: Vec<SummaryText>,
     },
     Message {
-        // `id` and `status` are required when the OpenAI API emits these
-        // items, but Codex rollout files (which reuse the same shape on
-        // disk) sometimes omit them. Keep deserialization permissive.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,7 +153,6 @@ pub struct InputTokensDetails {
 
 impl ResponseUsage {
     fn to_usage(&self) -> Usage {
-        // input_tokens already includes both cache reads and cache writes
         let details = self.input_tokens_details.as_ref();
         let cached_tokens = details.and_then(|d| d.cached_tokens);
         let cache_write_tokens = details.and_then(|d| d.cache_write_tokens);
@@ -421,7 +415,6 @@ fn add_message_items(input_items: &mut Vec<Value>, messages: &[Message], support
             match content {
                 MessageContentBlock::Text(text) if !text.text.is_empty() => {
                     if message.role == Role::Assistant {
-                        // Responses output_text items require annotations even when empty.
                         text_items.push(json!({
                             "type": "output_text",
                             "text": text.text,
@@ -655,9 +648,6 @@ pub fn create_responses_request_for_model(
     );
 
     let (model_name, legacy_reasoning_effort) = extract_reasoning_effort(capability_model_name);
-    // All models routed here are responses-capable; temperature is rejected
-    // by the API for reasoning models regardless of whether an explicit
-    // effort suffix was provided.
     let is_reasoning_model = model_config.openai_reasoning_for_model(&model_name);
     let reasoning_effort = if is_reasoning_model {
         if let Some(effort) = legacy_reasoning_effort.as_deref() {
@@ -1066,14 +1056,6 @@ fn output_token_limit_marker(id: Option<String>) -> Message {
     message
 }
 
-/// Parse a line per the SSE grammar and return its field name:
-/// - `field: value` / `field:value` -> `Some(field)`
-/// - `field` (no colon, empty value) -> `Some(field)`
-/// - `: comment` -> `Some("")`
-///
-/// Returns `None` when the line does not look like an SSE field (e.g. a
-/// bare JSON payload such as `{"type": ...}`), so callers can fall back
-/// to parsing it as JSON.
 fn sse_field_name(line: &str) -> Option<&str> {
     let field = line.split_once(':').map_or(line, |(name, _)| name);
     if field.is_empty() {
@@ -1106,7 +1088,6 @@ where
         'outer: while let Some(response) = stream.next().await {
             let response_str = response?;
 
-            // Skip empty lines
             if response_str.trim().is_empty() {
                 continue;
             }
@@ -1114,20 +1095,13 @@ where
                 continue;
             }
 
-            // Parse SSE format: "event: <type>\ndata: <json>"
-            // For now, we only care about the data line
-            // SSE spec allows both "data: value" and "data:value" (space after colon is optional)
             let data_line = if response_str.starts_with("data: ") {
                 response_str.strip_prefix("data: ").unwrap()
             } else if response_str.starts_with("data:") {
                 response_str.strip_prefix("data:").unwrap()
             } else if sse_field_name(&response_str).is_some_and(|f| f != "data") {
-                // Skip payload-free SSE fields: event, id, retry, comments,
-                // colon-less fields with empty values, and unknown extension
-                // fields — the SSE spec requires all of these to be ignored.
                 continue;
             } else {
-                // Try to parse as-is when there's no prefix (bare JSON frames)
                 &response_str
             };
 
@@ -1152,14 +1126,12 @@ where
                     if !delta.is_empty() {
                         accumulated_text.push_str(&delta);
 
-                        // Yield incremental text updates for true streaming
                         let mut msg = Message::new(
                             Role::Assistant,
                             chrono::Utc::now().timestamp(),
                             vec![MessageContentBlock::text(&delta)],
                         );
 
-                        // Add ID so desktop client knows these deltas are part of the same message
                         if let Some(id) = &response_id {
                             msg = msg.with_id(id.clone());
                         }
@@ -1173,7 +1145,6 @@ where
                 }
 
                 ResponsesStreamEvent::OutputTextDone { .. } => {
-                    // Text is already complete from deltas, this is just a summary event
                 }
 
                 ResponsesStreamEvent::ResponseCompleted { response, .. } => {
@@ -1187,7 +1158,6 @@ where
                     pu.response_id = Some(response.id.clone());
                     final_usage = Some(pu);
 
-                    // For complete output, use the response output items
                     if !response.output.is_empty() {
                         output_items = response.output;
                     }
@@ -1232,12 +1202,9 @@ where
                 }
 
                 ResponsesStreamEvent::FunctionCallArgumentsDelta { .. } => {
-                    // Function call arguments are being streamed, but we'll get the complete
-                    // arguments in the OutputItemDone event, so we can ignore deltas for now
                 }
 
                 ResponsesStreamEvent::FunctionCallArgumentsDone { .. } => {
-                    // Arguments are complete, will be in the OutputItemDone event
                 }
 
                 ResponsesStreamEvent::RefusalDelta { delta, .. } => {
@@ -1261,7 +1228,6 @@ where
                 }
 
                 ResponsesStreamEvent::RefusalDone { .. } => {
-                    // Refusal text already streamed via deltas
                 }
 
                 ResponsesStreamEvent::ResponseFailed { error, .. } => {
@@ -1279,12 +1245,10 @@ where
                 }
 
                 _ => {
-                    // Ignore other event types (OutputItemAdded, ContentBlockPartAdded, ContentBlockPartDone)
                 }
             }
         }
 
-        // Process final output items and yield usage data
         let content = process_streaming_output_items(output_items, is_text_response)?;
 
         if !content.is_empty() {
@@ -1481,10 +1445,6 @@ mod tests {
         Ok(())
     }
 
-    // OpenAI-compatible providers do not all echo `created_at` back on
-    // `response.*` events; a strict i64 there terminates the whole session on
-    // the first event. The timestamp is carried but never used, so a missing
-    // field must degrade to the default instead of killing the stream.
     #[tokio::test]
     async fn test_responses_stream_tolerates_missing_created_at() -> anyhow::Result<()> {
         let lines = vec![
@@ -2795,8 +2755,6 @@ mod tests {
             .with_text("describe this image")
             .with_image("aW1hZ2VkYXRh", "image/png")];
 
-        // Non-vision: explicit image content is replaced with a text placeholder
-        // at format time — session history is untouched.
         let model_config = ModelConfig::new("o3-mini");
         let result = create_responses_request(&model_config, "", &messages, &[]).unwrap();
         let input = result["input"].as_array().unwrap();
@@ -2833,8 +2791,6 @@ mod tests {
             )),
         ];
 
-        // Non-vision: images in tool results are omitted from the output
-        // string (with a note) instead of being emitted as input_image items.
         let model_config = ModelConfig::new("o3-mini");
         let result = create_responses_request(&model_config, "", &messages, &[]).unwrap();
         let input = result["input"].as_array().unwrap();

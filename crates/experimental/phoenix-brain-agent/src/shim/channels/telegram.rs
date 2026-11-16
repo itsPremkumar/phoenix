@@ -1,22 +1,11 @@
-//! Telegram helpers — message shaping, the forum-topic store, and the
-//! rich-rendering checks.
-//!
-//! Pure helpers are inline; `record_topic_created` and [`chat_topics`]
-//! run on the brain's SurrealDB datastore (`brain_telegram_chat_topics` —
-//! the same rows the target resolver consults), and `edit_rich_markdown`
-//! calls the Bot API directly over `reqwest`.
-
 use surrealdb::types::SurrealValue;
 
 use uuid::Uuid;
 
-/// The Telegram view of a channel manager.
 #[derive(Clone, Default)]
 pub struct TelegramView;
 
 impl TelegramView {
-    /// Ownership of a session on this channel. Without the interactive
-    /// surface there is no binding evidence, so the answer is Unknown.
     pub fn channel_ownership_of(
         &self,
         _session_id: Uuid,
@@ -25,9 +14,6 @@ impl TelegramView {
     }
 }
 
-/// Telegram's HTML subset: escape the specials, then map the markdown the
-/// agents actually emit (bold, italic, code, fences, links) onto the
-/// matching tags. Everything else passes through escaped.
 pub fn markdown_to_telegram_html(text: &str) -> String {
     let mut html = String::with_capacity(text.len() + 16);
     let mut fence = false;
@@ -50,7 +36,6 @@ pub fn markdown_to_telegram_html(text: &str) -> String {
             .replace("**", "\u{1}")
             .replace('*', "<i>")
             .replace('\u{1}', "</i>");
-        // Inline code spans.
         let mut coded = String::with_capacity(out.len());
         let mut in_code = false;
         for segment in out.split('`') {
@@ -70,16 +55,12 @@ pub fn markdown_to_telegram_html(text: &str) -> String {
     html.trim_end().to_string()
 }
 
-/// Whether the text is rich enough to justify a native rich edit rather
-/// than the plain-HTML fallback: it carries structure the classic edit
-/// would flatten (fences, headings, tables, mermaid blocks).
 pub fn should_send_native_rich(text: &str) -> bool {
     text.contains("```")
         || text.lines().any(|l| l.trim_start().starts_with('#'))
         || text.contains("|---")
 }
 
-/// Record a successfully created forum topic.
 pub async fn record_topic_created(
     _scope: Option<String>,
     chat_id: i64,
@@ -101,8 +82,6 @@ pub async fn record_topic_created(
     Ok(())
 }
 
-/// The forum topics known for a chat — `Ok(None)` when the chat has no
-/// recorded topics (i.e. it is not a known forum).
 pub async fn chat_topics(chat_id: i64) -> Result<Option<Vec<String>>, String> {
     #[derive(surrealdb::types::SurrealValue)]
     struct TopicRow {
@@ -127,19 +106,13 @@ pub async fn chat_topics(chat_id: i64) -> Result<Option<Vec<String>>, String> {
     Ok(Some(rows.into_iter().map(|r| r.name).collect()))
 }
 
-/// Rich-rendering helpers shared by send and edit paths.
 pub mod rich {
-    /// Whether the text should go out as a native rich document instead of
-    /// the plain-HTML fallback.
     pub use super::should_send_native_rich as should_send_native_rich_inner;
 
-    /// Whether a message body carries a mermaid block worth rendering.
     pub fn should_render_mermaid(text: &str) -> bool {
         text.contains("```mermaid")
     }
 
-    /// The unified mermaid authoring rules text, for prompts that ask a
-    /// model to author renderable diagrams.
     pub fn unified_mermaid_rules() -> String {
         "Mermaid rules: fence diagrams with ```mermaid; one diagram per fence; \
          node ids are alphanumerics; label text in quotes; no unbalanced \
@@ -147,9 +120,6 @@ pub mod rich {
         .to_string()
     }
 
-    /// Pre-flight a body's mermaid fences. The embedded renderer is not
-    /// part of the ported surface, so this reports the structural problems
-    /// a renderer would reject: empty diagrams and unbalanced fences.
     pub async fn preflight_parse_errors(text: &str) -> Vec<String> {
         let mut errors = Vec::new();
         let mut fences = 0;
@@ -176,7 +146,6 @@ pub mod rich {
         errors
     }
 
-    /// Render the pre-flight errors as a human-readable correction block.
     pub fn format_mermaid_error(context: &str, errors: &[String]) -> String {
         let mut out = format!("Mermaid in {context} failed pre-flight:\n");
         for error in errors {
@@ -186,14 +155,7 @@ pub mod rich {
         out
     }
 
-    /// The rich-edit API surface.
     pub mod api {
-        /// Edit one Telegram message with a rich-markdown rendering.
-        ///
-        /// Calls the Bot API `editMessageText` directly: `api_url` is the
-        /// bot API origin, `token` the bot token. `thread` is the forum
-        /// topic when the target chat is a forum, `surface`/`kind` feed
-        /// the outbox annotations.
         #[allow(clippy::too_many_arguments)]
         pub async fn edit_rich_markdown(
             api_url: &str,
@@ -237,5 +199,4 @@ pub mod rich {
     }
 }
 
-/// Session-target resolution helpers for Telegram delivery.
 pub mod session_resolve;

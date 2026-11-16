@@ -1,8 +1,3 @@
-//! AI surface types for providers.
-//!
-//! The wire/domain types live in [`phoenix_agent_types::ai`] and are re-exported here for provider code; this
-//! module adds the provider-internal option structs and hooks that never cross the wire.
-
 use tokio_util::sync::CancellationToken;
 
 pub use phoenix_agent_types::JsNumber;
@@ -21,17 +16,8 @@ pub use phoenix_agent_types::ai::{
     UserMessage,
 };
 
-/// JSON tool parameter schema. In the TS reference this is a `TypeBox` schema;
-/// here it is stored as the raw JSON value.
 pub type JsonSchema = serde_json::Value;
 
-/// Provider payload view of one user/tool-result content block.
-///
-/// Most provider conversions map a block to either a text part or an image part. Un-modeled blocks
-/// ([`UserOrToolContent::Raw`]: a missing `type` tag or an unknown kind) never reach the prompt as
-/// structured parts - a bare text block maps to [`UserBlockPayload::Text`], a bare image block to
-/// [`UserBlockPayload::Image`], and anything else to [`UserBlockPayload::Opaque`] (its JSON, as
-/// text) so no content is silently dropped from a request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UserBlockPayload<'a> {
     Text(&'a str),
@@ -47,8 +33,6 @@ pub fn user_block_payload(block: &UserOrToolContent) -> UserBlockPayload<'_> {
     if let Some((data, mime_type)) = block.image() {
         return UserBlockPayload::Image { data, mime_type };
     }
-    // Un-modeled without recognized text/image fields: pass the block JSON through as text so a
-    // resumed conversation never silently loses content.
     let json = match serde_json::to_value(block) {
         Ok(value) => value.to_string(),
         Err(error) => format!("{{\"serialize_error\": {error:?}}}"),
@@ -56,15 +40,11 @@ pub fn user_block_payload(block: &UserOrToolContent) -> UserBlockPayload<'_> {
     UserBlockPayload::Opaque(json)
 }
 
-/// Hook invoked with the outbound provider payload before sending. Return None to keep the payload
-/// unchanged.
 pub type OnPayloadHook =
     std::sync::Arc<dyn Fn(serde_json::Value, &Model) -> Option<serde_json::Value> + Send + Sync>;
 
-/// Hook invoked after the HTTP response is received and before the body is read.
 pub type OnResponseHook = std::sync::Arc<dyn Fn(ProviderResponse, &Model) + Send + Sync>;
 
-/// Options shared by all providers.
 #[derive(Clone, Default)]
 pub struct StreamOptions {
     pub temperature: Option<f64>,
@@ -102,11 +82,9 @@ impl std::fmt::Debug for StreamOptions {
     }
 }
 
-/// Unified options with reasoning passed to `stream_simple()`/`complete_simple()`.
 #[derive(Clone, Default, Debug)]
 pub struct SimpleStreamOptions {
     pub base: StreamOptions,
-    /// Explicit model reasoning selection. Omit to preserve the provider default.
     pub reasoning: Option<ModelThinkingLevel>,
     pub thinking_budgets: Option<ThinkingBudgets>,
 }
@@ -122,15 +100,9 @@ impl SimpleStreamOptions {
     }
 }
 
-/// Provider-side helpers over [`Model`] (the TS `Model` methods live with the type definition; here
-/// they are an extension trait because `Model` itself is owned by `phoenix-agent-types`).
 pub trait ModelExt {
-    /// Parsed compat overrides for this model, when present.
     fn compat_kind(&self) -> Option<CompatKind>;
-    /// Value mapped for a thinking level (provider-specific string); the outer Option is None when
-    /// the map is absent, the inner when the level is unsupported/absent.
     fn thinking_level_map_value(&self, level: ModelThinkingLevel) -> Option<Option<&String>>;
-    /// Whether the model accepts image input blocks.
     fn supports_image_input(&self) -> bool;
 }
 
@@ -152,11 +124,6 @@ impl ModelExt for Model {
     }
 }
 
-/// Map a [`StopReason`] to the terminal reason of a `done` event.
-///
-/// # Panics
-///
-/// Panics for `error`/`aborted`, which only terminate streams through `error` events.
 #[must_use]
 pub fn done_reason(reason: StopReason) -> DoneStopReason {
     match reason {
@@ -167,7 +134,6 @@ pub fn done_reason(reason: StopReason) -> DoneStopReason {
     }
 }
 
-/// Map a [`StopReason`] to the terminal reason of an `error` event.
 #[must_use]
 pub fn error_reason(reason: StopReason) -> ErrorStopReason {
     match reason {
@@ -176,7 +142,6 @@ pub fn error_reason(reason: StopReason) -> ErrorStopReason {
     }
 }
 
-/// Role tag of a message on the wire (`user`, `assistant`, `toolResult`).
 pub trait MessageExt {
     fn role(&self) -> &'static str;
 }
@@ -191,7 +156,6 @@ impl MessageExt for Message {
     }
 }
 
-/// All-zero model cost ($0 per million tokens).
 #[must_use]
 pub fn zero_model_cost() -> ModelCost {
     ModelCost {
@@ -202,13 +166,11 @@ pub fn zero_model_cost() -> ModelCost {
     }
 }
 
-/// Zeroed usage.
 #[must_use]
 pub fn zeroed_usage() -> Usage {
     Usage::default()
 }
 
-/// Total billed tokens including cache traffic (`totalTokens`).
 #[must_use]
 pub fn usage_total_tokens(usage: &Usage) -> u64 {
     usage.input + usage.output + usage.cache_read + usage.cache_write

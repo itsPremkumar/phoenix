@@ -1,9 +1,3 @@
-//! The slash-command catalog routes.
-//!
-//! The catalog is a list of named prompts the operator can invoke. The built-in commands
-//! are always available; a user command with the same name replaces the built-in one,
-//! because the operator's definition is the one they meant.
-
 use axum::body::to_bytes;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -20,7 +14,6 @@ use regex::Regex;
 
 use crate::AppState;
 
-/// The command routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/commands", get(list_commands))
@@ -59,16 +52,10 @@ fn default_auto_execute() -> bool {
     true
 }
 
-/// The command file, resolved from the configuration.
 fn command_path(state: &AppState) -> std::path::PathBuf {
     phoenix_memory::brain::resolve_root(&state.config.commands.path)
 }
 
-/// The merged catalog.
-///
-/// Alpha's system commands sit between the built-ins and the operator's file:
-/// a user definition with the same name still wins, because the operator's
-/// definition is the one they meant.
 fn catalog(state: &AppState) -> (CommandCatalog, Option<String>) {
     let path = command_path(state);
     match CommandCatalog::load(&path) {
@@ -85,7 +72,6 @@ fn catalog(state: &AppState) -> (CommandCatalog, Option<String>) {
     }
 }
 
-/// The catalog.
 async fn list_commands(State(state): State<AppState>) -> Response {
     let (catalog, error) = catalog(&state);
     let executable = catalog
@@ -115,12 +101,6 @@ async fn list_commands(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// The command categories used by the frontend's discovery surface.
-///
-/// Phoenix's catalog models executable behavior (prompt/system) rather than
-/// Alpha's much larger command-family taxonomy. Keep this honest: the UI can
-/// distinguish Phoenix built-ins from operator-defined prompt commands without
-/// pretending that Alpha's handlers were ported.
 async fn list_categories(State(state): State<AppState>) -> Response {
     let (catalog, error) = catalog(&state);
     let builtin = catalog
@@ -146,7 +126,6 @@ async fn list_categories(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// Search the configured Phoenix command catalog by name or description.
 async fn search_commands(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
@@ -196,7 +175,6 @@ fn command_category(built_in: bool) -> &'static str {
     }
 }
 
-/// Whether Phoenix has a dispatch implementation for this catalog action.
 fn command_has_handler(command: &Command) -> bool {
     match command.action {
         CommandAction::Prompt => true,
@@ -204,13 +182,10 @@ fn command_has_handler(command: &Command) -> bool {
     }
 }
 
-/// Whether the current API call can execute the command without additional approval.
 fn command_is_executable(command: &Command, enabled: bool) -> bool {
     enabled && command_has_handler(command) && !command.review_gate
 }
 
-/// Describe a review-gated command without pretending that recording an approval
-/// is equivalent to safely resuming execution.
 fn review_gate_result(command: &Command) -> serde_json::Value {
     let unhandled = if command_has_handler(command) {
         String::new()
@@ -235,10 +210,6 @@ fn review_gate_result(command: &Command) -> serde_json::Value {
     })
 }
 
-/// Execute a prompt-backed catalog command through the same persisted agent
-/// turn path as chat. The caller supplies only a thread identifier; identity,
-/// memory scope, execution permission and tool policy come from the request's
-/// authenticated principal and the regular runtime.
 async fn execute_command(
     State(state): State<AppState>,
     principal: Principal,
@@ -277,9 +248,6 @@ async fn execute_command(
     if name.is_empty() {
         return crate::api_error(StatusCode::BAD_REQUEST, "command name is required");
     }
-    // Alpha spells family commands with two tokens (`/skill create`); the
-    // catalog's canonical names are the colon forms, so the pair is rejoined
-    // before lookup and the verb is consumed out of the arguments.
     let lookup = crate::routes::command_handlers::canonical_name(&name, raw_arguments);
     let arguments = crate::routes::command_handlers::remapped_arguments(&name, raw_arguments);
 
@@ -305,8 +273,6 @@ async fn execute_command(
     }
     if command.action == CommandAction::System {
         if !super::command_handlers::has_handler(command) {
-            // An operator-defined system command has no native implementation;
-            // running it as a prompt would invent behavior it does not have.
             return crate::api_error(
                 StatusCode::NOT_IMPLEMENTED,
                 "this system command has no registered Phoenix API handler",
@@ -385,8 +351,6 @@ async fn execute_command(
     }
 }
 
-/// Route slash and lifecycle dispatch through one response adapter so every
-/// caller reports execution, missing handlers, and dispatch failures uniformly.
 async fn dispatch_command_value(
     state: AppState,
     principal: Principal,
@@ -437,9 +401,6 @@ fn command_result_value(
     }
 }
 
-/// Identify lifecycle commands using Alpha's documented trigger rules. Explicit
-/// slash commands and auto-executed natural-language matches dispatch through
-/// Phoenix's normal authorization and execution path.
 async fn auto_trigger_command(
     State(state): State<AppState>,
     principal: Principal,
@@ -564,7 +525,6 @@ struct LifecycleRule {
     priority: i32,
 }
 
-/// One source of truth for both auto-trigger decisions and the public rule catalog.
 const LIFECYCLE_RULES: &[LifecycleRule] = &[
     LifecycleRule {
         rule_id: "auto_goal_create",
@@ -724,7 +684,6 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
     },
 ];
 
-/// Stable public phase order retained for the Alpha frontend contract.
 const LIFECYCLE_PHASES: &[&str] = &[
     "planning",
     "research",
@@ -921,7 +880,6 @@ mod autonomous_trigger_tests {
     }
 }
 
-/// A hint for the operator when the command file cannot be read.
 #[allow(dead_code)]
 fn unusable() -> Response {
     (
@@ -931,11 +889,6 @@ fn unusable() -> Response {
         .into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Lifecycle vocabulary
-// ---------------------------------------------------------------------------
-
-/// The phases a command-driven workflow may occupy.
 const PHASES: [&str; 6] = [
     "draft",
     "active",
@@ -945,7 +898,6 @@ const PHASES: [&str; 6] = [
     "cancelled",
 ];
 
-/// The allowed phase transitions, defined once and served to the UI.
 const TRANSITIONS: [(&str, &str); 8] = [
     ("draft", "active"),
     ("active", "paused"),
@@ -971,7 +923,6 @@ fn allowed_targets(from: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// The lifecycle rule set.
 async fn lifecycle_rules(State(state): State<AppState>) -> Response {
     let _ = &state;
     let rules = LIFECYCLE_RULES
@@ -1016,14 +967,11 @@ struct PhaseTransitionRequest {
     reason: Option<String>,
 }
 
-/// Validate a phase transition and record it.
 async fn phase_transition(
     State(state): State<AppState>,
     principal: Principal,
     Json(body): Json<PhaseTransitionRequest>,
 ) -> Response {
-    // Alpha's endpoint is a phase-trigger dispatcher. Keep the older Phoenix
-    // from/to state-transition payload as a compatibility path below.
     if let Some(phase) = body.phase.as_deref() {
         let phase = phase.trim().to_ascii_lowercase();
         if !LIFECYCLE_PHASES.contains(&phase.as_str()) {
@@ -1141,9 +1089,6 @@ async fn phase_transition(
     }
 }
 
-/// Alpha's phase engine selects the first default rule for each phase.
-/// Phoenix dispatches it through the command catalog, which reports an explicit
-/// no-handler result unless a real Phoenix prompt/system command is registered.
 fn rule_for_phase(phase: &str) -> Option<(&'static str, &'static str)> {
     LIFECYCLE_RULES
         .iter()

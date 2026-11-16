@@ -28,17 +28,12 @@ pub enum StandalonePlatform {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CodexPackageLayout {
-    /// The package root that contains the metadata file and layout directories.
     pub package_dir: AbsolutePathBuf,
-    /// Directory containing the Codex entrypoint executable.
     pub bin_dir: AbsolutePathBuf,
-    /// Directory containing managed helper binaries and data files, when present.
     pub resources_dir: Option<AbsolutePathBuf>,
-    /// Folder that should be prepended to the PATH, when present.
     pub path_dir: Option<AbsolutePathBuf>,
 }
 
-/// Version metadata recorded in a bundled Codex runtime package.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct CodexPackageManifest {
     pub version: Version,
@@ -53,31 +48,15 @@ pub struct InstallContext {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InstallMethod {
     Standalone {
-        /// The managed standalone release directory. Legacy installs use paths
-        /// such as
-        /// `~/.codex/packages/standalone/releases/0.111.0-x86_64-unknown-linux-musl`.
-        /// Package-layout installs use the package root that contains `bin/`,
-        /// `codex-resources/`, and `codex-path/`.
         release_dir: AbsolutePathBuf,
-        /// The bundled resource directory for managed dependencies.
         resources_dir: Option<AbsolutePathBuf>,
-        /// The platform of the standalone release, either `Unix` or `Windows`.
         platform: StandalonePlatform,
     },
-    /// A Codex binary launched through the npm-managed `codex.js` shim.
     Npm,
-    /// A Codex binary launched through the bun-managed `codex.js` shim.
     Bun,
-    /// A Codex binary launched through the pnpm-managed `codex.js` shim.
     Pnpm,
-    /// A Codex binary launched through the Vite+-managed `codex.js` shim.
     VitePlus,
-    /// A Codex binary that appears to come from a Homebrew install prefix.
     Brew,
-    /// Any other execution environment.
-    ///
-    /// This commonly covers `cargo run`, app-bundled Codex binaries, custom
-    /// internal launchers, and tests that execute Codex from an arbitrary path.
     Other,
 }
 
@@ -139,7 +118,6 @@ impl InstallContext {
         })
     }
 
-    /// Read the manifest for the package that contains the current executable.
     pub fn package_manifest(&self) -> Option<CodexPackageManifest> {
         let package_layout = self.package_layout.as_ref()?;
         let manifest =
@@ -173,7 +151,6 @@ impl InstallContext {
     }
 
     pub fn code_mode_host_program(&self) -> PathBuf {
-        // prefer the one packed under codex-resources
         self.bundled_resource(CODE_MODE_HOST_EXECUTABLE_NAME)
             .map_or_else(
                 || self.code_mode_host_program_from_exe(std::env::current_exe().ok().as_deref()),
@@ -233,8 +210,6 @@ impl CodexPackageLayout {
     fn from_exe(exe_path: &Path) -> Option<Self> {
         let canonical_exe = canonical_absolute_path(exe_path)?;
         let exe_dir = canonical_exe.parent()?;
-        // WinGet preserves a target-qualified executable at the package root.
-        // Only recognize that layout when metadata names this exact executable.
         #[cfg(windows)]
         if let Ok(contents) = std::fs::read(exe_dir.join(PACKAGE_METADATA_FILENAME)) {
             if let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&contents) {
@@ -257,8 +232,6 @@ impl CodexPackageLayout {
                 Self::from_package_bin_dir(package_dir.join(BIN_DIRNAME))
             }
             Some(name) if name == OsStr::new("MacOS") => {
-                // A provisioned CLI keeps helpers and metadata in the outer
-                // package. current_exe points inside the bundle, not at bin/codex.
                 let contents = exe_dir.parent()?;
                 let bundle = contents.parent()?;
                 if contents.file_name()? != OsStr::new("Contents")

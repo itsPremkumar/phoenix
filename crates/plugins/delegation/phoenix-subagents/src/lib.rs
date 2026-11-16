@@ -1,55 +1,4 @@
-//! The reusable subagent domain layer.
 #![allow(unused_imports, unused_variables, dead_code)]
-//!
-//! This crate owns the policy primitives that must be shared by every execution path:
-//! budgets, lifecycle transitions, and parent/child lineage. Application-specific execution
-//! remains in `phoenix-agent` until each operation has been moved behind a durable runtime
-//! contract; this crate does not claim to execute or persist runs by itself.
-//!
-//! On top of those primitives, this crate also carries the end-to-end subagent
-//! platform: a runtime ([`runtime::SubagentRuntime`]) that owns the full lifecycle
-//! of a child run — creation, routing, authorization, execution, monitoring,
-//! verification, collection, resume, cancellation and close — with every extension
-//! family behind a typed, registry-managed port:
-//!
-//! | Family | Port | Built-in |
-//! |---|---|---|
-//! | Presets | [`SubagentPresetProvider`] | [`BuiltInPresets`] (7, incl. `deep-research`) |
-//! | Roles | [`SpecialistRoleProvider`] | [`BuiltInRoles`] (general … tester) |
-//! | Planning | [`SubagentPlanner`] | [`KeywordPanelPlanner`] (deterministic, explainable) |
-//! | Strategies | [`DelegationStrategy`] | `delegate`, `transfer`, `spawn`, `batch` |
-//! | Execution | [`SubagentExecutor`] | [`ClosureExecutor`] adapter (an application must supply a real executor; Phoenix CLI integration is pending) |
-//! | Storage | [`SubagentRunStore`] | [`InMemorySubagentStore`]; SurrealDB behind `feature = "surreal"` |
-//! | Verification | [`SubagentVerifier`] | [`EvidenceVerifier`], [`OutputSchemaVerifier`], [`VerifierChain`] |
-//! | Recovery | [`SubagentRecovery`] | [`StoreRecovery`] |
-//! | Journal | [`EventSink`] | [`InMemoryEventSink`]; `SurrealSubagentEventSink` in the durable mode |
-//! | Catalog | [`SubagentExtension`] | the extension registry and plugin below |
-//!
-//! # The lifecycle
-//!
-//! ```text
-//! created → routed → authorized → ready → running → verifying
-//!     → completed → closed          (failed | cancelled | paused anywhere live)
-//!     ↑______________ resumed ______|
-//! ```
-//!
-//! Every state change is validated by the table in [`state`] and appended to the
-//! run's journal, so a run is reconstructable from its records alone. Closing a
-//! run seals its history: closed runs list and inspect, never execute.
-//!
-//! # Invariants (the ones the platform document fixes)
-//!
-//! 1. **Fail closed.** An unknown preset, role or strategy refuses the spawn and
-//!    names the fix; nothing falls back quietly.
-//! 2. **Narrowing only.** Budgets and toolsets intersect; a child can never hold
-//!    more than its parent granted. A role is task focus, never a permission.
-//! 3. **Per-task refusal.** In batches and composed children, one refused or
-//!    failed task fails alone; its siblings still run.
-//! 4. **Durable before live.** The record is persisted before anything executes;
-//!    recovery replays from records, not from memory.
-//! 5. **Plugins register safely.** Contributions join a registry by name and
-//!    leave by pointer-equality, so one plugin's shutdown cannot evict another's
-//!    work, and no contribution can replace a built-in.
 
 pub mod advanced;
 pub mod budget;
@@ -75,31 +24,17 @@ pub mod tools;
 pub mod verifier;
 pub mod workflow;
 
-// ---------------------------------------------------------------------------
-// Stable public names: plugin ids, service names, categories.
-// ---------------------------------------------------------------------------
-
-/// The plugin category every subagent plugin declares.
 pub const CATEGORY: &str = "subagents";
 
-/// The runtime plugin's stable id.
 pub const RUNTIME_PLUGIN_ID: &str = "phoenix.subagents.runtime";
 
-/// The host service name the runtime registers under.
 pub const RUNTIME_SERVICE_NAME: &str = "phoenix.subagents.runtime";
 
-/// The tool that spawns subagents.
 pub const DELEGATE_TOOL_NAME: &str = "delegate_task";
 
-/// The tool that inspects subagents.
 pub const LIST_TOOL_NAME: &str = "list_subagents";
 
-/// The stable prefix every contribution plugin's id starts with.
 pub const CONTRIBUTION_PREFIX: &str = "phoenix.subagents.providers";
-
-// ---------------------------------------------------------------------------
-// Re-exports: the surface callers and the plugin host use.
-// ---------------------------------------------------------------------------
 
 pub use advanced::{
     advanced_patterns, builtin_scenarios, scenario_registry, A2AHandoff, AgentTrace, BattleRoyale,
@@ -157,15 +92,10 @@ pub use workflow::{
     Voting, WorkerTask, WorkflowPattern, WorkflowRegistry, WorkflowRun, WorkflowStrategy,
 };
 
-/// The result type one child execution produces.
 pub type ChildOutcome = SubagentResult<ChildResult>;
 
 use serde::{Deserialize, Serialize};
 
-/// Stable categories for contributions to the subagent subsystem.
-///
-/// These identify extension points in inventories and configuration. A category does not
-/// grant execution privileges; the host still controls permissions, toolsets, and budgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubagentExtensionKind {
@@ -205,30 +135,20 @@ impl SubagentExtensionKind {
     }
 }
 
-/// A discoverable contribution to the subagent platform.
-///
-/// Implementations own their actual typed behavior and configuration. This common boundary
-/// supplies family identity, host-validated configuration, lifecycle hooks, and optional public
-/// preset data. Planner/executor/verifier contracts remain family-specific and are introduced
-/// separately rather than treating catalog metadata as executable behavior.
 #[async_trait::async_trait]
 pub trait SubagentExtension: Send + Sync {
     fn kind(&self) -> SubagentExtensionKind;
     fn id(&self) -> &str;
     fn description(&self) -> &str;
 
-    /// Plugin dependencies used by the implementation behind this catalog entry.
     fn dependencies(&self) -> Vec<String> {
         Vec::new()
     }
 
-    /// Permissions needed by the implementation. The operator must grant every requested
-    /// permission through the regular plugin activation config.
     fn requested_permissions(&self) -> std::collections::BTreeSet<String> {
         std::collections::BTreeSet::new()
     }
 
-    /// Validate plugin-owned configuration before activation has side effects.
     fn validate_settings(&self, settings: &serde_json::Value) -> Result<(), String> {
         if settings.as_object().is_some_and(|object| object.is_empty()) {
             Ok(())
@@ -237,29 +157,23 @@ pub trait SubagentExtension: Send + Sync {
         }
     }
 
-    /// Run extension setup with the host's scoped grants, services and validated settings.
     async fn activate(&self, _context: phoenix_plugins::PluginContext) -> Result<(), String> {
         Ok(())
     }
 
-    /// Release resources acquired during activation.
     async fn deactivate(&self) -> Result<(), String> {
         Ok(())
     }
 
-    /// Structured public data for the preset catalog. Other extension families provide
-    /// executable behavior through their family-specific traits, not through this view.
     fn preset_definition(&self) -> Option<SubagentPresetDefinition> {
         None
     }
 
-    /// Structured role focus used by specialist profile prompt assembly.
     fn role_definition(&self) -> Option<SubagentRoleDefinition> {
         None
     }
 }
 
-/// The public, validated definition of a subagent preset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentPresetDefinition {
@@ -273,7 +187,6 @@ pub struct SubagentPresetDefinition {
     pub budget: serde_json::Value,
 }
 
-/// A specialist role contribution. Roles shape task focus and never grant tools or permissions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentRoleDefinition {
@@ -283,10 +196,6 @@ pub struct SubagentRoleDefinition {
     pub instruction: String,
 }
 
-/// The currently active subagent extension contributions for one application host.
-///
-/// Registration is keyed by `(kind, id)`. Plugins unregister only the exact instance they
-/// installed, so shutdown of an old plugin cannot remove a newer replacement.
 #[derive(Default)]
 pub struct SubagentExtensionRegistry {
     entries: std::sync::RwLock<
@@ -383,7 +292,6 @@ impl SubagentExtensionRegistry {
     }
 }
 
-/// Lifecycle owner for the host-local subagent extension catalog.
 pub struct SubagentExtensionRegistryPlugin {
     manifest: phoenix_plugins::PluginManifest,
     registry: std::sync::Arc<SubagentExtensionRegistry>,
@@ -434,7 +342,6 @@ pub struct SubagentExtensionInfo {
     pub role: Option<SubagentRoleDefinition>,
 }
 
-/// A linked Rust plugin that contributes one subagent extension to a host-owned registry.
 pub struct SubagentExtensionPlugin {
     extension: std::sync::Arc<dyn SubagentExtension>,
     registry: std::sync::Mutex<Option<std::sync::Arc<SubagentExtensionRegistry>>>,
@@ -495,8 +402,6 @@ impl phoenix_plugins::PhoenixPlugin for SubagentExtensionPlugin {
                     context.plugin_id()
                 ));
             }
-            // Reserve activation before awaiting extension code, without holding a synchronous
-            // lock across the await point. The host serializes lifecycle operations per plugin.
             *registered = Some(host_registry.clone());
         }
         if let Err(error) = host_registry.register(self.extension.clone()) {

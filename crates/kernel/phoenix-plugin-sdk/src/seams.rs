@@ -1,22 +1,3 @@
-//! Capability seams: one definition, one provider, any number of consumers.
-//!
-//! DeepSeek Harness calls this a *seam*, and the point is that a seam has three roles, not one:
-//! a **definition** names the capability and its contract version, a **provider** implements it,
-//! and a **consumer** depends on it. A registry that only stores providers (a service map)
-//! cannot tell you that a consumer is waiting for something nobody supplies, or that two
-//! plugins are fighting over the same role.
-//!
-//! The rules enforced here:
-//!
-//! * a definition must exist before a provider or consumer can name it;
-//! * exactly one plugin may provide a seam — a second provider is a conflict, not a precedence
-//!   puzzle;
-//! * re-providing from the same plugin is idempotent, so a retried activation is harmless;
-//! * a consumer whose seam has no provider is *reported*, never silently defaulted.
-//!
-//! Definitions are host-owned. A plugin cannot define a seam, because a definition is the
-//! contract other plugins are validated against.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::RwLock,
@@ -26,16 +7,11 @@ use serde::Serialize;
 
 use crate::{is_valid_plugin_id, PluginError};
 
-/// The seam contract version this build speaks.
 pub const SEAM_SCHEMA_VERSION: u32 = 1;
-/// Ceiling on declared seams.
 pub const MAX_SEAMS: usize = 512;
-/// Longest seam name retained.
 pub const MAX_SEAM_NAME_CHARS: usize = 96;
-/// Longest seam description retained.
 const MAX_DESCRIPTION_CHARS: usize = 512;
 
-/// A host-owned capability contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SeamDefinition {
     pub name: String,
@@ -53,7 +29,6 @@ impl SeamDefinition {
     }
 }
 
-/// One seam as an operator sees it: who implements it, who depends on it, whether it resolves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SeamStatus {
     pub name: String,
@@ -61,19 +36,15 @@ pub struct SeamStatus {
     pub description: String,
     pub provider: Option<String>,
     pub consumers: Vec<String>,
-    /// True only when a provider exists.
     pub resolved: bool,
 }
 
 impl SeamStatus {
-    /// A seam somebody consumes but nobody provides. This is the failure a bare service map
-    /// hides until activation.
     pub fn is_dangling(&self) -> bool {
         !self.consumers.is_empty() && self.provider.is_none()
     }
 }
 
-/// The resolved binding of one seam.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SeamBinding {
     pub seam: String,
@@ -88,7 +59,6 @@ struct State {
     consumers: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// A host-owned seam registry.
 #[derive(Default)]
 pub struct SeamRegistry {
     state: RwLock<State>,
@@ -99,7 +69,6 @@ impl SeamRegistry {
         Self::default()
     }
 
-    /// Declare a capability. Host/composition code only.
     pub fn define(&self, definition: SeamDefinition) -> Result<(), PluginError> {
         validate_seam_name(&definition.name)?;
         if definition.version != SEAM_SCHEMA_VERSION {
@@ -132,7 +101,6 @@ impl SeamRegistry {
         Ok(())
     }
 
-    /// Bind a plugin as the seam's implementation.
     pub fn provide(&self, seam: &str, plugin: &str) -> Result<(), PluginError> {
         require_plugin_id(plugin)?;
         let mut state = self
@@ -156,7 +124,6 @@ impl SeamRegistry {
         }
     }
 
-    /// Record a plugin as depending on the seam.
     pub fn consume(&self, seam: &str, plugin: &str) -> Result<(), PluginError> {
         require_plugin_id(plugin)?;
         let mut state = self
@@ -174,7 +141,6 @@ impl SeamRegistry {
         Ok(())
     }
 
-    /// Resolve a seam to its provider, or say precisely what is missing.
     pub fn resolve(&self, seam: &str) -> Result<SeamBinding, PluginError> {
         let state = self.state.read().unwrap_or_else(|error| error.into_inner());
         let definition = state
@@ -192,7 +158,6 @@ impl SeamRegistry {
         })
     }
 
-    /// Remove every role a plugin held. Returns the seams it touched.
     pub fn release_plugin(&self, plugin: &str) -> Vec<String> {
         let mut state = self
             .state
@@ -222,7 +187,6 @@ impl SeamRegistry {
         touched.into_iter().collect()
     }
 
-    /// Every declared seam, in name order.
     pub fn inventory(&self) -> Vec<SeamStatus> {
         let state = self.state.read().unwrap_or_else(|error| error.into_inner());
         state
@@ -247,7 +211,6 @@ impl SeamRegistry {
             .collect()
     }
 
-    /// Consumers waiting on a provider that does not exist.
     pub fn dangling(&self) -> Vec<SeamStatus> {
         self.inventory()
             .into_iter()
@@ -278,7 +241,6 @@ fn require_plugin_id(plugin: &str) -> Result<(), PluginError> {
     }
 }
 
-/// A seam name is a dotted lower-case capability path, e.g. `verifier` or `memory.backend`.
 pub fn validate_seam_name(name: &str) -> Result<(), PluginError> {
     let valid = !name.trim().is_empty()
         && name.len() <= MAX_SEAM_NAME_CHARS
@@ -388,7 +350,6 @@ mod tests {
         assert!(status.provider.is_none());
         assert_eq!(status.consumers, vec!["b.two".to_owned()]);
 
-        // The remaining consumer is now dangling.
         assert!(status.is_dangling());
         assert!(registry.resolve("verifier").is_err());
     }

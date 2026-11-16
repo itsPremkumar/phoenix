@@ -1,5 +1,3 @@
-//! Artifact provenance, content digests, and lineage record types.
-
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

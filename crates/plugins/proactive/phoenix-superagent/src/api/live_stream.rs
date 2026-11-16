@@ -1,5 +1,3 @@
-//! Real-Time Live Query WebSocket Stream Broadcaster for Panel UI.
-
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
@@ -47,12 +45,10 @@ impl LiveStreamBroadcaster {
         Self { sender }
     }
 
-    /// Subscribes a new WebSocket client to the live update broadcast.
     pub fn subscribe(&self) -> broadcast::Receiver<LiveUpdateEvent> {
         self.sender.subscribe()
     }
 
-    /// Broadcasts an event to all connected web clients.
     pub fn broadcast(&self, event: LiveUpdateEvent) {
         let _ = self.sender.send(event);
     }

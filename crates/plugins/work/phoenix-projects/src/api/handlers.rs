@@ -1,5 +1,3 @@
-//! HTTP API handlers for Projects plugin.
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -29,10 +27,8 @@ pub struct CreateProjectRequest {
     pub instructions: String,
     #[serde(default)]
     pub presentation: Option<serde_json::Value>,
-    /// The company that owns the project, when one does.
     #[serde(default)]
     pub company_id: Option<String>,
-    /// The folder the project's work lives in on this machine.
     #[serde(default)]
     pub folder: Option<String>,
 }

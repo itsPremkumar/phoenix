@@ -1,5 +1,3 @@
-//! Channel bindings, inbound/outbound messages, and durable outbox records.
-
 use chrono::Utc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

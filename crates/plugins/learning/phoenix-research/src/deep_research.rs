@@ -1,10 +1,3 @@
-//! The `deep_research` tool: a staged research pipeline with an explicit citation contract.
-//!
-//! The tool is opt-in: it reaches the network and spends model calls, so it is only
-//! advertised when the operator enabled it. Every run writes a Markdown artifact under the
-//! thread's output directory, and the artifact carries the same citation anchors the tool
-//! returns, so a report can be checked later without re-running the research.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,7 +10,6 @@ use phoenix_core::{RiskLevel, ToolSpec};
 use phoenix_web::web_search::{self, SearchBackend};
 use serde_json::{json, Value};
 
-/// The catalog entry for the research tool.
 pub fn deep_research_spec() -> ToolSpec {
     ToolSpec::new(
         "deep_research",
@@ -41,13 +33,11 @@ pub fn deep_research_spec() -> ToolSpec {
     .with_categories(&["research", "network"])
 }
 
-/// A searcher that uses the configured web search backend.
 pub struct WebSearcher {
     backend: SearchBackend,
 }
 
 impl WebSearcher {
-    /// Build a searcher over a backend.
     pub fn new(backend: SearchBackend) -> Self {
         Self { backend }
     }
@@ -74,16 +64,11 @@ impl Searcher for WebSearcher {
     }
 }
 
-/// A searcher that runs over the keyless live web.
-///
-/// The live web reaches far more sources than one backend does, and every one of them
-/// is free, so the research pipeline uses it when the operator enabled it.
 pub struct LiveSearcher {
     web: Arc<phoenix_web::LiveWeb>,
 }
 
 impl LiveSearcher {
-    /// Build a searcher over the live web.
     pub fn new(web: Arc<phoenix_web::LiveWeb>) -> Self {
         Self { web }
     }
@@ -119,13 +104,11 @@ impl Searcher for LiveSearcher {
     }
 }
 
-/// A reader that opens a page with the live web.
 pub struct LiveReader {
     web: Arc<phoenix_web::LiveWeb>,
 }
 
 impl LiveReader {
-    /// Build a reader over the live web.
     pub fn new(web: Arc<phoenix_web::LiveWeb>) -> Self {
         Self { web }
     }
@@ -151,14 +134,12 @@ impl crate::Reader for LiveReader {
     }
 }
 
-/// A model that answers the pipeline's verification and synthesis requests.
 pub struct ModelCompleter {
     models: std::sync::Arc<phoenix_models::ModelRouter>,
     model_id: String,
 }
 
 impl ModelCompleter {
-    /// Build a completer over a router and a model id.
     pub fn new(models: std::sync::Arc<phoenix_models::ModelRouter>, model_id: String) -> Self {
         Self { models, model_id }
     }
@@ -173,8 +154,6 @@ impl Completer for ModelCompleter {
     ) -> Result<CompletionResponse, ResearchError> {
         use phoenix_core::Message;
         use phoenix_models::ChatRequest;
-        // The model the caller names wins over the one the completer was built with, so one
-        // completer can serve a pipeline and a council.
         let model = if model.trim().is_empty() {
             self.model_id.clone()
         } else {
@@ -199,25 +178,17 @@ impl Completer for ModelCompleter {
     }
 }
 
-/// The outcome of a research run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResearchOutcome {
-    /// The report as Markdown.
     pub markdown: String,
-    /// The path the report was written to, if it was written.
     pub path: Option<PathBuf>,
-    /// The content digest of the report.
     pub digest: String,
-    /// The number of sources the report cites.
     pub source_count: usize,
-    /// The number of claims the report makes.
     pub claim_count: usize,
-    /// The number of gaps the report names.
     pub gap_count: usize,
 }
 
 impl ResearchOutcome {
-    /// The structured payload the tool returns.
     pub fn to_json(&self) -> Value {
         json!({
             "digest": self.digest,
@@ -229,7 +200,6 @@ impl ResearchOutcome {
     }
 }
 
-/// Run the research pipeline and write the artifact.
 pub async fn run(
     searcher: WebSearcher,
     completer: ModelCompleter,
@@ -243,11 +213,6 @@ pub async fn run(
     run_engine(engine, question, thread_id, limits, output_root).await
 }
 
-/// Run the research pipeline over the live web, and write the artifact.
-///
-/// This is the pipeline that reads the pages it cites. A report whose sources were
-/// never opened is a report about search results, and the difference is the whole
-/// point of a research tool.
 pub async fn run_live(
     web: Arc<phoenix_web::LiveWeb>,
     completer: ModelCompleter,
@@ -266,7 +231,6 @@ pub async fn run_live(
     run_engine(engine, question, thread_id, limits, output_root).await
 }
 
-/// Run an engine and write the artifact.
 async fn run_engine<S: Searcher>(
     engine: ResearchEngine<S, ModelCompleter>,
     question: &str,
@@ -291,10 +255,6 @@ async fn run_engine<S: Searcher>(
     })
 }
 
-/// Write the report under the thread's output directory.
-///
-/// The write is atomic: the report is written to a hidden part file and then renamed, so a
-/// reader never sees a half-written report.
 fn write_artifact(
     digest: &str,
     thread_id: Option<&str>,

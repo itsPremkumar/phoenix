@@ -1,19 +1,3 @@
-//! Persistence layer for the global, append-only *message history* file.
-//!
-//! The history is stored at `~/.phoenix/history.jsonl` with **one JSON object per
-//! line** so that it can be efficiently appended to and parsed with standard
-//! JSON-Lines tooling. Each record has the following schema:
-//!
-//! ````text
-//! {"session_id":"<uuid>","ts":<unix_seconds>,"text":"<message>"}
-//! ````
-//!
-//! To minimize the chance of interleaved writes when multiple processes are
-//! appending concurrently, callers should *prepare the full line* (record +
-//! trailing `\n`) and write it with a **single `write(2)` system call** while
-//! the file descriptor is opened with the `O_APPEND` flag. POSIX guarantees
-//! that writes up to `PIPE_BUF` bytes are atomic in that case.
-
 use std::fs::File;
 use std::fs::OpenOptions;
 use std::io::BufRead;
@@ -50,11 +34,9 @@ use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-/// Filename that stores the message history inside `~/.codex`.
 const HISTORY_FILENAME: &str = "history.jsonl";
 const HISTORY_READ_BUFFER_SIZE: usize = 8192;
 
-/// When history exceeds the hard cap, trim it down to this fraction of `max_bytes`.
 const HISTORY_SOFT_CAP_RATIO: f64 = 0.8;
 
 const MAX_RETRIES: usize = 10;
@@ -88,7 +70,6 @@ fn history_filepath(config: &HistoryConfig) -> PathBuf {
     config.codex_home.join(HISTORY_FILENAME)
 }
 
-/// Pluggable backend for prompt history (SurrealDB `prompt_history` in host runtimes).
 pub trait PromptHistoryBackend: Send + Sync {
     fn append(&self, entry: &HistoryEntry) -> Result<()>;
     fn metadata(&self) -> (u64, usize);
@@ -136,7 +117,6 @@ pub async fn append_entry(
     }
     Ok(())
 }
-/// Asynchronously fetch the history store's identifier and current entry count.
 pub async fn history_metadata(_config: &HistoryConfig) -> (u64, usize) {
     if let Some(backend) = HISTORY_BACKEND.get() {
         return backend.metadata();
@@ -145,7 +125,6 @@ pub async fn history_metadata(_config: &HistoryConfig) -> (u64, usize) {
     (1, count)
 }
 
-/// Look up a single history entry by store identity and zero-based offset.
 pub fn lookup(log_id: u64, offset: usize, _config: &HistoryConfig) -> Option<HistoryEntry> {
     if let Some(backend) = HISTORY_BACKEND.get() {
         return backend.lookup(log_id, offset);
@@ -153,8 +132,6 @@ pub fn lookup(log_id: u64, offset: usize, _config: &HistoryConfig) -> Option<His
     memory_entries().read().ok()?.get(offset).cloned()
 }
 
-/// On Unix systems, ensure the file permissions are `0o600` (rw-------). If the
-/// permissions cannot be changed the error is propagated to the caller.
 #[cfg(unix)]
 async fn ensure_owner_only_permissions(file: &File) -> Result<()> {
     let metadata = file.metadata()?;
@@ -170,7 +147,6 @@ async fn ensure_owner_only_permissions(file: &File) -> Result<()> {
 }
 
 #[cfg(windows)]
-// On Windows, simply succeed.
 async fn ensure_owner_only_permissions(_file: &File) -> Result<()> {
     Ok(())
 }
@@ -182,13 +158,11 @@ async fn history_metadata_for_file(path: &Path) -> (u64, usize) {
         Err(_) => return (0, 0),
     };
 
-    // Open the file.
     let mut file = match fs::File::open(path).await {
         Ok(f) => f,
         Err(_) => return (log_id, 0),
     };
 
-    // Count newline bytes.
     let mut buf = [0u8; HISTORY_READ_BUFFER_SIZE];
     let mut count = 0usize;
     loop {
@@ -230,8 +204,6 @@ fn lookup_history_entry(path: &Path, log_id: u64, offset: usize) -> Option<Histo
         return None;
     }
 
-    // Open & lock file for reading using a shared lock.
-    // Retry a few times to avoid indefinite blocking.
     for _ in 0..MAX_RETRIES {
         let lock_result = file.try_lock_shared();
 
@@ -257,7 +229,6 @@ fn lookup_history_entry(path: &Path, log_id: u64, offset: usize) -> Option<Histo
                         }
                     }
                 }
-                // Not found at requested offset.
                 return None;
             }
             Err(std::fs::TryLockError::WouldBlock) => {

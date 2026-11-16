@@ -1,45 +1,21 @@
-//! The learning graph ("journey").
-//!
-//! The graph shows what the agent has learned and how the pieces relate: which skills exist,
-//! which memories were written, and which memories connect to which skills.
-//!
-//! Two details matter for correctness:
-//!
-//! - A **memory node's identity is its text**, not its position in the file. A memory that is
-//!   removed in the middle of a file must not rename every node after it.
-//! - A node is only included when it carries a **real learning signal**: an agent-created
-//!   skill, a skill that has been used, or a memory that was written. A skill directory that
-//!   shipped with the project is not something the agent learned.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// One node in the learning graph.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LearningNode {
-    /// The node's stable id.
     pub id: String,
-    /// The node's label.
     pub label: String,
-    /// The node's kind: `skill` or `memory`.
     pub kind: NodeKind,
-    /// The skill's category, or the memory's scope.
     pub category: String,
-    /// How many times the skill has been used. Zero for a memory.
     pub use_count: u64,
-    /// Whether the agent created the skill.
     pub agent_created: bool,
-    /// The skills this node declares a relation with.
     pub related: Vec<String>,
-    /// The memory's kind, for a memory node.
     pub memory_kind: Option<String>,
-    /// The memory's body, for a memory node.
     pub content: Option<String>,
 }
 
-/// The kind of a learning node.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
@@ -47,30 +23,22 @@ pub enum NodeKind {
     Memory,
 }
 
-/// One edge in the learning graph.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LearningEdge {
     pub from: String,
     pub to: String,
-    /// The relation: `related` for a skill-to-skill declaration, `mentions` for a
-    /// memory-to-skill link found by lexical overlap.
     pub relation: String,
-    /// How strong the link is. A name hit is worth more than a passing word.
     pub weight: u32,
 }
 
-/// The learning graph.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LearningGraph {
     pub nodes: Vec<LearningNode>,
     pub edges: Vec<LearningEdge>,
-    /// The groups the nodes fall into, by category.
     pub clusters: BTreeMap<String, Vec<String>>,
-    /// The counts the UI shows.
     pub stats: GraphStats,
 }
 
-/// The counts the learning graph reports.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GraphStats {
     pub nodes: usize,
@@ -83,46 +51,34 @@ pub struct GraphStats {
     pub used: usize,
 }
 
-/// A memory entry, as the graph sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryCard {
-    /// The file the memory came from: `MEMORY.md` or `USER.md`.
     pub source: String,
-    /// The memory's body.
     pub content: String,
-    /// The memory's kind, when the store records one.
     pub kind: Option<String>,
 }
 
-/// A skill, as the graph sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillCard {
     pub name: String,
     pub category: String,
     pub agent_created: bool,
     pub use_count: u64,
-    /// The skills this one declares a relation with.
     pub related: Vec<String>,
-    /// The skill's body, used to find lexical links to memories.
     pub body: String,
 }
 
-/// The weight of a name hit between a memory and a skill.
 pub const NAME_HIT_WEIGHT: u32 = 6;
 
-/// The weight of a passing lexical overlap.
 pub const OVERLAP_WEIGHT: u32 = 1;
 
-/// How many skills one memory may link to.
 pub const MAX_LINKS_PER_MEMORY: usize = 4;
 
-/// Build the learning graph from the skills and the memories.
 pub fn build_learning_graph(skills: &[SkillCard], memories: &[MemoryCard]) -> LearningGraph {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
 
     for skill in skills {
-        // A skill is only a learning signal if the agent created it or has used it.
         if !skill.agent_created && skill.use_count == 0 {
             continue;
         }
@@ -139,7 +95,6 @@ pub fn build_learning_graph(skills: &[SkillCard], memories: &[MemoryCard]) -> Le
         });
     }
 
-    // Skill-to-skill edges from the declared relations.
     let known: Vec<String> = skills.iter().map(|skill| skill.name.clone()).collect();
     for skill in skills {
         if !skill.agent_created && skill.use_count == 0 {
@@ -158,8 +113,6 @@ pub fn build_learning_graph(skills: &[SkillCard], memories: &[MemoryCard]) -> Le
         }
     }
 
-    // Memory nodes. The identity is the text, so a removal in the middle of the file does
-    // not rename the nodes after it.
     for (index, memory) in memories.iter().enumerate() {
         let fingerprint = fingerprint(&memory.content);
         nodes.push(LearningNode {
@@ -175,7 +128,6 @@ pub fn build_learning_graph(skills: &[SkillCard], memories: &[MemoryCard]) -> Le
         });
     }
 
-    // Memory-to-skill edges from lexical overlap.
     for memory in memories {
         let fingerprint = fingerprint(&memory.content);
         let index = memories
@@ -249,13 +201,11 @@ pub fn build_learning_graph(skills: &[SkillCard], memories: &[MemoryCard]) -> Le
     }
 }
 
-/// The short fingerprint of a memory's text.
 pub fn fingerprint(content: &str) -> String {
     let digest = Sha256::digest(content.as_bytes());
     hex::encode(digest)[..12].to_string()
 }
 
-/// The one-line label of a memory.
 pub fn summarise(content: &str) -> String {
     let first = content
         .lines()
@@ -269,17 +219,12 @@ pub fn summarise(content: &str) -> String {
     format!("{shortened}…")
 }
 
-/// How strongly a memory refers to a skill.
-///
-/// A name hit is worth more than a passing word, because a memory that names the skill is
-/// almost certainly about it.
 fn lexical_weight(memory: &str, skill: &SkillCard) -> u32 {
     let memory_lower = memory.to_lowercase();
     let name_lower = skill.name.to_lowercase();
     if !name_lower.is_empty() && memory_lower.contains(&name_lower) {
         return NAME_HIT_WEIGHT;
     }
-    // Otherwise, count the significant words the two share.
     let skill_words: std::collections::BTreeSet<String> = skill
         .body
         .to_lowercase()
@@ -383,7 +328,6 @@ mod tests {
             .iter()
             .find(|node| node.content.as_deref() == Some("second"))
             .unwrap();
-        // The fingerprint is the text, so the identity does not depend on the index.
         assert!(second.id.ends_with(&fingerprint("second")));
     }
 

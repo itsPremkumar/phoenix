@@ -36,10 +36,8 @@ pub struct MetricScore {
     pub latency_ms: u64,
     pub examples: usize,
     pub feedback: String,
-    /// Standard error of the repeated holdout-quality mean when trials > 1.
     #[serde(default)]
     pub quality_standard_error: f64,
-    /// Conservative lower bound: mean minus 1.96 standard errors.
     #[serde(default)]
     pub quality_confidence_lower: f64,
     #[serde(default)]
@@ -190,8 +188,6 @@ impl BudgetUse {
     }
 }
 
-/// Evaluate a skill as a system instruction against one fixed, caller-approved JSON dataset.
-/// It uses Phoenix's configured model router for both task execution and rubric judging.
 pub async fn run_skill_evolution(
     router: &ModelRouter,
     registry: &EvolutionRegistry,
@@ -392,7 +388,6 @@ pub async fn run_skill_evolution_with_executor(
             if iteration_candidates.is_empty() {
                 break;
             }
-            // Pareto selection uses train quality and token cost as separate objectives.
             let front = pareto_indices(&iteration_candidates);
             let pareto_front = front
                 .iter()
@@ -427,7 +422,6 @@ pub async fn run_skill_evolution_with_executor(
             });
         }
 
-        // Candidates were all measured against the same fixed train and holdout examples.
         let mut best: Option<(String, String, MetricScore, MetricScore, String)> = None;
         for (id, text, train, holdout, feedback) in all_candidates {
             let candidate = (id, text, train, holdout, feedback);
@@ -641,7 +635,7 @@ struct JudgeScore {
     feedback: String,
 }
 
-#[allow(clippy::too_many_arguments)] // The full call budget/cancellation context stays explicit.
+#[allow(clippy::too_many_arguments)]
 async fn generate(
     router: &ModelRouter,
     model: &str,

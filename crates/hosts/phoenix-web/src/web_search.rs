@@ -1,15 +1,8 @@
-//! Web search: a bounded, policy-gated search tool.
-//!
-//! The default backend is keyless (DuckDuckGo's HTML endpoint); an operator can point the
-//! tool at any endpoint that returns the same JSON shape. Results are trimmed to a small
-//! number of snippets so a search can never flood the context window.
-
 use serde::Deserialize;
 use std::time::Duration;
 
 use crate::http::WebClient;
 
-/// One search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
     pub title: String,
@@ -17,18 +10,14 @@ pub struct SearchResult {
     pub snippet: String,
 }
 
-/// A search backend.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum SearchBackend {
-    /// DuckDuckGo's HTML endpoint (no key required).
     #[default]
     DuckDuckGo,
-    /// A custom endpoint that returns the `{"results": [...]}` JSON shape.
     Custom(String),
 }
 
 impl SearchBackend {
-    /// Parse the configured backend name.
     pub fn parse(raw: &str) -> Result<Self, String> {
         let raw = raw.trim();
         if raw.is_empty() || raw.eq_ignore_ascii_case("duckduckgo") {
@@ -49,7 +38,6 @@ impl SearchBackend {
     }
 }
 
-/// The response shape a custom backend must return.
 #[derive(Debug, Deserialize)]
 struct BackendResponse {
     #[serde(default)]
@@ -66,7 +54,6 @@ struct BackendResult {
     snippet: String,
 }
 
-/// Run a search and return at most `limit` results.
 pub async fn search(
     backend: &SearchBackend,
     query: &str,
@@ -99,7 +86,6 @@ fn filter_safe_results(results: Vec<SearchResult>, limit: usize) -> Vec<SearchRe
         .collect()
 }
 
-/// Thin delegation to the canonical search engine (`crate::search`).
 async fn search_duckduckgo(
     client: WebClient,
     query: &str,
@@ -124,7 +110,6 @@ async fn search_duckduckgo(
         .collect())
 }
 
-/// Extract the result links and snippets from DuckDuckGo's HTML answer.
 #[cfg(test)]
 fn parse_duckduckgo_html(body: &str, limit: usize) -> Vec<SearchResult> {
     let mut results = Vec::new();
@@ -160,7 +145,6 @@ fn parse_duckduckgo_html(body: &str, limit: usize) -> Vec<SearchResult> {
     results
 }
 
-/// Decode the handful of HTML entities a search answer can contain.
 #[cfg(test)]
 fn decode_html_entities(value: &str) -> String {
     value

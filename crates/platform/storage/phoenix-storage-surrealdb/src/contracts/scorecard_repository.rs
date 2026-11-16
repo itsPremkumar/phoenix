@@ -1,5 +1,3 @@
-//! Owner-scoped turn review verdicts and measured efficacy repository contract.
-
 use async_trait::async_trait;
 use phoenix_core::Result;
 use serde::{Deserialize, Serialize};

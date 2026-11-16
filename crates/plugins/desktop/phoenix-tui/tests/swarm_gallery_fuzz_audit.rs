@@ -1,7 +1,3 @@
-//! Audit sweep: panic-safety and width-bound checks for the swarm gallery,
-//! panel, and strip renderers across degenerate inputs (empty members, huge
-//! member counts, tiny widths/heights, wide glyphs).
-
 use phoenix_tui::render::swarm_gallery::{
     render_gallery, render_swarm_dock, render_swarm_panel, render_swarm_strip, GalleryMember,
     SwarmStripHint,
@@ -113,7 +109,6 @@ fn gallery_never_panics_and_stays_width_bounded() {
                 }
             }
         }
-        // A couple of large widths too.
         for width in [80usize, 200, 500] {
             let _ = render_gallery(&members, width, 16);
         }

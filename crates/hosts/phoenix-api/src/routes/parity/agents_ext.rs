@@ -1,12 +1,3 @@
-//! Alpha-compatible custom-agent management backed by Phoenix workforce profiles.
-//!
-//! New profiles are owner-scoped `BotRepository` records, so the normal bot lifecycle,
-//! profile revisions and AgentRunner specialization remain authoritative. Historical
-//! `agent_definition` capability-ledger records are retained and served through a
-//! compatibility path; they are not silently converted into active runtime profiles.
-//! The built-in Phoenix role catalog is exposed additively beside custom profiles by
-//! `GET /api/agents` in the API composition root.
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -73,8 +64,6 @@ fn bot_extension(bot: &BotRow) -> Option<Value> {
 }
 
 fn is_custom_agent(bot: &BotRow) -> bool {
-    // `as_ref` keeps the temporary `Value` alive for the whole expression; returning a
-    // reference into an owned temporary would escape the closure.
     bot_extension(bot)
         .as_ref()
         .and_then(|value| value.get("managed_by"))
@@ -161,8 +150,6 @@ fn validate_model(state: &AppState, model: Option<&str>) -> Result<(), Response>
     }
 }
 
-/// Keep the Alpha sampling contract explicit. Unknown provider options must not be
-/// persisted and then silently ignored by Phoenix's model request builder.
 fn validate_model_settings(value: Option<&Value>) -> Result<(), Response> {
     let Some(value) = value.filter(|value| !value.is_null()) else {
         return Ok(());
@@ -198,7 +185,6 @@ fn validate_model_settings(value: Option<&Value>) -> Result<(), Response> {
     Ok(())
 }
 
-/// The agent routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/agents/check", get(check_definitions))
@@ -417,8 +403,6 @@ async fn create_definition(
         && (body.get("tool_groups").is_some_and(Value::is_array)
             || body.get("tools").is_some_and(Value::is_array))
     {
-        // Bot profiles interpret an empty toolset list as inherit-all. Preserve Alpha's
-        // explicit empty-list meaning (no tools) with a non-matching narrowing sentinel.
         requested_toolsets.push("__phoenix_deny_all__".into());
     }
     match bot_repository(&state, &principal)
@@ -588,8 +572,6 @@ async fn update_definition(
             Ok(None) => Vec::new(),
             Err(response) => return response,
         };
-        // Alpha's update payload treats `tools` as the submitted allowlist. If both
-        // aliases are supplied, combine them; otherwise replace the previous set.
         let mut toolsets = patch.toolsets.take().unwrap_or_default();
         toolsets.extend(values);
         toolsets.sort();
@@ -622,8 +604,6 @@ async fn update_definition(
         if value.is_null() {
             extension["model_settings"] = Value::Null;
         } else {
-            // Partial model-settings updates preserve untouched sampling options; explicit
-            // null removes one option, matching the Alpha API's patch semantics.
             let mut merged = extension
                 .get("model_settings")
                 .and_then(Value::as_object)

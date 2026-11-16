@@ -1,6 +1,3 @@
-//! [`GenerateDocumentTool`]: the `generate_document` surface, its
-//! validation and the per-format dispatch to the native backends.
-
 use super::super::error::{Result, ToolError};
 use super::super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use super::input::GenerateDocumentInput;
@@ -8,10 +5,6 @@ use super::{docx, pdf, pptx, schema, xlsx};
 use async_trait::async_trait;
 use serde_json::Value;
 
-/// Generate Document Tool: creates XLSX (native, with formulas), DOCX and
-/// PDF (native, styled blocks) files from structured content, plus PPTX via
-/// the host's python-pptx when available. The native backends run inside
-/// the binary with zero host dependencies.
 pub struct GenerateDocumentTool;
 
 #[async_trait]
@@ -60,7 +53,7 @@ impl Tool for GenerateDocumentTool {
     }
 
     fn requires_approval(&self) -> bool {
-        true // Writes a file to disk, same policy as write_file.
+        true
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {

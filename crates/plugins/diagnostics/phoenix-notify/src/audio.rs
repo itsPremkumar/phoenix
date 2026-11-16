@@ -1,6 +1,3 @@
-//! Local audio dispatch. Policy decides the cue; this sink never substitutes a
-//! bell for a missing/unsupported WAV. Tests inject a sink and never call an OS
-//! player. A single in-flight WAV keeps repeated categories from stacking audio.
 use super::sound_policy::SoundCue;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -29,16 +26,6 @@ pub fn emit_terminal(cue: &SoundCue, out: &mut dyn Write) -> AudioOutcome {
 
 pub const WHALE_WAV: &[u8] = include_bytes!("../assets/audio/codewhale-whale-call.wav");
 
-/// Resolve an external system helper (the audio players `aplay` and the
-/// pet's `ffplay`, the Linux browser launcher `xdg-open`) from fixed install
-/// prefixes. The ambient `PATH` is never consulted: an empty (`::`), relative
-/// (`.`) or repository-local entry would let a checked-out workspace plant a
-/// helper that the host then runs with the user's authority.
-///
-/// Known limitation: a helper installed only outside these prefixes (a
-/// custom `~/bin`, a version manager shim) is refused and the caller reports
-/// the feature as unavailable. That is deliberate — there is no `PATH`
-/// fallback.
 pub fn trusted_system_executable(name: &str) -> io::Result<PathBuf> {
     trusted_player_in(name, &trusted_player_dirs())
 }
@@ -78,7 +65,6 @@ fn trusted_player_dirs() -> Vec<PathBuf> {
     }
     #[cfg(windows)]
     {
-        // Package-manager shim directories from known folders, never PATH.
         let mut found = Vec::new();
         if let Some(local) = dirs::data_local_dir() {
             found.push(local.join("Microsoft").join("WinGet").join("Links"));
@@ -132,7 +118,6 @@ pub fn dispatch(cue: &SoundCue, out: &mut dyn Write) -> AudioOutcome {
 
 #[cfg(any(test, all(feature = "test-thread-scoped-state", debug_assertions)))]
 pub fn dispatch(_cue: &SoundCue, _out: &mut dyn Write) -> AudioOutcome {
-    // Production entry points are also fail-closed in library and scoped debug tests.
     AudioOutcome::Unsupported
 }
 
@@ -167,7 +152,6 @@ fn dispatch_wav(cue: &SoundCue) -> AudioOutcome {
             }
             let _reset = Reset;
             if let Err(error) = play_wav(&cue) {
-                // Do not log file names or external-player output (both may contain private data).
                 tracing::warn!(kind = ?error.kind(), "notification audio playback failed");
             }
         }) {
@@ -197,7 +181,6 @@ fn play_wav(cue: &SoundCue) -> io::Result<()> {
         SoundCue::File(path) => std::fs::canonicalize(path)?,
         _ => return Err(io::Error::other("expected WAV cue")),
     };
-    // Retain the private temporary file until the synchronous player exits.
     let result = play_file(&path);
     drop(bundled);
     result
@@ -212,7 +195,6 @@ fn play_file(path: &std::path::Path) -> io::Result<()> {
     use windows::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT};
     use windows::core::PCWSTR;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    // Synchronous in the worker: the bundled file must outlive playback.
     if unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_FILENAME | SND_NODEFAULT) }.as_bool() {
         Ok(())
     } else {

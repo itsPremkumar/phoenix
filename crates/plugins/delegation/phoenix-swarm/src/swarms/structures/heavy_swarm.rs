@@ -1,9 +1,3 @@
-//! `HeavySwarm` (`swarms/structs/heavy_swarm.py` + `swarms/agents/heavy_swarm_agents.py`
-//! port): role-specialized fan-out. A decomposer LLM generates one
-//! non-overlapping question per specialist role (`generate_specialized_questions`),
-//! every specialist runs concurrently under a wall-clock timeout, and the
-//! synthesis leader produces a decision-grade unified response.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -15,15 +9,11 @@ use parking_lot::RwLock;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// Worker-specialist variants (`SwarmVariant`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SwarmVariant {
-    /// 4 specialists + synthesis leader.
     #[default]
     Default,
-    /// 3 named specialists + Grok captain.
     Medium,
-    /// 15 specialists + Grok captain.
     Heavy,
 }
 
@@ -99,14 +89,12 @@ fn specialist_system_prompt(name: &str, role: &str) -> String {
     )
 }
 
-/// One generated question.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SpecialistQuestion {
     pub role: String,
     pub question: String,
 }
 
-/// Role fan-out with question generation and synthesis.
 pub struct HeavySwarm {
     ctx: SwarmContext,
     name: String,
@@ -176,7 +164,6 @@ impl HeavySwarm {
         self.variant
     }
 
-    /// Generate one question per specialist role (structured decomposer call).
     pub async fn generate_questions(&self, task: &str) -> Result<Vec<SpecialistQuestion>> {
         let roles = self.variant.roles();
         let schema = json!({
@@ -253,7 +240,6 @@ impl HeavySwarm {
                 )
             };
             let questions = self.generate_questions(&loop_task).await?;
-            // Pair each specialist with its role's question (fallback: task itself).
             let jobs: Vec<_> = self
                 .specialists
                 .iter()
@@ -298,7 +284,6 @@ impl HeavySwarm {
                 conversation.add(&name, answer.clone(), None, None);
                 worker_responses.push(format!("## {name}\n{answer}"));
             }
-            // Synthesis over all specialist outputs.
             let synthesis_prompt = format!(
                 "Original task: {task}\n\nSpecialist outputs:\n{}\n\nSynthesize the unified response per your system instructions.",
                 worker_responses.join("\n\n")
@@ -327,7 +312,6 @@ impl HeavySwarm {
     }
 }
 
-/// Rough role-key match ("Research-Agent" → "research").
 fn specialist_role_key(name: &str) -> String {
     name.split('-').next().unwrap_or(name).to_lowercase()
 }
@@ -343,7 +327,6 @@ mod tests {
     #[tokio::test]
     async fn questions_generated_and_synthesized() {
         let llm = Arc::new(ScriptedLlm::new(vec![
-            // Decomposer call.
             LlmResponse {
                 content: String::new(),
                 tool_calls: vec![crate::swarms::llm::LlmToolCall {
@@ -358,7 +341,6 @@ mod tests {
                 }],
                 ..Default::default()
             },
-            // Synthesis call (specialists have their own scripted LLMs).
             LlmResponse::text("SYNTHESIS-OUT"),
         ]));
         let ctx = SwarmContext::new(llm);
@@ -375,6 +357,6 @@ mod tests {
         assert_eq!(out, Value::String("SYNTHESIS-OUT".into()));
         let conv = swarm.conversation();
         let roles: Vec<String> = conv.messages().iter().map(|m| m.role.clone()).collect();
-        assert_eq!(roles.len(), 6); // task + 4 specialists + synthesis
+        assert_eq!(roles.len(), 6);
     }
 }

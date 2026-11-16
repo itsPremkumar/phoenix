@@ -1,12 +1,3 @@
-//! The shared conversation transcript (`swarms/structs/conversation.py` port).
-//!
-//! A `Conversation` is the single source of truth for every multi-agent structure:
-//! each structure appends rows under the speaking agent's name, and every other
-//! agent reads the shared history as typed chat turns via [`Conversation::messages_for`]
-//! — the recipient's own rows become `assistant` turns, everyone else's become
-//! `"{speaker}: {content}"` user turns, and `System`/`Tool Executor` rows are skipped.
-//! This "typed messages" discipline is what keeps context from growing exponentially.
-
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -17,7 +8,6 @@ use crate::swarms::types::{
     estimate_tokens, generate_id, ChatTurn, OutputType, ToolCallRecord, TurnRole,
 };
 
-/// A single row in a conversation transcript.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversationMessage {
     pub role: String,
@@ -30,22 +20,17 @@ pub struct ConversationMessage {
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
-    /// Tool calls attached to an assistant turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCallRecord>>,
-    /// Tool results keyed by call id (flushed after execution).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_results: Option<std::collections::BTreeMap<String, String>>,
 }
 
-/// Interior state guarded by a mutex so one conversation can be shared across
-/// concurrently executing agents.
 #[derive(Debug)]
 struct ConvState {
     messages: Vec<ConversationMessage>,
 }
 
-/// Shared transcript with persistence hooks.
 #[derive(Debug, Clone)]
 pub struct Conversation {
     id: String,
@@ -58,8 +43,6 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// Create a new conversation. `system_prompt` is recorded as the first `System`
-    /// row; `rules` (when present) is appended as a user row, matching swarms.
     pub fn new(
         name: Option<&str>,
         system_prompt: Option<&str>,
@@ -106,9 +89,6 @@ impl Conversation {
         self.context_length
     }
 
-    // -- writes -------------------------------------------------------------
-
-    /// Append a row attributed to `role` (a speaker name, `System`, `User`, ...).
     pub fn add(
         &self,
         role: &str,
@@ -137,8 +117,6 @@ impl Conversation {
         self.add(&self.user_name, content, None, None);
     }
 
-    /// Record an agent turn; returns any tool calls the model requested so the
-    /// caller can execute them and later [`Conversation::attach_tool_results`].
     pub fn record_assistant(
         &self,
         agent_name: &str,
@@ -169,8 +147,6 @@ impl Conversation {
         tool_calls
     }
 
-    /// Attach executed tool results to the most recent assistant turn carrying
-    /// tool calls (`flush_tool_results` in swarms).
     pub fn attach_tool_results(&self, results: std::collections::BTreeMap<String, String>) {
         if results.is_empty() {
             return;
@@ -187,20 +163,16 @@ impl Conversation {
         }
     }
 
-    /// Record a tool-failure row the way swarms does (`Tool Executor` role).
     pub fn add_tool_executor(&self, content: impl Into<String>) {
         self.add("Tool Executor", content, None, None);
     }
 
-    /// Drop the last `n` rows (used to roll back a failed run).
     pub fn delete_last(&self, n: usize) {
         let mut state = self.state.lock();
         let keep = state.messages.len().saturating_sub(n);
         state.messages.truncate(keep);
     }
 
-    /// Replace the interaction history with a summary, keeping the system/rules
-    /// preamble (`Conversation.compact`).
     pub fn compact(&self, summary: &str) {
         let mut state = self.state.lock();
         let preamble: Vec<ConversationMessage> = state
@@ -222,12 +194,9 @@ impl Conversation {
         });
     }
 
-    /// Remove every row (used by RoundRobin-style resets).
     pub fn clear(&self) {
         self.state.lock().messages.clear();
     }
-
-    // -- reads --------------------------------------------------------------
 
     pub fn len(&self) -> usize {
         self.state.lock().messages.len()
@@ -241,12 +210,10 @@ impl Conversation {
         self.state.lock().messages.clone()
     }
 
-    /// The final row's content (`get_final_message`).
     pub fn last_content(&self) -> Option<String> {
         self.state.lock().messages.last().map(|m| m.content.clone())
     }
 
-    /// The last row attributed to an agent (not System / user), i.e. `agent_answer`.
     pub fn last_agent_content(&self) -> Option<String> {
         self.state
             .lock()
@@ -257,7 +224,6 @@ impl Conversation {
             .map(|m| m.content.clone())
     }
 
-    /// Substring search over contents (`Conversation.search`).
     pub fn search(&self, keyword: &str) -> Vec<ConversationMessage> {
         let lowered = keyword.to_lowercase();
         self.state
@@ -269,7 +235,6 @@ impl Conversation {
             .collect()
     }
 
-    /// Count rows grouped by role (`count_messages_by_role`).
     pub fn count_by_role(&self) -> std::collections::BTreeMap<String, usize> {
         let mut counts = std::collections::BTreeMap::new();
         for m in self.state.lock().messages.iter() {
@@ -278,7 +243,6 @@ impl Conversation {
         counts
     }
 
-    /// Estimated token usage of the full rendered transcript.
     pub fn estimated_tokens(&self) -> u64 {
         self.state
             .lock()
@@ -288,11 +252,6 @@ impl Conversation {
             .sum()
     }
 
-    // -- LLM-facing projections ---------------------------------------------
-
-    /// Render rows as chat turns: rows attributed to `as_agent` become assistant
-    /// turns; other speaker rows become `"{role}: {content}"` user turns; System,
-    /// user, and Tool Executor rows are skipped (parity with `messages_for`).
     pub fn messages_for(&self, as_agent: &str, start: usize) -> Vec<ChatTurn> {
         let state = self.state.lock();
         let mut turns = Vec::new();
@@ -323,8 +282,6 @@ impl Conversation {
         turns
     }
 
-    /// Full transcript as chat turns including System preamble and user rows,
-    /// plus tool rows rendered as assistant-with-calls + per-call tool results.
     pub fn to_llm_turns(&self, start: usize) -> Vec<ChatTurn> {
         let state = self.state.lock();
         let mut turns = Vec::new();
@@ -373,9 +330,6 @@ impl Conversation {
         turns
     }
 
-    /// Rendered transcript string (`return_history_as_string`), honoring
-    /// `dynamic_context_window` by dropping oldest interaction rows until the
-    /// estimate fits `context_length`.
     pub fn history_string(&self) -> String {
         let state = self.state.lock();
         let render = |msgs: &[ConversationMessage]| {
@@ -393,7 +347,6 @@ impl Conversation {
         if self.dynamic_context_window {
             let mut msgs = state.messages.clone();
             while estimate_tokens(&render(&msgs)) > self.context_length && msgs.len() > 2 {
-                // Drop the oldest non-System rows.
                 let drop_idx = msgs.iter().position(|m| m.role != "System").unwrap_or(0);
                 msgs.remove(drop_idx);
             }
@@ -403,14 +356,10 @@ impl Conversation {
         }
     }
 
-    // -- export / import ------------------------------------------------------
-
-    /// Full transcript as a JSON value (array of message objects).
     pub fn to_value(&self) -> Value {
         Value::Array(self.messages().iter().map(message_to_json).collect())
     }
 
-    /// Apply [`OutputType`] to this conversation (the `history_output_formatter`).
     pub fn format(&self, output_type: OutputType) -> Value {
         let msgs = self.messages();
         let mut objects: Vec<Value> = msgs.iter().map(message_to_json).collect();
@@ -454,7 +403,6 @@ impl Conversation {
         }
     }
 
-    /// Serialize to a portable JSON snapshot (`export_conversation`).
     pub fn export_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -466,8 +414,6 @@ impl Conversation {
         })
     }
 
-    /// Import rows from a snapshot produced by [`Conversation::export_json`]
-    /// (accepts both the object shape and a bare list).
     pub fn import_json(&self, value: &Value) -> Result<()> {
         let rows: Vec<ConversationMessage> = match value {
             Value::Array(items) => items

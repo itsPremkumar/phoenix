@@ -4,21 +4,15 @@ use serde::{Deserialize, Serialize};
 
 use super::tools::{ToolCall, ToolOutput};
 
-/// Reasoning items returned by chat providers that expose chain-of-thought metadata.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
 pub struct ReasoningItem {
-    /// Provider-assigned identifier for this reasoning item, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Reasoning summary content
     pub summary: Vec<String>,
-    /// Reasoning text content
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted_content: Option<String>,
-    /// The status of the item. One of `in_progress`, `completed`, or `incomplete`.
-    /// Populated when items are returned via API.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<ReasoningStatus>,
 }
@@ -270,8 +264,6 @@ pub enum ChatMessage {
     ToolOutput(ToolCall, ToolOutput),
     Reasoning(ReasoningItem),
 
-    // A summary of the chat. If encountered all previous messages are ignored, except the system
-    // prompt
     Summary(String),
 }
 
@@ -349,11 +341,6 @@ impl ChatMessage {
     }
 }
 
-/// Returns the content of the message as a string slice.
-///
-/// Note that this omits the tool calls from the assistant message.
-///
-/// If used for estimating tokens, consider this a very rought estimate
 impl AsRef<str> for ChatMessage {
     fn as_ref(&self) -> &str {
         match self {

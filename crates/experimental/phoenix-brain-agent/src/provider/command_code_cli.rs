@@ -1,18 +1,3 @@
-//! Command Code CLI Provider — direct subprocess integration
-//!
-//! Spawns the `command-code` CLI binary (Command Code, also available as the
-//! `cmd` shorthand) in non-interactive mode (`command-code -p`) and reads its
-//! plain-text output, converting it to standard `StreamEvent`s. OpenCrabs
-//! handles all tools, memory, and context locally; Command Code is used as the
-//! LLM backend so users can piggyback on their existing Command Code
-//! account/auth (`~/.commandcode/auth.json`) without needing a separate API key.
-//!
-//! Unlike the Claude/Codex CLIs, `command-code -p` emits plain text (not
-//! NDJSON), so this provider spawns the subprocess, collects stdout, and emits a
-//! single `MessageStart` -> `ContentBlockDelta` -> `MessageDelta`/`MessageStop`
-//! translation. The model list mirrors `command-code --list-models`; the CLI
-//! itself validates the model name against what the account can access.
-
 use super::error::{ProviderError, Result};
 use super::r#trait::{Provider, ProviderStream};
 use super::types::*;
@@ -23,17 +8,14 @@ use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
-/// Command Code CLI provider — talks directly to the `cmd` binary.
 #[derive(Clone)]
 pub struct CommandCodeCliProvider {
     cmd_path: String,
     default_model: String,
-    /// User override from `providers.command_code_cli.context_window` in config.toml.
     configured_context_window: Option<u32>,
 }
 
 impl CommandCodeCliProvider {
-    /// Create a new provider, auto-detecting the `cmd` binary.
     pub fn new() -> Result<Self> {
         let path = resolve_cmd_path()?;
         Ok(Self {
@@ -43,19 +25,16 @@ impl CommandCodeCliProvider {
         })
     }
 
-    /// Override the context-window budget from `providers.command_code_cli.context_window`.
     pub fn with_context_window(mut self, context_window: u32) -> Self {
         self.configured_context_window = Some(context_window);
         self
     }
 
-    /// Override the default model (e.g. a `cmd --list-models` id).
     pub fn with_default_model(mut self, model: String) -> Self {
         self.default_model = model;
         self
     }
 
-    /// Build a plain-text prompt from LLMRequest messages.
     fn build_prompt(request: &LLMRequest) -> String {
         let mut parts = Vec::new();
 
@@ -140,9 +119,6 @@ impl CommandCodeCliProvider {
     }
 }
 
-/// Resolve the Command Code CLI binary path. The canonical binary is
-/// `command-code`; `cmd` is a shorthand symlink installed alongside it, kept
-/// here as a fallback for setups that only expose the short name.
 fn resolve_cmd_path() -> Result<String> {
     if let Ok(path) = std::env::var("CMD_PATH") {
         if std::path::Path::new(&path).exists() {
@@ -177,27 +153,19 @@ fn resolve_cmd_path() -> Result<String> {
     ))
 }
 
-/// Canonical model list for Command Code CLI, mirroring `command-code
-/// --list-models` (v0.41.3). The CLI validates whatever the account can access
-/// and accepts either the full id or the short name after the last `/`. Adding
-/// or removing a variant only requires editing this const.
 pub(crate) const SUPPORTED_MODELS: &[&str] = &[
-    // Anthropic
     "claude-sonnet-5",
     "claude-opus-4-8",
     "claude-opus-4-7",
     "claude-sonnet-4-6",
     "claude-fable-5",
     "claude-haiku-4-5",
-    // OpenAI
     "gpt-5.5",
     "gpt-5.4",
     "gpt-5.3-codex",
     "gpt-5.4-mini",
-    // Google
     "google/gemini-3.5-flash",
     "google/gemini-3.1-flash-lite",
-    // Open source
     "deepseek/deepseek-v4-pro",
     "deepseek/deepseek-v4-flash",
     "moonshotai/Kimi-K2.7-Code",
@@ -224,9 +192,6 @@ pub(crate) const SUPPORTED_MODELS: &[&str] = &[
     "sakana/fugu-ultra",
 ];
 
-/// Default model when no per-session override is set. Matches the binary's own
-/// default (`deepseek/deepseek-v4-flash`) — fast and low-cost for a keyless
-/// subprocess that spends the account's credits.
 pub(crate) const DEFAULT_MODEL: &str = "deepseek/deepseek-v4-flash";
 
 #[async_trait]
@@ -303,15 +268,10 @@ impl Provider for CommandCodeCliProvider {
         );
 
         let mut child = tokio::process::Command::new(&self.cmd_path)
-            // Non-interactive pipe mode: read prompt from stdin, print response, exit.
             .arg("-p")
-            // Run with the configured model for this session.
             .arg("-m")
             .arg(&model)
-            // Bypass permission prompts — OpenCrabs owns the trust boundary at
-            // the channel level (TUI / Telegram / Slack), not at the cmd level.
             .arg("--yolo")
-            // Skip onboarding/telemetry nags in automation.
             .arg("--skip-onboarding")
             .current_dir(&cwd)
             .stdin(Stdio::piped())
@@ -322,7 +282,6 @@ impl Provider for CommandCodeCliProvider {
                 ProviderError::Internal(format!("failed to spawn Command Code CLI: {}", e))
             })?;
 
-        // Write prompt via stdin to avoid leaking in `ps aux`.
         let mut stdin = child
             .stdin
             .take()
@@ -347,7 +306,6 @@ impl Provider for CommandCodeCliProvider {
             .take()
             .ok_or_else(|| ProviderError::Internal("failed to capture stderr".to_string()))?;
 
-        // Surface stderr — cmd prints auth errors, version banners, and tips there.
         tokio::spawn(async move {
             let reader = tokio::io::BufReader::new(stderr);
             let mut lines = reader.lines();
@@ -368,9 +326,6 @@ impl Provider for CommandCodeCliProvider {
             let mut saw_error = false;
             let mut error_text = String::new();
 
-            // `cmd -p` emits plain text on stdout. Read it all, then translate
-            // to the StreamEvent contract once (complete()/proxy helpers expect
-            // a MessageStart before any deltas).
             let read_result = stdout_reader.read_to_string(&mut stdout_text).await;
 
             if let Err(e) = read_result {
@@ -389,9 +344,6 @@ impl Provider for CommandCodeCliProvider {
 
             let trimmed = stdout_text.trim();
 
-            // Heuristic error detection — `cmd -p` may emit error text on stdout
-            // for auth/rate-limit failures. Surface rate limits so the FallbackProvider
-            // can swap to the next provider.
             let lower = trimmed.to_lowercase();
             if lower.contains("rate limit")
                 || lower.contains("429")
@@ -529,15 +481,9 @@ impl Provider for CommandCodeCliProvider {
     }
 
     fn context_window(&self, _model: &str) -> Option<u32> {
-        // The user's `providers.<name>.context_window` wins (#973). The
-        // README promises this override works on every provider including
-        // the CLI ones, and the field was already stored and exposed here;
-        // only this method ignored it.
         if let Some(cw) = self.configured_context_window {
             return Some(cw);
         }
-        // Command Code routes to upstream models (DeepSeek/GLM/MiMo/etc.) that
-        // typically expose a 200k context window. Safe default for compaction.
         Some(200_000)
     }
 
@@ -548,13 +494,10 @@ impl Provider for CommandCodeCliProvider {
     }
 
     fn supports_tools(&self) -> bool {
-        // Command Code runs its own tool loop internally. OpenCrabs sees the
-        // final text and must not re-execute any tool_use blocks.
         true
     }
 
     fn supports_vision(&self) -> bool {
-        // `cmd -p` pipe mode has no inline image support — route through analyze_image.
         false
     }
 
@@ -563,8 +506,6 @@ impl Provider for CommandCodeCliProvider {
     }
 
     fn cli_manages_context(&self) -> bool {
-        // We feed Command Code the full conversation each invocation via stdin.
-        // OpenCrabs owns context + compaction.
         false
     }
 }

@@ -1,10 +1,3 @@
-//! Session Search Tool
-//!
-//! Searches chat session message history with a direct case-insensitive
-//! SQL LIKE query against the `messages` table. Always up to date and
-//! exhaustive (no indexing/truncation), so the agent can find content in
-//! its own active session including thousands of messages back.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 #[cfg(feature = "telegram")]
@@ -15,12 +8,8 @@ use serde_json::Value;
 #[cfg(feature = "telegram")]
 use std::sync::Arc;
 
-/// Tool for listing and searching session message history via direct DB search.
 pub struct SessionSearchTool {
     pool: Pool,
-    /// Live channel state, wired only by the interactive registration
-    /// (`with_telegram`); the core daemon/cron registration keeps `None`
-    /// and rows omit turn info rather than guess.
     #[cfg(feature = "telegram")]
     telegram: Option<Arc<TelegramState>>,
 }
@@ -34,9 +23,6 @@ impl SessionSearchTool {
         }
     }
 
-    /// Attach live channel state so discovery rows report turn activity.
-    /// Registered by the interactive path once the bot connects; the registry
-    /// insert replaces the stateless core instance by name.
     #[cfg(feature = "telegram")]
     pub fn with_telegram(pool: Pool, telegram: Arc<TelegramState>) -> Self {
         Self {
@@ -45,10 +31,6 @@ impl SessionSearchTool {
         }
     }
 
-    /// `"running"` while a turn is in flight for the session, `"idle"` when
-    /// it is waiting; `None` when no channel state is wired (#1203). A
-    /// running session drains a queued push at its next tool-loop boundary;
-    /// an idle one starts a fresh turn for it.
     #[cfg(feature = "telegram")]
     pub(crate) fn turn_state(&self, session_id: uuid::Uuid) -> Option<&'static str> {
         self.telegram.as_ref().map(|tg| {
@@ -60,8 +42,6 @@ impl SessionSearchTool {
         })
     }
 
-    /// Stateless counterpart so call sites stay cfg-free: no channel state,
-    /// no turn info.
     #[cfg(not(feature = "telegram"))]
     fn turn_state(&self, _session_id: uuid::Uuid) -> Option<&'static str> {
         None
@@ -155,8 +135,6 @@ impl Tool for SessionSearchTool {
                     .get("session")
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
-                // Default 10, clamped to 100 so a stray huge n can't dump a
-                // whole history into context.
                 let n = input
                     .get("n")
                     .and_then(|v| v.as_u64())
@@ -165,9 +143,6 @@ impl Tool for SessionSearchTool {
                 self.tail_session(session_filter.as_deref(), n).await
             }
             "search" => {
-                // Trim first: a whitespace-only query is as empty as a
-                // missing one, and passing it through only moves the same
-                // failure one layer deeper.
                 let query = input
                     .get("query")
                     .and_then(|v| v.as_str())
@@ -175,13 +150,6 @@ impl Tool for SessionSearchTool {
                     .filter(|q| !q.is_empty())
                     .map(str::to_string);
                 let Some(query) = query else {
-                    // An empty search query is the #1 avoidable failure
-                    // class in the feedback ledger (600+ occurrences):
-                    // autoheal and cron loops call `search` with no query
-                    // when what they actually want is "what are the recent
-                    // sessions". Erroring just feeds the retry loop;
-                    // handing back the list they meant — with a banner that
-                    // teaches the right call — ends it.
                     let banner = "Empty 'query' on search — returning the recent-session list instead. For substring search, pass a non-empty query. For the last messages of a session, use operation='tail' with a session filter.";
                     let mut result = self.list_sessions().await?;
                     result.output = format!("{}\n\n{}", banner, result.output);
@@ -216,7 +184,6 @@ impl Tool for SessionSearchTool {
                     },
                     None => None,
                 };
-                // Default 50, clamped to 500 so one call can't flood context.
                 let limit = input
                     .get("limit")
                     .and_then(|v| v.as_u64())
@@ -281,14 +248,6 @@ impl SessionSearchTool {
         Ok(ToolResult::success(output))
     }
 
-    /// Machine-readable session discovery.
-    ///
-    /// Returns JSON rows `{id, title, last_active, messages, turn}` with FULL
-    /// UUIDs so other tools (`session_notify`) can be targeted without
-    /// parsing the human-oriented `list` output. Rows are ordered by last
-    /// activity, newest first (repo-level ORDER BY). `turn` is `"running"`
-    /// while a turn is in flight, `"idle"` when waiting, `null` when no live
-    /// channel state is wired.
     async fn query_sessions(
         &self,
         status: &str,
@@ -301,8 +260,6 @@ impl SessionSearchTool {
         let session_repo = SessionRepository::new(self.pool.clone());
         let message_repo = MessageRepository::new(self.pool.clone());
 
-        // Repo sorts by updated_at DESC already; archived/all need the wider
-        // SQL net, then a Rust-side filter narrows to archived-only rows.
         let include_archived = status != "active";
         let sessions = session_repo
             .list(SessionListOptions {
@@ -360,8 +317,6 @@ impl SessionSearchTool {
         let session_repo = SessionRepository::new(self.pool.clone());
         let message_repo = MessageRepository::new(self.pool.clone());
 
-        // Load all sessions (most-recent-first) to resolve the filter and to
-        // map session ids -> titles for output formatting.
         let all_sessions = session_repo
             .list(SessionListOptions {
                 include_archived: true,
@@ -405,8 +360,6 @@ impl SessionSearchTool {
             ));
         }
 
-        // Scope the SQL to the resolved session ids when a filter was given.
-        // For "all" / unfiltered, pass None so the query scans every session.
         let scope_ids: Option<Vec<uuid::Uuid>> = match session_filter {
             None | Some("all") => None,
             Some(_) => Some(target_sessions.iter().map(|s| s.id).collect()),
@@ -442,11 +395,6 @@ impl SessionSearchTool {
             format!("**{}** [{} • {}]\n   {}\n\n", title, role, date, snippet)
         };
 
-        // #1626: zero contiguous-verbatim hits do not mean the content is
-        // absent — a natural-language query scatters its words across a
-        // sentence. Before reporting nothing, retry multi-word queries with
-        // a tokenized AND-match (every word present somewhere) and label the
-        // rows so the weaker semantics stay explicit.
         if messages.is_empty() {
             let no_match = || {
                 ToolResult::success(format!(
@@ -455,8 +403,6 @@ impl SessionSearchTool {
                 ))
             };
             if trimmed.split_whitespace().count() < 2 {
-                // Single token: verbatim and tokenized are the same query;
-                // retrying would only duplicate the work.
                 return Ok(no_match());
             }
             let tokenized = message_repo
@@ -488,11 +434,6 @@ impl SessionSearchTool {
         Ok(ToolResult::success(output))
     }
 
-    /// Read the last `n` messages of one session, oldest-first.
-    ///
-    /// Filter resolution mirrors `search_sessions` (number = position in the
-    /// most-recent-first list, else title keyword). With no filter, the
-    /// newest session is used. 'all' is rejected: tail needs one session.
     async fn tail_session(&self, session_filter: Option<&str>, n: usize) -> Result<ToolResult> {
         use crate::shim::db::repository::{MessageRepository, SessionListOptions, SessionRepository};
 
@@ -525,7 +466,6 @@ impl SessionSearchTool {
         let target = match session_filter {
             None => all_sessions.first().cloned(),
             Some(filter) => {
-                // Raw session id (spec: "session id or newest default").
                 if let Ok(id) = filter.parse::<uuid::Uuid>() {
                     all_sessions.iter().find(|s| s.id == id).cloned()
                 } else if let Ok(idx) = filter.parse::<usize>() {
@@ -599,9 +539,6 @@ impl SessionSearchTool {
 fn extract_snippet(body: &str, terms: &[&str], max_len: usize) -> String {
     let body_lower = body.to_lowercase();
 
-    // Center on the whole query when it is present (terms[0]); otherwise on
-    // the earliest single-term occurrence so tokenized rows (#1626) point
-    // at a matching word instead of the body's start.
     let best_pos = terms
         .first()
         .and_then(|q| body_lower.find(&q.to_lowercase()))
@@ -628,13 +565,9 @@ fn extract_snippet(body: &str, terms: &[&str], max_len: usize) -> String {
         snippet.push_str("...");
     }
 
-    // Collapse runs of whitespace so multi-line content stays readable in the
-    // single-line snippet output.
     snippet.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Parse an `updated_since` spec: RFC3339 timestamp, or `Nd`/`Nh` shorthand
-/// meaning N days/hours back from now.
 pub(crate) fn parse_updated_since(
     spec: &str,
 ) -> std::result::Result<chrono::DateTime<chrono::Utc>, String> {
@@ -651,8 +584,6 @@ pub(crate) fn parse_updated_since(
     if spec.len() < 2 {
         return Err(invalid());
     }
-    // The unit is the final character, which may be multi-byte. Slicing at
-    // `len - 1` would land inside it and panic.
     let Some((last, _)) = spec.char_indices().next_back() else {
         return Err(invalid());
     };

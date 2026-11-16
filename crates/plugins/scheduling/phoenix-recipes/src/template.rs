@@ -1,29 +1,3 @@
-//! A small, safe template engine for recipe text.
-//!
-//! The engine is deliberately *not* a general-purpose template language. It supports exactly
-//! what a recipe needs and nothing that could reach outside the recipe's own directory:
-//!
-//! * `{{ name }}` — substitute a parameter.
-//! * `{{ name | upper | default("n/a") }}` — pipe through a fixed set of filters.
-//! * `{% if name %} … {% elif other %} … {% else %} … {% endif %}` — conditional text.
-//! * `{% if name == "x" %}` — comparisons, `and`/`or`/`not`.
-//! * `{% for item in list %} … {% endfor %}` — iterate a list, with `loop.index`,
-//!   `loop.index0`, `loop.first` and `loop.last`.
-//! * `{% include "partial.md" %}` — splice in a file **from the recipe's own directory**.
-//! * `{% raw %} … {% endraw %}` — emit template syntax verbatim.
-//!
-//! Two properties are load-bearing:
-//!
-//! * **No code execution.** There is no expression evaluation, no function calls a user can
-//!   reach, and no way to name a path outside the recipe directory.
-//! * **A missing variable is an error, not an empty string.** A recipe that refers to a
-//!   parameter nobody declared would otherwise produce a prompt with a hole in it, and the
-//!   agent would fill the hole with a guess. Failing loudly is the only safe behaviour.
-//!
-//! Undefined behaviour differs between the two phases on purpose. While *parsing*, an
-//! unknown name is allowed (the recipe may legitimately be rendered more than once with
-//! different parameters). While *rendering*, an unknown name is an error.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -31,19 +5,12 @@ use serde_json::Value;
 
 use crate::RecipeError;
 
-/// The maximum size of a template, in bytes.
 pub const MAX_TEMPLATE_BYTES: usize = 512 * 1024;
 
-/// The maximum depth of `include` nesting.
 pub const MAX_INCLUDE_DEPTH: usize = 8;
 
-/// The maximum size of a single included file, in bytes.
 pub const MAX_INCLUDE_BYTES: usize = 256 * 1024;
 
-/// Render `content` with `params`, resolving `{% include %}` against `recipe_dir`.
-///
-/// `recipe_dir` may be `None`, in which case any `{% include %}` is an error: a recipe that
-/// includes a partial must say where the partial lives.
 pub fn render(
     content: &str,
     params: &BTreeMap<String, Value>,
@@ -66,10 +33,6 @@ pub fn render(
     Ok(out)
 }
 
-/// Collect the names of every variable the template reads.
-///
-/// The result is the set of parameters a recipe must declare for the template to render. A
-/// name that is only ever written (`{% for x in list %}`) is not a read.
 pub fn referenced_variables(content: &str) -> Result<Vec<String>, RecipeError> {
     let nodes = parse(content)?;
     let mut names = std::collections::BTreeSet::new();
@@ -77,7 +40,6 @@ pub fn referenced_variables(content: &str) -> Result<Vec<String>, RecipeError> {
     Ok(names.into_iter().collect())
 }
 
-/// A parsed template node.
 #[derive(Debug, Clone, PartialEq)]
 enum Node {
     Text(String),
@@ -92,11 +54,9 @@ enum Node {
     Include(String),
 }
 
-/// A template expression.
 #[derive(Debug, Clone, PartialEq)]
 enum Expr {
     Literal(Value),
-    /// `name`, `name.field`, `name[0]`.
     Var {
         name: String,
         path: Vec<PathStep>,
@@ -132,19 +92,12 @@ enum CompareOp {
     Ge,
 }
 
-/// Where a template's `{% include %}` may read from.
 struct RenderState<'a> {
-    /// The visible variables. Owned, because a loop introduces a scope.
     params: BTreeMap<String, Value>,
     recipe_dir: Option<&'a Path>,
     depth: usize,
 }
 
-// ---------------------------------------------------------------------------
-// Parsing
-// ---------------------------------------------------------------------------
-
-/// Parse a template into nodes.
 fn parse(content: &str) -> Result<Vec<Node>, RecipeError> {
     let mut parser = Parser {
         source: content.as_bytes(),
@@ -161,13 +114,11 @@ fn parse(content: &str) -> Result<Vec<Node>, RecipeError> {
     Ok(nodes)
 }
 
-/// The block tags that close the construct currently being parsed.
 type Close = &'static [&'static str];
 
 struct Parser<'a> {
     source: &'a [u8],
     position: usize,
-    /// The closing tag that ended the last `parse_nodes` call, if any.
     pending_close: Option<String>,
 }
 
@@ -202,7 +153,6 @@ impl<'a> Parser<'a> {
                 let tag = self.read_tag()?;
                 let keyword = tag.split_whitespace().next().unwrap_or("").to_string();
                 if close.contains(&keyword.as_str()) {
-                    // The caller owns the closing tag; record its full text.
                     self.pending_close = Some(tag);
                     if !text.is_empty() {
                         nodes.push(Node::Text(std::mem::take(&mut text)));
@@ -248,7 +198,6 @@ impl<'a> Parser<'a> {
             }
             let byte = self.source[self.position];
             self.position += 1;
-            // Re-decode the UTF-8 sequence so multi-byte characters survive.
             let start = self.position - 1;
             let width = utf8_width(byte);
             self.position = (start + width).min(self.source.len());
@@ -275,7 +224,6 @@ impl<'a> Parser<'a> {
             let keyword = tag.split_whitespace().next().unwrap_or("").to_string();
             match keyword.as_str() {
                 "elif" => {
-                    // The `elif` condition follows the keyword in the same tag.
                     let rest = tag
                         .split_once(char::is_whitespace)
                         .map(|(_, rest)| rest.trim())
@@ -348,7 +296,6 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Read the text between `{% raw %}` and `{% endraw %}` verbatim.
     fn read_raw(&mut self) -> Result<String, RecipeError> {
         let end = find(self.source, self.position, b"{% endraw %}")
             .ok_or_else(|| RecipeError::Template("missing `endraw`".into()))?;
@@ -357,9 +304,6 @@ impl<'a> Parser<'a> {
         Ok(literal)
     }
 
-    /// Read the inner text of a tag whose `{%` has already been consumed.
-    ///
-    /// The `%}` is consumed too, so the position lands on the next character.
     fn read_tag_body(&mut self) -> Result<String, RecipeError> {
         let end = find(self.source, self.position, b"%}")
             .ok_or_else(|| RecipeError::Template("missing `%}`".into()))?;
@@ -368,16 +312,10 @@ impl<'a> Parser<'a> {
         Ok(tag)
     }
 
-    /// Read a `{% … %}` tag's inner text and step past it.
-    ///
-    /// The `{%` must already have been consumed.
     fn read_tag(&mut self) -> Result<String, RecipeError> {
         Ok(self.read_tag_body()?.trim().to_string())
     }
 
-    /// Parse the expression between `{{` and `}}`.
-    ///
-    /// The `{{` must already have been consumed.
     fn parse_expression(&mut self) -> Result<Expr, RecipeError> {
         let end = find(self.source, self.position, b"}}")
             .ok_or_else(|| RecipeError::Template("missing `}}`".into()))?;
@@ -386,7 +324,6 @@ impl<'a> Parser<'a> {
         self.parse_expression_str(&text)
     }
 
-    /// Parse an expression from text.
     fn parse_expression_str(&self, text: &str) -> Result<Expr, RecipeError> {
         let tokens = tokenize(text)?;
         let mut cursor = 0usize;
@@ -400,7 +337,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// A lexical token.
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
     Ident(String),
@@ -468,7 +404,6 @@ fn tokenize(text: &str) -> Result<Vec<Token>, RecipeError> {
             ));
             continue;
         }
-        // Multi-byte operators first, then single characters.
         let two = if position + 1 < bytes.len() {
             &text[position..position + 2]
         } else {
@@ -684,10 +619,6 @@ fn parse_primary(tokens: &[Token], cursor: &mut usize) -> Result<Expr, RecipeErr
     }
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
 fn render_nodes(
     nodes: &[Node],
     state: &mut RenderState<'_>,
@@ -758,7 +689,6 @@ fn render_nodes(
     Ok(())
 }
 
-/// Read an included file, refusing anything outside the recipe's directory.
 fn read_include(path: &str, state: &mut RenderState<'_>) -> Result<String, RecipeError> {
     let recipe_dir = state.recipe_dir.ok_or_else(|| {
         RecipeError::Template(format!(
@@ -781,7 +711,6 @@ fn read_include(path: &str, state: &mut RenderState<'_>) -> Result<String, Recip
         )));
     }
     let target = recipe_dir.join(relative);
-    // Canonicalize both sides so a symlink cannot escape the directory.
     let canonical_dir = recipe_dir.canonicalize().map_err(|error| {
         RecipeError::Template(format!("cannot resolve the recipe directory: {error}"))
     })?;
@@ -808,10 +737,6 @@ fn read_include(path: &str, state: &mut RenderState<'_>) -> Result<String, Recip
     result
 }
 
-/// Whether a value counts as true in a condition.
-///
-/// Recipe parameters are strings, so `"true"` has to mean true. A string that is not a
-/// recognised boolean is truthy when it is not empty — the same rule a shell would apply.
 fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -902,7 +827,6 @@ fn compare(left: &Value, op: CompareOp, right: &Value) -> bool {
     }
 }
 
-/// Render a value as the text that replaces it in the template.
 pub fn render_value(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -1011,7 +935,6 @@ fn apply_filter(name: &str, value: Value, args: &[Value]) -> Result<Value, Recip
     })
 }
 
-/// Collect every name the template reads.
 fn collect_reads(nodes: &[Node], names: &mut std::collections::BTreeSet<String>) {
     for node in nodes {
         match node {
@@ -1068,7 +991,6 @@ fn collect_reads_expr(expr: &Expr, names: &mut std::collections::BTreeSet<String
     }
 }
 
-/// Find `needle` in `haystack` at or after `start`.
 fn find(haystack: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || start >= haystack.len() {
         return None;
@@ -1077,7 +999,6 @@ fn find(haystack: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
         .find(|&index| &haystack[index..index + needle.len()] == needle)
 }
 
-/// The byte width of the UTF-8 sequence that starts with `byte`.
 fn utf8_width(byte: u8) -> usize {
     match byte {
         0x00..=0x7F => 1,
@@ -1096,7 +1017,6 @@ fn is_identifier_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// The path a recipe directory would use for an included file, for diagnostics.
 pub fn include_path(recipe_dir: &Path, name: &str) -> PathBuf {
     recipe_dir.join(name)
 }

@@ -1,15 +1,3 @@
-//! Session query.
-//!
-//! A session log is only durable history if it can be read back. This crate
-//! indexes committed records and answers three questions:
-//!
-//! * search - which records match this filter, paged;
-//! * trace - what call and result pair belongs to this tool call id;
-//! * export - give me the matching records as JSON Lines.
-//!
-//! The index is append-oriented: a record whose sequence does not advance is
-//! refused, so a consumer cannot silently read a reordered history.
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -22,54 +10,34 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-/// The service name.
 pub const SESSION_INDEX_SERVICE: &str = "session.index";
-/// The search tool name.
 pub const SEARCH_TOOL: &str = "session_search";
-/// The trace tool name.
 pub const TRACE_TOOL: &str = "session_trace";
-/// The default page size.
 pub const DEFAULT_LIMIT: usize = 50;
-/// The largest page a caller may request.
 pub const MAX_LIMIT: usize = 200;
 
-/// One indexed record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IndexedRecord {
-    /// Committed sequence number.
     pub seq: u64,
-    /// Owning session.
     pub session_id: String,
-    /// Unix epoch milliseconds.
     pub timestamp_ms: u64,
-    /// The durable record.
     pub record: SessionRecord,
 }
 
-/// The record family a filter can select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
-    /// A turn opened.
     TurnStart,
-    /// A user message.
     UserMessage,
-    /// An assistant message.
     AssistantMessage,
-    /// A tool call.
     ToolCall,
-    /// A tool result.
     ToolResult,
-    /// A todo snapshot.
     Todo,
-    /// A deliverable declaration.
     Deliverable,
-    /// A turn closed.
     TurnEnd,
 }
 
 impl RecordKind {
-    /// The family of one record.
     pub fn of(record: &SessionRecord) -> Self {
         match record {
             SessionRecord::TurnStart { .. } => Self::TurnStart,
@@ -83,7 +51,6 @@ impl RecordKind {
         }
     }
 
-    /// A stable label.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::TurnStart => "turn_start",
@@ -97,7 +64,6 @@ impl RecordKind {
         }
     }
 
-    /// Parse a label supplied by a caller.
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "turn_start" => Self::TurnStart,
@@ -113,25 +79,16 @@ impl RecordKind {
     }
 }
 
-/// One query.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QueryFilter {
-    /// Restrict to one session.
     pub session_id: Option<String>,
-    /// Restrict to these families. Empty means every family.
     pub kinds: Vec<RecordKind>,
-    /// Case-insensitive substring over the record text.
     pub text: Option<String>,
-    /// Restrict to one tool name.
     pub tool: Option<String>,
-    /// Inclusive lower bound in epoch milliseconds.
     pub from_ms: Option<u64>,
-    /// Inclusive upper bound in epoch milliseconds.
     pub to_ms: Option<u64>,
-    /// Page size, clamped to 1..=200.
     pub limit: usize,
-    /// Page offset.
     pub offset: usize,
 }
 
@@ -145,57 +102,41 @@ impl QueryFilter {
     }
 }
 
-/// One page of results.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueryPage {
-    /// Matching records before paging.
     pub total: usize,
-    /// The requested page.
     pub records: Vec<IndexedRecord>,
-    /// True when more records exist after this page.
     pub has_more: bool,
 }
 
-/// Counts per family.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryStats {
-    /// Records per family.
     pub by_kind: BTreeMap<String, usize>,
-    /// Total records.
     pub total: usize,
-    /// Distinct sessions.
     pub sessions: usize,
 }
 
-/// Why an index operation failed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum QueryError {
-    /// A record did not advance the sequence.
     #[error("session index expected sequence greater than {last}, received {actual}")]
     OutOfOrder {
-        /// Last accepted sequence.
         last: u64,
-        /// Sequence supplied.
         actual: u64,
     },
-    /// A filter named an unknown family.
     #[error("unknown record kind {0}")]
     UnknownKind(String),
 }
 
-/// The append-only index.
 #[derive(Debug, Default)]
 pub struct SessionIndex {
     records: Mutex<Vec<IndexedRecord>>,
 }
 
 impl SessionIndex {
-    /// Build an empty index.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Append one record.
     pub fn insert(&self, record: IndexedRecord) -> Result<(), QueryError> {
         let mut records = self
             .records
@@ -213,7 +154,6 @@ impl SessionIndex {
         Ok(())
     }
 
-    /// Search with a filter.
     pub fn search(&self, filter: &QueryFilter) -> QueryPage {
         let records = self
             .records
@@ -238,7 +178,6 @@ impl SessionIndex {
         }
     }
 
-    /// The call and result pair for one tool call id.
     pub fn trace(&self, session_id: &str, call_id: &str) -> Vec<IndexedRecord> {
         let records = self
             .records
@@ -256,7 +195,6 @@ impl SessionIndex {
             .collect()
     }
 
-    /// Matching records as JSON Lines.
     pub fn export_jsonl(&self, filter: &QueryFilter) -> Result<String, QueryError> {
         let page = self.search(&QueryFilter {
             offset: 0,
@@ -273,7 +211,6 @@ impl SessionIndex {
         Ok(out)
     }
 
-    /// Counts per family.
     pub fn stats(&self) -> QueryStats {
         let records = self
             .records
@@ -394,13 +331,11 @@ fn filter_from_arguments(arguments: &Value) -> Result<QueryFilter, QueryError> {
     Ok(filter)
 }
 
-/// The search tool.
 pub struct SessionSearchTool {
     index: std::sync::Arc<SessionIndex>,
 }
 
 impl SessionSearchTool {
-    /// Build the tool over the shared index.
     pub fn new(index: std::sync::Arc<SessionIndex>) -> Self {
         Self { index }
     }
@@ -468,13 +403,11 @@ impl PhoenixTool for SessionSearchTool {
     }
 }
 
-/// The trace tool.
 pub struct SessionTraceTool {
     index: std::sync::Arc<SessionIndex>,
 }
 
 impl SessionTraceTool {
-    /// Build the tool over the shared index.
     pub fn new(index: std::sync::Arc<SessionIndex>) -> Self {
         Self { index }
     }
@@ -538,17 +471,14 @@ impl PhoenixTool for SessionTraceTool {
     }
 }
 
-/// The plugin (phoenix.session.query).
 pub struct SessionQueryPlugin {
     manifest: PluginManifest,
     index: std::sync::Arc<SessionIndex>,
 }
 
 impl SessionQueryPlugin {
-    /// The plugin identity.
     pub const ID: &'static str = "phoenix.session.query";
 
-    /// Build the plugin.
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("memory", "session_query"));
@@ -567,7 +497,6 @@ impl SessionQueryPlugin {
         }
     }
 
-    /// The shared index.
     pub fn index(&self) -> std::sync::Arc<SessionIndex> {
         self.index.clone()
     }

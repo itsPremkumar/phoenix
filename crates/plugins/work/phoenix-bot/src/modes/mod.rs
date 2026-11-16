@@ -1,16 +1,3 @@
-//! Plugin contributions for bot focus modes.
-//!
-//! A focus mode contributes bounded focus instructions selected by a bot
-//! profile's `metadata.behavior_mode` or ordered `metadata.behavior_modes`
-//! fields. A host may configure the plugin's default instruction through
-//! validated plugin settings. Neither path changes tools, permissions, model
-//! routing, budgets, approvals, or lifecycle state. Session permission modes
-//! remain owned by `phoenix-trust`.
-//!
-//! The modes used to be called *behaviour* modes and lived in `phoenix-agent`.
-//! A mode is a property of a bot — the thing that shapes what the bot thinks
-//! about — so it belongs with the bot, and the name says what it is: a focus.
-
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, RwLock},
@@ -27,7 +14,6 @@ pub trait BotFocusMode: Send + Sync {
     fn instruction(&self) -> &str;
 }
 
-/// A bounded, descriptive mode suitable for small built-in focus modes or operator extensions.
 pub struct StaticBotFocusMode {
     id: String,
     instruction: String,
@@ -112,7 +98,6 @@ impl BotFocusModeRegistry {
     }
 }
 
-/// Lifecycle owner for the host-local bot behavior mode catalog.
 pub struct BotFocusModeRegistryPlugin {
     manifest: PluginManifest,
     registry: Arc<BotFocusModeRegistry>,
@@ -315,9 +300,6 @@ mod tests {
             registry.instruction("planning").as_deref(),
             Some("Use the operator-configured planning focus.")
         );
-        // The mode plugin must be granted nothing. The status is looked up by
-        // id rather than by position: the host mounts plugins in id order, and
-        // a registry plugin may sit either side of this one.
         let mode_status = host
             .statuses()
             .into_iter()

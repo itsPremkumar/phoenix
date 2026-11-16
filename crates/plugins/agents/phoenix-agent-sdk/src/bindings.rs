@@ -1,9 +1,3 @@
-//! In-process uniffi bindings for the GDK.
-//!
-//! This is the API surface exposed to Python and Kotlin. It focuses on native
-//! Goose providers and mirrors the provider message/tool/streaming model closely
-//! enough for Kotlin agent frameworks to avoid JSON-only shims for common paths.
-
 use std::{collections::HashMap, future::Future, sync::Arc, sync::OnceLock, time::Duration};
 
 use base64::Engine as _;
@@ -145,10 +139,6 @@ fn is_output_token_limit(message: &str) -> bool {
         || message.contains("max tokens")
 }
 
-/// Receives provider request logs as JSONL records.
-///
-/// `start` returns an identifier that is passed to `write` for every record in
-/// that request, allowing callers to keep concurrent request logs separate.
 #[uniffi::export(callback_interface)]
 pub trait RequestLogger: Send + Sync {
     fn start(&self) -> Result<u64, GooseError>;
@@ -185,9 +175,6 @@ impl phoenix_models::providers::request_log::RequestLogHandle for RequestLogHand
     }
 }
 
-/// Installs the process-wide provider request logger.
-///
-/// A logger can only be installed once for the lifetime of the process.
 #[uniffi::export]
 pub fn install_request_logger(logger: Box<dyn RequestLogger>) -> Result<(), GooseError> {
     phoenix_models::providers::request_log::install_logger(RequestLoggerAdapter {
@@ -196,7 +183,6 @@ pub fn install_request_logger(logger: Box<dyn RequestLogger>) -> Result<(), Goos
     .map_err(|error| GooseError::generic(error.to_string()))
 }
 
-/// A text message passed to a provider.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ProviderMessage {
     pub role: MessageRole,
@@ -342,10 +328,6 @@ impl MessageContent {
         }
     }
 
-    /// Maps provider output back onto the binding surface so callers can replay
-    /// an assistant turn without reparsing `message_json`. Thinking signatures
-    /// and redacted payloads are carried through verbatim: providers reject
-    /// replayed thinking blocks whose signature was dropped or altered.
     fn from_goose_content(content: &GooseMessageContent) -> Option<Self> {
         match content {
             GooseMessageContent::Text(text) => Some(MessageContent::Text {
@@ -491,14 +473,10 @@ pub struct ProviderModelConfig {
     pub reasoning: Option<bool>,
     #[uniffi(default = None)]
     pub timeout_ms: Option<u64>,
-    /// Per-request HTTP headers attached to the outgoing provider call.
-    /// These override any static headers configured on the provider.
     #[uniffi(default = None)]
     pub request_headers: Option<HashMap<String, String>>,
 }
 
-/// A model advertised by the provider. Providers without model discovery
-/// return an empty list rather than an error.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ProviderModelInfo {
     pub name: String,
@@ -559,11 +537,8 @@ pub struct Usage {
     pub cache_creation_input_tokens: Option<i32>,
     pub reasoning_tokens: Option<i32>,
     pub model: String,
-    /// The model vendor's own id for this call: Anthropic sends `request-id`, OpenAI `x-request-id`.
     pub request_id: Option<String>,
     pub provider_metadata_json: Option<String>,
-    /// Provider-specific response fields as a JSON object, present only when the
-    /// provider reported fields with no canonical `Usage` equivalent.
     pub additional_data_json: Option<String>,
 }
 
@@ -621,7 +596,6 @@ pub struct GooseStreamError {
     pub kind: GooseStreamErrorKind,
     pub message: String,
     pub retry_after_ms: Option<u64>,
-    /// Recovered from the message text, the only channel `ProviderError` has for it.
     pub request_id: Option<String>,
 }
 
@@ -686,8 +660,6 @@ impl From<&GooseError> for GooseStreamError {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ProviderCompletion {
     pub message_json: String,
-    /// The assistant turn as binding types, ready to append to history and
-    /// replay on the next request without reparsing `message_json`.
     pub content: Vec<MessageContent>,
     pub usage: Option<Usage>,
 }
@@ -715,8 +687,6 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, GooseError> {
         .map_err(GooseError::generic)?;
 
     if let Err(unused) = RUNTIME.set(runtime) {
-        // Lost the init race; dropping a runtime inside an async context
-        // panics, so shut it down without blocking.
         unused.shutdown_background();
     }
     Ok(RUNTIME.get().expect("runtime was initialized"))
@@ -1163,8 +1133,6 @@ impl Provider {
         self.handle.complete(model, system, messages, tools).await
     }
 
-    /// Summarizes a conversation down to a single message so it can continue
-    /// past this model's context window.
     pub async fn compact(
         &self,
         model_name: String,
@@ -1198,8 +1166,6 @@ impl Provider {
     }
 }
 
-/// A text-only message. Compaction reads conversations as text, so this is the
-/// whole input shape callers need across the language boundary.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CompactionMessage {
     pub role: MessageRole,
@@ -1222,7 +1188,6 @@ impl CompactionMessage {
     }
 }
 
-/// Overrides for the summarization and summary-rendering prompts.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct CompactionTemplates {
     pub compaction: String,
@@ -1314,19 +1279,11 @@ pub fn openai_default_model() -> String {
     phoenix_models::providers::openai::OPEN_AI_DEFAULT_MODEL.to_string()
 }
 
-/// Simple one-argument wrapper for Rust callers who do not need a custom base URL.
-///
-/// This preserves backward compatibility: existing code calling `openai_provider(api_key)`
-/// can continue to compile after the `base_url` parameter was added.
 #[uniffi::export]
 pub fn openai_provider_simple(api_key: String) -> Result<Arc<Provider>, GooseError> {
     openai_provider(api_key, None)
 }
 
-/// Create an OpenAI provider with an optional custom base URL.
-///
-/// Pass `None` for the default `https://api.openai.com`, or a custom host
-/// (e.g. DeepSeek, Kimi) to enable reasoning-context preservation.
 #[uniffi::export(default(base_url = None))]
 pub fn openai_provider(
     api_key: String,
@@ -1354,8 +1311,6 @@ pub fn openai_provider(
         api_client = api_client.with_query(query_params);
     }
 
-    // Keep custom hosts on Chat Completions: a server may include `/v1`
-    // without supporting Responses.
     let base_path = if is_openai {
         if has_v1 {
             OPEN_AI_DEFAULT_BASE_PATH.to_string()
@@ -1375,12 +1330,7 @@ pub fn openai_provider(
     Ok(Provider::new(Box::new(provider)))
 }
 
-/// Determine whether a host is the real OpenAI API (not a custom compatible server).
-///
-/// Extracts the hostname from URLs like `https://api.openai.com` or plain hostnames.
-/// Compares exactly to avoid false positives (e.g. `api.openai.com.local:8000`).
 fn is_direct_openai_host(raw_url: &str) -> bool {
-    // Strip scheme if present to get just the hostname portion.
     let hostname = raw_url
         .split("://")
         .nth(1)
@@ -1652,7 +1602,6 @@ fn message_to_chunks(message: Message) -> Vec<StreamChunk> {
                             kind: GooseStreamErrorKind::Generic,
                             message: error.to_string(),
                             retry_after_ms: None,
-                            // Local parse failure: no provider response, so no request id.
                             request_id: None,
                         },
                     }),
@@ -2207,7 +2156,7 @@ mod tests {
         let (host, query_params, has_v1) = parse_openai_base_url("https://api.openai.com").unwrap();
         assert_eq!(host, "https://api.openai.com");
         assert!(query_params.is_empty());
-        assert!(has_v1); // bare api.openai.com treated as v1-equivalent
+        assert!(has_v1);
     }
 
     #[test]
@@ -2230,7 +2179,6 @@ mod tests {
 
     #[test]
     fn openai_provider_parses_url_with_non_v1_path() {
-        // A custom path (not ending in /v1) is treated as versionless.
         let (host, query_params, has_v1) =
             parse_openai_base_url("http://localhost:8080/api").unwrap();
         assert_eq!(host, "http://localhost:8080/api");
@@ -2270,23 +2218,20 @@ mod tests {
 
     #[test]
     fn test_is_direct_openai_host() {
-        // Real OpenAI — should return true.
         assert!(is_direct_openai_host("https://api.openai.com"));
         assert!(is_direct_openai_host("api.openai.com"));
         assert!(is_direct_openai_host(
             "https://api.openai.com/v1/chat/completions"
         ));
 
-        // Azure or other OpenAI-subdomains — should return true.
         assert!(is_direct_openai_host("https://my-openai.api.openai.com"));
         assert!(is_direct_openai_host(
             "https://proxy.api.openai.com/custom-path"
         ));
 
-        // Custom hosts — should return false.
         assert!(!is_direct_openai_host("https://deepseek.lite.site"));
         assert!(!is_direct_openai_host("http://localhost:8080/v1"));
-        assert!(!is_direct_openai_host("https://api.openai.com.local:8000")); // false positive trap
+        assert!(!is_direct_openai_host("https://api.openai.com.local:8000"));
         assert!(!is_direct_openai_host("https://example.com/openai-proxy"));
     }
 
@@ -2294,23 +2239,17 @@ mod tests {
     fn openai_provider_simple_produces_default_base_path() {
         let provider = openai_provider_simple("sk-test-key".to_string())
             .expect("should create a default OpenAI provider");
-        // Verify no panic — the provider was constructed successfully
-        // with the default base path (i.e. api.openai.com → preserve_thinking_context false).
         assert!(provider.name().contains("openai"));
     }
 
     #[test]
     fn openai_provider_custom_host_with_v1_uses_versionless_base_path() {
-        // Regression test for Codex #8 — custom /v1 URL + responses-model (o3, gpt-5) must NOT
-        // route to /v1/responses because the custom server likely doesn't support that endpoint.
         let provider = openai_provider(
             "sk-test-key".to_string(),
             Some("http://localhost:8080/v1".to_string()),
         )
         .expect("should create a provider for custom /v1 host");
 
-        // Verify the provider was constructed (no panic means base_path = "chat/completions",
-        // which keeps should_use_responses_api → false, even for o3 models).
         assert!(provider.name().contains("openai"));
     }
 }

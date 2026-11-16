@@ -1,15 +1,3 @@
-//! Injectable GitLab repository work source, not a chat-channel connection.
-//! REST-shaped events, issue/MR objects and notes are normalized into the
-//! same WorkSource contract as GitHub. No credentials, HTTP client, or database
-//! are constructed here. Mention detection and close outcomes reuse the
-//! canonical GitHub/pull helpers.
-//!
-//! Cursor `{version, since?, seen, pipelines}` advances only on a clean round.
-//! Issue and MR iids have SEPARATE namespaces in GitLab; both the project and
-//! object kind are included in identities. Pipeline events are optional facts
-//! in the transport envelope (the project-events REST endpoint alone does not
-//! expose all pipelines; a host transport must supply them for full CI coverage).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -386,8 +374,6 @@ impl GitLabSource {
                             push(&mut triggers, &mut seen, t);
                         }
                     }
-                    // Do not fabricate a parent from a global target_id. An
-                    // unresolvable note is a retryable transport gap.
                     else {
                         error.get_or_insert("GitLab note is missing its parent iid".to_string());
                     }

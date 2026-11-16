@@ -1,8 +1,3 @@
-//! Dynamic Bounded Swarm & Worker Pool Management.
-//!
-//! Handles dynamic worker allocation, capability-based matchmaking, load leveling,
-//! heartbeat health tracking, and graceful failover when an agent worker stalls or dies.
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -50,7 +45,6 @@ impl SwarmWorker {
             return false;
         }
 
-        // All required capabilities must be present
         required_capabilities
             .iter()
             .all(|req| self.capabilities.iter().any(|c| c == req))
@@ -61,7 +55,6 @@ impl SwarmWorker {
     }
 }
 
-/// Swarm Pool coordinating dynamic agent workers.
 pub struct SwarmPool {
     workers: HashMap<String, SwarmWorker>,
     max_pool_size: usize,
@@ -100,7 +93,6 @@ impl SwarmPool {
         self.workers.get_mut(worker_id)
     }
 
-    /// Finds the best available worker for a ticket with specific capability requirements.
     pub fn match_worker(&mut self, required_capabilities: &[String]) -> Option<&mut SwarmWorker> {
         self.workers
             .values_mut()
@@ -108,7 +100,6 @@ impl SwarmPool {
             .min_by_key(|w| w.active_tasks)
     }
 
-    /// Assigns a ticket to a worker.
     pub fn assign_task(&mut self, worker_id: &str, ticket_id: &str) -> Result<(), String> {
         let worker = self
             .workers
@@ -122,7 +113,6 @@ impl SwarmPool {
         Ok(())
     }
 
-    /// Releases a ticket from a worker.
     pub fn release_task(&mut self, worker_id: &str) {
         if let Some(worker) = self.workers.get_mut(worker_id) {
             worker.active_tasks = worker.active_tasks.saturating_sub(1);
@@ -134,7 +124,6 @@ impl SwarmPool {
         }
     }
 
-    /// Scans for dead or unresponsive workers whose heartbeat expired.
     pub fn reap_unresponsive_workers(&mut self) -> Vec<String> {
         let now = Utc::now();
         let timeout = chrono::Duration::seconds(self.heartbeat_timeout_secs);

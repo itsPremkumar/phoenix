@@ -1,16 +1,9 @@
-//! `phoenix secrets` — declarative credential plans.
-//!
-//! A plan says where a credential should live and where it comes from. Applying it
-//! validates the whole plan first, snapshots what it is about to change, writes, and rolls
-//! back if a later write fails.
-
 use anyhow::{Context, Result};
 use phoenix_config::Config;
 use phoenix_security::auth_store_path;
 
 use crate::cli::{SecretsArgs, SecretsSubcommand};
 
-/// Run `phoenix secrets`.
 pub async fn run(args: SecretsArgs) -> Result<()> {
     let _config = Config::load().unwrap_or_default();
     let store = auth_store_path();
@@ -62,8 +55,6 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             if provider.trim().is_empty() || provider.contains(['/', '\\']) {
                 anyhow::bail!("the provider id must be a non-empty, path-free identifier");
             }
-            // The plan is built from the type itself, so the file format and the reader can
-            // never drift apart.
             let plan = phoenix_security::secrets::Plan {
                 version: 1,
                 protocol_version: 1,

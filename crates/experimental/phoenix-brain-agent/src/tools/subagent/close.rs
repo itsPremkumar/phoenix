@@ -1,5 +1,3 @@
-//! close_agent tool — terminates a running child agent.
-
 use super::manager::{SubAgentManager, SubAgentState};
 use crate::tools::error::{Result, ToolError};
 use crate::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -7,7 +5,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Tool that closes/cancels a spawned sub-agent.
 pub struct CloseAgentTool {
     manager: Arc<SubAgentManager>,
 }
@@ -75,7 +72,6 @@ impl Tool for CloseAgentTool {
 
         let state = self.manager.get_state(agent_id);
 
-        // Cancel if running or paused waiting for input
         if matches!(
             state,
             Some(SubAgentState::Running) | Some(SubAgentState::AwaitingInput)

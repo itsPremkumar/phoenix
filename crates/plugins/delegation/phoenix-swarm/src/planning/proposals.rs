@@ -1,5 +1,3 @@
-//! Proposal, decomposition, listing, and retrieval of swarm plans.
-
 use std::sync::Arc;
 
 use crate::config::SwarmConfig;
@@ -9,7 +7,6 @@ use crate::types::*;
 
 use super::validate::validate_proposal;
 
-/// Service owning the proposal lifecycle. Holds shared handles to the store and config.
 #[derive(Clone)]
 pub struct PlanningService {
     pub store: Arc<dyn SwarmStore>,
@@ -17,16 +14,10 @@ pub struct PlanningService {
 }
 
 impl PlanningService {
-    /// Build a new planning service from shared store and config handles.
     pub fn new(store: Arc<dyn SwarmStore>, config: Arc<SwarmConfig>) -> Self {
         PlanningService { store, config }
     }
 
-    /// Propose a bounded task decomposition.
-    ///
-    /// The proposal is first validated. On failure the underlying error is mapped to
-    /// [`SwarmError::PlanInvalid`]. On success the plan is marked `Proposed`, stamped
-    /// with `now`, persisted, and a `PlanProposed` event is emitted.
     pub async fn propose(&self, mut proposal: PlanProposal, now: &str) -> Result<PlanId> {
         if let Err((id, reason)) = validate_proposal(&proposal, &self.config) {
             return Err(SwarmError::PlanInvalid(id, reason));
@@ -53,9 +44,6 @@ impl PlanningService {
         Ok(id)
     }
 
-    /// A planning AID: deterministically *propose* (do not activate) a bounded decomposition
-    /// of `parent_task_id` into `subtask_count` subtasks linked by a single `DependsOn`
-    /// chain. No real LLM call is made; the result is a `Draft` plan.
     pub fn decompose(
         &self,
         swarm_id: &str,
@@ -125,12 +113,10 @@ impl PlanningService {
         }
     }
 
-    /// List all proposals for a swarm.
     pub async fn list(&self, swarm_id: &str) -> Result<Vec<PlanProposal>> {
         self.store.proposals_for_swarm(swarm_id).await
     }
 
-    /// Fetch a single proposal by id, or [`SwarmError::NotFound`].
     pub async fn get(&self, id: &str) -> Result<PlanProposal> {
         self.store
             .get_proposal(id)

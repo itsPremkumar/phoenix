@@ -1,5 +1,3 @@
-//! HTTP API handlers for the Kanban plugin.
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -57,7 +55,6 @@ pub struct WorkStartRequest {
 #[derive(Debug, Deserialize)]
 pub struct LogTimeRequest {
     pub who: Option<String>,
-    /// Logged duration in seconds. Sub-second work rounds up to one second.
     pub seconds: u64,
     pub note: Option<String>,
 }
@@ -69,7 +66,6 @@ pub struct DependenciesRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct WipLimitsRequest {
-    /// column name -> limit. An omitted column drops its limit.
     pub limits: std::collections::BTreeMap<String, usize>,
 }
 
@@ -148,10 +144,6 @@ pub async fn list_cards(
     {
         Ok(cards) => {
             let now = chrono::Utc::now();
-            // SLA signals, computed server-side so automations and the UI read
-            // the same facts: a card past its deadline is overdue; a card
-            // untouched for 7+ days is stale. Not-done only — a finished card
-            // is never overdue.
             let cards: Vec<Value> = cards
                 .iter()
                 .map(|card| {
@@ -175,7 +167,7 @@ pub async fn list_cards(
                 .collect();
             Json(json!({
                 "cards": cards,
-                "tasks": cards, // Compatibility with legacy frontend
+                "tasks": cards,
                 "count": cards.len()
             }))
             .into_response()
@@ -326,12 +318,6 @@ pub async fn sync_cards(
     }
 }
 
-/// The extra card fields the rich editor may change.
-/// The board a single-card operation addresses.
-///
-/// A card's id is globally unique, but the write goes through its board, so
-/// the caller names the scope the card lives in (`default`, `project:{id}`,
-/// `company:{id}`); the frontend sends the active board scope.
 #[derive(Debug, Deserialize)]
 pub struct BoardScope {
     pub board_id: Option<String>,
@@ -345,7 +331,6 @@ impl BoardScope {
 
 #[derive(Debug, Deserialize)]
 pub struct EstimateRequest {
-    /// The effort the card is expected to take, in hours.
     pub estimate_hours: Option<f64>,
 }
 
@@ -504,16 +489,8 @@ pub async fn metrics_history(
     }
 }
 
-/// The live board event stream.
-///
-/// Same-origin server-sent events: every move, edit, time entry, and WIP
-/// change reaches an open board the moment it happens, without polling. A
-/// subscriber that falls behind gets a `resync` hint and refetches.
 pub async fn events_stream(State(state): State<KanbanApiState>) -> Response {
     let rx = state.service.subscribe();
-    // `futures_util`'s `filter_map` takes an async closure; the event and the
-    // lag hint both become SSE frames, and a lagged subscriber is told to
-    // resync rather than being silently dropped.
     let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|result| async move {
         match result {
             Ok(event) => {
@@ -554,7 +531,6 @@ pub struct CreateRecurringRequest {
     pub trigger: Value,
 }
 
-/// The board a request addresses, defaulting to the operator's own board.
 fn board_of(board_id: Option<&str>) -> String {
     board_id.unwrap_or("default").to_string()
 }

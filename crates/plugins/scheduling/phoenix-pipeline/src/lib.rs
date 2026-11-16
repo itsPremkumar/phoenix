@@ -1,13 +1,3 @@
-//! The hook pipeline for the Phoenix agent runtime.
-//!
-//! This crate is Phoenix's replacement for Alpha's LangChain middleware stack. It defines a
-//! small contract — a named hook, a context it may inspect and mutate, an outcome — and the
-//! built-in behaviours that Alpha implements as middleware.
-//!
-//! It is deliberately free of HTTP, SQL and provider knowledge, so it can be reasoned about
-//! and tested on its own. The agent runtime owns the pipeline; a hook never grants a tool, a
-//! permission or a capability.
-
 pub mod context;
 pub mod hooks;
 pub mod registry;

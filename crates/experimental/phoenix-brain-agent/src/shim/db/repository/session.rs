@@ -1,7 +1,3 @@
-//! Session repository over `brain_session`.
-
-// The derive and the trait share this name (edition-2024 derives need the
-// bare-name form; see shim::db::models).
 use surrealdb::types::SurrealValue;
 use uuid::Uuid;
 
@@ -9,24 +5,15 @@ use crate::shim::db::models::Session;
 use crate::shim::db::repository::{encode_time, parse_time};
 use crate::shim::db::store::{optional, value, BrainStore};
 
-/// Filters for [`SessionRepository::list`].
 #[derive(Debug, Clone, Default)]
 pub struct SessionListOptions {
-    /// Include archived sessions in the results.
     pub include_archived: bool,
-    /// Maximum rows to return; `None` means no cap.
     pub limit: Option<u32>,
-    /// Rows to skip before the first result.
     pub offset: u32,
-    /// Substring filter over session titles, case-insensitive.
     pub query: Option<String>,
-    /// Include subagent sessions. They are excluded by default so a caller
-    /// listing "the user's chats" does not drown in worker sessions.
     pub include_subagents: bool,
 }
 
-/// The engine row for one session (string timestamps). Shared with the
-/// project repository, which returns sessions alongside projects.
 #[derive(SurrealValue)]
 pub(crate) struct SessionRow {
     record_id: String,
@@ -65,7 +52,6 @@ impl SessionRow {
     }
 }
 
-/// Reads and writes for `brain_session`.
 pub struct SessionRepository {
     pool: BrainStore,
 }
@@ -75,7 +61,6 @@ impl SessionRepository {
         Self { pool }
     }
 
-    /// Insert a session row.
     pub async fn create(&self, session: &Session) -> Result<Session, String> {
         self.pool
             .db()
@@ -109,7 +94,6 @@ impl SessionRepository {
         Ok(session.clone())
     }
 
-    /// One session by id, if present.
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<Session>, String> {
         let mut response = self
             .pool
@@ -126,7 +110,6 @@ impl SessionRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).next())
     }
 
-    /// Sessions matching the list options, newest first.
     pub async fn list(&self, options: SessionListOptions) -> Result<Vec<Session>, String> {
         let mut conditions = Vec::new();
         if !options.include_archived {
@@ -175,7 +158,6 @@ impl SessionRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).collect())
     }
 
-    /// Persist every field of the given session.
     pub async fn update(&self, session: &Session) -> Result<(), String> {
         self.pool
             .db()
@@ -206,7 +188,6 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// Add to the session's cumulative token and cost totals.
     pub async fn update_stats(
         &self,
         id: Uuid,
@@ -230,12 +211,10 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// Stamp the archived timestamp.
     pub async fn archive(&self, id: Uuid) -> Result<(), String> {
         self.set_archived(id, true).await
     }
 
-    /// Clear the archived timestamp.
     pub async fn unarchive(&self, id: Uuid) -> Result<(), String> {
         self.set_archived(id, false).await
     }
@@ -262,13 +241,10 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// Hard-delete a session and its messages and files. The usage ledger is
-    /// append-only and deliberately survives.
     pub async fn delete(&self, id: Uuid) -> Result<(), String> {
         self.purge(id).await
     }
 
-    /// Hard-delete a session with everything attached to it.
     pub async fn purge(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -285,7 +261,6 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// The session with exactly this title, if any.
     pub async fn find_by_title(&self, title: &str) -> Result<Option<Session>, String> {
         let mut response = self
             .pool
@@ -302,7 +277,6 @@ impl SessionRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).next())
     }
 
-    /// The session currently holding this channel chat key, if any.
     pub async fn find_by_channel_chat_key(
         &self,
         key: &str,
@@ -322,7 +296,6 @@ impl SessionRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).next())
     }
 
-    /// Sessions whose titles end with the given suffix (newest first).
     pub async fn find_by_title_suffix(&self, suffix: &str) -> Result<Vec<Session>, String> {
         let mut response = self
             .pool
@@ -342,7 +315,6 @@ impl SessionRepository {
         Ok(rows.into_iter().map(SessionRow::into_model).collect())
     }
 
-    /// Detach the channel chat key from this session.
     pub async fn release_channel_chat_key(&self, id: Uuid) -> Result<(), String> {
         self.pool
             .db()
@@ -359,7 +331,6 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// Number of sessions; archived-only when `archived` is set.
     pub async fn count(&self, archived: bool) -> Result<i64, String> {
         #[derive(SurrealValue)]
         struct Count {

@@ -1,8 +1,3 @@
-//! Tool Manage — meta-tool for runtime tool management.
-//!
-//! Allows the agent to list, add, remove, enable, disable, and reload
-//! dynamic tools defined in `~/.opencrabs/tools.toml`.
-
 use super::ToolRegistry;
 use super::dynamic::{DynamicToolDef, DynamicToolLoader, ExecutorType, ParamDef};
 use super::error::Result;
@@ -12,7 +7,6 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Meta-tool the agent uses to manage dynamic tools at runtime.
 pub struct ToolManageTool {
     registry: Arc<ToolRegistry>,
     tools_path: PathBuf,
@@ -203,7 +197,6 @@ impl ToolManageTool {
             }
         };
 
-        // Parse params
         let params = if let Some(arr) = input["params"].as_array() {
             arr.iter()
                 .filter_map(|p| {

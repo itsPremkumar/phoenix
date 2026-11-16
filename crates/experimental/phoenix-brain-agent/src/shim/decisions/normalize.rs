@@ -1,48 +1,21 @@
-//! Canonicalization and key derivation for the L1 decision-reuse ring (#1648).
-//!
-//! Pure functions only — no DB, no model, no config — so the cache's
-//! identity rules stand alone for unit tests and are re-derived identically
-//! by every caller. Two inputs are "the same decision" when they are equal
-//! under [`canonical_json`] and share the
-//! (tier, policy_version, normalizer_version) triple ([`decision_key`]).
-//! The masking rule set is versioned by [`NORMALIZER_VERSION`]: changing a
-//! rule bumps it, which misses every old key — stale normalization can never
-//! silently answer for the new semantics.
-
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
-/// Version of the masking rule set below. Bump on any change to the regexes
-/// or the canonicalization walk: old rows land under a different key, go
-/// cold, and are swept by TTL — never reused under changed semantics.
 pub const NORMALIZER_VERSION: &str = "v1";
 
-/// Domain separation: an unrelated sha256 user cannot collide with a
-/// decision key by coincidence.
 const KEY_DOMAIN: &[u8] = b"oc-decision-cache-v1";
 
-/// Field separator (ASCII unit separator), so `("ab", "c")` cannot forge the
-/// key of `("a", "bc")`.
 const FIELD_SEP: u8 = 0x1f;
 
-/// Canonical JSON text for `value`: object keys sorted recursively, string
-/// leaves masked per [`mask_volatile`], array order preserved (arrays are
-/// semantically ordered in decision inputs).
 pub fn canonical_json(value: &Value) -> String {
     serde_json::to_string(&canonicalize(value)).unwrap_or_else(|e| {
-        // Only pathological map keys can make this fail. Surface it, and
-        // produce a constant: the key it derives matches no real decision,
-        // so the worst case is a miss (a live model call), never a wrong
-        // reuse, and never a panic inside a hot decision path.
         tracing::error!("decision normalize: canonical serialization failed: {e}");
         String::new()
     })
 }
 
-/// sha256 hex over the domain tag and the four identity parts, separated by
-/// [`FIELD_SEP`].
 pub fn decision_key(
     tier_id: &str,
     policy_version: &str,
@@ -78,11 +51,6 @@ fn canonicalize(value: &Value) -> Value {
     }
 }
 
-/// Mask volatile substrings out of one string leaf: ISO-ish datetimes, bare
-/// dates, UUIDs, IPv4 (optional port), and well-known home/tmp roots.
-/// Numbers are NOT masked — in classification inputs a number is usually
-/// the signal, not noise. Order matters: datetimes go first so the bare
-/// date rule cannot eat their date half.
 fn mask_volatile(s: &str) -> String {
     static DATETIME: OnceLock<Regex> = OnceLock::new();
     static DATE: OnceLock<Regex> = OnceLock::new();

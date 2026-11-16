@@ -1,5 +1,3 @@
-//! Scheduled-job persistence backed by SurrealDB.
-
 use crate::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun,
@@ -49,7 +47,6 @@ struct ScheduledRunRecord {
     detail: Option<String>,
 }
 
-/// SurrealDB implementation for Phoenix's local scheduled-job queue.
 #[derive(Clone)]
 pub struct SurrealScheduledJobRepository {
     engine: SurrealEngine,
@@ -354,9 +351,6 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         now: &str,
         next_run_at: Option<&str>,
     ) -> Result<Option<ClaimedOccurrence>> {
-        // The owner field is immutable after creation. Checking it before opening
-        // the claim transaction keeps the installation worker unscoped while an
-        // API-bound view cannot claim another owner's job.
         if self.owner_id.is_some() && self.get_scheduled_job(job_id).await?.is_none() {
             return Ok(None);
         }

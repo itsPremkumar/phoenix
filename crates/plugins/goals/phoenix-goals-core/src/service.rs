@@ -1,12 +1,3 @@
-//! The `goals.core` service contract and its canonical repository-backed provider.
-//!
-//! One typed seam over Phoenix's two durable goal domains — the work-goal `goal` table
-//! (state machine [`phoenix_core::GoalState`], written through `TaskRepository`) and the
-//! per-thread `goal_loop` continuation loops (written through `GoalRepository`). The
-//! service is a facade: every SurrealQL statement stays in `phoenix-storage-surrealdb`,
-//! and owner scoping is reached through [`GoalsService::scoped_to`] exactly like the
-//! repository contracts beneath it.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -18,22 +9,12 @@ use phoenix_storage_surrealdb::{
     TaskRepository, TaskRoute, TaskRow,
 };
 
-/// The well-known name the canonical provider registers [`GoalsService`] under.
 pub const GOALS_SERVICE: &str = "phoenix.goals.service";
 
-/// The typed `goals.core` contract.
-///
-/// Consumers (API routes, model tools, proactive goal checks, the future
-/// `goals.round-driver`) depend on this trait, never on a concrete repository or store.
-/// Exactly one provider may register it per plugin host.
 #[async_trait]
 pub trait GoalsService: Send + Sync {
-    /// Rebind every operation to one owner, mirroring the repository contracts.
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn GoalsService>;
 
-    // --- Work-goal lifecycle (`goal` table domain; `phoenix_core::GoalState`) ---
-
-    /// Create a draft work goal and record its owner.
     async fn create_goal(
         &self,
         title: &str,
@@ -46,17 +27,12 @@ pub trait GoalsService: Send + Sync {
 
     async fn goals(&self, limit: usize) -> StorageResult<Vec<GoalRow>>;
 
-    /// Apply the `GoalState` transition guard; completing a goal additionally requires a
-    /// clean integrity check, so a goal whose acceptance work is unfinished cannot be
-    /// certified done through this seam.
     async fn transition_goal(&self, id: GoalId, next: GoalState) -> StorageResult<GoalRow>;
 
     async fn goal_tasks(&self, id: GoalId) -> StorageResult<Vec<TaskRow>>;
 
     async fn goal_integrity(&self, id: GoalId) -> StorageResult<GoalIntegrity>;
 
-    /// Persist one validated plan onto a draft/planning goal. Validation of the graph
-    /// itself is the caller's duty, as it is for the repository today.
     async fn apply_plan(
         &self,
         id: GoalId,
@@ -65,8 +41,6 @@ pub trait GoalsService: Send + Sync {
         dependencies: Vec<(phoenix_core::TaskId, Vec<phoenix_core::TaskId>)>,
         routes: Vec<TaskRoute>,
     ) -> StorageResult<()>;
-
-    // --- Thread goal loops (`goal_loop` domain; loop `GoalState`) ---
 
     async fn create_loop(
         &self,
@@ -94,9 +68,6 @@ pub trait GoalsService: Send + Sync {
     async fn loop_turns(&self, goal_id: &str) -> StorageResult<Vec<GoalLoopTurn>>;
 }
 
-/// The canonical provider: delegates every operation to the durable repositories and
-/// records goal ownership on creation. There is exactly one per plugin host; per-owner
-/// views are reached through [`GoalsService::scoped_to`].
 pub struct RepositoryGoalsService {
     owner: String,
     tasks: Arc<dyn TaskRepository>,
@@ -106,10 +77,6 @@ pub struct RepositoryGoalsService {
 }
 
 impl RepositoryGoalsService {
-    /// Assemble the service from the host's already-open durable repositories. The
-    /// ownership repository is optional: when present, created goals are recorded with
-    /// their owner in the cross-cutting ownership ledger, as the host API does today.
-    /// Per-owner instances come from [`GoalsService::scoped_to`].
     pub fn new(
         owner: impl Into<String>,
         tasks: Arc<dyn TaskRepository>,
@@ -147,7 +114,6 @@ impl GoalsService for RepositoryGoalsService {
             self.contracts
                 .as_ref()
                 .map(|contracts| contracts.scoped_to(owner_id)),
-            // The ownership ledger is installation-wide; scoping happens per record.
             self.ownership.clone(),
         )
     }
@@ -177,8 +143,6 @@ impl GoalsService for RepositoryGoalsService {
                 .set_resource_owner(OwnedResource::Goals, &goal.id, &self.owner)
                 .await
             {
-                // Ownership bookkeeping must never fail a goal creation that already
-                // succeeded durably; the host API treats this the same way.
                 tracing::warn!(%error, goal = %goal.id, "failed to record goal ownership");
             }
         }
@@ -205,7 +169,6 @@ impl GoalsService for RepositoryGoalsService {
                 goal.state
             ))
         })?;
-        // The state machine guard rejects illegal transitions before any write.
         current.transition_to(next)?;
         if next == GoalState::Completed {
             let Some(contracts) = &self.contracts else {
@@ -268,7 +231,6 @@ impl GoalsService for RepositoryGoalsService {
         acceptance: &[String],
         max_turns: u32,
     ) -> StorageResult<String> {
-        // `owner_id: None` — the repository this service holds is already owner-scoped.
         self.goals
             .create_goal_loop(thread_id, objective, acceptance, max_turns, None)
             .await

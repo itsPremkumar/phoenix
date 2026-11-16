@@ -1,21 +1,8 @@
-//! Schema migration catalog for the SurrealDB backend.
-//!
-//! This module is intentionally NOT feature-gated and contains no database client code.
-//! It exposes the SurrealQL schema catalog for inspection and tooling. The concrete
-//! backend owns its operational, idempotent `migrate()` implementation; it does not yet
-//! execute this catalog. Keep this distinction explicit until migration execution,
-//! version tracking, and rollback semantics are unified.
-
 use crate::error::Result;
 use crate::storage::SwarmStore;
 
-/// Latest additive Swarm schema revision represented by the current backend setup.
-/// Keep synchronized with the SurrealDB operational migrator.
 pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
-/// A single named schema revision in the inspection catalog.
-///
-/// `up` holds the SurrealQL DDL. [`migrations`] returns the full list.
 #[derive(Debug, Clone)]
 pub struct Migration {
     pub version: u32,
@@ -23,9 +10,6 @@ pub struct Migration {
     pub up: &'static str,
 }
 
-/// The SurrealQL schema catalog (SurrealQL `DEFINE TABLE` / `DEFINE INDEX`),
-/// mirroring every field in `crate::types` (credentials, sessions, leases,
-/// messages, events, notes, proposals).
 pub fn migrations() -> Vec<Migration> {
     vec![
         Migration {
@@ -77,11 +61,6 @@ pub fn migrations() -> Vec<Migration> {
     ]
 }
 
-/// Apply the schema for any [`SwarmStore`].
-///
-/// The trait exposes no raw-SQL primitive, so actual DDL application lives inside each
-/// backend's `migrate()`. This function delegates to that idempotent setup. It does not
-/// yet apply this catalog, track SurrealDB revisions, or offer rollback operations.
 pub async fn run_migrations<S: SwarmStore + ?Sized>(store: &S) -> Result<()> {
     store.migrate().await
 }

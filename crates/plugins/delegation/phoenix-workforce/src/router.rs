@@ -1,7 +1,3 @@
-//! Axum router for `phoenix.workforce.core` plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.workforce.core/v1/*`.
-
 use axum::{
     extract::{Extension, Path, Query, State},
     http::StatusCode,
@@ -53,7 +49,6 @@ struct RoutingDecisionQuery {
     limit: Option<usize>,
 }
 
-/// Add the durable routing-decision surface to the workforce plugin router.
 pub fn create_router_with_routing(
     roster: Arc<WorkforceRoster>,
     repository: Arc<dyn RoutingRepository>,
@@ -67,7 +62,6 @@ pub fn create_router_with_routing(
     )
 }
 
-/// Serialize routing-decision rows for both the plugin route and the compatibility API.
 pub fn routing_decisions_json(decisions: Vec<RoutingDecisionRow>) -> Value {
     json!({
         "data": decisions.into_iter().map(|decision| json!({

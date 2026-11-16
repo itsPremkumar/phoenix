@@ -1,96 +1,45 @@
-//! The trigger registry: where proactive work is allowed to come from.
-//!
-//! The blueprint's trigger taxonomy (T01–T32) is a closed vocabulary of
-//! families, exactly like [`crate::signal::SignalKind`] is a closed vocabulary
-//! of things that happen. A host registers a trigger source against a family;
-//! the registry answers two governance questions before any judgment runs:
-//!
-//! * is this family enabled at all?
-//! * which proposal kinds may judgments derived from this family even carry?
-//!   — the **structural capability binding**: an author declares the bound at
-//!   registration time, and the engine enforces it at judgment time, so no
-//!   event payload, however malicious, can widen what its card may propose.
-//!
-//! Sources themselves are pluggable through [`TriggerSource`]: a cron poller,
-//! a filesystem watcher or a webhook receiver all normalize into signals and
-//! let the rest of the engine stay unchanged.
-
 use serde::{Deserialize, Serialize};
 
 use phoenix_storage_surrealdb::records::proactive::ProposalKind;
 
-/// The closed taxonomy of trigger families (blueprint T01–T32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerFamily {
-    /// T01 — a stored instant arrives.
     Deadline,
-    /// T02 — cron / calendar / interval.
     Schedule,
-    /// T03 — periodic lightweight reconciliation sweep.
     Heartbeat,
-    /// T04 — file create / change / delete.
     Filesystem,
-    /// T05 — commit, branch, tag, diff, merge.
     Git,
-    /// T06 — pipeline / test / lint status.
     Ci,
-    /// T07 — app start, stop, crash, upgrade.
     Lifecycle,
-    /// T08 — CPU / RAM / disk / network thresholds.
     ResourceThreshold,
-    /// T09 — deviation from a learned baseline.
     Anomaly,
-    /// T10 — a task, goal or provider changes state.
     StateTransition,
-    /// T11 — a tool, task or workflow completed.
     Completion,
-    /// T12 — exception, timeout, provider failure.
     Failure,
-    /// T13 — an authenticated external webhook.
     Webhook,
-    /// T14 — an approved message source delivered something.
     Message,
-    /// T15 — project state diverged (stale issues, dependency drift).
     ProjectState,
-    /// T16 — observed state diverged from a goal's desired state.
     GoalDiscrepancy,
-    /// T17 — a prediction says something will be needed.
     PredictedNeed,
-    /// T18 — a required fact is missing.
     MissingKnowledge,
-    /// T19 — a blocked task became runnable.
     DependencyReady,
-    /// T20 — idle capacity exists for optional work.
     ResourceAvailable,
-    /// T21 — a user habit or preference matches the moment.
     Habit,
-    /// T22 — user activity changed (idle, resumed, opened a project).
     UserActivity,
-    /// T23 — an allowlisted external knowledge source updated.
     KnowledgeUpdate,
-    /// T24 — a permission, token or approval is about to expire.
     PolicyExpiry,
-    /// T25 — a failed idempotent task reaches its retry time.
     RetryTimer,
-    /// T26 — a human answered a waiting approval.
     HumanResponse,
-    /// T27 — a specialist agent handed work over.
     AgentHandoff,
-    /// T28 — a quality or cost metric drifted past its gate.
     EvaluationDrift,
-    /// T29 — integrity, permission or sandbox alert.
     Security,
-    /// T30 — data went stale, invalid or missing.
     DataFreshness,
-    /// T31 — an external agent or service became available.
     ExternalAgent,
-    /// T32 — the operator explicitly nudged the engine.
     ManualNudge,
 }
 
 impl TriggerFamily {
-    /// The wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             TriggerFamily::Deadline => "deadline",
@@ -128,7 +77,6 @@ impl TriggerFamily {
         }
     }
 
-    /// Parse the wire name, refusing everything else.
     pub fn parse(value: &str) -> Option<TriggerFamily> {
         const ALL: [TriggerFamily; 32] = [
             TriggerFamily::Deadline,
@@ -167,11 +115,6 @@ impl TriggerFamily {
         ALL.into_iter().find(|family| family.as_str() == value)
     }
 
-    /// The default proposal kinds a family's judgments may carry. The set is
-    /// the binding an author gets unless they narrow it at registration.
-    ///
-    /// Security and failure families never earn autonomous execution through a
-    /// card: their proposals stop at "prepare and ask".
     pub fn default_allowed_proposals(self) -> &'static [ProposalKind] {
         match self {
             TriggerFamily::Deadline
@@ -220,27 +163,16 @@ impl TriggerFamily {
     }
 }
 
-/// One registered trigger: a family bound to its allowed proposals at
-/// author time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriggerRegistration {
-    /// Stable id, e.g. `cron-hourly`.
     pub id: String,
-    /// The family this trigger belongs to.
     pub family: TriggerFamily,
-    /// What it watches for, one line.
     pub description: String,
-    /// The structural capability binding: proposal kinds judgments from this
-    /// trigger may carry, narrowed from the family defaults at author time.
     pub allowed_proposal_kinds: Vec<ProposalKind>,
-    /// Whether the trigger is enabled.
     pub enabled: bool,
 }
 
 impl TriggerRegistration {
-    /// Register a trigger with the family's default proposal binding,
-    /// narrowed to `requested` — requesting a kind the family never allows is
-    /// refused at registration, not silently dropped.
     pub fn new(
         id: impl Into<String>,
         family: TriggerFamily,
@@ -267,36 +199,27 @@ impl TriggerRegistration {
         })
     }
 
-    /// The binding test the engine runs before a card carries a proposal.
     pub fn allows(&self, kind: ProposalKind) -> bool {
         self.enabled && self.allowed_proposal_kinds.contains(&kind)
     }
 }
 
-/// A pluggable source of signals. The engine polls; the source normalizes.
 pub trait TriggerSource: Send + Sync {
-    /// The registration describing this source's binding.
     fn registration(&self) -> &TriggerRegistration;
 
-    /// Poll for due signals. `now` is supplied so sources never need their own
-    /// clock; a source returns only signals it is willing to stand behind.
     fn poll(&mut self, now: chrono::DateTime<chrono::Utc>) -> Vec<crate::signal::Signal>;
 }
 
-/// The registry: every trigger the engine may hear from, and their bindings.
 #[derive(Debug, Clone, Default)]
 pub struct TriggerRegistry {
     registrations: Vec<TriggerRegistration>,
 }
 
 impl TriggerRegistry {
-    /// An empty registry.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register a trigger. Duplicate ids are refused — a binding that can be
-    /// silently replaced is a binding that can be silently widened.
     pub fn register(&mut self, registration: TriggerRegistration) -> Result<(), String> {
         if self
             .registrations
@@ -312,7 +235,6 @@ impl TriggerRegistry {
         Ok(())
     }
 
-    /// Unregister by id; returns whether anything was removed.
     pub fn unregister(&mut self, id: &str) -> bool {
         let before = self.registrations.len();
         self.registrations
@@ -320,7 +242,6 @@ impl TriggerRegistry {
         before != self.registrations.len()
     }
 
-    /// Enable or disable a trigger by id.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> bool {
         match self
             .registrations
@@ -335,15 +256,12 @@ impl TriggerRegistry {
         }
     }
 
-    /// Whether a trigger is registered and enabled.
     pub fn is_enabled(&self, id: &str) -> bool {
         self.registrations
             .iter()
             .any(|registration| registration.id == id && registration.enabled)
     }
 
-    /// The structural test: may a judgment derived from trigger `id` carry
-    /// `kind`? An unknown or disabled trigger allows nothing.
     pub fn allows(&self, id: &str, kind: ProposalKind) -> bool {
         self.registrations
             .iter()
@@ -352,17 +270,14 @@ impl TriggerRegistry {
             .unwrap_or(false)
     }
 
-    /// The registrations, in registration order.
     pub fn registrations(&self) -> &[TriggerRegistration] {
         &self.registrations
     }
 
-    /// How many triggers are registered.
     pub fn len(&self) -> usize {
         self.registrations.len()
     }
 
-    /// Whether nothing is registered.
     pub fn is_empty(&self) -> bool {
         self.registrations.is_empty()
     }

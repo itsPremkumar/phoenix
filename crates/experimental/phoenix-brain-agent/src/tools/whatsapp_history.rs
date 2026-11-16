@@ -1,11 +1,3 @@
-//! WhatsApp History Search Tool
-//!
-//! Read-only retrieval over the bounded history store (#1525): rows captured
-//! from offline-sync / PDO-recovered frames plus live-captured messages, all
-//! in the shared `channel_messages` table. The decision doc grants the agent
-//! no write surface — import requests fire from the connect path when the
-//! owner opts a chat in via config, never from here.
-
 use super::error::Result;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolHints, ToolResult};
 use crate::shim::channels::whatsapp::history::clamp_search;
@@ -14,7 +6,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-/// Read-only search over one WhatsApp chat's stored history.
 pub struct WhatsAppHistoryTool {
     repo: ChannelMessageRepository,
 }

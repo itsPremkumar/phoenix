@@ -1,39 +1,23 @@
-//! Candidates: the alternative instructions an optimisation run produces.
-//!
-//! A candidate is *text*, never code. It carries the score it earned, the constraints it
-//! satisfied, the candidate it was derived from and the reason it was rejected, so the history
-//! of a run is reconstructable from the registry alone.
-
 use serde::{Deserialize, Serialize};
 
 use crate::config::TargetKind;
 use crate::constraints::ConstraintResult;
 use crate::fitness::FitnessScore;
 
-/// The lifecycle of a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CandidateState {
-    /// Proposed but not yet evaluated.
     Proposed,
-    /// Evaluated and valid.
     Evaluated,
-    /// Rejected: a constraint failed, or it regressed against the baseline.
     Rejected,
-    /// The best candidate so far.
     Selected,
-    /// Approved for promotion.
     Approved,
-    /// Live in production.
     Promoted,
-    /// Superseded by a later promotion.
     Superseded,
-    /// Restored after a rollback.
     RolledBack,
 }
 
 impl CandidateState {
-    /// The stable wire name.
     pub fn as_str(&self) -> &'static str {
         match self {
             CandidateState::Proposed => "proposed",
@@ -47,7 +31,6 @@ impl CandidateState {
         }
     }
 
-    /// Parse a state name.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "proposed" => Some(CandidateState::Proposed),
@@ -63,44 +46,29 @@ impl CandidateState {
     }
 }
 
-/// One candidate version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
-    /// The candidate's identifier.
     pub id: String,
-    /// The experiment that produced it.
     pub experiment_id: String,
-    /// The iteration that produced it.
     pub iteration: usize,
-    /// The kind of artifact it is.
     pub target_kind: TargetKind,
-    /// The artifact's name.
     pub target_name: String,
-    /// The candidate's text.
     pub body: String,
-    /// The candidate it was derived from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
-    /// The score it earned.
     pub score: Option<FitnessScore>,
-    /// The composite score, kept separately so a comparison does not need the whole score.
     #[serde(default)]
     pub composite: Option<f64>,
-    /// The constraints it satisfied or failed.
     #[serde(default)]
     pub constraints: Vec<ConstraintResult>,
-    /// Its lifecycle state.
     pub state: CandidateState,
-    /// Why it was rejected, if it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejection_reason: Option<String>,
-    /// The reflection that produced it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
 }
 
 impl Candidate {
-    /// Build a proposed candidate.
     pub fn proposed(
         id: impl Into<String>,
         experiment_id: impl Into<String>,
@@ -126,17 +94,14 @@ impl Candidate {
         }
     }
 
-    /// Whether the candidate is valid: every constraint passed.
     pub fn is_valid(&self) -> bool {
         self.constraints.iter().all(|constraint| constraint.passed)
     }
 
-    /// The composite score, or zero when the candidate was never evaluated.
     pub fn score(&self) -> f64 {
         self.composite.unwrap_or(0.0)
     }
 
-    /// A one-line description used in the run report.
     pub fn summary(&self) -> String {
         format!(
             "candidate {} (iteration {}, score {:.3}, {})",
@@ -148,10 +113,6 @@ impl Candidate {
     }
 }
 
-/// Compares candidates and selects the best.
-///
-/// Selection is by composite score, with a tie broken by the candidate that was produced
-/// earlier — the first candidate wins a tie, so a run is reproducible.
 pub fn select_best(candidates: &[Candidate]) -> Option<&Candidate> {
     candidates
         .iter()
@@ -160,17 +121,10 @@ pub fn select_best(candidates: &[Candidate]) -> Option<&Candidate> {
             left.score()
                 .partial_cmp(&right.score())
                 .unwrap_or(std::cmp::Ordering::Equal)
-                // `max_by` returns the *last* maximum, so the comparison is reversed to keep the
-                // earliest candidate on a tie.
                 .then_with(|| right.iteration.cmp(&left.iteration))
         })
 }
 
-/// Selects a Pareto front over several objectives.
-///
-/// A candidate is on the front when no other candidate is at least as good on every objective
-/// and strictly better on one. This is the multi-objective selection the reference describes
-/// for GEPA; Phoenix exposes the same rule over the fitness dimensions.
 pub fn pareto_front(candidates: &[Candidate]) -> Vec<&Candidate> {
     let objectives = |candidate: &Candidate| {
         let score = candidate.score.as_ref();

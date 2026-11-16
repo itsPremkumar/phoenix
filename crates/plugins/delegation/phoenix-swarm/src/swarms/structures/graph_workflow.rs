@@ -1,9 +1,3 @@
-//! `GraphWorkflow` (`swarms/structs/graph_workflow.py` port, core semantics):
-//! typed nodes (agents) wired by directed edges; compilation validates DAG-ness
-//! and precomputes topological layers; execution runs each layer concurrently,
-//! every node receiving its predecessors' outputs as typed context, with
-//! multi-loop refinement seeding entry points from the previous iteration.
-
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::conversation::Conversation;
 use crate::swarms::error::{Result, SwarmsError};
@@ -24,14 +18,12 @@ const ITERATION_INSTRUCTION: &str =
     "Instructions: This is iteration {n} of the workflow. Review the outputs from the \
 previous iteration above. Refine, correct, or expand the analysis where needed.";
 
-/// A workflow node wrapping one agent.
 #[derive(Clone)]
 pub struct GraphNode {
     pub id: String,
     pub agent: Arc<SwarmAgent>,
 }
 
-/// DAG workflow over agents.
 pub struct GraphWorkflow {
     ctx: SwarmContext,
     name: String,
@@ -65,7 +57,6 @@ impl GraphWorkflow {
         }
     }
 
-    /// Add an agent node (deduplicated by agent name).
     pub fn add_node(&mut self, agent: Arc<SwarmAgent>) -> &mut Self {
         if !self.nodes.iter().any(|n| n.agent.name == agent.name) {
             self.nodes.push(GraphNode {
@@ -76,7 +67,6 @@ impl GraphWorkflow {
         self
     }
 
-    /// Add a directed edge source → target.
     pub fn add_edge(&mut self, source: &str, target: &str) -> Result<&mut Self> {
         if !self.nodes.iter().any(|n| n.id == source) {
             return Err(SwarmsError::invalid(format!("unknown node '{source}'")));
@@ -91,7 +81,6 @@ impl GraphWorkflow {
         Ok(self)
     }
 
-    /// Convenience: a full mesh between two layers (`add_parallel_chain`).
     pub fn add_parallel_chain(&mut self, sources: &[&str], targets: &[&str]) -> Result<&mut Self> {
         for source in sources {
             for target in targets {
@@ -109,8 +98,6 @@ impl GraphWorkflow {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    /// Validate DAG-ness and compute topological layers (Kahn), cached in
-    /// `compiled` (`compile()`).
     pub fn compile(&self) -> Result<Vec<Vec<String>>> {
         if let Some(layers) = self.compiled.read().as_ref() {
             return Ok(layers.clone());
@@ -173,7 +160,6 @@ impl GraphWorkflow {
             .collect()
     }
 
-    /// Build the node prompt from the task, predecessor outputs, and loop state.
     fn build_prompt(
         &self,
         id: &str,

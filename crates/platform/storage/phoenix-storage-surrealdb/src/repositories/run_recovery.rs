@@ -1,5 +1,3 @@
-//! SurrealDB adapter for persistent run recovery.
-
 use crate::run_recovery::{
     is_valid_resolution, validate_ambiguous, validate_checkpoint, AmbiguousOutcome, RecoveryStatus,
     RunRecovery, RunRecoveryRepository,

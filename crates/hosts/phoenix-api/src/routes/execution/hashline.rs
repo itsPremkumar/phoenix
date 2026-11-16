@@ -1,9 +1,3 @@
-//! The hashline editing routes.
-//!
-//! A line is addressed by the hash of its content, so an edit lands on exactly that
-//! line or on nothing at all. The routes are workspace-scoped: a path that leaves the
-//! workspace is refused before anything is read.
-
 use std::path::{Component, Path, PathBuf};
 
 use axum::extract::State;
@@ -17,54 +11,37 @@ use serde_json::json;
 
 use crate::AppState;
 
-/// The largest file the routes will read.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 
-/// The hashline routes.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/hashline/read", post(read_lines))
         .route("/api/hashline/edit", post(edit_lines))
 }
 
-/// The body of a read.
 #[derive(Debug, Deserialize)]
 pub struct ReadRequest {
-    /// The path, relative to the workspace root.
     pub path: String,
 }
 
-/// One edit in the body of an edit.
 #[derive(Debug, Deserialize)]
 pub struct EditBody {
-    /// The anchor of the line to replace: `line:12` or `hash:3f9a2b71`.
     pub anchor: String,
-    /// The text the line becomes.
     pub replacement: String,
 }
 
-/// The body of an edit.
 #[derive(Debug, Deserialize)]
 pub struct EditRequest {
-    /// The path, relative to the workspace root.
     pub path: String,
-    /// The edits.
     pub edits: Vec<EditBody>,
 }
 
-/// Resolve a path inside the workspace.
-///
-/// The path is relative and may not climb out. The check is on the resolved path, not
-/// on the text of the path, so `a/../../b` cannot escape.
 fn resolve(root: &Path, raw: &str) -> Result<PathBuf, String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Err("the path is empty".into());
     }
     let candidate = Path::new(raw);
-    // A path that names a root is refused even where the platform calls it relative:
-    // `/etc/passwd` is absolute on one system and root-relative on another, and a
-    // caller that means an absolute path should be told so.
     if candidate.is_absolute() || raw.starts_with('/') || raw.starts_with('\\') {
         return Err("the path must be relative to the workspace root".into());
     }
@@ -77,7 +54,6 @@ fn resolve(root: &Path, raw: &str) -> Result<PathBuf, String> {
     Ok(root.join(candidate))
 }
 
-/// Read the file's lines with their hashes.
 async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>) -> Response {
     let Some(root) = state.config.security.workspace_roots.first().cloned() else {
         return crate::api_error(
@@ -118,7 +94,6 @@ async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>
     .into_response()
 }
 
-/// Replace lines by their anchors.
 async fn edit_lines(State(state): State<AppState>, Json(body): Json<EditRequest>) -> Response {
     let Some(root) = state.config.security.workspace_roots.first().cloned() else {
         return crate::api_error(

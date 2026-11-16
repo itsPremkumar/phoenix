@@ -1,27 +1,12 @@
-//! Signals: obligations noticed in conversation, waiting to be triaged.
-//!
-//! A signal is not a commitment. It is the *observation* that something might be an
-//! obligation. The triage routine turns signals into commitments, parked ideas, durable
-//! intelligence, or dismissals. Keeping the two apart is what stops an agent from
-//! manufacturing obligations out of every passing remark.
-//!
-//! The immediacy tier decides when the signal must surface, and it is deliberately
-//! conservative: a signal only becomes `Realtime` when the cost of waiting is a
-//! production incident.
-
 use serde::{Deserialize, Serialize};
 
 use crate::frontmatter::Document;
 
-/// How soon a signal has to reach somebody.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignalImmediacy {
-    /// A production incident. Tell somebody now.
     Realtime,
-    /// An urgent, named request. Tell somebody at the next natural pause.
     Prompt,
-    /// Everything else. Batch it.
     Batch,
 }
 
@@ -43,17 +28,12 @@ impl SignalImmediacy {
     }
 }
 
-/// Where a triaged signal goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignalDestination {
-    /// It became a tracked commitment.
     Commitment,
-    /// It was parked for later.
     ParkedIdea,
-    /// It became durable intelligence.
     Intelligence,
-    /// It was not an obligation.
     Dismissed,
 }
 
@@ -77,7 +57,6 @@ impl SignalDestination {
     }
 }
 
-/// What kind of obligation a signal looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObligationType {
@@ -110,19 +89,14 @@ impl ObligationType {
     }
 }
 
-/// An obligation observed in conversation, awaiting triage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signal {
-    /// A stable identifier for the signal.
     pub id: String,
-    /// A one-line statement of what was noticed.
     pub subject: String,
-    /// The detail behind the subject.
     pub detail: String,
     pub immediacy: SignalImmediacy,
     pub destination: SignalDestination,
     pub obligation_type: ObligationType,
-    /// Where the signal came from: a thread id, a channel, a file.
     pub source: Option<String>,
     pub created_at: String,
 }
@@ -145,7 +119,6 @@ impl Signal {
         }
     }
 
-    /// Whether the signal needs to reach somebody before the next batch.
     pub fn is_urgent(&self) -> bool {
         matches!(
             self.immediacy,

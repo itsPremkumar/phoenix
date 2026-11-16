@@ -1,22 +1,13 @@
-//! Headless e2e for the in-app mouse selection surface (TS
-//! `handleFullscreenInput`): a press-drag-release over transcript rows
-//! copies the spanned text (recorded `copies` stand in for the OSC 52
-//! write); a dock press starts a frame selection; a plain click copies nothing.
 #![cfg(unix)]
-// Casts: structurally bounded terminal-layout arithmetic; guarded conversions add panic paths.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-// Render routes are flat tables (one arm per route); splitting adds indirection.
 #![allow(clippy::too_many_lines)]
-// Widget state structs carry independent flag bits.
 #![allow(clippy::struct_excessive_bools, clippy::fn_params_excessive_bools)]
-// Futures are bounded by the surface's lifetime; boxing adds a steady-state allocation.
 #![allow(clippy::large_futures)]
-// The wrappers preserve a uniform Result-returning API surface.
 #![allow(clippy::unnecessary_wraps)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -24,8 +15,6 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-/// Mouse tracking is process-global state, so the headless runs serialize (each asserts on the
-/// tracking-active branch it drives).
 static RUN_LOCK: Mutex<()> = Mutex::new(());
 
 fn run_lock() -> MutexGuard<'static, ()> {
@@ -41,8 +30,6 @@ use phoenix_agent_terminal_ui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The SGR reports a real terminal sends with ?1002+?1006 tracking active: a left press, a left
-/// drag (button 0 + the motion bit 32), and a release.
 fn press(col: usize, row: usize) -> String {
     format!("\x1b[<0;{col};{row}M")
 }
@@ -179,8 +166,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
     writer.flush().expect("flush mock frame");
 }
 
-/// The slim attach result: 40 alternating one-row messages — the transcript is far taller than the
-/// 30-row frame.
 fn attach_data(id: &str) -> Value {
     let messages: Vec<Value> = (0..40)
         .map(|index| {
@@ -264,8 +249,6 @@ fn options(socket: PathBuf, fullscreen_mouse: bool) -> InteractiveOptions {
     }
 }
 
-/// Run the headless plan and return the captured frames and selection copies. Holds the run lock:
-/// mouse tracking is process-global.
 fn run_plan(steps: Vec<HeadlessStep>, fullscreen_mouse: bool) -> (Vec<String>, Vec<String>) {
     let _guard = run_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -292,7 +275,6 @@ fn run_plan(steps: Vec<HeadlessStep>, fullscreen_mouse: bool) -> (Vec<String>, V
     (outcome.frames, outcome.copies)
 }
 
-/// The last frame holding a needle and its (row, column) — the coordinates a press targets.
 fn locate<'a>(frames: &'a [String], needle: &str) -> Option<(usize, usize, usize, &'a str)> {
     frames
         .iter()
@@ -306,9 +288,6 @@ fn locate<'a>(frames: &'a [String], needle: &str) -> Option<(usize, usize, usize
         .next_back()
 }
 
-/// The transcript window at the top after `ScrollTop`: the first user message's text sits at
-/// row 2, its spacer rows at 3-4, the first assistant answer at row 5 (the geometry is asserted,
-/// not assumed, before each drag).
 fn top_layout() -> (usize, usize, usize, usize, usize, usize) {
     let probe = run_plan(vec![HeadlessStep::ScrollTop], true).0;
     let (_, row0, col0, _) = locate(&probe, "row 0").expect("row 0 rendered at the top");
@@ -328,7 +307,6 @@ fn press_drag_release_copies_the_spanned_transcript_text() {
         "the first user message renders at 2:2"
     );
     let steps = vec![
-        // The located press targets are valid only while the view sits at the transcript top.
         HeadlessStep::ScrollTop,
         HeadlessStep::Mouse(press(col0 + 1, row0 + 1)),
         HeadlessStep::Mouse(drag(col0 + 6, row0 + 1)),
@@ -338,8 +316,6 @@ fn press_drag_release_copies_the_spanned_transcript_text() {
     assert_eq!(copies, vec!["row 0".to_string()], "the dragged text copied");
 }
 
-/// A drag spanning rows copies each row's slice — the anchor's row from the anchor column, the
-/// spacer rows as empty lines, the head's row up to the head column (TS `extractSelectionText`).
 #[test]
 fn multi_row_drag_copies_each_line() {
     let (row0, col0, answer_row, answer_col, ..) = top_layout();
@@ -349,15 +325,12 @@ fn multi_row_drag_copies_each_line() {
         "two spacer rows sit between the messages"
     );
     let steps = vec![
-        // The located press targets are valid only while the view sits at the transcript top.
         HeadlessStep::ScrollTop,
         HeadlessStep::Mouse(press(col0 + 1, row0 + 1)),
         HeadlessStep::Mouse(drag(answer_col + 8, answer_row + 1)),
         HeadlessStep::Mouse(release(answer_col + 8, answer_row + 1)),
     ];
     let (_, copies) = run_plan(steps, true);
-    // `  row 0` from column 2; two blank spacer rows; ` answer 1` up to column 8 — the leading pad
-    // is TS-faithful (only the trailing side trims).
     assert_eq!(
         copies,
         vec!["row 0\n\n\n answer".to_string()],
@@ -365,12 +338,10 @@ fn multi_row_drag_copies_each_line() {
     );
 }
 
-/// TS: the anchor and head coincide, so the release takes the clear branch.
 #[test]
 fn click_without_drag_copies_nothing() {
     let (row0, col0, ..) = top_layout();
     let steps = vec![
-        // The located press targets are valid only while the view sits at the transcript top.
         HeadlessStep::ScrollTop,
         HeadlessStep::Mouse(press(col0 + 1, row0 + 1)),
         HeadlessStep::Mouse(release(col0 + 1, row0 + 1)),
@@ -379,20 +350,15 @@ fn click_without_drag_copies_nothing() {
     assert!(copies.is_empty(), "a click never copies: {copies:?}");
 }
 
-/// A press on the dock starts a frame selection over the row's visible span (TS
-/// `beginFrameSelection`).
 #[test]
 fn dock_press_drag_copies_the_frame_region() {
     let (_, _, _, _, ctx_row, ctx_col) = top_layout();
-    // The right-aligned detail label (operator directive 2026-09-28: "Collapsed mode (Ctrl+O to
-    // expand)", 2 columns longer than the details label) renders at 23:66.
     assert_eq!(
         (ctx_row, ctx_col),
         (23, 66),
         "the context row renders at 23:66"
     );
     let steps = vec![
-        // The located press targets are valid only while the view sits at the transcript top.
         HeadlessStep::ScrollTop,
         HeadlessStep::Mouse(press(ctx_col + 1, ctx_row + 1)),
         HeadlessStep::Mouse(drag(ctx_col + 7, ctx_row + 1)),
@@ -406,7 +372,6 @@ fn dock_press_drag_copies_the_frame_region() {
 fn selection_reports_are_consumed_when_tracking_is_disabled() {
     let (row0, col0, ..) = top_layout();
     let steps = vec![
-        // The located press targets are valid only while the view sits at the transcript top.
         HeadlessStep::ScrollTop,
         HeadlessStep::Mouse(press(col0 + 1, row0 + 1)),
         HeadlessStep::Mouse(drag(col0 + 6, row0 + 1)),

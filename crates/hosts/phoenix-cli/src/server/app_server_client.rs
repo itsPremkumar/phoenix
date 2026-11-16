@@ -1,9 +1,3 @@
-//! The app-server protocol types and a small client.
-//!
-//! The protocol is newline-delimited JSON-RPC 2.0 over stdio. This module holds the
-//! request/response shapes and a client that speaks them, so an editor integration can
-//! drive Phoenix without hand-rolling the transport.
-
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -11,7 +5,6 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A request the client sends to the app server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
     pub jsonrpc: String,
@@ -32,7 +25,6 @@ impl Request {
     }
 }
 
-/// A response the app server sends to the client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Response {
     pub jsonrpc: String,
@@ -43,14 +35,12 @@ pub struct Response {
     pub error: Option<ErrorBody>,
 }
 
-/// The error body of a JSON-RPC response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub code: i32,
     pub message: String,
 }
 
-/// A notification the app server sends without being asked.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Notification {
     pub jsonrpc: String,
@@ -59,7 +49,6 @@ pub struct Notification {
     pub params: Option<Value>,
 }
 
-/// A client for the app-server protocol.
 pub struct AppServerClient {
     child: Child,
     stdin: ChildStdin,
@@ -68,12 +57,10 @@ pub struct AppServerClient {
 }
 
 impl AppServerClient {
-    /// Start `phoenix app-server` and connect to it.
     pub fn start() -> Result<Self> {
         Self::start_with("phoenix", &["app-server".to_string()])
     }
 
-    /// Start the app server with an explicit command.
     pub fn start_with(command: &str, args: &[String]) -> Result<Self> {
         let mut child = Command::new(command)
             .args(args)
@@ -92,7 +79,6 @@ impl AppServerClient {
         })
     }
 
-    /// Send a request and wait for its response.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.next_id += 1;
         let request = Request::new(self.next_id, method, params);
@@ -107,7 +93,6 @@ impl AppServerClient {
                 bail!("the app server closed the connection");
             }
             let value: Value = serde_json::from_str(line.trim())?;
-            // A notification has no id; keep reading until the response arrives.
             if value.get("id").is_none() {
                 continue;
             }
@@ -119,7 +104,6 @@ impl AppServerClient {
         }
     }
 
-    /// Read the next notification, if the server sent one.
     pub fn next_notification(&mut self) -> Result<Option<Notification>> {
         let mut line = String::new();
         let read = self.stdout.read_line(&mut line)?;
@@ -133,7 +117,6 @@ impl AppServerClient {
         Ok(serde_json::from_value(value).ok())
     }
 
-    /// Create a conversation and return its thread id.
     pub fn new_conversation(&mut self, title: &str) -> Result<String> {
         let result = self.call("newConversation", json!({ "title": title }))?;
         result["threadId"]
@@ -142,7 +125,6 @@ impl AppServerClient {
             .context("the app server did not return a thread id")
     }
 
-    /// Send a user turn and return the server's answer.
     pub fn send_user_turn(&mut self, thread_id: &str, text: &str) -> Result<Value> {
         self.call(
             "sendUserTurn",
@@ -150,7 +132,6 @@ impl AppServerClient {
         )
     }
 
-    /// Ask the server to interrupt the active turn.
     pub fn interrupt(&mut self, thread_id: &str) -> Result<Value> {
         self.call("interrupt", json!({ "threadId": thread_id }))
     }

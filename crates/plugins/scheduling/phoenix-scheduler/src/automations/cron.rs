@@ -1,31 +1,5 @@
-//! A self-contained cron expression parser and scheduler.
-//!
-//! The grammar follows the classic Vixie cron with the two extensions Phoenix needs:
-//!
-//! * **5 fields** — `minute hour day-of-month month day-of-week`
-//! * **6 fields** — `second minute hour day-of-month month day-of-week`
-//!
-//! Each field accepts `*`, a literal, a `a-b` range, a `a,b,c` list, a `*/n` step, an
-//! `a-b/n` step and a `a/n` step (which means "from `a` to the field maximum, every `n`").
-//! Month and day names (`jan`..`dec`, `sun`..`sat`) are accepted, case-insensitively.
-//!
-//! Two day-matching rules are implemented, because they are the ones operators get wrong:
-//!
-//! * **Vixie `OR` semantics** — when *both* the day-of-month and the day-of-week fields are
-//!   restricted, a day matches when *either* field matches. `0 9 15 * 1` therefore fires on
-//!   the 15th *and* on every Monday, not only on Mondays that are also the 15th.
-//! * **The `+` modifier** — a `+` prefix on the day-of-week field switches to `AND` semantics.
-//!   `0 9 15 * +1` fires only on Mondays that are also the 15th.
-//!
-//! `L` is accepted in the day-of-month field and means "the last day of the month".
-//!
-//! Phoenix evaluates every expression in **UTC**. It ships no IANA time-zone database, so a
-//! local-time schedule is the caller's job: the CLI accepts an explicit UTC offset and
-//! converts it, rather than pretending to know `America/New_York`.
-
 use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike, Utc};
 
-/// Errors raised while parsing a cron expression.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CronError {
     #[error("a cron expression needs 5 or 6 fields, found {0}")]
@@ -40,7 +14,6 @@ pub enum CronError {
     Unreachable(String),
 }
 
-/// The set of accepted values for one cron field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FieldSet {
     bits: u64,
@@ -69,7 +42,6 @@ impl FieldSet {
         self.bits == 0
     }
 
-    /// The smallest value in the set, used to jump straight to the next candidate.
     #[allow(dead_code)]
     fn lowest(&self) -> Option<u32> {
         if self.bits == 0 {
@@ -80,10 +52,8 @@ impl FieldSet {
     }
 }
 
-/// A parsed cron expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CronExpr {
-    /// The original expression, kept for round-tripping and error messages.
     pub source: String,
     seconds: FieldSet,
     minutes: FieldSet,
@@ -91,13 +61,9 @@ pub struct CronExpr {
     days: FieldSet,
     months: FieldSet,
     weekdays: FieldSet,
-    /// True when the day-of-month field was not `*`.
     dom_restricted: bool,
-    /// True when the day-of-week field was not `*`.
     dow_restricted: bool,
-    /// True when the day-of-week field carried the `+` (AND) modifier.
     dow_and: bool,
-    /// True when the day-of-month field used the `L` (last day) marker.
     last_day_of_month: bool,
 }
 
@@ -106,14 +72,9 @@ const MONTH_NAMES: [&str; 12] = [
 ];
 const WEEKDAY_NAMES: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-/// The maximum number of days the forward search will consider before giving up.
-///
-/// A cron expression that cannot fire within five years is treated as unreachable rather
-/// than searched forever.
 const SEARCH_HORIZON_DAYS: i64 = 366 * 5;
 
 impl CronExpr {
-    /// Parse a 5- or 6-field cron expression.
     pub fn parse(expression: &str) -> Result<Self, CronError> {
         let source = expression.trim();
         if source.is_empty() {
@@ -167,11 +128,7 @@ impl CronExpr {
         Ok(expr)
     }
 
-    /// The next occurrence strictly after `after`, in UTC.
-    ///
-    /// Returns `None` when the expression has no occurrence within the search horizon.
     pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        // Start at the next whole second after `after`.
         let mut candidate = after.with_nanosecond(0)? + Duration::seconds(1);
         let limit = after + Duration::days(SEARCH_HORIZON_DAYS);
 
@@ -205,10 +162,6 @@ impl CronExpr {
         None
     }
 
-    /// The most recent occurrence at or before `at`, in UTC.
-    ///
-    /// The search walks backwards one period at a time. Every step must land on a strictly
-    /// earlier instant, or the walk would never terminate.
     pub fn previous_at_or_before(&self, at: DateTime<Utc>) -> Option<DateTime<Utc>> {
         let mut candidate = at.with_nanosecond(0)?;
         let limit = at - Duration::days(SEARCH_HORIZON_DAYS);
@@ -242,7 +195,6 @@ impl CronExpr {
         None
     }
 
-    /// Does this expression fire at the given instant?
     pub fn matches(&self, at: DateTime<Utc>) -> bool {
         self.months.contains(at.month())
             && self.day_matches(at)
@@ -275,7 +227,6 @@ fn is_wildcard(field: &str) -> bool {
     field == "*" || field == "?" || field == "+*"
 }
 
-/// Parse one numeric field.
 fn parse_field(
     name: &'static str,
     field: &str,
@@ -321,8 +272,6 @@ fn parse_field(
             )
         } else {
             let value = parse_value(name, range_part, min, max, names)?;
-            // A bare value is exactly that value. `a/n` is different: it means "from `a` to
-            // the field maximum, every `n`".
             if step == 1 {
                 (value, value)
             } else {
@@ -392,7 +341,6 @@ fn parse_value(
 fn parse_day_of_month(field: &str) -> Result<(FieldSet, bool), CronError> {
     let trimmed = field.trim();
     if trimmed.eq_ignore_ascii_case("l") {
-        // The `L` marker is tracked separately; the day-number set stays empty.
         return Ok((FieldSet::empty(), true));
     }
     if trimmed
@@ -412,7 +360,6 @@ fn parse_weekday(field: &str) -> Result<FieldSet, CronError> {
     let trimmed = field.trim();
     let body = trimmed.strip_prefix('+').unwrap_or(trimmed);
     let mut set = parse_field("day-of-week", body, 0, 7, &WEEKDAY_NAMES)?;
-    // Sunday is both 0 and 7 in cron. Collapse 7 onto 0 so a single lookup answers both.
     if set.contains(7) {
         set.insert(0);
         set.bits &= !(1u64 << 7);
@@ -529,17 +476,8 @@ fn end_of_previous_minute(at: DateTime<Utc>) -> DateTime<Utc> {
     }
 }
 
-/// The default stagger window applied to recurring top-of-hour cron schedules.
-///
-/// Many operators schedule their work for the top of the hour. Without a stagger, every
-/// one of those jobs fires at the same second and the provider sees a spike.
 pub const DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS: u64 = 300;
 
-/// Does the expression fire at the top of every hour?
-///
-/// A five-field expression is top-of-hour when the minute field is `0` and the hour field is
-/// a wildcard (or a list of wildcards). A six-field expression must also pin the seconds to
-/// `0`.
 pub fn is_recurring_top_of_hour(expr: &str) -> bool {
     let fields: Vec<&str> = expr.split_whitespace().collect();
     let (second, minute, hour) = match fields.len() {
@@ -558,9 +496,6 @@ pub fn is_recurring_top_of_hour(expr: &str) -> bool {
     is_wildcard_hour(hour)
 }
 
-/// Does the hour field name every hour?
-///
-/// `*`, `*/2` and `*, 9` all name every hour; `9` and `9-17` do not.
 fn is_wildcard_hour(field: &str) -> bool {
     let mut parts = field.split(',');
     let mut any = false;
@@ -651,29 +586,22 @@ mod tests {
 
     #[test]
     fn day_of_month_and_day_of_week_use_or_semantics() {
-        // The 15th of the month *or* any Monday.
         let expr = CronExpr::parse("0 9 15 * 1").unwrap();
-        // 2026-03-02 is a Monday.
         assert_eq!(
             expr.next_after(at("2026-03-01T00:00:00Z")),
             Some(at("2026-03-02T09:00:00Z"))
         );
-        // The next Monday after that is 2026-03-09, and it comes before the 15th.
         assert_eq!(
             expr.next_after(at("2026-03-02T09:00:00Z")),
             Some(at("2026-03-09T09:00:00Z"))
         );
-        // The 15th matches too, even though it is a Sunday.
         assert!(expr.matches(at("2026-03-15T09:00:00Z")));
-        // A Tuesday that is not the 15th matches neither field.
         assert!(!expr.matches(at("2026-03-17T09:00:00Z")));
     }
 
     #[test]
     fn the_plus_modifier_switches_to_and_semantics() {
-        // Only Mondays that are also the 15th.
         let expr = CronExpr::parse("0 9 15 * +1").unwrap();
-        // 2026-06-15 is a Monday.
         assert_eq!(
             expr.next_after(at("2026-06-01T00:00:00Z")),
             Some(at("2026-06-15T09:00:00Z"))
@@ -684,7 +612,6 @@ mod tests {
     fn sunday_is_accepted_as_zero_and_seven() {
         let zero = CronExpr::parse("0 0 * * 0").unwrap();
         let seven = CronExpr::parse("0 0 * * 7").unwrap();
-        // 2026-03-01 is a Sunday.
         assert_eq!(
             zero.next_after(at("2026-02-28T00:00:00Z")),
             Some(at("2026-03-01T00:00:00Z"))
@@ -753,7 +680,6 @@ mod tests {
 
     #[test]
     fn an_unreachable_expression_returns_none() {
-        // 30 February never happens.
         let expr = CronExpr::parse("0 0 30 2 *").unwrap();
         assert_eq!(expr.next_after(at("2026-01-01T00:00:00Z")), None);
     }

@@ -1,7 +1,3 @@
-//! List Directory Tool
-//!
-//! List contents of directories for exploration.
-
 use super::error::{Result, ToolError, resolve_tool_path};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use async_trait::async_trait;
@@ -10,24 +6,19 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
-/// List directory tool
 pub struct LsTool;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct LsInput {
-    /// Path to list (defaults to current working directory)
     #[serde(default)]
     path: Option<String>,
 
-    /// Show hidden files (starting with .)
     #[serde(default)]
     show_hidden: bool,
 
-    /// Show detailed information (size, modified time)
     #[serde(default)]
     detailed: bool,
 
-    /// Recursive listing
     #[serde(default)]
     recursive: bool,
 }
@@ -74,7 +65,7 @@ impl Tool for LsTool {
     }
 
     fn requires_approval(&self) -> bool {
-        false // Listing directories is safe
+        false
     }
 
     fn validate_input(&self, input: &Value) -> Result<()> {
@@ -86,15 +77,12 @@ impl Tool for LsTool {
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: LsInput = serde_json::from_value(input)?;
 
-        // Resolve path (expands leading `~`, absolutes pass through,
-        // relatives join to the session working directory).
         let path = if let Some(ref p) = input.path {
             resolve_tool_path(p, &context.working_dir())
         } else {
             context.working_dir()
         };
 
-        // Check if path exists
         if !path.exists() {
             return Ok(ToolResult::error(format!(
                 "Path does not exist: {}",
@@ -102,7 +90,6 @@ impl Tool for LsTool {
             )));
         }
 
-        // Check if it's a directory
         if !path.is_dir() {
             return Ok(ToolResult::error(format!(
                 "Path is not a directory: {}",
@@ -136,7 +123,6 @@ impl LsTool {
             entries.push(entry);
         }
 
-        // Sort entries
         entries.sort_by_key(|entry| entry.file_name().into_string().unwrap_or_default());
 
         let mut dirs = Vec::new();
@@ -145,7 +131,6 @@ impl LsTool {
         for entry in entries {
             let file_name = entry.file_name().into_string().unwrap_or_default();
 
-            // Skip hidden files if not requested
             if !input.show_hidden && file_name.starts_with('.') {
                 continue;
             }
@@ -187,7 +172,6 @@ impl LsTool {
             }
         }
 
-        // Output directories first, then files
         for dir in dirs {
             output.push_str(&dir);
             output.push('\n');

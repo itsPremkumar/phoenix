@@ -1,15 +1,3 @@
-//! Managed interactive process sessions, modeled on Codex's unified exec runtime.
-//!
-//! One [`SessionManager`] owns up to [`MAX_PROCESSES`] long-lived child processes. Commands
-//! start either with plain pipes (`tty: false`) or behind a real PTY (`tty: true`); output is
-//! pumped into a per-session head/tail buffer that keeps a stable prefix and the newest bytes,
-//! and every poll returns only the bytes produced since the previous poll. Yield-time clamping,
-//! the 1 MiB capture cap, the omission marker and the 64-process LRU cap follow Codex's
-//! `unified_exec` semantics.
-//!
-//! This crate is transport only: tool policy, allowlists and approvals live in
-//! `phoenix-tools`.
-
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -25,46 +13,31 @@ pub mod process;
 
 use process::ProcessTree;
 
-/// Minimum wait before a session poll reports output.
 pub const MIN_YIELD_TIME_MS: u64 = 250;
-/// Windows startup is slow enough that Codex floors the first exec wait at 10 s.
 pub const WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS: u64 = 10_000;
-/// Minimum wait for an empty `write_stdin` poll.
 pub const MIN_EMPTY_YIELD_TIME_MS: u64 = 5_000;
-/// Maximum wait before a poll returns.
 pub const MAX_YIELD_TIME_MS: u64 = 30_000;
-/// Default maximum wait for an empty `write_stdin` poll.
 pub const DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS: u64 = 300_000;
-/// Maximum bytes retained per session (50% head, 50% tail).
 pub const OUTPUT_MAX_BYTES: usize = 1024 * 1024;
-/// Maximum live sessions before the least-recently-used one is pruned.
 pub const MAX_PROCESSES: usize = 64;
-/// The newest sessions are never pruned to keep a burst of fresh sessions usable.
 const PROTECTED_RECENT_PROCESSES: usize = 8;
-/// After the process exits, wait at most this long for the output pipes to close.
 const POST_EXIT_CLOSE_WAIT: Duration = Duration::from_millis(50);
-/// Default model-facing output budget (Codex's 10k token default).
 pub const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 
-/// Ctrl-C, as written to a PTY or accepted as the only stdin bytes of a pipe session.
 pub const INTERRUPT: &str = "\u{3}";
 
-/// The Codex-compatible middle-omission marker.
 pub fn format_output_omission_marker(omitted_bytes: usize) -> String {
     format!("... {omitted_bytes} bytes omitted ...")
 }
 
-/// Approximate token count from a byte count (four bytes per token).
 pub fn approx_tokens(bytes: usize) -> usize {
     bytes.div_ceil(4)
 }
 
-/// Clamp the first wait of a freshly started command.
 pub fn clamp_initial_exec_yield(yield_time_ms: u64) -> u64 {
     clamp_initial_exec_yield_for(yield_time_ms, cfg!(windows))
 }
 
-/// Clamp the first wait with an explicit Windows floor (for tests).
 pub fn clamp_initial_exec_yield_for(yield_time_ms: u64, windows_floor: bool) -> u64 {
     let yield_time_ms = if windows_floor {
         yield_time_ms.max(WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS)
@@ -74,8 +47,6 @@ pub fn clamp_initial_exec_yield_for(yield_time_ms: u64, windows_floor: bool) -> 
     yield_time_ms.clamp(MIN_YIELD_TIME_MS, MAX_YIELD_TIME_MS)
 }
 
-/// Clamp one `write_stdin` wait. Empty polls use the background-wait bounds so a session can be
-/// polled for a long time; non-empty writes keep interactive latency bounded.
 pub fn clamp_write_yield(yield_time_ms: u64, input_is_empty: bool, max_empty_yield_ms: u64) -> u64 {
     let time_ms = yield_time_ms.max(MIN_YIELD_TIME_MS);
     if input_is_empty {
@@ -88,10 +59,6 @@ pub fn clamp_write_yield(yield_time_ms: u64, input_is_empty: bool, max_empty_yie
     }
 }
 
-/// A capped buffer that preserves a stable prefix ("head") and the newest suffix ("tail").
-///
-/// Bytes beyond the cap are dropped from the middle and counted in
-/// [`HeadTailBuffer::omitted_bytes`]; rendering can insert the omission marker between the two.
 #[derive(Debug)]
 pub struct HeadTailBuffer<const MAX_BYTES: usize = OUTPUT_MAX_BYTES> {
     head: Vec<u8>,
@@ -113,22 +80,18 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
     const HEAD_BUDGET: usize = MAX_BYTES / 2;
     const TAIL_BUDGET: usize = MAX_BYTES - Self::HEAD_BUDGET;
 
-    /// Retained bytes (head plus tail).
     pub fn retained_bytes(&self) -> usize {
         self.head.len().saturating_add(self.tail.len())
     }
 
-    /// Bytes dropped from the middle by the cap.
     pub fn omitted_bytes(&self) -> usize {
         self.omitted_bytes
     }
 
-    /// Every byte observed by the buffer, including omitted bytes.
     pub fn total_bytes(&self) -> usize {
         self.retained_bytes().saturating_add(self.omitted_bytes)
     }
 
-    /// Append one chunk: fill the head first, then keep the newest tail bytes.
     pub fn push_chunk(&mut self, chunk: &[u8]) {
         let remaining_head = Self::HEAD_BUDGET.saturating_sub(self.head.len());
         let (chunk_head, chunk_tail) = chunk
@@ -155,14 +118,12 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
         self.tail.extend(chunk);
     }
 
-    /// Merge a later buffer with the same budget, preserving the omission summary.
     pub fn push_buffer(&mut self, buffer: Self) {
         self.omitted_bytes = self.omitted_bytes.saturating_add(buffer.omitted_bytes);
         let retained = buffer.to_bytes();
         self.push_chunk(&retained);
     }
 
-    /// The retained bytes without any omission marker.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.retained_bytes());
         out.extend_from_slice(&self.head);
@@ -170,7 +131,6 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
         out
     }
 
-    /// The retained bytes with the omission marker between the head and the tail.
     pub fn to_bytes_with_omission_marker(&self) -> Vec<u8> {
         if self.omitted_bytes == 0 {
             return self.to_bytes();
@@ -186,45 +146,33 @@ impl<const MAX_BYTES: usize> HeadTailBuffer<MAX_BYTES> {
     }
 }
 
-/// Everything one session needs to start.
 #[derive(Debug, Clone)]
 pub struct SpawnRequest {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
-    /// Only these variables are inherited by the child.
     pub env: Vec<(String, String)>,
     pub tty: bool,
 }
 
-/// One poll's output. `output` and the counters describe only bytes produced since the previous
-/// poll of the same session.
 #[derive(Debug, Clone)]
 pub struct PollOutput {
     pub session_id: u32,
-    /// Bytes with the omission marker between head and tail.
     pub output: Vec<u8>,
-    /// Bytes dropped from the middle of this poll's capture.
     pub omitted_bytes: usize,
-    /// Total bytes produced during this poll, including omitted ones.
     pub original_bytes: usize,
     pub wall_time: Duration,
-    /// Present once the process has exited. A signal termination has no code.
     pub exit_code: Option<i32>,
     pub running: bool,
 }
 
-/// Why a session operation failed.
 #[derive(Debug)]
 pub enum ExecError {
     UnknownSession(u32),
     Spawn(String),
-    /// Pipe sessions accept no text input; only [`INTERRUPT`] is understood.
     StdinClosed,
     Write(String),
-    /// Only PTY sessions can be resized.
     NotTty,
-    /// The terminal could not be resized.
     Resize(String),
 }
 
@@ -254,7 +202,6 @@ struct ExitInfo {
     code: Option<i32>,
 }
 
-/// Shared output/exit state, pumped by reader and wait threads and observed by polls.
 struct SessionState {
     buffers: Mutex<HeadTailBuffer>,
     epoch: watch::Sender<u64>,
@@ -332,12 +279,9 @@ impl SessionState {
 enum ProcessHandle {
     Pipes {
         child: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
-        /// Best-effort containment for descendants. `None` when the platform refused to place
-        /// the child in a job/process group; the direct child is still killed normally.
         tree: Option<ProcessTree>,
     },
     Pty {
-        /// Kept alive for the lifetime of the session: dropping the master closes the PTY.
         master: Mutex<Box<dyn MasterPty + Send>>,
         killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
         writer: mpsc::UnboundedSender<Vec<u8>>,
@@ -389,9 +333,6 @@ impl ProcessHandle {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .kill();
-                // `ClosePseudoConsole` (issued when the master is dropped) can block until the
-                // client process is gone, so give the wait thread a moment to observe the
-                // termination before the handle closes.
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while state.exit_info().is_none() && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(10));
@@ -437,7 +378,6 @@ impl ProcessHandle {
         }
     }
 
-    /// Best-effort synchronous exit refresh for pipe sessions.
     fn refresh_exit(&self, state: &SessionState) {
         let ProcessHandle::Pipes { child, .. } = self else {
             return;
@@ -456,7 +396,6 @@ impl ProcessHandle {
 
 struct Session {
     id: u32,
-    /// Kept for diagnostics; tools already know the command they started.
     #[allow(dead_code)]
     command: String,
     tty: bool,
@@ -510,8 +449,6 @@ impl Session {
         if !input.is_empty() {
             if self.tty {
                 self.process.write(input.as_bytes())?;
-                // Give the process a brief window to react so the poll below is more likely to
-                // capture the response (Codex parity).
                 tokio::time::sleep(Duration::from_millis(100)).await;
             } else if input == INTERRUPT {
                 self.terminate().await;
@@ -580,9 +517,6 @@ fn allowlisted_env(request: &SpawnRequest) -> Vec<(String, String)> {
     request.env.clone()
 }
 
-/// Build the process tree for a just-spawned child. Containment is a defence-in-depth measure,
-/// not a prerequisite for running the command, so a platform refusal is logged and execution
-/// continues with the direct-child kill path.
 fn attach_process_tree(pid: Option<u32>, transport: &'static str) -> Option<ProcessTree> {
     let pid = pid?;
     match ProcessTree::attach(pid) {
@@ -599,10 +533,6 @@ fn attach_process_tree(pid: Option<u32>, transport: &'static str) -> Option<Proc
     }
 }
 
-/// Resolve a bare program name against the spawn `PATH` (and `PATHEXT` on Windows).
-///
-/// The PTY transport passes the program as the application name, which does not search
-/// `PATH`; resolving here keeps both transports pointing at the same executable.
 fn resolve_program(program: &str, env: &[(String, String)]) -> PathBuf {
     let path = std::path::Path::new(program);
     if path.is_absolute() || program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
@@ -638,8 +568,6 @@ fn resolve_program(program: &str, env: &[(String, String)]) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Resolve the program and wrap Windows `.cmd`/`.bat` shims in `cmd.exe /C`, which
-/// `CreateProcessW` cannot start directly.
 fn resolve_command(request: &SpawnRequest) -> (PathBuf, Vec<String>) {
     let resolved = resolve_program(&request.program, &request.env);
     if cfg!(windows) {
@@ -678,8 +606,6 @@ async fn spawn_pipes(
     }
     #[cfg(unix)]
     {
-        // A pipe child does not get a new session. Put it in its own process group so a
-        // termination can reach descendants; the direct-child kill remains the fallback.
         command.process_group(0);
     }
     let mut child = command.spawn().map_err(|error| {
@@ -695,7 +621,6 @@ async fn spawn_pipes(
     if let Some(stderr) = stderr {
         spawn_pipe_reader(stderr, Arc::clone(&state));
     }
-    // The waiter polls `try_wait` so the child stays available for an interrupt kill.
     let wait_child = Arc::clone(&child);
     let wait_state = Arc::clone(&state);
     let mut wait_epoch = epoch;
@@ -769,17 +694,12 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
         command.env(key, value);
     }
     if cfg!(windows) && request.env.is_empty() {
-        // `CommandBuilder` renders an empty environment as a single NUL, which ConPTY's
-        // CreateProcessW rejects with ERROR_INVALID_PARAMETER. One benign variable makes the
-        // block well-formed without leaking the parent environment.
         command.env("PHOENIX_EXEC_TRANSPORT", "pty");
     }
     let mut child = pair.slave.spawn_command(command).map_err(|error| {
         ExecError::Spawn(format!("could not start `{}`: {error}", request.program))
     })?;
     drop(pair.slave);
-    // portable-pty makes the PTY child a session leader on Unix, so its pid is also the
-    // process-group id. On Windows the child is placed in a kill-on-close job.
     let tree = attach_process_tree(child.process_id(), "pty");
     let killer = child.clone_killer();
     let mut reader = pair
@@ -801,10 +721,6 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
                     if buffer[..read].windows(4).any(|window| window == b"\x1b[6n") {
-                        // ConPTY is created with INHERIT_CURSOR, so it waits for the terminal
-                        // to answer the cursor-position query before the client process may
-                        // run. Answer with the top-left corner and keep the raw query in the
-                        // transcript like any other terminal escape sequence.
                         let _ = cursor_writer.send(b"\x1b[1;1R".to_vec());
                     }
                     reader_state.push_chunk(&buffer[..read]);
@@ -844,7 +760,6 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
 struct Store {
     sessions: HashMap<u32, Arc<Session>>,
     reserved: HashSet<u32>,
-    /// Some(next) selects deterministic ids (tests); `None` uses random ids.
     next_deterministic: Option<u32>,
 }
 
@@ -872,8 +787,6 @@ impl Store {
     }
 }
 
-/// Select which session to evict when the cap is reached: exited sessions first, oldest first,
-/// never one of the eight most recently used sessions.
 fn select_process_to_prune(meta: &[(u32, Instant, bool)]) -> Option<u32> {
     if meta.is_empty() {
         return None;
@@ -894,14 +807,12 @@ fn select_process_to_prune(meta: &[(u32, Instant, bool)]) -> Option<u32> {
         .map(|(id, _, _)| *id)
 }
 
-/// Owns every live interactive session for one tool registry / process.
 pub struct SessionManager {
     store: Mutex<Store>,
     max_empty_yield_ms: u64,
     foreground_limit_ms: Option<u64>,
 }
 
-/// Metadata observation only; reading it never drains a process's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionSnapshot {
     pub session_id: u32,
@@ -920,7 +831,6 @@ impl SessionManager {
         Self::with_max_empty_yield(DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS)
     }
 
-    /// Build a manager whose empty `write_stdin` polls wait at most `max_empty_yield_ms`.
     pub fn with_max_empty_yield(max_empty_yield_ms: u64) -> Self {
         Self {
             store: Mutex::new(Store::default()),
@@ -929,8 +839,6 @@ impl SessionManager {
         }
     }
 
-    /// Tighten foreground waits without changing the legacy interactive
-    /// minimums or the lifetime of background children.
     pub fn with_foreground_budget(max_yield_ms: u64) -> Self {
         let mut manager = Self::new();
         manager.foreground_limit_ms = Some(max_yield_ms.clamp(1, 5_000));
@@ -962,7 +870,6 @@ impl SessionManager {
         snapshots
     }
 
-    /// Deterministic session ids starting at 1000 (tests only).
     #[doc(hidden)]
     pub fn deterministic() -> Self {
         let mut manager = Self::new();
@@ -974,7 +881,6 @@ impl SessionManager {
         manager
     }
 
-    /// Start a command and wait up to the clamped initial yield for output.
     pub async fn exec_command(
         &self,
         request: SpawnRequest,
@@ -988,8 +894,6 @@ impl SessionManager {
         session.poll("", yield_ms).await
     }
 
-    /// Start a managed command and return its session ID without waiting for initial output.
-    /// Background supervisors use this so cancellation can target the child immediately.
     pub async fn start_command(&self, request: SpawnRequest) -> Result<PollOutput, ExecError> {
         let started = Instant::now();
         let session = self.spawn(request).await?;
@@ -1004,7 +908,6 @@ impl SessionManager {
         })
     }
 
-    /// Write to an existing session and wait up to the clamped yield for output.
     pub async fn write_stdin(
         &self,
         session_id: u32,
@@ -1019,10 +922,6 @@ impl SessionManager {
         session.poll(input, yield_ms).await
     }
 
-    /// Resize a PTY session's terminal. Pipe sessions return [`ExecError::NotTty`].
-    ///
-    /// Rows and columns must be positive; zero is rejected before it reaches the platform,
-    /// where it can produce a unusable terminal.
     pub fn resize(&self, session_id: u32, rows: u16, cols: u16) -> Result<(), ExecError> {
         if rows == 0 || cols == 0 {
             return Err(ExecError::Resize(
@@ -1032,13 +931,10 @@ impl SessionManager {
         self.session(session_id)?.resize(rows, cols)
     }
 
-    /// Read back the kernel's current PTY size. Primarily a diagnostic and a test hook for
-    /// [`SessionManager::resize`]; pipe sessions return [`ExecError::NotTty`].
     pub fn pty_size(&self, session_id: u32) -> Result<(u16, u16), ExecError> {
         self.session(session_id)?.pty_size()
     }
 
-    /// Terminate the child but keep the session's final output readable.
     pub async fn terminate(&self, session_id: u32) -> bool {
         match self.session(session_id) {
             Ok(session) => {
@@ -1049,7 +945,6 @@ impl SessionManager {
         }
     }
 
-    /// Terminate every live session (shutdown path).
     pub async fn terminate_all(&self) {
         let sessions: Vec<Arc<Session>> = {
             let mut store = self
@@ -1064,7 +959,6 @@ impl SessionManager {
         }
     }
 
-    /// The ids of the tracked sessions, live or exited.
     pub fn session_ids(&self) -> Vec<u32> {
         let mut ids: Vec<u32> = self
             .store
@@ -1078,7 +972,6 @@ impl SessionManager {
         ids
     }
 
-    /// Number of tracked sessions (live or exited).
     pub fn len(&self) -> usize {
         self.store
             .lock()
@@ -1186,7 +1079,6 @@ mod tests {
         buffer.push_chunk(b"0123456789");
         assert_eq!(buffer.retained_bytes(), 10);
         buffer.push_chunk(b"abcdefghij");
-        // 8 bytes of head, 8 bytes of tail; the middle 4 bytes were dropped.
         assert_eq!(buffer.head, b"01234567");
         assert_eq!(buffer.to_bytes(), b"01234567cdefghij");
         assert_eq!(buffer.omitted_bytes(), 4);
@@ -1239,12 +1131,10 @@ mod tests {
         let mut meta: Vec<(u32, Instant, bool)> = (0..10)
             .map(|id| (id, base + Duration::from_millis(id as u64), false))
             .collect();
-        // The newest eight (ids 2..=9) are protected.
         assert_eq!(select_process_to_prune(&meta), Some(0));
         meta[0].2 = true;
         assert_eq!(select_process_to_prune(&meta), Some(0));
         meta[1].2 = true;
-        // The oldest exited session wins even when a younger live one exists.
         assert_eq!(select_process_to_prune(&meta), Some(0));
         meta[0].1 = base + Duration::from_millis(100);
         assert_eq!(select_process_to_prune(&meta), Some(1));
@@ -1370,7 +1260,6 @@ mod tests {
         let session_id = output.session_id;
         assert_eq!(manager.len(), 1);
 
-        // Pipes accept no text input, only the interrupt character.
         let rejected = manager
             .write_stdin(session_id, "hello\n", 250)
             .await
@@ -1471,8 +1360,6 @@ mod tests {
             output.running,
             "expected the pty sleeper to still be running"
         );
-        // Dropping the manager must terminate the client and close the ConPTY without
-        // blocking; the bounded wait inside `terminate_blocking` guards the close path.
         drop(manager);
     }
 

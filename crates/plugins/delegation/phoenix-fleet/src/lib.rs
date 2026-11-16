@@ -1,4 +1,3 @@
-//! Phoenix Fleet & Subagent Orchestration Plugin (`phoenix.fleet.core`).
 #![allow(unused_imports, dead_code)]
 
 pub mod batches;
@@ -41,8 +40,6 @@ impl PhoenixPlugin for FleetPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // The fleet supervision HTTP surface is plugin-owned and required; a host that cannot
-        // mount it fails this activation instead of hiding the surface.
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),

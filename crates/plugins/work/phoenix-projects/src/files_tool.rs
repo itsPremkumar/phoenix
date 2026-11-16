@@ -1,12 +1,3 @@
-//! The project's local file tool (`project_files_manage`).
-//!
-//! A project bound to a folder is where the agent's work products live. This
-//! tool reads and writes INSIDE that folder and nowhere else: every path is
-//! resolved through a [`PathJail`] built from the host's configured
-//! `[security] workspace_roots`, the same containment the fs builtins obey.
-//! A project without a bound folder refuses file work rather than guessing
-//! where the files should go.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,11 +11,9 @@ use crate::services::ProjectService;
 
 pub const PROJECT_FILES_TOOL: &str = "project_files_manage";
 
-/// The project's local file tool.
 pub struct ProjectFilesTool {
     service: Arc<ProjectService>,
     roots: Vec<PathBuf>,
-    /// The owner scope projects are read from (the host's local owner).
     owner_id: String,
     read_only: bool,
 }
@@ -80,7 +69,6 @@ impl ProjectFilesTool {
         PathJail::new(self.roots.iter().cloned()).map_err(|error| error.to_string())
     }
 
-    /// The project's bound folder, resolved inside the jail.
     async fn project_folder(
         &self,
         jail: &PathJail,
@@ -98,8 +86,6 @@ impl ProjectFilesTool {
             ));
         }
         let folder = PathBuf::from(folder.trim());
-        // The folder itself must be inside an allowed root; create it on
-        // demand so a freshly bound project can start empty.
         if folder.exists() {
             jail.resolve_existing(&folder)
                 .map_err(|error| error.to_string())?;

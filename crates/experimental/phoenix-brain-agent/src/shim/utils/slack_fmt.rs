@@ -1,15 +1,3 @@
-//! Convert standard Markdown to Slack mrkdwn format.
-//!
-//! Slack uses its own "mrkdwn" syntax that differs from standard Markdown:
-//! - Bold: `*text*` (not `**text**`)
-//! - Italic: `_text_` (same)
-//! - Strikethrough: `~text~` (not `~~text~~`)
-//! - Code: `` `code` `` (same)
-//! - Code blocks: ``` (same)
-//! - Links: `<url|text>` (not `[text](url)`)
-//! - Headings: not supported — convert to bold text
-
-/// Convert Markdown text to Slack mrkdwn format.
 pub fn markdown_to_mrkdwn(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -18,16 +6,14 @@ pub fn markdown_to_mrkdwn(input: &str) -> String {
     let mut line_start = true;
 
     while let Some(c) = chars.next() {
-        // Track code blocks — don't convert inside them
         if c == '`' && chars.peek() == Some(&'`') {
-            let next = chars.next(); // second `
+            let next = chars.next();
             if chars.peek() == Some(&'`') {
-                chars.next(); // third `
+                chars.next();
                 in_code_block = !in_code_block;
                 output.push_str("```");
                 continue;
             }
-            // Two backticks — put them back
             output.push('`');
             if let Some(n) = next {
                 output.push(n);
@@ -41,7 +27,6 @@ pub fn markdown_to_mrkdwn(input: &str) -> String {
             continue;
         }
 
-        // Inline code — don't convert inside
         if c == '`' {
             in_inline_code = !in_inline_code;
             output.push(c);
@@ -53,16 +38,13 @@ pub fn markdown_to_mrkdwn(input: &str) -> String {
             continue;
         }
 
-        // Headings at line start: # Heading → *Heading*
         if line_start && c == '#' {
             while chars.peek() == Some(&'#') {
                 chars.next();
             }
-            // Skip space after #
             if chars.peek() == Some(&' ') {
                 chars.next();
             }
-            // Collect rest of line
             let mut heading = String::new();
             for hc in chars.by_ref() {
                 if hc == '\n' {
@@ -76,25 +58,21 @@ pub fn markdown_to_mrkdwn(input: &str) -> String {
             continue;
         }
 
-        // Bold: **text** → *text*
         if c == '*' && chars.peek() == Some(&'*') {
-            chars.next(); // consume second *
+            chars.next();
             output.push('*');
             continue;
         }
 
-        // Strikethrough: ~~text~~ → ~text~
         if c == '~' && chars.peek() == Some(&'~') {
-            chars.next(); // consume second ~
+            chars.next();
             output.push('~');
             continue;
         }
 
-        // Links: [text](url) → <url|text>
         if c == '[' {
             let mut text = String::new();
             let mut found_close = false;
-            // Collect link text
             for lc in chars.by_ref() {
                 if lc == ']' {
                     found_close = true;
@@ -103,7 +81,7 @@ pub fn markdown_to_mrkdwn(input: &str) -> String {
                 text.push(lc);
             }
             if found_close && chars.peek() == Some(&'(') {
-                chars.next(); // consume (
+                chars.next();
                 let mut url = String::new();
                 for uc in chars.by_ref() {
                     if uc == ')' {
@@ -113,7 +91,6 @@ pub fn markdown_to_mrkdwn(input: &str) -> String {
                 }
                 output.push_str(&format!("<{}|{}>", url, text));
             } else {
-                // Not a link, output as-is
                 output.push('[');
                 output.push_str(&text);
                 if found_close {

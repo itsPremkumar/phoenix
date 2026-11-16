@@ -1,7 +1,3 @@
-//! Axum router for `phoenix.fleet.core` plugin.
-//!
-//! Exposes namespaced endpoints under `/api/plugins/phoenix.fleet.core/v1/*`.
-
 use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},

@@ -1,9 +1,5 @@
-//! Recent paths repository over `brain_recent_path` — the working
-//! directory's recently touched paths, for smart path completion.
-
 use surrealdb::types::SurrealValue;
 use crate::shim::db::store::{value, BrainStore};
-/// Recent-path reads and writes.
 pub struct RecentPathsRepository {
     pool: BrainStore,
 }
@@ -11,8 +7,6 @@ impl RecentPathsRepository {
     pub fn new(pool: BrainStore) -> Self {
         Self { pool }
     }
-    /// Record one path touch under a working directory; repeat touches
-    /// bump the row's counter so frequency ranks into [`Self::top_for_dir`].
     pub async fn record(&self, working_directory: &str, path: &str) -> Result<(), String> {
         self.pool
             .db()
@@ -30,7 +24,6 @@ impl RecentPathsRepository {
             .map_err(|e| format!("recent path record failed: {e}"))?;
         Ok(())
     }
-    /// The most-touched paths under a working directory.
     pub async fn top_for_dir(
         &self,
         working_directory: &str,

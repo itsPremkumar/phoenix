@@ -1,16 +1,3 @@
-//! Analytics data service: brain sizes, tool usage/reliability, and RSI
-//! application counts for the Mission Control analytics panel.
-//!
-//! Reads only data OpenCrabs already owns: the `tool_executions` and
-//! `feedback_ledger` tables and the active profile's brain `.md` files. No
-//! secrets, no message content, nothing leaves the machine. This is the
-//! native, real-time home for the analytics that the external
-//! `opencrabs-analytics` tool produced as a static HTML upload (discussion
-//! #178), same numbers, no public paste, no CDN.
-//!
-//! `summary` is async because the stats live in SQLite; the renderer
-//! pre-fetches once (like the other panels) rather than per `draw`.
-
 use super::types::{
     McAnalytics, McBrainFile, McBrainVerifyStats, McDecisionStat, McModelToolStat, McPhantomStats,
     McStreamingStats, McToolStat, TimeWindow,
@@ -21,27 +8,13 @@ use crate::shim::db::repository::{
     ToolExecutionRepository,
 };
 
-/// How many rows to surface in each ranked list.
 const TOP_N: usize = 10;
-/// A tool needs at least this many calls before its fail rate is meaningful.
 const FLAKY_MIN_CALLS: i64 = 5;
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-/// Build the analytics snapshot for `window`. Never errors: a DB blip yields
-/// zeros so the panel degrades gracefully instead of taking Mission Control
-/// down.
-///
-/// Every time-series metric (totals, top tools, flakiest, and the #897
-/// provider/model-agnostic stats) respects `window`. The TUI passes the user's
-/// D/W/M/All filter (#900); the report tool and channel command pass
-/// `TimeWindow::All` for a lifetime view. Flakiest derives from the same
-/// windowed `tools` set, so at the TUI's default Month window it reproduces the
-/// prior 30d flakiest behavior (#605) while the tabs can still re-window it.
-/// RSI counts and brain sizes are point-in-time / current-state and stay
-/// unwindowed.
 pub async fn summary(pool: Pool, window: TimeWindow) -> McAnalytics {
     let tools = tool_stats(pool.clone(), window).await;
     let phantom = phantom_stats(pool.clone(), window).await;
@@ -89,11 +62,6 @@ pub async fn summary(pool: Pool, window: TimeWindow) -> McAnalytics {
     }
 }
 
-/// Decision-reuse counters per tier (#1648 PR3). Cumulative and
-/// point-in-time like the RSI counts, so `window` deliberately does not
-/// apply: the release-day evaluation wants the whole shadow period, not a
-/// slice. Empty (never error) keeps the panel honest: no counters means no
-/// block, which is also the kill-rule evidence of non-use.
 async fn decision_stats(pool: Pool) -> Vec<McDecisionStat> {
     let rows = DecisionStatsRepository::new(pool)
         .all()
@@ -112,8 +80,6 @@ async fn decision_stats(pool: Pool) -> Vec<McDecisionStat> {
         .collect()
 }
 
-/// Per-tool usage with fail rate, most-used first. `window` bounds the query
-/// to a recent window; `TimeWindow::All` is all-time.
 async fn tool_stats(pool: Pool, window: TimeWindow) -> Vec<McToolStat> {
     let repo = ToolExecutionRepository::new(pool);
     let rows = repo
@@ -140,8 +106,6 @@ async fn tool_stats(pool: Pool, window: TimeWindow) -> Vec<McToolStat> {
         .collect()
 }
 
-/// Phantom tool-call detection stats: total, resolved, resolved %, and a
-/// per-model breakdown. Provider/model-agnostic (#897).
 pub async fn phantom_stats(pool: Pool, window: TimeWindow) -> McPhantomStats {
     let repo = AnalyticsEventRepository::new(pool);
     let stats = repo
@@ -164,8 +128,6 @@ pub async fn phantom_stats(pool: Pool, window: TimeWindow) -> McPhantomStats {
     }
 }
 
-/// Streaming-recovery stats: total recoveries, tools recovered, per-model
-/// breakdown. Provider/model-agnostic (#897).
 pub async fn streaming_stats(pool: Pool, window: TimeWindow) -> McStreamingStats {
     let repo = AnalyticsEventRepository::new(pool);
     let stats = repo
@@ -182,7 +144,6 @@ pub async fn streaming_stats(pool: Pool, window: TimeWindow) -> McStreamingStats
     }
 }
 
-/// Brain-file verification gate outcomes: passes, rollbacks, fail-closed (#897).
 pub async fn brain_verify_stats(pool: Pool, window: TimeWindow) -> McBrainVerifyStats {
     let repo = AnalyticsEventRepository::new(pool);
     let stats = repo
@@ -199,8 +160,6 @@ pub async fn brain_verify_stats(pool: Pool, window: TimeWindow) -> McBrainVerify
     }
 }
 
-/// Per-model tool reliability: calls, failures, and fail rate per model,
-/// most calls first. Provider/model-agnostic (#897).
 pub async fn tool_stats_by_model(pool: Pool, window: TimeWindow) -> Vec<McModelToolStat> {
     let repo = AnalyticsEventRepository::new(pool);
     let rows = repo
@@ -231,7 +190,6 @@ pub async fn tool_stats_by_model(pool: Pool, window: TimeWindow) -> Vec<McModelT
     out
 }
 
-/// Last RSI activity and tool events recorded after it (#469).
 async fn rsi_staleness(pool: Pool) -> (Option<i64>, i64) {
     let repo = ToolExecutionRepository::new(pool);
     repo.rsi_staleness().await.unwrap_or_else(|e| {
@@ -240,7 +198,6 @@ async fn rsi_staleness(pool: Pool) -> (Option<i64>, i64) {
     })
 }
 
-/// Total `improvement_applied` RSI events and their top dimensions.
 async fn rsi_stats(pool: Pool) -> (i64, Vec<(String, i64)>) {
     let repo = FeedbackLedgerRepository::new(pool);
     let dims = repo
@@ -260,9 +217,6 @@ async fn rsi_stats(pool: Pool) -> (i64, Vec<(String, i64)>) {
     (total, by_dim)
 }
 
-/// Sizes (KB) of the active profile's brain `.md` files, largest first.
-/// Only file names and sizes, never contents or headings, so the snapshot
-/// carries no personal context.
 fn collect_brain_sizes() -> Vec<McBrainFile> {
     let dir = crate::config::opencrabs_home();
     let mut files = Vec::new();
