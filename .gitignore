@@ -10,7 +10,9 @@
 /frontend/src-tauri/target/
 /apps/downloader/target/
 /.npm-cache/
+/.pnpm-store/
 /apps/.npm-cache/
+/.pnpm-store/
 /frontend/.pnpm-store/
 /frontend/playwright/.auth/
 coverage/

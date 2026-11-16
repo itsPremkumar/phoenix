@@ -19,6 +19,15 @@ New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 $env:TEMP = $tmpDir
 $env:TMP = $tmpDir
 $env:CARGO_TARGET_DIR = Join-Path $repoRoot "target"
+# Reuse the configured compiler cache on Windows, starting it only when needed.
+if (Get-Command sccache -ErrorAction SilentlyContinue) {
+    & sccache --show-stats *> $null
+    if ($LASTEXITCODE -ne 0) {
+        & sccache --start-server
+        if ($LASTEXITCODE -ne 0) { throw "sccache could not be started" }
+    }
+    $env:RUSTC_WRAPPER = (Get-Command sccache).Source
+}
 
 Write-Host "`n1. Building frontend (frontend/dist)..." -ForegroundColor Yellow
 pnpm --dir frontend install --frozen-lockfile
@@ -27,7 +36,7 @@ pnpm --dir frontend build
 if ($LASTEXITCODE -ne 0) { throw "pnpm build failed" }
 
 Write-Host "`n2. Building Phoenix backend (embedded SurrealDB)..." -ForegroundColor Yellow
-cargo build --release --locked -p phoenix-cli --features embedded-db
+cargo build --release --locked -p phoenix-cli --bin phoenix --features embedded-db -j 1
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 Write-Host "`n3. Staging sidecar binary for Tauri..." -ForegroundColor Yellow
@@ -41,6 +50,6 @@ Write-Host "`n4. Building Windows Desktop Installer (.exe + .msi)..." -Foregroun
 pnpm --dir frontend exec tauri build
 if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
 
-$bundleDir = Join-Path $repoRoot "frontend\src-tauri\target\release\bundle"
+$bundleDir = Join-Path $env:CARGO_TARGET_DIR "release\bundle"
 Write-Host "`n=== Windows App Build Complete! ===" -ForegroundColor Green
 Write-Host "Installers located under: $bundleDir"

@@ -109,5 +109,5 @@ jobs:
         with:
           files: |
             PhoenixDownloader.exe
-            frontend/src-tauri/target/release/bundle/nsis/*.exe
-            frontend/src-tauri/target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
