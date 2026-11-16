@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
-const source = readFileSync(new URL("../../src/lib/delegation-preference.ts", import.meta.url), "utf8");
-const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const pref = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(js)}`);
+const pref = await import(moduleUrl("delegation-preference"));
 
 /** A Storage stand-in that records writes and can be made to throw. */
 function storage(initial = {}, { throwOn = null } = {}) {

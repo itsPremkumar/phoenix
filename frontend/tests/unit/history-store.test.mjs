@@ -7,7 +7,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("session history store has no application-level truncation caps and no legacy IndexedDB/localStorage", () => {
   const source = read("../../src/lib/history-store.ts");
   assert.doesNotMatch(source, /indexedDB\.open/);
-  assert.doesNotMatch(source, /localStorage/);
+  assert.doesNotMatch(source, /\blocalStorage\./);
   assert.doesNotMatch(source, /MAX_THREADS|MAX_MSGS_PER_THREAD|MAX_CONTENT_CHARS/);
   assert.doesNotMatch(source, /\.slice\(-MAX_/);
   assert.match(source, /if \(typeof message\.content === "string"\) content = message\.content/);
@@ -97,18 +97,8 @@ test("the local archive is never destructively swept for 'empty' threads on star
   assert.match(hide, /uploads unavailable/);
 });
 
-test("local history read-modify-write runs inside the transaction, not after an await", () => {
+test("local history read-modify-write runs synchronously against the in-memory owner store", () => {
   const source = read("../../src/lib/history-store.ts");
-  // Awaiting a get() and then putting lets IndexedDB auto-commit the
-  // readwrite transaction first, losing the write. Every merge must therefore
-  // issue its put() from inside the request callback.
-  assert.match(source, /request\.onsuccess = \(\) => \{/);
-  assert.match(source, /const next = update\(request\.result\);/);
-  assert.doesNotMatch(
-    source,
-    /const current = await requestResult\([^)]*\)[\s\S]{0,200}?\.put\(/,
-  );
-  // The mutations actually route through the callback-safe helpers.
   for (const fn of [
     "export async function upsertLocalThread",
     "export async function appendLocalMessages",
@@ -118,16 +108,15 @@ test("local history read-modify-write runs inside the transaction, not after an 
     const start = source.indexOf(fn);
     assert.ok(start > 0, `missing ${fn}`);
     const body = source.slice(start, source.indexOf("\nexport ", start + 10));
-    assert.match(body, /updateRecord|updateRecords/, `${fn} must use a callback-safe transaction`);
-    assert.doesNotMatch(body, /await requestResult\(/, `${fn} must not await before writing`);
+    assert.match(body, /getOwnerStore\(\)/, `${fn} must read-modify-write the in-memory owner store`);
+    assert.doesNotMatch(body, /await /, `${fn} must not yield before mutating the store`);
   }
 });
 
-test("a schema upgrade in another tab drops the cached connection instead of reusing it", () => {
+test("legacy IndexedDB connection caching is removed in favor of SurrealDB + owner-scoped memory map", () => {
   const source = read("../../src/lib/history-store.ts");
-  assert.match(source, /database\.onversionchange = \(\) => \{/);
-  assert.match(source, /databasePromise === cached/);
-  assert.match(source, /databasePromise = null/);
+  assert.doesNotMatch(source, /databasePromise/);
+  assert.match(source, /ownerStores = new Map/);
 });
 
 test("thread metadata merges field-wise, distinguishing an omitted field from an explicit null", () => {

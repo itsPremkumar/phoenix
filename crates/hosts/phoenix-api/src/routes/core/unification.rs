@@ -776,16 +776,10 @@ impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
 }
 
 async fn list_audit_events(State(state): State<AppState>) -> Response {
-    let db = state.store.engine().db();
-    let mut resp = match db
-        .query("SELECT kind, target_id, event_name, at FROM unification_audit ORDER BY at DESC LIMIT 100;")
-        .await
-    {
-        Ok(r) => r,
-        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
-    };
-    let rows: Vec<Value> = resp.take(0).unwrap_or_default();
-    Json(json!({ "ok": true, "data": rows })).into_response()
+    match repo(&state).list_audit_events().await {
+        Ok(rows) => Json(json!({ "ok": true, "data": rows })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
 }
 
 /// SurrealDB `RecipeStoreBackend` adapter for `phoenix-recipes`.

@@ -91,6 +91,9 @@ function client(responder) {
       if (dependency === "./group-activity") {
         return groupActivity;
       }
+      if (dependency === "./preferences") {
+        return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
+      }
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

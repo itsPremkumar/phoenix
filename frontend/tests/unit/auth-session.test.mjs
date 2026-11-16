@@ -79,5 +79,6 @@ test("human-account history keys do not collide with one another or the preserve
   assert.notEqual(history.historyDatabaseName("usr_one"), history.historyDatabaseName(null));
   assert.throws(() => history.historyDatabaseName("../../src/other"), /Invalid/);
   const source = readFileSync(new URL("../../src/lib/history-store.ts", import.meta.url), "utf8");
-  assert.match(source, /owner === null \? migrateLegacyStore\(database\)/);
+  assert.match(source, /ownerKey\(historyOwner\)/);
+  assert.match(source, /ownerStores\.get\(key\)/);
 });

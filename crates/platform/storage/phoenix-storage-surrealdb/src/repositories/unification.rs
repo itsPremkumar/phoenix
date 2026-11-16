@@ -932,6 +932,18 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         Ok(())
     }
+
+    /// List up to 100 most recent unification audit events.
+    pub async fn list_audit_events(&self) -> Result<Vec<serde_json::Value>> {
+        let mut resp = self
+            .engine
+            .db()
+            .query("SELECT kind, target_id, event_name, at FROM unification_audit ORDER BY at DESC LIMIT 100;")
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let rows: Vec<serde_json::Value> = resp.take(0).unwrap_or_default();
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]

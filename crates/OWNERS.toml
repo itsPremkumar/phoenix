@@ -1245,11 +1245,3 @@ concern = "phoenix-projects"
 owner = "phoenix-projects"
 
 
-[[crates]]
-name = "extract_cfg_tests"
-path = "tests/fixtures/extract_cfg_tests"
-role = "toolkit"
-status = "live"
-concern = "extract_cfg_tests"
-owner = "extract_cfg_tests"
-

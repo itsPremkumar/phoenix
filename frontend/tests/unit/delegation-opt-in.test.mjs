@@ -17,13 +17,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 // The shared default is imported, not re-declared: the point of the pin below is
 // that both the composer prop and the ChatView seed resolve to the same value.
-const _prefSrc = readFileSync(new URL("../../src/lib/delegation-preference.ts", import.meta.url), "utf8");
-const _prefJs = ts.transpileModule(_prefSrc, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const { DEFAULT_DELEGATION_MODE } = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(_prefJs)}`);
+const { DEFAULT_DELEGATION_MODE } = await import(moduleUrl("delegation-preference"));
 
 const read = (relative) =>
   readFileSync(new URL(relative, import.meta.url), "utf8");

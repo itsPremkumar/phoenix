@@ -106,6 +106,7 @@ function commClient({ roster, inboxRows }) {
       if (dependency === "./inbox") return inbox;
       if (dependency === "./group-activity") return groupActivity;
       if (dependency === "./http") return httpStub([], [], () => ({}));
+      if (dependency === "./preferences") return { listReadCursors: async () => ({}), saveReadCursor: async () => {} };
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

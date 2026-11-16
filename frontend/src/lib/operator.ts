@@ -159,13 +159,12 @@ export function readOperatorName(): string | null {
 
 /** Persist (or clear, with `null`) the operator's own name to SurrealDB. */
 export function writeOperatorName(name: string | null): boolean {
+  if (typeof window === "undefined") return false;
   const normalized = normalizeOperatorName(name);
   cachedOperatorName = normalized;
   operatorHydrated = true;
   void saveServerPreference(OPERATOR_PREF_NS, { name: normalized });
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
-  }
+  window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
   return true;
 }
 

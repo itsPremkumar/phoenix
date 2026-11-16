@@ -114,6 +114,8 @@ commCode = commCode.replace(/from\s+"\.\/inbox"/, `from "${inboxUrl}"`);
 // mapping under test vacuous, which is the opposite of what this harness is for.
 const groupActivityUrl = toDataUrl(transpile(read("../../src/lib/group-activity.ts")));
 commCode = commCode.replace(/from\s+"\.\/group-activity"/, `from "${groupActivityUrl}"`);
+const prefsStubUrl = toDataUrl(`export async function listReadCursors() { return {}; } export async function saveReadCursor() {}`);
+commCode = commCode.replace(/from\s+"\.\/preferences"/, `from "${prefsStubUrl}"`);
 const { listRooms, rollCall, listRoomRuns, listDmThreads } = await import(toDataUrl(commCode));
 
 let teamopsCode = transpile(read("../../src/lib/teamops.ts"));

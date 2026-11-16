@@ -1794,3 +1794,13 @@ crates = ["phoenix-memory", "phoenix-superagent"]
 name = "WorkKind"
 decision = "boundary"
 crates = ["phoenix-brain-agent", "phoenix-utils"]
+
+[[names]]
+name = "MetricsSnapshot"
+decision = "different"
+crates = ["phoenix-kanban", "phoenix-observability"]
+
+[[names]]
+name = "ScratchpadEntry"
+decision = "different"
+crates = ["phoenix-storage-surrealdb", "phoenix-superagent"]
