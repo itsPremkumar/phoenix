@@ -332,6 +332,18 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
 fn stop_backend(state: &Arc<Mutex<Option<Child>>>) {
     if let Ok(mut guard) = state.lock() {
         if let Some(mut child) = guard.take() {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                // Kill the full process tree so a managed SurrealDB sidecar is not orphaned.
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
             if let Err(error) = child.kill() {
                 log::debug!("Phoenix backend kill request returned: {error}");
             }

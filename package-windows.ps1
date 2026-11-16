@@ -9,7 +9,7 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$repoRoot = Resolve-Path $PSScriptRoot
 Set-Location $repoRoot
 
 Write-Host "=== Packaging Phoenix Windows Desktop App ===" -ForegroundColor Cyan

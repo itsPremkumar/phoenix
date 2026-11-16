@@ -3,7 +3,7 @@
 //! Development builds can still opt into `embedded-db`. Packaged builds omit that feature,
 //! so the CLI owns a loopback SurrealDB child and connects through the normal WebSocket SDK.
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -12,11 +12,25 @@ use phoenix_config::Config;
 
 const DATABASE_VERSION: &str = "4.0.1";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub struct SurrealSidecar(Child);
 
 impl Drop for SurrealSidecar {
     fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            // `surreal db start` spawns a child `surreal-db` process; kill the whole tree.
+            let _ = Command::new("taskkill")
+                .args(["/PID", &self.0.id().to_string(), "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
         if let Err(error) = self.0.kill() {
             tracing::debug!(%error, "SurrealDB sidecar stop request returned");
         }
@@ -64,7 +78,7 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
+        command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn()?;
     let address: SocketAddr = format!("127.0.0.1:{port}").parse()?;
@@ -73,7 +87,7 @@ pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std:
         if let Some(status) = child.try_wait()? {
             return Err(format!("SurrealDB exited before it became ready ({status}); check that its data directory is not already open by another Phoenix process").into());
         }
-        if TcpListener::bind(address).is_err() {
+        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
             break;
         }
         if Instant::now() >= deadline {
@@ -129,7 +143,7 @@ fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(installer).arg("-Version").arg(DATABASE_VERSION)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .creation_flags(0x08000000).status()?;
+            .creation_flags(CREATE_NO_WINDOW).status()?;
         if !status.success() {
             return Err(format!("SurrealDB installer failed ({status})").into());
         }
@@ -138,10 +152,93 @@ fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
 }
 
 fn verify_version(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let output = Command::new(executable).args(["db", "--version"]).output()?;
+    let mut command = Command::new(executable);
+    command.args(["db", "--version"]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.output()?;
     let version = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() || !version.contains(DATABASE_VERSION) {
         return Err(format!("SurrealDB {DATABASE_VERSION} is required; found {}", version.trim()).into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(feature = "embedded-db"))]
+    #[test]
+    fn preserves_explicit_remote_endpoint_without_spawning() {
+        let mut config = Config::default();
+        config.database.surreal.endpoint = Some("ws://127.0.0.1:9999".to_string());
+        config.database.surreal.path = None;
+
+        let sidecar = start(&mut config).expect("remote endpoint should be accepted");
+        assert!(sidecar.is_none());
+        assert_eq!(
+            config.database.surreal.endpoint.as_deref(),
+            Some("ws://127.0.0.1:9999")
+        );
+    }
+
+    #[cfg(not(feature = "embedded-db"))]
+    #[test]
+    fn rejects_credentials_for_managed_local_sidecar() {
+        let mut config = Config::default();
+        config.database.surreal.endpoint = None;
+        config.database.surreal.username = Some("root".to_string());
+
+        let err = start(&mut config)
+            .err()
+            .expect("managed local sidecar must reject credentials");
+        assert!(err.to_string().contains("unauthenticated"));
+    }
+
+    #[test]
+    fn drop_kills_and_reaps_child_process() {
+        #[cfg(windows)]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt;
+            let mut c = Command::new("cmd.exe");
+            c.args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = Command::new("sleep");
+            c.arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            c
+        };
+        let child = cmd.spawn().expect("spawn test child");
+        let pid = child.id();
+        let sidecar = SurrealSidecar(child);
+        drop(sidecar);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let out = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .expect("tasklist");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(!text.contains(&pid.to_string()), "child {pid} still alive: {text}");
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+        }
+    }
 }

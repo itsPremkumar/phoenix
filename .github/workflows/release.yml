@@ -95,7 +95,7 @@ jobs:
 
       - name: Build Windows Desktop App (.exe + .msi)
         shell: pwsh
-        run: .\scripts\package-windows.ps1
+        run: .\package-windows.ps1
 
       - name: Build PhoenixDownloader.exe web-stub
         shell: pwsh
