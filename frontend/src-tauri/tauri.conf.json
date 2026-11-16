@@ -29,9 +29,10 @@
     "externalBin": [
       "bin/phoenix"
     ],
-    "resources": [
-      "../dist"
-    ],
+    "resources": {
+      "../dist": "dist",
+      "../../phoenix.toml.example": "phoenix.toml.example"
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser"

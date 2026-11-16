@@ -2028,19 +2028,14 @@ impl Config {
             .iter()
             .map(PathBuf::from)
             .collect();
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            candidates.push(PathBuf::from(appdata).join("phoenix").join("config.toml"));
-        }
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-            candidates.push(PathBuf::from(xdg).join("phoenix").join("config.toml"));
-        } else if let Ok(home) = std::env::var("HOME") {
-            candidates.push(
-                PathBuf::from(home)
-                    .join(".config")
-                    .join("phoenix")
-                    .join("config.toml"),
-            );
-        }
+        let appdata = std::env::var_os("APPDATA");
+        let xdg = std::env::var_os("XDG_CONFIG_HOME");
+        let home = std::env::var_os("HOME");
+        candidates.extend(per_user_config_candidates(
+            appdata.as_deref(),
+            xdg.as_deref(),
+            home.as_deref(),
+        ));
         for candidate in &candidates {
             if candidate.is_file() {
                 return Ok(candidate.clone());
@@ -2143,7 +2138,9 @@ impl Config {
         }
         // The cross-session messaging policy. The same rule: an unrecognised inbound
         // policy is a configuration error, not a silent change of behaviour.
-        if phoenix_security::trust::InboundPolicy::parse(&self.messaging.cross_session_inbound).is_none() {
+        if phoenix_security::trust::InboundPolicy::parse(&self.messaging.cross_session_inbound)
+            .is_none()
+        {
             errs.push(ValidationError {
                 path: "messaging.cross_session_inbound".into(),
                 message: "must be one of accept, ask or refuse".into(),
@@ -2966,6 +2963,30 @@ impl Config {
         }
         errs
     }
+}
+
+fn per_user_config_candidates(
+    appdata: Option<&std::ffi::OsStr>,
+    xdg_config_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(appdata) = appdata {
+        let user_config = PathBuf::from(appdata).join("phoenix");
+        // `config.toml` is canonical. Accept `phoenix.toml` as well because
+        // published installers and existing operators have historically used it.
+        candidates.push(user_config.join("config.toml"));
+        candidates.push(user_config.join("phoenix.toml"));
+    }
+    let user_config = xdg_config_home
+        .map(PathBuf::from)
+        .map(|root| root.join("phoenix"))
+        .or_else(|| home.map(|root| PathBuf::from(root).join(".config").join("phoenix")));
+    if let Some(user_config) = user_config {
+        candidates.push(user_config.join("config.toml"));
+        candidates.push(user_config.join("phoenix.toml"));
+    }
+    candidates
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8547,6 +8568,39 @@ read_only = true
         let config = Config::load_with_options(options).unwrap();
         assert!(config.providers.is_empty());
         assert!(config.default_model.is_none());
+    }
+
+    #[test]
+    fn per_user_config_discovery_accepts_installer_filenames() {
+        let windows = per_user_config_candidates(Some(std::ffi::OsStr::new("roaming")), None, None);
+        assert_eq!(
+            windows,
+            vec![
+                PathBuf::from("roaming/phoenix/config.toml"),
+                PathBuf::from("roaming/phoenix/phoenix.toml"),
+            ]
+        );
+
+        let unix_xdg = per_user_config_candidates(
+            None,
+            Some(std::ffi::OsStr::new("xdg")),
+            Some(std::ffi::OsStr::new("home")),
+        );
+        assert_eq!(
+            unix_xdg,
+            vec![
+                PathBuf::from("xdg/phoenix/config.toml"),
+                PathBuf::from("xdg/phoenix/phoenix.toml"),
+            ]
+        );
+        let unix_home = per_user_config_candidates(None, None, Some(std::ffi::OsStr::new("home")));
+        assert_eq!(
+            unix_home,
+            vec![
+                PathBuf::from("home/.config/phoenix/config.toml"),
+                PathBuf::from("home/.config/phoenix/phoenix.toml"),
+            ]
+        );
     }
 
     // Each test uses its own variable: tests run in parallel and environment variables are

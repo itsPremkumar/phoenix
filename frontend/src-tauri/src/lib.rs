@@ -9,18 +9,24 @@
 
 #![cfg_attr(mobile, tauri::mobile_entry_point)]
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::SocketAddr;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use std::{fs, io};
 
 use tauri::{
+    Manager,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager,
 };
 
 const RUNTIME_URL: &str = "http://127.0.0.1:8181";
 const RUNTIME_ADDR: &str = "127.0.0.1:8181";
+const FRONTEND_DIR_ENV: &str = "PHOENIX_FRONTEND_DIR";
 
 #[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -31,8 +37,43 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 struct SidecarState(Arc<Mutex<Option<Child>>>);
 
-fn runtime_is_live() -> bool {
-    std::net::TcpStream::connect(RUNTIME_ADDR).is_ok()
+impl Drop for SidecarState {
+    fn drop(&mut self) {
+        stop_backend(&self.0);
+    }
+}
+
+fn runtime_is_ready() -> bool {
+    let Ok(address) = RUNTIME_ADDR.parse::<SocketAddr>() else {
+        return false;
+    };
+    let timeout = Duration::from_millis(500);
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, timeout) else {
+        return false;
+    };
+    if stream.set_read_timeout(Some(timeout)).is_err()
+        || stream.set_write_timeout(Some(timeout)).is_err()
+        || stream
+            .write_all(
+                b"GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1:8181\r\nConnection: close\r\n\r\n",
+            )
+            .is_err()
+    {
+        return false;
+    }
+
+    let mut status_line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut status_line)
+        .is_ok_and(|_| is_success_status_line(&status_line))
+}
+
+fn is_success_status_line(status_line: &str) -> bool {
+    let mut parts = status_line.split_ascii_whitespace();
+    parts
+        .next()
+        .is_some_and(|version| version.starts_with("HTTP/"))
+        && parts.next() == Some("200")
 }
 
 fn candidate_binaries(app: &tauri::AppHandle) -> Vec<PathBuf> {
@@ -66,10 +107,139 @@ fn candidate_binaries(app: &tauri::AppHandle) -> Vec<PathBuf> {
     list
 }
 
+fn backend_config_path(app: &tauri::AppHandle) -> io::Result<PathBuf> {
+    if let Some(path) = std::env::var_os("PHOENIX_CONFIG") {
+        return absolute_from_current_dir(PathBuf::from(path));
+    }
+
+    let mut candidates = Vec::new();
+    if let Ok(current_dir) = std::env::current_dir() {
+        candidates.extend(
+            ["phoenix.toml", "config.toml", ".phoenix.toml"]
+                .into_iter()
+                .map(|name| current_dir.join(name)),
+        );
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let dir = PathBuf::from(appdata).join("phoenix");
+        candidates.push(dir.join("config.toml"));
+        candidates.push(dir.join("phoenix.toml"));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        let dir = PathBuf::from(xdg).join("phoenix");
+        candidates.push(dir.join("config.toml"));
+        candidates.push(dir.join("phoenix.toml"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        let dir = PathBuf::from(home).join(".config").join("phoenix");
+        candidates.push(dir.join("config.toml"));
+        candidates.push(dir.join("phoenix.toml"));
+    }
+    if let Some(existing) = candidates.into_iter().find(|path| path.is_file()) {
+        return absolute_from_current_dir(existing);
+    }
+
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    fs::create_dir_all(&data_dir)?;
+    let config_path = data_dir.join("phoenix.toml");
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    ensure_desktop_config_file(
+        &config_path,
+        &resource_dir.join("phoenix.toml.example"),
+        &data_dir.join("workspace"),
+    )?;
+    Ok(config_path)
+}
+
+fn absolute_from_current_dir(path: PathBuf) -> io::Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+fn ensure_desktop_config_file(
+    config_path: &Path,
+    template_path: &Path,
+    workspace_dir: &Path,
+) -> io::Result<()> {
+    if config_path.exists() {
+        return if config_path.is_file() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Phoenix config path exists and is not a file",
+            ))
+        };
+    }
+
+    fs::create_dir_all(workspace_dir)?;
+    let template = fs::read_to_string(template_path)?;
+    let workspace = workspace_dir
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let desktop_config = template.replace(
+        "workspace_roots = [\".\"]",
+        &format!("workspace_roots = [\"{workspace}\"]"),
+    );
+    write_config_once(config_path, desktop_config.as_bytes())
+}
+
+fn write_config_once(config_path: &Path, contents: &[u8]) -> io::Result<()> {
+    if config_path.exists() {
+        return if config_path.is_file() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Phoenix config path exists and is not a file",
+            ))
+        };
+    }
+    let parent = config_path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Phoenix config path has no parent",
+        )
+    })?;
+    fs::create_dir_all(parent)?;
+    let mut config = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(config_path)
+    {
+        Ok(config) => config,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if let Err(error) = config.write_all(contents).and_then(|_| config.sync_all()) {
+        drop(config);
+        let _ = fs::remove_file(config_path);
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> bool {
-    if runtime_is_live() {
+    if runtime_is_ready() {
         return true;
     }
+
+    let config_path = match backend_config_path(app) {
+        Ok(path) => path,
+        Err(error) => {
+            log::error!("Could not prepare Phoenix config: {error}");
+            return false;
+        }
+    };
 
     let resource_dist = app
         .path()
@@ -82,37 +252,144 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         let mut cmd = Command::new(&program);
         cmd.arg("serve")
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::null())
+            .env("PHOENIX_CONFIG", &config_path);
         if let Some(dist) = &resource_dist {
-            cmd.env("PHOENIX_FRONTEND_DIST", dist);
+            cmd.env(FRONTEND_DIR_ENV, dist);
         }
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let Ok(child) = cmd.spawn() else {
-            continue;
+        let child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                log::debug!(
+                    "Could not launch Phoenix backend candidate {}: {error}",
+                    program.display()
+                );
+                continue;
+            }
         };
+        log::info!("Started Phoenix backend candidate {}", program.display());
         if let Ok(mut guard) = state.lock() {
             *guard = Some(child);
         }
         for _ in 0..60 {
-            if runtime_is_live() {
+            if runtime_is_ready() {
+                log::info!("Phoenix backend is ready at {RUNTIME_URL}");
                 return true;
+            }
+            let exited = state.lock().is_ok_and(|mut guard| match guard.as_mut() {
+                Some(child) => match child.try_wait() {
+                    Ok(Some(status)) => {
+                        log::warn!("Phoenix backend exited before readiness: {status}");
+                        *guard = None;
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(error) => {
+                        log::warn!("Could not inspect Phoenix backend process: {error}");
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        *guard = None;
+                        true
+                    }
+                },
+                None => true,
+            });
+            if exited {
+                break;
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
+        log::warn!(
+            "Phoenix backend candidate {} did not become ready; stopping it",
+            program.display()
+        );
+        stop_backend(state);
     }
-    runtime_is_live()
+    let ready = runtime_is_ready();
+    if !ready {
+        log::error!("Phoenix backend is unavailable at {RUNTIME_URL}");
+    }
+    ready
 }
 
 fn stop_backend(state: &Arc<Mutex<Option<Child>>>) {
     if let Ok(mut guard) = state.lock() {
         if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            if let Err(error) = child.kill() {
+                log::debug!("Phoenix backend kill request returned: {error}");
+            }
+            if let Err(error) = child.wait() {
+                log::warn!("Could not reap Phoenix backend process: {error}");
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_desktop_config_file, is_success_status_line};
+    use std::path::PathBuf;
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir()
+                .join(format!("phoenix-desktop-tests-{}-{id}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn readiness_requires_an_http_200_response() {
+        assert!(is_success_status_line("HTTP/1.1 200 OK\r\n"));
+        assert!(!is_success_status_line(
+            "HTTP/1.1 503 Service Unavailable\r\n"
+        ));
+        assert!(!is_success_status_line("HTTP/1.1 404 Not Found\r\n"));
+        assert!(!is_success_status_line("not an HTTP response"));
+    }
+
+    #[test]
+    fn desktop_config_uses_stable_workspace_and_preserves_existing_settings() {
+        let temp = TestDirectory::new();
+        let config = temp.0.join("data").join("phoenix.toml");
+        let template = temp.0.join("phoenix.toml.example");
+        let workspace = temp.0.join("data").join("workspace");
+        std::fs::write(
+            &template,
+            "[server]\nport = 8181\n[security]\nworkspace_roots = [\".\"]\n",
+        )
+        .unwrap();
+
+        ensure_desktop_config_file(&config, &template, &workspace).unwrap();
+        let generated = std::fs::read_to_string(&config).unwrap();
+        assert!(generated.contains("workspace_roots = [\""));
+        assert!(!generated.contains("workspace_roots = [\".\"]"));
+        assert!(workspace.is_dir());
+
+        std::fs::write(&config, "operator setting\n").unwrap();
+        ensure_desktop_config_file(&config, &template, &workspace).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            "operator setting\n"
+        );
     }
 }
 
@@ -178,13 +455,23 @@ pub fn run() {
     tauri::Builder::default()
         .manage(SidecarState(sidecar.clone()))
         .setup(move |app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
+            let log_level = if cfg!(debug_assertions) {
+                log::LevelFilter::Debug
+            } else {
+                log::LevelFilter::Info
+            };
+            app.handle().plugin(
+                tauri_plugin_log::Builder::new()
+                    .level(log_level)
+                    .max_file_size(5 * 1024 * 1024)
+                    .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+                    .targets([tauri_plugin_log::Target::new(
+                        tauri_plugin_log::TargetKind::LogDir {
+                            file_name: Some("phoenix-desktop".to_string()),
+                        },
+                    )])
+                    .build(),
+            )?;
 
             if !spawn_backend(app.handle(), &sidecar_for_setup) {
                 eprintln!("phoenix desktop: the runtime did not come up on {RUNTIME_URL}");
