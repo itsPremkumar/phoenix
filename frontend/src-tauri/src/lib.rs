@@ -254,6 +254,9 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .env("PHOENIX_CONFIG", &config_path);
+        if let Some(config_dir) = config_path.parent() {
+            cmd.current_dir(config_dir);
+        }
         if let Some(dist) = &resource_dist {
             cmd.env(FRONTEND_DIR_ENV, dist);
         }

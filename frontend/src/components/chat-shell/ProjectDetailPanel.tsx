@@ -37,6 +37,7 @@ import {
 import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
 import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
 import { WorkspaceView } from "@/lib/workspace-view";
+import { get } from "@/lib/http";
 import { Badge, Btn, SkeletonList } from "@/components/ui";
 import {
   CountTile,
@@ -125,7 +126,6 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
     setQuickBusy(action.id);
     setQuickResult(null);
     try {
-      const { get } = await import("@/lib/http");
       const body = action.method === "GET" ? await get<unknown>(pathOf(action)) : null;
       setQuickResult({ route: action.route, ok: true, text: render(body) });
     } catch (error) {
@@ -553,7 +553,6 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
     setLoading(true);
     setError(null);
     try {
-      const { get } = await import("@/lib/http");
       const body = await get<Record<string, unknown>>(
         `/projects/${encodeURIComponent(props.projectId)}/state`,
       );
