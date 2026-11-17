@@ -1182,12 +1182,7 @@ impl SurrealCoreStore {
                         else if task.attempt < task.max_attempts { phoenix_core::TaskState::Retrying }
                         else { phoenix_core::TaskState::Failed };
                     from.transition_to(next).map_err(|error| SurrealError::Record(error.to_string()))?;
-                    let previous_bot = task.assigned_bot.as_ref().map(|id| match &id.key {
-                        RecordIdKey::String(value) => value.clone(),
-                        RecordIdKey::Uuid(value) => value.to_string(),
-                        RecordIdKey::Number(value) => value.to_string(),
-                        other => serde_json::to_string(other).unwrap_or_default(),
-                    });
+                    let previous_bot = task.assigned_bot.as_ref().map(|id| crate::repositories::common::record_key_from_id(id));
                     let mut assignment_response = transaction.query("SELECT in.record_id AS swarm_id, assigned_bot FROM task_swarm WHERE out = $task AND in.owner_id = $owner ORDER BY assigned_at DESC LIMIT 1;")
                         .bind(("task", value(task.id.clone()))).bind(("owner", value(owner_id.clone()))).await
                         .map_err(|error| SurrealError::Query(format!("cannot resolve recovered task swarm: {error}")))?
