@@ -132,9 +132,13 @@ pub enum SurrealEndpoint {
 }
 
 impl Default for SurrealEndpoint {
+    // Server-first: a fresh install connects to the supervised shared store
+    // (ws://127.0.0.1:8000, the sidecar `surreal.exe`) instead of opening a
+    // local SurrealKV file directly. Direct file access stays available via
+    // an explicit `database.surreal.path` and remains the sidecar's own mode.
     fn default() -> Self {
-        Self::Local {
-            path: PathBuf::from("phoenix.surrealdb"),
+        Self::Remote {
+            url: "ws://127.0.0.1:8000".to_string(),
         }
     }
 }
@@ -311,14 +315,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_phoenix_settings_resolve_to_a_separate_local_store() {
+    fn default_phoenix_settings_resolve_to_the_shared_server_store() {
         let config = SurrealConfig::from_settings(&DatabaseSettings::default())
             .expect("default settings resolve");
 
         assert_eq!(
             config.endpoint,
-            SurrealEndpoint::Local {
-                path: PathBuf::from("phoenix.surrealdb")
+            SurrealEndpoint::Remote {
+                url: "ws://127.0.0.1:8000".to_string()
             }
         );
         assert_eq!(config.namespace, "phoenix");
