@@ -570,4 +570,10 @@ impl SwarmEvent {
             ts: ts.into(),
         }
     }
+
+/// RFC3339 timestamp used across swarm messaging and API surfaces
+/// (previously duplicated in api/routes.rs and messaging/messages.rs).
+pub(crate) fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
 }
