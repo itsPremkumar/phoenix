@@ -107,7 +107,17 @@ per-domain by design. The 2026-11-11 audit's "boundary/different" vocabulary dec
 5. Record the before/after in BUILD_OPT_RESULTS.md (compile-time effect is the point:
    8 slugify impls → 1 = less codegen + one place to fix bugs).
 
-## §5 Sequencing
-The pipeline (PID 9068) must land PHASE1 (green default check) FIRST so family edits start
-from a proven-compiling base. Then F1 → F2 → F4 → F3 → F5 → F6, one commit each, compile-
-gated. Estimated total: ~700 lines deleted, ~250 canonical lines added, 0 features touched.
+## §5 Sequencing & STATUS (2026-11-17)
+
+| Family | Status | Commit |
+|---|---|---|
+| F1 slug | ✅ **IMPLEMENTED** — canonical `phoenix_utils::text::collapse_slug` + 3 delegates (company-workspace, office, recipes) + golden tests + dep edges; the other 4 slug impls documented as distinct contracts | `db0d5e6` |
+| F2 duration | ✅ **CLOSED** — the only true duplicate (`humantime_word` ×2 kanban) was fixed earlier; the remaining 7 formatters have different output contracts (UI-visible) and stay | earlier commit |
+| F3 ANSI | ⏸ deferred — the two impls' equivalence is unproven without the compiler; merge after PHASE1 green | — |
+| F4 safe_record_id | ✅ **IMPLEMENTED** — `phoenix_core::record_id::safe_record_id_checked(id, label)`; both delegates keep exact error strings | `abe026d` |
+| F5 home-dir | ⏸ deferred — delegation needs a new `phoenix-agent → phoenix-agent-types` edge; land with compile feedback | — |
+| F6 test fixtures | ⏸ deferred — test-only, zero production impact | — |
+
+The pipeline (PID 9068) lands PHASE1 (green default check) first; deferred families
+execute immediately after, one commit each, compile-gated.
+Estimated total so far: ~90 lines deleted, ~60 canonical+test lines added, 0 features touched.
