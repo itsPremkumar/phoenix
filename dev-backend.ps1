@@ -8,7 +8,18 @@
     a built-in .NET FileSystemWatcher with debounce).
 
     Respects the repository's low-RAM Windows build settings (`--offline -j 1`,
-    `.tmp` for TEMP/TMP, shared `target/` directory, and `sccache`).
+    a short space-free target directory, and no rustc wrapper).
+
+    This uses the DEV profile (target/debug/phoenix.exe), not release: no LTO,
+    opt-level 0 for workspace crates, opt-level 1 for dependencies, incremental
+    compilation on. The first run still compiles the dependency graph, but each
+    later one-file change recompiles only that crate. Use `phoenix doctor` and
+    `phoenix serve` from this binary during development; ship with --release.
+
+    Modes:
+      check  (default)  cargo check only - fastest feedback, no codegen/link
+      test              cargo test for the selected crate
+      serve             rebuild phoenix.exe, restart `serve` on the given port
 
 .PARAMETER Mode
     `check` (default, fastest — skips codegen/linking), `test`, or `serve`
@@ -42,13 +53,38 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Split-Path -Parent $PSScriptRoot
+# This script lives at the repository root (next to Cargo.toml). Accept either
+# location so it keeps working if someone moves it back into scripts/.
+$repoRoot = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Cargo.toml")) {
+    $PSScriptRoot
+}
+else {
+    Split-Path -Parent $PSScriptRoot
+}
 $tmpDir = Join-Path $repoRoot ".tmp"
 [System.IO.Directory]::CreateDirectory($tmpDir) | Out-Null
 
 $env:TEMP = $tmpDir
 $env:TMP = $tmpDir
-$env:CARGO_TARGET_DIR = Join-Path $repoRoot "target"
+
+# The checkout lives under a path with a space ("PREM KUMAR"). Cargo passes
+# every --extern / -L path to rustc on one command line and Windows caps that
+# at 32,767 characters; with the target dir inside the checkout the invocation
+# for phoenix-subagents reached 44,105 and failed with "filename or extension
+# is too long (os error 206)". Use a short, space-free directory instead, and
+# keep it separate from the release target so the two do not share a lock.
+$env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive "phx-dev"
+if ($env:CARGO_TARGET_DIR -match '\s') {
+    $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive "phxdev"
+}
+[System.IO.Directory]::CreateDirectory($env:CARGO_TARGET_DIR) | Out-Null
+Write-Host "Dev target directory: $env:CARGO_TARGET_DIR" -ForegroundColor DarkGray
+
+# sccache is deliberately not used: its own dep-info re-spawn overflows the
+# Windows command line on the hub crates, and it dies under this machine's
+# memory pressure, after which cargo recompiles locally anyway.
+$env:RUSTC_WRAPPER = ""
+$env:CARGO_BUILD_RUSTC_WRAPPER = ""
 
 function Write-Step([string]$message) {
     $ts = (Get-Date).ToString("HH:mm:ss")
@@ -97,14 +133,20 @@ function Invoke-BackendCycle {
                 Stop-BackendOnPort -listenPort $Port
                 $exe = Join-Path $env:CARGO_TARGET_DIR "debug/phoenix.exe"
                 Write-Step "Starting $exe serve"
-                $script:serveProc = Start-Process -FilePath $exe `
-                    -ArgumentList @("serve") `
-                    -WorkingDirectory $repoRoot `
-                    -PassThru `
-                    -WindowStyle Hidden `
-                    -RedirectStandardOutput (Join-Path $tmpDir "phoenix-serve.out.log") `
-                    -RedirectStandardError (Join-Path $tmpDir "phoenix-serve.err.log")
-                Write-Step "Backend restarted (PID $($script:serveProc.Id)) on port $Port"
+
+                # Start-Process leaves the server inside this script's process
+                # tree, so a harness/session restart kills it. Launch through
+                # WMI instead: the parent becomes WmiPrvSE.exe and the server
+                # survives. Track it by the port rather than by a PID we no
+                # longer own.
+                $outLog = Join-Path $tmpDir "phoenix-serve.out.log"
+                $errLog = Join-Path $tmpDir "phoenix-serve.err.log"
+                $launch = 'cmd.exe /c cd /d "{0}" && "{1}" serve > "{2}" 2> "{3}"' -f `
+                    $repoRoot, $exe, $outLog, $errLog
+                $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
+                    -Arguments @{ CommandLine = $launch; CurrentDirectory = $repoRoot }
+                Write-Step "Backend restarted (WMI PID $($result.ProcessId)) on port $Port"
+                $script:serveProc = $null
             }
         }
     } finally {

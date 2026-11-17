@@ -261,7 +261,62 @@ First `fast` build populates a new target dir (~2–2.5 h); subsequent one-file 
 drop to ~13 s–3 min. **Do not alternate `--release` and `--profile fast`** — each
 invalidates the other's incremental cache.
 
-### 9.4 Don'ts
+### 9.4a `start.ps1` — the exact build command
+
+`start.ps1` (repository root) reproduces the release build used in this session:
+
+```powershell
+cargo build --release -p phoenix-cli -j 1
+```
+
+It sets `CARGO_TARGET_DIR = C:\phx-t`, neutralises sccache, and launches the
+build through WMI so it survives harness/session restarts (see §3.2). Logs go
+to `.tmp\build.out.log` and `.tmp\build.err.log` (or use `-LogPrefix buildN`).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1           # build
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -NoBuild  # show only
+```
+
+This is build-only: it does not install the binary or start the service. For
+the full setup use `setup.ps1`; for a dev watch loop use `dev-backend.ps1`;
+to run the built server use `C:\phx-t\release\phoenix.exe serve`.
+
+> Note: `start.ps1` exists because there was no `start.ps1` in the original repo
+> and no existing script reproduced this exact build — `setup.ps1` uses
+> `cargo install --force`, `dev-backend.ps1` uses the dev profile, and `setup.cmd`
+> only launches `setup.ps1`.
+
+### 9.4 The built-in backend dev server (Vite-like)
+
+The project **already ships** `dev-backend.ps1` (moved from `scripts/` to the
+repository root for easy access) — a `pnpm dev` equivalent for the Rust backend.
+It watches `crates/**/*.rs` and `Cargo.toml` with a 600 ms debounce and re-runs
+one of three modes:
+
+```powershell
+.\dev-backend.ps1                              # check only — fastest feedback
+.\dev-backend.ps1 -Mode test -Crate phoenix-api
+.\dev-backend.ps1 -Mode serve                  # rebuild + restart backend on :8181
+```
+
+It uses the **dev profile** (`C:\phx-dev\debug\phoenix.exe`): no LTO, opt-level 0
+for workspace crates, opt-level 1 for dependencies, incremental on. The first
+run compiles the graph once; later one-file edits recompile only that crate.
+`cargo-watch` is used when installed, otherwise a .NET `FileSystemWatcher`.
+
+Fixed for this machine (all three were real blockers):
+1. `CARGO_TARGET_DIR` was the repo `target/` → space in path → 32,767-char overflow.
+   Now a short space-free `C:\phx-dev`, separate from the release target so the
+   two never contend for the build lock.
+2. sccache wrapper references removed (harmful here — see §3.5).
+3. `Start-Process` for the server was in the harness process tree → killed on
+   restart. Now launched via WMI (`WmiPrvSE → cmd → phoenix serve`) and tracked
+   by the listening port.
+
+Verified: script parses clean (800 tokens), target dir resolves to `C:\phx-dev`.
+
+### 9.5 Don'ts
 - Don't re-enable sccache (dep-info spawn overflow; no benefit once warm)
 - Don't use `-j > 1` on this box (silent OOM)
 - Don't move the target dir back into the repo (space → 32,767-char overflow)
