@@ -299,11 +299,19 @@ strip = "symbols"
 # LLVM instances pushed the 5.9 GB machine into the page file (1.36 GB of swap
 # in use, ~0.4 GB physical free). Splitting the codegen units for every crate
 # that has no explicit override below shrinks each LLVM instance roughly
-# sixteen-fold, which removes the swap stalls, while leaving every crate's
-# opt-level exactly as decided above: the deliberate `opt-level = 3` on the
-# hot-work crates (phoenix-agent, phoenix-orchestrator, the plugins) is kept.
-# The explicit per-package entries keep precedence over this wildcard.
+# sixteen-fold, which removes the swap stalls.
+#
+# opt-level = 1 (E6, approved 2026-11-17): the agent's wall time is model-I/O
+# and database bound, not compute bound, so optimizing dependency and plugin
+# code buys nothing a turn can feel, while LLVM's optimization passes cost
+# real minutes on this machine (the top-45 third-party units alone: boa 14.6
+# min, iroh 9.4, rmcp 6.0, lopdf 5.4, rustls 4.8, windows 4.6). Level 1 keeps
+# the important basics (inlining within a function, dead-code elimination)
+# and drops the expensive passes. The explicit per-package entries below keep
+# precedence: the adapters stay at 0, the host crates stay at 1. To restore
+# full optimization, delete the opt-level line here.
 [profile.release.package."*"]
+opt-level = 1
 codegen-units = 16
 
 # Fast development profile (E2 in BUILD_SPEED_MASTER_PLAN.md): release-grade

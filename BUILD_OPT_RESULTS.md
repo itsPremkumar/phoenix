@@ -69,7 +69,20 @@ Analysis script: `.tmp/build_timeline.py`. Result: **932 units in a 11.65 h span
   experiments (they compare flags on one constant tree, so internal consistency holds).
 - Cold build expectation from prior evidence: ~4–5 h at `-j 1` (build9: 3 h 23 m with thin LTO).
 
-### A-part state at measurement time (for honesty)
+#### O1 + O2 status (applied 2026-11-17, evening)
+- **O1  APPLIED** (user-approved runtime trade): third-party and
+  plugin crates drop from opt 3 to 1; the explicit 0/1 entries keep precedence. Expected
+  effect on the top-45 third-party units (boa 14.6, iroh 9.4, rmcp 6.0, lopdf 5.4,
+  rustls 4.8, windows 4.6, rust_xlsxwriter 4.6 min...): 30-50% less LLVM time each.
+  Measured at PHASE3.
+- **O2 default-members ALREADY PRESENT** (cli + api): the 9 orphaned/staged crates never
+  compiled in default --workspace runs; nothing to change.
+- **O3 -j 2 re-test**: queued as a measured experiment AFTER PHASE3 (the -j 1 rule was
+  measured pre-wildcard; per-unit LLVM instances are now ~16x smaller, so two concurrent
+  rustc processes may fit - OOM strike = revert).
+- **O4 close background apps during builds**: user action, frees ~1.5 GB -> fewer swaps.
+
+## A-part state at measurement time (for honesty)
 - `compat/store.rs` (14,460 lines) split into `compat/store/` (mod.rs 287 lines + 14 domain
   fragments) — method/trait/stub multisets verified identical to pristine.
 - 36 identical `scoped_to` forwarders → one `macro_rules!` helper.
