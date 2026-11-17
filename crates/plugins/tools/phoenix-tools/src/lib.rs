@@ -39,6 +39,7 @@ pub mod sandbox;
 pub use phoenix_filesystem::search;
 pub mod sessions;
 pub mod spill;
+pub mod spill_store;
 pub use phoenix_graph_engine::codeintel::syntax_guard;
 pub use phoenix_graph_engine::codeintel::test_runner;
 pub mod tool_search;

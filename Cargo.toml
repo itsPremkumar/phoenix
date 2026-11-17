@@ -121,7 +121,6 @@ members = [
     "crates/plugins/memory/phoenix-session-format",
     "crates/plugins/memory/phoenix-session-projection",
     "crates/plugins/memory/phoenix-session-query",
-    "crates/plugins/tools/phoenix-spill",
     "crates/plugins/tools/phoenix-todo",
     "crates/plugins/tools/phoenix-lsp",
     "crates/plugins/governance/phoenix-guard",
@@ -132,7 +131,6 @@ members = [
     "crates/plugins/work/phoenix-deliverables",
     "crates/plugins/memory/phoenix-session-insight",
     "crates/plugins/scheduling/phoenix-jobs",
-    "crates/plugins/delegation/phoenix-subagent-control",
     "crates/plugins/work/phoenix-company-workspace",
 ]
 
