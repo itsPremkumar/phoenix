@@ -169,7 +169,23 @@ pub struct Store {
     owner_id: String,
 }
 
+// Per-domain fragments of the facade. Each declares inherent `impl Store`
+// methods and/or repository trait impls; together they preserve the exact
+// public API of the former single-file store.rs.
+mod artifacts_brain;
+mod automation;
+mod bots_agents;
+mod groups;
+mod identity_auth;
 mod memory;
+mod ops_channels;
+mod proactive;
+mod projects;
+mod sessions_context;
+mod skills_learning;
+mod swarms;
+mod tasks_goals;
+mod threads_runs;
 
 impl Store {
     pub fn from_repositories(repositories: Repositories) -> Self {
