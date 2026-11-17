@@ -679,9 +679,7 @@ struct TaskRunId {
 }
 
 fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
-    value
-        .parse::<Datetime>()
-        .map_err(|error| SurrealError::Record(format!("invalid RFC3339 datetime: {error}")))
+    crate::repositories::common::parse_datetime(value)
 }
 
 impl SurrealCoreStore {

@@ -1888,9 +1888,7 @@ fn is_transaction_conflict(error: &SurrealError) -> bool {
 }
 
 fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
-    value
-        .parse::<Datetime>()
-        .map_err(|error| SurrealError::Record(format!("invalid RFC3339 datetime: {error}")))
+    crate::repositories::common::parse_datetime(value)
 }
 
 fn consolidation_row(record: ConsolidationRecord) -> crate::ConsolidationProposalRow {

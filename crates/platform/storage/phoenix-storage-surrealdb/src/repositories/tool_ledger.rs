@@ -27,12 +27,7 @@ impl SurrealToolLedgerRepository {
     }
 
     fn key(key: &RecordIdKey) -> String {
-        match key {
-            RecordIdKey::String(value) => value.clone(),
-            RecordIdKey::Uuid(value) => value.to_string(),
-            RecordIdKey::Number(value) => value.to_string(),
-            _ => serde_json::to_string(key).unwrap_or_default(),
-        }
+        super::common::record_key_from_key_ref(key)
     }
 
     fn invocation_row(invocation: ToolInvocationRecord) -> ToolInvocationRow {

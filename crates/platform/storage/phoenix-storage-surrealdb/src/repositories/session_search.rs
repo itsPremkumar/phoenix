@@ -371,10 +371,5 @@ fn empty(strategy: &str) -> SearchResults {
 }
 
 fn record_key(key: RecordIdKey) -> String {
-    match key {
-        RecordIdKey::String(value) => value,
-        RecordIdKey::Uuid(value) => value.to_string(),
-        RecordIdKey::Number(value) => value.to_string(),
-        other => serde_json::to_string(&other).unwrap_or_default(),
-    }
+    crate::repositories::common::record_key_from_key_ref(&key)
 }

@@ -147,12 +147,7 @@ impl SurrealSwarmRepository {
         RecordId::new(table, RecordIdKey::String(key.to_owned()))
     }
     fn key(id: &RecordId) -> String {
-        match &id.key {
-            RecordIdKey::String(value) => value.clone(),
-            RecordIdKey::Uuid(value) => value.to_string(),
-            RecordIdKey::Number(value) => value.to_string(),
-            other => serde_json::to_string(other).unwrap_or_default(),
-        }
+        super::common::record_key_from_id(id)
     }
     fn error(error: impl std::fmt::Display) -> PhoenixError {
         PhoenixError::Storage(error.to_string())

@@ -54,12 +54,7 @@ impl RouteRow {
 }
 
 fn record_key(key: RecordIdKey) -> String {
-    match key {
-        RecordIdKey::String(value) => value,
-        RecordIdKey::Uuid(value) => value.to_string(),
-        RecordIdKey::Number(value) => value.to_string(),
-        other => serde_json::to_string(&other).unwrap_or_default(),
-    }
+    crate::repositories::common::record_key_from_key_ref(&key)
 }
 
 fn link(table: &str, key: &str) -> Result<RecordId> {
@@ -253,10 +248,7 @@ struct RecordIdRow {
 }
 
 fn optional_text(value: Option<&str>) -> Value {
-    match value.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => Value::from_t(text.to_string()),
-        None => Value::None,
-    }
+    crate::repositories::common::optional_text(value)
 }
 
 fn bounded_task(task: &str) -> &str {
