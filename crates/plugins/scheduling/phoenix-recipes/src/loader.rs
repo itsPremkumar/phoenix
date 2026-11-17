@@ -280,20 +280,7 @@ pub fn save_recipe(recipe: &Recipe, directory: &Path) -> Result<PathBuf, RecipeE
 }
 
 pub fn slugify(title: &str) -> String {
-    let mut slug = String::new();
-    let mut pending_dash = false;
-    for ch in title.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if pending_dash && !slug.is_empty() {
-                slug.push('-');
-            }
-            pending_dash = false;
-            slug.push(ch.to_ascii_lowercase());
-        } else {
-            pending_dash = true;
-        }
-    }
-    let slug = slug.trim_matches('-').to_string();
+    let slug = phoenix_utils::text::collapse_slug(title);
     if slug.is_empty() {
         "untitled-recipe".to_string()
     } else {

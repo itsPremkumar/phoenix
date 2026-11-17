@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Shared text helpers (collapse_slug) - the single canonical implementation.
+phoenix-utils.workspace = true
 phoenix-core.workspace = true
 chrono.workspace = true
 serde.workspace = true
