@@ -20,9 +20,16 @@ required-features = ["verification-runtime"]
 [features]
 verification-runtime = []
 embedded-db = ["phoenix-storage-surrealdb/embedded-db"]
+# Feature-gated subsystems. Defaults are ON, so existing builds are
+# unchanged; `--no-default-features` produces a lean binary without the
+# Boa/Code Mode, computer and multimodal stacks.
+default = ["code-mode", "computer", "multimodal"]
+code-mode = ["phoenix-host-composition/code-mode", "phoenix-tools/code-mode"]
+computer = ["phoenix-host-composition/computer", "phoenix-tools/computer"]
+multimodal = ["phoenix-host-composition/multimodal", "phoenix-tools/multimodal"]
 
 [dependencies]
-phoenix-host-composition.workspace = true
+phoenix-host-composition = { workspace = true, default-features = false }
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true
 tracing-subscriber.workspace = true
@@ -96,7 +103,7 @@ phoenix-company-workspace.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-swarm.workspace = true
-phoenix-tools.workspace = true
+phoenix-tools = { workspace = true, default-features = false }
 
 anyhow.workspace = true
 async-stream.workspace = true

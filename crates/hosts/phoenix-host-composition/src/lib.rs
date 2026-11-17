@@ -151,6 +151,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         python_program: config.tools.python_program.clone(),
         node_program: config.tools.node_program.clone(),
         code_timeout_ms: config.tools.code_timeout_ms,
+        #[cfg(feature = "code-mode")]
         code_mode: code_mode_config(config)?,
         browser_enabled: config.tools.browser,
         browser_program: config.tools.browser_program.clone(),
@@ -209,6 +210,7 @@ pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchCo
     })
 }
 
+#[cfg(feature = "code-mode")]
 pub fn code_mode_config(config: &Config) -> Result<phoenix_tools::CodeModeConfig, String> {
     let mode =
         phoenix_tools::CodeModeMode::parse(config.code_mode.mode.trim()).ok_or_else(|| {

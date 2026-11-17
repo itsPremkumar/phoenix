@@ -16,7 +16,9 @@ phoenix-models.workspace = true
 phoenix-skills.workspace = true
 # skill_evolution module (former phoenix-skill-evolution)
 phoenix-agent.workspace = true
-phoenix-tools.workspace = true
+# The gated subsystems (code-mode/computer/multimodal) are never
+# referenced by this crate; keep them out of its standalone builds.
+phoenix-tools = { workspace = true, default-features = false }
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

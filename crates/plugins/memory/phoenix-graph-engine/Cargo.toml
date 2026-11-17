@@ -15,7 +15,10 @@ phoenix-models.workspace = true
 phoenix-plugins.workspace = true
 phoenix-plugin-sdk.workspace = true
 # codeintel module (former phoenix-codeintel)
-phoenix-code-mode.workspace = true
+# phoenix-code-mode was declared here but never referenced by this crate's
+# source (verified by grep); removing it drops the Boa/ICU compile from the
+# graph-engine subgraph. Code Mode remains available through phoenix-tools.
+
 phoenix-unified-exec.workspace = true
 phoenix-security.workspace = true
 parking_lot.workspace = true
