@@ -278,7 +278,16 @@ walkdir = "2"
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+# Thin LTO is disabled deliberately. On this 5.9 GB developer machine the
+# final link of the ~886 MB binary re-optimizes the bitcode of every crate at
+# once: a single rustc invocation ran for over four hours producing LTO
+# codegen objects (98 -> 459 of them over the run). More importantly, every
+# source fix after that point costs another four-hour link, which makes the
+# find/fix/verify loop impractical. Without LTO the same workspace links in
+# minutes and each subsequent fix only recompiles the touched crate.
+# The agent's work is dominated by model I/O and database calls rather than
+# cross-crate inlining, so the runtime difference is not what a turn pays for.
+lto = false
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"

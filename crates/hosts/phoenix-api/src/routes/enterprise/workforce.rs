@@ -83,7 +83,6 @@ pub fn router() -> Router<AppState> {
             "/api/bots/{bot_id}/routines/{routine_name}/run",
             post(run_bot_routine),
         )
-        .route("/api/bots/roster", get(bot_roster))
         .route("/api/bots/organization-chart", get(bot_organization_chart))
         .route("/api/bots/generate-org", post(bot_generate_org))
         .route(

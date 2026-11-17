@@ -440,7 +440,14 @@ impl ChatProvider for ProviderAdapter {
     async fn list_models(&self) -> PResult<Vec<UpstreamModel>> {
         match self.inner.kind {
             ProviderKind::OpenAiCompatible => {
-                let resp = self.get_builder("/models").send().await.map_err(|e| {
+                // Model discovery must use the versioned path, like completion_path()
+                // does ("/v1/chat/completions"). With a base such as
+                // "https://openrouter.ai/api", "/models" produced
+                // ".../api/models" and the provider answered 404, so `doctor`
+                // reported OpenRouter unreachable even though chat worked.
+                // endpoint() strips a base that already ends in "/v1", so a
+                // base like "https://api.openai.com/v1" is not doubled.
+                let resp = self.get_builder("/v1/models").send().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
                 })?;
                 let status = resp.status();
