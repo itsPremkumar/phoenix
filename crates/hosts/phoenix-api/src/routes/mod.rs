@@ -1,7 +1,7 @@
 pub mod cognitive;
 pub mod collaboration;
 pub mod core;
-pub mod enterprise;
+pub mod company;
 pub mod evolution;
 pub mod execution;
 pub mod governance;
@@ -17,7 +17,7 @@ pub use self::collaboration::{
     groups_nested, peers, subagent_batches, supervision, teams,
 };
 pub use self::core::{auth, models, policy, self_status, sessions, threads, usage};
-pub use self::enterprise::{
+pub use self::company::{
     apex, companies, company, company_blueprints, enterprise_pipeline, enterprise_releases,
     war_rooms, workforce, workforce_restart_recovery,
 };
