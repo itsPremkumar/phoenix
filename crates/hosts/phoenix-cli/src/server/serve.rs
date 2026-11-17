@@ -35,8 +35,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    // `unification` is already an Arc, and wire_surreal_adapters takes an
+    // Arc as well; wrapping it again produces Arc<Arc<Repo>> and fails to
+    // compile. Clone the existing handle and hand that over.
     let seeded_defaults = phoenix_api::routes::core::unification::wire_surreal_adapters(
-        std::sync::Arc::new(store.repositories().unification.clone()),
+        store.repositories().unification.clone(),
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await;

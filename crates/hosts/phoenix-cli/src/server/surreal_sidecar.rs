@@ -129,6 +129,10 @@ fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
     return Err("automatic SurrealDB installation is currently supported only on Windows".into());
     #[cfg(windows)]
     {
+        // creation_flags is provided by CommandExt and is only available
+        // on Windows, so the import belongs in this cfg block.
+        use std::os::windows::process::CommandExt;
+
         let status = Command::new("powershell.exe")
             .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(installer).arg("-Version").arg(DATABASE_VERSION)
