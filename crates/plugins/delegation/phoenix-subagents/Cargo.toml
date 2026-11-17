@@ -8,6 +8,11 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
+# control.rs (ported from phoenix-subagent-control) registers PhoenixPlugin
+# tools, so it needs the plugin SDK, error derives and uuid minting.
+phoenix-plugin-sdk.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
 phoenix-plugins.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
