@@ -49,7 +49,7 @@ per-crate stalls; both scripts in `.tmp/`.
 | **code-mode/computer/multimodal feature gates** | ✅ | Boa+ICU (7+11 pkgs) skippable in lean builds |
 | boa `fuzz` | ✅ | off |
 | Duplicate-version waste | 🔬 | **136 packages carry multiple versions = 182 extra compile units** (rstar ×6, hashbrown ×5, windows-sys ×5, bit-vec ×4, fancy-regex ×4…). Cross-version alignment requires bumping *dependents* (third-party-driven) — batch with lockfile review; patch-safe cases first |
-| **TLS consolidation (T1 — NEW)** | 🔬 | **THREE stacks compile today**: reqwest→`native-tls`/schannel, surrealdb+tungstenite→`rustls`+`aws-lc-rs`, plus `ring`. Consolidating reqwest→rustls drops schannel/native-tls; aligning rustls providers could drop the **9.5-min aws-lc-sys C build**. ⚠️ changes cert-verification behavior → requires live provider verification (OpenRouter/OVH must still connect) |
+| **TLS consolidation (T1)** | ✅ **REJECTED with evidence** | `phoenix-http-client/src/client_tls.rs` builds a rustls client and `route_aware_client_pool.rs` implements a **deliberate native-tls↔rustls fallback feature** (tests assert retry behavior across the two stacks). The three stacks are an architecture, not an accident — removing one would delete a designed resilience feature (mission-forbidden) |
 | surrealdb / tokio / reqwest feature minimization | ✅ | already minimal (`protocol-ws`+`rustls`; reqwest 4 features) |
 | precompressed catalog | ✅ | 5.5-min build-script stall removed (byte-identical artifact) |
 | i18n pregen | 🔬 | only if generator proves byte-deterministic |
@@ -89,9 +89,14 @@ per-crate stalls; both scripts in `.tmp/`.
 | feature/route/tool preservation diff | ⏳ (scripted counts already green) |
 
 ## Priority queue (post-build12)
-1. Check cascade → fix to zero → lean proof (blocks everything)
-2. Release `--timings` build (the reference measurement; inherits ALL fixes)
-3. E1 share-generics + E5 hakari (best win-per-risk)
-4. T1 TLS consolidation (biggest remaining graph win — with live verification)
-5. B2 fingerprint audit → E4 → E7 → duplicate-version batch → E9
-6. LEVEL-4 monolith splits only with compile feedback and only if the timeline shows them still hot
+0. **Automated pipeline (`.tmp/pipeline.ps1`, WMI-detached)**: waits for build12 + RAM →
+   PHASE1 default check → PHASE2 lean check → PHASE3 release `--timings` → PHASE4 warm
+   no-op proof. Status: `.tmp/pipe-status.txt`; stops at first failure for review.
+1. Fix anything the cascade reports to zero.
+2. E1 share-generics + E5 hakari (best win-per-risk, measured on the warm tree)
+3. B2 fingerprint audit → E4 → E7 → duplicate-version batch (null result expected) → E9
+4. LEVEL-4 monolith splits only with compile feedback and only if the timeline shows them still hot
+
+**Static preservation proof (2026-11-17):** pristine f5d67de vs working tree —
+**1,947 routes identical, 98 tool handlers identical, 0 missing, 0 added**
+(`.tmp/feature_inventory.py`).
