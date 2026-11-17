@@ -41,6 +41,5 @@ These are the platform's staged capability set: each needs an ACTIVATION decisio
 (consume it, or park it) — merging them into live crates only makes sense for spill
 and subagent-control, whose live counterparts exist.
 
-## Execution order (after pipeline PHASE1 green)
-F8 → F9 → rename batch → record in BUILD_OPT_RESULTS.md. Estimated: ~1,100 lines moved,
-2 crates retired from members, 0 functionality removed.
+## Execution order
+**F8 IMPLEMENTED (eb2a946)**: spill seam moved verbatim into phoenix-tools/src/spill_store.rs; phoenix-spill removed from members and deleted. **F9 IMPLEMENTED (6bb490f)**: control plane moved verbatim into phoenix-subagents/src/control.rs (+plugin-sdk/thiserror/uuid edges); phoenix-subagent-control removed and deleted. Remaining: rename batch (cosmetic, post-green). Workspace is now 130 crate folders (was 132).
