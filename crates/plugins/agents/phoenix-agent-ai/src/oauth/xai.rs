@@ -16,7 +16,6 @@ const REFRESH_SKEW_MS: i64 = 5 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS: u64 = 5000;
 pub const REFRESH_TIMEOUT_MS: u64 = 8_000;
 pub const LOGIN_CANCELLED: &str = "Login cancelled";
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XaiCredentials {
@@ -303,17 +302,7 @@ fn verification_uri(raw: &str) -> Result<String, String> {
 }
 
 async fn cancel_aware_sleep(ui: &dyn OAuthLoginUi, total: Duration) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + total;
-    loop {
-        if ui.is_cancelled() {
-            return Err(LOGIN_CANCELLED.to_string());
-        }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        tokio::time::sleep(remaining.min(CANCEL_POLL_INTERVAL)).await;
-    }
+    super::http_util::cancel_aware_sleep(ui, total, LOGIN_CANCELLED).await
 }
 
 #[allow(clippy::cast_possible_truncation)]
