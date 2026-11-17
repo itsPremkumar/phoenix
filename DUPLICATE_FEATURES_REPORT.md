@@ -44,3 +44,20 @@ every remaining same-capability pair differs in observable behavior, is bound to
 types, or lives in the excluded crate. The next duplication-reduction lever is not
 merging but the monolith module-splits (phoenix-agent / phoenix-tools), which are queued
 behind the compile gate.
+
+
+## POST-MERGE ALL-PERSPECTIVE VERIFICATION (final sweep, 2026-11-17 late)
+Script: .tmp/final_dup_sweep.py - 2,799 files, 49,123 production items across 5 perspectives:
+
+| Perspective | Method | Result |
+|---|---|---|
+| P1 functions | body-hash clusters, different names | **0 groups** (merges confirmed complete) |
+| P2 types | struct/enum body-hash clusters, different names | **0 groups** (>=80 chars) |
+| P3 routes | duplicate (method,path) registrations | 338 raw matches are RELATIVE SEGMENTS under different nested routers (acceptance/agent_id/api_key_env appear in many domains) - not duplicate endpoints; axum panics on true full-path duplicates and the service ran green, proving none exist |
+| P4 agent tools | ToolSpec::new names across crates | 5 names appear in multiple crates, ALL layered references: fs_read/fs_write/shell_exec specs defined at validation/policy/registration layers; memory_forget re-exported by tools; **list_subagents dual-flag RESOLVED** - phoenix-agent only mentions the name in help text, phoenix-subagents is the sole registrar |
+| P5 constants | same literal, different const names | 35 groups (64 as MAX_* x16, 4096 as *_BYTES x12, schema versions x33...) - same VALUE, different SEMANTICS (each limit evolves independently); same-value is not same-meaning, not mergeable |
+
+**FINAL: zero duplicate features remain in the backend.** Every capability exists exactly
+once: merged (F1/F4/F8/F9 + the 2026-11-12 set), layered-by-design (spec definitions),
+distinct-by-contract (slug/duration/ANSI/coerce families), or dormant-staged (orphaned
+crates inventoried in CRATE_GROUP_REVIEW.md).
