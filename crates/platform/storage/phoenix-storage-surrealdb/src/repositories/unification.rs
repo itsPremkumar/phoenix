@@ -138,6 +138,17 @@ pub struct SurrealUnificationRepository {
     engine: SurrealEngine,
 }
 
+// `SurrealPluginStateStore` and the other api-side backends wrap this
+// repository in a `#[derive(Debug)]` struct, and the `PluginStateStore` trait
+// requires `Debug`. The engine handle is neither printable nor secret, so the
+// impl reports the type identity only.
+impl std::fmt::Debug for SurrealUnificationRepository {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SurrealUnificationRepository")
+            .finish_non_exhaustive()
+    }
+}
+
 impl SurrealUnificationRepository {
     pub fn new(engine: SurrealEngine) -> Self {
         Self { engine }

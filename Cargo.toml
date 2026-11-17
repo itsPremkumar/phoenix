@@ -302,22 +302,57 @@ opt-level = 0
 # `phoenix-storage-surrealdb` is the adapter between the Phoenix storage layer
 # and the SurrealDB engine, and it monomorphizes a large part of the engine's
 # generic query surface. At `opt-level = 3` with the release profile's single
-# codegen unit its LLVM phase peaks above 1.7 GB, which a small developer
+# codegen unit its LLVM phase peaks above 2.2 GB, which a small developer
 # machine cannot supply -- the build is killed by the out-of-memory manager
 # and the log shows no compile error at all, only a build that stops in the
 # middle of "Compiling phoenix-storage-surrealdb". This is the same adapter
 # case as the two crates above, and the same remedy: optimizing the adapter
 # buys nothing measurable, because the hot code lives in `surrealdb-core`,
 # which keeps the full release settings.
+#
+# The codegen units matter as much as the optimization level here. The peak is
+# driven by the monomorphized query surface, not by LLVM's optimization work,
+# so leaving the crate on the profile's single codegen unit keeps the peak
+# where it was even with `opt-level = 0`. Splitting the units divides it.
 [profile.release.package.phoenix-storage-surrealdb]
 opt-level = 0
+codegen-units = 16
 
-# `phoenix-api` holds the HTTP surface: a large graph of route modules that
-# share one codegen unit, so the same single-unit LLVM peak applies. Unlike
-# the crates above it is the layer every request passes through, so it keeps
-# `opt-level = 3`; splitting its codegen units divides the peak instead of
-# trading the optimization away.
+# The remaining large crates of the host build: the HTTP surface, the agent
+# engine, the supervisor and the binary itself. Each of them is a wide module
+# graph, and at `opt-level = 3` with the release profile's single codegen unit
+# the LLVM phase of one of them peaks above 1.7 GB. On a 6 GB machine that is
+# the out-of-memory manager, and the log shows no compile error at all -- only
+# a build that stops in the middle of a "Compiling" line, which is very easy
+# to mistake for a code problem.
+#
+# Splitting the codegen units alone was not enough for `phoenix-api`: the peak
+# stayed around 1.7 GB and the build was killed again. These four crates are
+# therefore optimized at level 1 with their codegen units split, which keeps
+# the LLVM phase small enough to finish. The cost is small and confined:
+#
+#   * the crates that carry the hot work are already built at the full release
+#     settings -- `surrealdb-core`, `phoenix-agent`, `phoenix-orchestrator` and
+#     the plugin crates stay at `opt-level = 3`;
+#   * these four are mostly wiring: HTTP routing and handlers, the agent
+#     engine's loop, supervisor plumbing and the binary's entry point.
+#
+# The serialized bodies and the JSON work happen in crates that keep the full
+# settings, so the difference is not what a request pays for.
 [profile.release.package.phoenix-api]
+opt-level = 1
+codegen-units = 16
+
+[profile.release.package.phoenix-agent-engine]
+opt-level = 1
+codegen-units = 16
+
+[profile.release.package.phoenix-supervisor]
+opt-level = 1
+codegen-units = 16
+
+[profile.release.package.phoenix-cli]
+opt-level = 1
 codegen-units = 16
 
 [profile.dev]

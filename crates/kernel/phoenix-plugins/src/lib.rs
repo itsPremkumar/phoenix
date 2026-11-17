@@ -57,8 +57,8 @@ pub mod registry;
 
 pub use declarative::DeclarativePlugin;
 pub use registry::{
-    DeclarativeTool, InstalledPackage, PackageManifest, Registry, RegistryError, RegistryState,
-    ToolKind,
+    DeclarativeTool, InstalledPackage, PackageManifest, PluginStateStore, Registry, RegistryError,
+    RegistryState, ToolKind,
 };
 
 pub struct SharedServicePlugin<T> {

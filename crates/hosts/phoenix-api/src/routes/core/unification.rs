@@ -804,6 +804,7 @@ impl phoenix_recipes::loader::RecipeStoreBackend for SurrealRecipeStoreBackend {
         let owner = self.owner_id.clone();
         let slug = slug.to_string();
         let yaml = yaml.to_string();
+        let location = format!("surreal://recipe_doc/{slug}");
         tokio::task::block_in_place(|| {
             self.handle.block_on(async move {
                 repo.upsert_recipe_doc(&owner, &slug, &slug, "", &yaml, None)
@@ -811,10 +812,7 @@ impl phoenix_recipes::loader::RecipeStoreBackend for SurrealRecipeStoreBackend {
                     .map(|_| ())
             })
         })
-        .map_err(|e| phoenix_recipes::RecipeError::Io {
-            path: std::path::PathBuf::from(format!("surreal://recipe_doc/{slug}")),
-            source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
-        })
+        .map_err(|e| phoenix_recipes::RecipeError::Io(format!("{location}: {e}")))
     }
 }
 

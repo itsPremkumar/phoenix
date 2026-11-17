@@ -1540,8 +1540,8 @@ impl MemoryService {
             .collect())
     }
 
-    pub fn classify_query(&self, query: &str) -> crate::retrieval::agentic_router::AgenticQueryStrategy {
-        crate::retrieval::agentic_router::classify_query_strategy(query)
+    pub fn classify_query(&self, query: &str) -> crate::agentic_router::AgenticQueryStrategy {
+        crate::agentic_router::classify_query_strategy(query)
     }
 
     pub async fn search(
@@ -1559,12 +1559,12 @@ impl MemoryService {
         tracing::debug!(?strategy, "classified agentic memory query strategy");
         let requested_limit = limit.clamp(1, 50);
         let candidate_limit = match strategy {
-            crate::retrieval::agentic_router::AgenticQueryStrategy::MultiHopPpr
-            | crate::retrieval::agentic_router::AgenticQueryStrategy::GlobalCommunity => {
+            crate::agentic_router::AgenticQueryStrategy::MultiHopPpr
+            | crate::agentic_router::AgenticQueryStrategy::GlobalCommunity => {
                 requested_limit.saturating_mul(2).clamp(1, 50)
             }
-            crate::retrieval::agentic_router::AgenticQueryStrategy::DirectHybrid
-            | crate::retrieval::agentic_router::AgenticQueryStrategy::TemporalAudit => {
+            crate::agentic_router::AgenticQueryStrategy::DirectHybrid
+            | crate::agentic_router::AgenticQueryStrategy::TemporalAudit => {
                 requested_limit
             }
         };
