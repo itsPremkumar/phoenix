@@ -295,6 +295,19 @@ codegen-units = 1
 panic = "unwind"
 strip = "symbols"
 
+# Machine-measured root cause (build12 timeline, 2026-11-17, see
+# BUILD_OPT_RESULTS.md): crates left on the profile's single codegen unit
+# stalled 10-17 minutes EACH not because of CPU but because their whole-crate
+# LLVM instances pushed the 5.9 GB machine into the page file (1.36 GB of swap
+# in use, ~0.4 GB physical free). Splitting the codegen units for every crate
+# that has no explicit override below shrinks each LLVM instance roughly
+# sixteen-fold, which removes the swap stalls, while leaving every crate's
+# opt-level exactly as decided above: the deliberate `opt-level = 3` on the
+# hot-work crates (phoenix-agent, phoenix-orchestrator, the plugins) is kept.
+# The explicit per-package entries keep precedence over this wildcard.
+[profile.release.package."*"]
+codegen-units = 16
+
 # `surrealdb-engine-local` is a thin adapter around the engine that does the real
 # work. At `opt-level = 3` its codegen peaks at roughly 2 GB of LLVM memory, which a
 # small developer machine cannot supply — the failure is
