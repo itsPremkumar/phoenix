@@ -10,6 +10,7 @@ use url::Url;
 
 use super::callback::CodexCallbackServer;
 use super::CodexHttp;
+use super::pkce::base64url;
 
 pub const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
@@ -191,9 +192,6 @@ fn random_bytes(len: usize) -> Vec<u8> {
     bytes
 }
 
-fn base64url(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
 
 fn authorization_url(challenge: &str, state: &str, originator: &str) -> String {
     let mut url = Url::parse(AUTHORIZE_URL).expect("the authorize url parses");

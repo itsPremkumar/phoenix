@@ -14,7 +14,7 @@ fn random_bytes(len: usize) -> Vec<u8> {
     bytes
 }
 
-fn base64url(bytes: &[u8]) -> String {
+pub(crate) fn base64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
