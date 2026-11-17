@@ -515,9 +515,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::AssistantRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn AssistantRepository> {
-        self.repositories.assistants.scoped_to(owner_id)
-    }
+    forward_scoped_to!(assistants, AssistantRepository);
     async fn create_assistant(
         &self,
         model: Option<&str>,
@@ -722,9 +720,7 @@ impl crate::ContextWindowRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ConversationRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ConversationRepository> {
-        self.repositories.conversations.scoped_to(owner_id)
-    }
+    forward_scoped_to!(conversations, ConversationRepository);
     async fn create_thread(
         &self,
         id: phoenix_core::ThreadId,
@@ -1210,9 +1206,7 @@ impl crate::CrossSessionRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::PeerRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn PeerRepository> {
-        self.repositories.peers.scoped_to(owner_id)
-    }
+    forward_scoped_to!(peers, PeerRepository);
     async fn upsert_peer_identity(
         &self,
         fingerprint: &str,
@@ -1410,9 +1404,7 @@ impl crate::PeerRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::SessionSearchRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn SessionSearchRepository> {
-        self.repositories.session_search.scoped_to(owner_id)
-    }
+    forward_scoped_to!(session_search, SessionSearchRepository);
     async fn search_sessions(
         &self,
         request: &crate::SearchQuery,
@@ -1426,9 +1418,7 @@ impl crate::SessionSearchRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::SessionSnapshotRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn SessionSnapshotRepository> {
-        self.repositories.session_snapshots.scoped_to(owner_id)
-    }
+    forward_scoped_to!(session_snapshots, SessionSnapshotRepository);
     async fn save_snapshot(
         &self,
         session_id: &str,

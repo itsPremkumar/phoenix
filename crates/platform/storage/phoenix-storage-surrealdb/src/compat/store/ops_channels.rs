@@ -904,9 +904,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::AssessmentRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn AssessmentRepository> {
-        self.repositories.assessments.scoped_to(owner_id)
-    }
+    forward_scoped_to!(assessments, AssessmentRepository);
     async fn upsert_assessment(
         &self,
         goal_id: &str,
@@ -999,9 +997,7 @@ impl crate::AuditReadRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::CapabilityLedger for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn CapabilityLedger> {
-        self.repositories.capability_ledger.scoped_to(owner_id)
-    }
+    forward_scoped_to!(capability_ledger, CapabilityLedger);
     async fn put(
         &self,
         collection: &str,
@@ -1294,9 +1290,7 @@ impl crate::EstopRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::NotificationRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn NotificationRepository> {
-        self.repositories.notifications.scoped_to(owner_id)
-    }
+    forward_scoped_to!(notifications, NotificationRepository);
     async fn insert_notification(&self, row: &crate::NotificationRow) -> phoenix_core::Result<()> {
         self.repositories
             .notifications
@@ -1426,9 +1420,7 @@ impl crate::OperationsRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ProviderDiagnosticsRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ProviderDiagnosticsRepository> {
-        self.repositories.provider_diagnostics.scoped_to(owner_id)
-    }
+    forward_scoped_to!(provider_diagnostics, ProviderDiagnosticsRepository);
     async fn record(
         &self,
         provider: &str,
@@ -1557,9 +1549,7 @@ impl crate::RepairRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::RoutingRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn RoutingRepository> {
-        self.repositories.routing.scoped_to(owner_id)
-    }
+    forward_scoped_to!(routing, RoutingRepository);
     async fn record_routing_decision(
         &self,
         decision: crate::RoutingDecision,
@@ -1582,9 +1572,7 @@ impl crate::RoutingRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ScopeRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScopeRepository> {
-        self.repositories.scopes.scoped_to(owner_id)
-    }
+    forward_scoped_to!(scopes, ScopeRepository);
     async fn grant(
         &self,
         scope_id: &str,
@@ -1633,9 +1621,7 @@ impl crate::ScopeRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ScorecardRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScorecardRepository> {
-        self.repositories.scorecards.scoped_to(owner_id)
-    }
+    forward_scoped_to!(scorecards, ScorecardRepository);
     async fn record_scorecard(
         &self,
         scorecard: &crate::scorecard_repository::TurnScorecard,
@@ -1681,9 +1667,7 @@ impl crate::StorageHealthRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ToolLedgerRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ToolLedgerRepository> {
-        self.repositories.tool_ledger.scoped_to(owner_id)
-    }
+    forward_scoped_to!(tool_ledger, ToolLedgerRepository);
     async fn begin_tool_invocation(
         &self,
         run_id: phoenix_core::ids::RunId,
@@ -1789,9 +1773,7 @@ impl crate::ToolLedgerRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::UsageRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn UsageRepository> {
-        self.repositories.usage.scoped_to(owner_id)
-    }
+    forward_scoped_to!(usage, UsageRepository);
     async fn apply_provider_usage(
         &self,
         record: &crate::UsageRecord,

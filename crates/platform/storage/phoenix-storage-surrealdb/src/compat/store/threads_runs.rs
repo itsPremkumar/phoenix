@@ -1118,9 +1118,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::ApprovalRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ApprovalRepository> {
-        self.repositories.approvals.scoped_to(owner_id)
-    }
+    forward_scoped_to!(approvals, ApprovalRepository);
     async fn create_approval(&self, approval: &crate::ApprovalRow) -> phoenix_core::Result<()> {
         self.repositories.approvals.create_approval(approval).await
     }
@@ -1208,9 +1206,7 @@ impl crate::ApprovalRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::OvernightRunRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn OvernightRunRepository> {
-        self.repositories.overnight_runs.scoped_to(owner_id)
-    }
+    forward_scoped_to!(overnight_runs, OvernightRunRepository);
     async fn register(
         &self,
         run_id: &str,
@@ -1277,9 +1273,7 @@ impl crate::OvernightRunRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::RunRecoveryRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn RunRecoveryRepository> {
-        self.repositories.run_recovery.scoped_to(owner_id)
-    }
+    forward_scoped_to!(run_recovery, RunRecoveryRepository);
     async fn begin(
         &self,
         run_id: &str,
@@ -1342,9 +1336,7 @@ impl crate::RunRecoveryRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::RunRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn RunRepository> {
-        self.repositories.runs.scoped_to(owner_id)
-    }
+    forward_scoped_to!(runs, RunRepository);
     async fn recover_in_flight_runs(&self) -> phoenix_core::Result<crate::RunRecoverySummary> {
         self.repositories.runs.recover_in_flight_runs().await
     }

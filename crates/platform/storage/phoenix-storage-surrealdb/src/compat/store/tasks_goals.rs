@@ -594,9 +594,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::GoalContractRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn GoalContractRepository> {
-        self.repositories.goal_contracts.scoped_to(owner_id)
-    }
+    forward_scoped_to!(goal_contracts, GoalContractRepository);
     async fn set_goal_contract(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -699,9 +697,7 @@ impl crate::GoalContractRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::GoalRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn GoalRepository> {
-        self.repositories.goals.scoped_to(owner_id)
-    }
+    forward_scoped_to!(goals, GoalRepository);
     async fn create_goal_loop(
         &self,
         thread_id: &str,
@@ -757,9 +753,7 @@ impl crate::GoalRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::McpTaskRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn McpTaskRepository> {
-        self.repositories.mcp_tasks.scoped_to(owner_id)
-    }
+    forward_scoped_to!(mcp_tasks, McpTaskRepository);
     async fn list_worker_owners(&self) -> phoenix_core::Result<Vec<String>> {
         self.repositories.mcp_tasks.list_worker_owners().await
     }
@@ -1027,9 +1021,7 @@ impl crate::McpTaskRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::PlanEvolutionRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn PlanEvolutionRepository> {
-        self.repositories.plan_evolution.scoped_to(owner_id)
-    }
+    forward_scoped_to!(plan_evolution, PlanEvolutionRepository);
     async fn propose_revision(
         &self,
         goal_id: &str,
@@ -1093,9 +1085,7 @@ impl crate::PlanEvolutionRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::TaskRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn TaskRepository> {
-        self.repositories.tasks.scoped_to(owner_id)
-    }
+    forward_scoped_to!(tasks, TaskRepository);
     async fn insert_goal(&self, goal: &crate::GoalRow) -> phoenix_core::Result<()> {
         self.repositories.tasks.insert_goal(goal).await
     }

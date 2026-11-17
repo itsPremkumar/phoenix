@@ -105,9 +105,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::ArtifactRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ArtifactRepository> {
-        self.repositories.artifacts.scoped_to(owner_id)
-    }
+    forward_scoped_to!(artifacts, ArtifactRepository);
     async fn record_artifact_lineage(
         &self,
         thread_id: Option<phoenix_core::ThreadId>,
@@ -162,9 +160,7 @@ impl crate::ArtifactRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::FileIntentRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn FileIntentRepository> {
-        self.repositories.file_intents.scoped_to(owner_id)
-    }
+    forward_scoped_to!(file_intents, FileIntentRepository);
     async fn begin_file_write(
         &self,
         thread_id: Option<phoenix_core::ThreadId>,
@@ -220,9 +216,7 @@ impl crate::FileIntentRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::WorktreeRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn WorktreeRepository> {
-        self.repositories.worktrees.scoped_to(owner_id)
-    }
+    forward_scoped_to!(worktrees, WorktreeRepository);
     async fn provision(
         &self,
         scope_id: &str,

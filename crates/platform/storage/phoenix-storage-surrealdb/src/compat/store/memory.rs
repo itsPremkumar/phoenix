@@ -1148,9 +1148,7 @@ impl crate::MemoryRepository for Store {
             .await
     }
 
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn MemoryRepository> {
-        self.repositories.memory.scoped_to(owner_id)
-    }
+    forward_scoped_to!(memory, MemoryRepository);
     async fn insert_memory_record(
         &self,
         row: &crate::MemoryRow,

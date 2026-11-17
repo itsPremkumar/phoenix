@@ -565,9 +565,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::ProjectRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ProjectRepository> {
-        self.repositories.projects.scoped_to(owner_id)
-    }
+    forward_scoped_to!(projects, ProjectRepository);
     async fn create_project(&self, project: &crate::ProjectRow) -> phoenix_core::Result<()> {
         self.repositories.projects.create_project(project).await
     }

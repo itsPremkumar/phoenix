@@ -311,9 +311,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::SwarmRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn SwarmRepository> {
-        self.repositories.swarms.scoped_to(owner_id)
-    }
+    forward_scoped_to!(swarms, SwarmRepository);
     async fn create_swarm(
         &self,
         goal_id: phoenix_core::GoalId,

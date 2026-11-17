@@ -516,9 +516,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::AgentMessageRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::AgentMessageRepository> {
-        self.repositories.agent_messages.scoped_to(owner_id)
-    }
+    forward_scoped_to!(agent_messages, crate::AgentMessageRepository);
     async fn send_agent_message(
         &self,
         swarm_id: Option<&str>,
@@ -640,9 +638,7 @@ impl crate::BotConfigRepository for Store {
             .mark_routine_run(bot_name, name, ran_at)
             .await
     }
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::BotConfigRepository> {
-        self.repositories.bot_config.scoped_to(owner_id)
-    }
+    forward_scoped_to!(bot_config, crate::BotConfigRepository);
     async fn get_model_config(
         &self,
         bot_name: &str,
@@ -730,9 +726,7 @@ impl crate::BotRepository for Store {
             .rollback_bot_profile(bot_id, target_revision, actor, reason)
             .await
     }
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn BotRepository> {
-        self.repositories.bots.scoped_to(owner_id)
-    }
+    forward_scoped_to!(bots, BotRepository);
     async fn create_bot(
         &self,
         name: &str,
@@ -894,9 +888,7 @@ impl crate::ExpertRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ManagedSubagentRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::ManagedSubagentRepository> {
-        self.repositories.managed_subagents.scoped_to(owner_id)
-    }
+    forward_scoped_to!(managed_subagents, crate::ManagedSubagentRepository);
     async fn upsert(&self, row: &crate::ManagedSubagentRow) -> phoenix_core::Result<()> {
         self.repositories.managed_subagents.upsert(row).await
     }

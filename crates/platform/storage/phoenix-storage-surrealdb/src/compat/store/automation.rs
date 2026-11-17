@@ -791,9 +791,7 @@ impl crate::AutomationRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::CronRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn CronRepository> {
-        self.repositories.cron.scoped_to(owner_id)
-    }
+    forward_scoped_to!(cron, CronRepository);
     async fn create_cron_job(
         &self,
         job: crate::NewCronJob,
@@ -848,9 +846,7 @@ impl crate::CronRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ScheduledJobRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::ScheduledJobRepository> {
-        self.repositories.scheduled_jobs.scoped_to(owner_id)
-    }
+    forward_scoped_to!(scheduled_jobs, crate::ScheduledJobRepository);
 
     async fn create_scheduled_job(
         &self,

@@ -749,9 +749,7 @@ use phoenix_core::PhoenixError;
 
 #[async_trait::async_trait]
 impl crate::EvolutionRepository for Store {
-    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn EvolutionRepository> {
-        self.repositories.evolution.scoped_to(owner_id)
-    }
+    forward_scoped_to!(evolution, EvolutionRepository);
     async fn create_evolution_experiment(
         &self,
         id: &str,
