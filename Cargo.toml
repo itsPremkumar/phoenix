@@ -308,6 +308,22 @@ strip = "symbols"
 [profile.release.package."*"]
 codegen-units = 16
 
+# Fast development profile (E2 in BUILD_SPEED_MASTER_PLAN.md): release-grade
+# codegen at opt-level 2 with 16 codegen units and incremental state, for
+# one-line-fix loops that must behave like release without release's cost.
+# The first `--profile fast` build is a cold pass in a separate target dir;
+# nothing ships from this profile — releases always use `--release`.
+[profile.fast]
+inherits = "release"
+opt-level = 2
+incremental = true
+
+# Package overrides do NOT inherit with the profile: repeat the wildcard that
+# keeps single-crate LLVM instances small (the swap-stall fix), so `fast`
+# builds never recreate the 10-17-minute whole-crate stalls.
+[profile.fast.package."*"]
+codegen-units = 16
+
 # `surrealdb-engine-local` is a thin adapter around the engine that does the real
 # work. At `opt-level = 3` its codegen peaks at roughly 2 GB of LLVM memory, which a
 # small developer machine cannot supply — the failure is
