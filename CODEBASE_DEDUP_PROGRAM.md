@@ -69,3 +69,16 @@ Scans are read-only — W1/W2 bodies already extracted. Implementation starts on
 green (pipeline armed; build12 on phoenix-api), one commit per crate, W1 → W2 → W3 →
 W6 → W5 → W4. Estimated total: ~1,500 duplicated lines removed, ~350 canonical lines
 added, zero behavior change.
+
+
+## EXECUTION STATUS (2026-11-18)
+| Wave | Status | Commit |
+|---|---|---|
+| W1 storage | ✅ DONE — 19 record-key copies + optional_text/parse_datetime/hex + RecallWeights -> repositories/common.rs; probe = 0 remaining | 7c2af49 + 02775b2 |
+| W2 agent-ai oauth | ✅ DONE — oauth/http_util.rs; 18 swaps; cancel message parametrized; percent_decode verbatim | 4b9cd9a |
+| W3 timestamps | ✅ DONE — phoenix_utils::time::now_rfc3339; memory delegates; lane keeps its Secs-precision contract | b9792ee |
+| W5b orchestrator | ✅ DONE — flow.rs uses graph.rs's pub(crate) collect_paths + const | 11d2d89 |
+| W6 short_id | ✅ DONE — phoenix_core::ids::short_id(prefix, len); lane/jobs/subagents/company_os delegates (durable-core v7 + security signing stay) | 11d2d89 |
+| W5c provider-types | ✅ DONE — formats/test_support.rs contract tests (databricks + openai delegates) | 6c97fcd |
+| W5a models fetch_supported_models | ⏸ deferred — trait methods on provider structs; merge needs an async-future-parameterized base helper; compile-gated | — |
+| W4' terminal-ui harness | ⏸ deferred — the identical serve methods are METHODS on per-file mock-socket harness structs; consolidation = restructure the test architecture into tests/common/mod.rs across ~10 files; compile-gated | — |
