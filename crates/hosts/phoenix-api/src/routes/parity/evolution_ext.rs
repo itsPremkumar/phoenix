@@ -45,10 +45,7 @@ async fn create_candidate(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let kind = match required_str(&body, "kind") {
         Ok(kind) => kind,
         Err(response) => return response,
@@ -84,10 +81,7 @@ async fn benchmark_candidate(
     Path(candidate_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let score = match body.get("score").and_then(Value::as_f64) {
         Some(score) => score,
         None => return bad("`score` is required and must be a number"),
@@ -143,10 +137,7 @@ async fn gate_candidate(
     Path(candidate_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let verdict = match required_str(&body, "verdict") {
         Ok(verdict) => verdict,
         Err(response) => return response,
@@ -207,10 +198,7 @@ async fn rollback_candidate(
     Path(candidate_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -251,10 +239,7 @@ async fn rollback_candidate(
 }
 
 async fn identity(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(IDENTITY, IDENTITY_ID).await {
         Ok(Some(record)) => ok(record_json(&record)),
         Ok(None) => {
@@ -298,10 +283,7 @@ async fn update_check(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let id = new_id("update");
     let channel = body
         .get("channel")
@@ -332,10 +314,7 @@ async fn update_check(
 }
 
 async fn update_state(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match latest_update(&ledger).await {
         Ok(Some(record)) => ok(record_json(&record)),
         Ok(None) => ok(json!({
@@ -352,10 +331,7 @@ async fn set_update_state(
     next: &'static str,
     body: Value,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let latest = match latest_update(&ledger).await {
         Ok(Some(record)) => record,
         Ok(None) => return not_found("a recorded update check"),

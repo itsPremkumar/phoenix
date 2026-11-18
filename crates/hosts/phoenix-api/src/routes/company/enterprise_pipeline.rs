@@ -157,10 +157,7 @@ async fn pipeline(State(state): State<AppState>, principal: Principal) -> Respon
     if let Err(response) = read_permission(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let epics = match ledger.list(EPICS, None, 500).await {
         Ok(rows) => rows,
         Err(error) => return crate::routes::parity::map_error(error),
@@ -196,10 +193,7 @@ async fn decompose_mission(
             "mission_id must be non-empty (max 200 bytes) and objective must be 5 to 16000 bytes",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let now = now_seconds();
     let planned_epic_ids: Vec<String> = epic_templates()
         .iter()
@@ -312,10 +306,7 @@ async fn compile_sprint(
             "spec_id must be non-empty and at most 200 bytes",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let spec = match ledger.get(SPECS, spec_id).await {
         Ok(Some(spec)) => spec,
         Ok(None) => return record_not_found("Enterprise technical spec", spec_id),
@@ -582,10 +573,7 @@ async fn step_sprint(
     if let Err(response) = admin_permission(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mut record = match ledger.get(SPRINTS, &sprint_id).await {
         Ok(Some(record)) => record,
         Ok(None) => return record_not_found("Enterprise sprint", &sprint_id),
@@ -888,10 +876,7 @@ async fn verify_sprint_task(
             "verification evidence must be non-empty and at most 16000 bytes",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match ledger.get(SPRINTS, &sprint_id).await {
         Ok(Some(record)) => record,
         Ok(None) => return record_not_found("Enterprise sprint", &sprint_id),
@@ -979,10 +964,7 @@ async fn retry_sprint_task(
     if let Err(response) = admin_permission(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match ledger.get(SPRINTS, &sprint_id).await {
         Ok(Some(record)) => record,
         Ok(None) => return record_not_found("Enterprise sprint", &sprint_id),

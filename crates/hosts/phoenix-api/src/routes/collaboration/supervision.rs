@@ -252,10 +252,7 @@ async fn ingest_heartbeat(
     if let Err(message) = validate_heartbeat(&body) {
         return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, message);
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record_id = worker_record_id(&body.worker_id);
     let current = match ledger.get(WORKER, &record_id).await {
         Ok(current) => current,
@@ -540,10 +537,7 @@ async fn trigger_recovery(
             "worker_id or successor_id is invalid",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record_id = worker_record_id(&body.worker_id);
     let current = match ledger.get(WORKER, &record_id).await {
         Ok(Some(record)) => record,
@@ -638,10 +632,7 @@ async fn adopt_orphans(
     if !valid_worker_id(&body.supervisor_id) {
         return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "supervisor_id is invalid");
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let request_id = new_id("adoption");
     match ledger
         .put_and_append_event(

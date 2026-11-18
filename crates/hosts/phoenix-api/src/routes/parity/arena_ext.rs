@@ -80,10 +80,7 @@ async fn create_run(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let profiles = profiles_from(&body);
     if profiles.len() < 2 {
         return bad("at least two profiles are required");
@@ -120,10 +117,7 @@ async fn get_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, RUN, &run_id).await {
         Ok(record) => {
             let events = ledger.events(RUN, &run_id, 0, 200).await;
@@ -148,10 +142,7 @@ async fn resume_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, RUN, &run_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -185,10 +176,7 @@ async fn stop_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -227,10 +215,7 @@ async fn delete_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, RUN, &run_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -259,10 +244,7 @@ async fn pairings(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, RUN, &run_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -322,10 +304,7 @@ async fn record_card(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let profile = match required_str(&body, "profile") {
         Ok(profile) => profile,
         Err(response) => return response,
@@ -402,10 +381,7 @@ async fn winner(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, RUN, &run_id).await {
         Ok(record) => record,
         Err(response) => return response,

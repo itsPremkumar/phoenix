@@ -65,10 +65,7 @@ async fn claim_bot(
     Path(bot_name): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let ttl = body
         .get("lease_seconds")
         .and_then(Value::as_i64)
@@ -127,10 +124,7 @@ async fn distill_skill(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let source = match required_str(&body, "source") {
         Ok(source) => source,
         Err(response) => return response,
@@ -173,10 +167,7 @@ async fn quarantine_skill(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let skill = match required_str(&body, "skill") {
         Ok(skill) => skill,
         Err(response) => return response,
@@ -234,10 +225,7 @@ async fn prepare_regenerate(
     Path(thread_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let id = new_id("regen");
     let record = json!({
         "thread_id": thread_id,
@@ -275,10 +263,7 @@ async fn prepare_edit_regenerate(
     Path(thread_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let edited = match body.get("content").and_then(Value::as_str) {
         Some(content) if !content.trim().is_empty() => content.to_owned(),
         _ => return bad("`content` is required: an edit-regenerate needs the edited message"),
@@ -359,10 +344,7 @@ async fn browser_navigate(
             "browser navigation is disabled; enable the Phoenix browser toolset",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let url = match required_str(&body, "url") {
         Ok(url) => url,
         Err(response) => return response,
@@ -499,10 +481,7 @@ async fn threadless_stream(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let input = match required_str(&body, "input") {
         Ok(input) => input,
         Err(response) => return response,
@@ -539,10 +518,7 @@ async fn threadless_wait(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let input = match required_str(&body, "input") {
         Ok(input) => input,
         Err(response) => return response,
@@ -574,10 +550,7 @@ async fn oauth_start(
     principal: Principal,
     Path(provider): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let id = new_id("oauth");
     let state_token = new_id("state");
     let record = json!({
@@ -604,10 +577,7 @@ async fn oauth_callback(
     Path(provider): Path<String>,
     axum::extract::Query(params): axum::extract::Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let flows = match ledger.list(OAUTH, Some("started"), 200).await {
         Ok(flows) => flows,
         Err(error) => return map_error(error),
@@ -673,10 +643,7 @@ async fn free_catalog(
             "model read permission is required",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let configured = match state.config.resolve_providers() {
         Ok(providers) => providers
             .into_iter()
@@ -832,10 +799,7 @@ async fn side_effect_detail(
     principal: Principal,
     Path(tool_call_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mut found = Vec::new();
     for collection in ["tool_effect", "side_effect_reconciliation"] {
         if let Ok(Some(record)) = ledger.get(collection, &tool_call_id).await {
@@ -870,10 +834,7 @@ async fn run_swarm_async(
     Path(swarm_id): Path<String>,
     body: Option<Json<Value>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if !state.task_worker_available {
         return unavailable(
             "the durable agent task worker is not running; enable orchestrator.enable_subagents before starting a swarm",
@@ -1152,10 +1113,7 @@ async fn swarm_task_detail(
     principal: Principal,
     Path((swarm_id, task_id)): Path<(String, String)>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     for collection in ["swarm_task_view", "task_swarm"] {
         if let Ok(Some(record)) = ledger.get(collection, &task_id).await {
             if record.body.get("swarm_id").and_then(Value::as_str) == Some(swarm_id.as_str()) {

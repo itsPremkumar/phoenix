@@ -101,10 +101,7 @@ async fn get_room_coordination(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let (records, truncated) = match room_claims(&ledger, &group.id).await {
         Ok(value) => value,
         Err(response) => return response,
@@ -288,10 +285,7 @@ async fn create_claim(
     if !ttl.is_finite() || ttl <= 0.0 || ttl > MAX_TTL_SECONDS {
         return unprocessable("ttl_seconds must be greater than 0 and at most 3600");
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
 
     let now = now_seconds();
     let records = match room_claims(&ledger, &group.id).await {
@@ -409,10 +403,7 @@ async fn release_claim(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load_claim(&ledger, &claim_id, &group).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -498,10 +489,7 @@ async fn reclaim_claim(
             );
         }
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load_claim(&ledger, &claim_id, &group).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -602,10 +590,7 @@ async fn reconcile_room(
     if actor.is_empty() || actor.len() > 64 || actor.chars().any(char::is_control) {
         return unprocessable("actor must be 1-64 bytes and contain no control characters");
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let (records, _) = match room_claims(&ledger, &group.id).await {
         Ok(value) => value,
         Err(response) => return response,

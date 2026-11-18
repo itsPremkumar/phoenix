@@ -175,10 +175,7 @@ async fn perpetual_status(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_init(
         &ledger,
         PERPETUAL,
@@ -335,10 +332,7 @@ async fn perpetual_start(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let interval = match body.get("interval_seconds") {
         None | Some(Value::Null) => 900,
         Some(value) => match value
@@ -439,10 +433,7 @@ async fn perpetual_stop(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = match body.get("reason") {
         None | Some(Value::Null) => "operator request".to_owned(),
         Some(Value::String(reason))
@@ -484,10 +475,7 @@ async fn perpetual_heartbeat(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let note = body.get("note").and_then(Value::as_str).map(str::to_owned);
     if body.get("note").is_some() && note.is_none() {
         return bad("`note` must be a string when supplied");
@@ -561,10 +549,7 @@ async fn perpetual_discover(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let manual_note = match body.get("note") {
         Some(Value::String(note)) if !note.trim().is_empty() => Some(note.trim().to_owned()),
         Some(Value::String(_)) => return bad("`note` must not be empty when supplied"),
@@ -783,10 +768,7 @@ async fn perpetual_consolidate(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let note = body.get("note").and_then(Value::as_str).map(str::to_owned);
     if body.get("note").is_some() && note.is_none() {
         return bad("`note` must be a string when supplied");
@@ -889,10 +871,7 @@ async fn perpetual_goals(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_init(
         &ledger,
         PERPETUAL,
@@ -928,10 +907,7 @@ async fn meta_compile(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load_or_init(
         &ledger,
         META,
@@ -1015,10 +991,7 @@ async fn meta_lineage(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_init(
         &ledger,
         META,
@@ -1045,10 +1018,7 @@ async fn meta_benchmark(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let revision = match body.get("revision").and_then(Value::as_i64) {
         Some(revision) => revision,
         None => return bad("`revision` is required"),
@@ -1154,10 +1124,7 @@ async fn meta_hotswap(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let revision = match body.get("revision").and_then(Value::as_i64) {
         Some(revision) => revision,
         None => return bad("`revision` is required"),
@@ -1266,10 +1233,7 @@ async fn meta_rollback(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let target = match body.get("to_revision").and_then(Value::as_i64) {
         Some(target) => target,
         None => return bad("`to_revision` is required"),
@@ -1378,10 +1342,7 @@ async fn self_config_status(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_init(
         &ledger,
         SELF_CONFIG,
@@ -1410,10 +1371,7 @@ async fn self_config_infer(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let observation = match required_str(&body, "observation") {
         Ok(observation) => observation,
         Err(response) => return response,
@@ -1473,10 +1431,7 @@ async fn self_config_tune(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let key = match required_str(&body, "key") {
         Ok(key) => key,
         Err(response) => return response,
@@ -1558,10 +1513,7 @@ async fn rsi_cycle(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let signal = body
         .get("signal")
         .and_then(Value::as_str)
@@ -1630,10 +1582,7 @@ async fn avo_iterate(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let hypothesis = match body.get("hypothesis").and_then(Value::as_str) {
         Some(value) if value.chars().count() <= 500 => value.to_owned(),
         Some(_) => return bad("`hypothesis` must be at most 500 characters"),
@@ -1772,10 +1721,7 @@ async fn rsi_status(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_init(&ledger, RSI, &project_id, "idle", rsi_initial(&project_id)).await {
         Ok(record) => {
             let cycles = entries(&record, "cycles");
@@ -1805,10 +1751,7 @@ async fn avo_lineage(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
         Ok(record) => {
             let iterations = entries(&record, "iterations");
@@ -1876,10 +1819,7 @@ async fn add_perpetual_goal(
     if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let title = match body.get("title").and_then(Value::as_str) {
         Some(title) if (3..=300).contains(&title.trim().chars().count()) => title.trim().to_owned(),
         Some(_) => return bad("title must contain 3 to 300 characters"),

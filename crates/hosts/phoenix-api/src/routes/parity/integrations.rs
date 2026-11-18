@@ -61,10 +61,7 @@ async fn current(
 }
 
 async fn status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match current(&ledger).await {
         Ok(Some(record)) => ok(json!({
             "integration": "lark",
@@ -85,10 +82,7 @@ async fn install(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
@@ -130,10 +124,7 @@ async fn config_start(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
@@ -184,10 +175,7 @@ async fn config_complete(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
@@ -243,10 +231,7 @@ async fn config_credentials(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
@@ -292,10 +277,7 @@ async fn auth_start(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match current(&ledger).await {
         Ok(Some(record)) => record,
         Ok(None) => return conflict("install the integration before authorising it"),
@@ -364,10 +346,7 @@ async fn auth_complete(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = reject_secrets(&body) {
         return response;
     }

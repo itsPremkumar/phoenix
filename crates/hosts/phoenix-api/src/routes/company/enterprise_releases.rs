@@ -63,10 +63,7 @@ async fn list_releases(State(state): State<AppState>, principal: Principal) -> R
     if let Err(response) = require_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(RELEASES, None, 500).await {
         Ok(records) => Json(
             records
@@ -108,10 +105,7 @@ async fn stage_release(
         "rel_{}",
         hex::encode(&sha2::Sha256::digest(id_material.as_bytes())[..12])
     );
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
     let candidate = json!({
         "release_id": release_id, "version": version, "component": component,
@@ -171,10 +165,7 @@ async fn benchmark_release(
     if let Err(response) = require_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(RELEASES, &release_id).await {
         Ok(None) => crate::routes::parity::not_found(format!("Enterprise release `{release_id}`")),
         Err(error) => crate::routes::parity::map_error(error),
@@ -202,10 +193,7 @@ async fn sign_release(
             "role must be CTO_ARCH, CISO_ASTRA, or SWE_BENCHMARK and bot_name must be non-empty",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(RELEASES, &release_id).await {
         Ok(None) => crate::routes::parity::not_found(format!("Enterprise release `{release_id}`")),
         Err(error) => crate::routes::parity::map_error(error),
@@ -221,10 +209,7 @@ async fn promote_release(
     if let Err(response) = require_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(RELEASES, &release_id).await {
         Ok(None) => crate::routes::parity::not_found(format!("Enterprise release `{release_id}`")),
         Err(error) => crate::routes::parity::map_error(error),

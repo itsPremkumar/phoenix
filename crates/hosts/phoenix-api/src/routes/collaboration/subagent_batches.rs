@@ -2121,10 +2121,7 @@ async fn list_batches(
             "limit must be between 1 and 100",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let thread_key = thread_id.to_string();
     let rows = match ledger
         .list_by_thread_id(BATCHES, &thread_key, query.limit)
@@ -2193,10 +2190,7 @@ async fn create_batch(
             return response;
         }
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match persist_batch_submission(
         &state.config,
         &ledger,

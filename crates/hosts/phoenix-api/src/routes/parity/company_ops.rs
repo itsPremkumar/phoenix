@@ -114,10 +114,7 @@ async fn bootstrap(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let existing = match ledger.get(ORG, ORG_ID).await {
         Ok(existing) => existing,
         Err(error) => return map_error(error),
@@ -181,10 +178,7 @@ async fn set_org_paused(
     paused: bool,
     body: Value,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if org_id != ORG_ID && org_id != "default" {
         return not_found(format!("company `{org_id}`"));
     }
@@ -233,10 +227,7 @@ async fn set_org_paused(
 }
 
 async fn executive_digest(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let org = match load_or_create(&ledger, ORG, ORG_ID, "active", org_initial()).await {
         Ok(org) => org,
         Err(response) => return response,
@@ -311,10 +302,7 @@ async fn discover_work(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let source = body
         .get("source")
         .and_then(Value::as_str)
@@ -384,10 +372,7 @@ async fn strategy_replan(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = match required_str(&body, "reason") {
         Ok(reason) => reason,
         Err(response) => return response,
@@ -423,10 +408,7 @@ async fn transfer_responsibility(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let from = match required_str(&body, "from") {
         Ok(from) => from,
         Err(response) => return response,
@@ -473,10 +455,7 @@ async fn retrospective(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let period = body
         .get("period")
         .and_then(Value::as_str)
@@ -521,10 +500,7 @@ async fn retrospective(
 }
 
 async fn evolution_journal(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(JOURNAL, None, 200).await {
         Ok(rows) => {
             let entries: Vec<Value> = rows.iter().map(record_json).collect();
@@ -535,10 +511,7 @@ async fn evolution_journal(State(state): State<AppState>, principal: Principal) 
 }
 
 async fn swarm_bots(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
         Ok(board) => board,
         Err(response) => return response,
@@ -570,10 +543,7 @@ async fn line_submit(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let title = match required_str(&body, "title") {
         Ok(title) => title,
         Err(response) => return response,
@@ -622,10 +592,7 @@ async fn line_advance(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let stage = body
         .get("stage")
         .and_then(Value::as_str)
@@ -714,10 +681,7 @@ async fn kanban_sync(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let incoming = match body.get("cards").and_then(Value::as_array) {
         Some(cards) => cards.clone(),
         None => return bad("`cards` is required"),
@@ -808,10 +772,7 @@ async fn log_board_event(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let kind = match required_str(&body, "kind") {
         Ok(kind) => kind,
         Err(response) => return response,
@@ -843,10 +804,7 @@ async fn agent_check_in(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let agent = match required_str(&body, "agent") {
         Ok(agent) => agent,
         Err(response) => return response,
@@ -859,10 +817,7 @@ async fn attendance_pulse(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let agents: Vec<String> = body
         .get("agents")
         .and_then(Value::as_array)
@@ -948,10 +903,7 @@ async fn attendance_heal(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let ttl = body
         .get("ttl_seconds")
         .and_then(Value::as_i64)
@@ -1015,10 +967,7 @@ async fn attendance_heal(
 }
 
 async fn roll_call(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_create(
         &ledger,
         ATTENDANCE,
@@ -1046,10 +995,7 @@ async fn roll_call(State(state): State<AppState>, principal: Principal) -> Respo
 }
 
 async fn list_channels(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(CHANNEL, None, 200).await {
         Ok(rows) => {
             let channels: Vec<Value> = rows.iter().map(record_json).collect();
@@ -1064,10 +1010,7 @@ async fn create_channel(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let name = match required_str(&body, "name") {
         Ok(name) => name,
         Err(response) => return response,
@@ -1101,10 +1044,7 @@ async fn post_to_channel(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let channel_id = match required_str(&body, "channel_id") {
         Ok(channel_id) => channel_id,
         Err(response) => return response,
@@ -1138,10 +1078,7 @@ async fn list_channel_messages(
     Path(channel_id): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, CHANNEL, &channel_id).await {
         return response;
     }
