@@ -112,7 +112,7 @@ impl AutoSwarmBuilder {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::AutoSwarmBuilder);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::AutoSwarmBuilder)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

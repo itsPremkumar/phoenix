@@ -105,7 +105,7 @@ impl MixtureOfAgents {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::MixtureOfAgents);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::MixtureOfAgents)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

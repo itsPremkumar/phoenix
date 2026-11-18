@@ -57,7 +57,7 @@ impl MajorityVoting {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::MajorityVoting);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::MajorityVoting)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

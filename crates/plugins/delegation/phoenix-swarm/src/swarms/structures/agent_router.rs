@@ -71,7 +71,7 @@ impl AgentRouter {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::AgentRouter);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::AgentRouter)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

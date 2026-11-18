@@ -68,7 +68,7 @@ impl LlmCouncil {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::LlmCouncil);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::LlmCouncil)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -248,7 +248,7 @@ impl CouncilAsAJudge {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::CouncilAsAJudge);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::CouncilAsAJudge)
     }
 
     async fn evaluate_dimension(
@@ -388,7 +388,7 @@ impl DebateWithJudge {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::DebateWithJudge);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::DebateWithJudge)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

@@ -291,7 +291,7 @@ impl PhasedFanOutWorkflow {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::PhasedFanOutWorkflow);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::PhasedFanOutWorkflow)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

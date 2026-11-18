@@ -45,7 +45,7 @@ impl ConcurrentWorkflow {
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body_with_id!(SwarmType::ConcurrentWorkflow);
+        crate::swarms::structures::run_impl_body_with_id!(self, task, SwarmType::ConcurrentWorkflow)
     }
 
     async fn execute(&self, task: &str, run_id: Option<&String>) -> Result<Value> {

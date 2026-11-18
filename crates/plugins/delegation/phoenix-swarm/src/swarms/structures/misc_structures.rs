@@ -92,7 +92,7 @@ impl SelfMoaSeq {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::SelfMoaSeq);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::SelfMoaSeq)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -169,7 +169,7 @@ impl AdvisorSwarm {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::AdvisorSwarm);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::AdvisorSwarm)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -255,7 +255,7 @@ impl AuctionSwarm {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::AuctionSwarm);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::AuctionSwarm)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -383,7 +383,7 @@ impl Broadcast {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::Broadcast);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::Broadcast)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -446,7 +446,7 @@ impl OneToOne {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::OneToOne);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::OneToOne)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -512,7 +512,7 @@ impl OneToThree {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::OneToThree);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::OneToThree)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -633,7 +633,7 @@ impl ForestSwarm {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::TreeSwarm);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::TreeSwarm)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

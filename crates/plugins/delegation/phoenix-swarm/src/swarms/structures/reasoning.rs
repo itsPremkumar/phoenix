@@ -39,7 +39,7 @@ impl ReasoningDuo {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::ReasoningDuo);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::ReasoningDuo)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -121,7 +121,7 @@ impl SelfConsistencyAgent {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::SelfConsistency);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::SelfConsistency)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -319,7 +319,7 @@ impl TreeOfThoughts {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::TreeOfThoughts);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::TreeOfThoughts)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -454,7 +454,7 @@ impl ReflexionAgent {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::Reflexion);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::Reflexion)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -538,7 +538,7 @@ impl GkpAgent {
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::Gkp);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::Gkp)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

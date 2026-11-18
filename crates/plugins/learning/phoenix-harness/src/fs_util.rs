@@ -1,6 +1,6 @@
 //! Shared filesystem helpers for the harness's workspace operations.
 
-use anyhow::Result;
+use crate::error::Result;
 use std::path::Path;
 
 /// Recursively copy every regular file from `src` into `dst`, preserving

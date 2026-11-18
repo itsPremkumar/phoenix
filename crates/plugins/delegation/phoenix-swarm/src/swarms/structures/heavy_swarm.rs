@@ -217,7 +217,7 @@ impl HeavySwarm {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::HeavySwarm);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::HeavySwarm)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

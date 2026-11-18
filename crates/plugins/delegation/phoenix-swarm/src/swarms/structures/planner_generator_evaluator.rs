@@ -201,7 +201,7 @@ impl PlannerGeneratorEvaluator {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::PlannerGeneratorEvaluator);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::PlannerGeneratorEvaluator)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

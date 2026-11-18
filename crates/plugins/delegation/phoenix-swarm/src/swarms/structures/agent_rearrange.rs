@@ -206,7 +206,7 @@ impl AgentRearrange {
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body_with_id!(SwarmType::AgentRearrange);
+        crate::swarms::structures::run_impl_body_with_id!(self, task, SwarmType::AgentRearrange)
     }
 
     async fn execute(&self, task: &str, run_id: Option<&String>) -> Result<Value> {

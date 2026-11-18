@@ -206,14 +206,14 @@ macro_rules! impl_structure {
 pub(crate) use impl_structure;
 
 /// Shared body for the per-structure `run_impl` methods: record the run,
-/// execute the structure, then record the outcome. Expands at the call site so
-/// `self` and `task` bind to that impl's own parameters; only the SwarmType
-/// variant differs between structures.
+/// execute the structure, then record the outcome. `self` and `task` are passed
+/// in explicitly because macro_rules! identifiers are hygienic — a bare `self`
+/// or `task` written here would not bind to the caller's method parameters.
 macro_rules! run_impl_body {
-    ($kind:expr) => {{
-        let run_id = self.ctx.begin_run($kind, &self.name, task).await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
+    ($s:expr, $task:expr, $kind:expr) => {{
+        let run_id = $s.ctx.begin_run($kind, &$s.name, $task).await;
+        let result = $s.execute($task).await;
+        $s.ctx.finish_run(&run_id, result.as_ref()).await;
         result
     }};
 }
@@ -221,10 +221,10 @@ pub(crate) use run_impl_body;
 
 /// Variant for structures whose `execute` also needs the run id.
 macro_rules! run_impl_body_with_id {
-    ($kind:expr) => {{
-        let run_id = self.ctx.begin_run($kind, &self.name, task).await;
-        let result = self.execute(task, run_id.as_ref()).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
+    ($s:expr, $task:expr, $kind:expr) => {{
+        let run_id = $s.ctx.begin_run($kind, &$s.name, $task).await;
+        let result = $s.execute($task, run_id.as_ref()).await;
+        $s.ctx.finish_run(&run_id, result.as_ref()).await;
         result
     }};
 }

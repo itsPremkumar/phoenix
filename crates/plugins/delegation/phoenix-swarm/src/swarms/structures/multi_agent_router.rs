@@ -95,7 +95,7 @@ impl MultiAgentRouter {
     }
 
 pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        crate::swarms::structures::run_impl_body!(SwarmType::MultiAgentRouter);
+        crate::swarms::structures::run_impl_body!(self, task, SwarmType::MultiAgentRouter)
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
