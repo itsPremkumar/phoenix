@@ -124,6 +124,16 @@ id_type!(
     AutomationId, "auto", "automation"
 );
 
+/// Mint a short, prefixed identifier: `{prefix}-{first `len` hex chars of a UUID v4}`.
+///
+/// The canonical helper for the many record types whose IDs need a readable
+/// prefix and a short random suffix (jobs, lanes, subagents, company objects).
+/// The `len` characters are taken from `Uuid::simple()` (32 lowercase hex chars).
+pub fn short_id(prefix: &str, len: usize) -> String {
+    let hex: String = Uuid::new_v4().simple().to_string().chars().take(len).collect();
+    format!("{prefix}-{hex}")
+}
+
 impl ThreadId {
     pub fn nil() -> Self {
         Self(Uuid::nil())

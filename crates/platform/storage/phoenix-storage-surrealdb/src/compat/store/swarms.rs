@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn list_swarm_tasks(
         &self,
@@ -308,6 +310,8 @@ use phoenix_core::PhoenixError;
     ) -> phoenix_core::Result<Vec<crate::workforce_surface::SwarmIncidentRow>> {
         unavailable("list_swarm_incidents")
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::SwarmRepository for Store {

@@ -8,7 +8,6 @@ pub mod record_id;
 pub mod event;
 pub mod failure;
 pub mod i18n;
-pub mod ids;
 pub mod invariants;
 pub mod message;
 pub mod model;

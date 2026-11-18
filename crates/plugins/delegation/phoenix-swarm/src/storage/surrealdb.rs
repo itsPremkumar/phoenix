@@ -8,6 +8,7 @@ use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 use crate::error::{Result, SwarmError};
+use crate::storage::surreal_common::SchemaVersionRecord;
 use crate::storage::SwarmStore;
 use crate::types::*;
 

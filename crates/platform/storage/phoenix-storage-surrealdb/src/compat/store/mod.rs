@@ -21,7 +21,7 @@ where
 // One shared body for the per-repository `scoped_to` forwarders that every trait
 // impl re-declared identically. The expansion is exactly the body it replaces.
 macro_rules! forward_scoped_to {
-    ($field:ident, $trait:ty) => {
+    ($field:ident, $trait:path) => {
         fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn $trait> {
             self.repositories.$field.scoped_to(owner_id)
         }

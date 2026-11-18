@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn insert_automation(
         &self,
@@ -679,6 +681,8 @@ use phoenix_core::PhoenixError;
             .release_workflow_worktree(run_id, node)
             .await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::AutomationRepository for Store {

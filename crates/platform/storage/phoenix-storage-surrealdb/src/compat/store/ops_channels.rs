@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn append_audit_event(
         &self,
@@ -901,6 +903,8 @@ use phoenix_core::PhoenixError;
     ) -> phoenix_core::Result<crate::war_rooms::WarRoom> {
         self.repositories.war_rooms.close_war_room(id).await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::AssessmentRepository for Store {

@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn list_subagent_batch_tasks(
         &self,
@@ -591,6 +593,8 @@ use phoenix_core::PhoenixError;
             .task_dispatch_blockers(task_id)
             .await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::GoalContractRepository for Store {

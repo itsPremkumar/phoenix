@@ -1,0 +1,83 @@
+# Remaining backend duplication analysis
+
+**Date:** 2026-11-18
+**Scope:** read-only scan of `crates/` on the merged tree (`f368272`)
+**Method:** 26,877 functions re-scanned; 8-line normalized sliding-window blocks
+(644 clusters). Cross-checked against `SESSION_LEDGER_2026-11-17.md` and
+`DUPLICATE_FEATURES_REPORT.md` so already-fixed items are not re-reported.
+
+---
+
+## Verdict on the prior agent's claim
+
+**Substantially correct, but too strong at the block level.**
+
+- Whole-function / whole-feature duplication: **none** remains. The documented
+  merges are intact in the tree (`forward_scoped_to!` ×36, `collapse_slug`,
+  `now_rfc3339`, `safe_record_id_checked`, `short_id`).
+- **Block-level** duplication (repeated preambles/wrappers inside otherwise
+  different handlers) is what remains — the prior whole-function hashing method
+  could not see it. ~1,900 lines of consolidation potential.
+
+---
+
+## Ranked remaining duplication
+
+### 1. Capability-ledger handler preamble — ~800 lines, LOW-MED risk
+`let ledger = match ledger_for(&state,&principal){ Ok(ledger)=>ledger, Err(response)=>return response };`
+- **269 occurrences (268 byte-identical) across 27 files**, 4 lines each
+- Evidence: `hosts/phoenix-api/src/routes/parity/{completion.rs:1352, company_ops.rs:117, arena_ext.rs:83}`, `routes/company/enterprise_{pipeline,releases}.rs`, `routes/collaboration/{supervision,group_coordination,subagent_batches}.rs`
+- **Fix:** local `macro_rules! require_ledger` in `phoenix-api` (`routes/mod.rs`), 1 line per site. `ledger_for` is already shared.
+- Caveat: preserve `Err(response)=>return response`; one site binds `Ok(value)` — macro should parameterize the binding name.
+
+### 2. Raw timestamp `chrono::Utc::now().to_rfc3339()` — 126 files, LOW risk
+- **414 occurrences** (~380 in compiled crates), canonical helper exists at `phoenix-utils/src/time.rs:6-8` (`now_rfc3339`), but only 54 calls.
+- Evidence: `phoenix-api/src/lib.rs:1983,3866,4881`, `routes/execution/{projects.rs:336, workflows.rs:188}`, `phoenix-storage-surrealdb/src/repositories/peer_repository.rs:413`, `phoenix-cli/src/ops/{apply.rs:135, kanban.rs:122}`
+- **Fix:** adopt `phoenix_utils::time::now_rfc3339`. Caveat: `phoenix-api/Cargo.toml` lacks a `phoenix-utils` dep — add it or re-export from phoenix-core.
+- Value is consistency/single-source, not line savings (byte-identical output).
+
+### 3. Streaming provider wrapper — ~400 lines, MED-HIGH risk
+spawn → `AssistantMessage` init → `run_stream` → match Done/Err → `record_stream_failure` → `writer.end`
+- **9 copies × ~45 lines** in `phoenix-agent-ai`: `providers/azure_openai_responses.rs:248`, `anthropic/stream.rs:124`, `google_vertex.rs:139`, `google.rs:80`, `openai_responses.rs:103`, `bedrock/mod.rs:221`, `mistral/stream.rs:45`, `openai_codex_responses/mod.rs:104`, `openai_completions/stream.rs:463`
+- **Fix:** local macro/generic helper in `phoenix-agent-ai` parameterizing `api:` expr + error mapper. 7/9 differ only in `api:`; bedrock/mistral/openai-completions differ in error message mapping and `now_ms()` path — parameterize or leave those 2–3 separate.
+- Risk: diagnostics strings may be test-pinned.
+
+### 4. `copy_tree(src,dst)` recursive copy — ~54 lines, LOW risk
+- **4 byte-identical × 18 lines:** `phoenix-harness/src/proposer.rs:1082`, `selection.rs:697`, `substrate/codex.rs:682`, `substrate/opencode.rs:675`
+- **Fix:** one `pub(crate) fn` in `phoenix-harness` (e.g. `src/fs_util.rs`), used via `use`.
+- 5th copy `context.rs:442` differs (skips `__pycache__`/`.pyc`, returns `usize`) — keep separate.
+
+### 5. Route-local `api_error` helper — ~48 lines, MED risk (key trap)
+`{"error": message}` helper duplicated in 14 files + 2 near-identical:
+`routes/{cognitive/agent_memory.rs:922, cognitive/memory.rs:2341, cognitive/proactive.rs:989, collaboration/capability_mesh.rs:483, collaboration/groups.rs:2636, core/auth.rs:483, evolution/evolution.rs:662, evolution/skills.rs:1156, execution/operations.rs:2168, execution/projects.rs:2479, execution/workflows.rs:1408, governance/audit.rs:88, integrations/automations.rs:349, integrations/captures.rs:72}`; variants `core/threads.rs:2441`, `evolution/recipes.rs:301`
+- **Fix:** one shared helper in `phoenix-api` taking `impl Into<String>`.
+- **TRAP:** crate-level `api_error` at `lib.rs:6609` emits `{"detail":…}`, locals emit `{"error":…}`. Merging these would change observable JSON. Keep TWO helpers.
+
+### 6. Swarm `run()` wrapper — ~200 lines, MED risk
+`begin_run(SwarmType::X,…)` → `self.execute(task)` → `finish_run` → result
+- **~25 sites / 15 files** in `phoenix-swarm/src/swarms/structures/{agent_router.rs:78, auto_swarm_builder.rs:119, batched_grid.rs:79, council.rs:75, …}`
+- **Fix:** local macro `impl_run!(SwarmType::X)`. Preserve variant + `SwarmType` import.
+
+### 7. `storage_error` 3-line inherent methods — ~57 lines, LOW value
+19 defs in `phoenix-storage-surrealdb/src/repositories/*`. Shared `common::storage_error` free fn would work; type-bound call syntax (`Self::storage_error`) means low value. Optional.
+
+### 8. Read-permission forwarders — ~9 lines, LOW
+4 identical `require_permission(…, Resource::Workflows, Action::Read)` in `company/apex.rs:446`, `company/enterprise_pipeline.rs:40`, `company/enterprise_releases.rs:32`, `parity/completion.rs:60`. `collaboration/subagent_batches.rs:729` uses `Resource::Threads` — must stay separate.
+
+---
+
+## Similar but must stay SEPARATE (do not merge)
+
+- **Admin permission helpers** (4): distinct test-visible 403 strings ("enterprise RFC mutations…", "Enterprise mission and sprint…", "Enterprise release…", "completion mutations…"). Merge only if error text becomes a parameter.
+- **`validate_settings` ×22**: different logic + distinct error strings.
+- **HTTP client setup** (65 `reqwest::Client::builder()` sites): different timeouts/TLS/CA; canonical helper exists at `platform/network/phoenix-http-client/src/client_builder.rs:318`; TLS consolidation **explicitly rejected** in the ledger (fallback architecture) — skip.
+- **Owner/scope extraction**: 9 `scope_for`/`owner_from` over different types; canonical `memory_owner_for_principal` at `phoenix-api/src/lib.rs:470`.
+- **Excluded `experimental/phoenix-brain-agent`**: `calculate_cost` ×6, `with_context_window` ×6, `write_target` ×4, tool-trait `capabilities`/`hints`/`requires_approval` — zero compile impact.
+- **Type-bound boilerplate**: per-type `new` ×68, `health_check` ×37, `input_schema`/`capabilities` — prior classification holds.
+- **`phoenix-lane/src/registry.rs:91` `now_rfc3339`** uses Secs precision — different contract.
+
+---
+
+## Recommendation
+
+Highest value / lowest risk, in order: **#1** (ledger macro, ~800 lines), **#2** (timestamp helper, consistency), **#4** (copy_tree), **#8** (permission forwarders). **#3** and **#6** need careful parameterization; **#5** has an observable-JSON trap. None should be applied while a build/check is in flight — each source change invalidates fingerprints.

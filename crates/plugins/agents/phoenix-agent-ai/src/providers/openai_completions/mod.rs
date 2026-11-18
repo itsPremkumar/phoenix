@@ -1,4 +1,4 @@
-use serde_json::{json, Map, Value};
+﻿use serde_json::{json, Map, Value};
 
 use crate::env_api_keys::get_env_api_key;
 use crate::event_stream::{
@@ -73,7 +73,7 @@ pub(crate) struct OpenAICompatCacheControl {
 
 impl OpenAICompatCacheControl {
     fn to_json(&self) -> Value {
-        super::http_util::cache_control_json(self.ttl)
+        crate::oauth::http_util::cache_control_json(self.ttl)
     }
 }
 
@@ -386,3 +386,4 @@ impl Provider for OpenAICompletionsProvider {
         stream_simple_openai_completions(model, context, options)
     }
 }
+

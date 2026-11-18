@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn create_user(
         &self,
@@ -404,6 +406,8 @@ use phoenix_core::PhoenixError;
             .peer_receipt(message_id, to_peer_id)
             .await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::IdentityRepository for Store {

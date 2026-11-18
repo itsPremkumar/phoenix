@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn assign_project_member(
         &self,
@@ -562,6 +564,8 @@ use phoenix_core::PhoenixError;
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectTrajectoryRow>> {
         unavailable("list_project_trajectories")
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::ProjectRepository for Store {

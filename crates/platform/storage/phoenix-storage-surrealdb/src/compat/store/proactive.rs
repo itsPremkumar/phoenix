@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn proactive_upsert_item(
         &self,
@@ -187,6 +189,8 @@ use phoenix_core::PhoenixError;
     pub async fn proactive_pending_approval_count(&self) -> phoenix_core::Result<u64> {
         unavailable("proactive_pending_approval_count")
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::ProactiveCandidateRepository for Store {

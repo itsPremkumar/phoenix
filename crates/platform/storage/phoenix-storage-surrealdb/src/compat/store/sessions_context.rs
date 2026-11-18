@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn create_assistant(
         &self,
@@ -512,6 +514,8 @@ use phoenix_core::PhoenixError;
     pub async fn rebuild_session_index(&self) -> phoenix_core::Result<usize> {
         unavailable("rebuild_session_index")
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::AssistantRepository for Store {

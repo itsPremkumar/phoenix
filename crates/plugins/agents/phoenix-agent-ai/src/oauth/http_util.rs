@@ -4,6 +4,7 @@
 //! login loops). Signatures unchanged; call sites delegate.
 
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::types::OAuthLoginUi;
 

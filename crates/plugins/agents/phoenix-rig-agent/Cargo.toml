@@ -31,6 +31,12 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 
+[features]
+# The vector-store tests open an in-process `engine::any::connect("memory")`
+# database. That engine is built only when this opt-in feature is enabled, so
+# normal builds and `cargo check --all-targets` stay external-DB / ws-only.
+surreal-mem-tests = ["surrealdb/kv-mem"]
+
 [dev-dependencies]
 # Rig's deterministic mock models, so the vector-store test needs no API key.
 rig-core = { version = "0.46.0-rc.1", features = ["test-utils"] }

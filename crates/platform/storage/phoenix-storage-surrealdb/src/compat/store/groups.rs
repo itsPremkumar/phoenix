@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn insert_group(&self, group: &crate::groups::GroupRow) -> phoenix_core::Result<()> {
         self.repositories.group_graph.insert_group(group).await
@@ -530,6 +532,8 @@ use phoenix_core::PhoenixError;
             .relay_group_message(message_id, from_group_id, to_group_id, max_hops)
             .await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::GroupGraphRepository for Store {

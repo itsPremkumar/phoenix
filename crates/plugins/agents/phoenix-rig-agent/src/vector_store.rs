@@ -374,7 +374,11 @@ pub async fn open_vector_store_from_url(
     ))
 }
 
-#[cfg(test)]
+// These tests use SurrealDB's in-process `memory` engine, which requires the
+// `kv-mem` feature. Gate them behind the crate's opt-in feature so the default
+// `--all-targets` check stays external-DB / ws-only. Run with:
+//   cargo test -p phoenix-rig-agent --features surreal-mem-tests
+#[cfg(all(test, feature = "surreal-mem-tests"))]
 mod tests {
     use super::{SurrealDistanceFunction, SurrealSearchFilter, SurrealVectorStore};
     use crate::RigAgentError;

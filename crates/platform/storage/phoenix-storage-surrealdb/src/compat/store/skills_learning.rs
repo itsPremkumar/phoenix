@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn create_evolution_experiment(
         &self,
@@ -746,6 +748,8 @@ use phoenix_core::PhoenixError;
     ) -> phoenix_core::Result<Vec<crate::skills::SkillCuratorRow>> {
         self.repositories.skills.list_skill_curator_log(limit).await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::EvolutionRepository for Store {

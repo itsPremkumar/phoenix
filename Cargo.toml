@@ -236,7 +236,7 @@ base64 = "0.22"
 # `fuzz` was removed: no compiled crate uses Boa's fuzzing APIs (verified by
 # grep over the workspace and by the rebuild), and the feature costs ~19 MB of
 # extra rlib plus LLVM work on every build of the Code Mode engine.
-boa_engine = { version = "0.22", default-features = false }
+boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
 bytes = "1"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"

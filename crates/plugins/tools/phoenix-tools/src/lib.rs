@@ -1509,6 +1509,10 @@ impl ToolRegistry {
                 spec.max_output_bytes = spec.max_output_bytes.min(config.default_max_output_bytes);
             }
         }
+        // The code_mode config is needed both while filtering specs above and
+        // as a field of the registry; bind it at function scope so the struct
+        // literal below can use it regardless of the feature-gated block.
+        let code_mode = clamped_code_mode(config);
         Ok(Self {
             jail,
             invocation_guards: Vec::new(),

@@ -17,9 +17,11 @@ pub use self::collaboration::{
     groups_nested, peers, subagent_batches, supervision, teams,
 };
 pub use self::core::{auth, models, policy, self_status, sessions, threads, usage};
+// `company` itself is declared as `pub mod company;` above; the inner
+// `company::company` submodule stays reachable as `routes::company::company`.
 pub use self::company::{
-    apex, companies, company, company_blueprints, enterprise_pipeline, enterprise_releases,
-    war_rooms, workforce, workforce_restart_recovery,
+    apex, companies, company_blueprints, enterprise_pipeline, enterprise_releases, war_rooms,
+    workforce, workforce_restart_recovery,
 };
 pub use self::evolution::{adaptive, evolution_adaptive, harness, learning, recipes, skills};
 pub use self::execution::{

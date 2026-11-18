@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn record_artifact_lineage(
         &self,
@@ -102,6 +104,8 @@ use phoenix_core::PhoenixError;
     ) -> phoenix_core::Result<crate::brain::BrainProposalRow> {
         unavailable("decide_brain_proposal")
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::ArtifactRepository for Store {

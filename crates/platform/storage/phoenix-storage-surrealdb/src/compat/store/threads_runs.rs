@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn set_thread_bot(
         &self,
@@ -1115,6 +1117,8 @@ use phoenix_core::PhoenixError;
     ) -> phoenix_core::Result<()> {
         self.repositories.runs.set_run_agent(run_id, agent_id).await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::ApprovalRepository for Store {

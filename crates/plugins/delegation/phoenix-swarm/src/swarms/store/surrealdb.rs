@@ -4,6 +4,7 @@ use super::{
     AgentRecord, ArtifactRecord, ConversationRecord, MemoryRecord, RunEventRecord, RunState,
     SwarmRunRecord, SwarmsStore,
 };
+use crate::storage::surreal_common::SchemaVersionRecord;
 use crate::swarms::error::{Result, SwarmsError};
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;

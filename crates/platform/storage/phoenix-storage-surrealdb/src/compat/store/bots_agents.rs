@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn create_subagent_batch(
         &self,
@@ -513,6 +515,8 @@ use phoenix_core::PhoenixError;
             .set_result(name, result)
             .await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::AgentMessageRepository for Store {

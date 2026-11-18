@@ -5,6 +5,8 @@ use super::*;
 use crate::*;
 use phoenix_core::PhoenixError;
 
+impl Store {
+
     #[allow(unused_variables)]
     pub async fn record_affective(
         &self,
@@ -1064,6 +1066,8 @@ use phoenix_core::PhoenixError;
     pub async fn prune_duplicate_memories(&self) -> phoenix_core::Result<usize> {
         self.repositories.memory.prune_duplicate_memories().await
     }
+
+}
 
 #[async_trait::async_trait]
 impl crate::MemoryRepository for Store {

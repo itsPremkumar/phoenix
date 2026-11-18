@@ -6,11 +6,12 @@
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::Serialize;
 use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
-#[derive(Debug, Clone, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, Deserialize, Serialize, SurrealValue)]
 pub(crate) struct SchemaVersionRecord {
     pub version: u32,
 }

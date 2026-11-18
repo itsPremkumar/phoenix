@@ -145,6 +145,7 @@ impl LaneRegistry {
     pub fn log_path_for(&self, id: &str) -> PathBuf {
         self.logs_dir().join(format!("{id}.ndjson"))
     }
+}
 
 pub trait LaneStateBackend: Send + Sync {
     fn save(&self, record: &LaneRecord) -> Result<()>;
@@ -179,6 +180,7 @@ fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         .clone()
 }
 
+impl LaneRegistry {
     pub fn save(&self, record: &LaneRecord) -> Result<()> {
         checked_lane_id(&record.id)?;
         if let Some(backend) = LANE_STATE_BACKEND.get() {
