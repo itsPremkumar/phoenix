@@ -672,24 +672,7 @@ fn short_id(root: &Path) -> String {
     )
 }
 
-fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in walkdir::WalkDir::new(src).sort_by_file_name() {
-        let Ok(entry) = entry else { continue };
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(src) else {
-            continue;
-        };
-        let target = dst.join(rel);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(entry.path(), &target)?;
-    }
-    Ok(())
-}
+use crate::fs_util::copy_tree;
 
 #[cfg(test)]
 mod tests {
