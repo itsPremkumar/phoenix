@@ -2633,9 +2633,7 @@ fn event_json(event: &GroupEventRow) -> Value {
     })
 }
 
-fn api_error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
-}
+use crate::routes::api_error_json as api_error;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct RoomPoll {
@@ -2897,7 +2895,7 @@ const ROOM_TEMPLATES: &[RoomTemplate] = &[
     RoomTemplate {
         key: "pipeline",
         name: "Delivery pipeline",
-        description: "coder → reviewer → QA handoffs for one project. Card moves mirror here.",
+        description: "coder â†’ reviewer â†’ QA handoffs for one project. Card moves mirror here.",
         suggested_members: &["coder", "reviewer", "qa"],
         broadcast: false,
     },
@@ -3020,7 +3018,7 @@ async fn escalate_room(
         from_bot: from.clone(),
         to_bot: None,
         kind: "escalation".into(),
-        content: format!("⛔ ESCALATION: {subject}"),
+        content: format!("â›” ESCALATION: {subject}"),
         payload: json!({ "subject": subject, "escalated_at": chrono::Utc::now().to_rfc3339() })
             .to_string(),
         correlation_id: None,

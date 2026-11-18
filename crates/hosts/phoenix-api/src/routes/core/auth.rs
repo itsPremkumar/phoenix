@@ -480,9 +480,7 @@ fn auth_error(error: phoenix_core::PhoenixError) -> Response {
     api_error(status, &error.public_message())
 }
 
-fn api_error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
-}
+use crate::routes::api_error_json as api_error;
 
 pub fn permission(resource: Resource, action: Action) -> Permission {
     Permission::new(resource, action)

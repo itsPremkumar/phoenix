@@ -62,6 +62,17 @@ macro_rules! require_ledger {
 }
 pub(crate) use require_ledger;
 
+/// Error response shape used by route handlers: `{"error": message}`.
+/// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`
+/// for the main API — merging the two would change observable JSON.
+pub(crate) fn api_error_json(
+    status: axum::http::StatusCode,
+    message: impl Into<String>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (status, axum::Json(serde_json::json!({"error": message.into()}))).into_response()
+}
+
 /// Shared read-only permission check used by the enterprise/parity route modules.
 pub(crate) fn require_workflows_read(
     state: &crate::AppState,
