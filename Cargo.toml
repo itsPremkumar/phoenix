@@ -335,10 +335,14 @@ codegen-units = 16
 # a build that stops in the middle of a "Compiling" line, which is very easy
 # to mistake for a code problem.
 #
-# Splitting the codegen units alone was not enough for `phoenix-api`: the peak
-# stayed around 1.7 GB and the build was killed again. These four crates are
-# therefore optimized at level 1 with their codegen units split, which keeps
-# the LLVM phase small enough to finish. The cost is small and confined:
+# Splitting the codegen units alone was not enough for `phoenix-api`: even at
+# opt-level = 1 with 16 units it peaked above 1.5 GB and was killed twice after
+# ~40 minutes. It is the widest module graph in the workspace (the merged HTTP
+# router), so it needs the same treatment as the storage adapter: no
+# optimization and more codegen units. This is the one crate where we accept
+# unoptimized code to get a finished binary on a 5.9 GB machine.
+#
+# The cost is confined:
 #
 #   * the crates that carry the hot work are already built at the full release
 #     settings -- `surrealdb-core`, `phoenix-agent`, `phoenix-orchestrator` and
@@ -349,8 +353,8 @@ codegen-units = 16
 # The serialized bodies and the JSON work happen in crates that keep the full
 # settings, so the difference is not what a request pays for.
 [profile.release.package.phoenix-api]
-opt-level = 1
-codegen-units = 16
+opt-level = 0
+codegen-units = 64
 
 [profile.release.package.phoenix-agent-engine]
 opt-level = 1

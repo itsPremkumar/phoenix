@@ -34,7 +34,7 @@ pub fn router() -> Router<AppState> {
             get(get_prompt_template).put(put_prompt_template),
         )
         .route("/api/recipes/search", get(search_recipes))
-        .route("/api/recipes/{slug}", put(put_recipe))
+        .route("/api/recipes/{name}", put(put_recipe))
         .route(
             "/api/learning/entries",
             get(list_learning_entries).post(upsert_learning_entry),
@@ -393,14 +393,14 @@ async fn search_recipes(
 async fn put_recipe(
     State(state): State<AppState>,
     principal: Principal,
-    Path(slug): Path<String>,
+    Path(name): Path<String>,
     Json(body): Json<PutRecipeBody>,
 ) -> Response {
     let owner = owner_of(&principal);
     match repo(&state)
         .upsert_recipe_doc(
             &owner,
-            slug.trim(),
+            name.trim(),
             &body.title,
             &body.description,
             &body.prompt,
