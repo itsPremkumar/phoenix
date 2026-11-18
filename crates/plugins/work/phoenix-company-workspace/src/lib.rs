@@ -1992,22 +1992,11 @@ fn parse_mode(value: &str) -> RoomMode {
 }
 
 pub fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    let mut last_dash = true;
-    for character in name.chars() {
-        if character.is_ascii_alphanumeric() {
-            slug.push(character.to_ascii_lowercase());
-            last_dash = false;
-        } else if !last_dash {
-            slug.push('-');
-            last_dash = true;
-        }
-    }
-    let trimmed = slug.trim_matches('-').to_string();
-    if trimmed.is_empty() {
+    let slug = phoenix_utils::text::collapse_slug(name);
+    if slug.is_empty() {
         "company".to_string()
     } else {
-        trimmed.chars().take(40).collect()
+        slug.chars().take(40).collect()
     }
 }
 

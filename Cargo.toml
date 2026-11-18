@@ -121,7 +121,6 @@ members = [
     "crates/plugins/memory/phoenix-session-format",
     "crates/plugins/memory/phoenix-session-projection",
     "crates/plugins/memory/phoenix-session-query",
-    "crates/plugins/tools/phoenix-spill",
     "crates/plugins/tools/phoenix-todo",
     "crates/plugins/tools/phoenix-lsp",
     "crates/plugins/governance/phoenix-guard",
@@ -132,7 +131,6 @@ members = [
     "crates/plugins/work/phoenix-deliverables",
     "crates/plugins/memory/phoenix-session-insight",
     "crates/plugins/scheduling/phoenix-jobs",
-    "crates/plugins/delegation/phoenix-subagent-control",
     "crates/plugins/work/phoenix-company-workspace",
 ]
 
@@ -235,7 +233,10 @@ anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
 base64 = "0.22"
-boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
+# `fuzz` was removed: no compiled crate uses Boa's fuzzing APIs (verified by
+# grep over the workspace and by the rebuild), and the feature costs ~19 MB of
+# extra rlib plus LLVM work on every build of the Code Mode engine.
+boa_engine = { version = "0.22", default-features = false }
 bytes = "1"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
@@ -291,6 +292,43 @@ lto = false
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"
+
+# Machine-measured root cause (build12 timeline, 2026-11-17, see
+# BUILD_OPT_RESULTS.md): crates left on the profile's single codegen unit
+# stalled 10-17 minutes EACH not because of CPU but because their whole-crate
+# LLVM instances pushed the 5.9 GB machine into the page file (1.36 GB of swap
+# in use, ~0.4 GB physical free). Splitting the codegen units for every crate
+# that has no explicit override below shrinks each LLVM instance roughly
+# sixteen-fold, which removes the swap stalls.
+#
+# opt-level = 1 (E6, approved 2026-11-17): the agent's wall time is model-I/O
+# and database bound, not compute bound, so optimizing dependency and plugin
+# code buys nothing a turn can feel, while LLVM's optimization passes cost
+# real minutes on this machine (the top-45 third-party units alone: boa 14.6
+# min, iroh 9.4, rmcp 6.0, lopdf 5.4, rustls 4.8, windows 4.6). Level 1 keeps
+# the important basics (inlining within a function, dead-code elimination)
+# and drops the expensive passes. The explicit per-package entries below keep
+# precedence: the adapters stay at 0, the host crates stay at 1. To restore
+# full optimization, delete the opt-level line here.
+[profile.release.package."*"]
+opt-level = 1
+codegen-units = 16
+
+# Fast development profile (E2 in BUILD_SPEED_MASTER_PLAN.md): release-grade
+# codegen at opt-level 2 with 16 codegen units and incremental state, for
+# one-line-fix loops that must behave like release without release's cost.
+# The first `--profile fast` build is a cold pass in a separate target dir;
+# nothing ships from this profile — releases always use `--release`.
+[profile.fast]
+inherits = "release"
+opt-level = 2
+incremental = true
+
+# Package overrides do NOT inherit with the profile: repeat the wildcard that
+# keeps single-crate LLVM instances small (the swap-stall fix), so `fast`
+# builds never recreate the 10-17-minute whole-crate stalls.
+[profile.fast.package."*"]
+codegen-units = 16
 
 # `surrealdb-engine-local` is a thin adapter around the engine that does the real
 # work. At `opt-level = 3` its codegen peaks at roughly 2 GB of LLVM memory, which a

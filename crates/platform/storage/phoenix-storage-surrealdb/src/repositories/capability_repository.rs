@@ -87,14 +87,7 @@ impl SurrealCapabilityRepository {
         }
     }
     fn key(value: &str) -> String {
-        value
-            .as_bytes()
-            .iter()
-            .fold(String::new(), |mut encoded, byte| {
-                use std::fmt::Write as _;
-                let _ = write!(encoded, "{byte:02x}");
-                encoded
-            })
+        super::common::hex_encode(value)
     }
 }
 

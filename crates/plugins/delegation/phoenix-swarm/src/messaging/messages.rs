@@ -137,7 +137,7 @@ impl BodyKindName for PeerMessageBody {
 }
 
 fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
+    crate::types::now_rfc3339()
 }
 
 fn add_secs_rfc3339(now: &str, secs: u64) -> String {

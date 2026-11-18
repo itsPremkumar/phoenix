@@ -463,7 +463,7 @@ impl PhoenixPlugin for KanbanPlugin {
     }
 }
 
-fn humantime_word(seconds: u64) -> String {
+pub(crate) fn humantime_word(seconds: u64) -> String {
     if seconds >= 3600 {
         format!("{:.1}h", seconds as f64 / 3600.0)
     } else if seconds >= 60 {

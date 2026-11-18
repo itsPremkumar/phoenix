@@ -223,7 +223,7 @@ pub const CALIBRATION_FLOOR: f64 = 0.35;
 pub const SCAN_LIMIT: usize = 512;
 
 pub(crate) fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
+    phoenix_utils::time::now_rfc3339()
 }
 
 pub(crate) fn shift_days(timestamp: &str, days: i64) -> String {

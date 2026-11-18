@@ -372,7 +372,7 @@ fn count_progress(
     progress
 }
 
-fn collect_paths(
+pub(crate) fn collect_paths(
     node: &str,
     outgoing: &BTreeMap<String, BTreeSet<String>>,
     terminals: &[String],

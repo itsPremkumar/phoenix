@@ -13,12 +13,6 @@ use crate::types::*;
 
 const DB_NAME: &str = "swarm";
 
-#[derive(serde::Deserialize)]
-#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
-struct SchemaVersionRecord {
-    version: u32,
-}
-
 pub struct SurrealSwarmStore {
     db: Surreal<Any>,
     table_prefix: &'static str,
@@ -26,11 +20,11 @@ pub struct SurrealSwarmStore {
 
 impl SurrealSwarmStore {
     fn table(&self, name: &str) -> String {
-        format!("{}{}", self.table_prefix, name)
+        super::surreal_common::prefixed(self.table_prefix, name)
     }
 
     fn index(&self, name: &str) -> String {
-        format!("{}{}", self.table_prefix, name)
+        super::surreal_common::prefixed(self.table_prefix, name)
     }
 }
 
@@ -47,15 +41,13 @@ fn surr(e: surrealdb::Error) -> SwarmError {
 async fn many<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Vec<T>> {
-    let mut resp = resp.check().map_err(surr)?;
-    let v: Vec<T> = resp.take(0).map_err(surr)?;
-    Ok(v)
+    super::surreal_common::many_raw(resp).await.map_err(surr)
 }
 
 async fn one<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Option<T>> {
-    Ok(many::<T>(resp).await?.into_iter().next())
+    super::surreal_common::one_raw(resp).await.map_err(surr)
 }
 
 async fn upsert<T: Serialize + Clone + SurrealValue>(
@@ -80,11 +72,9 @@ impl SurrealSwarmStore {
         if endpoint.is_some() {
             return Self::connect_remote(endpoint.unwrap(), namespace).await;
         }
-        let db = surrealdb::engine::any::connect("mem://")
+        let db = super::surreal_common::connect_memory_db(namespace, DB_NAME)
             .await
             .map_err(surr)?;
-        db.use_ns(namespace).await.map_err(surr)?;
-        db.use_db(DB_NAME).await.map_err(surr)?;
         Ok(SurrealSwarmStore {
             db,
             table_prefix: "",

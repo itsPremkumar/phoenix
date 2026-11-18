@@ -8,6 +8,7 @@ pub mod events;
 pub mod executor;
 pub mod lineage;
 pub mod planner;
+pub mod control;
 pub mod plugin;
 pub mod preset;
 pub mod recovery;

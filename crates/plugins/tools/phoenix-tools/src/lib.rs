@@ -7,15 +7,20 @@ pub use phoenix_memory::brain::brain_tools;
 pub use phoenix_browser::browser;
 pub use phoenix_graph_engine::codeintel::ast_grep;
 pub use phoenix_journal as bot_work_journal;
+#[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::audio;
+#[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::wake_word;
 pub mod capability;
 pub mod builtins;
 pub use phoenix_graph_engine::codeintel::code_exec;
 pub use phoenix_graph_engine::codeintel::code_graph;
 pub use phoenix_graph_engine::codeintel::code_index;
+#[cfg(feature = "code-mode")]
 pub mod code_mode;
+#[cfg(feature = "computer")]
 pub use phoenix_computer as computer;
+#[cfg(feature = "computer")]
 pub use phoenix_computer::computer_windows;
 pub use phoenix_scheduler::cron::cron_tool;
 pub use phoenix_decisions::decisions;
@@ -34,13 +39,16 @@ pub mod sandbox;
 pub use phoenix_filesystem::search;
 pub mod sessions;
 pub mod spill;
+pub mod spill_store;
 pub use phoenix_graph_engine::codeintel::syntax_guard;
 pub use phoenix_graph_engine::codeintel::test_runner;
 pub mod tool_search;
 pub mod toolsets;
+#[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::ocr;
 pub mod plugin;
 pub mod router;
+#[cfg(feature = "code-mode")]
 pub use code_mode::CODE_MODE_TOOL;
 pub use execution_scope::ToolExecutionScope;
 pub use invocation_guard::ToolInvocationGuard;
@@ -53,8 +61,10 @@ pub use phoenix_storage_surrealdb::artifact::*;
 pub use phoenix_bash::*;
 pub use phoenix_memory::brain::*;
 pub use phoenix_browser::*;
+#[cfg(feature = "code-mode")]
 pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode};
 pub use phoenix_graph_engine::codeintel::*;
+#[cfg(feature = "computer")]
 pub use phoenix_computer::*;
 pub use phoenix_decisions::*;
 pub use phoenix_documents::*;
@@ -63,8 +73,11 @@ pub use phoenix_filesystem::{FilesystemConfig, FilesystemPlugin as StandaloneFil
 pub use phoenix_groupchat::*;
 pub use phoenix_journal::*;
 pub use phoenix_kanban::*;
+#[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::multimodal;
+#[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::vision;
+#[cfg(feature = "multimodal")]
 pub use phoenix_multimodal::*;
 pub use phoenix_research::*;
 pub use phoenix_sandbox::{SandboxPolicy, SandboxScope};
@@ -181,6 +194,7 @@ pub struct ToolPolicyConfig {
     pub python_program: Option<String>,
     pub node_program: Option<String>,
     pub code_timeout_ms: u64,
+    #[cfg(feature = "code-mode")]
     pub code_mode: phoenix_code_mode::CodeModeConfig,
     pub browser_enabled: bool,
     pub browser_program: Option<String>,
@@ -466,6 +480,7 @@ impl ToolPolicyConfig {
     }
 }
 
+#[cfg(feature = "code-mode")]
 fn clamped_code_mode(config: &ToolPolicyConfig) -> phoenix_code_mode::CodeModeConfig {
     let mut code_mode = config.code_mode.clone();
     if config.default_timeout_ms > 0 {
@@ -796,6 +811,7 @@ pub struct ToolRegistry {
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
+    #[cfg(feature = "code-mode")]
     code_mode: phoenix_code_mode::CodeModeConfig,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
@@ -1109,15 +1125,19 @@ impl ToolRegistry {
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
             read_only: config.read_only,
+            #[cfg(feature = "code-mode")]
             code_mode: clamped_code_mode(config),
             specs: {
                 let mut specs = opt_in_web_and_browser_specs(config);
                 if config.tool_search.mode != ToolSearchMode::Off {
                     specs.extend(tool_search::bridge_specs());
                 }
-                let code_mode = clamped_code_mode(config);
-                if code_mode.mode.is_enabled() {
-                    specs.push(code_mode::spec(&code_mode));
+                #[cfg(feature = "code-mode")]
+                {
+                    let code_mode = clamped_code_mode(config);
+                    if code_mode.mode.is_enabled() {
+                        specs.push(code_mode::spec(&code_mode));
+                    }
                 }
                 specs
             },
@@ -1467,12 +1487,19 @@ impl ToolRegistry {
         if config.tool_search.mode != ToolSearchMode::Off {
             specs.extend(tool_search::bridge_specs());
         }
-        let code_mode = clamped_code_mode(config);
-        if code_mode.mode.is_enabled() {
-            specs.push(code_mode::spec(&code_mode));
+        #[cfg(feature = "code-mode")]
+        {
+            let code_mode = clamped_code_mode(config);
+            if code_mode.mode.is_enabled() {
+                specs.push(code_mode::spec(&code_mode));
+            }
         }
         for spec in &mut specs {
-            if is_bridge_tool(&spec.name) || code_mode::is_code_mode_tool(&spec.name) {
+            #[cfg(feature = "code-mode")]
+            let skip = is_bridge_tool(&spec.name) || code_mode::is_code_mode_tool(&spec.name);
+            #[cfg(not(feature = "code-mode"))]
+            let skip = is_bridge_tool(&spec.name);
+            if skip {
                 continue;
             }
             if config.default_timeout_ms > 0 {
@@ -2036,11 +2063,14 @@ impl ToolRegistry {
 
     pub fn visible_specs(&self) -> Vec<ToolSpec> {
         let narrowed = self.narrowed_specs();
-        if code_mode::replaces_catalogue(&self.code_mode) {
-            return narrowed
-                .into_iter()
-                .filter(|spec| code_mode::DIRECTLY_CALLABLE.contains(&spec.name.as_str()))
-                .collect();
+        #[cfg(feature = "code-mode")]
+        {
+            if code_mode::replaces_catalogue(&self.code_mode) {
+                return narrowed
+                    .into_iter()
+                    .filter(|spec| code_mode::DIRECTLY_CALLABLE.contains(&spec.name.as_str()))
+                    .collect();
+            }
         }
         let plan = tool_search::plan(&narrowed, &self.tool_search);
         let active = plan.is_active();
@@ -2143,10 +2173,13 @@ impl ToolRegistry {
         let base = self.policy.evaluate(spec);
         let base = self.fold_gate(base, spec, arguments, origin);
         let base = self.fold_mode(base, spec, mode);
-        if code_mode::is_code_mode_tool(&spec.name)
+        #[cfg(feature = "code-mode")]
+        let is_code_mode_execute = code_mode::is_code_mode_tool(&spec.name)
             && arguments.get("operation").and_then(Value::as_str)
-                == Some(code_mode::OPERATION_EXECUTE)
-        {
+                == Some(code_mode::OPERATION_EXECUTE);
+        #[cfg(not(feature = "code-mode"))]
+        let is_code_mode_execute = false;
+        if is_code_mode_execute {
             return strictest_decision(self.code_mode_decision(arguments), base);
         }
         if spec.name == "skill_manage"
@@ -2741,6 +2774,7 @@ impl ToolRegistry {
         outcome.into_parts().0
     }
 
+    #[cfg(feature = "code-mode")]
     pub fn code_mode_catalog(&self) -> Vec<phoenix_code_mode::CallableTool> {
         let mut specs: Vec<ToolSpec> = self
             .specs
@@ -2752,10 +2786,12 @@ impl ToolRegistry {
         code_mode::catalog(&specs)
     }
 
+    #[cfg(feature = "code-mode")]
     pub fn code_mode_config(&self) -> &phoenix_code_mode::CodeModeConfig {
         &self.code_mode
     }
 
+    #[cfg(feature = "code-mode")]
     pub(crate) async fn execute_code_mode(
         &self,
         arguments: &Value,
@@ -2776,6 +2812,7 @@ impl ToolRegistry {
         .await
     }
 
+    #[cfg(feature = "code-mode")]
     fn code_mode_decision(&self, arguments: &Value) -> ToolDecision {
         let Some(code) = arguments.get("code").and_then(Value::as_str) else {
             return ToolDecision::Allow;

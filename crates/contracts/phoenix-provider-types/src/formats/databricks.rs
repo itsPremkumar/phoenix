@@ -1168,33 +1168,13 @@ mod tests {
             }
         });
 
-        let message = response_to_message(&response)?;
-        assert_eq!(message.content.len(), 1);
-        if let MessageContentBlock::Text(text) = &message.content[0] {
-            assert_eq!(text.text, "Hello from John Cena!");
-        } else {
-            panic!("Expected Text content");
-        }
-        assert!(matches!(message.role, Role::Assistant));
-
-        Ok(())
+        super::test_support::assert_response_to_message_text(&response, &response_to_message)
     }
 
     #[test]
     fn test_response_to_message_valid_toolrequest() -> anyhow::Result<()> {
         let response: Value = serde_json::from_str(OPENAI_TOOL_USE_RESPONSE)?;
-        let message = response_to_message(&response)?;
-
-        assert_eq!(message.content.len(), 1);
-        if let MessageContentBlock::ToolRequest(request) = &message.content[0] {
-            let tool_call = request.tool_call.as_ref().unwrap();
-            assert_eq!(tool_call.name, "example_fn");
-            assert_eq!(tool_call.arguments, Some(object!({"param": "value"})));
-        } else {
-            panic!("Expected ToolRequest content");
-        }
-
-        Ok(())
+        super::test_support::assert_response_to_message_valid_toolrequest(&response, &response_to_message)
     }
 
     #[test]

@@ -340,7 +340,7 @@ impl KanbanService {
             None,
             format!(
                 "Logged {} on '{}' ({:.1}h total)",
-                humantime_word(seconds),
+                crate::humantime_word(seconds),
                 card.title,
                 card.time_spent_seconds as f64 / 3600.0
             ),
@@ -573,12 +573,3 @@ impl KanbanService {
     }
 }
 
-fn humantime_word(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!("{:.1}h", seconds as f64 / 3600.0)
-    } else if seconds >= 60 {
-        format!("{}m", seconds / 60)
-    } else {
-        format!("{seconds}s")
-    }
-}

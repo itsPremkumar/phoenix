@@ -108,12 +108,7 @@ impl SurrealTaskRepository {
     }
 
     fn key(id: &RecordId) -> String {
-        match &id.key {
-            RecordIdKey::String(value) => value.clone(),
-            RecordIdKey::Uuid(value) => value.to_string(),
-            RecordIdKey::Number(value) => value.to_string(),
-            other => serde_json::to_string(other).unwrap_or_default(),
-        }
+        super::common::record_key_from_id(id)
     }
 
     fn id(table: &str, key: &str) -> RecordId {

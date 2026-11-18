@@ -308,11 +308,12 @@ pub(crate) async fn open_store(
             .map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut cleanup_path = None;
     if ephemeral {
-        let temp_dir = std::env::temp_dir().join(format!("phoenix-exec-{}", RunId::new().simple()));
-        surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Local {
-            path: temp_dir.clone(),
-        };
-        cleanup_path = Some(temp_dir);
+        // Throwaway runs keep zero disk footprint: the in-memory SurrealDB
+        // engine (still SurrealDB, still fully isolated) replaces the per-run
+        // temp SurrealKV file, so nothing lands in %TEMP% and no cleanup pass
+        // is needed. `cleanup_path` stays in the signature for callers.
+        surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Memory;
+        cleanup_path = None;
     }
     let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
         .await

@@ -198,21 +198,7 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
 }
 
 async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut head = Vec::with_capacity(1024);
-    let mut buffer = [0u8; 8192];
-    loop {
-        if head.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Some(String::from_utf8_lossy(&head).to_string());
-        }
-        if head.len() >= buffer.len() {
-            return Some(String::from_utf8_lossy(&head).to_string());
-        }
-        let read = stream.read(&mut buffer).await.ok()?;
-        if read == 0 {
-            return None;
-        }
-        head.extend_from_slice(&buffer[..read]);
-    }
+    super::http_util::read_request_head(stream).await
 }
 
 async fn write_response(
@@ -220,26 +206,11 @@ async fn write_response(
     status: &str,
     body: String,
 ) -> std::io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(body.as_bytes()).await?;
-    stream.flush().await
+    super::http_util::write_response(stream, status, body).await
 }
 
 fn query_param(query: &str, name: &str) -> Option<String> {
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if percent_decode(&key.replace('+', " ")) == name {
-            return Some(percent_decode(&value.replace('+', " ")));
-        }
-    }
-    None
+    super::http_util::query_param(query, name)
 }
 
 fn percent_decode(value: &str) -> String {
@@ -261,18 +232,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
+    super::http_util::escape_html(value)
 }
 
 fn render_page(title: &str, message: &str, details: Option<&str>) -> String {
@@ -337,29 +297,9 @@ mod tests {
         (server, port)
     }
 
-    async fn request(port: u16, target: &str) -> String {
-        use tokio::io::AsyncReadExt as _;
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .expect("the callback server accepts the connection");
-        stream
-            .write_all(format!("GET {target} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
-            .await
-            .expect("the request writes");
-        let mut response = String::new();
-        let mut buffer = [0u8; 4096];
-        loop {
-            let read = stream.read(&mut buffer).await.unwrap_or(0);
-            if read == 0 {
-                break;
-            }
-            response.push_str(&String::from_utf8_lossy(&buffer[..read]));
-            if response.contains("</html>") {
-                break;
-            }
-        }
-        response
-    }
+async fn request(port: u16, target: &str) -> String {
+    super::super::oauth::http_util::http_test_util::request(port, target).await
+}
 
     #[tokio::test]
     async fn a_matching_redirect_settles_the_code_and_state() {

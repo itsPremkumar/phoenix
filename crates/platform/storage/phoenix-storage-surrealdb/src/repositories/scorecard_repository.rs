@@ -69,10 +69,7 @@ impl SurrealScorecardRepository {
 }
 
 fn optional_text(value: Option<&str>) -> Value {
-    match value.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => Value::from_t(text.to_string()),
-        None => Value::None,
-    }
+    crate::repositories::common::optional_text(value)
 }
 
 #[async_trait]

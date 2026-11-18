@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["code-mode", "computer", "multimodal"]
+code-mode = ["dep:phoenix-code-mode"]
+computer = ["dep:phoenix-computer"]
+multimodal = ["dep:phoenix-multimodal"]
+
 [dependencies]
 phoenix-storage-surrealdb.workspace = true
 phoenix-apply-patch.workspace = true
@@ -16,7 +22,9 @@ phoenix-graph-engine.workspace = true
 
 phoenix-decisions.workspace = true
 phoenix-documents.workspace = true
-phoenix-code-mode.workspace = true
+# Code Mode (Boa) is feature-gated: `default` keeps it on so existing
+# builds are unchanged; `--no-default-features` builds a lean binary.
+phoenix-code-mode = { workspace = true, optional = true }
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 
@@ -32,8 +40,8 @@ phoenix-security.workspace = true
 phoenix-web.workspace = true
 phoenix-filesystem.workspace = true
 phoenix-bash.workspace = true
-phoenix-computer.workspace = true
-phoenix-multimodal.workspace = true
+phoenix-computer = { workspace = true, optional = true }
+phoenix-multimodal = { workspace = true, optional = true }
 phoenix-kanban.workspace = true
 phoenix-journal.workspace = true
 phoenix-groupchat.workspace = true

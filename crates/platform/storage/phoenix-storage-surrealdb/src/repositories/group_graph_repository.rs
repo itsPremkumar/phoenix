@@ -296,13 +296,8 @@ impl SurrealGroupGraphRepository {
         Ok(moved)
     }
 
-    fn message_key(id: &RecordId) -> String {        use surrealdb::types::RecordIdKey;
-        match &id.key {
-            RecordIdKey::String(value) => value.clone(),
-            RecordIdKey::Uuid(value) => value.to_string(),
-            RecordIdKey::Number(value) => value.to_string(),
-            other => serde_json::to_string(other).unwrap_or_default(),
-        }
+    fn message_key(id: &RecordId) -> String {
+        super::common::record_key_from_id(id)
     }
 
     async fn message_owner(&self, group_id: &str) -> Result<String> {

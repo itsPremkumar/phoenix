@@ -22,13 +22,7 @@ pub struct JobId(String);
 
 impl JobId {
     pub fn mint(kind: &str) -> Self {
-        let hex: String = uuid::Uuid::new_v4()
-            .simple()
-            .to_string()
-            .chars()
-            .take(16)
-            .collect();
-        Self(format!("{kind}-{hex}"))
+        Self(phoenix_core::ids::short_id(kind, 16))
     }
 
     pub fn as_str(&self) -> &str {

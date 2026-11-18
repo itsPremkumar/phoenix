@@ -16,11 +16,6 @@ use surrealdb::Surreal;
 const DB_NAME: &str = "swarms";
 const CURRENT_SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct SchemaVersionRecord {
-    version: u32,
-}
-
 pub struct SurrealSwarmsStore {
     db: Surreal<Any>,
     table_prefix: &'static str,
@@ -39,15 +34,13 @@ fn surr(e: surrealdb::Error) -> SwarmsError {
 async fn many<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Vec<T>> {
-    let mut resp = resp.check().map_err(surr)?;
-    let v: Vec<T> = resp.take(0).map_err(surr)?;
-    Ok(v)
+    crate::storage::surreal_common::many_raw(resp).await.map_err(surr)
 }
 
 async fn one<T: DeserializeOwned + SurrealValue>(
     resp: surrealdb::IndexedResults,
 ) -> Result<Option<T>> {
-    Ok(many::<T>(resp).await?.into_iter().next())
+    crate::storage::surreal_common::one_raw(resp).await.map_err(surr)
 }
 
 async fn upsert<T: Serialize + Clone + SurrealValue>(
@@ -69,11 +62,9 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 
 impl SurrealSwarmsStore {
     pub async fn connect_memory(namespace: &str) -> Result<Self> {
-        let db = surrealdb::engine::any::connect("mem://")
+        let db = crate::storage::surreal_common::connect_memory_db(namespace, DB_NAME)
             .await
             .map_err(surr)?;
-        db.use_ns(namespace).await.map_err(surr)?;
-        db.use_db(DB_NAME).await.map_err(surr)?;
         Ok(Self {
             db,
             table_prefix: "",
@@ -100,7 +91,7 @@ impl SurrealSwarmsStore {
     }
 
     fn table(&self, name: &str) -> String {
-        format!("{}{}", self.table_prefix, name)
+        crate::storage::surreal_common::prefixed(self.table_prefix, name)
     }
 
     async fn select_where<T: DeserializeOwned + SurrealValue>(

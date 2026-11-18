@@ -1,3 +1,4 @@
+pub mod common;
 pub mod agent_message_repository;
 pub mod approval_repository;
 pub mod artifacts;

@@ -1158,7 +1158,7 @@ pub fn router_with_extras(
             axum::routing::post(stream_message),
         )
         .merge(routes::core::router())
-        .merge(routes::enterprise::router())
+        .merge(routes::company::router())
         .merge(routes::collaboration::router())
         .merge(routes::cognitive::router())
         .merge(routes::evolution::router())

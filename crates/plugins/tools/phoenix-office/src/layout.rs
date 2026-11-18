@@ -121,20 +121,7 @@ pub enum LayoutError {
 }
 
 pub fn slugify(title: &str) -> Result<String, LayoutError> {
-    let mut slug = String::with_capacity(title.len());
-    let mut pending_separator = false;
-    for character in title.chars() {
-        if character.is_ascii_alphanumeric() {
-            if pending_separator && !slug.is_empty() {
-                slug.push('-');
-            }
-            pending_separator = false;
-            slug.push(character.to_ascii_lowercase());
-        } else {
-            pending_separator = true;
-        }
-    }
-    let slug = slug.trim_matches('-').to_string();
+    let slug = phoenix_utils::text::collapse_slug(title);
     if slug.is_empty() {
         return Err(LayoutError::UnusableSlug(title.to_string()));
     }

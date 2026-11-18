@@ -278,7 +278,7 @@ impl axum::response::IntoResponse for SwarmError {
 
 #[cfg(feature = "server")]
 fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
+    crate::types::now_rfc3339()
 }
 
 #[cfg(feature = "server")]

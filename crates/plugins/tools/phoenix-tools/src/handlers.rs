@@ -557,6 +557,7 @@ async fn tool_call(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_tool_call(arguments, approval).await
 }
 
+#[cfg(feature = "code-mode")]
 async fn code_mode(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -685,6 +686,7 @@ builtin_handler!(
     tool_describe
 );
 builtin_handler!(ToolCall, [crate::tool_search::TOOL_CALL_NAME], tool_call);
+#[cfg(feature = "code-mode")]
 builtin_handler!(CodeMode, [crate::code_mode::CODE_MODE_TOOL], code_mode);
 
 fn all() -> Vec<Box<dyn ToolHandler>> {
@@ -740,6 +742,7 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         ToolSearch::instance(),
         ToolDescribe::instance(),
         ToolCall::instance(),
+        #[cfg(feature = "code-mode")]
         CodeMode::instance(),
     ]
 }

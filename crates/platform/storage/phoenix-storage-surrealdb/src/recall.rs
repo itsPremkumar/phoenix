@@ -13,37 +13,7 @@ const GRAPH_SCORE_SATURATION: usize = 3;
 const KNN_CANDIDATES: usize = 128;
 const KNN_EF: usize = 256;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct RecallWeights {
-    #[serde(default = "default_vector_weight")]
-    pub vector: f32,
-    #[serde(default = "default_text_weight")]
-    pub text: f32,
-    #[serde(default = "default_graph_weight")]
-    pub graph: f32,
-}
-
-fn default_vector_weight() -> f32 {
-    0.6
-}
-
-fn default_text_weight() -> f32 {
-    0.3
-}
-
-fn default_graph_weight() -> f32 {
-    0.1
-}
-
-impl Default for RecallWeights {
-    fn default() -> Self {
-        Self {
-            vector: default_vector_weight(),
-            text: default_text_weight(),
-            graph: default_graph_weight(),
-        }
-    }
-}
+pub use crate::repositories::common::RecallWeights;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallQuery {

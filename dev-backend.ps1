@@ -108,8 +108,10 @@ function Invoke-BackendCycle {
     try {
         switch ($Mode) {
             "check" {
-                Write-Step "cargo check -p $Crate --offline -j 1"
-                & cargo check -p $Crate --offline -j 1
+                # --keep-going collects every error in one pass (fewer
+                # fix/recheck cycles on this slow-building machine).
+                Write-Step "cargo check -p $Crate --offline -j 1 --keep-going"
+                & cargo check -p $Crate --offline -j 1 --keep-going
             }
             "test" {
                 if ([string]::IsNullOrWhiteSpace($TestFilter)) {

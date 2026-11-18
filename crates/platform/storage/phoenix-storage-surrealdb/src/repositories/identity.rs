@@ -81,12 +81,7 @@ impl SurrealIdentityRepository {
         RecordId::new(table, key)
     }
     fn key(key: &RecordIdKey) -> String {
-        match key {
-            RecordIdKey::String(v) => v.clone(),
-            RecordIdKey::Uuid(v) => v.to_string(),
-            RecordIdKey::Number(v) => v.to_string(),
-            _ => serde_json::to_string(key).unwrap_or_default(),
-        }
+        super::common::record_key_from_key_ref(key)
     }
     fn dt(s: &str) -> std::result::Result<Datetime, PhoenixError> {
         s.parse()

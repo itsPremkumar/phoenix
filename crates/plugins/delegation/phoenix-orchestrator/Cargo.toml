@@ -30,6 +30,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-phoenix-tools.workspace = true
+# The gated subsystems (code-mode/computer/multimodal) are never
+# referenced by this crate; keep them out of its standalone builds.
+phoenix-tools = { workspace = true, default-features = false }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -61,13 +61,7 @@ pub fn validate_byte_budget(text: &str, max_bytes: usize, field: &str) -> Result
 }
 
 pub fn safe_record_id(id: &str) -> Result<&str, String> {
-    if id.trim().is_empty() {
-        return Err("record_id is required".into());
-    }
-    if id.contains('`') || id.contains('\\') || id.contains('\n') {
-        return Err("record_id contains unsupported characters".into());
-    }
-    Ok(id)
+    phoenix_core::record_id::safe_record_id_checked(id, "record_id")
 }
 
 pub fn clamp_limit(limit: Option<usize>, default: usize, max: usize) -> usize {

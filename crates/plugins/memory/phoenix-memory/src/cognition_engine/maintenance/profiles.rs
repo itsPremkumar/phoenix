@@ -5,7 +5,7 @@ use crate::cognition_engine::types::{
 };
 
 fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
+    phoenix_utils::time::now_rfc3339()
 }
 
 pub async fn distill_from_text(

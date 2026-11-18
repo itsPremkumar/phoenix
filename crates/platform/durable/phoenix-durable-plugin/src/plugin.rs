@@ -51,8 +51,16 @@ impl DurablePluginSettings {
         if let Some(url) = &self.url {
             return SurrealEndpoint::Remote { url: url.clone() };
         }
-        SurrealEndpoint::Local {
-            path: std::path::PathBuf::from(&self.path),
+        // Server-first: the plugin joins the shared supervised store unless a
+        // caller explicitly customizes `path` (kept for isolated local mode).
+        const DEFAULT_PATH: &str = "data/phoenix-durable";
+        if self.path != DEFAULT_PATH && !self.path.trim().is_empty() {
+            return SurrealEndpoint::Local {
+                path: std::path::PathBuf::from(&self.path),
+            };
+        }
+        SurrealEndpoint::Remote {
+            url: "ws://127.0.0.1:8000".to_string(),
         }
     }
 }

@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["code-mode", "computer", "multimodal"]
+code-mode = ["phoenix-tools/code-mode"]
+computer = ["phoenix-tools/computer"]
+multimodal = ["phoenix-tools/multimodal"]
+
 [dependencies]
 phoenix-agent.workspace = true
 phoenix-bot.workspace = true

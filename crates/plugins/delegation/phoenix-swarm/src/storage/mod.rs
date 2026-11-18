@@ -9,6 +9,8 @@ use crate::error::{Result, SwarmError};
 use crate::types::*;
 
 pub mod migrate;
+#[cfg(feature = "surrealdb")]
+pub(crate) mod surreal_common;
 pub mod surrealdb;
 
 #[async_trait]

@@ -182,12 +182,7 @@ pub struct CacheControl {
 
 impl CacheControl {
     fn to_json(&self) -> Value {
-        let mut map = Map::new();
-        map.insert("type".into(), json!("ephemeral"));
-        if let Some(ttl) = self.ttl {
-            map.insert("ttl".into(), json!(ttl));
-        }
-        Value::Object(map)
+        super::http_util::cache_control_json(self.ttl)
     }
 
     fn duration(&self) -> &'static str {
