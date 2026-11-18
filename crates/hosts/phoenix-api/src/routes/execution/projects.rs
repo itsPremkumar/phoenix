@@ -322,7 +322,9 @@ async fn list_projects(State(state): State<AppState>, principal: Principal) -> R
     let repo = project_repository(&state, &principal);
     match repo.list_projects(500).await {
         Ok(mut projects) => {
-            if projects.is_empty() {
+            // Honour the same runtime opt-out as the storage layer: a fresh
+            // database stays empty when the operator disables demo data.
+            if projects.is_empty() && std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_none() {
                 let p1 = ProjectRow {
                     id: "proj-core-os".into(),
                     name: "Phoenix Autonomous Operating System".into(),

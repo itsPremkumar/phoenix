@@ -108,6 +108,13 @@ impl SurrealProjectStore {
     }
 
     pub async fn ensure_seed_projects(&self, owner_id: &str) -> Result<()> {
+        // Demo projects are opt-out at runtime. Setting PHOENIX_DISABLE_DEMO_SEED
+        // in .env (loaded by the host at startup) keeps a fresh database empty
+        // instead of inserting the two example projects. This is checked here,
+        // on every call, because this method is invoked by list_projects().
+        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some() {
+            return Ok(());
+        }
         self.hydrate().await?;
         if !self.projects.list_projects(1).await?.is_empty() {
             return Ok(());
