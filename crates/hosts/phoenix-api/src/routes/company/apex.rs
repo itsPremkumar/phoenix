@@ -443,9 +443,7 @@ struct EnterpriseRfcDebateRequest {
     epistemic_weight: Option<f64>,
 }
 
-fn require_enterprise_read(state: &AppState, principal: &Principal) -> Result<(), Response> {
-    crate::routes::browser::require_permission(state, principal, Resource::Workflows, Action::Read)
-}
+use crate::routes::require_workflows_read as require_enterprise_read;
 
 fn require_enterprise_admin(state: &AppState, principal: &Principal) -> Result<(), Response> {
     if !state.auth.is_enabled() && !principal.is_authenticated() {

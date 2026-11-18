@@ -37,9 +37,7 @@ struct VerifySprintTaskRequest {
     evidence: String,
 }
 
-fn read_permission(state: &AppState, principal: &Principal) -> Result<(), Response> {
-    crate::routes::browser::require_permission(state, principal, Resource::Workflows, Action::Read)
-}
+use crate::routes::require_workflows_read as read_permission;
 
 fn admin_permission(state: &AppState, principal: &Principal) -> Result<(), Response> {
     if !state.auth.is_enabled() && !principal.is_authenticated() {

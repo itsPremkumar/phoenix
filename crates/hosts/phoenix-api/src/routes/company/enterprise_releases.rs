@@ -29,9 +29,7 @@ struct SignReleaseRequest {
     bot_name: String,
 }
 
-fn require_read(state: &AppState, principal: &Principal) -> Result<(), Response> {
-    crate::routes::browser::require_permission(state, principal, Resource::Workflows, Action::Read)
-}
+use crate::routes::require_workflows_read as require_read;
 
 fn require_admin(state: &AppState, principal: &Principal) -> Result<(), Response> {
     if !state.auth.is_enabled() && !principal.is_authenticated() {

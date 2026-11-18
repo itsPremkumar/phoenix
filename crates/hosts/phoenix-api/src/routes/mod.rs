@@ -61,3 +61,16 @@ macro_rules! require_ledger {
     };
 }
 pub(crate) use require_ledger;
+
+/// Shared read-only permission check used by the enterprise/parity route modules.
+pub(crate) fn require_workflows_read(
+    state: &crate::AppState,
+    principal: &phoenix_security::identity::Principal,
+) -> Result<(), axum::response::Response> {
+    crate::routes::browser::require_permission(
+        state,
+        principal,
+        phoenix_security::identity::Resource::Workflows,
+        phoenix_security::identity::Action::Read,
+    )
+}
