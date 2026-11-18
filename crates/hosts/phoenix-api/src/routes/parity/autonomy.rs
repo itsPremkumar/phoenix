@@ -63,10 +63,7 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reports = match ledger.list(REPORT, None, 1).await {
         Ok(rows) => rows,
         Err(error) => return map_error(error),
@@ -108,10 +105,7 @@ async fn kinds(State(state): State<AppState>, principal: Principal) -> Response 
 }
 
 async fn list_reports(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(REPORT, None, 100).await {
         Ok(reports) => {
             let rows: Vec<Value> = reports.iter().map(record_json).collect();
@@ -122,10 +116,7 @@ async fn list_reports(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn list_signals(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(SIGNAL, None, 500).await {
         Ok(signals) => {
             let rows: Vec<Value> = signals.iter().map(record_json).collect();
@@ -136,10 +127,7 @@ async fn list_signals(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn list_escalations(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(ESCALATION, None, 200).await {
         Ok(escalations) => {
             let rows: Vec<Value> = escalations.iter().map(record_json).collect();
@@ -239,10 +227,7 @@ async fn derive_signals(
 }
 
 async fn run_sentinel(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let signals = match derive_signals(&state, &ledger).await {
         Ok(signals) => signals,
         Err(response) => return response,
@@ -322,10 +307,7 @@ async fn run_sentinel(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn analytics(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let signals = match ledger.list(SIGNAL, None, 500).await {
         Ok(signals) => signals,
         Err(error) => return map_error(error),
@@ -373,10 +355,7 @@ fn escalation_state_change(
     next: &'static str,
 ) -> impl std::future::Future<Output = Response> {
     async move {
-        let ledger = match ledger_for(&state, &principal) {
-            Ok(ledger) => ledger,
-            Err(response) => return response,
-        };
+        crate::routes::require_ledger!(ledger, &state, &principal);
         let escalation = match load(&ledger, ESCALATION, &escalation_id).await {
             Ok(escalation) => escalation,
             Err(response) => return response,

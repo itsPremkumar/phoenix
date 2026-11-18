@@ -110,10 +110,7 @@ async fn all_records(
 }
 
 async fn state_snapshot(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let counts = match counts(&ledger).await {
         Ok(counts) => counts,
         Err(response) => return response,
@@ -142,10 +139,7 @@ async fn state_snapshot(State(state): State<AppState>, principal: Principal) -> 
 }
 
 async fn get_mode(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(MODE, MODE_ID).await {
         Ok(Some(record)) => ok(record_json(&record)),
         Ok(None) => ok(json!({
@@ -162,10 +156,7 @@ async fn set_mode(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mode = match body.get("mode").and_then(Value::as_str) {
         Some(mode @ ("balanced" | "frugal" | "frontier" | "offline")) => mode.to_owned(),
         Some(_) => return bad("`mode` must be balanced, frugal, frontier or offline"),
@@ -184,10 +175,7 @@ async fn set_mode(
 }
 
 async fn capabilities(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let counts = match counts(&ledger).await {
         Ok(counts) => counts,
         Err(response) => return response,
@@ -211,10 +199,7 @@ async fn capabilities(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn inventory_status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match counts(&ledger).await {
         Ok(counts) => {
             let total: usize = counts.values().sum();
@@ -373,10 +358,7 @@ async fn expert_prune_eligibility(
 }
 
 async fn learning(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let records = match all_records(&ledger).await {
         Ok(records) => records,
         Err(response) => return response,
@@ -415,10 +397,7 @@ async fn journal_view(
     principal: Principal,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let limit = limit_from(params.get("limit").map(String::as_str));
     let mut rows = match all_records(&ledger).await {
         Ok(rows) => rows,
@@ -450,10 +429,7 @@ async fn replay(
     principal: Principal,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let collection = match params.get("collection") {
         Some(collection) => collection.clone(),
         None => return bad("`collection` is required"),
@@ -478,10 +454,7 @@ async fn replay(
 }
 
 async fn regressions(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let records = match all_records(&ledger).await {
         Ok(records) => records,
         Err(response) => return response,
@@ -506,10 +479,7 @@ async fn regressions(State(state): State<AppState>, principal: Principal) -> Res
 }
 
 async fn snapshots(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match counts(&ledger).await {
         Ok(counts) => ok(json!({
             "snapshot": {
@@ -523,10 +493,7 @@ async fn snapshots(State(state): State<AppState>, principal: Principal) -> Respo
 }
 
 async fn investigations(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let records = match all_records(&ledger).await {
         Ok(records) => records,
         Err(response) => return response,
@@ -551,10 +518,7 @@ async fn investigations(State(state): State<AppState>, principal: Principal) -> 
 }
 
 async fn paging(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(PAGING, None, 200).await {
         Ok(pages) => {
             let rows: Vec<Value> = pages.iter().map(record_json).collect();
@@ -565,10 +529,7 @@ async fn paging(State(state): State<AppState>, principal: Principal) -> Response
 }
 
 async fn health(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let counts = match counts(&ledger).await {
         Ok(counts) => counts,
         Err(response) => return response,
@@ -589,10 +550,7 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
 }
 
 async fn difficulty(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let scopes = match ledger.list("completion_scope", None, 500).await {
         Ok(scopes) => scopes,
         Err(error) => return map_error(error),

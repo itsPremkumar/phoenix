@@ -2438,9 +2438,7 @@ fn agent_message_json(message: &ThreadAgentMessageRow) -> Value {
     })
 }
 
-fn api_error(status: StatusCode, message: impl Into<String>) -> Response {
-    (status, Json(json!({"error": message.into()}))).into_response()
-}
+use crate::routes::api_error_json as api_error;
 
 #[cfg(test)]
 mod run_event_tests {

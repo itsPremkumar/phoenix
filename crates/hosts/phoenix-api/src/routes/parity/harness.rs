@@ -88,10 +88,7 @@ fn active_initial() -> Value {
 }
 
 async fn status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for collection in [BUNDLES, CANDIDATES, EXPERIENCES, RUNS] {
         match ledger.list(collection, None, 500).await {
@@ -114,10 +111,7 @@ async fn status(State(state): State<AppState>, principal: Principal) -> Response
 }
 
 async fn list_bundles(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(BUNDLES, None, 200).await {
         Ok(bundles) => {
             let rows: Vec<Value> = bundles.iter().map(record_json).collect();
@@ -132,10 +126,7 @@ async fn create_bundle(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let label = match required_str(&body, "label") {
         Ok(label) => label,
         Err(response) => return response,
@@ -163,10 +154,7 @@ async fn create_bundle(
 }
 
 async fn list_promotions(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let promoted = match ledger.list(BUNDLES, Some("promoted"), 200).await {
         Ok(rows) => rows,
         Err(error) => return map_error(error),
@@ -220,10 +208,7 @@ async fn approve_candidate(
     Path(candidate_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let candidate = match load(&ledger, CANDIDATES, &candidate_id).await {
         Ok(candidate) => candidate,
         Err(response) => return response,
@@ -320,10 +305,7 @@ async fn reject_candidate(
     Path(candidate_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let candidate = match load(&ledger, CANDIDATES, &candidate_id).await {
         Ok(candidate) => candidate,
         Err(response) => return response,
@@ -363,10 +345,7 @@ async fn get_experience(
     principal: Principal,
     Path(experience_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, EXPERIENCES, &experience_id).await {
         Ok(record) => {
             let events = ledger
@@ -422,10 +401,7 @@ async fn cancel_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -477,10 +453,7 @@ async fn resume_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let existing = match load(&ledger, RUNS, &run_id).await {
         Ok(existing) => existing,
         Err(response) => return response,
@@ -511,10 +484,7 @@ async fn activate(
     principal: Principal,
     Path(bundle_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, BUNDLES, &bundle_id).await {
         return response;
     }
@@ -555,10 +525,7 @@ async fn rollback(
     principal: Principal,
     Path(bundle_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mut active = match load_active(&ledger).await {
         Ok(active) => active,
         Err(response) => return response,
@@ -602,10 +569,7 @@ async fn create_run(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let bundle_id = match body.get("bundle_id").and_then(Value::as_str) {
         Some(bundle_id) => bundle_id.to_owned(),
         None => return bad("`bundle_id` is required"),
@@ -645,10 +609,7 @@ async fn run_events(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, RUNS, &run_id).await {
         return response;
     }
@@ -667,10 +628,7 @@ async fn get_bundle(
     principal: Principal,
     Path(bundle_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, BUNDLES, &bundle_id).await {
         Ok(record) => {
             let events = ledger.events(BUNDLES, &bundle_id, 0, 200).await;
@@ -712,10 +670,7 @@ async fn diff_bundle(
     principal: Principal,
     Path(bundle_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let bundle = match load(&ledger, BUNDLES, &bundle_id).await {
         Ok(bundle) => bundle,
         Err(response) => return response,
@@ -817,10 +772,7 @@ async fn list_experiences(
     principal: Principal,
     Query(query): Query<ExperienceListQuery>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match ledger.list(EXPERIENCES, None, 500).await {
         Ok(mut records) => {
@@ -888,10 +840,7 @@ async fn maintain_experiences(
     principal: Principal,
     body: Option<Json<ExperienceMaintenanceRequest>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let apply = body.map(|Json(body)| body.apply).unwrap_or(false);
     if !principal.has_role(Role::Owner)
         && !principal.has_role(Role::Admin)
@@ -1301,10 +1250,7 @@ fn analyze_experience_maintenance(records: &[LedgerRecord], now: &str) -> Value 
 }
 
 async fn budgets(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(BUDGET, BUDGET_ID).await {
         Ok(Some(record)) => ok(json!({
             "configured": true,

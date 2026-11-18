@@ -50,3 +50,40 @@ pub(crate) async fn kv_write(state: &AppState, key: &str, value: &str) -> phoeni
 pub(crate) fn iso_now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
+
+// Shared preamble for the many handlers that need the capability ledger.
+// Expands to the exact four lines it replaces; args are passed verbatim so
+// callers with already-borrowed state/principal keep their original form.
+macro_rules! require_ledger {
+    ($bind:ident, $state:expr, $principal:expr) => {
+        let $bind = match ledger_for($state, $principal) {
+            Ok($bind) => $bind,
+            Err(response) => return response,
+        };
+    };
+}
+pub(crate) use require_ledger;
+
+/// Error response shape used by route handlers: `{"error": message}`.
+/// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`
+/// for the main API — merging the two would change observable JSON.
+pub(crate) fn api_error_json(
+    status: axum::http::StatusCode,
+    message: impl Into<String>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (status, axum::Json(serde_json::json!({"error": message.into()}))).into_response()
+}
+
+/// Shared read-only permission check used by the enterprise/parity route modules.
+pub(crate) fn require_workflows_read(
+    state: &crate::AppState,
+    principal: &phoenix_security::identity::Principal,
+) -> Result<(), axum::response::Response> {
+    crate::routes::browser::require_permission(
+        state,
+        principal,
+        phoenix_security::identity::Resource::Workflows,
+        phoenix_security::identity::Action::Read,
+    )
+}

@@ -42,10 +42,7 @@ async fn delete_session(
     principal: Principal,
     Path(session_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, SESSIONS, &session_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -68,10 +65,7 @@ async fn session_events(
     principal: Principal,
     Path(session_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, SESSIONS, &session_id).await {
         return response;
     }
@@ -91,10 +85,7 @@ async fn set_session_state(
     Path(session_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let next = match required_str(&body, "state") {
         Ok(next) => next,
         Err(response) => return response,

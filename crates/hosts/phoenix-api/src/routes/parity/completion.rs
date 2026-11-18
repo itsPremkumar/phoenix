@@ -57,9 +57,7 @@ fn contract_invalid(scope_id: &str, findings: &[Value]) -> Response {
         .into_response()
 }
 
-fn require_completion_read(state: &AppState, principal: &Principal) -> Result<(), Response> {
-    crate::routes::browser::require_permission(state, principal, Resource::Workflows, Action::Read)
-}
+use crate::routes::require_workflows_read as require_completion_read;
 
 fn require_completion_admin(state: &AppState, principal: &Principal) -> Result<(), Response> {
     if !state.auth.is_enabled() && !principal.is_authenticated() {
@@ -1349,10 +1347,7 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let scopes = match ledger.list(COLLECTION, None, 500).await {
         Ok(scopes) => scopes,
@@ -1452,10 +1447,7 @@ async fn list_scopes(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let limit = match params.get("limit") {
         Some(raw) => match raw.parse::<usize>() {
@@ -1580,10 +1572,7 @@ async fn scope_events(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
         return response;
     }
@@ -1676,10 +1665,7 @@ async fn create_scope(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let title = body
         .get("title")
@@ -1824,10 +1810,7 @@ async fn get_scope(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
@@ -1860,10 +1843,7 @@ async fn start_scope(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -1931,10 +1911,7 @@ async fn cancel_scope(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = body
         .as_ref()
         .and_then(|Json(body)| body.get("reason"))
@@ -2010,10 +1987,7 @@ async fn get_contract(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
             let contract = project_contract(&scope_id, record.body.get("contract"));
@@ -2055,10 +2029,7 @@ async fn set_contract(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let criteria = body
         .get("requirements")
@@ -2169,10 +2140,7 @@ async fn revise_contract(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let note = body
         .get("note")
@@ -2306,10 +2274,7 @@ async fn create_dispatch(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let task_id = body
         .get("task_id")
         .and_then(Value::as_str)
@@ -2432,10 +2397,7 @@ async fn set_dispatch_state(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
         return response;
     }
@@ -2591,10 +2553,7 @@ async fn list_tasks(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
             let tasks = project_children(&record.body, "tasks", "task_id", Some("state"));
@@ -2613,10 +2572,7 @@ async fn add_task(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let task_inputs: Vec<Value> = match body.get("tasks").and_then(Value::as_array) {
         Some(tasks) => tasks.clone(),
@@ -2829,10 +2785,7 @@ async fn block_task(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = match required_str(&body, "reason") {
         Ok(reason) => reason,
         Err(response) => return response,
@@ -2968,10 +2921,7 @@ async fn verify_task(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let mode = body
         .get("mode")
@@ -3246,10 +3196,7 @@ async fn list_gates(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
             let gates = project_children(&record.body, "gates", "gate_id", Some("status"));
@@ -3268,10 +3215,7 @@ async fn run_gate(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
@@ -3355,10 +3299,7 @@ async fn review_gate(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let reviewer = match required_str(&body, "reviewer") {
         Ok(reviewer) => reviewer.trim().to_owned(),
@@ -3468,10 +3409,7 @@ async fn approve_gate(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let approver = match required_str(&body, "approver") {
         Ok(approver) => approver.trim().to_owned(),
@@ -3575,10 +3513,7 @@ async fn revoke_gate(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -3654,10 +3589,7 @@ async fn gate_approval(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
@@ -3711,10 +3643,7 @@ async fn schedule_scope(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let body = body.map(|Json(body)| body).unwrap_or_else(|| json!({}));
     if let Some(at) = body
         .get("at")
@@ -3842,10 +3771,7 @@ async fn recover_scope(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -4056,10 +3982,7 @@ async fn reconciliation(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
@@ -4109,10 +4032,7 @@ async fn finalization_preview(
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
@@ -4156,10 +4076,7 @@ async fn finalize_scope(
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,

@@ -174,10 +174,7 @@ fn cards(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) ->
 }
 
 async fn company_status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
         Ok(board) => board,
         Err(response) => return response,
@@ -218,10 +215,7 @@ async fn company_status(State(state): State<AppState>, principal: Principal) -> 
 }
 
 async fn company_kpis(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
         Ok(board) => board,
         Err(response) => return response,
@@ -251,10 +245,7 @@ async fn company_kpis(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn attendance_status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_create(
         &ledger,
         ATTENDANCE,
@@ -278,10 +269,7 @@ async fn list_cards(
     principal: Principal,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
         Ok(board) => board,
         Err(response) => return response,
@@ -322,10 +310,7 @@ async fn create_card(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let title = match required_str(&body, "title") {
         Ok(title) => title,
         Err(response) => return response,
@@ -400,10 +385,7 @@ async fn update_card(
     Path(task_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let target_column = body
         .get("column")
         .or_else(|| body.get("new_status"))
@@ -485,10 +467,7 @@ async fn update_card(
 }
 
 async fn board_events(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
     {
         return response;
@@ -1330,10 +1309,7 @@ async fn list_multimodal_requests(
             "limit must be from 1 to 200",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(MULTIMODAL, None, limit).await {
         Ok(records) => {
             let requests: Vec<Value> = records.iter().map(record_json).collect();
@@ -1356,10 +1332,7 @@ async fn get_multimodal_request(
     ) {
         return response;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(MULTIMODAL, &request_id).await {
         Ok(Some(record)) => ok(record_json(&record)),
         Ok(None) => not_found("multimodal request"),
@@ -1388,10 +1361,7 @@ async fn list_multimodal_request_events(
             "limit must be from 1 to 200",
         );
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger
         .events(MULTIMODAL, &request_id, query.after.unwrap_or(0), limit)
         .await
@@ -1614,10 +1584,7 @@ struct ImageGenerationRequest {
 }
 
 pub(crate) async fn voice_status(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let requests = ledger.list(MULTIMODAL, Some("queued"), 200).await;
     match requests {
         Ok(requests) => {
@@ -1651,10 +1618,7 @@ fn arena_config_initial() -> Value {
 }
 
 async fn arena_config(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load_or_create(
         &ledger,
         ARENA_CONFIG,
@@ -1674,10 +1638,7 @@ async fn update_arena_config(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Some(rounds) = body.get("rounds").and_then(Value::as_i64) {
         if rounds < 1 || rounds > 20 {
             return bad("`rounds` must be between 1 and 20");
@@ -1721,10 +1682,7 @@ async fn update_arena_config(
 }
 
 async fn list_profiles(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(ARENA_PROFILE, None, 200).await {
         Ok(profiles) => {
             let rows: Vec<Value> = profiles.iter().map(record_json).collect();
@@ -1739,10 +1697,7 @@ async fn create_profile(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let name = match required_str(&body, "name") {
         Ok(name) => name,
         Err(response) => return response,
@@ -1774,10 +1729,7 @@ async fn create_profile(
 }
 
 async fn list_runs(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(ARENA_RUN, None, 200).await {
         Ok(runs) => {
             let rows: Vec<Value> = runs.iter().map(record_json).collect();
@@ -1793,10 +1745,7 @@ async fn start_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let config = match load_or_create(
         &ledger,
         ARENA_CONFIG,

@@ -38,14 +38,8 @@ impl ReasoningDuo {
         }
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::ReasoningDuo, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::ReasoningDuo);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -126,14 +120,8 @@ impl SelfConsistencyAgent {
         }
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::SelfConsistency, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::SelfConsistency);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -330,14 +318,8 @@ impl TreeOfThoughts {
             .content)
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::TreeOfThoughts, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::TreeOfThoughts);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -471,14 +453,8 @@ impl ReflexionAgent {
             .unwrap_or(false))
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::Reflexion, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::Reflexion);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -562,10 +538,7 @@ impl GkpAgent {
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self.ctx.begin_run(SwarmType::Gkp, &self.name, task).await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+        crate::swarms::structures::run_impl_body!(SwarmType::Gkp);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

@@ -480,6 +480,4 @@ fn composition_json(composition: &CapabilityCompositionRow) -> Value {
     })
 }
 
-fn api_error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
-}
+use crate::routes::api_error_json as api_error;

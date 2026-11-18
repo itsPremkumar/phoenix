@@ -65,10 +65,7 @@ async fn get_mission(
     principal: Principal,
     Path(mission_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match load(&ledger, MISSIONS, &mission_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -106,10 +103,7 @@ async fn transition_mission(
     Path(mission_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let to = match required_str(&body, "to") {
         Ok(to) => to,
         Err(response) => return response,
@@ -165,10 +159,7 @@ async fn attach_thread(
     Path(mission_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let thread_id = match required_str(&body, "thread_id") {
         Ok(thread_id) => thread_id,
         Err(response) => return response,
@@ -209,10 +200,7 @@ async fn attach_artifact(
     Path(mission_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if body.get("artifact").is_none() && body.get("path").is_none() {
         return bad("`artifact` or `path` is required");
     }
@@ -253,10 +241,7 @@ async fn add_observation(
     Path(mission_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let note = match required_str(&body, "note") {
         Ok(note) => note,
         Err(response) => return response,
@@ -294,10 +279,7 @@ async fn get_acceptance(
     principal: Principal,
     Path(mission_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, MISSIONS, &mission_id).await {
         Ok(record) => ok(json!({
             "mission_id": mission_id,
@@ -314,10 +296,7 @@ async fn set_acceptance(
     Path(mission_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let criteria = match body.get("criteria").and_then(Value::as_array) {
         Some(criteria) if !criteria.is_empty() => criteria.clone(),
         Some(_) => return bad("`criteria` must not be empty"),
@@ -366,10 +345,7 @@ async fn get_events(
     Path(mission_id): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = load(&ledger, MISSIONS, &mission_id).await {
         return response;
     }

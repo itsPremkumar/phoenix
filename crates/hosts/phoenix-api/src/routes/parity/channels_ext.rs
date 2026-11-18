@@ -276,10 +276,7 @@ fn reject_secrets(body: &Value) -> Result<(), Response> {
 }
 
 async fn list_providers(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let configured = match ledger.list(RUNTIME, None, 200).await {
         Ok(rows) => rows,
         Err(error) => return map_error(error),
@@ -401,10 +398,7 @@ async fn set_runtime_config(
     Path(channel): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
@@ -556,10 +550,7 @@ async fn clear_runtime_config(
     principal: Principal,
     Path(channel): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.delete(RUNTIME, &channel).await {
         Ok(true) => {
             let _ = journal(
@@ -584,10 +575,7 @@ async fn record_action(
     kind: &'static str,
     body: Value,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let config = match ledger.get(RUNTIME, &channel).await {
         Ok(config) => config,
         Err(error) => return map_error(error),
@@ -642,10 +630,7 @@ async fn connect_channel(
     if provider_auth_mode(&channel).is_none() {
         return record_action(state, principal, channel, "connect", body).await;
     }
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let owner = super::owner(&principal);
     let config = match ledger.get(RUNTIME, &channel).await {
         Ok(config) => config,
@@ -804,10 +789,7 @@ async fn redeem_binding(
     let Some(external_account_id) = external_account_id else {
         return unprocessable("external_account_id is required to bind an account");
     };
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let owner = super::owner(&principal);
     let now = chrono::Utc::now().timestamp();
     let states = match ledger.list(BINDING_STATE, None, 200).await {
@@ -896,10 +878,7 @@ async fn redeem_binding(
 }
 
 async fn list_connections(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let rows = match ledger.list(CONNECTION, None, 200).await {
         Ok(rows) => rows,
         Err(error) => return map_error(error),
@@ -928,10 +907,7 @@ async fn activate_channel(
     principal: Principal,
     Path(channel): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let owner = super::owner(&principal);
     let record = match ledger.get(RUNTIME, &channel).await {
         Ok(Some(record)) => record,
@@ -1068,10 +1044,7 @@ async fn disconnect_channel(
     principal: Principal,
     Path(connection_id): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Ok(Some(connection)) = ledger.get(CONNECTION, &connection_id).await {
         match mutate_with_state(
             &ledger,
@@ -1257,10 +1230,7 @@ async fn bind_channel_bot(
     Path(channel): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mut bot_id = body
         .get("bot_id")
         .and_then(Value::as_str)

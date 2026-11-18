@@ -10,6 +10,7 @@ pub mod benchmark;
 pub mod benchmarks;
 pub mod context;
 pub mod error;
+pub(crate) mod fs_util;
 pub mod identity;
 pub mod judge;
 pub mod ledger;
