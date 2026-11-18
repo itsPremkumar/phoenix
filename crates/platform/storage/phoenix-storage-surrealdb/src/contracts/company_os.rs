@@ -6,10 +6,7 @@ use serde_json::Value;
 pub const COMPANY_STORE_SCHEMA_VERSION: u32 = 1;
 
 pub fn new_id(prefix: &str) -> String {
-    format!(
-        "{prefix}-{}",
-        &uuid::Uuid::new_v4().simple().to_string()[..10]
-    )
+    phoenix_core::ids::short_id(prefix, 10)
 }
 
 pub fn now_ts() -> f64 {

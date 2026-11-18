@@ -85,8 +85,7 @@ pub struct LaneRecord {
 
 impl LaneRecord {
     pub fn new_id() -> String {
-        let short = uuid::Uuid::new_v4().to_string();
-        format!("lane-{}", &short[..8])
+        phoenix_core::ids::short_id("lane", 8)
     }
 
     pub fn now_rfc3339() -> String {

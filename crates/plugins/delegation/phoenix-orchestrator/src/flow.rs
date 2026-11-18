@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
+use crate::graph::{collect_paths, MAX_REPORTED_PATHS};
 
 pub const MAX_FLOW_BYTES: usize = 4096;
 pub const MAX_FLOW_STAGES: usize = 32;
@@ -166,7 +167,6 @@ pub fn compile_flow(
     Ok(CompiledFlow { tasks, analysis })
 }
 
-const MAX_REPORTED_PATHS: usize = 256;
 
 pub fn analyze_task_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
     if tasks.is_empty() || tasks.len() > MAX_FLOW_TASKS {
@@ -286,31 +286,6 @@ pub fn analyze_task_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
     })
 }
 
-fn collect_paths(
-    node: &str,
-    outgoing: &BTreeMap<String, BTreeSet<String>>,
-    terminals: &[String],
-    path: &mut Vec<String>,
-    paths: &mut Vec<Vec<String>>,
-    truncated: &mut bool,
-) {
-    if paths.len() >= MAX_REPORTED_PATHS {
-        *truncated = true;
-        return;
-    }
-    path.push(node.to_owned());
-    if terminals.iter().any(|terminal| terminal == node) {
-        paths.push(path.clone());
-    } else if let Some(targets) = outgoing.get(node) {
-        for target in targets {
-            collect_paths(target, outgoing, terminals, path, paths, truncated);
-            if *truncated {
-                break;
-            }
-        }
-    }
-    path.pop();
-}
 
 fn dot_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")

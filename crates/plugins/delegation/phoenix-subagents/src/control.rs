@@ -20,13 +20,7 @@ pub struct AgentId(String);
 
 impl AgentId {
     pub fn mint() -> Self {
-        let hex: String = uuid::Uuid::new_v4()
-            .simple()
-            .to_string()
-            .chars()
-            .take(12)
-            .collect();
-        Self(format!("agent-{hex}"))
+        Self(phoenix_core::ids::short_id("agent", 12))
     }
 
     pub fn as_str(&self) -> &str {
