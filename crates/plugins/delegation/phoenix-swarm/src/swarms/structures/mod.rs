@@ -205,6 +205,31 @@ macro_rules! impl_structure {
 
 pub(crate) use impl_structure;
 
+/// Shared body for the per-structure `run_impl` methods: record the run,
+/// execute the structure, then record the outcome. Expands at the call site so
+/// `self` and `task` bind to that impl's own parameters; only the SwarmType
+/// variant differs between structures.
+macro_rules! run_impl_body {
+    ($kind:expr) => {{
+        let run_id = self.ctx.begin_run($kind, &self.name, task).await;
+        let result = self.execute(task).await;
+        self.ctx.finish_run(&run_id, result.as_ref()).await;
+        result
+    }};
+}
+pub(crate) use run_impl_body;
+
+/// Variant for structures whose `execute` also needs the run id.
+macro_rules! run_impl_body_with_id {
+    ($kind:expr) => {{
+        let run_id = self.ctx.begin_run($kind, &self.name, task).await;
+        let result = self.execute(task, run_id.as_ref()).await;
+        self.ctx.finish_run(&run_id, result.as_ref()).await;
+        result
+    }};
+}
+pub(crate) use run_impl_body_with_id;
+
 pub fn agent_from_spec(
     spec: &crate::swarms::types::AgentSpec,
     ctx: &SwarmContext,

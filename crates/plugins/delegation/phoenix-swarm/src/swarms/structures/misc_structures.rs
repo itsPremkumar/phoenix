@@ -91,14 +91,8 @@ impl SelfMoaSeq {
             .content)
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::SelfMoaSeq, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::SelfMoaSeq);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -174,14 +168,8 @@ impl AdvisorSwarm {
         }
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::AdvisorSwarm, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::AdvisorSwarm);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -266,14 +254,8 @@ impl AuctionSwarm {
         })
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::AuctionSwarm, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::AuctionSwarm);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -400,14 +382,8 @@ impl Broadcast {
         })
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::Broadcast, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::Broadcast);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -469,14 +445,8 @@ impl OneToOne {
         }
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::OneToOne, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::OneToOne);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -541,14 +511,8 @@ impl OneToThree {
         })
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::OneToThree, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::OneToThree);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -668,14 +632,8 @@ impl ForestSwarm {
             .map(|(_, tree)| tree)
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::TreeSwarm, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::TreeSwarm);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {

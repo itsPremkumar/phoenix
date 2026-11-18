@@ -303,13 +303,7 @@ impl HierarchicalSwarm {
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::HierarchicalSwarm, &self.name, task)
-            .await;
-        let result = self.execute(task, run_id.as_ref()).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+        crate::swarms::structures::run_impl_body_with_id!(SwarmType::HierarchicalSwarm);
     }
 
     async fn execute(&self, task: &str, run_id: Option<&String>) -> Result<Value> {

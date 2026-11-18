@@ -216,14 +216,8 @@ impl HeavySwarm {
         Ok(questions)
     }
 
-    pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::HeavySwarm, &self.name, task)
-            .await;
-        let result = self.execute(task).await;
-        self.ctx.finish_run(&run_id, result.as_ref()).await;
-        result
+pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
+        crate::swarms::structures::run_impl_body!(SwarmType::HeavySwarm);
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
