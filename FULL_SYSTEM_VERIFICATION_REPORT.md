@@ -132,6 +132,24 @@ Additional bugs found and fixed during seeding:
   but `/threads/{id}/state` returns `{data:[{key,value}]}`. Parser now accepts
   both shapes; error gone.
 
+## 4c. Live UI CRUD + final DB integrity (round 2)
+
+Additional live-browser tests:
+- Kanban "New task" → typed a title → "Save task" → card count went 7→8,
+  persisted in DB ✅
+- Skills view lists all 16 skills; toggle produces "enabled" confirmation and
+  patches local row (persistence needs the rebuilt binary with the backend fix)
+- Messages view shows 8 groups incl. seeded launch-crew/research-circle with
+  their seeded messages ✅ (an earlier "0 Groups" read was just load latency)
+- React key fixes applied to Sentinel, Supervisor, Workforce, ExternalAlpha,
+  BotRoutines, TeamOps (commit `8b0c1c7`)
+
+Final DB counts (post-seed): `phoenix_project` 9, `bot` 15,
+`managed_subagent` 3, `phoenix_group` 8, `ops_notification` 9,
+`skill_doc` 16, `memory_item` 44, `task` 17, `proactive_candidate` 6,
+`capability_doc` 18, `phoenix_company_document` 2. Frontend badges/views match
+these counts.
+
 ## 5. Verification gate
 
 - `cargo check --workspace -j 1` (after ALL fixes): **PASS — 0 errors,

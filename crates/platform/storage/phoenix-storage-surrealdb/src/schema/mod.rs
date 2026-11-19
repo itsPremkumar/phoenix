@@ -3334,6 +3334,15 @@ pub const GRAPH_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_entity TYPE datetime;
     DEFINE FIELD IF NOT EXISTS search_text ON TABLE graph_entity TYPE string
         VALUE string::concat(name, ' ', entity_type, ' ', description);
+    // The MCP memory-substrate resolver writes these from
+    // company_project_recall.rs; without them the SCHEMAFULL table rejects
+    // every resolved-entity CREATE/UPDATE.
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE graph_entity TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS canonical_name ON TABLE graph_entity TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE graph_entity TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS aliases ON TABLE graph_entity TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE graph_entity TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_entity TYPE option<array<float>>;
     DEFINE INDEX IF NOT EXISTS graph_entity_scope ON TABLE graph_entity FIELDS owner_id, workspace, entity_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS graph_entity_name ON TABLE graph_entity FIELDS owner_id, workspace, normalized_name UNIQUE;
     "#,
