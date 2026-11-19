@@ -1321,7 +1321,18 @@ function toDelegation(raw: unknown): RunDelegation {
 export async function fetchThreadDelegations(threadId: string): Promise<RunDelegation[] | null> {
   const body = rec(await get<unknown>(`/threads/${encodeURIComponent(threadId)}/state`));
   if (!body) throw new Error("The server returned an unreadable thread state.");
-  const values = rec(body.values);
+  // Two server shapes exist: an object of channel values, or the canonical
+  // state ledger `{data:[{key,value}]}`. Accept both; a thread with no
+  // delegation key returns null (unknown), never a fabricated empty list.
+  let values = rec(body.values);
+  if (!values && Array.isArray(body.data)) {
+    const asRecord: Record<string, unknown> = {};
+    for (const entry of body.data) {
+      const row = rec(entry);
+      if (row && typeof row.key === "string") asRecord[row.key] = row.value;
+    }
+    values = asRecord;
+  }
   if (!values) throw new Error("The server returned a thread state with no channel values.");
   const raw = values.delegations;
   if (raw === undefined || raw === null) return null;
