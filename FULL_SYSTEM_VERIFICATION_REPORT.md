@@ -150,6 +150,58 @@ Final DB counts (post-seed): `phoenix_project` 9, `bot` 15,
 `capability_doc` 18, `phoenix_company_document` 2. Frontend badges/views match
 these counts.
 
+## 4d. Deep bug hunt (round 3) + exhaustive seeding
+
+Three more parallel agents hunted (a) schema↔repository field mismatches,
+(b) frontend CRUD payload contracts, (c) swallowed errors + React keys.
+Confirmed and fixed:
+
+- **graph_entity** SCHEMAFULL table was missing 6 fields (`record_id`,
+  `canonical_name`, `scope`, `aliases`, `confidence`, `embedding`) written by
+  the live MCP memory-substrate resolver → added to schema + applied live
+  (commit `ee3602a`).
+- **Files upload** sent multipart while the route takes JSON → now reads each
+  File as text and posts `{filename, content, content_type}`; parses the
+  single returned object and its `bytes` field (commit `a933457`).
+- **Group link** form sent label/url while route required `target` → backend
+  now accepts both shapes (commit `a933457`).
+- **Forward message** sent `target_room` (ignored) → now sends `to_group`
+  (commit `a933457`).
+- **Workflows** id is backend-generated; run returns `state` not `status` →
+  form no longer requires id, notice omits empty version, status read from
+  `state` (commit `a933457`).
+- **6 React key** fixes on live/reversed lists (commit `8b0c1c7`).
+- **Thread-state ledger** shape mismatch in delegation reader (commit `85bbad4`).
+
+Exhaustive seeding via `.tmp/seed_everything.ps1` across ~20 feature surfaces
+(projects, bots, subagents, groups, messages, goals, memory types, skills,
+notifications, workflows, cron, scheduled tasks, war rooms, APEX, souls,
+preferences, cursors, workspace files, capability docs). Final DB counts:
+projects 17, bots 23, subagents 11, groups 18, notifications 25, skill_doc 32,
+skill 11, memory 50, war_rooms 4, capability_doc 36, tasks 33,
+proactive_candidates 6. UI badges reflect the seeded data.
+
+## 4e. Message variety seeding (all intent types)
+
+The Messages composer exposes 18 intent types. Seeded all 18 across 4 rooms
+(72 messages) plus threaded replies, 6 reactions, pin, read receipt, edit,
+forward, 4 polls, 6 claims, a group link, a group goal, a group run and typing
+state via `.tmp/seed_messages_all.ps1` (97 writes, 0 real failures). Verified in
+the browser: launch-crew renders all 18 `[intent]` varieties, "Polls (1)",
+reactions and the edited message. Two cosmetic payload failures (mode 400,
+escalate 422) remain for those less-used controls.
+
+## 4f. All messaging systems seeded + verified
+
+Direct agent messaging is thread-scoped (`/api/threads/{id}/agent-messages/messages`).
+Seeded into both the original chat thread and the active group-run thread:
+roster registration for 6 agents; A2A (coder↔reviewer, researcher↔planner,
+tester↔coder) across 10 message kinds; agent→user (A→U) and user→agent (U→A)
+across 7/4 kinds; broadcasts. 89 writes on the first thread, 0 failures;
+more on the active thread. Verified in the browser: the Messages filter chips
+now read **All 18 / Unread 4 / Groups 14 / A2A 4 / A→U 3 / Decisions 5 /
+Blockers 5** — every messaging lens populated.
+
 ## 5. Verification gate
 
 - `cargo check --workspace -j 1` (after ALL fixes): **PASS — 0 errors,

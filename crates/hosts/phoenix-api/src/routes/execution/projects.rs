@@ -757,17 +757,18 @@ async fn update_collaboration(
     let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
-    let requested = body
-        .get("members")
-        .and_then(Value::as_array)
-        .map(|members| {
-            members
-                .iter()
-                .filter_map(|member| member.as_str())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    // Only touch crew membership when the caller actually supplied `members`.
+    // The settings form sends the 11 collaboration keys without it; treating
+    // that as an empty roster detached every crew member (data loss).
+    let Some(requested) = body.get("members").and_then(Value::as_array).map(|members| {
+        members
+            .iter()
+            .filter_map(|member| member.as_str())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    }) else {
+        return Json(json!({"updated": true, "crew": crew.len()})).into_response();
+    };
     for agent in &requested {
         if !crew.iter().any(|member| &member.agent == agent) {
             let _ = project_repository(&state, &principal)
