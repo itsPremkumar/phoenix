@@ -31,6 +31,7 @@ import {
   subscribeBoardEvents,
   type KanbanMetricsSnapshot,
 } from "@/lib/kanban";
+import { EntityLink } from "@/components/common/EntityLink";
 import { listCompanies, CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
 import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
@@ -975,9 +976,14 @@ export function KanbanSection(props: {
                         {c.priority}
                       </Badge>
                       {c.agent && (
-                        <span className="text-[10px] font-medium text-primary">
-                          👤 {botName(c.agent)}
-                        </span>
+                        <EntityLink
+                          entity={{ kind: "bot", id: c.agent }}
+                          className="text-[10px] font-medium text-primary hover:underline"
+                          title={`Open ${botName(c.agent)}'s profile`}
+                          onClickCapture={(e) => e.stopPropagation()}
+                        >
+                          ◉ {botName(c.agent)}
+                        </EntityLink>
                       )}
                       {c.openSessionFor && (
                         <span

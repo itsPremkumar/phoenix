@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Check, Monitor, ShieldCheck, Sparkles, Users, Volume2, X, Send } from "lucide-react";
 
 import { Btn, ErrorBox } from "@/components/ui";
+import { EntityLink } from "@/components/common/EntityLink";
 import { errMsg } from "@/lib/http";
 import {
   allows,
@@ -449,6 +450,15 @@ export function NotificationsBell(props: {
                     {teamUnread === null
                       ? "The roster read did not ask for the activity projection, so no count exists — this is not zero."
                       : "Across the bot roster. The Messages view carries the per-room detail."}
+                    {teamUnread !== null && teamUnread > 0 && (
+                      <EntityLink
+                        entity={{ kind: "messages", id: "inbox" }}
+                        className="ml-1 font-medium text-primary hover:underline"
+                        title="Open the Messages inbox"
+                      >
+                        Open inbox →
+                      </EntityLink>
+                    )}
                   </p>
                 </div>
               </div>

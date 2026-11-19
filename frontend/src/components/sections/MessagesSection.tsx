@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RadioTower } from "lucide-react";
+import { EntityLink } from "@/components/common/EntityLink";
 import {
   listRooms,
   getRoom,
@@ -4188,6 +4189,13 @@ function DetailsPane(props: {
                     }
                     muted={false}
                   />
+                  <EntityLink
+                    entity={{ kind: "bot", id: entry.name }}
+                    className="text-[10px] text-primary hover:underline"
+                    title={`Open ${entry.name}'s bot profile`}
+                  >
+                    profile
+                  </EntityLink>
                   <span className="flex-1" />
                   {roomName && (
                   <button
