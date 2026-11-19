@@ -4,7 +4,7 @@
  */
 "use client"
 
-import Link from "next/link"
+import Link from "@/components/Link"
 import type { MouseEvent, ReactNode } from "react"
 import { entityUrl, type EntityRef } from "@/lib/feature-navigation"
 
