@@ -3959,6 +3959,19 @@ export default function ChatView({
                   botsLoading={botsLoading}
                   botsError={botsError}
                   onOpenBots={() => setView("bots")}
+                  onOpenCompanyWorkspace={(req) => {
+                    // The workspace panel's "Open Projects / Board / Messages"
+                    // buttons used to do nothing because no caller supplied this
+                    // callback. Navigate to the owning top-level view, carrying
+                    // the concrete target when the request has one.
+                    if (req.destination === "projects") {
+                      setView("projects", req.projectId ? { project: req.projectId } : {});
+                    } else if (req.destination === "kanban") {
+                      setView("kanban", req.projectId ? { project: req.projectId } : {});
+                    } else {
+                      setView("messages", req.roomName ? { room: req.roomName } : {});
+                    }
+                  }}
                   openCompanyRequest={companyOpenRequest}
                   onOpenCompanyRequestHandled={() => setCompanyOpenRequest(null)}
                 />

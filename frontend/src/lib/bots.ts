@@ -229,7 +229,13 @@ export async function fetchDepartments(): Promise<string[]> {
   try {
     const res = await apiFetch(`/bots/departments`);
     const data = await res.json();
-    return Array.isArray(data.departments) ? data.departments : [];
+    // The route returns {data:[{department,bots}]}; older builds used
+    // {departments:[...]}. Accept both shapes.
+    if (Array.isArray(data.departments)) return data.departments;
+    const rows = Array.isArray(data.data) ? data.data : [];
+    return rows
+      .map((row: Record<string, unknown>) => row?.department)
+      .filter((d: unknown): d is string => typeof d === "string" && d.length > 0);
   } catch (err) {
     console.error("Failed to fetch departments:", err);
     return [];

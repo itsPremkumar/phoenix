@@ -157,7 +157,14 @@ export function CompanySection(props: {
    */
   useEffect(() => {
     const request = props.openCompanyRequest;
-    if (!request || directory === "workspaces") return;
+    if (!request) return;
+    // A deep link carries a core Company OS id. The view defaults to the
+    // workspace-plugin directory, whose ids do not match — previously the
+    // request was skipped there and the target silently never opened.
+    if (directory === "workspaces") {
+      setDirectory("company-os");
+      return;
+    }
     if (companies.some((c) => c.company_id === request.companyId)) {
       setSelectedId(request.companyId);
       setPanel(request.panel ?? "overview");

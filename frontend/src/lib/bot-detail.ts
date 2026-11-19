@@ -424,7 +424,10 @@ export function normalizeProjects(raw: Record<string, unknown>): BotProjects {
 
 /** Map `GET /api/bots/{name}/groups` (exported for tests). */
 export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
-  const list = asList<unknown>(raw.rooms);
+  // The Rust route puts membership rows under `data` and leaves `rooms` empty;
+  // older Gateway builds used `rooms`. Accept either so the group section is
+  // never blank merely because of an envelope difference.
+  const list = asList<unknown>(raw.rooms) ?? asList<unknown>(raw.data);
   return {
     bot: asString(raw.bot) ?? "",
     rooms:
