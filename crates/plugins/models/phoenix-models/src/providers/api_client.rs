@@ -489,10 +489,18 @@ impl ApiClient {
         let mut base_url =
             Url::parse(&self.host).map_err(|e| anyhow::anyhow!("Invalid base URL: {}", e))?;
 
-        let base_path = base_url.path();
-        if !base_path.is_empty() && base_path != "/" && !base_path.ends_with('/') {
-            base_url.set_path(&format!("{}/", base_path));
+        let base_path = base_url.path().trim_end_matches('/').to_string();
+        if !base_path.is_empty() && base_path != "/" {
+            base_url.set_path(&format!("{base_path}/"));
         }
+        // Callers use origin-relative paths ("api/v1/models"). If an operator
+        // misconfigures the host with a trailing "/api", joining would produce
+        // ".../api/api/v1/models" (404). Drop the duplicated leading segment.
+        let path = if base_path.ends_with("/api") && path.starts_with("api/") {
+            &path[4..]
+        } else {
+            path
+        };
 
         let mut url = base_url
             .join(path)

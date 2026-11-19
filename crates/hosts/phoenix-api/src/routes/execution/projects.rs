@@ -821,8 +821,8 @@ async fn update_collaboration(
             .collect::<Vec<_>>()
     }) else {
         // Settings-only patch: persist the collaboration keys (never touch crew).
-        save_collaboration_settings(state, principal, &project.id, &body).await;
-        let settings = collaboration_settings(state, principal, &project.id).await;
+        save_collaboration_settings(&state, &principal, &project.id, &body).await;
+        let settings = collaboration_settings(&state, &principal, &project.id).await;
         return Json(json!({"updated": true, "crew": crew.len(), "collaboration": settings})).into_response();
     };
     for agent in &requested {
@@ -839,8 +839,8 @@ async fn update_collaboration(
                 .await;
         }
     }
-    save_collaboration_settings(state, principal, &project.id, &body).await;
-    let settings = collaboration_settings(state, principal, &project.id).await;
+    save_collaboration_settings(&state, &principal, &project.id, &body).await;
+    let settings = collaboration_settings(&state, &principal, &project.id).await;
     Json(json!({"updated": true, "collaboration": settings})).into_response()
 }
 
