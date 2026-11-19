@@ -138,15 +138,15 @@ pub struct ProposalsQuery {
 
 async fn list_skills(State(state): State<AppState>) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills()().await {
+    let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
-    let tiers = match state.skills().list_skill_tiers()().await {
+    let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
-    let usage = match state.skills().list_skill_usage()().await {
+    let usage = match state.skills().list_skill_usage().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -257,7 +257,7 @@ async fn update_skill(
     // the field (which used to reset the toggle on the next reload).
     let mut enabled = false;
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
-        let installed = match state.skills().list_skills()().await {
+        let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -321,7 +321,7 @@ async fn reload(State(state): State<AppState>, principal: crate::Principal) -> R
 }
 
 async fn curator_status(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers()().await {
+    let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -339,11 +339,11 @@ async fn curator_status(State(state): State<AppState>) -> Response {
 
 async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let discovered = discover(&state);
-    let installed = match state.skills().list_skills()().await {
+    let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
-    let usage = match state.skills().list_skill_usage()().await {
+    let usage = match state.skills().list_skill_usage().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -583,11 +583,11 @@ async fn retrieve(
         }
     }
     let discovered = discover(&state);
-    let tiers = match state.skills().list_skill_tiers()().await {
+    let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
-    let installed = match state.skills().list_skills()().await {
+    let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -651,7 +651,7 @@ async fn retrieve(
 }
 
 async fn list_tiers(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers()().await {
+    let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -659,7 +659,7 @@ async fn list_tiers(State(state): State<AppState>) -> Response {
 }
 
 async fn quarantined_tiers(State(state): State<AppState>) -> Response {
-    let tiers = match state.skills().list_skill_tiers()().await {
+    let tiers = match state.skills().list_skill_tiers().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -706,7 +706,7 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
 }
 
 async fn usage(State(state): State<AppState>) -> Response {
-    let usage = match state.skills().list_skill_usage()().await {
+    let usage = match state.skills().list_skill_usage().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
@@ -721,7 +721,7 @@ async fn usage(State(state): State<AppState>) -> Response {
 }
 
 async fn list_custom(State(state): State<AppState>) -> Response {
-    let installed = match state.skills().list_skills()().await {
+    let installed = match state.skills().list_skills().await {
             Ok(rows) => rows,
             Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
         };
