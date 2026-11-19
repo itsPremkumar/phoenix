@@ -100,7 +100,29 @@ No single shared normalization layer exists; each client re-invents `asList`.
 - Add missing `/groups/{name}/runs` route (or point client at the real one).
 - Accept both goal `{status,progress}` and `{state}`.
 
-## Part C — Implementation sequence
+## Part C — Implementation status
+
+DONE (commits `4cabefc`, `2bfb34f`, `1e05cb8`, `c8ad409`, `6b132af`):
+- `api-envelope.ts` + `feature-navigation.ts` reusable layers.
+- Extended workspace params (bot/tab/card/thread/run).
+- Company workspace buttons navigate; project→company lands in right registry.
+- Bot groups/departments envelopes; group goals/links/project/clone/reconcile
+  contracts; goal toggle sends `state`; LiveSubagent carries `name`.
+- Company/workspace project-creation wipe bug fixed.
+- `EntityLink` + contextual links: kanban assignee → bot profile, messages
+  roster member → bot profile, notifications "Open inbox" → Messages.
+- `npx tsc --noEmit` clean (TSC_EXIT 0).
+
+IN PROGRESS:
+- Release build with all fixes (`release_build7`, restarted after session reset).
+- Backend additive contract fixes (thin `/projects/{id}/state`, `/war-room`,
+  `/crew`, smoke, `/groups/{name}/runs`) — planned, source not yet changed.
+
+VERIFIED LIVE (post-reset): health 200; projects 17, bots 23, companies 2,
+groups 14, kanban cards 20, skills 26, goals 25, subagents 11,
+notifications 25 — all served by the API.
+
+## Part C0 — Original sequence
 1. `feature-navigation.ts` + `api-envelope.ts` (reusable foundation).
 2. Wire `openEntity` into ChatView and the five sections.
 3. Migrate clients to `rows/unwrap`; fix the 15 message mismatches.
