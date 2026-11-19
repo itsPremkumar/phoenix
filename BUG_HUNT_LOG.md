@@ -34,7 +34,13 @@ then verify with `cargo check`, `tsc`, and unit tests.
 - Runtime: crash-loop detection bypassed on Unhealthy restart path;
   example config leaves fresh install with no DB started.
 
-## Round 3 (3 agents: error-masking, runtime/watchdog, SSE) — IN PROGRESS
+## Round 4 (4 agents: swarm/team, company/kanban, providers, memory/skills) — IN PROGRESS
+
+## Round 3 — DONE, `cargo check` CHECK_EXIT 0 (0 errors)
+All round-3 patches compiled after fixing a double-paren typo in skills.rs
+(commit `d1a7a40`). SSE streaming confirmed working (do not change).
+
+## Round 3 history
 
 ### Applied (pending commit + check)
 - 12 backend handlers no longer mask storage errors with unwrap_or_default:
