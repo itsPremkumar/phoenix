@@ -15,6 +15,7 @@ struct ManagedRecord {
     subagent_id: Option<String>,
     name: String,
     role: String,
+    objective: Option<String>,
     bot_name: Option<String>,
     parent_run_id: Option<String>,
     state: String,
@@ -54,6 +55,7 @@ impl SurrealManagedSubagentRepository {
                 .unwrap_or_else(|| record.record_id.clone()),
             name: record.name,
             role: record.role,
+            objective: record.objective,
             bot_name: record.bot_name,
             parent_run_id: record.parent_run_id,
             state: record.state,
@@ -78,8 +80,8 @@ impl ManagedSubagentRepository for SurrealManagedSubagentRepository {
         let key = self.key(&row.name);
         let now = Self::now();
         self.core.engine().execute_with(
-            "UPSERT $id SET record_id = $rid, owner_id = $owner, subagent_id = $subagent_id, name = $name, role = $role, bot_name = $bot, parent_run_id = $parent_run, state = $state, checkpoint = $checkpoint, result = $result, last_heartbeat_at = $heartbeat, created_at = created_at ?? $created, updated_at = IF created_at = NONE { $updated } ELSE { $now };",
-            vec![("id", value(Self::id(&key))), ("rid", value(key)), ("owner", value(self.owner_id.clone())), ("subagent_id", value(row.id.clone())), ("name", value(row.name.clone())), ("role", value(row.role.clone())), ("bot", value(row.bot_name.clone())), ("parent_run", value(row.parent_run_id.clone())), ("state", value(row.state.clone())), ("checkpoint", value(row.checkpoint.clone())), ("result", value(row.result.clone())), ("heartbeat", value(row.last_heartbeat_at.clone())), ("created", value(row.created_at.clone())), ("updated", value(row.updated_at.clone())), ("now", value(now))],
+            "UPSERT $id SET record_id = $rid, owner_id = $owner, subagent_id = $subagent_id, name = $name, role = $role, objective = $objective, bot_name = $bot, parent_run_id = $parent_run, state = $state, checkpoint = $checkpoint, result = $result, last_heartbeat_at = $heartbeat, created_at = created_at ?? $created, updated_at = IF created_at = NONE { $updated } ELSE { $now };",
+            vec![("id", value(Self::id(&key))), ("rid", value(key)), ("owner", value(self.owner_id.clone())), ("subagent_id", value(row.id.clone())), ("name", value(row.name.clone())), ("role", value(row.role.clone())), ("objective", value(row.objective.clone())), ("bot", value(row.bot_name.clone())), ("parent_run", value(row.parent_run_id.clone())), ("state", value(row.state.clone())), ("checkpoint", value(row.checkpoint.clone())), ("result", value(row.result.clone())), ("heartbeat", value(row.last_heartbeat_at.clone())), ("created", value(row.created_at.clone())), ("updated", value(row.updated_at.clone())), ("now", value(now))],
         ).await.map_err(Self::error)
     }
     async fn get(&self, name: &str) -> Result<Option<ManagedSubagentRow>> {

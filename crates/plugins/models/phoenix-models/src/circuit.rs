@@ -16,6 +16,9 @@ struct Inner {
     failures: u32,
     threshold: u32,
     cooldown: Duration,
+    // Half-open admits exactly one probe; other callers are rejected until it
+    // resolves, so a still-broken provider is not flooded with a burst.
+    probe_in_flight: bool,
 }
 
 #[derive(Clone)]
@@ -31,6 +34,7 @@ impl CircuitBreaker {
                 failures: 0,
                 threshold,
                 cooldown,
+                probe_in_flight: false,
             })),
         }
     }
@@ -60,12 +64,21 @@ impl CircuitBreaker {
             State::Open { opened_at } => {
                 if opened_at.elapsed() >= g.cooldown {
                     g.state = State::HalfOpen;
+                    g.probe_in_flight = true;
                     true
                 } else {
                     false
                 }
             }
-            State::HalfOpen => true,
+            State::HalfOpen => {
+                // Only one probe at a time.
+                if g.probe_in_flight {
+                    false
+                } else {
+                    g.probe_in_flight = true;
+                    true
+                }
+            }
         }
     }
 
@@ -73,10 +86,22 @@ impl CircuitBreaker {
         let mut g = self.inner.lock();
         g.failures = 0;
         g.state = State::Closed;
+        g.probe_in_flight = false;
     }
 
     pub fn record_failure(&self) {
         let mut g = self.inner.lock();
+        let was_half_open = g.state == State::HalfOpen;
+        g.probe_in_flight = false;
+        if was_half_open {
+            // A failed probe means the dependency is still down — re-open
+            // immediately instead of waiting for `threshold` more failures.
+            g.state = State::Open {
+                opened_at: Instant::now(),
+            };
+            g.failures = 0;
+            return;
+        }
         g.failures += 1;
         if g.failures >= g.threshold {
             g.state = State::Open {
@@ -91,10 +116,17 @@ impl CircuitBreaker {
         g.state = State::Open {
             opened_at: Instant::now(),
         };
+        g.probe_in_flight = false;
     }
 
     pub fn is_open(&self) -> bool {
-        !self.allow()
+        // A pure read — calling `allow()` here would silently half-open the
+        // breaker on any health check after the cooldown elapsed.
+        let g = self.inner.lock();
+        match g.state {
+            State::Closed | State::HalfOpen => false,
+            State::Open { .. } => true,
+        }
     }
 }
 

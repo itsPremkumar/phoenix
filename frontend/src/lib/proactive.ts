@@ -450,7 +450,8 @@ export async function setProactiveKillSwitch(engaged: boolean): Promise<void> {
 }
 
 export async function setProactiveAttention(state: ProactiveAttentionState): Promise<void> {
-  await send(`${PROACTIVE_PLUGIN_BASE}/attention`, "PUT", { state });
+  // The plugin router registers attention as POST (get/post), not PUT.
+  await send(`${PROACTIVE_PLUGIN_BASE}/attention`, "POST", { state });
 }
 
 export async function fetchProactiveTrust(): Promise<ProactiveTrustRecord[]> {

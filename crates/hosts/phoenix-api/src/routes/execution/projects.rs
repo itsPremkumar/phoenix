@@ -738,12 +738,65 @@ async fn get_collaboration(
     let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
+    let collaboration = collaboration_settings(&state, &principal, &project.id).await;
     Json(json!({
         "crew": crew.len(),
         "members": crew.iter().map(crew_json).collect::<Vec<_>>(),
+        "collaboration": collaboration,
     }))
     .into_response()
 }
+
+/// Read the persisted collaboration settings (defaults when never saved).
+async fn collaboration_settings(
+    state: &AppState,
+    principal: &Principal,
+    project_id: &str,
+) -> Value {
+    let mut settings = json!({
+        "orchestration_mode": "mention",
+        "moderator": null,
+        "max_concurrent_speakers": 3,
+        "mention_policy": "strict",
+        "auto_handoff": true,
+        "conflict_policy": "moderator",
+        "lock_policy": "advisory",
+        "require_evidence": false,
+        "memory_budget_chars": 0,
+        "transcript_digest_n": 0,
+        "standup_interval_turns": 0,
+    });
+    if let Ok(rows) = project_repository(state, principal)
+        .list_domain_rows("collaboration", project_id)
+        .await
+    {
+        for row in rows {
+            if let Some(obj) = settings.as_object_mut() {
+                for (key, value) in row.as_object().cloned().unwrap_or_default() {
+                    if key != "id" && key != "record_id" && key != "project_id" {
+                        obj.insert(key, value);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    settings
+}
+
+const COLLABORATION_KEYS: &[&str] = &[
+    "orchestration_mode",
+    "moderator",
+    "max_concurrent_speakers",
+    "mention_policy",
+    "auto_handoff",
+    "conflict_policy",
+    "lock_policy",
+    "require_evidence",
+    "memory_budget_chars",
+    "transcript_digest_n",
+    "standup_interval_turns",
+];
 
 async fn update_collaboration(
     State(state): State<AppState>,
@@ -767,7 +820,10 @@ async fn update_collaboration(
             .map(str::to_string)
             .collect::<Vec<_>>()
     }) else {
-        return Json(json!({"updated": true, "crew": crew.len()})).into_response();
+        // Settings-only patch: persist the collaboration keys (never touch crew).
+        save_collaboration_settings(state, principal, &project.id, &body).await;
+        let settings = collaboration_settings(state, principal, &project.id).await;
+        return Json(json!({"updated": true, "crew": crew.len(), "collaboration": settings})).into_response();
     };
     for agent in &requested {
         if !crew.iter().any(|member| &member.agent == agent) {
@@ -783,7 +839,42 @@ async fn update_collaboration(
                 .await;
         }
     }
-    Json(json!({"updated": true})).into_response()
+    save_collaboration_settings(state, principal, &project.id, &body).await;
+    let settings = collaboration_settings(state, principal, &project.id).await;
+    Json(json!({"updated": true, "collaboration": settings})).into_response()
+}
+
+/// Persist the collaboration settings keys into a project domain row.
+async fn save_collaboration_settings(
+    state: &AppState,
+    principal: &Principal,
+    project_id: &str,
+    body: &Value,
+) {
+    let mut settings = collaboration_settings(state, principal, project_id).await;
+    if let Some(obj) = settings.as_object_mut() {
+        let mut changed = false;
+        for key in COLLABORATION_KEYS {
+            if let Some(value) = body.get(*key) {
+                obj.insert((*key).to_string(), value.clone());
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+    }
+    let mut row = settings;
+    if let Some(obj) = row.as_object_mut() {
+        obj.insert("id".to_string(), json!("settings"));
+        obj.insert("project_id".to_string(), json!(project_id));
+    }
+    let _ = state
+        .store
+        .repositories()
+        .projects
+        .put_domain_row("collaboration", row)
+        .await;
 }
 
 async fn join_project(

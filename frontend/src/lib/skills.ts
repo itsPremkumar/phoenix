@@ -53,9 +53,11 @@ export async function listProposals(): Promise<SkillProposal[]> {
     return asList(d, ["proposals", "data"]).map((p, i) => ({
       id: String(pick(p, ["id", "proposal_id"], `proposal-${i}`)),
       name: String(pick(p, ["name", "skill_name"], "")),
-      description: String(pick(p, ["description", "reason"], "")),
-      status: String(pick(p, ["status"], "pending")),
-      reason: typeof p.reason === "string" ? p.reason : undefined,
+      // proposal_json emits title/rationale/body/state — the old keys left
+      // every review row blank and permanently "pending".
+      description: String(pick(p, ["description", "reason", "title", "rationale", "body"], "")),
+      status: String(pick(p, ["status", "state"], "proposed")),
+      reason: typeof p.reason === "string" ? p.reason : typeof p.rationale === "string" ? p.rationale : undefined,
     }));
   } catch {
     return [];

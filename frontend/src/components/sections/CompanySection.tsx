@@ -158,6 +158,9 @@ export function CompanySection(props: {
   useEffect(() => {
     const request = props.openCompanyRequest;
     if (!request) return;
+    // Wait for the list to finish loading before deciding "not found"; a
+    // cold-linked deep link fires while companies is still [].
+    if (loadingList) return;
     // A deep link carries a core Company OS id. The view defaults to the
     // workspace-plugin directory, whose ids do not match — previously the
     // request was skipped there and the target silently never opened.
@@ -176,7 +179,7 @@ export function CompanySection(props: {
     }
     props.onOpenCompanyRequestHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.openCompanyRequest, companies, directory]);
+  }, [props.openCompanyRequest, companies, directory, loadingList]);
 
   if (directory === "workspaces") {
     return (

@@ -1987,6 +1987,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS id ON TABLE managed_subagent TYPE string;
     DEFINE FIELD IF NOT EXISTS name ON TABLE managed_subagent TYPE string;
     DEFINE FIELD IF NOT EXISTS role ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS objective ON TABLE managed_subagent TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS bot_name ON TABLE managed_subagent TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE managed_subagent TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE managed_subagent TYPE string;

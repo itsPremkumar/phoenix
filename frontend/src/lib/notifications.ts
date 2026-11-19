@@ -89,12 +89,14 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
   // The backend returns a list of per-kind rows under `data`, not a single
   // preferences document. Map it into the shape the bell renders.
   const rows = Array.isArray(d.data) ? (d.data as Array<Record<string, unknown>>) : [];
+  // "all", "sound" and "types" are reserved rows, not notification kind rows.
+  const kinds = rows.filter((r) => r.kind !== "all" && r.kind !== "sound");
   const types = Object.fromEntries(
-    rows.map((r) => [String(r.kind ?? ""), r.enabled !== false]),
+    kinds.map((r) => [String(r.kind ?? ""), r.enabled !== false]),
   );
   return {
-    enabled: rows.length > 0 ? rows.some((r) => r.enabled !== false) : d.enabled !== false,
-    sound_enabled: d.sound_enabled !== false,
+    enabled: rows.find((r) => r.kind === "all")?.enabled !== false,
+    sound_enabled: rows.find((r) => r.kind === "sound")?.enabled !== false,
     types,
     valid_types: Array.isArray(d.valid_types) ? (d.valid_types as string[]) : undefined,
   };
@@ -109,6 +111,9 @@ export async function updateNotificationPreferences(
   if (typeof patch.enabled === "boolean") {
     preferences["all"] = { enabled: patch.enabled, channel: "inapp" };
   }
+  if (typeof patch.sound_enabled === "boolean") {
+    preferences["sound"] = { enabled: patch.sound_enabled, channel: "inapp" };
+  }
   if (patch.types) {
     for (const [kind, enabled] of Object.entries(patch.types)) {
       preferences[kind] = { enabled, channel: "inapp" };
@@ -121,7 +126,8 @@ export async function updateNotificationPreferences(
 
 /** Create one notification so the whole delivery path can be verified live. */
 export async function sendTestNotification(): Promise<NotificationRecord> {
-  const d = await get<Record<string, unknown>>("/notifications/test");
+  // The handler inserts a row; a GET let prefetchers create notifications.
+  const d = await send<Record<string, unknown>>("/notifications/test", "POST", {});
   return (d.notification ?? d) as NotificationRecord;
 }
 

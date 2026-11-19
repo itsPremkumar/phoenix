@@ -291,6 +291,8 @@ pub struct CreateSubagent {
     #[serde(default)]
     pub role: Option<String>,
     #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
     pub bot_name: Option<String>,
     #[serde(default)]
     pub parent_run_id: Option<String>,
@@ -3432,11 +3434,10 @@ async fn swarm_incidents(
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let incidents = state
-        .store
-        .list_swarm_incidents(&swarm.id)
-        .await
-        .unwrap_or_default();
+    let incidents = match state.store.list_swarm_incidents(&swarm.id).await {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
     Json(json!({
         "data": incidents.iter().map(incident_json).collect::<Vec<_>>()
     }))
@@ -3475,11 +3476,10 @@ async fn swarm_memory(
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let messages = state
-        .store
-        .list_agent_messages(Some(&swarm.id), None, 200)
-        .await
-        .unwrap_or_default();
+    let messages = match state.store.list_agent_messages(Some(&swarm.id), None, 200).await {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
     Json(json!({
         "swarm_id": swarm.id,
         "messages": messages.len(),
@@ -3614,13 +3614,14 @@ async fn swarm_governor_status(
     principal: crate::Principal,
 ) -> Response {
     let owner = crate::memory_owner_for_principal(&principal);
-    let swarms = state
-        .swarms()
-        .scoped_to(&owner)
-        .list_swarms(None, None, 1000)
-        .await
-        .unwrap_or_default();
-    let kill_switch = state.store.kill_switch_active().await.unwrap_or(false);
+    let swarms = match state.swarms().scoped_to(&owner).list_swarms(None, None, 1000).await {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
+    let kill_switch = match state.store.kill_switch_active().await {
+        Ok(active) => active,
+        Err(error) => return phoenix_error(error),
+    };
     Json(json!({
         "kill_switch": kill_switch,
         "swarms": swarms.len(),
@@ -3713,7 +3714,7 @@ async fn swarm_evaluate(
 
 async fn swarm_task_claim(
     State(state): State<AppState>,
-    Path((swarm_id, task_id)): Path<(String, String)>,
+    Path((swarm_id, _task_id)): Path<(String, String)>,
 ) -> Response {
     let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "swarm not found");
@@ -3724,27 +3725,32 @@ async fn swarm_task_claim(
             "the swarm is not running, so no task can be claimed",
         );
     }
-    Json(json!({
-        "swarm_id": swarm.id,
-        "task_id": task_id,
-        "claimed": true,
-    }))
-    .into_response()
+    // This parity route historically returned {"claimed":true} without ever
+    // writing a lease, so two callers could "claim" the same task and the
+    // supervisor never saw it as dispatched. Real claiming is implemented at
+    // POST /api/workers/claim; be honest here rather than report a false win.
+    api_error(
+        StatusCode::NOT_IMPLEMENTED,
+        "direct swarm task claiming is not implemented; use POST /api/workers/claim instead",
+    )
 }
 
 async fn swarm_task_complete(
     State(state): State<AppState>,
-    Path((swarm_id, task_id)): Path<(String, String)>,
+    Path((swarm_id, _task_id)): Path<(String, String)>,
 ) -> Response {
     let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "swarm not found");
     };
-    Json(json!({
-        "swarm_id": swarm.id,
-        "task_id": task_id,
-        "completed": true,
-    }))
-    .into_response()
+    let _ = swarm;
+    // This parity route used to return {"completed":true} without persisting a
+    // result or terminal state, so completed work was never recorded and the
+    // DAG never advanced. Real completion goes through the worker/task claim
+    // flow; do not report a false success.
+    api_error(
+        StatusCode::NOT_IMPLEMENTED,
+        "direct swarm task completion is not implemented; complete the task through the worker claim flow instead",
+    )
 }
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
@@ -3769,6 +3775,7 @@ async fn create_subagent(
         id: format!("msub_{}", phoenix_core::MemoryId::new().simple()),
         name: body.name.clone(),
         role: body.role.clone().unwrap_or_else(|| "general".into()),
+        objective: body.objective.clone(),
         bot_name: body.bot_name.clone(),
         parent_run_id: body.parent_run_id.clone(),
         state: "active".into(),
@@ -3810,7 +3817,14 @@ async fn update_subagent(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if let Some(new_state) = body.state {
-        let _ = state.managed_subagents().set_state(&name, &new_state).await;
+        const VALID_STATES: &[&str] = &["active", "running", "cancelled", "completed", "failed", "paused"];
+        if !VALID_STATES.contains(&new_state.as_str()) {
+            return api_error(StatusCode::UNPROCESSABLE_ENTITY, &format!("unknown subagent state: {new_state}"));
+        }
+        if let Err(error) = state.managed_subagents().set_state(&name, &new_state).await {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+        subagent.state = new_state;
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -3896,12 +3910,18 @@ async fn spawn_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
             .and_then(Value::as_str)
             .unwrap_or("general")
             .to_string(),
+        objective: body
+            .get("objective")
+            .or_else(|| body.get("contract").and_then(|c| c.get("objective")))
+            .and_then(Value::as_str)
+            .map(str::to_string),
         bot_name: body
             .get("bot_name")
             .and_then(Value::as_str)
             .map(str::to_string),
         parent_run_id: body
             .get("parent_run_id")
+            .or_else(|| body.get("parent_agent_id"))
             .and_then(Value::as_str)
             .map(str::to_string),
         state: "active".into(),
@@ -4049,10 +4069,27 @@ fn incident_json(incident: &SwarmIncidentRow) -> Value {
 }
 
 fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
+    // The frontend reads a nested `contract`, plus `status`/`parent_agent_id`/
+    // `subagent_id` mirrors. Emitting only the legacy flat keys made every live
+    // row render "Objective not reported by the server" and an unknown status.
+    let status = match subagent.state.as_str() {
+        "active" => "running",
+        other => other,
+    };
     json!({
         "id": subagent.id,
+        "subagent_id": subagent.id,
         "name": subagent.name,
         "role": subagent.role,
+        "objective": subagent.objective,
+        "status": status,
+        "parent_agent_id": subagent.parent_run_id,
+        "contract": {
+            "objective": subagent.objective,
+            "role": subagent.role,
+            "instructions": Value::Null,
+            "timeout_seconds": Value::Null,
+        },
         "bot_name": subagent.bot_name,
         "parent_run_id": subagent.parent_run_id,
         "state": subagent.state,

@@ -183,7 +183,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/notifications/unread-count", get(unread_count))
         .route("/api/notifications/read-all", post(read_all))
         .route("/api/notifications/{notification_id}/read", post(read_one))
-        .route("/api/notifications/test", get(test_notification))
+        // Test notification inserts a row; POST only (a GET let prefetchers
+        // and link scanners create notifications). Keep GET as a compatibility
+        // alias until all clients migrate.
+        .route("/api/notifications/test", post(test_notification).get(test_notification))
         .route("/api/benchmarks/suites", get(benchmark_suites))
         .route("/api/benchmarks/results", get(benchmark_results))
         .route("/api/benchmarks/suites/{name}/run", post(run_benchmark))

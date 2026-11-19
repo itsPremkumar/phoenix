@@ -609,11 +609,13 @@ export interface SubstrateRecallHit {
   score: number;
   pillar: string;
   category: string;
-  confidence: number;
-  trust: number;
+  // RecallHit carries no confidence/trust/about — these stay undefined unless
+  // the server actually reports them, so the UI can say "not reported".
+  confidence?: number | null;
+  trust?: number | null;
   source: string;
   at: string;
-  about: string | null;
+  about?: string | null;
 }
 
 export interface SubstrateBlackboardEntry {
@@ -750,11 +752,11 @@ export async function recallSubstrateRecords(opts: {
     score: asFiniteNumber(row.score) ?? 0,
     pillar: text(row.pillar, "experiential"),
     category: text(row.category, "knowledge"),
-    confidence: asFiniteNumber(row.confidence) ?? 0.6,
-    trust: asFiniteNumber(row.trust) ?? 0.5,
+    confidence: asFiniteNumber(row.confidence),
+    trust: asFiniteNumber(row.trust),
     source: text(row.source, "unknown"),
     at: text(row.at),
-    about: asNullableText(row.about),
+    about: asNullableText(row.about) ?? undefined,
   }));
 }
 

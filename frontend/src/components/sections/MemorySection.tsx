@@ -1792,7 +1792,7 @@ export function MemorySection() {
                             </div>
                           </div>
                           <p className="text-[10px] text-muted-foreground">
-                            {hit.pillar} · {hit.category} · conf {hit.confidence.toFixed(2)}
+                            {hit.pillar} · {hit.category} · {hit.confidence == null ? "conf not reported" : `conf ${hit.confidence.toFixed(2)}`}
                           </p>
                         </li>
                       ))}

@@ -34,7 +34,45 @@ then verify with `cargo check`, `tsc`, and unit tests.
 - Runtime: crash-loop detection bypassed on Unhealthy restart path;
   example config leaves fresh install with no DB started.
 
-## Round 4 (4 agents: swarm/team, company/kanban, providers, memory/skills) — IN PROGRESS
+## Round 4 (4 agents: swarm/team, company/kanban, providers, memory/skills) — APPLIED
+
+### Fixed (pending commit + check)
+- **Subagent response shape**: persisted `objective` through the storage layer
+  (row struct, repository SQL/schema) and `subagent_json` now emits the nested
+  `contract.objective` + `status`/`parent_agent_id`/`subagent_id` mirrors the
+  frontend reads (`active` → `running`). `spawn_subagent` reads the objective and
+  parent the UI sends. `CreateSubagent` accepts `objective`.
+- **Swarm claim/complete no-ops**: these parity routes returned `{"claimed":
+  true}`/`{"completed": true}` without writing anything. They now return honest
+  `501` pointing to the real `/api/workers/claim` / worker claim flow.
+- **`update_subagent`**: state-transition failures now propagate 500, states are
+  validated (422 on unknown).
+- **More storage masking**: swarm incidents, swarm memory, governor status now
+  propagate errors instead of fake empty/false.
+- **Collaboration settings**: `update_collaboration` now persists the 11 keys
+  into a project domain row and returns them; `get_collaboration` +
+  `list_crew` include the `collaboration` object so the settings form loads
+  (it previously threw "unreadable collaboration settings block").
+- **Company deep link**: `CompanySection` waits for list load and the plugin
+  panel no longer acks a core Company OS id it cannot match (was silently
+  dropping the request).
+- **Providers**: TTS/STT keys now resolve `env:`/`file:` refs; `serde_secret`
+  treats `"***"` as empty on round-trip; circuit breaker half-open is now
+  single-flight with immediate re-open on failed probe, `is_open()` pure.
+- **Notifications/memory/skills**: attention PUT→POST; skill proposals read
+  `title`/`rationale`/`state`; recall confidence no longer fabricated; master
+  + sound prefs persisted via reserved rows; test-notification GET→POST (GET
+  kept as compat alias).
+
+### Tracked, not yet fixed
+- Three card stores still disjoint (Company-OS Work / workspace Board / Kanban
+  core). Needs a canonical-board migration.
+- Swarm plugin cross-swarm message leak (`list_messages` discards swarm_id);
+  duplicate-message guard is a stub.
+- Consolidation duplicates facts on every run; workspace_ops tool payloads
+  drop `tagline`/`autonomy_tier`/`description`; sync_* edge cases.
+- OpenRouter cache mutex held across network fetch; frontend hardcoded model
+  fallback reintroduces stale models.
 
 ## Round 3 — DONE, `cargo check` CHECK_EXIT 0 (0 errors)
 All round-3 patches compiled after fixing a double-paren typo in skills.rs

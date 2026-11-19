@@ -22,6 +22,11 @@ pub mod serde_secret {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Secret, D::Error> {
         let raw = String::deserialize(deserializer)?;
+        // `serialize` writes "***"; accepting it back as the literal key would
+        // corrupt a config on round-trip and send "Bearer ***" upstream.
+        if raw == "***" {
+            return Ok(Secret::default());
+        }
         Secret::resolve(&raw).map_err(serde::de::Error::custom)
     }
 
@@ -37,7 +42,13 @@ pub mod serde_optional_secret {
         deserializer: D,
     ) -> Result<Option<Secret>, D::Error> {
         Option::<String>::deserialize(deserializer)?
-            .map(|raw| Secret::resolve(&raw).map_err(serde::de::Error::custom))
+            .map(|raw| {
+                if raw == "***" {
+                    Ok(Secret::default())
+                } else {
+                    Secret::resolve(&raw).map_err(serde::de::Error::custom)
+                }
+            })
             .transpose()
     }
 
@@ -4642,7 +4653,7 @@ pub struct ToolsConfig {
     pub tts_model: String,
     #[serde(default = "default_tts_voice")]
     pub tts_voice: String,
-    #[serde(default)]
+    #[serde(default, with = "serde_optional_secret")]
     pub tts_api_key: Option<phoenix_security::Secret>,
     #[serde(default)]
     pub stt: bool,
@@ -4650,7 +4661,7 @@ pub struct ToolsConfig {
     pub stt_endpoint: Option<String>,
     #[serde(default = "default_stt_model")]
     pub stt_model: String,
-    #[serde(default)]
+    #[serde(default, with = "serde_optional_secret")]
     pub stt_api_key: Option<phoenix_security::Secret>,
     #[serde(default)]
     pub deep_research: bool,

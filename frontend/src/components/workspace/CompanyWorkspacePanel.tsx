@@ -154,10 +154,12 @@ export function CompanyWorkspacePanel({
     if (match) {
       setError(null);
       void open(match.slug, request);
+      onOpenCompanyRequestHandled?.();
     } else {
-      setError(`Company ${request.companyId} is not available in the company workspace list.`);
+      // A core Company OS id won't match a plugin id. Do NOT acknowledge the
+      // request here — the parent CompanySection owns that case and will
+      // open it from the core list. Acking here silently dropped the request.
     }
-    onOpenCompanyRequestHandled?.();
     // A nonce is an event; acknowledge it after resolving it against the current list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openCompanyRequest, companies, companiesLoaded]);

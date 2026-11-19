@@ -38,6 +38,7 @@ pub struct ManagedSubagentRow {
     pub id: String,
     pub name: String,
     pub role: String,
+    pub objective: Option<String>,
     pub bot_name: Option<String>,
     pub parent_run_id: Option<String>,
     pub state: String,
