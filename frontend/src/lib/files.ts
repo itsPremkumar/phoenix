@@ -24,18 +24,22 @@ export async function listUploads(threadId: string): Promise<UploadedFile[]> {
 }
 
 export async function uploadFiles(threadId: string, files: FileList | File[]): Promise<UploadedFile[]> {
-  const form = new FormData();
-  Array.from(files).forEach((f) => form.append("files", f));
-  const res = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads`, {
-    method: "POST",
-    body: form,
-  });
-  const data = await res.json().catch(() => { throw new ApiClientError("response"); });
-  return asList(data, ["files", "uploads", "data"]).map((f) => ({
-    name: String(pick(f, ["filename", "name", "path"], "")),
-    size: Number(pick(f, ["size", "size_bytes"], 0)),
-    type: String(pick(f, ["content_type", "type"], "")),
-  }));
+  // The uploads route takes JSON {filename, content, content_type}, not
+  // multipart. Read each File as text and send one request per file.
+  const results: UploadedFile[] = [];
+  for (const file of Array.from(files)) {
+    const data = await send<Record<string, unknown>>(
+      `/threads/${encodeURIComponent(threadId)}/uploads`,
+      "POST",
+      { filename: file.name, content: await file.text(), content_type: file.type || "application/octet-stream" },
+    );
+    results.push({
+      name: String(pick(data, ["filename", "name", "path"], file.name)),
+      size: Number(pick(data, ["bytes", "size", "size_bytes"], file.size)),
+      type: String(pick(data, ["content_type", "type"], file.type)),
+    });
+  }
+  return results;
 }
 
 export async function deleteUpload(threadId: string, filename: string): Promise<void> {

@@ -169,7 +169,8 @@ function toRun(r: Record<string, unknown>): WorkflowRun {
     run_id: String(pick(r, ["run_id"], "")),
     workflow_id: String(pick(r, ["workflow_id"], "")),
     graph_version: Number.isFinite(graphVersion) ? graphVersion : 1,
-    status: String(pick(r, ["status"], "unknown")),
+    // The run-start route returns {state: "created"}, not {status: ...}.
+    status: String(pick(r, ["status", "state"], "unknown")),
     state: r.state && typeof r.state === "object" ? (r.state as Record<string, unknown>) : {},
     node_states: toStringRecord(r.node_states),
     active_nodes: toStringArray(r.active_nodes),

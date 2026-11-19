@@ -193,10 +193,10 @@ export async function forwardRoomMessage(
   sender: string,
   content?: string | null,
 ): Promise<void> {
+  // The route forwards to `to_group` only; the old target_room/sender/content
+  // body was ignored, returning 200 without inserting the forwarded copy.
   await send(`/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}/forward`, "POST", {
-    sender,
-    target_room: targetRoom,
-    ...(content != null ? { content } : {}),
+    to_group: targetRoom,
   });
 }
 
@@ -371,6 +371,9 @@ export async function claimWork(
 ): Promise<{ claim: Record<string, unknown>; conflicts: unknown[] }> {
   const body = {
     bot_name: botName,
+    // The backend ClaimResource requires `resource`; the old body sent only
+    // subject/kind/intent and every claim was rejected.
+    resource: subject,
     subject,
     kind: opts.kind ?? "file",
     intent: opts.intent ?? "editing",

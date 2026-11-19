@@ -122,7 +122,7 @@ export async function updateNotificationPreferences(
 /** Create one notification so the whole delivery path can be verified live. */
 export async function sendTestNotification(): Promise<NotificationRecord> {
   const d = await get<Record<string, unknown>>("/notifications/test");
-  return d.notification as NotificationRecord;
+  return (d.notification ?? d) as NotificationRecord;
 }
 
 // ── Sound ──────────────────────────────────────────────────────────────────

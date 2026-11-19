@@ -400,8 +400,9 @@ function WorkflowsPanel(props: {
   const onRegister = async () => {
     setDetailError(null);
     try {
-      if (!draft.id.trim() || !draft.name.trim())
-        throw new Error("Workflow id and name are required.");
+      // The backend generates the workflow id; only the name is required.
+      if (!draft.name.trim())
+        throw new Error("Workflow name is required.");
       const graph = draft.graphJson.trim()
         ? (parseJson(draft.graphJson, "Graph") as Record<string, unknown>)
         : undefined;
@@ -412,7 +413,9 @@ function WorkflowsPanel(props: {
         graph,
       });
       props.onNotice(
-        `Registered "${created.name}" (${created.id}, version ${created.version}).`,
+        created.version
+          ? `Registered "${created.name}" (${created.id}, version ${created.version}).`
+          : `Registered "${created.name}" (${created.id}).`,
       );
       setDraft({ id: "", name: "", description: "", graphJson: "" });
       setShowCreate(false);

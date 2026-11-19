@@ -265,7 +265,14 @@ fn default_true() -> bool {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateLink {
-    pub target: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    // The UI's "Add link" form collects an arbitrary label + URL rather than
+    // a group name. Accept that shape and store the URL as the target id.
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
 }
@@ -1950,22 +1957,26 @@ async fn create_link(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let Some(target) = state
-        .groups()
-        .get_group_by_name(body.target.trim())
-        .await
-        .ok()
-        .flatten()
-    else {
-        return api_error(StatusCode::NOT_FOUND, "the target group not found");
+    let (target_id, is_url) = match body.target.as_deref().filter(|t| !t.trim().is_empty()) {
+        Some(t) => {
+            let Some(target) = state.groups().get_group_by_name(t.trim()).await.ok().flatten() else {
+                return api_error(StatusCode::NOT_FOUND, "the target group not found");
+            };
+            if target.id == group.id {
+                return api_error(StatusCode::BAD_REQUEST, "a group cannot link to itself");
+            }
+            (target.id, false)
+        }
+        None => match body.url.as_deref().filter(|u| !u.trim().is_empty()) {
+            Some(u) => (u.trim().to_string(), true),
+            None => return api_error(StatusCode::BAD_REQUEST, "a target group or URL is required"),
+        },
     };
-    if target.id == group.id {
-        return api_error(StatusCode::BAD_REQUEST, "a group cannot link to itself");
-    }
+    let _ = is_url;
     let link = GroupLinkRow {
         id: format!("glnk_{}", uuid::Uuid::now_v7().simple()),
         group_id: group.id.clone(),
-        target_group_id: target.id,
+        target_group_id: target_id,
         kind: body.kind.clone().unwrap_or_else(|| "peer".into()),
         position: 0,
         created_at: chrono::Utc::now().to_rfc3339(),
