@@ -230,7 +230,7 @@ export function ProjectsSection(props: {
     setInspectedProjectId(projectId);
   };
   /** "all" | "crew" | "solo" — a view filter, never a claim about the data. */
-  const [shapeFilter, setShapeFilter] = useState<"all" | "crew" | "solo">("all");
+  const [shapeFilter, setShapeFilter] = useState<"all" | "crew" | "solo" | "empty">("all");
   /**
    * Which company each project sits under, or null while that is unread.
    *
@@ -340,7 +340,8 @@ export function ProjectsSection(props: {
       const shape = shapeOf(project.id);
       if (shape === "unknown") return false;
       if (shapeFilter === "crew" && shape !== "crew") return false;
-      if (shapeFilter === "solo" && (shape === "crew" || shape === "empty")) return false;
+      if (shapeFilter === "solo" && shape !== "solo") return false;
+      if (shapeFilter === "empty" && shape !== "empty") return false;
     }
     if (companyFilter !== "all") {
       const linkedCompanies = companiesByProject?.get(project.id) || [];
@@ -874,7 +875,7 @@ export function ProjectsSection(props: {
           */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-semibold">Crew type:</span>
-            {(["all", "crew", "solo"] as const).map((option) => (
+            {(["all", "crew", "solo", "empty"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -890,7 +891,9 @@ export function ProjectsSection(props: {
                   ? `All (${projects.length})`
                   : option === "crew"
                     ? `Team crews (${shapeCounts.crew})`
-                    : `Single agent (${shapeCounts.solo})`}
+                    : option === "solo"
+                      ? `Single agent (${shapeCounts.solo})`
+                      : `Unstaffed (${shapeCounts.empty})`}
               </button>
             ))}
             {shapeCounts.unknown > 0 && (
