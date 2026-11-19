@@ -63,6 +63,7 @@ pub struct SurrealRepositories {
     pub agent_messages: Arc<dyn AgentMessageRepository>,
     pub bot_config: Arc<dyn BotConfigRepository>,
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
+    pub delegation: Arc<dyn crate::DelegationRepository>,
     pub tasks: Arc<dyn TaskRepository>,
     pub mcp_tasks: Arc<dyn McpTaskRepository>,
     pub war_rooms: Arc<dyn WarRoomRepository>,
@@ -251,6 +252,10 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            delegation: Arc::new(crate::SurrealDelegationRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
             mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(
                 engine.clone(),
@@ -422,6 +427,10 @@ impl SurrealRepositories {
             )),
             managed_subagents: Arc::new(SurrealManagedSubagentRepository::new(
                 self.core.clone(),
+                owner_id.clone(),
+            )),
+            delegation: Arc::new(crate::SurrealDelegationRepository::new(
+                self.engine.clone(),
                 owner_id.clone(),
             )),
             tasks: Arc::new(SurrealTaskRepository::new(

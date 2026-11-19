@@ -1,0 +1,43 @@
+# Phoenix — Continuous Bug Hunt Log
+
+Ongoing multi-round bug hunt across frontend, backend, database and runtime.
+Each round: parallel specialist agents audit a slice, parent fixes confirmed bugs,
+then verify with `cargo check`, `tsc`, and unit tests.
+
+## Round 1 (4 agents: backend routes, DB schema, frontend UX, runtime/DB)
+
+### Fixed (commit `64e1e60`)
+- **Env-only config**: `Config::load_with_options` now falls back to defaults
+  with env overrides when no `phoenix.toml` exists; shared `finalize_env_overrides`.
+- **Seed opt-out**: `PHOENIX_DISABLE_DEMO_SEED` now guards messages/kanban/
+  company/group/unification auto-seeds (previously only projects honored it).
+- **Schema**: `graph_entity_uncertain` edge now writes `similarity`/`at` instead
+  of undeclared `score`/`created_at`.
+- **Storage error**: `unification_audit` read now `check()`s and propagates
+  decode errors instead of returning fake empty audit.
+- **Frontend**: newly created project opens its inspector; stable React keys
+  on Messages decisions/blockers/events; Projects "Unstaffed" filter.
+
+### Fixed this round (pending commit)
+- **Delegation repository injection**: `SurrealRepositories` now owns a typed
+  `delegation` repo, wired into `phoenix-api::Extras`, so
+  `GET /api/runs/{id}/delegations` no longer always returns empty.
+
+### Confirmed but not yet fixed (tracked)
+- Backend: subagents/control response shape (nested `contract.objective` +
+  `status`/`parent_agent_id` mirrors); kill-switch paused_bots/paused_count;
+  ~12 handlers masking storage errors via `unwrap_or_default` → fake empty;
+  swarm task claim/complete are no-ops; forge auto reports unrun smoke test;
+  empty PATCH accepted where 422 expected.
+- Frontend: run deep-link (`?run=`) not consumed by RunInspectorSection;
+  room-run "Start a run" targets nonexistent `/groups/{name}/runs`.
+- Runtime: crash-loop detection bypassed on Unhealthy restart path;
+  example config leaves fresh install with no DB started.
+
+## Round 2 (3 agents: chat/exec, config/security, tests/build) — IN PROGRESS
+
+## Verification status
+- `npx tsc --noEmit`: clean
+- frontend unit tests: all pass
+- `cargo check --workspace`: running (round 1 fixes)
+- release build: running with all fixes so far

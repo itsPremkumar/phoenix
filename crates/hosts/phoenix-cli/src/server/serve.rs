@@ -2372,6 +2372,12 @@ impl EngineRepos {
         }
     }
 
+    fn delegation(&self) -> Arc<dyn phoenix_storage_surrealdb::DelegationRepository> {
+        match self {
+            Self::Surreal(repos) => repos.delegation.clone(),
+        }
+    }
+
     fn bot_config(&self) -> Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         match self {
             Self::Surreal(repos) => repos.bot_config.clone(),
@@ -2478,6 +2484,9 @@ impl EngineRepos {
         extras.run_repository = Some(self.runs());
         extras.routing_repository = Some(self.routing());
         extras.bot_repository = Some(self.bots());
+        // The typed delegation repository used to be left None, so
+        // GET /api/runs/{id}/delegations always returned an empty list.
+        extras.delegation_repository = Some(self.delegation());
         extras.task_repository = Some(self.tasks());
         extras.mcp_task_repository = Some(match self {
             Self::Surreal(repos) => repos.mcp_tasks.clone(),

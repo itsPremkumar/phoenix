@@ -1453,7 +1453,7 @@ impl Config {
         }
         let path = match Self::discover_path() {
             Ok(path) => path,
-            Err(ConfigError::NotFound) => {
+            Err(ConfigError::NotFound(_)) => {
                 // No config file is legal: every setting can come from the
                 // environment (external SurrealDB endpoint, credentials, ...).
                 let mut config = Config::default();
