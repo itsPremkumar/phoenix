@@ -1807,12 +1807,28 @@ async fn consolidate(
         Ok(episodes) => episodes,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
+    // Consolidation used to mint a fresh random id per episode on every call,
+    // so re-running duplicated every fact and always reported the full count.
+    // Ids are now deterministic from the episode id and we skip ones already
+    // produced, so a second run is a no-op that reports moved: 0.
+    let existing: std::collections::HashSet<String> = match repository
+        .list_semantic(&scope, 2_000)
+        .await
+    {
+        Ok(rows) => rows.into_iter().map(|row| row.id).collect(),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     let mut created = Vec::new();
     for episode in episodes
         .into_iter()
         .filter(|episode| episode.strength >= threshold)
     {
-        let id = format!("msem_{}", phoenix_core::MemoryId::new().simple());
+        // Prefix avoids colliding with the random `msem_<uuid>` ids used by
+        // manual semantic creation.
+        let id = format!("msem_ep_{}", episode.id);
+        if existing.contains(&id) {
+            continue;
+        }
         let fact = SemanticRow {
             id: id.clone(),
             scope: scope.clone(),
