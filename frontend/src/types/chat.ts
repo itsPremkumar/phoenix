@@ -23,7 +23,9 @@ export type ToolCallStatus =
  * status is absent/unrecognized resolves to `"unknown"` — never to `completed`.
  */
 export type ToolCallVerdict =
-  "success" | "partial_success" | "error" | "failed" | "unknown";
+  | "success" | "partial_success" | "error" | "failed" | "unknown"
+  // Rust tool statuses serialized verbatim by the agent / tool ledger.
+  | "completed" | "declined" | "denied" | "aborted";
 
 export interface ToolCall {
   id: string;

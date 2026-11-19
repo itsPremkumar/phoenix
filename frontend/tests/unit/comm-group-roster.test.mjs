@@ -202,7 +202,7 @@ test("reactToRoomMessage posts the actor and returns the server's map", async ()
 
   const reactions = await comm.reactToRoomMessage("sprint-room", "msg_1", "operator", "👍");
   assert.deepEqual(calls, ["POST /groups/sprint-room/messages/msg_1/reactions"]);
-  assert.deepEqual(bodies[0], { actor: "operator", emoji: "👍" });
+  assert.deepEqual(bodies[0], { reaction: "👍", bot_name: "operator" });
   // The server's map is the result — the client never paints a reaction it
   // invented locally.
   assert.deepEqual(reactions, { "👍": ["operator"] });
@@ -215,11 +215,10 @@ test("a malformed reaction envelope resolves to no reactions rather than throwin
 });
 
 test("forwardRoomMessage names the target room explicitly", async () => {
-  const { comm, calls, bodies } = client(() => ({ message: { id: "msg_2" }, target_room: "test-board" }));
+  const { comm, calls, bodies } = client(() => ({ message: { id: "msg_2" }, to_group: "test-board" }));
   await comm.forwardRoomMessage("sprint-room", "msg_1", "test-board", "operator");
   assert.deepEqual(calls, ["POST /groups/sprint-room/messages/msg_1/forward"]);
-  assert.equal(bodies[0].target_room, "test-board");
-  assert.equal(bodies[0].sender, "operator");
+  assert.equal(bodies[0].to_group, "test-board");
 });
 
 test("postToRoom omits reply_to when there is no reply", async () => {

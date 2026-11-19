@@ -25,18 +25,28 @@ export async function listUploads(threadId: string): Promise<UploadedFile[]> {
 
 export async function uploadFiles(threadId: string, files: FileList | File[]): Promise<UploadedFile[]> {
   // The uploads route takes JSON {filename, content, content_type}, not
-  // multipart. Read each File as text and send one request per file.
+  // multipart. Use apiFetch directly (as before) so transport failures keep
+  // the ApiClientError type the rest of the chat shell recognizes.
   const results: UploadedFile[] = [];
   for (const file of Array.from(files)) {
-    const data = await send<Record<string, unknown>>(
-      `/threads/${encodeURIComponent(threadId)}/uploads`,
-      "POST",
-      { filename: file.name, content: await file.text(), content_type: file.type || "application/octet-stream" },
-    );
+    const res = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        content: await file.text(),
+        content_type: file.type || "application/octet-stream",
+      }),
+    });
+    const body = await res.json().catch(() => { throw new ApiClientError("response"); });
+    // The route returns a single object; older builds wrapped it in a list.
+    const row = Array.isArray(body)
+      ? (body[0] ?? {})
+      : (body.upload ?? body.file ?? (Array.isArray(body.files) ? body.files[0] : body) ?? {});
     results.push({
-      name: String(pick(data, ["filename", "name", "path"], file.name)),
-      size: Number(pick(data, ["bytes", "size", "size_bytes"], file.size)),
-      type: String(pick(data, ["content_type", "type"], file.type)),
+      name: String(pick(row, ["filename", "name", "path"], file.name)),
+      size: Number(pick(row, ["bytes", "size", "size_bytes"], file.size)),
+      type: String(pick(row, ["content_type", "type"], file.type)),
     });
   }
   return results;

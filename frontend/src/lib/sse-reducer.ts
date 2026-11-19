@@ -94,6 +94,12 @@ const VERDICT_TO_STATUS: Partial<Record<ToolCallVerdict, ToolCallStatus>> = {
   error: "error",
   failed: "failed",
   unknown: "unknown",
+  // The Rust agent/ledger serialize completed/declined/denied/aborted; without
+  // these entries a successful tool renders as "unknown" in restored history.
+  completed: "completed",
+  declined: "error",
+  denied: "error",
+  aborted: "error",
 };
 const TOOL_MESSAGE_TYPES = new Set(["tool", "ToolMessage", "tool_message"]);
 const CHANNEL_EVENTS: ReadonlySet<string> = new Set<string>(SSE_CHANNEL_EVENTS);

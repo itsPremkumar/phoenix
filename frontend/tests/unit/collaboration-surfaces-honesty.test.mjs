@@ -774,10 +774,13 @@ const teamopsUrl = toUrl(compileTs("teamops", { http: httpStubUrl }));
 const runTasksUrl = toUrl(compileTs("tasks", { http: httpStubUrl }));
 // The mention composer (2.6) and its two lib deps, as data URLs.
 const apiClientUrl = toUrl("export function apiUrl(p) { return p; }");
+const envelopeUrl = toUrl(`export function rows(body) { return Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []); }
+export function firstString(row, keys, fallback = "") { for (const k of keys) if (typeof row?.[k] === "string") return row[k]; return fallback; }`);
 const groupsProfileUrl = toUrl(
   compileTs("groups-profile", {})
     .replace(/from\s+"@\/lib\/http"/, `from "${httpStubUrl}"`)
     .replace(/from\s+"@\/lib\/api-client"/, `from "${apiClientUrl}"`)
+    .replace(/from\s+"@\/lib\/api-envelope"/, `from "${envelopeUrl}"`)
     // The model re-export cannot resolve through the data-URL loader and is
     // not what this suite measures; previewMentions does not touch it.
     .replace(/export \* from "\.\/groups-profile-model";/, ""),

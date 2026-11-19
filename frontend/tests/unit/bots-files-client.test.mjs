@@ -136,17 +136,21 @@ test("upload listings preserve real envelopes and reject unreadable responses", 
   await assert.rejects(unreadable.files.listUploads("thread/1"), /unreadable upload list/);
 });
 
-test("file uploads preserve multipart body, CSRF and normalized envelopes", async () => {
-  for (const key of ["files", "uploads", "data"]) {
-    const f = fixture(() => Response.json({ [key]: [{ filename: "notes.txt", size_bytes: "5", content_type: "text/plain" }] }));
-    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+test("file uploads send JSON bodies and normalize envelopes", async () => {
+  const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+  for (const payload of [
+    { filename: "notes.txt", bytes: 5, content_type: "text/plain" }, // bare row
+    { files: [{ filename: "notes.txt", bytes: "5", content_type: "text/plain" }] },
+  ]) {
+    const f = fixture(() => Response.json(payload));
     assert.deepEqual(await f.files.uploadFiles("thread/1", [file]), [{ name: "notes.txt", size: 5, type: "text/plain" }]);
     assertRequest(f.calls[0], "POST", "/api/threads/thread%2F1/uploads");
-    assert.equal(f.calls[0].headers.has("Content-Type"), false);
-    const uploaded = f.calls[0].body.getAll("files");
-    assert.equal(uploaded.length, 1);
-    assert.equal(uploaded[0].name, "notes.txt");
-    assert.equal(await uploaded[0].text(), "hello");
+    assert.equal(f.calls[0].headers.get("Content-Type"), "application/json");
+    // The route accepts a JSON object, not multipart FormData.
+    const body = JSON.parse(String(f.calls[0].body));
+    assert.equal(body.filename, "notes.txt");
+    assert.equal(body.content, "hello");
+    assert.equal(body.content_type, "text/plain");
   }
 });
 
@@ -159,7 +163,7 @@ test("artifact preview uses a relative route with a configured base and preserve
 
 for (const method of ["uploadFiles", "previewArtifact"]) {
   test(`${method} shapes HTTP, network and unreadable-response errors`, async () => {
-    const args = method === "uploadFiles" ? ["thread", []] : ["thread", "notes.txt"];
+    const args = method === "uploadFiles" ? ["thread", [new File(["x"], "x.txt", { type: "text/plain" })]] : ["thread", "notes.txt"];
     const http = fixture(() => ({ ok: false, status: 500, json() { assert.fail("Error body must not be read"); } }));
     await assert.rejects(http.files[method](...args), shaped("http", 500));
     const network = fixture(() => { throw new Error("Bearer secret private diagnostics"); });

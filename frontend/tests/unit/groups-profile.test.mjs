@@ -259,6 +259,8 @@ export async function get(path) { return handler(path, "GET", undefined); }
 export async function send(path, method, payload) { return handler(path, method, payload); }
 `;
 const apiClientStub = `export function apiUrl(path) { return path; }`;
+const envelopeStub = `export function rows(body) { return Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []); }
+export function firstString(row, keys, fallback = "") { for (const k of keys) if (typeof row?.[k] === "string") return row[k]; return fallback; }`;
 const toStubUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
 const httpStubUrl = toStubUrl(httpStub);
 const profileSource = ts
@@ -267,6 +269,7 @@ const profileSource = ts
   })
   .outputText.replace(/from\s+"(\.\/http|@\/lib\/http)"/, `from "${httpStubUrl}"`)
   .replace(/from\s+"@\/lib\/api-client"/, `from "${toStubUrl(apiClientStub)}"`)
+  .replace(/from\s+"@\/lib\/api-envelope"/, `from "${toStubUrl(envelopeStub)}"`)
   // The model re-export is not under test here and cannot resolve through the
   // data-URL loader; nothing in previewMentions touches it.
   .replace(/export \* from "\.\/groups-profile-model";/, "");

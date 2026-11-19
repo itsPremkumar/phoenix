@@ -41,6 +41,13 @@ function loadClient(handler) {
       };
     }
     if (dependency === "@/lib/api-client") return { apiUrl: (path) => `/api${path}` };
+    if (dependency === "@/lib/api-envelope") return {
+      rows: (body) => (Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? [])),
+      firstString: (row, keys, fallback = "") => {
+        for (const key of keys) if (typeof row?.[key] === "string") return row[key];
+        return fallback;
+      },
+    };
     if (dependency === "./groups-profile-model") return model;
     assert.fail(`Unexpected dependency: ${dependency}`);
   });

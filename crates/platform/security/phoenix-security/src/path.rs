@@ -12,6 +12,8 @@ pub enum JailError {
     NulByte,
     #[error("path escapes the workspace: {0}")]
     Escape(String),
+    #[error("access to a sensitive file is not permitted: {0}")]
+    SensitiveFile(String),
     #[error("no workspace root is configured")]
     NoRoot,
     #[error("cannot canonicalise {path}: {message}")]
@@ -157,7 +159,26 @@ impl PathJail {
         } else {
             self.primary_root().join(requested)
         };
-        Ok(normalise(&base))
+        let normalised = normalise(&base);
+        // Defense in depth: secrets must never be reachable through the
+        // workspace API even if a config mistakenly adds the repo root as a
+        // workspace root. Match on file name only (case-insensitive on Windows).
+        for component in normalised.components() {
+            let name = component.as_os_str().to_string_lossy();
+            let lower = name.to_ascii_lowercase();
+            if lower == ".env"
+                || lower == "store.pass"
+                || lower.ends_with(".pem")
+                || lower.ends_with(".key")
+                || lower.ends_with(".p12")
+                || lower.ends_with(".pfx")
+                || lower == "credentials.json"
+                || lower == "id_rsa"
+            {
+                return Err(JailError::SensitiveFile(normalised.display().to_string()));
+            }
+        }
+        Ok(normalised)
     }
 
     fn ensure_contained(&self, candidate: &Path) -> Result<(), JailError> {

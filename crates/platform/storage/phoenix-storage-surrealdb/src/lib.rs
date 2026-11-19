@@ -108,6 +108,8 @@ pub const ENGINE_VERSION: &str = "4.0.0";
 
 pub mod compat;
 pub mod contracts;
+pub mod delegation_repository;
+pub use delegation_repository::SurrealDelegationRepository;
 pub mod repositories;
 pub use contracts::*;
 

@@ -232,6 +232,7 @@ test("subagents: bare arrays and envelopes map id, status and parent", () => {
   assert.deepEqual(bare, [
     {
       id: "sub-1",
+      name: "",
       role: "researcher",
       objective: "dig",
       status: "running",
@@ -245,6 +246,7 @@ test("subagents: bare arrays and envelopes map id, status and parent", () => {
   assert.deepEqual(enveloped, [
     {
       id: "sub-2",
+      name: "",
       role: "",
       objective: "",
       status: "completed",
@@ -309,6 +311,7 @@ test("subagents: a flat payload still maps, so an older Gateway is not blanked",
   assert.deepEqual(flat, [
     {
       id: "sub-1",
+      name: "",
       role: "researcher",
       objective: "dig",
       status: "running",

@@ -1,7 +1,7 @@
 // kill-switch-usage-honesty.test.mjs — two surfaces that reported nothing as
 // "nothing", plus a safety badge painted from a constant.
 //
-// F-A. The Usage series. `GET /api/console/usage` answers `ConsoleUsageResponse`
+// F-A. The Usage series. `GET /api/usage/dashboard` answers `ConsoleUsageResponse`
 // (backend/app/gateway/routers/console.py:105): `days` is a LIST and `by_model`
 // is a DICT keyed by model id. `fetchConsoleUsage` looked for `daily`/`series`
 // (never sent) and handed `by_model` to `asList`, which only accepts an array.
@@ -36,7 +36,7 @@ const makeHttp = () => {
 let state = null;
 export function __set(s) { state = s; }
 export async function get(path) {
-  if (path === "/console/usage") {
+  if (path === "/usage/dashboard") {
     if (state.failUsage) throw new Error("HTTP 503 console usage unavailable");
     // The usage payload is set as the whole state in some tests, so accept it
     // either at \`state.usage\` (sibling flags) or as the state itself.
