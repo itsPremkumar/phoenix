@@ -179,7 +179,9 @@ export async function reactToRoomMessage(
   const d = await send<Record<string, unknown>>(
     `/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}/reactions`,
     "POST",
-    { actor, emoji },
+    // The groups route requires `reaction` and accepts `bot_name`; the old
+    // {actor, emoji} shape was rejected with HTTP 422.
+    { reaction: emoji, bot_name: actor },
   );
   return asReactions(d.reactions) ?? {};
 }

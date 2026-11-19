@@ -153,11 +153,15 @@ export interface UsageBreakdown {
  * whole job is reporting measurement claimed there was none.
  */
 export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byModel: UsageBreakdown[] }> {
-  const d = await get<Record<string, unknown>>("/console/usage");
-  // `days` first (the real field); the older names stay as fallbacks.
-  const series = asList(d.days ?? d.daily ?? d.series, []).map((p) => ({
+  // `/console/usage` returns only totals; the chart data lives in
+  // `/usage/dashboard` (daily[] + models[]). Ask for the endpoint that
+  // actually carries the series instead of rendering "No daily data yet."
+  const d = await get<Record<string, unknown>>("/usage/dashboard");
+  const series = asList(d.daily ?? d.days ?? d.series, []).map((p) => ({
     day: String(pick(p, ["day", "date"], "")),
-    tokens: Number(pick(p, ["tokens", "total_tokens"], 0)),
+    tokens:
+      Number(pick(p, ["tokens", "total_tokens"], 0)) ||
+      Number(p.input_tokens ?? 0) + Number(p.output_tokens ?? 0),
   }));
   // `by_model` is keyed by model id, so the map's KEY is the model name — a
   // plain `asList` here dropped every row. Accept either shape, and keep the
@@ -173,8 +177,10 @@ export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byMod
       : [];
   const byModel = byModelRows.map((m) => ({
     model: String(pick(m, ["model", "model_name"], "unknown")),
-    tokens: Number(pick(m, ["tokens", "total_tokens"], 0)),
-    cost: (m.cost as number | null) ?? null,
+    tokens:
+      Number(pick(m, ["tokens", "total_tokens"], 0)) ||
+      Number(m.input_tokens ?? 0) + Number(m.output_tokens ?? 0),
+    cost: (m.cost as number | null) ?? (m.cost_micros != null ? Number(m.cost_micros) / 1_000_000 : null),
   }));
   return { series, byModel };
 }

@@ -32,7 +32,9 @@ export async function createAgent(draft: { name: string; description: string; mo
     name: draft.name,
     description: draft.description,
     ...(draft.model ? { model: draft.model } : {}),
-    ...(draft.soul ? { soul: draft.soul } : {}),
+    // The create route requires a string `soul`; an omitted field is a 400.
+    // The UI presents personality notes as optional, so send an empty string.
+    soul: draft.soul ?? "",
   });
   return toAgent(d);
 }

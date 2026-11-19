@@ -780,6 +780,8 @@ struct CreateBotRequest {
     #[serde(default)]
     role: Option<String>,
     #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
     soul: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -899,7 +901,7 @@ async fn create_bot(
         display_name: input.display_name.clone(),
         role: input.role.clone(),
         soul: input.soul.clone(),
-        template: None,
+        template: input.template.clone(),
         department: input.department.clone(),
         model: input.model.clone(),
         capabilities: input.capabilities.clone(),

@@ -244,7 +244,40 @@ async fn update_skill(
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     }
-    Json(json!({"name": skill_name, "updated": true})).into_response()
+    // The catalogue derives `enabled` from the installed row. Persist the UI
+    // toggle by registering / removing that row instead of silently ignoring
+    // the field (which used to reset the toggle on the next reload).
+    let mut enabled = false;
+    if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
+        let installed = state.skills().list_skills().await.unwrap_or_default();
+        let is_installed = installed.iter().any(|row| row.name == skill_name);
+        let result = if requested && !is_installed {
+            let path = discovered
+                .iter()
+                .find(|skill| skill.name == skill_name)
+                .and_then(|skill| skill.path.to_str());
+            let desc = description.unwrap_or("");
+            state
+                .skills()
+                .register_skill(&skill_name, desc, path)
+                .await
+        } else if !requested && is_installed {
+            state.skills().remove_skill(&skill_name).await.map(|_| ())
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+        enabled = requested;
+    }
+    Json(json!({
+        "name": skill_name,
+        "updated": true,
+        "enabled": enabled,
+        "description": description,
+    }))
+    .into_response()
 }
 
 async fn reload(State(state): State<AppState>, principal: crate::Principal) -> Response {

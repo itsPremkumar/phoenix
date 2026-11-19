@@ -234,6 +234,9 @@ export async function spawnSubagent(
   role = "general-purpose",
 ): Promise<Record<string, unknown>> {
   return send<Record<string, unknown>>("/subagents/control/spawn", "POST", {
+    // The backend requires a `name`; derive one from the objective so the
+    // UI's single "objective" field can actually spawn a helper.
+    name: objective.trim().slice(0, 48) || "ui-helper",
     objective,
     role,
     parent_agent_id: "ui",

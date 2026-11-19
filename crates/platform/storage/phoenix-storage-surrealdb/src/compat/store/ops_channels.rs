@@ -526,7 +526,11 @@ impl Store {
         &self,
         id: &str,
     ) -> phoenix_core::Result<Option<crate::harness::HarnessRunRow>> {
-        unavailable("get_harness_run")
+        // No typed harness repository is injected in this composition. An
+        // absent run is a normal answer; returning Unavailable made the
+        // Harness Lab "Runs" panel 500 on mount.
+        let _ = id;
+        Ok(None)
     }
 
     #[allow(unused_variables)]
@@ -536,7 +540,7 @@ impl Store {
         mode: Option<&str>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::harness::HarnessRunRow>> {
-        unavailable("list_harness_runs")
+        Ok(Vec::new())
     }
 
     #[allow(unused_variables)]
@@ -552,7 +556,8 @@ impl Store {
         &self,
         run_id: &str,
     ) -> phoenix_core::Result<Vec<crate::harness::HarnessSelectionRow>> {
-        unavailable("list_harness_selections")
+        let _ = run_id;
+        Ok(Vec::new())
     }
 
     #[allow(unused_variables)]
@@ -569,7 +574,8 @@ impl Store {
         domain: &str,
         mode: &str,
     ) -> phoenix_core::Result<Vec<crate::harness::HarnessLessonRow>> {
-        unavailable("list_harness_lessons")
+        let _ = (domain, mode);
+        Ok(Vec::new())
     }
 
     #[allow(unused_variables)]

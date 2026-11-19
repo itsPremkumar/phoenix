@@ -40,9 +40,13 @@ export function SkillsSection() {
 
   const toggle = async (s: Skill) => {
     try {
-      const updated = await setSkillEnabled(s.name, !s.enabled);
-      setSkills((prev) => prev.map((x) => (x.name === s.name ? updated : x)));
-      flash(`${s.name} ${updated.enabled ? "enabled" : "disabled"}.`);
+      const next = !s.enabled;
+      await setSkillEnabled(s.name, next);
+      // The backend currently returns only {name, updated}; patch the local row
+      // instead of replacing it with that partial object (which blanked the
+      // description and lost the enabled state until reload).
+      setSkills((prev) => prev.map((x) => (x.name === s.name ? { ...x, enabled: next } : x)));
+      flash(`${s.name} ${next ? "enabled" : "disabled"}.`);
     } catch (e) {
       setError(errMsg(e));
     }

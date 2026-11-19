@@ -31,7 +31,7 @@ export async function fetchNotifications(
   opts: { unreadOnly?: boolean; types?: string[]; limit?: number } = {},
 ): Promise<NotificationListResponse> {
   const params = new URLSearchParams();
-  if (opts.unreadOnly) params.set("unreadOnly", "true");
+  if (opts.unreadOnly) params.set("unread_only", "true");
   if (opts.types && opts.types.length > 0) params.set("types", opts.types.join(","));
   if (opts.limit) params.set("limit", String(opts.limit));
   const query = params.toString();
@@ -86,13 +86,37 @@ export async function markAllNotificationsRead(): Promise<number> {
 
 export async function fetchNotificationPreferences(): Promise<NotificationPreferences & { valid_types?: string[] }> {
   const d = await get<Record<string, unknown>>("/notifications/preferences");
-  return (d as unknown) as NotificationPreferences & { valid_types?: string[] };
+  // The backend returns a list of per-kind rows under `data`, not a single
+  // preferences document. Map it into the shape the bell renders.
+  const rows = Array.isArray(d.data) ? (d.data as Array<Record<string, unknown>>) : [];
+  const types = Object.fromEntries(
+    rows.map((r) => [String(r.kind ?? ""), r.enabled !== false]),
+  );
+  return {
+    enabled: rows.length > 0 ? rows.some((r) => r.enabled !== false) : d.enabled !== false,
+    sound_enabled: d.sound_enabled !== false,
+    types,
+    valid_types: Array.isArray(d.valid_types) ? (d.valid_types as string[]) : undefined,
+  };
 }
 
 export async function updateNotificationPreferences(
   patch: Partial<NotificationPreferences>,
 ): Promise<NotificationPreferences> {
-  return (await send("/notifications/preferences", "PATCH", patch)) as NotificationPreferences;
+  // The route requires { preferences: { <kind>: { enabled, channel } } };
+  // sending a flat patch was rejected with HTTP 422.
+  const preferences: Record<string, Record<string, unknown>> = {};
+  if (typeof patch.enabled === "boolean") {
+    preferences["all"] = { enabled: patch.enabled, channel: "inapp" };
+  }
+  if (patch.types) {
+    for (const [kind, enabled] of Object.entries(patch.types)) {
+      preferences[kind] = { enabled, channel: "inapp" };
+    }
+  }
+  if (Object.keys(preferences).length === 0) return fetchNotificationPreferences();
+  await send("/notifications/preferences", "PATCH", { preferences });
+  return fetchNotificationPreferences();
 }
 
 /** Create one notification so the whole delivery path can be verified live. */

@@ -916,7 +916,7 @@ impl phoenix_models::model_catalog::cache::ModelCatalogCacheBackend
             self.handle.block_on(repo.get_operator_pref(&owner, &ns))
         })
         .ok()??;
-        let text = rec.payload.as_str()?;
+        let text = rec.payload.get("value").and_then(Value::as_str)?;
         Some(text.as_bytes().to_vec())
     }
 
@@ -927,7 +927,7 @@ impl phoenix_models::model_catalog::cache::ModelCatalogCacheBackend
         let text = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
         tokio::task::block_in_place(|| {
             self.handle
-                .block_on(repo.upsert_operator_pref(&owner, &ns, Value::String(text)))
+                .block_on(repo.upsert_operator_pref(&owner, &ns, json!({ "value": text })))
         })
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -939,7 +939,7 @@ impl phoenix_models::model_catalog::cache::ModelCatalogCacheBackend
         let ns = format!("models.catalog_cache.{key}");
         let _ = tokio::task::block_in_place(|| {
             self.handle
-                .block_on(repo.upsert_operator_pref(&owner, &ns, Value::Null))
+                .block_on(repo.upsert_operator_pref(&owner, &ns, json!({})))
         });
     }
 }

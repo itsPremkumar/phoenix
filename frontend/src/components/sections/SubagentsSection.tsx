@@ -158,7 +158,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
     setReadingId(s.id);
     setResult(null);
     try {
-      const r = await subagentResult(s.id);
+      const r = await subagentResult(s.name || s.id);
       setResult({
         id: s.id,
         text: r
@@ -182,7 +182,7 @@ export function SubagentsSection(props: { threadId: string | null }) {
     setBusyId(s.id);
     setError(null);
     try {
-      await cancelSubagent(s.id);
+      await cancelSubagent(s.name || s.id);
       await load();
     } catch (e) {
       setError(errMsg(e));
