@@ -293,8 +293,11 @@ export function GroupProfilePanel(props: {
     const done = goal.status === "completed" || (goal.progress ?? 0) >= 100;
     setBusyKey(`goal:${goal.goal_id}`);
     try {
+      const next = done ? "pending" : "completed";
+      // Backend reads `state` with draft|active|completed|cancelled.
       await updateGroupGoal(room, goal.goal_id, {
-        status: done ? "pending" : "completed",
+        state: next,
+        status: next,
         progress: done ? 0 : 100,
       });
       await loadGoals();

@@ -1,0 +1,87 @@
+/**
+ * One place for the "which key did the server put the rows under?" question.
+ *
+ * Every feature client used to re-implement `asList(body, ["data", ...])` with
+ * a slightly different key list. When a Rust handler changed its envelope
+ * from `{goals:[...]}` to `{data:[...]}` the panel silently rendered empty.
+ * These helpers accept BOTH shapes (and a bare array), so a contract change
+ * can never make a section claim "no data" when the server answered data.
+ */
+
+export type Row = Record<string, unknown>
+
+export function asRecord(value: unknown): Row | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : null
+}
+
+/** First key whose value is present and not null. */
+export function first<T = unknown>(row: unknown, keys: readonly string[]): T | undefined {
+  const rec = asRecord(row)
+  if (!rec) return undefined
+  for (const key of keys) {
+    const value = rec[key]
+    if (value !== undefined && value !== null) return value as T
+  }
+  return undefined
+}
+
+export function firstString(row: unknown, keys: readonly string[], fallback = ""): string {
+  const value = first<unknown>(row, keys)
+  return typeof value === "string" ? value : fallback
+}
+
+export function firstNumber(row: unknown, keys: readonly string[], fallback = 0): number {
+  const value = first<unknown>(row, keys)
+  const n = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export function firstBool(row: unknown, keys: readonly string[], fallback = false): boolean {
+  const value = first<unknown>(row, keys)
+  return typeof value === "boolean" ? value : fallback
+}
+
+/**
+ * Get an array of rows from any common envelope:
+ *   [{...}] | {data:[...]} | {goals:[...]} | {links:[...]} | {items:[...]}
+ */
+export function rows(body: unknown, keys: readonly string[] = []): Row[] {
+  if (Array.isArray(body)) return body.filter(isRow)
+  const rec = asRecord(body)
+  if (!rec) return []
+  for (const key of keys) {
+    const value = rec[key]
+    if (Array.isArray(value)) return value.filter(isRow)
+  }
+  // Generic envelopes used by the Rust API.
+  for (const key of ["data", "items", "results", "rows", "records"] as const) {
+    const value = rec[key]
+    if (Array.isArray(value)) return value.filter(isRow)
+  }
+  return []
+}
+
+function isRow(value: unknown): value is Row {
+  return value !== null && typeof value === "object"
+}
+
+/** Unwrap a single entity from `{thing: {...}}` or a bare object. */
+export function entity(body: unknown, keys: readonly string[] = []): Row | null {
+  const rec = asRecord(body)
+  if (!rec) return null
+  for (const key of keys) {
+    const value = rec[key]
+    if (isRow(value)) return value
+  }
+  return rec
+}
+
+/** Count from `{count}`, `{total}`, or the length of the first array. */
+export function count(body: unknown, keys: readonly string[] = ["count", "total"]): number {
+  const rec = asRecord(body)
+  if (!rec) return Array.isArray(body) ? body.length : 0
+  const n = first<unknown>(rec, keys)
+  if (typeof n === "number") return n
+  const list = rows(rec)
+  return list.length
+}

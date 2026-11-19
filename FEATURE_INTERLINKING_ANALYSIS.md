@@ -113,6 +113,40 @@ The board is filtered by `?project=<id>`; without it, it falls back to "Default
 board". Cards can move across lanes; `assignee` is the link to bots but is a
 plain string (no click-through to a bot profile) — a gap.
 
+### Company/Kanban deep-read — structural findings
+- **Two company systems are not unified**: Company OS (`/api/companies`, core
+  `phoenix_company_document`, CompanySection "company-os") vs the workspace
+  plugin (`/api/plugins/phoenix.company.workspace/v1`, KV snapshot + sync into
+  `phoenix_project`/`phoenix_group`/`agent_message`). UI toggles between them.
+- **Three card stores**: Company-OS work items (goal-linked TaskRows), plugin
+  cards (`company:{id}` board), legacy `/company/kanban/tasks`. The board shown
+  in a project inspector can differ from the one "Open this board" opens.
+- **`CompanyWorkspaceRoute` was dead code**; the panel's "Open Projects /
+  Board / Messages" buttons only switched a local tab because `onNavigate`
+  was never supplied. FIXED: ChatView now passes `onOpenCompanyWorkspace`
+  that navigates to the real top-level view with the target id/room.
+- **Project → Company deep link landed in the wrong registry**: request skipped
+  while the workspace-plugin directory was active. FIXED: switch to
+  `company-os` directory when a core company id request arrives.
+- Room naming differs: Company OS uses raw names, plugin uses
+  `company:{id}:{room}` — cross-view room links can miss.
+
+### Bots deep-read — additional findings
+- Bots UI is NOT one `BotsSection.tsx`; it is ChatView + `BotGallery.tsx` +
+  `BotOpsSection.tsx`, plus the `/bots/:name` detail route.
+- Bots → Projects: `createProject(name, instructions, [{name, role:"lead"}])`
+  from the bot panel, then `setView("projects")`.
+- Bots → Company: employment rows link via `companyViewUrl(id,"workforce")`.
+- Bots → Kanban/Messages: read-only filtered views + generic `ViewLink`s
+  (no room/card deep link).
+- **FIXED**: `/bots/{name}/groups` returns rooms under `data` while the client
+  read `rooms` — the Groups section was always empty.
+- **FIXED**: `/bots/departments` returns `{data:[{department}]}` while client
+  read `{departments:[]}`.
+- Remaining: `bot_chat` hardcodes empty history; smoke-probe response contract
+  differs; activity fields absent from `bot_json`; no cross-navigation from
+  Messages/Kanban/Skills/APEX back to bots.
+
 ## 5. MESSAGES — three mailboxes in one view, links to Projects
 `MessagesSection.tsx` receives `onOpenProjectDetails` (`:375`), the one-shot
 room request (`:367`), and an internal `openRoom(name)` (`:2492,2557,3736,4485`).

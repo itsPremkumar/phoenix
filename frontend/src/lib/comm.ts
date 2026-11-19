@@ -399,7 +399,9 @@ export async function reclaimClaim(name: string, claimId: string, botName: strin
 
 /** Turn a crash verdict into available work. Idempotent on the server. */
 export async function reconcileActivity(name: string): Promise<{ crashed: string[]; orphaned: unknown[]; announced: number }> {
-  const d = (await send(`/groups/${encodeURIComponent(name)}/activity/reconcile`, "POST", {})) as Record<string, unknown>;
+  // The rich crash verdict (crashed/orphaned/announced) lives on the
+  // coordination route, not on /activity/reconcile (which returns members/offline).
+  const d = (await send(`/groups/${encodeURIComponent(name)}/reconcile`, "POST", {})) as Record<string, unknown>;
   return {
     crashed: asList(d, ["crashed"]).map((c) => String(c)),
     orphaned: asList(d, ["orphaned"]),

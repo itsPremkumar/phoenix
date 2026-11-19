@@ -3959,7 +3959,7 @@ export default function ChatView({
                   botsLoading={botsLoading}
                   botsError={botsError}
                   onOpenBots={() => setView("bots")}
-                  onOpenCompanyWorkspace={(req) => {
+                  onOpenCompanyWorkspace={(req: import("@/lib/workspace-api").CompanyWorkspaceNavigationRequest) => {
                     // The workspace panel's "Open Projects / Board / Messages"
                     // buttons used to do nothing because no caller supplied this
                     // callback. Navigate to the owning top-level view, carrying

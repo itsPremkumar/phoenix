@@ -56,6 +56,9 @@ export interface GroupGoal {
   title: string;
   description?: string;
   status?: string;
+  // The Rust route reads `state` (draft|active|completed|cancelled); older
+  // builds used `status`. Both are sent so either server accepts the toggle.
+  state?: string;
   progress?: number;
   created_at?: string;
   completed_at?: string | null;

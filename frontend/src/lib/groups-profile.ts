@@ -18,6 +18,7 @@
 
 import { apiUrl } from "@/lib/api-client";
 import { get, send } from "@/lib/http";
+import { firstString, rows } from "@/lib/api-envelope";
 import type { GroupGoal, GroupLink, GroupProfile } from "./groups-profile-model";
 
 export * from "./groups-profile-model";
@@ -71,8 +72,8 @@ export async function fetchGroupLinks(room: string): Promise<GroupLinkList> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/links`);
   return {
     room: typeof d?.room === "string" ? d.room : room,
-    links: Array.isArray(d?.links) ? (d.links as GroupLink[]) : [],
-    count: typeof d?.count === "number" ? d.count : Array.isArray(d?.links) ? d.links.length : 0,
+    links: rows(d, ["links"]) as unknown as GroupLink[],
+    count: typeof d?.count === "number" ? d.count : rows(d, ["links"]).length,
     valid_types: Array.isArray(d?.valid_types) ? (d.valid_types as string[]) : [],
   };
 }
@@ -101,7 +102,13 @@ export async function reorderGroupLinks(room: string, linkIds: string[]): Promis
 
 export async function fetchGroupGoals(room: string): Promise<GroupGoal[]> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/goals`);
-  return (d.goals as GroupGoal[]) ?? [];
+  // The Rust route returns {data:[...]} with id/state; older builds used
+  // {goals:[...]} with goal_id/status. Normalize both into the UI shape.
+  return rows(d, ["goals"]).map((g) => ({
+    ...(g as unknown as GroupGoal),
+    goal_id: firstString(g, ["goal_id", "id"]),
+    status: firstString(g, ["status", "state"], "draft"),
+  })) as GroupGoal[];
 }
 
 export async function addGroupGoal(room: string, title: string, description = ""): Promise<GroupGoal> {
@@ -122,7 +129,11 @@ export interface ProjectLink {
 
 export async function fetchGroupProjectLink(room: string): Promise<ProjectLink | null> {
   const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/project-link`);
-  return (d.project_link as ProjectLink | null) ?? null;
+  // Server returns {project_id}; older builds used {project_link:{...}}.
+  const raw = d.project_link ?? d.project_id;
+  if (raw && typeof raw === "object") return raw as ProjectLink;
+  if (typeof raw === "string" && raw) return { project_id: raw };
+  return null;
 }
 
 export async function linkGroupProject(room: string, link: ProjectLink): Promise<ProjectLink> {
@@ -150,7 +161,10 @@ export interface CloneOptions {
  * client has no option that would ask for it.
  */
 export async function cloneGroup(room: string, options: CloneOptions): Promise<GroupProfile> {
-  return (await send(`/groups/${enc(room)}/clone`, "POST", options)) as unknown as GroupProfile;
+  // The route reads `name` (falling back to "<room>-copy"), not `new_name`.
+  // Send both so the requested name is actually honored.
+  const body = { ...options, name: (options as CloneOptions & { new_name?: string }).new_name };
+  return (await send(`/groups/${enc(room)}/clone`, "POST", body)) as unknown as GroupProfile;
 }
 
 // ── Pinning ────────────────────────────────────────────────────────────────

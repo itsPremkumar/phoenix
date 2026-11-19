@@ -141,6 +141,8 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
 
 export interface LiveSubagent {
   id: string;
+  // Backend cancel/result routes look up by name, not by the msub_* id.
+  name: string;
   role: string;
   objective: string;
   status: string;
@@ -169,6 +171,7 @@ function toLiveSubagent(s: Record<string, unknown>, i: number): LiveSubagent {
       : null;
   return {
     id: String(pick(s, ["id", "subagent_id"], `subagent-${i}`)),
+    name: String(pick(s, ["name"], "")),
     role: String(pick(contract ?? s, ["role"], "")),
     objective: String(pick(contract ?? s, ["objective", "task"], "")),
     status: String(pick(s, ["status", "state"], "unknown")),
