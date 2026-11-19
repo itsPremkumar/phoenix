@@ -9,10 +9,14 @@ export interface CustomAgent {
 }
 
 function toAgent(a: Record<string, unknown>): CustomAgent {
+  // Built-in roles arrive with `id`/`role` instead of `name`. Without this
+  // fallback every role maps to an empty name, and the Agents grid renders
+  // duplicate React keys (plus nameless cards).
+  const name = String(pick(a, ["name", "id", "role"], ""));
   return {
-    name: String(pick(a, ["name"], "")),
-    display_name: String(pick(a, ["display_name", "displayName"], "")) || String(pick(a, ["name"], "")),
-    description: String(pick(a, ["description"], "")),
+    name,
+    display_name: String(pick(a, ["display_name", "displayName"], "")) || name,
+    description: String(pick(a, ["description", "instruction"], "")),
     model: String(pick(a, ["model"], "")),
     soul: String(pick(a, ["soul"], "")),
   };

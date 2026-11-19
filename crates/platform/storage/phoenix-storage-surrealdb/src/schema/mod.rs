@@ -4261,7 +4261,10 @@ pub const UNIFICATION_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS operator_pref SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE operator_pref TYPE string;
     DEFINE FIELD IF NOT EXISTS namespace  ON TABLE operator_pref TYPE string;
-    DEFINE FIELD IF NOT EXISTS payload    ON TABLE operator_pref TYPE object;
+    // Operator preferences are arbitrary JSON maps written by the UI; a strict
+    // `TYPE object` rejects every nested key (e.g. payload.mode). OVERWRITE so
+    // databases created by older builds are widened on the next startup too.
+    DEFINE FIELD OVERWRITE payload    ON TABLE operator_pref TYPE object FLEXIBLE DEFAULT {};
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE operator_pref TYPE datetime DEFAULT time::now();
     DEFINE INDEX IF NOT EXISTS operator_pref_unique_idx ON TABLE operator_pref FIELDS owner_id, namespace UNIQUE;
 

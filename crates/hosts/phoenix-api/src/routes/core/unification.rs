@@ -79,7 +79,10 @@ async fn get_preference(
     let owner = owner_of(&principal);
     match repo(&state).get_operator_pref(&owner, &namespace).await {
         Ok(Some(item)) => Json(json!({ "ok": true, "data": item })).into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "preference namespace not found"),
+        // A missing preference is the normal case on a fresh install (the UI
+        // probes many namespaces at startup). Return a successful null result
+        // instead of a 404 so the client does not log spurious API errors.
+        Ok(None) => Json(json!({ "ok": true, "data": null })).into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
 }

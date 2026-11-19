@@ -158,7 +158,7 @@ impl UsageRepository for SurrealUsageRepository {
              math::sum(tokens_in) AS input_tokens, math::sum(tokens_out) AS output_tokens, \
              math::sum(cost_micros) AS cost_micros FROM usage_record \
              WHERE owner_id = $owner{day_period} \
-             GROUP BY time::format(created_at, '%Y-%m-%d') ORDER BY day ASC;"
+             GROUP BY day ORDER BY day ASC;"
         );
         let by_day = self
             .core

@@ -107,8 +107,11 @@ async fn recent_run_events(
     let repository = run_repository(state, principal);
     let latest = repository.latest_event_seq(run_id).await?;
     let limit = limit.clamp(1, 10_000);
+    // `list_events_after` rejects negative cursors. A run with no events or a
+    // legacy negative seq must still yield an empty history, not a 500.
+    let after = latest.saturating_sub(limit as i64).max(0);
     repository
-        .list_events_after(run_id, latest.saturating_sub(limit as i64), limit)
+        .list_events_after(run_id, after, limit)
         .await
 }
 

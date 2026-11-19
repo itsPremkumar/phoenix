@@ -123,7 +123,15 @@ impl ModelRouter {
                 }
             };
             let mut attempt = request.clone();
-            attempt.model = asked_model;
+            // `asked_model` may be a configured model id (e.g. `nemotron`)
+            // rather than the provider's model string. The primary path does
+            // this through `desc.upstream_model` in `try_model`; do the same
+            // here or the provider receives the bare alias and rejects it.
+            attempt.model = self
+                .registry
+                .get(&asked_model)
+                .map(|desc| desc.upstream_model.clone())
+                .unwrap_or_else(|| asked_model.clone());
             match adapter.complete(&attempt).await {
                 Ok(response) => return Ok(response),
                 Err(error) => {
