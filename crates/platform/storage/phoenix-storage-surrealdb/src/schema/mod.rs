@@ -1980,6 +1980,9 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS bot_routine_owner_name ON TABLE bot_routine FIELDS owner_id, bot_name, name UNIQUE;
     DEFINE TABLE IF NOT EXISTS managed_subagent SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE managed_subagent TYPE string;
+    // The typed repository upserts the stable msub_* id into this column;
+    // without it the SCHEMAFULL table rejects every subagent spawn.
+    DEFINE FIELD IF NOT EXISTS subagent_id ON TABLE managed_subagent TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE managed_subagent TYPE string;
     DEFINE FIELD IF NOT EXISTS id ON TABLE managed_subagent TYPE string;
     DEFINE FIELD IF NOT EXISTS name ON TABLE managed_subagent TYPE string;

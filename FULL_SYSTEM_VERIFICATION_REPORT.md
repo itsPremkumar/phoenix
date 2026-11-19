@@ -62,6 +62,33 @@ Companies, Board, Messages, Usage, Settings, Agents) render without crashing.
    `instruction` for `description`. Verified: 7 uniquely named cards, zero
    console errors.
 
+## 3b. Feature-slice audit (3 parallel agents) + fixes — commit `cde22e6`
+
+Three research agents audited every feature slice (bots/agents/subagents/swarm/
+superagent/workforce/fleet/orchestrator; kanban/projects/company/messages/
+skills/files; proactive/memory/recipes/harness/APEX/notifications/usage/
+settings/system) against frontend clients, backend routes and storage. Findings
+and fixes:
+
+| # | Bug | Impact | Fix |
+|---|-----|--------|-----|
+| 1 | Subagent spawn sent `objective` only; backend requires `name` | "Start a helper" always 400 | UI sends derived `name` |
+| 2 | Subagent cancel/result used `s.id` (`msub_*`); backend looks up by `name` | Both buttons 404 | UI passes `s.name \|\| s.id` |
+| 3 | New-agent with empty "soul" omitted the field | Create agent 400 | Always send `soul: ""` |
+| 4 | Bot Forge template ignored backend-side | Template selection had no effect | `CreateBotRequest.template` forwarded to `ForgeRequest` |
+| 5 | Skills toggle ignored `enabled`; UI replaced row with partial response | Toggle reset on reload, row corrupted | backend register/remove + return full shape; UI patches local field |
+| 6 | Reactions sent `{actor, emoji}`; route requires `{reaction, bot_name}` | Every reaction 422 | UI sends backend shape |
+| 7 | Notification prefs PATCH sent flat object; route requires `{preferences:{…}}` | Every toggle 422 | UI sends nested shape; GET maps rows → UI shape; `unread_only` casing |
+| 8 | Dashboard read `/console/usage` (totals only) | Daily/per-model charts always empty | Read `/usage/dashboard` (daily[]/models[]) |
+| 9 | Model-cache wrote String/Null into `TYPE object` payload | Catalog cache set/delete failed | Wrap in `{value: …}` / `{}` |
+| 10 | Harness compat reads Unavailable | Harness Lab Runs panel 500 on mount | Return empty (no typed repo wired) |
+
+Lower-priority items recorded but not changing behavior: several `key={i}` lists,
+index keys in Workflows, harness status/bundle contract mismatch (panels render
+"not reported"), and the latent 167 facade stubs. Slices verified **correctly
+wired**: kanban, projects, company/war-room, messages (except #6), files,
+proactive, memory, workflows, APEX, system/vitals/integration/supervisor.
+
 ## 4. API audit results
 
 1,271 GET probes: 380×200, 1×201, 85×400 (invalid placeholder IDs/params —
