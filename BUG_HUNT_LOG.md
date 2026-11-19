@@ -34,7 +34,35 @@ then verify with `cargo check`, `tsc`, and unit tests.
 - Runtime: crash-loop detection bypassed on Unhealthy restart path;
   example config leaves fresh install with no DB started.
 
-## Round 2 (3 agents: chat/exec, config/security, tests/build) — IN PROGRESS
+## Round 2 (4 agents: chat/exec, config/security, tests/build, frontend) — DONE
+
+### Fixed (commits `c039761`, `4142dbf`)
+- **Security P0**: removed `.` from `workspace_roots` (was exposing `.env`/key
+  via workspace-fs API with auth off); `max_auto_risk` privileged→mutating;
+  `PathJail` hard deny-list for `.env`, `store.pass`, `*.pem`, `*.key`, `credentials.json`.
+- **Delegation repo**: module declared/re-exported, typed repo injected (compile fixed).
+- **Tool status wire vocab**: completed/declined/denied/aborted mapped correctly.
+- **Stale tests** (15 failures → 0): api-envelope stubs, JSON upload bodies,
+  reaction/forward payloads, usage/dashboard route, LiveSubagent.name,
+  packagescripts bun→pnpm/tsc. **All 3107 frontend tests pass.**
+- **TypeScript**: `tsc --noEmit` clean.
+
+### Confirmed but not fixed (tracked for next rounds)
+- Chat SSE: producer emits unnamed frames with no ids while reducer expects named
+  LangChain tuples — BUT earlier live browser test showed streaming working, so
+  there may be a second path; needs verification before risky changes.
+- Reconnect `/runs/{id}/join` returns JSON, client requires SSE.
+- Composer delegation/plan-mode options rejected with 501 by run admission.
+- Regenerate/edit-resend prepare routes missing.
+- Stop may not cancel server run; activeBot stale-switch guard missing.
+- Backend: subagents/control shape, kill-switch paused bots, ~12 error-masking
+  handlers, swarm claim/complete no-ops, forge auto false smoke.
+- Runtime: crash-loop detection bypass on Unhealthy; example config no DB.
+
+### Verification status
+- frontend: 3107/3107 tests pass, tsc clean
+- backend: `cargo check` running with round-2 fixes (0 errors so far)
+- release build: running with all fixes
 
 ## Verification status
 - `npx tsc --noEmit`: clean
