@@ -70,7 +70,7 @@ async fn list_files(State(state): State<AppState>) -> Response {
         &state.config.brain.core_files,
         &state.config.brain.contextual_files,
     );
-    let known = state.store.list_brain_files().await.unwrap_or_default();
+    let known = match state.store.list_brain_files().await { Ok(rows) => rows, Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) } };
     let files: Vec<serde_json::Value> = context
         .files
         .iter()

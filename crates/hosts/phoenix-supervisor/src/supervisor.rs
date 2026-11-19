@@ -362,6 +362,20 @@ impl Supervisor {
                             starts: self.journal.total_starts,
                         };
                     }
+                    // A server that stays up but keeps failing health probes
+                    // must be subject to the same crash-loop bound as one that
+                    // exits; otherwise it restarts forever.
+                    if let Some(crash_loop) = self.journal.detect_crash_loop(
+                        chrono::Utc::now(),
+                        self.config.service.max_restarts,
+                        self.config.service.restart_window_seconds,
+                    ) {
+                        tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
+                        return SupervisorOutcome::CrashLoop {
+                            crash_loop,
+                            starts: self.journal.total_starts,
+                        };
+                    }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
                 WatchEvent::Exited(exit) => {

@@ -189,7 +189,7 @@ pub(crate) async fn list_company_docs(
             docs.push(doc);
         }
     }
-    let legacy = state.store.list_companies(500).await.unwrap_or_default();
+    let legacy = state.store.list_companies(500).await.map_err(|error| fail(StatusCode::SERVICE_UNAVAILABLE, format!("The legacy company store could not be read: {error}")))?;
     for row in legacy {
         let belongs_to_owner = row.owner_id.as_deref() == Some(owner)
             || (owner == "local-user" && row.owner_id.as_deref().is_none_or(str::is_empty));
@@ -526,9 +526,14 @@ pub(crate) async fn load_company(
     }
     let row = match state.store.company_by_slug(key).await {
         Ok(Some(row)) => Some(row),
-        Ok(None) | Err(_) => {
-            let rows = state.store.list_companies(500).await.unwrap_or_default();
+        Ok(None) => {
+            let rows = state.store.list_companies(500).await.map_err(|error| {
+                fail(StatusCode::SERVICE_UNAVAILABLE, format!("The legacy company store could not be read: {error}"))
+            })?;
             rows.into_iter().find(|row| row.id == key)
+        }
+        Err(error) => {
+            return Err(fail(StatusCode::SERVICE_UNAVAILABLE, format!("The company store could not be read: {error}")));
         }
     };
     let Some(row) = row else {

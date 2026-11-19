@@ -138,14 +138,22 @@ pub struct ProposalsQuery {
 
 async fn list_skills(State(state): State<AppState>) -> Response {
     let discovered = discover(&state);
-    let installed = state.skills().list_skills().await.unwrap_or_default();
-    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
-    let usage = state.skills().list_skill_usage().await.unwrap_or_default();
-    let pinned = state
-        .skills()
-        .list_pinned_skills()
-        .await
-        .unwrap_or_default();
+    let installed = match state.skills().list_skills()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
+    let tiers = match state.skills().list_skill_tiers()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
+    let usage = match state.skills().list_skill_usage()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
+    let pinned = match state.skills().list_pinned_skills().await {
+        Ok(rows) => rows,
+        Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+    };
 
     let mut data: Vec<Value> = Vec::new();
     for skill in &discovered {
@@ -249,7 +257,10 @@ async fn update_skill(
     // the field (which used to reset the toggle on the next reload).
     let mut enabled = false;
     if let Some(requested) = body.get("enabled").and_then(Value::as_bool) {
-        let installed = state.skills().list_skills().await.unwrap_or_default();
+        let installed = match state.skills().list_skills()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
         let is_installed = installed.iter().any(|row| row.name == skill_name);
         let result = if requested && !is_installed {
             let path = discovered
@@ -310,7 +321,10 @@ async fn reload(State(state): State<AppState>, principal: crate::Principal) -> R
 }
 
 async fn curator_status(State(state): State<AppState>) -> Response {
-    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
+    let tiers = match state.skills().list_skill_tiers()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     let log = state
         .skills()
         .list_skill_curator_log(50)
@@ -325,8 +339,14 @@ async fn curator_status(State(state): State<AppState>) -> Response {
 
 async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let discovered = discover(&state);
-    let installed = state.skills().list_skills().await.unwrap_or_default();
-    let usage = state.skills().list_skill_usage().await.unwrap_or_default();
+    let installed = match state.skills().list_skills()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
+    let usage = match state.skills().list_skill_usage()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     let mut names: Vec<String> = discovered
         .iter()
         .filter(|skill| skill.source != phoenix_skills::SkillSource::Bundled)
@@ -563,8 +583,14 @@ async fn retrieve(
         }
     }
     let discovered = discover(&state);
-    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
-    let installed = state.skills().list_skills().await.unwrap_or_default();
+    let tiers = match state.skills().list_skill_tiers()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
+    let installed = match state.skills().list_skills()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     for skill in &discovered {
         if data.len() >= limit {
             break;
@@ -625,12 +651,18 @@ async fn retrieve(
 }
 
 async fn list_tiers(State(state): State<AppState>) -> Response {
-    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
+    let tiers = match state.skills().list_skill_tiers()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     Json(json!({"data": tiers.iter().map(tier_json).collect::<Vec<_>>()})).into_response()
 }
 
 async fn quarantined_tiers(State(state): State<AppState>) -> Response {
-    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
+    let tiers = match state.skills().list_skill_tiers()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     let data = tiers
         .iter()
         .filter(|entry| entry.tier == SkillTier::Quarantined.as_str())
@@ -674,7 +706,10 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
 }
 
 async fn usage(State(state): State<AppState>) -> Response {
-    let usage = state.skills().list_skill_usage().await.unwrap_or_default();
+    let usage = match state.skills().list_skill_usage()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     Json(json!({
         "data": usage.iter().map(|entry| json!({
             "skill_name": entry.skill_name,
@@ -686,7 +721,10 @@ async fn usage(State(state): State<AppState>) -> Response {
 }
 
 async fn list_custom(State(state): State<AppState>) -> Response {
-    let installed = state.skills().list_skills().await.unwrap_or_default();
+    let installed = match state.skills().list_skills()().await {
+            Ok(rows) => rows,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()) }
+        };
     let data = installed
         .iter()
         .map(|row| {

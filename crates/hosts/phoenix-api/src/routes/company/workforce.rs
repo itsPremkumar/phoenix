@@ -1640,18 +1640,16 @@ async fn bot_events(
     Query(query): Query<BotEventsFilterQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let bots = state
-        .store
-        .list_bots(None, None, 1000)
-        .await
-        .unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 1000).await {
+        Ok(bots) => bots,
+        Err(error) => return phoenix_error(error),
+    };
     let mut events = Vec::new();
     for bot in &bots {
-        let bot_events = state
-            .store
-            .bot_events(&bot.id, limit)
-            .await
-            .unwrap_or_default();
+        let bot_events = match state.store.bot_events(&bot.id, limit).await {
+            Ok(events) => events,
+            Err(error) => return phoenix_error(error),
+        };
         events.extend(bot_events);
     }
     events.sort_by(|left, right| right.created_at.cmp(&left.created_at));
@@ -1755,11 +1753,10 @@ async fn bot_health_overview(State(state): State<AppState>) -> Response {
     .into_response()
 }
 async fn bot_organization_chart(State(state): State<AppState>) -> Response {
-    let bots = state
-        .store
-        .list_bots(None, None, 1000)
-        .await
-        .unwrap_or_default();
+    let bots = match state.store.list_bots(None, None, 1000).await {
+        Ok(bots) => bots,
+        Err(error) => return phoenix_error(error),
+    };
     let mut by_department: std::collections::BTreeMap<String, Vec<Value>> =
         std::collections::BTreeMap::new();
     for bot in &bots {
@@ -3751,7 +3748,7 @@ async fn swarm_task_complete(
 }
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
-    let subagents = state.managed_subagents().list().await.unwrap_or_default();
+    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()), };
     Json(json!({
         "data": subagents.iter().map(subagent_json).collect::<Vec<_>>()
     }))
@@ -3845,7 +3842,7 @@ async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>)
 }
 
 async fn subagent_control(State(state): State<AppState>) -> Response {
-    let subagents = state.managed_subagents().list().await.unwrap_or_default();
+    let subagents = match state.managed_subagents().list().await { Ok(subagents) => subagents, Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()), };
     let active = subagents.iter().filter(|s| s.state == "active").count();
     Json(json!({
         "subagents": subagents.len(),

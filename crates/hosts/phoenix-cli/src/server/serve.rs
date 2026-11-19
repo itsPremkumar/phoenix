@@ -27,6 +27,15 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if config.database.engine != DatabaseEngine::Surreal {
         return Err("Phoenix's runtime requires database.engine = \"surreal\"; the SQLite fallback has been removed".into());
     }
+    // The managed sidecar clears `database.surreal.path` once it starts; keep
+    // the real data directory for the Vitals disk probe below.
+    let surreal_data_path = config
+        .database
+        .surreal
+        .path
+        .as_deref()
+        .filter(|path| !path.trim().is_empty())
+        .map(std::path::PathBuf::from);
     let _surreal_sidecar = super::surreal_sidecar::start(&mut config)?;
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
@@ -138,10 +147,8 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         run_repository.clone(),
     )));
     host_plugins.push(Arc::new(phoenix_decisions::DecisionsPlugin::new()));
-    let watched_path = std::path::Path::new(&config.database.url)
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(std::path::Path::to_path_buf)
+    let watched_path = surreal_data_path
+        .or_else(|| config.security.workspace_roots.first().cloned())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     host_plugins.push(Arc::new(phoenix_vitals::VitalsPlugin::new(
         phoenix_api::auth::build_policy(&config)?,
@@ -1364,6 +1371,10 @@ fn build_automation_executor_with_repositories(
     executor
 }
 
+// A worker that survives this long has recovered; the next failure starts at
+// the base delay instead of inheriting an old backoff streak.
+const SUPERVISED_STABLE_RUNTIME: Duration = Duration::from_secs(30);
+
 fn spawn_supervised<F>(
     name: &'static str,
     shutdown: tokio_util::sync::CancellationToken,
@@ -1378,7 +1389,16 @@ where
             if shutdown.is_cancelled() {
                 break;
             }
+            let started_at = std::time::Instant::now();
             let result = std::panic::AssertUnwindSafe(worker()).catch_unwind().await;
+            // A clean shutdown makes the worker return Ok; don't log a false
+            // restart or bump the failure counter on the way out.
+            if shutdown.is_cancelled() {
+                break;
+            }
+            if started_at.elapsed() >= SUPERVISED_STABLE_RUNTIME {
+                attempt = 0;
+            }
             attempt = attempt.saturating_add(1);
             if result.is_ok() {
                 tracing::error!(

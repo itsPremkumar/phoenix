@@ -42,7 +42,7 @@ async fn self_status(
                     );
                 }
             };
-            let recent = repository.recent_scorecards(5).await.unwrap_or_default();
+            let recent = match repository.recent_scorecards(5).await { Ok(recent) => recent, Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()); } };
             (efficacy, recent)
         }
         None => (
@@ -64,7 +64,10 @@ async fn self_status(
         .unwrap_or(serde_json::Value::Null);
 
     let pending_proposals = if state.memory_plugin_available {
-        state.memory.pending_proposals().await.unwrap_or_default()
+        match state.memory.pending_proposals().await {
+            Ok(proposals) => proposals,
+            Err(error) => { return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()); }
+        }
     } else {
         Vec::new()
     };

@@ -1479,11 +1479,11 @@ async fn bot_inbox(
         .await
     {
         Ok(rows) => rows,
-        Err(_) => Vec::new(),
+        Err(error) => return phoenix_error(error),
     };
     let unread = match state.bots().bot_inbox_unread_count(&bot.id).await {
         Ok(count) => count,
-        Err(_) => 0,
+        Err(error) => return phoenix_error(error),
     };
     let msg_list: Vec<Value> = rows.iter().map(message_json).collect();
     Json(json!({

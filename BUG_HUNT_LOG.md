@@ -34,6 +34,31 @@ then verify with `cargo check`, `tsc`, and unit tests.
 - Runtime: crash-loop detection bypassed on Unhealthy restart path;
   example config leaves fresh install with no DB started.
 
+## Round 3 (3 agents: error-masking, runtime/watchdog, SSE) — IN PROGRESS
+
+### Applied (pending commit + check)
+- 12 backend handlers no longer mask storage errors with unwrap_or_default:
+  subagents list/control, bot events, org chart, bot inbox, skills (4 reads),
+  self-status (2 reads), companies (2 reads), brain files. Storage failures
+  now surface as 500/503 instead of fake empty data.
+- Supervisor: Unhealthy restart path now applies crash-loop detection.
+- spawn_supervised: backoff resets after 30s stable runtime; no false restart
+  log on clean shutdown.
+- phoenix.toml.example: endpoint unset by default (managed sidecar starts DB).
+- Vitals watched_path now uses the Surreal data path / workspace root instead
+  of the dead SQLite `database.url`.
+
+### SSE investigation CONCLUSION (important — do NOT "fix")
+- Streaming is WORKING. The Rust producer emits unnamed `AgentStreamEvent`
+  frames, but `main.tsx:15` installs a browser relay (`phoenix/client.ts` →
+  `phoenix/rules.ts` → `phoenix/sse.ts translateRunStream`) that translates them
+  into the named/id'd LangChain frames the reducer expects. A live browser
+  test earlier confirmed text deltas, tool calls and final answer render.
+- Changing `stream_message` or `sse-reducer.ts` to "fix" the raw mismatch
+  would BREAK the working SPA. Latent gaps: non-SPA HTTP clients see the raw
+  format; subagent task panels never get custom events; no Content-Location
+  header for pre-first-frame drops; O(n²) text snapshots.
+
 ## Round 2 (4 agents: chat/exec, config/security, tests/build, frontend) — DONE
 
 ### Fixed (commits `c039761`, `4142dbf`)
