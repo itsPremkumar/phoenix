@@ -359,8 +359,8 @@ function SentinelPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                   </tr>
                 </thead>
                 <tbody>
-                  {[...reports.reports].reverse().map((entry) => (
-                    <React.Fragment key={entry.recorded_at}>
+                  {[...reports.reports].reverse().map((entry, index) => (
+                    <React.Fragment key={`${entry.recorded_at || "report"}-${index}`}>
                     <tr className="border-t border-border/60 align-top">
                       <td className="py-1.5 pr-3">{entry.recorded_at}</td>
                       <td className="py-1.5 pr-3">

@@ -353,8 +353,8 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
         <EmptyState title="No behaviour traces recorded" hint={data.note} />
       ) : (
         <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
-          {data.traces.map((trace) => (
-            <div key={trace.event_id ?? `${trace.seq}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
+          {data.traces.map((trace, index) => (
+            <div key={`${trace.event_id ?? trace.seq ?? "t"}-${index}`} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
               <div className="flex items-center gap-2 flex-wrap text-[10px]">
                 <Badge tone={(trace.severity === "error" || trace.severity === "fatal") ? "red" : "gray"}>{trace.severity ?? "not reported"}</Badge>
                 <span className="font-mono">{trace.event_type ?? "unknown"}</span>

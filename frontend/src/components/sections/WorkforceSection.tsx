@@ -1955,8 +1955,8 @@ function WarRoomTab(props: {
               <p className="text-xs text-muted-foreground">No recent events recorded for this project.</p>
             ) : (
               <div className="max-h-60 overflow-y-auto space-y-1 font-mono text-[11px]">
-                {warRoom.data.events.slice(-15).reverse().map((ev) => (
-                  <div key={ev.event_id || ev.seq} className="p-1.5 rounded bg-muted/30 flex items-start gap-2">
+                {warRoom.data.events.slice(-15).reverse().map((ev, index) => (
+                  <div key={`${ev.event_id ?? "evt"}-${ev.seq ?? index}`} className="p-1.5 rounded bg-muted/30 flex items-start gap-2">
                     <span className="text-muted-foreground">#{ev.seq}</span>
                     <span className="font-semibold text-primary">{ev.type}</span>
                     <span className="text-muted-foreground">by @{ev.actor}</span>

@@ -267,14 +267,14 @@ export function BotRoutinesPanel({
               </tr>
             </thead>
             <tbody>
-              {rows.map((routine) => {
+              {rows.map((routine, index) => {
                 const task = routine.task;
                 const taskId = task?.id ?? null;
                 const paused = task?.status === "paused";
                 const rowKey = routine.name;
                 const line = routineScheduleLine(routine);
                 return (
-                  <tr key={rowKey || `unnamed-${rows.indexOf(routine)}`} className="border-b border-border/30 last:border-0">
+                  <tr key={rowKey || `unnamed-${index}`} className="border-b border-border/30 last:border-0">
                     <td className="py-2 pr-3 align-top">
                       <p className="font-mono">{routine.name || "(unnamed)"}</p>
                       {routine.action && (

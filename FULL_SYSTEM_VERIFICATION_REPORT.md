@@ -104,11 +104,40 @@ These stubs (167 total) predate the merge — they were already present in the
 pre-optimization tree — and are unimplemented features, not regressions. They
 are intentionally NOT masked with fake empty 200 responses.
 
+## 4b. Demo-data seeding + UI render verification (commits `5d25b2e`, `85bbad4`)
+
+Seeded through the **real API** (`.tmp/seed_demo.ps1`) so both write and read
+paths were exercised, then drove the browser to each view:
+
+| Feature | Seed API result | UI verification |
+|---------|----------------|-----------------|
+| Projects | 3 × 201 | Projects view lists all 3 by name ✅ |
+| Kanban cards | 3 × 201 | Board shows "7 cards", projects + bots in filters ✅ |
+| Groups + messages | 2 rooms + 3 msgs × 201 | Messages shows "2 Groups", launch-crew room + messages ✅ |
+| Company | 201 | `/api/companies` has 2; workspace-plugin seed added 2 rich companies (6 bots/3 projects/9 cards/6 rooms each); Companies view lists both ✅ |
+| Bots | 2 × 201 | Bots badge "3", forge results ok=true ✅ |
+| Subagents | 3 × 201 after schema fix | Subagents view shows "Running now (3)" ✅ |
+| Custom agent | 201 | Agents badge "3" ✅ |
+| Notifications | 3 × test endpoint | Notification records persisted ✅ |
+| Skills | 16 functional docs | preserved, toggle fix in source ✅ |
+
+Additional bugs found and fixed during seeding:
+- **Subagent spawn 500** — `managed_subagent` SCHEMAFULL table had no
+  `subagent_id` field although the typed repository writes it. Added the field
+  to `schema/mod.rs` (+ live `DEFINE FIELD OVERWRITE`), spawn now returns 201.
+- **Companies view "No companies yet"** — the Company Workspace plugin keeps
+  its own company list, separate from `/api/companies`. Seeded it via the
+  plugin's `/companies/seed` endpoint; view now lists both companies.
+- **Subagents "no channel values" error** — frontend expected `{values:{…}}`
+  but `/threads/{id}/state` returns `{data:[{key,value}]}`. Parser now accepts
+  both shapes; error gone.
+
 ## 5. Verification gate
 
-- `cargo check --workspace -j 1`: clean (0 errors).
-- Release rebuild with the 6 fixes: in progress at time of writing;
-  will be re-verified with doctor/health/UI/API probes before sign-off.
+- `cargo check --workspace -j 1` (after ALL fixes): **PASS — 0 errors,
+  CHECK_EXIT 0, Finished in 20m24s**.
+- Release rebuild with all fixes: in progress; will be re-verified with
+  doctor/health/UI/API probes before sign-off.
 
 ## 6. Honest status
 
