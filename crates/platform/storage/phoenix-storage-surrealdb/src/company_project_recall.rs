@@ -720,9 +720,9 @@ impl CompanyProjectGraphStore {
                          }; \
                          RELATE $new_id->graph_entity_uncertain->$target SET \
                              owner_id = $owner, \
-                             score = $score, \
+                             similarity = $score, \
                              reason = 'er_ambiguous_match', \
-                             created_at = time::now(); \
+                             at = time::now(); \
                          COMMIT TRANSACTION;",
                         vec![
                             ("new_id", value(new_id)),

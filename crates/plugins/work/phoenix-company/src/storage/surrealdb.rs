@@ -81,6 +81,9 @@ impl SurrealCompanyStore {
     }
 
     pub async fn ensure_seed_companies(&self) -> Result<()> {
+        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
+            return Ok(());
+        }
         self.hydrate().await?;
         let mut list = self.companies.write().await;
         if list.is_empty() {

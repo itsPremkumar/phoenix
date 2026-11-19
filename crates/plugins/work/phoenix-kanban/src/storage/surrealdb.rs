@@ -80,6 +80,9 @@ impl SurrealKanbanStore {
     }
 
     async fn ensure_seed_cards(&self, board_id: &str) -> Result<()> {
+        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
+            return Ok(());
+        }
         self.migrate_legacy_cards().await?;
         if board_id != DEFAULT_BOARD {
             return Ok(());

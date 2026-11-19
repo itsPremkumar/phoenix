@@ -129,12 +129,10 @@ export function workspaceViewUrl(
 export const WORKSPACE_VIEW_PARAMS: Readonly<
   Partial<Record<WorkspaceView, readonly string[]>>
 > = {
-  projects: ["project", "tab"],
-  kanban: ["project", "card"],
+  projects: ["project"],
+  kanban: ["project"],
   company: ["company", "panel"],
-  messages: ["room", "thread"],
-  bots: ["bot"],
-  "run-inspector": ["run"],
+  messages: ["room"],
 };
 
 /** The parameters `view` keeps when it is written to the URL. */

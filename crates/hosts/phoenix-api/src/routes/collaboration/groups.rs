@@ -326,6 +326,9 @@ pub struct ActivityQuery {
 }
 
 async fn ensure_seed_groups(state: &AppState) {
+    if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
+        return;
+    }
     if let Ok(Some(src)) = state.groups().get_group_by_name("merge-src").await {
         let members = state
             .groups()

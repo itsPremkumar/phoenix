@@ -905,7 +905,11 @@ impl SurrealUnificationRepository {
             .query("SELECT kind, target_id, event_name, at FROM unification_audit ORDER BY at DESC LIMIT 100;")
             .await
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let rows: Vec<serde_json::Value> = resp.take(0).unwrap_or_default();
+        let rows: Vec<serde_json::Value> = resp
+            .check()
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?
+            .take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         Ok(rows)
     }
 }

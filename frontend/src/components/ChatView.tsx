@@ -4933,7 +4933,9 @@ export default function ChatView({
         onClose={() => setInspectedBot(null)}
         onChat={handleChatWithBot}
         onProjectCreated={async (projectId) => {
-          setView("projects");
+          // Open the project that was just created instead of dropping the
+          // operator on an unselected list where they must hunt for it.
+          setView("projects", { project: projectId });
           try {
             setProjects(await listProjects());
           } catch (error) {

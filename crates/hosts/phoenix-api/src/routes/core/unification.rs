@@ -549,6 +549,9 @@ pub async fn seed_phase2_defaults(
     unification: &phoenix_storage_surrealdb::SurrealUnificationRepository,
     owner: &str,
 ) -> usize {
+    if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
+        return 0;
+    }
     let bundled_skills = [
         (
             "coding",

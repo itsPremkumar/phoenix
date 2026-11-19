@@ -4423,9 +4423,9 @@ function DetailsPane(props: {
               Decisions made ({decisions.length})
             </p>
             <div className="space-y-1.5">
-              {decisions.slice(-5).map((d, i) => (
+              {decisions.slice(-5).map((d) => (
                 <div
-                  key={i}
+                  key={d.id || `${d.sender}-${d.at ?? d.content}`}
                   className="rounded-lg border-l-2 border-emerald-500 bg-muted/40 px-2.5 py-1.5"
                 >
                   <p
@@ -4451,9 +4451,9 @@ function DetailsPane(props: {
               Needs attention ({blockers.length})
             </p>
             <div className="space-y-1.5">
-              {blockers.slice(-4).map((b, i) => (
+              {blockers.slice(-4).map((b) => (
                 <div
-                  key={i}
+                  key={b.id || `${b.sender}-${b.at ?? b.content}`}
                   className="rounded-lg border-l-2 border-amber-500 bg-muted/40 px-2.5 py-1.5"
                 >
                   <p className="text-[10px] font-bold text-amber-600">
@@ -4680,9 +4680,9 @@ function DetailsPane(props: {
             <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
               <p className="text-[11px] font-bold">Recent team events</p>
               <div className="space-y-1">
-                {props.events.slice(0, 6).map((e, i) => (
+                {props.events.slice(0, 6).map((e) => (
                   <p
-                    key={i}
+                    key={String(e.event_id ?? e.id ?? `${e.event_type ?? e.type}-${e.at ?? e.summary}`)}
                     className="text-[10px] text-muted-foreground rounded-lg bg-muted/40 px-2 py-1.5"
                   >
                     {String(e.event_type ?? e.type ?? "event")} —{" "}

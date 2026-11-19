@@ -344,6 +344,9 @@ impl SurrealMessagesStore {
     }
 
     pub async fn ensure_seed_rooms(&self) -> Result<()> {
+        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
+            return Ok(());
+        }
         self.migrate_once().await?;
         let groups = self
             .store

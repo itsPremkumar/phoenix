@@ -1445,9 +1445,23 @@ impl Config {
 
     pub fn load_with_options(options: ConfigLoadOptions) -> Result<Self, ConfigError> {
         if options.ignore_user_config {
-            return Ok(Config::default());
+            let mut config = Config::default();
+            // Env-only deployments (containers/systemd) have no TOML file;
+            // the env overrides still have to be applied to the defaults.
+            config.finalize_env_overrides(std::path::Path::new("."))?;
+            return Ok(config);
         }
-        let path = Self::discover_path()?;
+        let path = match Self::discover_path() {
+            Ok(path) => path,
+            Err(ConfigError::NotFound) => {
+                // No config file is legal: every setting can come from the
+                // environment (external SurrealDB endpoint, credentials, ...).
+                let mut config = Config::default();
+                config.finalize_env_overrides(std::path::Path::new("."))?;
+                return Ok(config);
+            }
+            Err(error) => return Err(error),
+        };
         let contents = std::fs::read_to_string(&path).map_err(|e| ConfigError::Io {
             path: path.display().to_string(),
             message: e.to_string(),
@@ -1462,6 +1476,39 @@ impl Config {
             return Err(ConfigError::Validation(errs));
         }
         Ok(config)
+    }
+
+    /// Apply environment overrides, credentials and relative-path resolution.
+    /// Shared by file-based loads and the env-only (no TOML) path so both
+    /// behave identically for external SurrealDB deployments.
+    fn finalize_env_overrides(&mut self, base: &std::path::Path) -> Result<(), ConfigError> {
+        self.database
+            .surreal
+            .apply_env_overrides()
+            .and_then(|()| self.database.surreal.resolve_credentials())
+            .map_err(|message| {
+                ConfigError::Validation(vec![ValidationError {
+                    path: "database.surreal".into(),
+                    message,
+                }])
+            })?;
+        self.database
+            .surreal
+            .resolve_relative_to(base)
+            .map_err(|message| {
+                ConfigError::Validation(vec![ValidationError {
+                    path: "database.surreal.path".into(),
+                    message,
+                }])
+            })?;
+        if let Some(resolved) = self
+            .default_model
+            .as_deref()
+            .and_then(|name| self.resolve_model_id(name))
+        {
+            self.default_model = Some(resolved);
+        }
+        Ok(())
     }
 
     fn from_toml_layers(
@@ -1550,34 +1597,9 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
-        config
-            .database
-            .surreal
-            .apply_env_overrides()
-            .and_then(|()| config.database.surreal.resolve_credentials())
-            .map_err(|message| {
-                ConfigError::Validation(vec![ValidationError {
-                    path: "database.surreal".into(),
-                    message,
-                }])
-            })?;
-        config
-            .database
-            .surreal
-            .resolve_relative_to(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
-            .map_err(|message| {
-                ConfigError::Validation(vec![ValidationError {
-                    path: "database.surreal.path".into(),
-                    message,
-                }])
-            })?;
-        if let Some(resolved) = config
-            .default_model
-            .as_deref()
-            .and_then(|name| config.resolve_model_id(name))
-        {
-            config.default_model = Some(resolved);
-        }
+        config.finalize_env_overrides(
+            path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+        )?;
         Ok(config)
     }
 

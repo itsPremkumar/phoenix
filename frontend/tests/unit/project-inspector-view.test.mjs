@@ -151,7 +151,9 @@ test("the shape badge and filter are rendered on the list", () => {
 test("every project is listed, not only the ones a bot filter selects", () => {
   // The bot filter defaults to "all", and the shape filter defaults to "all" too,
   // so the default view is every project on the installation.
-  assert.match(projectsSection, /useState<"all" \| "crew" \| "solo">\("all"\)/);
+  // The shape filter also offers "empty" (unstaffed projects), which used to
+  // be counted in code but had no chip — the list looked broken with 0/0.
+  assert.match(projectsSection, /useState<"all" \| "crew" \| "solo" \| "empty">\("all"\)/);
   assert.match(projectsSection, /const visibleProjects = projects\.filter/);
   // And the empty state distinguishes "no projects at all" from "your filter
   // matched nothing", which are different situations with different fixes.
