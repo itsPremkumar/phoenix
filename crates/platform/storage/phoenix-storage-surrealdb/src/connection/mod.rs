@@ -212,16 +212,43 @@ impl SurrealEngine {
     pub async fn apply_schema(&self) -> SurrealResult<()> {
         self.migrate_memory_fact_schemafull().await?;
         for statement in schema::all_statements() {
-            self.db
-                .query(statement)
-                .await
-                .map_err(|error| {
-                    SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
-                })?
-                .check()
-                .map_err(|error| {
-                    SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
-                })?;
+            // SurrealDB uses optimistic concurrency: defining schema while
+            // another connection touches the same metadata yields a transient
+            // "Write conflict ... can be retried" error. Retry a few times
+            // with a short backoff instead of crashing startup.
+            let mut last_error = String::new();
+            let mut applied = false;
+            for attempt in 0..6 {
+                let result = self
+                    .db
+                    .query(statement)
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|r| r.check().map_err(|error| error.to_string()));
+                match result {
+                    Ok(_) => {
+                        applied = true;
+                        break;
+                    }
+                    Err(error) => {
+                        last_error = error;
+                        let lower = last_error.to_ascii_lowercase();
+                        let retryable = lower.contains("write conflict")
+                            || lower.contains("transaction conflict")
+                            || lower.contains("can be retried");
+                        if !retryable {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1)))
+                            .await;
+                    }
+                }
+            }
+            if !applied {
+                return Err(SurrealError::Query(format!(
+                    "schema statement failed: {last_error}\n{statement}"
+                )));
+            }
         }
         crate::SurrealGroupGraphRepository::new(self.clone())
             .migrate_legacy_messages()
