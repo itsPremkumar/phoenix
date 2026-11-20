@@ -312,15 +312,21 @@ export function subscribeRoomEvents(
   onEvent: (event: RoomEvent) => void,
   onError?: (event: MessageEvent | Event) => void,
 ): () => void {
-  const source = new EventSource(apiUrl(`/groups/${enc(room)}/events`));
-  source.onmessage = (event: MessageEvent) => {
+  // `/groups/{room}/events` is a JSON list route; the actual SSE stream is
+  // `/groups/{room}/stream` and emits *named* room_event/resync frames. The old
+  // onmessage-only handler never fired.
+  const source = new EventSource(apiUrl(`/groups/${enc(room)}/stream`));
+  source.addEventListener("room_event", (event: Event) => {
     try {
-      onEvent(JSON.parse(event.data) as RoomEvent);
+      onEvent(JSON.parse((event as MessageEvent<string>).data) as RoomEvent);
     } catch {
       // A frame we cannot parse is not an event we can act on; dropping it
       // keeps the stream alive instead of throwing out every later frame.
     }
-  };
+  });
+  source.addEventListener("resync", () =>
+    onEvent({ event: "resync", room_id: room, data: { room } }),
+  );
   source.onerror = (event: Event) => onError?.(event);
   return () => source.close();
 }

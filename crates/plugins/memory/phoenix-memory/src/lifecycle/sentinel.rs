@@ -123,12 +123,16 @@ impl Sentinel {
                     continue;
                 }
                 if let Ok(vector) = embedder.embed(&record.content).await {
-                    if !vector.is_empty() {
-                        let _ = self
+                    if !vector.is_empty()
+                        && self
                             .service
                             .store()
                             .set_memory_record_embedding(&record.id, &vector, current)
-                            .await;
+                            .await
+                            .is_ok()
+                    {
+                        // Only count a rebuild when the write actually succeeded;
+                        // the old code counted a discarded Err as a success.
                         report.vectors_rebuilt += 1;
                     }
                 }

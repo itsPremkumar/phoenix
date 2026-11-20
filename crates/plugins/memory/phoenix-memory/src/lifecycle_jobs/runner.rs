@@ -389,15 +389,19 @@ pub async fn run_owner_pass_with_synthesizer(
     } else {
         workspace.trim()
     };
-    let watermark = LifecycleWatermark {
+    // A two-phase save: first write a watermark marked false, then flip the
+    // in-memory flag and re-write so the durable record reflects the truth.
+    // Previously the stored last_report forever said watermark_saved:false
+    // even after a successful save.
+    let build_watermark = |report: &LifecyclePassReport| LifecycleWatermark {
         owner: owner.to_string(),
         workspace: watermark_key.to_string(),
-        last_pass_at: now_rfc3339,
+        last_pass_at: now_rfc3339.clone(),
         passes_completed: previous_passes.saturating_add(1),
-        last_dispatched_intentions: dispatched_intention_ids,
+        last_dispatched_intentions: dispatched_intention_ids.clone(),
         last_report: report.clone(),
     };
-    if let Ok(payload) = serde_json::to_value(&watermark) {
+    if let Ok(payload) = serde_json::to_value(&build_watermark(&report)) {
         if substrate
             .blackboard_post(
                 owner,
@@ -410,9 +414,20 @@ pub async fn run_owner_pass_with_synthesizer(
             .is_ok()
         {
             report.watermark_saved = true;
+            // Re-write with the finalized report so the durable watermark
+            // agrees with what we return to the caller.
+            if let Ok(final_payload) = serde_json::to_value(&build_watermark(&report)) {
+                let _ = substrate
+                    .blackboard_post(
+                        owner,
+                        LIFECYCLE_WATERMARK_SECTION,
+                        watermark_key,
+                        final_payload,
+                        "lifecycle_runner",
+                    )
+                    .await;
+            }
         }
-    } else {
-        let _ = json!({});
     }
 
     Ok(report)
