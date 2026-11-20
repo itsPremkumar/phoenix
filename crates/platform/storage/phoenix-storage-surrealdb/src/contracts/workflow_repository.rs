@@ -36,6 +36,8 @@ pub trait WorkflowRepository: Send + Sync {
         drift: Option<&str>,
         error: Option<Option<&str>>,
     ) -> Result<bool>;
+    /// Bind a run to a project (persists run.project_id).
+    async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool>;
     async fn append_workflow_run_event(&self, event: &WorkflowRunEventRow) -> Result<i64>;
     async fn list_workflow_run_events(
         &self,

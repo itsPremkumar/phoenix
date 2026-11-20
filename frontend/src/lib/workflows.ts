@@ -164,16 +164,30 @@ function toNumberRecord(v: unknown): Record<string, number> {
 }
 
 function toRun(r: Record<string, unknown>): WorkflowRun {
-  const graphVersion = Number(pick(r, ["graph_version"], 1));
+  // The Rust run_json uses `id` (not run_id), a string `state` (not status),
+  // and `plan_version` (not graph_version). Normalize those aliases here so
+  // every consumer sees one shape; previously run_id was always "" which
+  // collapsed every listed run into a single map entry in the UI.
+  const runId = String(pick(r, ["run_id", "id"], ""));
+  const rawState = r.state;
+  const status = String(
+    pick(r, ["status"], typeof rawState === "string" ? rawState : undefined) ?? "unknown",
+  );
+  const graphVersion = Number(pick(r, ["graph_version", "plan_version"], 1));
+  // Map backend's per-node result map into the node_states view when present.
+  const nodeStates = r.node_states && typeof r.node_states === "object"
+    ? r.node_states
+    : r.results && typeof r.results === "object"
+      ? r.results
+      : undefined;
   return {
-    run_id: String(pick(r, ["run_id"], "")),
+    run_id: runId,
     workflow_id: String(pick(r, ["workflow_id"], "")),
     graph_version: Number.isFinite(graphVersion) ? graphVersion : 1,
-    // The run-start route returns {state: "created"}, not {status: ...}.
-    status: String(pick(r, ["status", "state"], "unknown")),
-    state: r.state && typeof r.state === "object" ? (r.state as Record<string, unknown>) : {},
-    node_states: toStringRecord(r.node_states),
-    active_nodes: toStringArray(r.active_nodes),
+    status,
+    state: rawState && typeof rawState === "object" ? (rawState as Record<string, unknown>) : {},
+    node_states: toStringRecord(nodeStates),
+    active_nodes: toStringArray(pick(r, ["active_nodes"], r.current_node ? [r.current_node] : undefined)),
     completed_nodes: toStringArray(r.completed_nodes),
     failed_nodes: toStringArray(r.failed_nodes),
     waiting_nodes: toStringArray(r.waiting_nodes),

@@ -833,11 +833,13 @@ async fn bind_project(
             return api_error(StatusCode::NOT_FOUND, "project not found");
         }
     }
-    let _ = state
-        .workflows()
-        .update_workflow_run(&run.id, None, None, None, None, None, None, None)
-        .await;
-    Json(json!({"id": run.id, "project_id": project_id})).into_response()
+    // Previously this validated project_id and then wrote all-None fields,
+    // so the binding never persisted despite returning success.
+    match state.workflows().bind_run_project(&run.id, project_id).await {
+        Ok(true) => Json(json!({"id": run.id, "project_id": project_id})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
 }
 
 async fn list_worktrees(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {

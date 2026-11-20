@@ -519,6 +519,11 @@ impl Store {
     }
 
     #[allow(unused_variables)]
+    pub async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {
+        self.repositories.workflows.bind_run_project(id, project_id).await
+    }
+
+    #[allow(unused_variables)]
     pub async fn append_workflow_run_event(
         &self,
         event: &crate::workflow::WorkflowRunEventRow,
@@ -1019,6 +1024,9 @@ impl crate::WorkflowRepository for Store {
                 error,
             )
             .await
+    }
+    async fn bind_run_project(&self, id: &str, project_id: &str) -> phoenix_core::Result<bool> {
+        self.repositories.workflows.bind_run_project(id, project_id).await
     }
     async fn append_workflow_run_event(
         &self,

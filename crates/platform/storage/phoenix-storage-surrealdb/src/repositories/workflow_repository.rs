@@ -332,6 +332,25 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         let rows:Vec<Envelope>=self.engine.query_with("UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id RETURN AFTER;",vec![("payload",value(env.payload)),("state",value(r.state.clone())),("id",value(id.to_owned()))]).await.map_err(Self::storage)?;
         Ok(!rows.is_empty())
     }
+    async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool> {
+        let Some(mut r) = self.get_workflow_run(id).await? else {
+            return Ok(false);
+        };
+        r.project_id = Some(project_id.to_owned());
+        r.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        let wf = r.workflow_id.clone();
+        let created = r.created_at.clone();
+        let version = r.plan_version;
+        let env = Self::envelope(
+            id, &r, Some(wf), None, Some(created), Some(version), None, None,
+            Some(r.state.clone()), None, None, None, None,
+        )?;
+        let rows: Vec<Envelope> = self.engine.query_with(
+            "UPDATE phoenix_workflow_run SET payload = $payload, state = $state WHERE record_id = $id RETURN AFTER;",
+            vec![("payload", value(env.payload)), ("state", value(r.state.clone())), ("id", value(id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
     async fn append_workflow_run_event(&self, e: &WorkflowRunEventRow) -> Result<i64> {
         let env = Self::envelope(
             &e.id,
