@@ -15,7 +15,6 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 anyhow.workspace = true
-hex.workspace = true
 # Pinned to 0.45 exactly as the proven agent-inbox-rs client; these crates are alpha.
 nostr = { version = "=0.45.7", features = ["nip44", "nip59"] }
 nostr-sdk = "=0.45.6"

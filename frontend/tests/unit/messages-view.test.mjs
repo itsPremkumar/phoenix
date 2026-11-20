@@ -432,7 +432,7 @@ test("the chip row and the chip counter offer exactly the same filters", () => {
   // in the first and missing from the second renders label-only, with no
   // number — and a count that was never taken reads exactly like a zero.
   const lists = [
-    ...section.matchAll(/\[\s*"all",\s*"unread",[\s\S]{0,160}?\] as Filter\[\]/g),
+    ...section.matchAll(/\[\s*"all",\s*"unread",[\s\S]{0,320}?\] as Filter\[\]/g),
   ].map((m) => m[0]);
   assert.equal(lists.length, 2, "one list renders the chips, one counts them");
   const ids = (block) => [...block.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]);

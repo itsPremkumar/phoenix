@@ -9135,7 +9135,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "hex",
  "nostr",
  "nostr-sdk",
  "phoenix-core",
