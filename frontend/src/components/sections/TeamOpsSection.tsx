@@ -1549,7 +1549,17 @@ function InboxPanel(props: { threadId: string | null; onError: (m: string) => vo
   }, [props.threadId]);
 
   useEffect(() => {
-    if (who) loadInbox(who);
+    if (!who) return;
+    let live = true;
+    void (async () => {
+      try {
+        const result = await fetchInbox(props.threadId!, who);
+        if (live) setMsgs(result);
+      } catch (e) {
+        if (live) props.onError(errMsg(e));
+      }
+    })();
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [who]);
 

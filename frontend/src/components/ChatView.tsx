@@ -1278,6 +1278,10 @@ export default function ChatView({
       noticeTimerRef.current = null;
     }, 4500);
   };
+  // Clear a pending notice timer on unmount so it cannot setState afterwards.
+  useEffect(() => () => {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+  }, []);
 
   // Gateway connectivity is a changing fact, not a mount-time snapshot. It used
   // to be probed exactly once, inside the mount effect: the offline banner and

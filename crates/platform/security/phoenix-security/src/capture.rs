@@ -28,7 +28,10 @@ pub const SENSITIVE_HEADER_FRAGMENTS: &[&str] = &[
 ];
 
 pub fn is_sensitive_header(name: &str) -> bool {
-    let normalized = name.trim().to_lowercase();
+    // Normalize snake_case to kebab-case so `api_key`, `x_api_key` and
+    // `access_token` match the header/fragment lists (which use dashes).
+    // Otherwise arbitrary credentials echoed into captured logs stay visible.
+    let normalized = name.trim().to_lowercase().replace('_', "-");
     if normalized.is_empty() {
         return false;
     }

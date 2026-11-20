@@ -51,7 +51,18 @@ fn resolve(root: &Path, raw: &str) -> Result<PathBuf, String> {
     {
         return Err("the path may not climb out of the workspace".into());
     }
-    Ok(root.join(candidate))
+    // Canonicalize both sides so an intermediate/final symlink cannot redirect
+    // reads or writes outside the workspace root (the previous check was only
+    // textual and let a planted symlink escape the jail).
+    let canonical_root = std::fs::canonicalize(root)
+        .map_err(|error| format!("could not resolve the workspace root: {error}"))?;
+    let joined = canonical_root.join(candidate);
+    let resolved = std::fs::canonicalize(&joined)
+        .map_err(|_| "the file could not be resolved inside the workspace".to_string())?;
+    if !resolved.starts_with(&canonical_root) {
+        return Err("the path escapes the workspace".into());
+    }
+    Ok(resolved)
 }
 
 async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>) -> Response {
@@ -95,6 +106,12 @@ async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>
 }
 
 async fn edit_lines(State(state): State<AppState>, Json(body): Json<EditRequest>) -> Response {
+    if state.config.security.read_only {
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "this installation is read_only: file writes are refused",
+        );
+    }
     let Some(root) = state.config.security.workspace_roots.first().cloned() else {
         return crate::api_error(
             StatusCode::CONFLICT,

@@ -160,8 +160,11 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
         None => false,
     };
     let mut response = Json(json!({"revoked": revoked})).into_response();
+    // A Secure session cookie can only be cleared by a Secure deletion
+    // cookie; without it browsers ignore the delete and leave a stale cookie.
+    let secure = if state.auth.secure_cookies() { "; Secure" } else { "" };
     let expired = format!(
-        "{}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax",
+        "{}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax{secure}",
         state.auth.cookie_name()
     );
     response

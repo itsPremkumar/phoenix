@@ -174,6 +174,11 @@ async fn require_session(
     if session.revoked_at.is_some() {
         return Err("the stored session was revoked; run `phoenix auth login` again".into());
     }
+    // Mirror the HTTP path: an expired session must not keep authenticating
+    // (and minting tokens) from the CLI.
+    if session.expires_at <= chrono::Utc::now().to_rfc3339() {
+        return Err("the stored session has expired; run `phoenix auth login` again".into());
+    }
     let user = identity
         .get_user(session.user_id)
         .await?

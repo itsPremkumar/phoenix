@@ -350,12 +350,22 @@ async fn record_card(
         record.state.as_str()
     };
     match mutate_with_state(&ledger, RUN, &run_id, Some(next_state), |current| {
-        if !current.get("cards").map(Value::is_array).unwrap_or(false) {
-            current["cards"] = json!([]);
+        // A poisoned/non-object record body made the IndexMut assignment below
+        // panic; handle it explicitly instead of crashing the worker.
+        let Some(obj) = current.as_object_mut() else {
+            return Err(crate::api_error(
+                axum::http::StatusCode::CONFLICT,
+                "the run record body is not an object",
+            ));
+        };
+        if !obj.get("cards").map(Value::is_array).unwrap_or(false) {
+            obj.insert("cards".to_string(), json!([]));
         }
-        current["cards"]
-            .as_array_mut()
-            .expect("array is ensured above")
+        obj.get_mut("cards")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| {
+                crate::api_error(axum::http::StatusCode::CONFLICT, "cards is not an array")
+            })?
             .push(card.clone());
         Ok(())
     })

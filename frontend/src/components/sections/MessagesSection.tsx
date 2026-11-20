@@ -4066,7 +4066,18 @@ function DetailsPane(props: {
   };
 
   useEffect(() => {
-    loadRuns();
+    // Switching rooms quickly must not let an older listRoomRuns response
+    // land after the newer one and show room A's runs in room B's pane.
+    let live = true;
+    setRuns([]);
+    setRunsError(null);
+    if (props.sel.kind === "group") {
+      const room = props.sel.name;
+      listRoomRuns(room)
+        .then((result) => { if (live) setRuns(result); })
+        .catch((e) => { if (live) setRunsError(errMsg(e)); });
+    }
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.sel]);
 

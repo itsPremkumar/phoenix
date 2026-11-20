@@ -356,7 +356,10 @@ impl AuthService {
         password: &str,
         display_name: Option<&str>,
     ) -> Result<UserId> {
-        if !self.allow_registration {
+        // The status endpoint and UI gate on enabled && allow_registration;
+        // registration must apply the same rule or it stays open when auth is
+        // disabled but registration is accidentally left on.
+        if !self.enabled || !self.allow_registration {
             return Err(AuthError::RegistrationDisabled.into());
         }
         let id = UserId::new();
