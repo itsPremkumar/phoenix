@@ -4,6 +4,17 @@ Ongoing multi-round bug hunt across frontend, backend, database and runtime.
 Each round: parallel specialist agents audit a slice, parent fixes confirmed bugs,
 then verify with `cargo check`, `tsc`, and unit tests.
 
+## Round 6 (3 agents: UI/UX, notifications/voice/settings, goals/brain/proactive) — DONE
+Fixed (commit `9b8e84d`): density toggle applies+rehydrates (was a no-op);
+proactive status/config envelope normalization + honest "—" metrics; missions
+body flattening + `{to}` JSON body; kanban bulk-select/deps/refresh fixes; Bot
+Ops poll no longer unmounts forms; create-group double-submit guard; TeamOps
+empty-board state; FolderPicker focus trap; brain/proactive error mapping.
+Verified: 3107/3107 tests, tsc clean. Deferred: notification sound/master
+prefs not read by delivery path; autoplay stale state; goal-integrity keys;
+plans/attempts session-only; deliverables has no API.
+Round 5: memory consolidation made idempotent (commit `cadcae3`).
+
 ## Round 1 (4 agents: backend routes, DB schema, frontend UX, runtime/DB)
 
 ### Fixed (commit `64e1e60`)
