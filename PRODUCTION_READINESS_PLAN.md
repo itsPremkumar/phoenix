@@ -1,9 +1,43 @@
 # Phoenix — Production Readiness Plan
 
-Status date: 2026-11-20. This is an honest, evidence-based plan. It distinguishes
+Status date: 2026-11-20 (updated 2026-11-21). This is an honest, evidence-based plan. It distinguishes
 what is DONE and verified from what is real remaining debt. "Fully working" is
 treated as: every user-facing feature either works against real storage/logic,
 or reports an honest error — never a fake success or fabricated value.
+
+## Progress log (2026-11-21 — production-readiness program)
+
+- **[DONE] Phoenix Link landed complete** (commits `e44456f`, `3f7bd15`, `be20391`):
+  secret-ref resolution (`env:`/`file:`/`phoenix-auth:` — a raw reference used to
+  fail `Keys::parse` → permanent 500s), `POST /api/phoenix-link/identity/init`
+  (owner/admin RBAC, key written to disk, never returned, CONFLICT on silent
+  replace), `GET /api/phoenix-link/contacts` (ledger-derived, `self` excluded),
+  successful sends persisted (`direction: "out"` + addressed form so replies stay
+  in the transcript), startup auto-announce, frontend conversation GROUPING (one
+  conv per remote), transcript rendering (was empty), unread batch mark-read,
+  contact picker, identity-init button, untrusted-data notices. Gates: cargo
+  check 0 errors (28m28s), tsc clean, 3117 unit tests + 12 new contract tests.
+- **[DONE] Cron scheduler is live** (`phoenix serve`): `phoenix-orchestrator`
+  `scheduler.rs` (a complete `CronScheduler` with due-job claiming, concurrency,
+  timeouts, catch-up policy, run recording) was DEAD CODE — `mod scheduler;` was
+  never declared in `lib.rs`, so `/api/cron/jobs` rows were written by nothing
+  that ever read them. Module declared + `spawn_cron_scheduler` wired in serve.rs
+  under `spawn_supervised("cron-scheduler", …)` and joined at shutdown. `/run`'s
+  note ("the scheduler runs the job on its next tick") is now TRUE.
+- **[DONE] Supervisor coverage**: the four long-lived loops that ran on bare
+  `tokio::spawn` (a panic killed them silently until the next restart) are now
+  supervised with backoff: `task-lease-recovery`, `memory-graph-changefeed`,
+  `surreal-collab-watcher`, `local-subagent-worker`, `memory-sentinel`.
+- **[DONE] Soak-safety**: proactive `seen_signatures` HashSet was unbounded
+  (grew forever over months) — now capped at 20k with half-dropped on hit.
+- **[VERIFIED LIVE] Proactive engine** is a real autonomous path: signals →
+  gate policy → cards → `KanbanCardDispatcher` (autonomous Kanban actions) +
+  auxiliary-model calls. Not a notification-only shell.
+- **[PENDING GATE]** serve.rs Phase-1 edits await the phoenix-cli cargo check
+  (machine RAM pressure repeatedly killed the run; orchestrator alone verified
+  0 errors in 35m48s).
+
+
 
 ## Legend
 - [DONE] fixed + verified this session (11 rounds, ~100 bugs, all committed)

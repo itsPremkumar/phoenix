@@ -677,19 +677,23 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let task_lease_recovery_worker = if config.database.engine == DatabaseEngine::Surreal {
         let repository = task_repository.clone();
         let shutdown = cancellation.clone();
-        Some(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(15));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = shutdown.cancelled() => break,
-                    _ = interval.tick() => match repository.recover_expired_task_leases().await {
-                        Ok(count) if count > 0 => tracing::warn!(count, "reclaimed expired task leases"),
-                        Ok(_) => {},
-                        Err(error) => tracing::error!(%error, "could not reclaim expired task leases"),
+        Some(spawn_supervised("task-lease-recovery", shutdown.clone(), move || {
+            let repository = repository.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(15));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = interval.tick() => match repository.recover_expired_task_leases().await {
+                            Ok(count) if count > 0 => tracing::warn!(count, "reclaimed expired task leases"),
+                            Ok(_) => {},
+                            Err(error) => tracing::error!(%error, "could not reclaim expired task leases"),
+                        }
                     }
                 }
-            }
+            })
         }))
     } else {
         None
@@ -817,6 +821,36 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         )
     };
     tracing::info!("startup checkpoint 4: scheduled-jobs worker spawned");
+    // Cron jobs (`/api/cron/jobs`) run on their own scheduler. Without this
+    // worker the jobs API is a CRUD shell: `/run` re-arms a timestamp and the
+    // row is never read again. Same supervised pattern as every other worker.
+    let cron_worker = {
+        let EngineRepos::Surreal(surreal_repos) = &repos;
+        let agent = build_background_agent(
+            &config,
+            &store,
+            memory_repository.clone(),
+            repos.goals(),
+            repos.runs(),
+            repos.tasks(),
+            repos.tool_ledger(),
+            repos.audit(),
+            models.clone(),
+            &tools,
+        );
+        spawn_cron_scheduler(
+            store.clone(),
+            surreal_repos.cron.clone(),
+            agent,
+            config.scheduler.tick_seconds.max(5),
+            config.scheduler.max_parallel_jobs.max(1),
+            config.scheduler.inactivity_timeout_seconds,
+            config.scheduler.catch_up_missed,
+            config.scheduler.catch_up_grace_seconds,
+            cancellation.clone(),
+        )
+    };
+    tracing::info!("startup checkpoint 4b: cron-scheduler worker spawned");
     let subagent_worker = if config.orchestrator.enable_subagents {
         let mut scheduler = phoenix_orchestrator::TaskScheduler::with_repository(
             task_repository.clone(),
@@ -896,18 +930,34 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         };
         let worker_shutdown = cancellation.clone();
-        let concurrency = config.orchestrator.max_concurrency;
         executor.map(|executor| {
-            tokio::spawn(async move {
-                scheduler
-                    .run_worker(
-                        "phoenix-local-subagents",
-                        Duration::from_secs(2),
-                        worker_shutdown,
-                        executor,
-                    )
-                    .await
-                    .map(|summary| (summary, concurrency))
+            // Supervised: a panicked subagent worker must be restarted with
+            // backoff, not left dead until the next server restart. The
+            // summary is logged here because the supervised handle is ().
+            // `executor` is already an Arc<AgentTaskExecutor>; cloning it per
+            // (re)start is all the closure needs.
+            spawn_supervised("local-subagent-worker", worker_shutdown.clone(), move || {
+                let scheduler = scheduler.clone();
+                let executor = executor.clone();
+                let worker_shutdown = worker_shutdown.clone();
+                Box::pin(async move {
+                    match scheduler
+                        .run_worker(
+                            "phoenix-local-subagents",
+                            Duration::from_secs(2),
+                            worker_shutdown,
+                            executor,
+                        )
+                        .await
+                    {
+                        Ok(summary) => {
+                            tracing::info!(?summary, "local subagent worker stopped")
+                        }
+                        Err(error) => {
+                            tracing::error!(%error, "local subagent worker stopped with an error")
+                        }
+                    }
+                })
             })
         })
     } else {
@@ -1119,81 +1169,98 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .spawn_supervisor(Duration::from_secs(10), cancellation.clone());
     let surreal_changefeed_worker = {
-        let worker = phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalMemoryWorker::new(
-            engine.clone(),
-            "phoenix-server-memory-changefeed",
+        // Arc-wrapped: the supervised closure re-runs on restart and needs to
+        // clone its captures per invocation; the workers are &self-step types.
+        let worker = std::sync::Arc::new(
+            phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalMemoryWorker::new(
+                engine.clone(),
+                "phoenix-server-memory-changefeed",
+            ),
         );
-        let community_worker =
+        let community_worker = std::sync::Arc::new(
             phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalGraphCommunityWorker::new(
                 engine.clone(),
                 "phoenix-server-graph-community-changefeed",
-            );
+            ),
+        );
         let cancel = cancellation.clone();
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(15));
-            loop {
-                tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    _ = ticker.tick() => {
-                        if let Err(error) = worker
-                            .step(32, |batches| async move {
-                                if !batches.is_empty() {
+        spawn_supervised("memory-graph-changefeed", cancel.clone(), move || {
+            let worker = worker.clone();
+            let community_worker = community_worker.clone();
+            let cancel = cancel.clone();
+            Box::pin(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(15));
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = ticker.tick() => {
+                            if let Err(error) = worker
+                                .step(32, |batches| async move {
+                                    if !batches.is_empty() {
+                                        tracing::debug!(
+                                            batch_count = batches.len(),
+                                            "processed memory_item changefeed batches"
+                                        );
+                                    }
+                                    Ok(())
+                                })
+                                .await
+                            {
+                                tracing::debug!(%error, "memory changefeed step skipped or failed");
+                            }
+                            if let Err(error) = community_worker
+                                .step(32, |dirty_count| async move {
                                     tracing::debug!(
-                                        batch_count = batches.len(),
-                                        "processed memory_item changefeed batches"
+                                        dirty_count,
+                                        "observed graph_entity/graph_edge changefeed batches for Leiden community refresh"
                                     );
-                                }
-                                Ok(())
-                            })
-                            .await
-                        {
-                            tracing::debug!(%error, "memory changefeed step skipped or failed");
-                        }
-                        if let Err(error) = community_worker
-                            .step(32, |dirty_count| async move {
-                                tracing::debug!(
-                                    dirty_count,
-                                    "observed graph_entity/graph_edge changefeed batches for Leiden community refresh"
-                                );
-                                Ok(())
-                            })
-                            .await
-                        {
-                            tracing::debug!(%error, "graph community changefeed step skipped or failed");
+                                    Ok(())
+                                })
+                                .await
+                            {
+                                tracing::debug!(%error, "graph community changefeed step skipped or failed");
+                            }
                         }
                     }
                 }
-            }
+            })
         })
     };
     let surreal_collab_watcher = {
+        // engine cloned per (re)start: the supervised closure re-runs it after
+        // a failure, so a watcher that dies (or a DB that was briefly down at
+        // startup) recovers with backoff instead of staying dead forever.
         let engine = engine.clone();
         let cancel = cancellation.clone();
-        tokio::spawn(async move {
-            match phoenix_storage_surrealdb::live_hub::BotCollaborationWatcher::start(
-                &engine,
-                phoenix_storage_surrealdb::live_hub::LiveScopeFilter::default(),
-                128,
-            )
-            .await
-            {
-                Ok(mut watcher) => loop {
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        maybe_event = watcher.events.recv() => {
-                            let Some(event) = maybe_event else { break };
-                            tracing::debug!(
-                                table = %event.table,
-                                action = ?event.action,
-                                "observed live multi-bot collaboration event"
-                            );
+        spawn_supervised("surreal-collab-watcher", cancel.clone(), move || {
+            let engine = engine.clone();
+            let cancel = cancel.clone();
+            Box::pin(async move {
+                match phoenix_storage_surrealdb::live_hub::BotCollaborationWatcher::start(
+                    &engine,
+                    phoenix_storage_surrealdb::live_hub::LiveScopeFilter::default(),
+                    128,
+                )
+                .await
+                {
+                    Ok(mut watcher) => loop {
+                        tokio::select! {
+                            _ = cancel.cancelled() => break,
+                            maybe_event = watcher.events.recv() => {
+                                let Some(event) = maybe_event else { break };
+                                tracing::debug!(
+                                    table = %event.table,
+                                    action = ?event.action,
+                                    "observed live multi-bot collaboration event"
+                                );
+                            }
                         }
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, "could not start SurrealDB live collaboration watcher");
                     }
-                },
-                Err(error) => {
-                    tracing::warn!(%error, "could not start SurrealDB live collaboration watcher");
                 }
-            }
+            })
         })
     };
     tracing::info!("startup checkpoint 5b: control plane supervisor spawned");
@@ -1285,6 +1352,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             tracing::error!(%error, "scheduled-jobs worker task panicked");
         }
     }
+    if let Some(worker) = cron_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "cron-scheduler worker task panicked");
+        }
+    }
     if let Some(worker) = task_lease_recovery_worker {
         if let Err(error) = worker.await {
             tracing::error!(%error, "task lease recovery worker panicked");
@@ -1296,12 +1368,8 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if let Some(worker) = subagent_worker {
-        match worker.await {
-            Ok(Ok((summary, concurrency))) => {
-                tracing::info!(?summary, concurrency, "subagent worker stopped")
-            }
-            Ok(Err(error)) => tracing::error!(%error, "subagent worker stopped with an error"),
-            Err(error) => tracing::error!(%error, "subagent worker task panicked"),
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "subagent worker task panicked");
         }
     }
     let plugin_shutdown = plugin_host.shutdown().await;
@@ -1499,6 +1567,55 @@ fn spawn_automation_scheduler(
                     }
                 }
             })
+        },
+    ))
+}
+
+/// The cron scheduler executes `/api/cron/jobs` prompts on their schedule.
+///
+/// `CronScheduler::run` loops on its own tick and only exits on cancellation —
+/// exactly the shape `spawn_supervised` expects: a panic or stall is restarted
+/// with backoff, a clean shutdown is not logged as a false restart.
+#[allow(clippy::too_many_arguments)]
+fn spawn_cron_scheduler(
+    store: phoenix_storage_surrealdb::Store,
+    cron_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>,
+    agent: phoenix_agent::AgentRunner,
+    tick_seconds: u64,
+    max_parallel: usize,
+    run_timeout_seconds: i64,
+    catch_up_missed: bool,
+    catch_up_grace_seconds: i64,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let settings = phoenix_orchestrator::scheduler::SchedulerSettings {
+        tick: Duration::from_secs(tick_seconds.clamp(5, 3600)),
+        max_concurrency: max_parallel.clamp(1, 32),
+        run_timeout: if run_timeout_seconds > 0 {
+            Duration::from_secs(run_timeout_seconds as u64)
+        } else {
+            Duration::from_secs(1800)
+        },
+        catch_up: catch_up_missed,
+        max_catch_up_age: if catch_up_grace_seconds > 0 {
+            Duration::from_secs(catch_up_grace_seconds as u64)
+        } else {
+            Duration::from_secs(3600)
+        },
+    };
+    let scheduler = std::sync::Arc::new(phoenix_orchestrator::scheduler::CronScheduler::with_repository(
+        store,
+        cron_repository,
+        std::sync::Arc::new(agent),
+        settings,
+    ));
+    Some(spawn_supervised(
+        "cron-scheduler",
+        shutdown.clone(),
+        move || {
+            let scheduler = scheduler.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move { scheduler.run(shutdown).await })
         },
     ))
 }
@@ -2187,6 +2304,12 @@ fn spawn_proactive_signal_worker(
         let kanban = kanban_service.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
+            // Dedup set for harvested signals. BOUNDED: over a months-long run
+            // an unbounded set grows forever (every blocked card, run failure,
+            // anomaly adds one signature that is never removed). When the cap
+            // is hit, half is dropped — old signatures describe old events
+            // that will not repeat, so dedup quality barely notices.
+            const SEEN_SIGNATURES_CAP: usize = 20_000;
             let mut seen_signatures = std::collections::HashSet::<String>::new();
             let mut ticker = tokio::time::interval(Duration::from_secs(30));
             ticker.tick().await;
@@ -2209,6 +2332,15 @@ fn spawn_proactive_signal_worker(
                                 let mut harvested = Vec::new();
                                 for card in blocked_cards {
                                     let sig = format!("blocked-card:{}", card.id);
+                                    if seen_signatures.len() >= SEEN_SIGNATURES_CAP {
+                                        // Drop an arbitrary half; see the cap note above.
+                                        let keep: Vec<String> = seen_signatures
+                                            .iter()
+                                            .skip(SEEN_SIGNATURES_CAP / 2)
+                                            .cloned()
+                                            .collect();
+                                        seen_signatures = keep.into_iter().collect();
+                                    }
                                     if seen_signatures.insert(sig.clone()) {
                                         harvested.push(
                                             phoenix_proactive::Signal::new(
@@ -2254,26 +2386,31 @@ fn spawn_memory_sentinel(
             * 3600,
     );
     let scope = config.memory.scope_name();
-    let sentinel = sentinel.clone();
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        ticker.tick().await;
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                _ = ticker.tick() => {
-                    match sentinel.repair(&scope).await {
-                        Ok(report) if !report.is_clean() => {
-                            tracing::info!(scope=%scope, "{}", report.summary());
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            tracing::warn!(%error, scope=%scope, "the memory sentinel pass failed");
+    let sentinel = std::sync::Arc::new(sentinel);
+    spawn_supervised("memory-sentinel", shutdown.clone(), move || {
+        let sentinel = sentinel.clone();
+        let scope = scope.clone();
+        let shutdown = shutdown.clone();
+        Box::pin(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        match sentinel.repair(&scope).await {
+                            Ok(report) if !report.is_clean() => {
+                                tracing::info!(scope=%scope, "{}", report.summary());
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, scope=%scope, "the memory sentinel pass failed");
+                            }
                         }
                     }
                 }
             }
-        }
+        })
     });
 }
 
