@@ -444,7 +444,6 @@ export function ProactiveSection() {
                   })
                 }
               >
-                <option value="policy_only">Policy Only</option>
                 <option value="heuristic">Heuristic</option>
                 <option value="model_assisted">Model Assisted</option>
               </select>

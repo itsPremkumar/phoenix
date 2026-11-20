@@ -115,18 +115,29 @@ export function normalizeRoutineTask(raw: unknown): BotRoutineTask | null {
 export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
   const row = asRow(raw);
   if (row === null) return null;
+  // Rust routine_json emits {id,name,steps,trigger,state,runs,...} — the flat
+  // row. Older shapes carried schedule/action/enabled directly. Accept both.
+  const steps = row.steps;
+  const action = asString(row.action) ?? (Array.isArray(steps) ? asString(steps[0]) : undefined);
+  const trigger = asRow(row.trigger) ?? {};
+  const spec = asRow(trigger.spec) ?? asRow(row.schedule_spec);
+  const scheduleType =
+    asString(row.schedule_type) ??
+    (trigger.cron !== undefined || spec?.cron !== undefined ? "cron" : asString(trigger.kind));
   return {
     // A nameless row is kept rather than dropped so a malformed entry cannot
     // silently shrink the list; the page renders the blank verbatim.
     name: asString(row.name) ?? "",
+    // `schedule` is the stored human label only; derivation from the spec is
+    // routineScheduleLine's job. Deriving here broke its cron: fallback.
     schedule: asString(row.schedule),
-    action: asString(row.action),
-    enabled: asBool(row.enabled),
+    action: action ?? null,
+    enabled: row.enabled !== undefined ? asBool(row.enabled) : asString(row.state) === "active",
     task_id: asString(row.task_id),
     owner_user_id: asString(row.owner_user_id),
-    schedule_type: asString(row.schedule_type),
-    schedule_spec: asRow(row.schedule_spec),
-    timezone: asString(row.timezone),
+    schedule_type: scheduleType,
+    schedule_spec: spec,
+    timezone: asString(row.timezone) ?? asString(trigger.timezone) ?? null,
     task: normalizeRoutineTask(row.task),
     task_error: asString(row.task_error),
   };
@@ -155,17 +166,21 @@ export async function listBotRoutines(name: string): Promise<BotRoutines> {
  * than silently replaced, so the error surfaces here unchanged.
  */
 export async function createBotRoutine(name: string, draft: BotRoutineDraft): Promise<BotRoutineCreated> {
+  // Rust CreateRoutine expects {name, steps:[String], trigger:Value}. The old
+  // action/schedule_type/schedule_spec keys were silently dropped by serde,
+  // so every new routine was stored with empty steps and never ran.
+  const schedule_spec =
+    draft.schedule_type === "cron" ? { cron: draft.cron } : { every_seconds: draft.interval_seconds };
   const body: Record<string, unknown> = {
     name: draft.name,
-    action: draft.action,
-    schedule_type: draft.schedule_type,
-    schedule_spec: draft.schedule_type === "cron" ? { cron: draft.cron } : { every_seconds: draft.interval_seconds },
-    timezone: draft.timezone,
+    steps: [draft.action],
+    trigger: { schedule_type: draft.schedule_type, spec: schedule_spec, timezone: draft.timezone },
   };
   const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines`, "POST", body);
   const row = asRow(raw);
+  // create_bot_routine returns the flat routine_json (not {routine, task}).
   return {
-    routine: normalizeBotRoutine(row?.routine ?? null),
+    routine: normalizeBotRoutine(row?.routine ?? row),
     task: normalizeRoutineTask(row?.task ?? null),
   };
 }

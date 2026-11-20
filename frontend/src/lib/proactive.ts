@@ -335,7 +335,7 @@ export async function fetchGoalPlanAnalysis(goalId: string): Promise<unknown> {
 // ---------------------------------------------------------------------------
 
 export type ProactiveAutonomousMode = "off" | "observe" | "reversible_only" | "full";
-export type ProactiveJudgmentMode = "policy_only" | "heuristic" | "model_assisted";
+export type ProactiveJudgmentMode = "heuristic" | "model_assisted";
 export type ProactiveAttentionState =
   | "available"
   | "focused"
@@ -360,6 +360,8 @@ export interface ProactiveEngineConfig {
   model_calls_per_tick: number;
   policy_version?: number;
   admission?: ProactiveAdmissionRule[];
+  /** Raw backend config preserved so PUT round-trips every required serde field. */
+  __raw?: Record<string, unknown>;
 }
 
 export interface ProactiveEngineStatus {
@@ -461,7 +463,7 @@ function normalizeStatus(payload: WireEngineStatus | null): ProactiveEngineStatu
     kill_switch: payload.kill_switch_engaged ?? false,
     // judgment/autonomous mode live in config, not status; the UI reads them
     // from engineConfig. These are type-satisfying placeholders only.
-    judgment_mode: "policy_only" as ProactiveJudgmentMode,
+    judgment_mode: "heuristic" as ProactiveJudgmentMode,
     autonomous_mode: "off" as ProactiveAutonomousMode,
     attention_state: (e.attention_state as ProactiveAttentionState) ?? "available",
     ticks_run: e.total_ticks ?? 0,
@@ -485,21 +487,51 @@ export async function fetchProactiveEngineStatus(): Promise<ProactiveEngineStatu
   return normalizeStatus(await get<WireEngineStatus>(`${PROACTIVE_PLUGIN_BASE}/status`));
 }
 
+// Rust ProactiveConfig uses judgment / max_items_per_day / min_gap_minutes /
+// model_calls_per_tick_cap; the UI uses older names. Map both directions while
+// preserving the full raw object so a PUT never drops required fields.
+function normalizeConfig(raw: Record<string, unknown>): ProactiveEngineConfig {
+  return {
+    enabled: raw.enabled === true,
+    judgment_mode: (raw.judgment ?? raw.judgment_mode ?? "heuristic") as ProactiveJudgmentMode,
+    autonomous_mode: (raw.autonomous_mode ?? "off") as ProactiveAutonomousMode,
+    max_suggestions_per_hour: Number(raw.max_items_per_day ?? raw.max_suggestions_per_hour ?? 0),
+    cooldown_minutes: Number(raw.min_gap_minutes ?? raw.cooldown_minutes ?? 0),
+    model_calls_per_tick: Number(raw.model_calls_per_tick_cap ?? raw.model_calls_per_tick ?? 0),
+    policy_version: raw.policy_version === undefined ? undefined : Number(raw.policy_version),
+    admission: Array.isArray(raw.admission) ? (raw.admission as ProactiveAdmissionRule[]) : undefined,
+    __raw: raw,
+  };
+}
+
 export async function fetchProactiveEngineConfig(): Promise<ProactiveEngineConfig | null> {
-  return await get<ProactiveEngineConfig>(`${PROACTIVE_PLUGIN_BASE}/config`);
+  const raw = await get<Record<string, unknown>>(`${PROACTIVE_PLUGIN_BASE}/config`);
+  return raw && typeof raw === "object" ? normalizeConfig(raw) : null;
 }
 
 export async function updateProactiveEngineConfig(
   config: ProactiveEngineConfig,
 ): Promise<ProactiveEngineConfig | null> {
+  // Reapply UI fields onto the raw config under the backend's key names, then
+  // send the full object (the backend requires tick_seconds, brief_times, ...).
+  const payload: Record<string, unknown> = {
+    ...(config.__raw ?? {}),
+    enabled: config.enabled,
+    judgment: config.judgment_mode,
+    autonomous_mode: config.autonomous_mode,
+    max_items_per_day: config.max_suggestions_per_hour,
+    min_gap_minutes: config.cooldown_minutes,
+    model_calls_per_tick_cap: config.model_calls_per_tick,
+  };
   // PUT returns { status: "updated", config: {...} } — unwrap the config or
   // the next save posts the wrapper back and fails.
-  const result = await send<{ config?: ProactiveEngineConfig } & ProactiveEngineConfig>(
+  const result = await send<{ config?: Record<string, unknown> } & Record<string, unknown>>(
     `${PROACTIVE_PLUGIN_BASE}/config`,
     "PUT",
-    config,
+    payload,
   );
-  return result?.config ?? result ?? null;
+  const raw = (result?.config ?? result) as Record<string, unknown>;
+  return raw && typeof raw === "object" ? normalizeConfig(raw) : null;
 }
 
 export async function setProactiveKillSwitch(engaged: boolean): Promise<void> {

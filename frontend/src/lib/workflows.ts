@@ -238,10 +238,11 @@ export async function listWorkflowRuns(
   const query = params.length > 0 ? `?${params.join("&")}` : "";
   const d = await get<unknown>(`/workflows/runs${query}`);
   return asList(d, ["runs", "data"]).map((r) => ({
-    run_id: String(pick(r, ["run_id"], "")),
+    // Rust run_json emits id/state/plan_version, not run_id/status/graph_version.
+    run_id: String(pick(r, ["run_id", "id"], "")),
     workflow_id: String(pick(r, ["workflow_id"], "")),
-    status: String(pick(r, ["status"], "unknown")),
-    graph_version: Number(pick(r, ["graph_version"], 1)),
+    status: String(pick(r, ["status", "state"], "unknown")),
+    graph_version: Number(pick(r, ["graph_version", "plan_version"], 1)),
     active_nodes: toStringArray(r.active_nodes),
     completed_nodes: toStringArray(r.completed_nodes),
     failed_nodes: toStringArray(r.failed_nodes),
@@ -285,19 +286,21 @@ export interface RunHistory {
 /** GET /workflows/runs/{run_id}/history → ordered, replayable timeline. */
 export async function getRunHistory(runId: string): Promise<RunHistory> {
   const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/history`);
+  const events = asList(d, ["events"]);
   return {
     run_id: String(pick(d, ["run_id"], runId)),
-    count: Number(pick(d, ["count"], 0)),
-    events: asList(d, ["events"]).map((raw) => {
+    // Rust event_json has no count field; derive it so the inspector shows the timeline.
+    count: Number(pick(d, ["count"], events.length)),
+    events: events.map((raw) => {
       const e = raw as Record<string, unknown>;
       return {
-        index: Number(pick(e, ["index"], 0)),
-        event_id: String(pick(e, ["event_id"], "")),
-        event_type: String(pick(e, ["event_type"], "")),
-        timestamp: String(pick(e, ["timestamp"], "")),
+        index: Number(pick(e, ["index", "seq"], 0)),
+        event_id: String(pick(e, ["event_id", "id"], "")),
+        event_type: String(pick(e, ["event_type", "kind"], "")),
+        timestamp: String(pick(e, ["timestamp", "created_at"], "")),
         idempotency_key: e["idempotency_key"] == null ? null : String(e["idempotency_key"]),
-        node_id: e["node_id"] == null ? null : String(e["node_id"]),
-        reason: e["reason"] == null ? null : String(e["reason"]),
+        node_id: e["node_id"] == null ? (e["node"] == null ? null : String(e["node"])) : String(e["node_id"]),
+        reason: e["reason"] == null ? (e["message"] == null ? null : String(e["message"])) : String(e["reason"]),
       };
     }),
   };
@@ -414,7 +417,8 @@ export async function getRunReport(runId: string): Promise<RunReport> {
       status: String(pick(obs, ["status"], "")),
       terminal: obs["terminal"] === true,
       nodes_total: asNumber(obs["nodes_total"]),
-      nodes_completed: asNumber(obs["nodes_completed"]),
+      // Rust run_report emits top-level nodes_completed, not an observability envelope.
+    nodes_completed: asNumber(pick(obs, ["nodes_completed"], d["nodes_completed"])),
       nodes_failed: asNumber(obs["nodes_failed"]),
       nodes_waiting: asNumber(obs["nodes_waiting"]),
       waves_dispatched: asNumber(obs["waves_dispatched"]),
@@ -652,8 +656,9 @@ export async function listWorkflowExecutors(): Promise<ExecutorListing> {
       ? (rawPolicy as Record<string, unknown>)
       : null;
   return {
-    bound: asList(d, ["bound"]).map(String),
-    count: Number(pick(d, ["count"], 0)),
+    // Rust system_executors returns {data:[names]}; older builds used `bound`.
+    bound: asList(d, ["bound", "data"]).map(String),
+    count: Number(pick(d, ["count"], asList(d, ["bound", "data"]).length)),
     domain_executors: asList(d, ["domain_executors"]).map(String),
     domain_bound: asList(d, ["domain_bound"]).map(String),
     domain_bindings_complete: typeof d["domain_bindings_complete"] === "boolean" ? d["domain_bindings_complete"] : null,

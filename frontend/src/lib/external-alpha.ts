@@ -394,16 +394,23 @@ export async function searchTranscripts(options: {
 
 export async function getTranscriptAnalytics(): Promise<TranscriptAnalytics> {
   const body = await get<Record<string, unknown>>("/peer-network/transcripts/analytics");
-  return {
-    totals: Object.fromEntries(
-      Object.entries(record(body.totals)).flatMap(([key, value]) =>
-        typeof value === "number" && Number.isFinite(value) ? [[key, value] as [string, number]] : [],
-      ),
+  // Rust sends top-level messages/unread_inbound/by_peer/by_direction (no
+  // `totals` envelope). Build that view so the panel shows reported figures.
+  const byPeer = record(body.by_peer);
+  const totals: Record<string, number> = Object.fromEntries(
+    Object.entries(record(body.totals)).flatMap(([key, value]) =>
+      typeof value === "number" && Number.isFinite(value) ? [[key, value] as [string, number]] : [],
     ),
+  );
+  if (typeof body.messages === "number") totals.messages = body.messages;
+  if (typeof body.unread_inbound === "number") totals.unread_inbound = body.unread_inbound;
+  if (Object.keys(totals).length === 0 || totals.peers === undefined) totals.peers = Object.keys(byPeer).length;
+  return {
+    totals,
     conversations: num(body, "conversations"),
     modes: countMap(body.modes),
     kinds: countMap(body.kinds),
-    directions: countMap(body.directions),
+    directions: countMap(body.directions ?? body.by_direction),
     statuses: countMap(body.statuses),
     fts_available: body.fts_available === true,
     retention_days: numOrNull(body, "retention_days"),
@@ -453,12 +460,14 @@ export async function getTranscript(conversationId: string, options: { limit?: n
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}?limit=${limit}`,
   );
   const counts = record(body.counts);
+  // Rust get_transcript sends {conversation, messages, count} — not `entries`.
+  const messages = body.messages;
   return {
     conversation_id: str(body, "conversation_id", conversationId),
     conversation: record(body.conversation),
     peer: toPeerSummary(body.peer),
-    entries: asList(body, ["entries"]).map(toEntry),
-    count: num(body, "count"),
+    entries: asList({ entries: body.entries, messages }, ["entries", "messages"]).map(toEntry),
+    count: num(body, "count") || (Array.isArray(messages) ? messages.length : 0),
     truncated: body.truncated === true,
     counts: { messages: num(counts, "messages"), turns: num(counts, "turns") },
   };
