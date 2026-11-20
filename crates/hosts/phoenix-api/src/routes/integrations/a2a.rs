@@ -32,6 +32,17 @@ fn bot_card(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
         "role": bot.role,
         "state": bot.state,
         "provider": "phoenix",
+        "version": bot.version,
+        // Flat fields the console's toCard() reads — previously only nested
+        // under capabilities, so skills were always empty in the UI.
+        "skills": skills,
+        "availability": if bot.state == "active" && bot.paused_at.is_none() { "available" } else { "unavailable" },
+        "supported_protocols": ["a2a"],
+        "input_schema": {},
+        "output_schema": {},
+        "auth_mode": "none",
+        "endpoint_url": Value::Null,
+        "created_at": Value::Null,
         "capabilities": {
             "skills": skills,
             "toolsets": toolsets,
@@ -69,47 +80,60 @@ async fn get_card(State(state): State<AppState>, Path(agent_id): Path<String>) -
     }
 }
 
-#[derive(Deserialize)]
-struct RegisterCardRequest {
-    agent_id: String,
-    card: Value,
-}
-
-async fn register_card(
-    State(state): State<AppState>,
-    Json(request): Json<RegisterCardRequest>,
-) -> Response {
-    if request.agent_id.trim().is_empty() {
+async fn register_card(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    // The console posts a flat card {agent_id,name,description,skills,...};
+    // older callers wrapped it as {agent_id, card:{...}}. Accept both.
+    let agent_id = body
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if agent_id.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "agent_id must not be empty"})),
         )
             .into_response();
     }
-    let mut card = request.card;
+    let mut card = body
+        .get("card")
+        .cloned()
+        .unwrap_or_else(|| body.clone());
     if let Value::Object(fields) = &mut card {
         fields
             .entry("agent_id".to_string())
-            .or_insert(Value::String(request.agent_id.clone()));
+            .or_insert(Value::String(agent_id.clone()));
     }
     state
         .a2a_cards
         .write()
         .await
-        .insert(request.agent_id.clone(), card.clone());
-    (StatusCode::CREATED, Json(card)).into_response()
+        .insert(agent_id.clone(), card.clone());
+    (StatusCode::CREATED, Json(json!({"status": "registered", "card": card}))).into_response()
 }
 
-#[derive(Deserialize)]
-struct DelegateRequest {
-    capability: String,
-    instruction: String,
-    agent_id: Option<String>,
-    correlation_id: Option<String>,
-}
-
-async fn delegate(State(state): State<AppState>, Json(request): Json<DelegateRequest>) -> Response {
-    if request.instruction.trim().is_empty() {
+async fn delegate(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    // Console sends {sender_agent_id,target_agent_id,task_objective,...};
+    // older callers send {capability,instruction,agent_id,...}. Accept both.
+    let instruction = body
+        .get("instruction")
+        .or_else(|| body.get("task_objective"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let capability = body
+        .get("capability")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let agent_id = body
+        .get("agent_id")
+        .or_else(|| body.get("target_agent_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let correlation_id = body
+        .get("correlation_id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if instruction.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "instruction must not be empty"})),
@@ -126,34 +150,43 @@ async fn delegate(State(state): State<AppState>, Json(request): Json<DelegateReq
                 .into_response();
         }
     };
-    let chosen = if let Some(agent_id) = request.agent_id.as_deref() {
+    let chosen = if let Some(agent_id) = agent_id.as_deref() {
         bots.into_iter().find(|bot| bot.name == agent_id)
-    } else {
-        bots.into_iter()
+    } else if !capability.is_empty() {
+        let scored = bots
+            .into_iter()
             .filter(|bot| bot.state == "active" && bot.paused_at.is_none())
-            .max_by_key(|bot| {
+            .map(|bot| {
                 let skills: Vec<String> = serde_json::from_str(&bot.skills).unwrap_or_default();
                 let capabilities: Vec<String> =
                     serde_json::from_str(&bot.capabilities).unwrap_or_default();
                 let skill_hit = skills
                     .iter()
-                    .any(|skill| skill.eq_ignore_ascii_case(&request.capability));
-                let role_hit = bot.role.eq_ignore_ascii_case(&request.capability);
+                    .any(|skill| skill.eq_ignore_ascii_case(&capability));
+                let role_hit = bot.role.eq_ignore_ascii_case(&capability);
                 let capability_hit = capabilities
                     .iter()
-                    .any(|entry| entry.contains(&request.capability));
-                (skill_hit as usize) * 4 + (role_hit as usize) * 2 + capability_hit as usize
+                    .any(|entry| entry.contains(&capability));
+                let score = (skill_hit as usize) * 4 + (role_hit as usize) * 2 + capability_hit as usize;
+                (score, bot)
             })
+            .max_by_key(|(score, _)| *score);
+        // Reject a score-0 match instead of silently delegating to an arbitrary
+        // last active bot with a success status.
+        scored.and_then(|(score, bot)| if score > 0 { Some(bot) } else { None })
+    } else {
+        None
     };
     let Some(bot) = chosen else {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({
-                "error": format!("no capability card matches `{}`", request.capability)
+                "error": format!("no capability card matches `{capability}`")
             })),
         )
             .into_response();
     };
+    let request_id = phoenix_core::MemoryId::new().simple();
     match state
         .store
         .send_agent_message(
@@ -162,15 +195,23 @@ async fn delegate(State(state): State<AppState>, Json(request): Json<DelegateReq
             "a2a",
             Some(&bot.name),
             Some("task"),
-            &request.instruction,
-            Some(&json!({"capability": request.capability, "protocol": "a2a"})),
-            request.correlation_id.as_deref(),
+            instruction,
+            Some(&json!({"capability": capability, "protocol": "a2a"})),
+            correlation_id.as_deref(),
         )
         .await
     {
         Ok(message) => (
             StatusCode::CREATED,
             Json(json!({
+                "request_id": request_id,
+                "status": "accepted",
+                "deliverable": Value::Null,
+                "evidence": [],
+                "error": Value::Null,
+                "execution_seconds": 0,
+                "timestamp": chrono::Utc::now().timestamp(),
+                // Compatibility fields for older callers.
                 "delegated_to": bot.name,
                 "message_id": message.id,
                 "correlation_id": message.correlation_id,

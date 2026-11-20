@@ -4,6 +4,27 @@ Ongoing multi-round bug hunt across frontend, backend, database and runtime.
 Each round: parallel specialist agents audit a slice, parent fixes confirmed bugs,
 then verify with `cargo check`, `tsc`, and unit tests.
 
+## Round 7 (4 agents: CLI/compat-stubs, A2A/MCP, scheduling/tools, envelope cross-check) — IN PROGRESS
+
+### Found (2 agents reported)
+- **A2A/MCP** (17 findings): console A2A register/delegate always 422 (flat body
+  vs wrapped/renamed fields); card skills/availability empty; thread rename/
+  move/branch/compact no-ops or 422; token usage null; `search_threads` only
+  searches first page; `undo_thread` is an intent record not an undo; MCP timeout
+  blames arbitrary request; 204 with body. FIXED: A2A register/delegate/bot_card
+  envelopes (a2a.rs).
+- **CLI/compat-stubs**: 163 `unavailable()` store stubs, ~10 on LIVE paths —
+  `/api/tools/permissions`, `/api/channels`, `/api/cognitive/brain`, project
+  instructions, execution engines, kanban comments, recipe runs, bot state
+  transitions all return errors. No typed repos exist to delegate to for
+  tool-permissions/brain — needs new repos+schema (large). Doctor reports wrong
+  DB path (legacy `database.url`); tray/service report false success.
+
+### Deferred (large/architectural)
+- Compat stubs need typed repos + schema (brain, tool permissions, channels).
+- A2A JSON-RPC is a stub; full ACP agent is dead code.
+- Thread rename/move/branch/compact/token-usage/search/undo contract fixes.
+
 ## Round 6 (3 agents: UI/UX, notifications/voice/settings, goals/brain/proactive) — DONE
 Fixed (commit `9b8e84d`): density toggle applies+rehydrates (was a no-op);
 proactive status/config envelope normalization + honest "—" metrics; missions
