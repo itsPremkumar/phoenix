@@ -21,8 +21,10 @@ pub fn migrations() -> Vec<Migration> {
         Migration {
             version: 2,
             name: "sessions".into(),
-            up: "DEFINE TABLE IF NOT EXISTS session SCHEMALESS;
-                 DEFINE INDEX IF NOT EXISTS sess_worker ON TABLE session FIELDS swarm_id, worker_id;",
+            // The shared `session` table is SCHEMAFULL in core schema; defining
+            // it SCHEMALESS here made core typing lose depending on init order.
+            // Swarm sessions live in the prefixed table via self.table("session").
+            up: "",
         },
         Migration {
             version: 3,
@@ -33,7 +35,8 @@ pub fn migrations() -> Vec<Migration> {
         Migration {
             version: 4,
             name: "messages".into(),
-            up: "DEFINE TABLE IF NOT EXISTS message SCHEMALESS;",
+            // `message` is SCHEMAFULL in core schema; don't redefine it SCHEMALESS.
+            up: "",
         },
         Migration {
             version: 5,

@@ -2347,6 +2347,8 @@ pub const CORE_SCHEMA: &[&str] = &[
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE project_conflict TYPE string;
     DEFINE FIELD IF NOT EXISTS subject ON TABLE project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS resource ON TABLE project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS agents ON TABLE project_conflict TYPE array<string> DEFAULT [];
     DEFINE FIELD IF NOT EXISTS detail ON TABLE project_conflict TYPE string DEFAULT '{}';
     DEFINE FIELD IF NOT EXISTS state ON TABLE project_conflict TYPE string DEFAULT 'open';
     DEFINE FIELD IF NOT EXISTS resolution ON TABLE project_conflict TYPE option<string>;
@@ -3684,8 +3686,34 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(crate::execution_schema::EXECUTION_SCHEMA);
     out.extend_from_slice(SURREALDB4_AGENTIC_SCHEMA);
     out.extend_from_slice(UNIFICATION_SCHEMA);
+    out.extend_from_slice(DELEGATION_SCHEMA);
     out
 }
+
+/// Delegation routes written by SurrealDelegationRepository. Without a
+/// SCHEMAFULL definition the table is created schema-less by the first write,
+/// losing type enforcement and indexes unlike every other typed repository.
+const DELEGATION_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS delegation_route SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE delegation_route TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS child_run_id ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS backend ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS label ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS reasoning_effort ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS service_tier ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS fallback_providers ON TABLE delegation_route TYPE option<array<string>>;
+    DEFINE FIELD IF NOT EXISTS task ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE delegation_route TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE delegation_route TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS delegation_route_owner_run ON TABLE delegation_route FIELDS owner_id, run_id;
+"#];
 
 pub const SERVER_PERMISSIONS_SCHEMA: &[&str] = &[
     r#"

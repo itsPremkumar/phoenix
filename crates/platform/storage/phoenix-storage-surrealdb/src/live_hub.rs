@@ -254,7 +254,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Alpha', status: 'active', created_at: time::now(), updated_at: time::now() };",
+                "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Alpha', state: 'active', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await

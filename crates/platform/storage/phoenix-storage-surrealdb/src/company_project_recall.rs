@@ -707,12 +707,15 @@ impl CompanyProjectGraphStore {
                         "BEGIN TRANSACTION; \
                          CREATE $new_id CONTENT { \
                              record_id: $new_key, \
+                             entity_id: $new_key, \
+                             name: $name, \
+                             normalized_name: string::lowercase($name), \
+                             workspace: $scope, \
                              owner_id: $owner, \
                              scope: $scope, \
                              canonical_name: $name, \
                              entity_type: $etype, \
                              aliases: $aliases, \
-                             search_text: $search_text, \
                              embedding: $emb, \
                              confidence: 0.75, \
                              created_at: time::now(), \
@@ -747,12 +750,15 @@ impl CompanyProjectGraphStore {
             .execute_with(
                 "CREATE $new_id CONTENT { \
                      record_id: $new_key, \
+                     entity_id: $new_key, \
+                     name: $name, \
+                     normalized_name: string::lowercase($name), \
+                     workspace: $scope, \
                      owner_id: $owner, \
                      scope: $scope, \
                      canonical_name: $name, \
                      entity_type: $etype, \
                      aliases: $aliases, \
-                     search_text: $search_text, \
                      embedding: $emb, \
                      confidence: 0.85, \
                      created_at: time::now(), \
@@ -874,7 +880,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Phoenix', status: 'active', created_at: time::now(), updated_at: time::now() }; \
+                "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Phoenix', state: 'active', created_at: time::now(), updated_at: time::now() }; \
                  CREATE project_decision:d1 CONTENT { record_id: 'd1', owner_id: 'alice', project_id: project:p1, title: 'Use DISKANN for cold RAG', detail: 'Keeps local RAM bounded', created_at: time::now() }; \
                  CREATE project_handoff:h1 CONTENT { record_id: 'h1', owner_id: 'alice', project_id: project:p1, from_agent: 'bot_a', to_agent: 'bot_b', summary: 'Wire DISKANN', created_at: time::now() }; \
                  CREATE memory_item:m1 CONTENT { record_id: 'm1', owner_id: 'alice', scope: 'project:p1', memory_type: 'fact', content: 'Target host has 6GB RAM', pillar: 'authoritative', category: 'knowledge', confidence: 0.95, state: 'active', created_at: time::now(), updated_at: time::now() }; \
@@ -974,7 +980,7 @@ mod tests {
 
         engine
             .execute_with(
-                "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Phoenix', status: 'active', created_at: time::now(), updated_at: time::now() };",
+                "CREATE project:p1 CONTENT { record_id: 'p1', owner_id: 'alice', name: 'Phoenix', state: 'active', created_at: time::now(), updated_at: time::now() };",
                 vec![],
             )
             .await
