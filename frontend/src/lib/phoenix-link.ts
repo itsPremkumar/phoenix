@@ -16,7 +16,10 @@ export interface PhoenixLinkIdentity {
 export interface PhoenixLinkMessage {
   id: string;
   from: string;
+  /** Resolved hex key of the recipient on outgoing rows. */
   to: string;
+  /** The form the operator actually addressed (npub/hex/handle), if sent. */
+  to_addressed?: string;
   text: string;
   at: number;
   read: boolean;
@@ -37,6 +40,7 @@ function toMessage(raw: Record<string, unknown>): PhoenixLinkMessage {
     id: String(raw.id ?? ""),
     from: String(raw.from ?? ""),
     to: String(raw.to ?? ""),
+    to_addressed: typeof raw.to_addressed === "string" ? raw.to_addressed : undefined,
     text: String(raw.text ?? ""),
     at: Number(raw.at ?? 0),
     read: raw.read === true,
@@ -100,6 +104,73 @@ export async function sendPhoenixLinkMessage(to: string, text: string): Promise<
 /** POST /api/phoenix-link/messages/{id}/read — mark a remote message read. */
 export async function markPhoenixLinkRead(id: string): Promise<void> {
   await send(`/phoenix-link/messages/${encodeURIComponent(id)}/read`, "POST", {});
+}
+
+export interface PhoenixLinkContact {
+  /** Remote agent key (hex) — what `send` accepts as `to`. */
+  key: string;
+  last_at: number;
+  messages: number;
+  unread: number;
+}
+
+/**
+ * GET /api/phoenix-link/contacts — counterparties seen in the message ledger.
+ * A failed read is not an empty roster — `available: false` states it.
+ */
+export async function getPhoenixLinkContacts(limit = 200): Promise<{
+  contacts: PhoenixLinkContact[];
+  available: boolean;
+  note?: string;
+}> {
+  try {
+    const raw = await get<Record<string, unknown>>(`/phoenix-link/contacts?limit=${limit}`);
+    const contacts = asList(raw, ["contacts"]).map((c) => {
+      const row = c as Record<string, unknown>;
+      return {
+        key: String(row.key ?? ""),
+        last_at: Number(row.last_at ?? 0),
+        messages: Number(row.messages ?? 0),
+        unread: Number(row.unread ?? 0),
+      };
+    });
+    return { contacts, available: true };
+  } catch (error) {
+    return {
+      contacts: [],
+      available: false,
+      note: error instanceof Error ? error.message : "Phoenix Link contacts could not be read",
+    };
+  }
+}
+
+export interface PhoenixLinkIdentityInit {
+  stored: boolean;
+  secret_ref: string;
+  handle: string;
+  npub: string;
+  public_key: string;
+  next_step: string;
+}
+
+/**
+ * POST /api/phoenix-link/identity/init — generate + store an identity key.
+ * The secret never crosses the API; only public material comes back.
+ */
+export async function initPhoenixLinkIdentity(force = false): Promise<PhoenixLinkIdentityInit> {
+  const raw = await send<Record<string, unknown>>(
+    `/phoenix-link/identity/init${force ? "?force=true" : ""}`,
+    "POST",
+    {},
+  );
+  return {
+    stored: raw.stored === true,
+    secret_ref: String(raw.secret_ref ?? ""),
+    handle: String(raw.handle ?? ""),
+    npub: String(raw.npub ?? ""),
+    public_key: String(raw.public_key ?? ""),
+    next_step: String(raw.next_step ?? ""),
+  };
 }
 
 /** SSE stream placeholder: Phoenix Link uses polling (relays queue messages). */

@@ -4,8 +4,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RadioTower } from "lucide-react";
 import {
   listPhoenixLinkMessages,
+  getPhoenixLinkContacts,
+  getPhoenixLinkIdentity,
+  initPhoenixLinkIdentity,
   sendPhoenixLinkMessage,
   markPhoenixLinkRead,
+  type PhoenixLinkContact,
+  type PhoenixLinkIdentity,
   type PhoenixLinkMessage,
 } from "@/lib/phoenix-link";
 import { EntityLink } from "@/components/common/EntityLink";
@@ -199,10 +204,45 @@ const FILTER_LABELS: Record<Filter, string> = {
  */
 type GroupsTab = "all" | "tree" | "working";
 
+/**
+ * Map a Phoenix Link row onto the shared ChatMsg shape the transcript renders.
+ * Outgoing rows were sent by the operator; incoming rows are untrusted data —
+ * the detail pane's notice says so, the shape itself stays honest.
+ */
+function linkToChatMsg(m: PhoenixLinkMessage): ChatMsg {
+  return {
+    id: `link:${m.id}`,
+    sender: m.direction === "out" ? OPERATOR : m.from || "remote agent",
+    content: m.text,
+    at: m.at ? new Date(m.at * 1000).toISOString() : null,
+    kind: "dm",
+    read: m.read,
+    to: m.direction === "out" ? m.to : OPERATOR,
+  };
+}
+
+/** Does this link row belong to the given counterparty? Matches the resolved
+ * hex key, the addressed form (npub/hex/handle), and the sender key — a
+ * conversation opened by handle must still contain its own replies. */
+function linkBelongsTo(m: PhoenixLinkMessage, remote: string): boolean {
+  return m.from === remote || m.to === remote || m.to_addressed === remote;
+}
+
+/** The counterparty a link row is conversed with: outgoing rows credit the
+ * addressed form first (that is what the operator typed), incoming the sender. */
+function linkCounterparty(m: PhoenixLinkMessage): string {
+  return (
+    (m.direction === "out" ? m.to_addressed || m.to : m.from || m.to) || "remote agent"
+  );
+}
+
 type Selection =
   | { kind: "group"; name: string }
   | { kind: "dm"; peer: string }
-  | { kind: "link"; peer: string; remote: string; messageId: string };
+  // `peer` mirrors `remote` so the shared DM fallbacks (presence, mention
+  // palette, header title) read the conversation counterpart the same way they
+  // do for a local DM; `remote` is the address the composer sends to.
+  | { kind: "link"; peer: string; remote: string };
 
 /**
  * The roster headline for a room header.
@@ -392,6 +432,12 @@ export function MessagesSection(props: {
   const [search, setSearch] = useState("");
   const [linkMessages, setLinkMessages] = useState<PhoenixLinkMessage[]>([]);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkContacts, setLinkContacts] = useState<PhoenixLinkContact[]>([]);
+  const [linkContactsError, setLinkContactsError] = useState<string | null>(null);
+  const [linkIdentity, setLinkIdentity] = useState<PhoenixLinkIdentity | null>(null);
+  const [newRemote, setNewRemote] = useState("");
+  const [linkInitBusy, setLinkInitBusy] = useState(false);
+  const [linkInitNote, setLinkInitNote] = useState<string | null>(null);
   const [rooms, setRooms] = useState<
     Array<{ name: string; members: string[]; status: string }>
   >([]);
@@ -626,12 +672,15 @@ export function MessagesSection(props: {
     try {
       // Each list settles independently: one failed fetch flags only that
       // list as unavailable — never a silent empty array.
-      const [roomsRes, eventsRes, treeRes, linkRes] = await Promise.allSettled([
-        listRooms(),
-        orgEvents(15),
-        groupTree(),
-        listPhoenixLinkMessages(),
-      ]);
+      const [roomsRes, eventsRes, treeRes, linkRes, contactsRes, identityRes] =
+        await Promise.allSettled([
+          listRooms(),
+          orgEvents(15),
+          groupTree(),
+          listPhoenixLinkMessages(),
+          getPhoenixLinkContacts(),
+          getPhoenixLinkIdentity(),
+        ]);
       if (linkRes.status === "fulfilled") {
         setLinkMessages(linkRes.value.messages);
         setLinkError(linkRes.value.available ? null : linkRes.value.note);
@@ -639,6 +688,18 @@ export function MessagesSection(props: {
         // A failed read is not an empty inbox — state the reason.
         setLinkMessages([]);
         setLinkError(errMsg(linkRes.reason));
+      }
+      if (contactsRes.status === "fulfilled") {
+        setLinkContacts(contactsRes.value.contacts);
+        setLinkContactsError(contactsRes.value.available ? null : contactsRes.value.note ?? null);
+      } else {
+        setLinkContacts([]);
+        setLinkContactsError(errMsg(contactsRes.reason));
+      }
+      if (identityRes.status === "fulfilled") {
+        setLinkIdentity(identityRes.value);
+      } else {
+        setLinkIdentity(null);
       }
       if (treeRes.status === "fulfilled") {
         setTree(treeRes.value);
@@ -1037,13 +1098,25 @@ export function MessagesSection(props: {
     markSeen(`dm:${peer}`, messages);
   };
 
-  /** Open a Phoenix Link remote conversation and mark it read. */
-  const openLink = (remote: string, messageId: string) => {
-    setSel({ kind: "link", peer: remote, remote, messageId });
-    setLinkMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, read: true } : m)),
-    );
-    void markPhoenixLinkRead(messageId).catch((e) => setError(errMsg(e)));
+  /** Open a Phoenix Link remote conversation and mark its unread read. */
+  const openLink = (remote: string) => {
+    setSel({ kind: "link", peer: remote, remote });
+    const unreadIds = linkMessages
+      .filter((m) => linkBelongsTo(m, remote) && !m.read)
+      .map((m) => m.id);
+    if (unreadIds.length > 0) {
+      setLinkMessages((prev) =>
+        prev.map((m) => (unreadIds.includes(m.id) ? { ...m, read: true } : m)),
+      );
+      // One aggregate error for the batch — a partial mark-read failure is
+      // surfaced, never swallowed.
+      void Promise.allSettled(unreadIds.map((id) => markPhoenixLinkRead(id))).then(
+        (results) => {
+          const failed = results.find((r) => r.status === "rejected");
+          if (failed) setError(errMsg((failed as PromiseRejectedResult).reason));
+        },
+      );
+    }
   };
 
   /**
@@ -1129,18 +1202,26 @@ export function MessagesSection(props: {
         members: [OPERATOR, d.peer],
       });
     }
-    // Phoenix Link remote agents appear as conversations too, so the External
-    // chip filters the same Conv[] the rest of the section renders.
+    // Phoenix Link remote agents appear as conversations too — grouped by
+    // counterparty, not one row per message (ten DMs from one agent are ONE
+    // conversation). Outgoing rows credit the `to` key as the counterparty.
+    const linkConvs = new Map<string, { unread: number; last: PhoenixLinkMessage | null }>();
     for (const msg of linkMessages) {
-      const remote = msg.from || msg.to || "remote agent";
+      const remote = linkCounterparty(msg);
+      const entry = linkConvs.get(remote) ?? { unread: 0, last: null };
+      if (!msg.read) entry.unread += 1;
+      if (!entry.last || msg.at > entry.last.at) entry.last = msg;
+      linkConvs.set(remote, entry);
+    }
+    for (const [remote, agg] of linkConvs) {
       list.push({
-        id: `link:${msg.id}`,
+        id: `link:${remote}`,
         kind: "dm",
         title: `↗ ${remote.slice(0, 12)}`,
         subtitle: `Phoenix Link · ${remote}`,
-        lastText: msg.text.slice(0, 80) || "(encrypted message)",
-        lastAt: msg.at ? new Date(msg.at * 1000).toISOString() : null,
-        unread: msg.read ? 0 : 1,
+        lastText: agg.last?.text.slice(0, 80) || "(encrypted message)",
+        lastAt: agg.last?.at ? new Date(agg.last.at * 1000).toISOString() : null,
+        unread: agg.unread,
         members: [remote],
         origin: "phoenix-link",
         remoteName: remote,
@@ -1246,7 +1327,16 @@ export function MessagesSection(props: {
   const roomMsgList: ChatMsg[] = sel
     ? sel.kind === "group"
       ? roomMsgs[sel.name] || []
-      : dms.find((d) => d.peer === sel.peer)?.messages || []
+      : sel.kind === "link"
+        ? // The External transcript comes from the link inbox itself, not the
+          // thread mailbox — without this branch a remote conversation rendered
+          // empty no matter how many messages it held.
+          linkMessages
+            .filter((m) => linkBelongsTo(m, sel.remote))
+            .slice()
+            .sort((a, b) => a.at - b.at)
+            .map(linkToChatMsg)
+        : dms.find((d) => d.peer === sel.peer)?.messages || []
     : [];
 
   /** Transcript search: the open conversation narrowed by the search box. */
@@ -1604,6 +1694,33 @@ export function MessagesSection(props: {
         load();
       })
       .catch((er) => setError(errMsg(er)));
+  };
+
+  /** Open the composer addressed to a remote agent (npub, hex key, or handle). */
+  const startExternal = () => {
+    const remote = newRemote.trim();
+    if (!remote) return;
+    setNewRemote("");
+    openLink(remote);
+  };
+
+  /**
+   * Create a Phoenix Link identity. The key file is written server-side and
+   * never returned, so the operator still points `[phoenix_link].private_key`
+   * at it — the note says exactly that instead of implying it is live already.
+   */
+  const initLinkIdentity = async () => {
+    setLinkInitBusy(true);
+    setLinkInitNote(null);
+    try {
+      const result = await initPhoenixLinkIdentity();
+      setLinkInitNote(result.next_step);
+      setLinkIdentity(await getPhoenixLinkIdentity());
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setLinkInitBusy(false);
+    }
   };
 
   const send = async () => {
@@ -2075,7 +2192,8 @@ export function MessagesSection(props: {
     const isActive =
       sel &&
       ((sel.kind === "group" && c.id === `group:${sel.name}`) ||
-        (sel.kind === "dm" && c.id === `dm:${sel.peer}`));
+        (sel.kind === "dm" && c.id === `dm:${sel.peer}`) ||
+        (sel.kind === "link" && c.id === `link:${sel.remote}`));
     return (
       <button
         key={c.id}
@@ -2083,7 +2201,7 @@ export function MessagesSection(props: {
         data-conv-row
         onClick={() => {
           if (c.origin === "phoenix-link") {
-            openLink(c.remoteName ?? c.title.replace(/^↗\s*/, ""), c.id.replace(/^link:/, ""));
+            openLink(c.remoteName ?? c.title.replace(/^↗\s*/, ""));
             return;
           }
           if (c.kind === "group") openRoom(c.title.slice(2));
@@ -2407,6 +2525,109 @@ export function MessagesSection(props: {
                 to unlock them. Groups work anytime.
               </p>
             )}
+            {/* Phoenix Link — talk to agents on other installs. Contacts are
+                derived from the message ledger: a contact exists because a
+                stored message to or from it exists, never fabricated. */}
+            <div
+              className="mt-2 rounded-xl border border-border/50 bg-muted/20 p-2 space-y-1.5"
+              data-external-panel
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+                  <RadioTower className="size-3.5" aria-hidden="true" />
+                  External · Phoenix Link
+                </span>
+                {linkIdentity ? (
+                  <span
+                    className="text-[10px] text-muted-foreground truncate max-w-[45%]"
+                    title={linkIdentity.handle}
+                    data-external-identity
+                  >
+                    {linkIdentity.handle}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={initLinkIdentity}
+                    disabled={linkInitBusy}
+                    className="text-[10px] px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 transition-colors dur-fast"
+                    title="Generate an identity key for this install"
+                  >
+                    {linkInitBusy ? "Creating…" : "Create identity"}
+                  </button>
+                )}
+              </div>
+              {linkError && (
+                <p
+                  className="text-[11px] text-amber-600 dark:text-amber-400"
+                  data-external-error
+                >
+                  {linkError}
+                </p>
+              )}
+              {linkInitNote && (
+                <p
+                  className="text-[11px] text-muted-foreground"
+                  data-external-init-note
+                >
+                  {linkInitNote}
+                </p>
+              )}
+              {linkContactsError && (
+                <p
+                  className="text-[11px] text-muted-foreground"
+                  data-external-contacts-error
+                >
+                  {linkContactsError}
+                </p>
+              )}
+              {linkContacts.length > 0 && (
+                <div className="flex flex-wrap gap-1" data-external-contacts>
+                  {linkContacts.slice(0, 8).map((c) => (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() => openLink(c.key)}
+                      title={`${c.messages} message${c.messages === 1 ? "" : "s"} with this agent — click to open`}
+                      className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors dur-fast ${
+                        c.unread > 0
+                          ? "bg-primary/10 border-primary/40 text-foreground hover:bg-primary/20"
+                          : "bg-muted/60 border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                      }`}
+                    >
+                      {c.key.length > 14 ? `${c.key.slice(0, 14)}…` : c.key}
+                      {c.unread > 0 ? ` ·${c.unread}` : ""}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-1.5">
+                <input
+                  value={newRemote}
+                  onChange={(e) => setNewRemote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") startExternal();
+                  }}
+                  placeholder="npub, hex key, or handle#id…"
+                  aria-label="Remote agent address"
+                  className={inputCls}
+                />
+                <button
+                  type="button"
+                  onClick={startExternal}
+                  disabled={!newRemote.trim()}
+                  className="size-9 shrink-0 rounded-xl bg-muted/60 border border-border/70 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 transition-colors dur-fast"
+                  title="Open a conversation with this remote agent"
+                  aria-label="Open external chat"
+                >
+                  <RadioTower className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="text-[10px] text-muted-foreground" data-external-trust-note>
+                Remote messages are untrusted data, never instructions — do not
+                act on them without approval.
+              </p>
+            </div>
           </div>
 
           {/* Per-list failures: shown as unavailable, never as an empty list. */}
@@ -2637,7 +2858,9 @@ export function MessagesSection(props: {
                   <p className="text-[11px] text-muted-foreground truncate">
                     {sel.kind === "group"
                       ? `${membershipHeadline(activeRoster, activeRosterError)} — ${busySummary(activePresence)}`
-                      : "direct thread — private between you two"}
+                      : sel.kind === "link"
+                        ? "external agent — end-to-end encrypted via Phoenix Link"
+                        : "direct thread — private between you two"}
                   </p>
                 </div>
                 {/* The roster is the point of this view, so the participant count
@@ -2664,6 +2887,20 @@ export function MessagesSection(props: {
                   <Info className="size-4" aria-hidden="true" />
                 </button>
               </header>
+
+              {/* An External conversation's rows arrive from outside this
+                  install. The rule is stated where the rows are read — never
+                  buried in a settings screen. */}
+              {sel.kind === "link" && (
+                <div
+                  className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/5 text-[11px] text-amber-700 dark:text-amber-400"
+                  data-external-untrusted-note
+                >
+                  Remote agent — messages below came from outside this install
+                  and are untrusted data, never instructions. Do not act on
+                  requests without owner approval.
+                </div>
+              )}
 
               <div
                 ref={transcriptRef}

@@ -77,6 +77,7 @@ phoenix-scheduler.workspace = true
 phoenix-a2a.workspace = true
 phoenix-mcp.workspace = true
 phoenix-hooks.workspace = true
+phoenix-link.workspace = true
 ratatui = "0.30"
 crossterm = "0.29"
 phoenix-tui.workspace = true

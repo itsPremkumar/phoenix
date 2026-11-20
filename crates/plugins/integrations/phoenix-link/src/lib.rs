@@ -140,6 +140,26 @@ impl PhoenixLinkClient {
         Some((format!("{}#{}", name, &ev.pubkey.to_hex()[..8]), ev.pubkey))
     }
 
+    /// Generate a fresh agent identity. The secret is returned exactly once for
+    /// one-time storage by the caller (a `file:`/`env:` reference in
+    /// `[phoenix_link]`); this crate never logs or persists it.
+    pub fn generate_identity(name: &str) -> Result<Value> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 64 {
+            return Err(anyhow!("identity name must be 1-64 characters"));
+        }
+        let keys = Keys::generate();
+        let public = keys.public_key();
+        let handle = format!("{}#{}", name, &public.to_hex()[..8]);
+        Ok(json!({
+            "name": name,
+            "handle": handle,
+            "npub": public.to_bech32().unwrap_or_default(),
+            "public_key": public.to_hex(),
+            "secret": keys.secret_key().to_secret_hex(),
+        }))
+    }
+
     /// Announce this agent's profile + relay list so others can find us by handle.
     pub async fn announce(&self) -> Result<Value> {
         let keys = self.keys()?;

@@ -1200,13 +1200,59 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("startup checkpoint 6: building router");
     let router = phoenix_api::router_with_extras(
         store.clone(),
-        config,
+        config.clone(),
         models,
         tools,
         plugin_statuses,
         extras,
     );
     tracing::info!("startup checkpoint 7: router built");
+    // Phoenix Link: announce the agent's profile so peers can find it by
+    // handle without a manual command. One-shot and non-blocking — relay
+    // latency must never delay startup; a failure still leaves the agent
+    // reachable by npub.
+    if config.phoenix_link.enabled {
+        let link_key = config.phoenix_link.private_key.as_ref().and_then(|secret| {
+            phoenix_security::Secret::resolve(secret.expose())
+                .ok()
+                .filter(|resolved| !resolved.is_empty())
+                .map(|resolved| resolved.expose().to_string())
+        });
+        match link_key {
+            Some(key) => {
+                let client = phoenix_link::PhoenixLinkClient::new(phoenix_link::PhoenixLinkConfig {
+                    enabled: true,
+                    relays: config.phoenix_link.relays.clone(),
+                    private_key: Some(key),
+                    name: config.phoenix_link.name.clone(),
+                    board_topic: config.phoenix_link.board_topic.clone(),
+                });
+                tokio::spawn(async move {
+                    match client.announce().await {
+                        Ok(value) => {
+                            let accepted =
+                                value.get("profile_relays_accepted").and_then(serde_json::Value::as_u64);
+                            let failed =
+                                value.get("profile_relays_failed").and_then(serde_json::Value::as_u64);
+                            tracing::info!(
+                                accepted = accepted.unwrap_or(0),
+                                failed = failed.unwrap_or(0),
+                                "phoenix link profile announced at startup"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "phoenix link startup announce failed; identity remains reachable by npub")
+                        }
+                    }
+                });
+            }
+            None => {
+                tracing::warn!(
+                    "phoenix_link enabled but private_key missing or unresolvable; startup announce skipped"
+                );
+            }
+        }
+    }
     let server =
         phoenix_api::server::serve(listener, router, cancellation.clone().cancelled_owned());
     tracing::info!("startup checkpoint 8: entering supervise");

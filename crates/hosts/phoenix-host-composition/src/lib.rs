@@ -668,14 +668,26 @@ pub async fn build_tooling_with(
     // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
     // when enabled; the private key is resolved from an env:/file: reference.
     if config.phoenix_link.enabled {
+        let resolved_key = match config.phoenix_link.private_key.as_ref() {
+            Some(secret) if !secret.is_empty() => {
+                match phoenix_security::Secret::resolve(secret.expose()) {
+                    Ok(resolved) if !resolved.is_empty() => Some(resolved.expose().to_string()),
+                    Ok(_) => None,
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            "phoenix_link private_key reference could not be resolved; tools will report a clear error"
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         let mut link_cfg = phoenix_link::PhoenixLinkConfig {
             enabled: true,
             relays: config.phoenix_link.relays.clone(),
-            private_key: config
-                .phoenix_link
-                .private_key
-                .as_ref()
-                .map(|secret| secret.expose().to_string()),
+            private_key: resolved_key,
             name: config.phoenix_link.name.clone(),
             board_topic: config.phoenix_link.board_topic.clone(),
         };
