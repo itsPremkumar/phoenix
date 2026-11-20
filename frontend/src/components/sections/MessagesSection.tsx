@@ -2,6 +2,12 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RadioTower } from "lucide-react";
+import {
+  listPhoenixLinkMessages,
+  sendPhoenixLinkMessage,
+  markPhoenixLinkRead,
+  type PhoenixLinkMessage,
+} from "@/lib/phoenix-link";
 import { EntityLink } from "@/components/common/EntityLink";
 import {
   listRooms,
@@ -159,7 +165,7 @@ import {
   Pin,
 } from "lucide-react";
 
-type Filter = "all" | "unread" | "groups" | "direct" | "a2u" | "decisions" | "blockers";
+type Filter = "all" | "unread" | "groups" | "direct" | "a2u" | "decisions" | "blockers" | "external";
 
 /**
  * The chip labels, one place, because the key is not always the word.
@@ -179,6 +185,7 @@ const FILTER_LABELS: Record<Filter, string> = {
   a2u: "A→U",
   decisions: "Decisions",
   blockers: "Blockers",
+  external: "External",
 };
 
 
@@ -192,7 +199,10 @@ const FILTER_LABELS: Record<Filter, string> = {
  */
 type GroupsTab = "all" | "tree" | "working";
 
-type Selection = { kind: "group"; name: string } | { kind: "dm"; peer: string };
+type Selection =
+  | { kind: "group"; name: string }
+  | { kind: "dm"; peer: string }
+  | { kind: "link"; peer: string; remote: string; messageId: string };
 
 /**
  * The roster headline for a room header.
@@ -349,6 +359,9 @@ interface Conv {
   lastAt: string | null;
   unread: number;
   members: string[];
+  /** Phoenix Link remote conversations render as dm rows with this origin. */
+  origin?: "local" | "phoenix-link";
+  remoteName?: string;
 }
 
 export function MessagesSection(props: {
@@ -377,6 +390,8 @@ export function MessagesSection(props: {
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [linkMessages, setLinkMessages] = useState<PhoenixLinkMessage[]>([]);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [rooms, setRooms] = useState<
     Array<{ name: string; members: string[]; status: string }>
   >([]);
@@ -611,11 +626,20 @@ export function MessagesSection(props: {
     try {
       // Each list settles independently: one failed fetch flags only that
       // list as unavailable — never a silent empty array.
-      const [roomsRes, eventsRes, treeRes] = await Promise.allSettled([
+      const [roomsRes, eventsRes, treeRes, linkRes] = await Promise.allSettled([
         listRooms(),
         orgEvents(15),
         groupTree(),
+        listPhoenixLinkMessages(),
       ]);
+      if (linkRes.status === "fulfilled") {
+        setLinkMessages(linkRes.value.messages);
+        setLinkError(linkRes.value.available ? null : linkRes.value.note);
+      } else {
+        // A failed read is not an empty inbox — state the reason.
+        setLinkMessages([]);
+        setLinkError(errMsg(linkRes.reason));
+      }
       if (treeRes.status === "fulfilled") {
         setTree(treeRes.value);
         setTreeError(null);
@@ -1013,6 +1037,15 @@ export function MessagesSection(props: {
     markSeen(`dm:${peer}`, messages);
   };
 
+  /** Open a Phoenix Link remote conversation and mark it read. */
+  const openLink = (remote: string, messageId: string) => {
+    setSel({ kind: "link", peer: remote, remote, messageId });
+    setLinkMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, read: true } : m)),
+    );
+    void markPhoenixLinkRead(messageId).catch((e) => setError(errMsg(e)));
+  };
+
   /**
    * Keep the transcript at the newest message — but only when that is what the
    * operator wants.
@@ -1096,8 +1129,25 @@ export function MessagesSection(props: {
         members: [OPERATOR, d.peer],
       });
     }
+    // Phoenix Link remote agents appear as conversations too, so the External
+    // chip filters the same Conv[] the rest of the section renders.
+    for (const msg of linkMessages) {
+      const remote = msg.from || msg.to || "remote agent";
+      list.push({
+        id: `link:${msg.id}`,
+        kind: "dm",
+        title: `↗ ${remote.slice(0, 12)}`,
+        subtitle: `Phoenix Link · ${remote}`,
+        lastText: msg.text.slice(0, 80) || "(encrypted message)",
+        lastAt: msg.at ? new Date(msg.at * 1000).toISOString() : null,
+        unread: msg.read ? 0 : 1,
+        members: [remote],
+        origin: "phoenix-link",
+        remoteName: remote,
+      });
+    }
     return list.sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""));
-  }, [rooms, dms, roomMsgs, roster]);
+  }, [rooms, dms, roomMsgs, roster, linkMessages]);
 
   /**
    * Does one conversation pass one filter (plus the shared search text)?
@@ -1110,6 +1160,7 @@ export function MessagesSection(props: {
   const matchesFilter = (c: Conv, f: Filter, q: string): boolean => {
     if (f === "groups" && c.kind !== "group") return false;
     if (f === "direct" && c.kind !== "dm") return false;
+    if (f === "external" && c.origin !== "phoenix-link") return false;
     if (f === "unread" && c.unread === 0) return false;
     if (f === "a2u") {
       // The A→U direction only. A mailbox holds what its agent sent to you
@@ -1183,6 +1234,7 @@ export function MessagesSection(props: {
       "a2u",
       "decisions",
       "blockers",
+      "external",
     ] as Filter[]) {
       counts[f] = allConvs.filter((c) => matchesFilter(c, f, query)).length;
     }
@@ -1556,6 +1608,21 @@ export function MessagesSection(props: {
 
   const send = async () => {
     if (!draft.trim() || sending) return;
+    if (sel?.kind === "link") {
+      // Reply to a remote Phoenix Link agent through the encrypted transport.
+      setSending(true);
+      try {
+        await sendPhoenixLinkMessage(sel.remote, draft.trim());
+        setDraft("");
+        setReplyTo(null);
+        await load(true);
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     if (sel?.kind === "group") {
       setSending(true);
       try {
@@ -2014,14 +2081,14 @@ export function MessagesSection(props: {
         key={c.id}
         type="button"
         data-conv-row
-        onClick={() =>
-          c.kind === "group"
-            ? openRoom(c.title.slice(2))
-            : openDm(
-                c.title,
-                dms.find((d) => d.id === c.id)?.messages || [],
-              )
-        }
+        onClick={() => {
+          if (c.origin === "phoenix-link") {
+            openLink(c.remoteName ?? c.title.replace(/^↗\s*/, ""), c.id.replace(/^link:/, ""));
+            return;
+          }
+          if (c.kind === "group") openRoom(c.title.slice(2));
+          else openDm(c.title, dms.find((d) => d.id === c.id)?.messages || []);
+        }}
         aria-current={isActive ? "true" : undefined}
         className={`relative w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 transition-colors dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${isActive ? "bg-primary/[0.07]" : "hover:bg-muted/40"}`}
       >
@@ -2210,6 +2277,7 @@ export function MessagesSection(props: {
                   "a2u",
                   "decisions",
                   "blockers",
+                  "external",
                 ] as Filter[]
               ).map((f) => {
                 const active = filter === f;
@@ -3691,7 +3759,7 @@ export function MessagesSection(props: {
         </section>
 
         {/* ── Details pane ── */}
-        {sel && showDetails && (
+        {sel && showDetails && sel.kind !== "link" && (
           <DetailsPane
             sel={sel}
             avatars={avatarByName}

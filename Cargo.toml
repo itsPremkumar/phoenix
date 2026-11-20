@@ -43,6 +43,7 @@ members = [
     "crates/plugins/tools/phoenix-python",
     "crates/plugins/protocols/phoenix-a2a",
     "crates/plugins/protocols/phoenix-acp",
+    "crates/plugins/integrations/phoenix-link",
     "crates/platform/runtime/phoenix-runtime",
     "crates/plugins/scheduling/phoenix-scheduler",
     "crates/plugins/tools/phoenix-environments",
@@ -171,6 +172,7 @@ phoenix-environments = { path = "crates/plugins/tools/phoenix-environments" }
 phoenix-evals = { path = "crates/plugins/governance/phoenix-evals" }
 phoenix-plugins = { path = "crates/kernel/phoenix-plugins" }
 phoenix-plugin-sdk = { path = "crates/kernel/phoenix-plugin-sdk" }
+phoenix-link = { path = "crates/plugins/integrations/phoenix-link" }
 phoenix-session-format = { path = "crates/plugins/memory/phoenix-session-format" }
 phoenix-superagent = { path = "crates/plugins/proactive/phoenix-superagent" }
 phoenix-mcp = { path = "crates/plugins/tools/phoenix-mcp" }

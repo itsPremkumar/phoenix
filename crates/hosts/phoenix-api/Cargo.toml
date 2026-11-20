@@ -11,6 +11,7 @@ phoenix-storage-surrealdb.workspace = true
 aes-gcm.workspace = true
 phoenix-agent.workspace = true
 phoenix-channels.workspace = true
+phoenix-link.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-a2a.workspace = true
 

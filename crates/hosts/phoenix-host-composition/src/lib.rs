@@ -135,6 +135,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         stt_model: config.tools.stt_model.clone(),
         stt_api_key: config.tools.stt_api_key.clone(),
         deep_research_enabled: config.tools.deep_research,
+        phoenix_link_enabled: config.phoenix_link.enabled,
         research_model: config
             .tools
             .research_model
@@ -664,6 +665,29 @@ pub async fn build_tooling_with(
             Some(bot_service),
         ),
     )?;
+    // Phoenix Link — worldwide E2E agent-to-agent messaging. Registered only
+    // when enabled; the private key is resolved from an env:/file: reference.
+    if config.phoenix_link.enabled {
+        let mut link_cfg = phoenix_link::PhoenixLinkConfig {
+            enabled: true,
+            relays: config.phoenix_link.relays.clone(),
+            private_key: config
+                .phoenix_link
+                .private_key
+                .as_ref()
+                .map(|secret| secret.expose().to_string()),
+            name: config.phoenix_link.name.clone(),
+            board_topic: config.phoenix_link.board_topic.clone(),
+        };
+        if link_cfg.private_key.is_none() {
+            tracing::warn!("phoenix_link enabled but no private_key configured; tools will report a clear error");
+        }
+        add_builtin_plugin(
+            &mut linked_plugins,
+            &mut plugin_config,
+            phoenix_link::PhoenixLinkPlugin::new(std::mem::take(&mut link_cfg)),
+        )?;
+    }
     if let Some(memory) = tool_policy.memory.clone() {
         for plugin in phoenix_memory::MemoryPlugin::builtin_plugins((*memory).clone())? {
             let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());

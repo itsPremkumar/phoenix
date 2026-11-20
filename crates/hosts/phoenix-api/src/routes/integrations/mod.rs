@@ -9,6 +9,7 @@ pub mod command_handlers_fleet;
 pub mod commands;
 pub mod cron;
 pub mod mcp_tasks;
+pub mod phoenix_link;
 pub mod multimodal_voice;
 pub mod tool_permissions;
 pub mod voice_session;
@@ -32,4 +33,5 @@ pub fn router() -> Router<AppState> {
         .merge(a2a::router())
         .merge(captures::router())
         .merge(tool_permissions::router())
+        .merge(phoenix_link::router())
 }

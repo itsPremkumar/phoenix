@@ -188,6 +188,8 @@ pub struct ToolPolicyConfig {
     pub stt_model: String,
     pub stt_api_key: Option<phoenix_security::Secret>,
     pub deep_research_enabled: bool,
+    /// Phoenix Link — worldwide E2E agent-to-agent messaging (gated network tool).
+    pub phoenix_link_enabled: bool,
     pub research_model: Option<String>,
     pub research_output_root: Option<PathBuf>,
     pub execute_code_enabled: bool,
@@ -609,6 +611,21 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             config.deep_research_enabled,
             "deep_research",
             "deep research was explicitly enabled in [tools] deep_research",
+        ),
+        (
+            config.phoenix_link_enabled,
+            "phoenix_link_send",
+            "Phoenix Link was explicitly enabled in [phoenix_link]",
+        ),
+        (
+            config.phoenix_link_enabled,
+            "phoenix_link_inbox",
+            "Phoenix Link was explicitly enabled in [phoenix_link]",
+        ),
+        (
+            config.phoenix_link_enabled,
+            "phoenix_link_broadcast",
+            "Phoenix Link was explicitly enabled in [phoenix_link]",
         ),
         (
             config.mixture_models.len() >= 2,

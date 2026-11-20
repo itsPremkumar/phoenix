@@ -145,6 +145,39 @@ pub struct Config {
     pub webhooks: WebhooksConfig,
     #[serde(default)]
     pub peer_network: PeerNetworkConfig,
+    #[serde(default)]
+    pub phoenix_link: PhoenixLinkConfig,
+}
+
+/// Phoenix Link — worldwide E2E-encrypted agent-to-agent messaging over public
+/// relays. Disabled by default; the private key must be supplied via env/file ref.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoenixLinkConfig {
+    pub enabled: bool,
+    pub relays: Vec<String>,
+    /// secret: use "env:PHOENIX_LINK_KEY" or "file:/path/to/key" — never inline.
+    #[serde(with = "serde_optional_secret")]
+    pub private_key: Option<phoenix_security::Secret>,
+    pub name: String,
+    pub board_topic: String,
+}
+
+impl Default for PhoenixLinkConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            relays: vec![
+                "wss://relay.damus.io".into(),
+                "wss://nos.lol".into(),
+                "wss://relay.primal.net".into(),
+                "wss://nostr.mom".into(),
+            ],
+            private_key: None,
+            name: "phoenix-agent".into(),
+            board_topic: "general".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

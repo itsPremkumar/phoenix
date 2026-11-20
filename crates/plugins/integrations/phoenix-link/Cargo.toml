@@ -1,0 +1,21 @@
+[package]
+name = "phoenix-link"
+description = "Phoenix Link - worldwide end-to-end-encrypted agent-to-agent messaging over public relays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tracing.workspace = true
+anyhow.workspace = true
+hex.workspace = true
+# Pinned to 0.45 exactly as the proven agent-inbox-rs client; these crates are alpha.
+nostr = { version = "=0.45.7", features = ["nip44", "nip59"] }
+nostr-sdk = "=0.45.6"

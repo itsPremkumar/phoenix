@@ -76,6 +76,14 @@ pub const EXTENDED_TOOL_INVENTORY: &[(&str, &[&str])] = &[
         "research",
         &["web_scrape"],
     ),
+    (
+        "external",
+        &[
+            "phoenix_link_send",
+            "phoenix_link_inbox",
+            "phoenix_link_broadcast",
+        ],
+    ),
 ];
 
 pub fn is_core(name: &str) -> bool {
@@ -122,6 +130,9 @@ pub fn tool_category(name: &str) -> &'static str {
     }
     if name.starts_with("web_") {
         return "research";
+    }
+    if name.starts_with("phoenix_link_") {
+        return "external";
     }
     match name {
         "skill_manage" | "cron_manage" | "checkpoint" | "mixture" | "deep_research" => "system",
