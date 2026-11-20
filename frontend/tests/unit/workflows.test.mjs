@@ -193,7 +193,7 @@ test("resolveRunApproval posts {approved,feedback} to the exact approvals path",
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/workflows/runs/run_abc/approvals/n2");
     assert.equal(method, "POST");
-    assert.deepEqual(payload, { approved: false, feedback: "too risky" });
+    assert.deepEqual(payload, { decision: "rejected", approved: false, feedback: "too risky" });
     return { run_id: "run_abc", status: "failed", waiting_nodes: [] };
   });
   const run = await wf.resolveRunApproval("run_abc", "n2", false, "too risky");

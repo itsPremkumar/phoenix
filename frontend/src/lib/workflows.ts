@@ -667,7 +667,9 @@ export async function resolveRunApproval(
   const d = await send<Record<string, unknown>>(
     `/workflows/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(nodeId)}`,
     "POST",
-    { approved, feedback, ...(approvalRequestId ? { approval_request_id: approvalRequestId } : {}) },
+    // Rust reads `decision` (approved/rejected); the old `approved` field was
+    // ignored so rejections were always recorded as approvals.
+    { decision: approved ? "approved" : "rejected", approved, feedback, ...(approvalRequestId ? { approval_request_id: approvalRequestId } : {}) },
   );
   return toRun(d);
 }

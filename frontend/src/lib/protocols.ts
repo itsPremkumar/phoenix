@@ -143,9 +143,9 @@ export interface RosterAgent {
 function toRosterAgent(raw: Record<string, unknown>): RosterAgent {
   return {
     ...raw,
-    name: String(pick(raw, ["name"], "")),
+    name: String(pick(raw, ["name", "agent_name"], "")),
     role: String(pick(raw, ["role"], "")),
-    status: String(pick(raw, ["status"], "unknown")),
+    status: String(pick(raw, ["status"], raw.registered === true ? "idle" : "unknown")),
   };
 }
 
@@ -253,12 +253,17 @@ export async function claimTaskDelivery(
   taskId: string,
   occurrenceId: string,
 ): Promise<{ delivery: DeliveryRecord | null; is_new: boolean }> {
+  // Rust claim_delivery requires occurrence_id in the JSON body (not the
+  // query) and returns a record_json envelope {id, state, body, ...}.
   const d = await send<Record<string, unknown>>(
-    `/scheduled-tasks/${encodeURIComponent(taskId)}/deliveries/claim?occurrence_id=${encodeURIComponent(occurrenceId)}`,
+    `/scheduled-tasks/${encodeURIComponent(taskId)}/deliveries/claim`,
     "POST",
+    { occurrence_id: occurrenceId },
   );
-  const delivery = d.delivery && typeof d.delivery === "object" ? (d.delivery as DeliveryRecord) : null;
-  return { delivery, is_new: d.is_new === true };
+  const record = (d.body && typeof d.body === "object" ? d.body : d) as Record<string, unknown>;
+  const delivery = record && Object.keys(record).length ? (record as DeliveryRecord) : null;
+  // A freshly claimed record (version 0) is a new delivery.
+  return { delivery, is_new: d.version === 0 || d.is_new === true };
 }
 
 /** POST .../deliveries/{occurrence_id}/mark — status must be the server's own enum. */
@@ -267,17 +272,19 @@ export async function markTaskDelivery(
   occurrenceId: string,
   body: { status: string; artifact_ref?: string | null; channel?: string | null; error?: string | null },
 ): Promise<DeliveryRecord> {
+  // Rust mark_delivery requires `outcome` (delivered|failed|skipped) and
+  // `detail`, not status/artifact_ref/channel/error.
+  const outcome =
+    body.status === "delivered" || body.status === "failed" || body.status === "skipped"
+      ? body.status
+      : "delivered";
   const d = await send<Record<string, unknown>>(
     `/scheduled-tasks/${encodeURIComponent(taskId)}/deliveries/${encodeURIComponent(occurrenceId)}/mark`,
     "POST",
-    {
-      status: body.status,
-      artifact_ref: body.artifact_ref ?? null,
-      channel: body.channel ?? null,
-      error: body.error ?? null,
-    },
+    { outcome, detail: body.error ?? body.artifact_ref ?? body.channel ?? null },
   );
-  return (d ?? {}) as DeliveryRecord;
+  const row = (d.body && typeof d.body === "object" ? d.body : d) as DeliveryRecord;
+  return row ?? {};
 }
 
 /** GET /api/scheduled-tasks/blueprints — reusable scheduled-job templates. */
@@ -343,7 +350,9 @@ export async function polishInput(
     thread_id: opts.thread_id ?? null,
   });
   return {
-    rewritten_text: String(pick(d, ["rewritten_text"], "")),
+    // Rust emits { text, changed } — the old `rewritten_text` key never
+    // existed, so every polished rewrite was discarded.
+    rewritten_text: String(pick(d, ["rewritten_text", "text"], "")),
     changed: d.changed === true,
   };
 }
