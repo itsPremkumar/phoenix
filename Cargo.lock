@@ -8243,6 +8243,7 @@ dependencies = [
  "phoenix-host-composition",
  "phoenix-kanban",
  "phoenix-learning",
+ "phoenix-link",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-messages",
