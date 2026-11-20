@@ -1122,7 +1122,9 @@ async fn console_stats(State(state): State<AppState>, principal: Principal) -> R
         Ok(bots) if !bots.is_empty() => (Some(bots.len() as u64), None),
         Ok(_) => match bot_repository.list_bots(None, None, 1000).await {
             Ok(all_bots) => (Some(all_bots.len() as u64), None),
-            Err(_) => (Some(0), None),
+            // Mirror the sibling branch: an unreadable agent count must be
+            // null with a reason, never a fabricated "0 agents".
+            Err(error) => (None, Some(error.public_message())),
         },
         Err(error) => match bot_repository.list_bots(None, None, 1000).await {
             Ok(all_bots) => (Some(all_bots.len() as u64), None),

@@ -182,6 +182,14 @@ fn check_config(config_result: &Result<Config, ConfigError>) -> DoctorCheck {
         )
         .detail(error.to_string())
         .remediation("Fix the reported configuration problem, then rerun `phoenix doctor`."),
+        Ok(config) if config.providers.is_empty() => DoctorCheck::new(
+            "config.load",
+            "config",
+            CheckStatus::Fail,
+            "configuration loaded but no enabled providers are configured",
+        )
+        .detail("providers: <none>")
+        .remediation("Add at least one [[providers]] entry with enabled = true."),
         Ok(config) => DoctorCheck::new(
             "config.load",
             "config",
@@ -196,7 +204,19 @@ fn check_config(config_result: &Result<Config, ConfigError>) -> DoctorCheck {
             "providers: {}",
             display_list(config.providers.iter().map(|p| p.id.as_str()))
         ))
-        .detail(format!("database: {}", config.database.url))
+        .detail(format!(
+            "database: {}",
+            config
+                .database
+                .surreal
+                .endpoint
+                .as_deref()
+                .map(|endpoint| format!("endpoint {endpoint}"))
+                .unwrap_or_else(|| format!(
+                    "path {}",
+                    config.database.surreal.path.as_deref().unwrap_or("<unset>")
+                ))
+        ))
         .detail(format!(
             "server: {}:{}",
             config.server.bind, config.server.port

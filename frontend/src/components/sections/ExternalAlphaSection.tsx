@@ -588,7 +588,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                 </div>
                 <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
                   <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Peers known</div>
-                  <div className="text-[15px] font-semibold">{analytics.totals.peers ?? 0}</div>
+                  <div className="text-[15px] font-semibold">{analytics.totals.peers ?? "—"}</div>
+                  {analytics.totals.peers == null && (
+                    <div className="text-[10px] text-muted-foreground">not reported by server</div>
+                  )}
                 </div>
                 <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
                   <div className="text-[10px] uppercase tracking-wide text-muted-foreground">History retained</div>

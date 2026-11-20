@@ -1099,7 +1099,9 @@ async fn system_durability(State(state): State<AppState>) -> Response {
         .count();
     Json(json!({
         "durable": true,
-        "engine": "sqlite",
+        // The active install runs on SurrealDB, not SQLite. The old literal
+        // misled operators reading the durability/feature surface.
+        "engine": "surrealdb",
         "runs": runs.len(),
         "in_flight": running,
     }))

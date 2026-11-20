@@ -362,11 +362,17 @@ async fn set_update_state(
 }
 
 async fn update_apply(
-    State(state): State<AppState>,
-    principal: Principal,
-    Json(body): Json<Value>,
+    State(_state): State<AppState>,
+    _principal: Principal,
+    Json(_body): Json<Value>,
 ) -> Response {
-    set_update_state(state, principal, "applied", body).await
+    // There is no outbound updater/binary swap in this build. The old handler
+    // persisted state="applied" and returned 200 without changing anything,
+    // lying to the operator. Be honest instead.
+    crate::api_error(
+        axum::http::StatusCode::NOT_IMPLEMENTED,
+        "update application is not implemented; no outbound update source is configured",
+    )
 }
 
 async fn update_skip(
