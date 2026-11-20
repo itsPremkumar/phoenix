@@ -902,7 +902,18 @@ async fn decide(
     {
         Ok(Some(candidate)) => Json(candidate_json(&candidate)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "proactive candidate not found"),
-        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        Err(error) => {
+            // Storage outages and illegal transitions are not user input
+            // errors — match approve_plan's mapping instead of always 400.
+            let status = if matches!(error, phoenix_core::PhoenixError::Invalid(_)) {
+                StatusCode::CONFLICT
+            } else if matches!(error, phoenix_core::PhoenixError::NotFound { .. }) {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            api_error(status, &error.to_string())
+        }
     }
 }
 

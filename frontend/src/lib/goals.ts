@@ -240,17 +240,26 @@ export interface Mission {
 }
 
 function toMission(m: Record<string, unknown>): Mission {
-  const created = Number(pick(m, ["created_at"], 0));
-  const updated = Number(pick(m, ["updated_at"], 0));
+  // The Rust ledger returns { id, state, body, created_at, ... } where the
+  // mission fields live inside `body`. Older builds flattened them; accept
+  // both so cards are never blank.
+  const body = (m.body && typeof m.body === "object" ? m.body : {}) as Record<string, unknown>;
+  const field = (key: string, fallback: unknown) => pick(m, [key], pick(body, [key], fallback));
+  const created = Number(field("created_at", 0));
+  const updated = Number(field("updated_at", 0));
+  const constraints = field("constraints", {});
+  const budget = field("budget", {});
+  const threads = field("thread_ids", []);
+  const artifacts = field("artifacts", []);
   return {
-    mission_id: String(pick(m, ["mission_id"], "")),
-    owner: String(pick(m, ["owner"], "")),
-    objective: String(pick(m, ["objective"], "")),
-    constraints: m.constraints && typeof m.constraints === "object" ? (m.constraints as Record<string, unknown>) : {},
-    budget: m.budget && typeof m.budget === "object" ? (m.budget as Record<string, unknown>) : {},
-    status: String(pick(m, ["status"], "unknown")),
-    thread_ids: Array.isArray(m.thread_ids) ? m.thread_ids.map((x) => String(x)) : [],
-    artifacts: Array.isArray(m.artifacts) ? m.artifacts.map((x) => String(x)) : [],
+    mission_id: String(field("mission_id", field("id", ""))),
+    owner: String(field("owner", "")),
+    objective: String(field("objective", "")),
+    constraints: constraints && typeof constraints === "object" ? (constraints as Record<string, unknown>) : {},
+    budget: budget && typeof budget === "object" ? (budget as Record<string, unknown>) : {},
+    status: String(pick(m, ["state"], field("status", "unknown"))),
+    thread_ids: Array.isArray(threads) ? threads.map((x) => String(x)) : [],
+    artifacts: Array.isArray(artifacts) ? artifacts.map((x) => String(x)) : [],
     created_at: Number.isFinite(created) ? created : 0,
     updated_at: Number.isFinite(updated) ? updated : 0,
   };
@@ -285,8 +294,9 @@ export async function getMission(missionId: string): Promise<Mission> {
 /** POST /missions/{mission_id}/transition?to=X → Mission.to_dict() (missions.py:77; `to` is a query param) */
 export async function transitionMission(missionId: string, to: string): Promise<Mission> {
   const d = await send<Record<string, unknown>>(
-    `/missions/${encodeURIComponent(missionId)}/transition?to=${encodeURIComponent(to)}`,
+    `/missions/${encodeURIComponent(missionId)}/transition`,
     "POST",
+    { to },
   );
   return toMission(d);
 }

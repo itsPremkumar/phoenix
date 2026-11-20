@@ -68,8 +68,10 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
   const [matchQuery, setMatchQuery] = useState("");
   const [matches, setMatches] = useState<Array<Record<string, unknown>>>([]);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (opts?: { refresh?: boolean }) => {
+    // A background poll must not swap the whole panel for a skeleton — that
+    // unmounts the handoff/match forms and drops keyboard focus mid-typing.
+    if (!opts?.refresh) setLoading(true);
     setError(null);
     try {
       const [c, h, k, e] = await Promise.all([orgChart(), fleetHealth(), killSwitchState(), orgEvents(20)]);
@@ -80,20 +82,20 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     } catch (e) {
       setError(errMsg(e));
     } finally {
-      setLoading(false);
+      if (!opts?.refresh) setLoading(false);
     }
   };
 
   useEffect(() => {
     load();
     const onRefresh = () => {
-      void load();
+      void load({ refresh: true });
       props.onRefreshBots();
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void load();
+        void load({ refresh: true });
       }
     }, 15_000);
     return () => {
@@ -139,7 +141,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               Run the bot team like a manager: pause someone, move work between bots, find the best bot for a job, and review the audit trail.
             </p>
           </div>
-          <Btn variant="ghost" onClick={load}>
+          <Btn variant="ghost" onClick={() => void load()}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
         </div>

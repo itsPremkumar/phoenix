@@ -503,6 +503,7 @@ export function MessagesSection(props: {
   }, []);
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [newGroup, setNewGroup] = useState({ name: "", members: "" });
+  const [creatingRoom, setCreatingRoom] = useState(false);
   const [newDm, setNewDm] = useState("");
   const [live, setLive] = useState(false);
   /** "Post as group decision" is in flight, so a double-click cannot double-post. */
@@ -1877,7 +1878,8 @@ export function MessagesSection(props: {
             </Field>
             <Btn
               onClick={() => {
-                if (!newGroup.name.trim()) return;
+                if (!newGroup.name.trim() || creatingRoom) return;
+                setCreatingRoom(true);
                 const members = newGroup.members
                   .split(",")
                   .map((m) => m.trim())
@@ -1887,6 +1889,7 @@ export function MessagesSection(props: {
                   setShowNewGroup(false);
                   load();
                 };
+                const finish = () => setCreatingRoom(false);
                 if (createTemplate !== "none") {
                   createRoomFromTemplate({
                     template: createTemplate,
@@ -1894,14 +1897,16 @@ export function MessagesSection(props: {
                     ...(members.length ? { members } : {}),
                   })
                     .then(done)
-                    .catch((e) => setError(errMsg(e)));
+                    .catch((e) => setError(errMsg(e)))
+                    .finally(finish);
                 } else {
                   createRoom(newGroup.name.trim(), members)
                     .then(done)
-                    .catch((e) => setError(errMsg(e)));
+                    .catch((e) => setError(errMsg(e)))
+                    .finally(finish);
                 }
               }}
-              disabled={!newGroup.name.trim()}
+              disabled={!newGroup.name.trim() || creatingRoom}
             >
               Create group
             </Btn>

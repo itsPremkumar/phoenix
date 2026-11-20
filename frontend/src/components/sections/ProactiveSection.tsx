@@ -399,16 +399,16 @@ export function ProactiveSection() {
             <StatCard label="Ticks Run" value={String(engineStatus.ticks_run)} />
             <StatCard label="Signals Seen" value={String(engineStatus.signals_observed)} />
             <StatCard label="Cards Emitted" value={String(engineStatus.cards_emitted)} />
-            <StatCard label="Kanban Dispatched" value={String(engineStatus.dispatched ?? 0)} />
-            <StatCard label="Shadow Cards" value={String(engineStatus.shadow_cards ?? 0)} />
-            <StatCard label="Dispatch Failures" value={String(engineStatus.dispatch_failures ?? 0)} />
+            <StatCard label="Kanban Dispatched" value={engineStatus.dispatched == null ? "—" : String(engineStatus.dispatched)} />
+            <StatCard label="Shadow Cards" value={engineStatus.shadow_cards == null ? "—" : String(engineStatus.shadow_cards)} />
+            <StatCard label="Dispatch Failures" value={engineStatus.dispatch_failures == null ? "—" : String(engineStatus.dispatch_failures)} />
             <StatCard label="Autonomous Acts" value={String(engineStatus.autonomous_actions)} />
             <StatCard
               label="Superagent Slots"
               value={
                 superagentOverview
                   ? `${superagentOverview.active_worker_slots}/${superagentOverview.max_worker_slots}`
-                  : "0/4"
+                  : "—"
               }
             />
           </div>

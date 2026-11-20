@@ -10,8 +10,9 @@
  * server-side before a project saves it.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useFocusTrap } from "@/lib/a11y";
 import { Btn, Field, inputCls } from "@/components/ui";
 import { listWorkspaceDir, validateWorkspacePath, type FsEntry } from "@/lib/workspace-fs";
 
@@ -30,6 +31,9 @@ export function FolderPicker(props: {
   const [error, setError] = useState<string | null>(null);
   const [manual, setManual] = useState("");
   const [validation, setValidation] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Match every other dialog: trap focus, close on Escape, restore focus.
+  useFocusTrap(panelRef, props.open, props.onClose);
 
   const navigate = useCallback(async (path: string) => {
     setLoading(true);
@@ -57,7 +61,7 @@ export function FolderPicker(props: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-label="Choose a folder">
-      <div className="w-full max-w-xl rounded-2xl border border-border bg-card elev-3 max-h-[80vh] flex flex-col overflow-hidden">
+      <div ref={panelRef} className="w-full max-w-xl rounded-2xl border border-border bg-card elev-3 max-h-[80vh] flex flex-col overflow-hidden">
         <div className="p-3 border-b border-border/60 flex items-center gap-2">
           <p className="text-sm font-bold flex-1">Choose the project&apos;s folder</p>
           <button

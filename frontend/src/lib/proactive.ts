@@ -431,8 +431,58 @@ export interface SuperagentOverview {
 const PROACTIVE_PLUGIN_BASE = "/plugins/phoenix.proactive.core/v1";
 const SUPERAGENT_PLUGIN_BASE = "/plugins/phoenix.superagent/v1";
 
+type WireEngineStatus = {
+  engine?: {
+    running?: boolean;
+    total_ticks?: number;
+    signals_processed?: number;
+    suggestions_emitted?: number;
+    cards_batched?: number;
+    briefs_rendered?: number;
+    anomalies_raised?: number;
+    trust_changes?: number;
+    attention_state?: string;
+    dispatched?: number;
+    dispatch_failures?: number;
+    shadow_cards?: number;
+  };
+  kill_switch_engaged?: boolean;
+  pending_cards?: number;
+};
+
+// The plugin returns { engine: EngineStatus, kill_switch_engaged, pending_cards }
+// with snake_case counters, while the UI reads a flattened, renamed shape.
+// Without this every dashboard stat rendered "undefined".
+function normalizeStatus(payload: WireEngineStatus | null): ProactiveEngineStatus | null {
+  if (!payload || typeof payload !== "object" || !payload.engine) return null;
+  const e = payload.engine;
+  return {
+    enabled: e.running ?? false,
+    kill_switch: payload.kill_switch_engaged ?? false,
+    // judgment/autonomous mode live in config, not status; the UI reads them
+    // from engineConfig. These are type-satisfying placeholders only.
+    judgment_mode: "policy_only" as ProactiveJudgmentMode,
+    autonomous_mode: "off" as ProactiveAutonomousMode,
+    attention_state: (e.attention_state as ProactiveAttentionState) ?? "available",
+    ticks_run: e.total_ticks ?? 0,
+    signals_observed: e.signals_processed ?? 0,
+    cards_emitted: e.suggestions_emitted ?? 0,
+    cards_digested: e.cards_batched ?? 0,
+    autonomous_actions: e.trust_changes ?? 0,
+    dropped_by_gate: 0,
+    deferred_by_gate: 0,
+    model_judgments: e.briefs_rendered ?? 0,
+    dispatched: e.dispatched,
+    dispatch_failures: e.dispatch_failures,
+    shadow_cards: e.shadow_cards,
+    pending_cards: payload.pending_cards ?? 0,
+    insights_stored: 0,
+    anomalies_last_tick: e.anomalies_raised ?? 0,
+  };
+}
+
 export async function fetchProactiveEngineStatus(): Promise<ProactiveEngineStatus | null> {
-  return await get<ProactiveEngineStatus>(`${PROACTIVE_PLUGIN_BASE}/status`);
+  return normalizeStatus(await get<WireEngineStatus>(`${PROACTIVE_PLUGIN_BASE}/status`));
 }
 
 export async function fetchProactiveEngineConfig(): Promise<ProactiveEngineConfig | null> {
@@ -442,7 +492,14 @@ export async function fetchProactiveEngineConfig(): Promise<ProactiveEngineConfi
 export async function updateProactiveEngineConfig(
   config: ProactiveEngineConfig,
 ): Promise<ProactiveEngineConfig | null> {
-  return await send<ProactiveEngineConfig>(`${PROACTIVE_PLUGIN_BASE}/config`, "PUT", config);
+  // PUT returns { status: "updated", config: {...} } — unwrap the config or
+  // the next save posts the wrapper back and fails.
+  const result = await send<{ config?: ProactiveEngineConfig } & ProactiveEngineConfig>(
+    `${PROACTIVE_PLUGIN_BASE}/config`,
+    "PUT",
+    config,
+  );
+  return result?.config ?? result ?? null;
 }
 
 export async function setProactiveKillSwitch(engaged: boolean): Promise<void> {

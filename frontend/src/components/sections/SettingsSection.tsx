@@ -38,7 +38,7 @@ import {
 } from "@/lib/api";
 import { fetchOpsStatus, fetchOpsVersion, fetchFeatures, FeatureFlags, fetchEvolutionIdentity, EvolutionIdentity } from "@/lib/workspace";
 import { probeAll, Probe } from "@/lib/system";
-import { applyThemeMode, isThemeMode } from "@/lib/theme";
+import { applyDensity, applyThemeMode, isThemeMode } from "@/lib/theme";
 import { getServerPreference, saveServerPreference } from "@/lib/preferences";
 import { clearLocalStore } from "@/lib/history-store";
 import { FALLBACK_LABELS, modelEffortLadder } from "@/lib/reasoning-effort";
@@ -241,7 +241,11 @@ export function SettingsSection({
     ]).then(([themePref, densityPref, modelPref]) => {
       const storedTheme = themePref?.mode;
       setThemeMode(isThemeMode(storedTheme) ? storedTheme : "system");
-      setCompactDensity(densityPref?.density === "compact");
+      const compact = densityPref?.density === "compact";
+      setCompactDensity(compact);
+      // The checkbox used to flip while the layout stayed comfortable; apply
+      // the persisted density on load too.
+      applyDensity(compact ? "compact" : "comfortable");
       if (modelPref?.selected_model) {
         setSelectedModel(modelPref.selected_model);
       }
@@ -277,7 +281,12 @@ export function SettingsSection({
 
   const handleDensityChange = (compact: boolean) => {
     setCompactDensity(compact);
-    void saveServerPreference("ui.density", { density: compact ? "compact" : "normal" });
+    const mode = compact ? "compact" : "comfortable";
+    applyDensity(mode);
+    void saveServerPreference("ui.density", { density: mode });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("phoenix:density-changed", { detail: { mode } }));
+    }
     flash(`Interface density set to ${compact ? "Compact" : "Comfortable"}.`);
   };
 

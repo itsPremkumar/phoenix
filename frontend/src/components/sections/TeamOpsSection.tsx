@@ -1409,7 +1409,16 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
       </div>
     );
   }
-  if (tasks.length === 0) return null;
+  if (tasks.length === 0) {
+    return (
+      <div className="rounded-xl border border-border/60 bg-card/50 p-3">
+        <EmptyState
+          title="No work-board cards reported"
+          hint="The server reported an empty board — refresh if you expected cards."
+        />
+      </div>
+    );
+  }
 
   // Cards the four columns cannot hold: `backlog`, `blocked`, and any status a
   // newer Gateway introduces. Rendered, named, and counted — never dropped.

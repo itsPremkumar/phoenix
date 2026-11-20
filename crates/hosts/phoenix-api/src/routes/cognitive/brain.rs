@@ -109,11 +109,19 @@ async fn get_file(State(state): State<AppState>, Path(name): Path<String>) -> Re
             "digest": phoenix_memory::brain::content_digest(&content),
         }))
         .into_response(),
-        Err(error) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": error.to_string()})),
-        )
-            .into_response(),
+        Err(error) => {
+            // A bad name is a 400 and I/O/decoding failures are 500 — only a
+            // genuinely missing file is 404. Treating everything as 404 hid
+            // storage failures as "file not found".
+            let status = match error {
+                phoenix_memory::brain::BrainError::NotFound(_) => StatusCode::NOT_FOUND,
+                phoenix_memory::brain::BrainError::InvalidName(_)
+                | phoenix_memory::brain::BrainError::TooLarge(_)
+                | phoenix_memory::brain::BrainError::NotUtf8(_) => StatusCode::BAD_REQUEST,
+                phoenix_memory::brain::BrainError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (status, Json(json!({"error": error.to_string()}))).into_response()
+        }
     }
 }
 
@@ -214,11 +222,14 @@ async fn list_proposals(
     State(state): State<AppState>,
     Query(query): Query<ProposalsQuery>,
 ) -> Response {
-    let proposals = state
+    let proposals = match state
         .store
         .list_brain_proposals(query.status.as_deref(), 200)
         .await
-        .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     Json(json!({
         "proposals": proposals.iter().map(|proposal| json!({
             "id": proposal.id,

@@ -158,14 +158,17 @@ export function KanbanSection(props: {
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [editing, setEditing] = useState<Card | null>(null);
+  const interactionRef = useRef(false);
   const [dragId, setDragId] = useState<string | null>(null);
   /** Card whose move is in flight. See `move()` for what this prevents. */
   const [busyCard, setBusyCard] = useState<string | null>(null);
   const spacePress = useRef<string | null>(null);
 
-  const load = async (scopeOverride?: string) => {
+  const load = async (scopeOverride?: string, opts?: { refresh?: boolean }) => {
     const activeScope = scopeOverride ?? boardScope;
-    setLoading(true);
+    // Background refresh must not unmount the board into a skeleton (that
+    // cancels an in-flight drag/move) — update cards in place instead.
+    if (!opts?.refresh) setLoading(true);
     setError(null);
     setProjectsError(null);
     setServerBoardError(null);
@@ -219,19 +222,19 @@ export function KanbanSection(props: {
     } catch (e) {
       setError(errMsg(e));
     } finally {
-      setLoading(false);
+      if (!opts?.refresh) setLoading(false);
     }
   };
 
   useEffect(() => {
     load(boardScope);
     const onRefresh = () => {
-      if (!editing) void load(boardScope);
+      if (!editing && !interactionRef.current) void load(boardScope, { refresh: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && !editing) {
-        void load(boardScope);
+      if (document.visibilityState === "visible" && !editing && !interactionRef.current) {
+        void load(boardScope, { refresh: true });
       }
     }, 12000);
     return () => {
@@ -254,8 +257,8 @@ export function KanbanSection(props: {
       window.setTimeout(() => {
         pending = false;
         lastReload = Date.now();
-        if (document.visibilityState === "visible" && !editing) {
-          void load(boardScope);
+        if (document.visibilityState === "visible" && !editing && !interactionRef.current) {
+          void load(boardScope, { refresh: true });
         }
       }, wait);
     };
@@ -428,6 +431,7 @@ export function KanbanSection(props: {
     }
     const prev = card.status;
     const next = { ...card, status: to };
+    interactionRef.current = true;
     setBusyCard(card.id);
     setCards((cs) => saveCard(next, `${labelOf(prev)} → ${labelOf(to)}`));
     if (next.serverId) {
@@ -453,6 +457,7 @@ export function KanbanSection(props: {
       }
     }
     setBusyCard(null);
+    interactionRef.current = false;
   };
 
   const saveEditing = async (card: Card) => {
@@ -791,15 +796,21 @@ export function KanbanSection(props: {
                 if (!to) return;
                 const targets = cards.filter((c) => selectedIds.includes(c.id));
                 void (async () => {
+                  const failed: string[] = [];
                   for (const card of targets) {
                     try {
                       // The same guarded path a single move takes; failures
                       // surface per card and never stop the rest.
                       await move(card, to);
-                    } catch {
-                      // keep going
+                    } catch (e) {
+                      failed.push(`${card.title || card.id}: ${errMsg(e)}`);
                     }
                   }
+                  setError(
+                    failed.length
+                      ? `Moved ${targets.length - failed.length} card(s); ${failed.length} failed — ${failed.slice(0, 3).join("; ")}`
+                      : null,
+                  );
                   setSelectedIds([]);
                 })();
               }}
@@ -933,8 +944,8 @@ export function KanbanSection(props: {
                   <article
                     key={c.id}
                     draggable
-                    onDragStart={() => setDragId(c.id)}
-                    onDragEnd={() => setDragId(null)}
+                    onDragStart={() => { interactionRef.current = true; setDragId(c.id); }}
+                    onDragEnd={() => { setDragId(null); interactionRef.current = false; }}
                     onClick={() => setEditing({ ...c })}
                     role="button"
                     tabIndex={0}
@@ -950,7 +961,7 @@ export function KanbanSection(props: {
                     }
                     className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === c.id ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-amber-500" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(c.id) ? "ring-2 ring-primary/60" : ""}`}
                   >
-                    {(selectedIds.length > 0 || null) && (
+                    {(
                       <button
                         type="button"
                         onClick={(event) => {
@@ -1330,7 +1341,7 @@ export function KanbanSection(props: {
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <input
-                    value={depsDraft || editing.dependencies.join(", ")}
+                    value={depsDraft}
                     onChange={(e) => setDepsDraft(e.target.value)}
                     aria-label="Depends on card ids"
                     placeholder="Depends on card ids, comma-separated"

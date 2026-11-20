@@ -171,10 +171,11 @@ test("listMissions maps the {missions,count} envelope and mission fields", async
   assert.deepEqual(list[0].thread_ids, ["thr-1"]);
 });
 
-test("transitionMission puts ?to= in the query string (missions.py query param)", async () => {
-  setHttpHandler((path, method) => {
-    assert.equal(path, "/missions/msn-1/transition?to=paused");
+test("transitionMission sends {to} in the body (Rust missions_ext requires JSON body)", async () => {
+  setHttpHandler((path, method, body) => {
+    assert.equal(path, "/missions/msn-1/transition");
     assert.equal(method, "POST");
+    assert.deepEqual(body, { to: "paused" });
     return { mission_id: "msn-1", owner: "local-user", objective: "Migrate billing", constraints: {}, budget: {}, status: "paused", thread_ids: [], artifacts: [], created_at: 1, updated_at: 2 };
   });
   const mission = await goals.transitionMission("msn-1", "paused");

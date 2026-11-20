@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { getServerPreference } from "@/lib/preferences";
-import { applyThemeMode, isThemeMode } from "@/lib/theme";
+import { applyDensity, applyThemeMode, isThemeMode } from "@/lib/theme";
 
 /** Keeps light/dark/system preferences synchronized with SurrealDB after initial paint. */
 export function ThemeController() {
@@ -27,6 +27,11 @@ export function ThemeController() {
         currentMode = pref.mode;
         applyCurrent();
       }
+    });
+    // Density is a server preference too — apply it on load so the checkbox
+    // state matches the actual layout after a reload.
+    void getServerPreference<{ density?: string }>("ui.density").then((pref) => {
+      if (pref?.density) applyDensity(pref.density === "compact" ? "compact" : "comfortable");
     });
 
     applyCurrent();
