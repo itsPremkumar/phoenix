@@ -96,17 +96,34 @@ async fn ground_claims(
     State(state): State<AppState>,
     Json(body): Json<GroundingRequest>,
 ) -> Response {
+    let configured = match state.config.security.workspace_roots.first() {
+        Some(root) => root.clone(),
+        None => {
+            return crate::api_error(
+                StatusCode::CONFLICT,
+                "no workspace root is configured to check the claims against",
+            );
+        }
+    };
+    // Never trust a client-supplied root: that turns grounding into a
+    // filesystem-existence oracle for arbitrary paths. Constrain it to the
+    // configured workspace root (canonicalized, so .. / symlinks can't escape).
     let root = match body.root {
-        Some(raw) => std::path::PathBuf::from(raw),
-        None => match state.config.security.workspace_roots.first() {
-            Some(root) => root.clone(),
-            None => {
-                return crate::api_error(
-                    StatusCode::CONFLICT,
-                    "no workspace root is configured to check the claims against",
-                );
+        Some(raw) => {
+            let candidate = std::path::PathBuf::from(&raw);
+            let canonical_candidate = std::fs::canonicalize(&candidate).ok();
+            let canonical_configured = std::fs::canonicalize(&configured).ok();
+            match (canonical_candidate, canonical_configured) {
+                (Some(c), Some(base)) if c.starts_with(&base) => c,
+                _ => {
+                    return crate::api_error(
+                        StatusCode::BAD_REQUEST,
+                        "the grounding root must be inside a configured workspace root",
+                    );
+                }
             }
-        },
+        }
+        None => configured,
     };
     let report = quality::ground(&body.result, &root);
     Json(report).into_response()

@@ -131,19 +131,31 @@ async fn intents(State(state): State<AppState>, Query(query): Query<RunQuery>) -
 
 async fn receipts(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
     let limit = clamp_limit(query.limit);
-    let effects = match state.store.list_unaccounted_side_effects(limit).await {
+    // Receipts are reconciled effects. The old code queried *unaccounted*
+    // effects (status pending/unknown) and then filtered for "reconciled", a
+    // contradiction that made this endpoint permanently empty. Query all
+    // effects for the run instead (run-scoped, like the other evidence reads).
+    let Some(raw_run_id) = query.run_id.as_deref() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "run_id is required; receipts are run-scoped"})),
+        )
+            .into_response();
+    };
+    let Ok(run_id) = raw_run_id.parse::<phoenix_core::RunId>() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "run_id is not a valid run id"})),
+        )
+            .into_response();
+    };
+    let effects = match state.store.list_run_side_effects(run_id, limit).await {
         Ok(effects) => effects,
         Err(error) => return error_response(error.to_string()),
     };
     let rows: Vec<Value> = effects
         .iter()
         .filter(|effect| effect.status == "reconciled" && effect.reconciled_at.is_some())
-        .filter(|effect| {
-            query
-                .run_id
-                .as_deref()
-                .is_none_or(|run_id| effect.run_id.as_deref() == Some(run_id))
-        })
         .map(|effect| {
             json!({
                 "id": effect.id,
