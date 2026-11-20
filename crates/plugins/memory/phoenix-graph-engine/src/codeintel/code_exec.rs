@@ -115,13 +115,24 @@ pub async fn run(
     }
     let working_dir = match cwd {
         Some(cwd) => {
-            let candidate = root.join(cwd);
-            if !candidate.is_dir() {
+            // Canonicalize both sides so `..`, absolute paths and symlinks
+            // cannot escape the workspace root.
+            let canonical_root = std::fs::canonicalize(root)
+                .map_err(|error| format!("could not resolve the workspace root: {error}"))?;
+            let candidate = if std::path::Path::new(cwd).is_absolute() {
+                std::path::PathBuf::from(cwd)
+            } else {
+                canonical_root.join(cwd)
+            };
+            let resolved = std::fs::canonicalize(&candidate).map_err(|_| {
+                format!("`cwd` is not a directory inside the workspace: {cwd}")
+            })?;
+            if !resolved.starts_with(&canonical_root) {
                 return Err(format!(
-                    "`cwd` is not a directory inside the workspace: {cwd}"
+                    "`cwd` escapes the workspace: {cwd}"
                 ));
             }
-            candidate
+            resolved
         }
         None => root.to_path_buf(),
     };

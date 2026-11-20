@@ -120,6 +120,13 @@ pub fn parse(text: &str) -> Result<Schedule, ScheduleError> {
     if trimmed.contains(':') && trimmed.contains('-') {
         return parse_instant(trimmed);
     }
+    // A bare YYYY-MM-DD is a valid date-only instant; parse_instant supports
+    // it, but the dispatch used to require a ':' or 'T' to get here.
+    if trimmed.len() == 10 && trimmed.chars().filter(|c| *c == '-').count() == 2 {
+        if let Ok(schedule) = parse_instant(trimmed) {
+            return Ok(schedule);
+        }
+    }
     if trimmed.split_whitespace().count() == 5 {
         return parse_cron(trimmed).map(Schedule::Cron);
     }
@@ -178,10 +185,9 @@ fn parse_every(rest: &str, original: &str) -> Result<Schedule, ScheduleError> {
         let token = token.trim_end_matches(',');
         match token.to_lowercase().as_str() {
             "at" | "on" => continue,
-            "day" | "days" => {
-                weekday = Some(0);
-                continue;
-            }
+            // "every day" must stay unrestricted. Setting weekday 0 made the
+            // natural-language daily schedule fire only on Sundays.
+            "day" | "days" => continue,
             "monday" | "mon" => {
                 weekday = Some(1);
                 continue;
@@ -220,13 +226,17 @@ fn parse_every(rest: &str, original: &str) -> Result<Schedule, ScheduleError> {
     let Some(time) = time else {
         return Err(ScheduleError::Unknown(original.to_string()));
     };
-    let weekday = weekday.unwrap_or(0);
+    // No explicit weekday means every day: a full 7-element list is the
+    // wildcard in matches(), unlike a 1-element list which restricts.
+    let days_of_week = weekday
+        .map(|w| vec![w])
+        .unwrap_or_else(|| (0..=6).collect());
     let expr = CronExpr {
         minutes: vec![time.minute],
         hours: vec![time.hour],
         days_of_month: (1..=31).collect(),
         months: (1..=12).collect(),
-        days_of_week: vec![weekday],
+        days_of_week,
     };
     Ok(Schedule::Cron(expr))
 }

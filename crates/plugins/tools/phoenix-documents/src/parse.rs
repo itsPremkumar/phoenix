@@ -143,20 +143,34 @@ fn parse_docx(bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
 
     let mut text = String::new();
     let mut current = String::new();
+    let mut in_text_node = false;
     let mut reader = quick_xml::Reader::from_str(&xml);
     reader.config_mut().trim_text(true);
     let mut buffer = Vec::new();
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(quick_xml::events::Event::Start(element)) => {
+                // Only <w:t> holds visible run text. Field codes (w:instrText)
+                // and tracked deletions (w:delText) must not be extracted.
                 if element.local_name().as_ref() == b"t" {
+                    in_text_node = true;
+                }
+            }
+            Ok(quick_xml::events::Event::Empty(element)) => {
+                if element.local_name().as_ref() == b"t" {
+                    in_text_node = false;
                 }
             }
             Ok(quick_xml::events::Event::Text(text)) => {
-                let value = text.unescape().unwrap_or_default();
-                current.push_str(&value);
+                if in_text_node {
+                    let value = text.unescape().unwrap_or_default();
+                    current.push_str(&value);
+                }
             }
             Ok(quick_xml::events::Event::End(element)) => {
+                if element.local_name().as_ref() == b"t" {
+                    in_text_node = false;
+                }
                 if element.local_name().as_ref() == b"p" {
                     if !current.trim().is_empty() {
                         text.push_str(current.trim());
