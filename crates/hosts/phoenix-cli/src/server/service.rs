@@ -56,7 +56,7 @@ pub fn service_paths(config: &Config) -> ServicePaths {
     ServicePaths::with_log_dir(home, log_dir)
 }
 
-fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConfig> {
+async fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConfig> {
     let environment = config_environment();
     let token = config
         .server
@@ -90,6 +90,14 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
             PathBuf::from(&config.database.url)
         },
         state_home: phoenix_supervisor::state::state_home(),
+        // The supervisor escalates through the datastore when the gateway is
+        // dying: open the store best-effort here so crash-loop and health
+        // escalations land in the operator's inbox instead of vanishing into
+        // a log file nobody reads at 4am.
+        store: match crate::ops::exec::open_store(config, false).await {
+            Ok((store, _)) => Some(std::sync::Arc::new(store)),
+            Err(_) => None,
+        },
     })
 }
 
@@ -185,7 +193,7 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     }
     let mut supervisor_config = supervisor_config(&config, program)?;
     supervisor_config.service = service;
-    let mut supervisor = Supervisor::new(supervisor_config)?;
+    let mut supervisor = Supervisor::new(supervisor_config.await)?;
     let shutdown = CancellationToken::new();
     let token = shutdown.clone();
     tokio::spawn(async move {

@@ -9,6 +9,7 @@ exclude = [
 default-members = [
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-api",
+        "crates/hosts/phoenix-api-parity",
 ]
 members = [
     "crates/kernel/phoenix-core",
@@ -188,6 +189,7 @@ phoenix-web = { path = "crates/hosts/phoenix-web" }
 phoenix-orchestrator = { path = "crates/plugins/delegation/phoenix-orchestrator" }
 phoenix-recipes = { path = "crates/plugins/scheduling/phoenix-recipes" }
 phoenix-api = { path = "crates/hosts/phoenix-api" }
+phoenix-api-parity = { path = "crates/hosts/phoenix-api-parity" }
 phoenix-host-composition = { path = "crates/hosts/phoenix-host-composition" }
 phoenix-harness = { path = "crates/plugins/learning/phoenix-harness" }
 phoenix-goals-core = { path = "crates/plugins/goals/phoenix-goals-core" }

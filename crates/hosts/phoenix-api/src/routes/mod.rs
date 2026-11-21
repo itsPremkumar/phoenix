@@ -6,7 +6,6 @@ pub mod evolution;
 pub mod execution;
 pub mod governance;
 pub mod integrations;
-pub mod parity;
 
 pub use self::cognitive::{
     agent_memory, autopilot, brain, context_windows, experience, graph, letta, memory, plan_mode,
@@ -47,7 +46,7 @@ pub(crate) async fn kv_write(state: &AppState, key: &str, value: &str) -> phoeni
     state.auth.identity().kv_set(key, value).await
 }
 
-pub(crate) fn iso_now() -> String {
+pub fn iso_now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
@@ -62,7 +61,7 @@ macro_rules! require_ledger {
         };
     };
 }
-pub(crate) use require_ledger;
+pub use require_ledger;
 
 /// Error response shape used by route handlers: `{"error": message}`.
 /// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`
@@ -76,7 +75,7 @@ pub(crate) fn api_error_json(
 }
 
 /// Shared read-only permission check used by the enterprise/parity route modules.
-pub(crate) fn require_workflows_read(
+pub fn require_workflows_read(
     state: &crate::AppState,
     principal: &phoenix_security::identity::Principal,
 ) -> Result<(), axum::response::Response> {

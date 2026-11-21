@@ -8097,6 +8097,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-api-parity"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "futures-util",
+ "phoenix-api",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-apply-patch"
 version = "0.1.0"
 dependencies = [
@@ -8218,6 +8238,7 @@ dependencies = [
  "phoenix-acp",
  "phoenix-agent",
  "phoenix-api",
+ "phoenix-api-parity",
  "phoenix-apply-patch",
  "phoenix-bot",
  "phoenix-browser",

@@ -28,7 +28,10 @@ impl Default for SchedulerConfig {
     fn default() -> Self {
         Self {
             max_parallel_jobs: 2,
-            catch_up_missed: false,
+            // Catch-up ON by default: a restart must never silently lose a
+            // scheduled run — missed occurrences claim once on the next tick
+            // (bounded by catch_up_grace_seconds).
+            catch_up_missed: true,
             catch_up_grace_seconds: 120,
             inactivity_timeout_seconds: 600,
             tick_seconds: 30,

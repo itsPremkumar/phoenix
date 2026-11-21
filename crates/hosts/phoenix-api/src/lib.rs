@@ -63,37 +63,76 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::auth::AuthService;
 
 #[derive(Clone)]
+/// Peer-discovery runtime state (mdns + responder counters).
+/// Lives in phoenix-api because it is shared across the AppState lifetime;
+/// the parity plugin's handlers access it through the AppState field.
+pub struct PeerDiscoveryRuntime {
+    enabled: std::sync::atomic::AtomicBool,
+    running: std::sync::atomic::AtomicBool,
+    packets_received: std::sync::atomic::AtomicU64,
+    cards_persisted: std::sync::atomic::AtomicU64,
+    last_error: std::sync::RwLock<Option<String>>,
+    mdns_enabled: std::sync::atomic::AtomicBool,
+    mdns_running: std::sync::atomic::AtomicBool,
+    mdns_cards_persisted: std::sync::atomic::AtomicU64,
+}
+
+impl PeerDiscoveryRuntime {
+    pub fn start_mdns(&self) {
+        self.mdns_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.mdns_running.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn start_responder(&self) {
+        self.running.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Default for PeerDiscoveryRuntime {
+    fn default() -> Self {
+        Self {
+            enabled: std::sync::atomic::AtomicBool::new(false),
+            running: std::sync::atomic::AtomicBool::new(false),
+            packets_received: std::sync::atomic::AtomicU64::new(0),
+            cards_persisted: std::sync::atomic::AtomicU64::new(0),
+            last_error: std::sync::RwLock::new(None),
+            mdns_enabled: std::sync::atomic::AtomicBool::new(false),
+            mdns_running: std::sync::atomic::AtomicBool::new(false),
+            mdns_cards_persisted: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
+
 pub struct AppState {
-    pub(crate) store: Store,
-    pub(crate) background_job_dispatcher: background_jobs::BackgroundJobDispatcher,
-    pub(crate) background_job_queue_admission: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(crate) background_job_cancellations: std::sync::Arc<
+    pub store: Store,
+    pub background_job_dispatcher: background_jobs::BackgroundJobDispatcher,
+    pub background_job_queue_admission: std::sync::Arc<tokio::sync::Semaphore>,
+    pub background_job_cancellations: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
     >,
-    pub(crate) config: Config,
-    pub(crate) agent: AgentRunner,
-    pub(crate) tools: ToolRegistry,
-    pub(crate) voice_tickets: routes::voice_session::VoiceTickets,
-    pub(crate) vitals_sampler: std::sync::Arc<tokio::sync::Mutex<phoenix_vitals::Sampler>>,
-    pub(crate) plugin_statuses: Vec<PluginStatus>,
-    pub(crate) plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
-    pub(crate) memory_plugin_available: bool,
-    pub(crate) memory: MemoryService,
-    pub(crate) channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
-    pub(crate) a2a_cards: routes::a2a::CardRegistry,
-    pub(crate) council_cases: routes::council::CouncilRegistry,
-    pub(crate) capability_ledger:
+    pub config: Config,
+    pub agent: AgentRunner,
+    pub tools: ToolRegistry,
+    pub voice_tickets: routes::voice_session::VoiceTickets,
+    pub vitals_sampler: std::sync::Arc<tokio::sync::Mutex<phoenix_vitals::Sampler>>,
+    pub plugin_statuses: Vec<PluginStatus>,
+    pub plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
+    pub memory_plugin_available: bool,
+    pub memory: MemoryService,
+    pub channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
+    pub a2a_cards: routes::a2a::CardRegistry,
+    pub council_cases: routes::council::CouncilRegistry,
+    pub capability_ledger:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
-    pub(crate) memory_repository_injected: bool,
-    pub(crate) artifact_repository:
+    pub memory_repository_injected: bool,
+    pub artifact_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
-    pub(crate) file_intent_repository:
+    pub file_intent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
-    pub(crate) plan_evolution_repository:
+    pub plan_evolution_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
-    pub(crate) assessment_repository:
+    pub assessment_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
-    pub(crate) scope_repository:
+    pub scope_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
     pub(crate) worktree_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
@@ -126,10 +165,10 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
     pub(crate) mcp_task_worker_available: bool,
     pub(crate) task_worker_available: bool,
-    pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
+    pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
     pub(crate) delegation_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
-    pub(crate) swarm_repository:
+    pub swarm_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     pub(crate) agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
@@ -182,13 +221,13 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
     pub(crate) proactive_candidate_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
-    pub(crate) peer_repository:
+    pub peer_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
-    pub(crate) peer_discovery_runtime:
-        std::sync::Arc<routes::parity::peer_discovery::PeerDiscoveryRuntime>,
-    pub(crate) peer_agent_turn_admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
-    pub(crate) subagent_batch_recovery_notify: std::sync::Arc<tokio::sync::Notify>,
-    pub(crate) health_repository:
+    pub peer_discovery_runtime:
+        std::sync::Arc<PeerDiscoveryRuntime>,
+    pub peer_agent_turn_admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
+    pub subagent_batch_recovery_notify: std::sync::Arc<tokio::sync::Notify>,
+    pub health_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
     pub(crate) scorecard_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
@@ -206,7 +245,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub(crate) fn company_os(
+    pub fn company_os(
         &self,
     ) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>> {
         self.company_os_repository.clone()
@@ -269,19 +308,19 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn bots(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository> {
+    pub fn bots(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository> {
         self.bot_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn swarms(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository> {
+    pub fn swarms(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository> {
         self.swarm_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn agent_messages(
+    pub fn agent_messages(
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository> {
         self.agent_message_repository
@@ -289,7 +328,7 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn bot_config(
+    pub fn bot_config(
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         self.bot_config_repository
@@ -297,7 +336,7 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn bot_service(&self) -> std::sync::Arc<phoenix_bot::BotService> {
+    pub fn bot_service(&self) -> std::sync::Arc<phoenix_bot::BotService> {
         let repository = std::sync::Arc::new(
             phoenix_bot::SurrealBotStore::new(self.bots())
                 .with_config(self.bot_config())
@@ -398,7 +437,7 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn groups(
+    pub fn groups(
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         self.group_graph()
@@ -472,7 +511,7 @@ impl FromRequestParts<AppState> for ScopedAppState {
     }
 }
 
-pub(crate) fn memory_owner_for_principal(principal: &Principal) -> String {
+pub fn memory_owner_for_principal(principal: &Principal) -> String {
     phoenix_agent::runs_surface::owner_scope_for_principal(principal)
 }
 
@@ -855,7 +894,7 @@ pub fn router_with_extras(
     let _peer_agent_turn_capacity = config.peer_network.max_agent_turns_in_flight.clamp(1, 64);
     let background_job_capacity = config.server.max_in_flight_runs;
     let background_job_queue_capacity = background_job_capacity
-        .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)
+        .saturating_mul(32usize)
         .max(background_job_capacity);
     let plugin_routes = std::mem::take(&mut extras.plugin_routes);
     let (self_authed_routes, plugin_routes): (Vec<PluginApiRoutes>, Vec<PluginApiRoutes>) =
@@ -1172,7 +1211,7 @@ pub fn router_with_extras(
         .merge(routes::governance::router())
         .merge(routes::integrations::router())
         .merge(routes::execution::router())
-        .merge(routes::parity::router())
+
         .merge(memory_routes)
         .merge(workforce::router())
         .layer(auth_middleware.clone());
@@ -1339,7 +1378,7 @@ pub fn router_with_extras(
         proactive_candidate_repository: extras.proactive_candidate_repository,
         peer_repository: extras.peer_repository,
         peer_discovery_runtime: std::sync::Arc::new(
-            routes::parity::peer_discovery::PeerDiscoveryRuntime::default(),
+            std::sync::Arc::new(PeerDiscoveryRuntime::default()),
         ),
         peer_agent_turn_admission: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
         subagent_batch_recovery_notify,
@@ -1367,8 +1406,8 @@ pub fn router_with_extras(
         workflow_executor: extras.workflow_executor.clone(),
     };
     let app = app.with_state(app_state.clone());
-    routes::parity::peer_discovery::start_responder(app_state.clone());
-    routes::parity::peer_discovery::start_mdns(app_state.clone());
+    app_state.peer_discovery_runtime.start_responder();
+    app_state.peer_discovery_runtime.start_mdns();
     routes::subagent_batches::start_recovery(app_state);
     let mut self_authed_routes = self_authed_routes;
     if let Some(durable) = extras.durable {
@@ -6572,7 +6611,7 @@ pub(crate) async fn messages_with_tool_receipts(
     Ok(data)
 }
 
-pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
+pub fn phoenix_error(error: PhoenixError) -> Response {
     if let PhoenixError::RateLimited { retry_after_ms, .. } = &error {
         let retry_after = retry_after_ms.saturating_add(999) / 1_000;
         return (
@@ -6614,7 +6653,7 @@ async fn require_memory_plugin(
     }
 }
 
-pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
+pub fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({"detail":detail.into()}))).into_response()
 }
 

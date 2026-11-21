@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-api-parity"
+description = "Alpha-parity compatibility HTTP surface for Phoenix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-api.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+regex.workspace = true
+futures-util.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+phoenix-storage-surrealdb.workspace = true
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-config.workspace = true

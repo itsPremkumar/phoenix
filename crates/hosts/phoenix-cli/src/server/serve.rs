@@ -44,6 +44,19 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    // The always-on bootstrap: ensure the nightly evolution / consolidation /
+    // audit scheduled jobs exist. Idempotent — operator edits are preserved.
+    match phoenix_api::routes::integrations::always_on::ensure_always_on_jobs(
+        &store,
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await
+    {
+        created if created > 0 => {
+            tracing::info!(created, "always-on scheduled jobs provisioned");
+        }
+        _ => {}
+    }
     // `unification` is already an Arc, and wire_surreal_adapters takes an
     // Arc as well; wrapping it again produces Arc<Arc<Repo>> and fails to
     // compile. Clone the existing handle and hand that over.
@@ -1336,7 +1349,8 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tools,
         plugin_statuses,
         extras,
-    );
+    )
+    .merge(phoenix_api_parity::routes::router());
     tracing::info!("startup checkpoint 7: router built");
     // Phoenix Link: announce the agent's profile so peers can find it by
     // handle without a manual command. One-shot and non-blocking — relay

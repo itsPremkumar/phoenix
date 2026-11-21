@@ -71,6 +71,10 @@ pub struct SupervisorConfig {
     pub api_token: Option<String>,
     pub database_path: PathBuf,
     pub state_home: PathBuf,
+    /// The datastore, when the host can open one. The supervisor uses it to
+    /// ESCALATE instead of going silent: a crash loop, a wedged restart, or a
+    /// health failure writes an operator-addressed message the agent surfaces.
+    pub store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
 }
 
 impl SupervisorConfig {
@@ -91,6 +95,7 @@ pub struct Supervisor {
     backoff: BackoffPolicy,
     probe: Option<HealthProbe>,
     recovery: Option<Recovery>,
+    store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
     pub journal_note: Option<String>,
     pub last_health: Option<HealthReport>,
 }
@@ -107,7 +112,7 @@ impl Supervisor {
         .ok();
         let recovery = Some(
             Recovery::new(
-                None,
+                config.store.clone(),
                 paths.log_dir.clone(),
                 crate::recovery::watched_path(&config.database_path.to_string_lossy()),
                 config.service.min_free_disk_mb * 1024 * 1024,
@@ -371,10 +376,24 @@ impl Supervisor {
                         self.config.service.restart_window_seconds,
                     ) {
                         tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
-                        return SupervisorOutcome::CrashLoop {
-                            crash_loop,
-                            starts: self.journal.total_starts,
-                        };
+                        self.escalate(&format!(
+                            "CRASH LOOP: {} — kill switch engaged; the supervisor will retry after a cool-down",
+                            crash_loop.summary
+                        ));
+                        if let Some(store) = &self.store {
+                            let _ = store
+                                .set_kill_switch(
+                                    true,
+                                    Some(format!("crash loop: {}", crash_loop.summary).as_str()),
+                                    "supervisor",
+                                )
+                                .await;
+                        }
+                        self.wait_before_restart(attempt.saturating_add(6), shutdown).await;
+                        self.journal.clear_crash_loop();
+                        self.save_journal();
+                        self.beat();
+                        continue;
                     }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
@@ -411,10 +430,24 @@ impl Supervisor {
                         self.config.service.restart_window_seconds,
                     ) {
                         tracing::error!(summary = %crash_loop.summary, "the server is in a crash loop");
-                        return SupervisorOutcome::CrashLoop {
-                            crash_loop,
-                            starts: self.journal.total_starts,
-                        };
+                        self.escalate(&format!(
+                            "CRASH LOOP: {} — kill switch engaged; the supervisor will retry after a cool-down",
+                            crash_loop.summary
+                        ));
+                        if let Some(store) = &self.store {
+                            let _ = store
+                                .set_kill_switch(
+                                    true,
+                                    Some(format!("crash loop: {}", crash_loop.summary).as_str()),
+                                    "supervisor",
+                                )
+                                .await;
+                        }
+                        self.wait_before_restart(attempt.saturating_add(6), shutdown).await;
+                        self.journal.clear_crash_loop();
+                        self.save_journal();
+                        self.beat();
+                        continue;
                     }
                     self.wait_before_restart(attempt, shutdown).await;
                 }
@@ -452,6 +485,34 @@ impl Supervisor {
                 _ = tokio::time::sleep(remaining.min(HEARTBEAT_INTERVAL)) => {
                     self.beat();
                 }
+            }
+        }
+    }
+
+    /// Write one operator-addressed escalation through the datastore.
+    ///
+    /// Best effort: a supervisor without a store (or with a dead store) logs
+    /// instead — the escalation must never take the watchdog down with it.
+    fn escalate(&self, summary: &str) {
+        tracing::error!(summary, "supervisor escalation");
+        if let Some(store) = &self.store {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let summary = summary.to_string();
+                let store = store.clone();
+                handle.spawn(async move {
+                    let _ = store
+                        .send_agent_message(
+                            None,
+                            Some("ops"),
+                            "supervisor",
+                            Some("operator"),
+                            Some("escalation"),
+                            &summary,
+                            None,
+                            None,
+                        )
+                        .await;
+                });
             }
         }
     }

@@ -92,6 +92,7 @@ pub(crate) fn fleet_catalog() -> phoenix_memory::brain::CommandCatalog {
             system("mcp", "MCP server connections and tools.", &[]),
             system("evolve", "Draft an evolution proposal for a bot (from chat context).", &[]),
             system("evolution", "A bot's proposal ledger + soul revision timeline.", &["evolution ledger"]),
+            system("evolve:all", "Nightly self-improvement pass: draft evolution proposals for every active bot.", &["evolve all"]),
             prompt(
                 "consolidate",
                 "Consolidate long-term memory for a bot or workspace.",
@@ -197,6 +198,10 @@ pub(crate) fn fleet_remapping(family: &str, arguments: &str) -> Option<(&'static
             _ => Some(("permissions", arguments.to_string())),
         },
         "evolve" => Some(("evolve", arguments.to_string())),
+        "evolve" | "evolves" => match verb.as_str() {
+            "all" => Some(("evolve:all", rest)),
+            _ => Some(("evolve", arguments.to_string())),
+        },
         "evolution" => Some(("evolution", arguments.to_string())),
         _ => None,
     }
@@ -293,6 +298,7 @@ pub(crate) async fn execute_fleet(
         "config" => config_summary(state).await,
         "mcp" => mcp(state, principal).await,
         "evolve" => evolve(state, first, context).await,
+        "evolve:all" => evolve_all(state, &owner).await,
         "evolution" => evolution(state, first).await,
         "cost" => cost_report(state, &owner).await,
         "review" => review_diff(state, &owner, arguments, &thread_id).await,
@@ -1957,6 +1963,51 @@ async fn evolve(state: &AppState, name: Option<&str>, context: Option<&Value>) -
         ),
         Err(error) => fail("evolve", error.to_string(), json!({ "name": bot_name })),
     }
+}
+
+/// The nightly self-improvement pass: draft one evolution proposal per
+/// active bot. Invoked by the `nightly-evolution` scheduled job — the
+/// proposals wait for review under the autonomy-tier rules, nothing applies
+/// itself here.
+async fn evolve_all(state: &AppState, owner: &str) -> Response {
+    let _ = owner;
+    let bots = state
+        .store
+        .list_bots(Some("active"), None, 500)
+        .await
+        .unwrap_or_default();
+    if bots.is_empty() {
+        return fail("evolve:all", "no active bots to evolve".into(), json!({}));
+    }
+    let mut drafted = Vec::new();
+    let mut failed = Vec::new();
+    for bot in &bots {
+        match state
+            .store
+            .create_bot_profile_proposal(
+                &bot.id,
+                bot.version,
+                None,
+                "Nightly evolution pass: draft from measured performance, events and inbox.",
+                None,
+                "evolution-engine",
+            )
+            .await
+        {
+            Ok(proposal) => drafted.push(json!({ "bot": bot.name, "proposal_id": proposal.id })),
+            Err(error) => failed.push(json!({ "bot": bot.name, "error": error.to_string() })),
+        }
+    }
+    ok(
+        "evolve:all",
+        format!(
+            "Nightly evolution pass: {} proposal(s) drafted, {} failure(s) across {} active bot(s)",
+            drafted.len(),
+            failed.len(),
+            bots.len()
+        ),
+        json!({ "drafted": drafted, "failed": failed }),
+    )
 }
 
 async fn evolution(state: &AppState, name: Option<&str>) -> Response {
