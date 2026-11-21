@@ -19,6 +19,7 @@ pub mod judgment;
 pub mod mandate;
 pub mod plugin;
 pub mod policy;
+pub mod persistence;
 pub mod predict;
 pub mod router;
 pub mod routine;
@@ -36,6 +37,7 @@ pub use dispatch::{CardDispatcher, DispatchContext, RecordingDispatcher};
 pub use engine::{
     EngineStatus, EventSink, MetricSnapshot, ProactiveEngine, TickInput, TickReport, TickSummary,
 };
+pub use persistence::{LearnedState, StateLoader, StateStore, LEARNED_STATE_KEY};
 pub use envelope::{EventActor, PhoenixEventEnvelope};
 pub use evals::{classify, replay, Action, Label, Outcome, ReplayCase, ReplayReport};
 pub use evidence::{EvidenceItem, EvidenceTrail};

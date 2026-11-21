@@ -276,6 +276,47 @@ durable core, provider routing). The gaps are concentrated in making the
 **defaults genuinely long-running**: real semantic memory, checkpointed primary
 loop, goal persistence, adaptive model failover, safe computer-use/self-mod.
 
+## 8b. Proactive/autonomous audit — three disconnected systems
+
+A read-only audit found Phoenix has **three largely disconnected autonomy systems**:
+- **A** — in-memory `ProactivePlugin` engine (20s tick → cards → Kanban dispatch →
+  ticket worker). Real: admission gate, heuristic/model judgment, arbitration,
+  briefs, feedback→trust, and real agent execution of dispatched cards
+  (`serve.rs:1822-1876` TicketWorker).
+- **B** — SurrealDB-backed proactive agenda (`cognitive/proactive.rs`): full HTTP
+  API, DB-side signal collectors, leased/deduped processing, human approval gates,
+  candidate→goal promotion.
+- **C** — `phoenix-superagent`: work sources → LLM gate → tickets → worker slots →
+  real execution, with durable spine and human gates.
+
+They share almost no runtime state — the richest signal collectors (B) never feed
+the in-memory engine (A), and proactive cards aren't fed back into superagent (C).
+
+**Confirmed gaps (partially fixed in this worktree):**
+1. **Kill switch was a no-op** — set/read but never consulted in `clamp_judgment`
+   (`engine.rs:710-724`). FIXED here: demote Act→Ask when engaged.
+2. **`autonomous_daily_cap` unused** — defined (`policy.rs:110`) but never enforced.
+   FIXED here: daily autonomous-action counter gates dispatch.
+3. **Learned state is volatile** — sensitivity, trust, habits, insights, routines,
+   attention, dedup are all `RwLock` in-memory (`engine.rs:137-171`), reset on
+   restart. Months/years of learning cannot accumulate — needs DB persistence.
+4. **Signal starvation / inert intelligence** — production feeds essentially one
+   signal (blocked Kanban cards, once per signature). Anomaly, predictor, routine
+   mining, goals, watches, triggers, changefeed consumers have no live producers —
+   the most sophisticated code never runs.
+5. **No unified event bus** — B's DB signals and C's events never reach A.
+6. **No self-improvement loop** — superagent evolution/memory modules are test-only
+   dead code; no automatic shadow→auto promotion from measured precision.
+7. **Evaluation is offline/manual** — `/eval/replay` needs caller-supplied labelled
+   cases; no continuous scoring of real decisions feeds back into policy.
+8. **No long-horizon goal persistence** in the loop (two incompatible goal forms).
+9. **Shallow bounded autonomy** — Verdict::Act only for 5 signal kinds, ≤L4 by default.
+10. **No economic self-management** — cost ledger records but does not enforce budgets.
+
+The trust ladder, predictor, anomaly detector, and arbitration scoring are **real
+math**, not placeholders — but predictor/anomaly are effectively inert because no
+live metric producer feeds them (flat zero baseline; once-per-signature dedup).
+
 ## 9. Files / docs that support this plan
 - `HONEST_STATUS.md`, `PRODUCTION_READINESS_PLAN.md`, `BUG_HUNT_LOG.md`
 - `NOSTR_A2A_IMPLEMENTATION_ANALYSIS.md`, `PHOENIX_LINK_COMPLETION_PLAN.md`

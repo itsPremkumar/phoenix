@@ -291,10 +291,37 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|err| err.to_string())
         })
     });
+    // Durable persistence for the proactive engine's learned trust/sensitivity
+    // state, backed by the operator_pref table so months of feedback survive
+    // restarts. "local-user" is the default operator owner in this install.
+    let proactive_state_unification = store.repositories().unification.clone();
+    let proactive_state_store: phoenix_proactive::StateStore = Arc::new(move |key: &str, value: serde_json::Value| {
+        let repo = proactive_state_unification.clone();
+        let key = key.to_string();
+        Box::pin(async move {
+            repo.upsert_operator_pref("local-user", &key, value)
+                .await
+                .map(|_| ())
+                .map_err(|error| anyhow::anyhow!(error.to_string()))
+        })
+    });
+    let proactive_state_unification_load = store.repositories().unification.clone();
+    let proactive_state_loader: phoenix_proactive::StateLoader = Arc::new(move |key: &str| {
+        let repo = proactive_state_unification_load.clone();
+        let key = key.to_string();
+        Box::pin(async move {
+            let record = repo
+                .get_operator_pref("local-user", &key)
+                .await
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(record.map(|r| r.payload))
+        })
+    });
     let proactive_plugin = Arc::new(
         phoenix_proactive::ProactivePlugin::new()
             .with_dispatcher(kanban_dispatcher)
-            .with_model_call(proactive_model_call.clone()),
+            .with_model_call(proactive_model_call.clone())
+            .with_state_persistence(proactive_state_store, proactive_state_loader),
     );
     let governance_plugin = Arc::new(phoenix_governance::GovernancePlugin::new());
     let workforce_plugin = Arc::new(

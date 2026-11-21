@@ -49,6 +49,8 @@ pub struct ProactivePlugin {
     stopping: Arc<AtomicBool>,
     dispatcher: Option<Arc<dyn CardDispatcher>>,
     model_call: Option<ModelCall>,
+    state_store: Option<crate::persistence::StateStore>,
+    state_loader: Option<crate::persistence::StateLoader>,
 }
 
 impl Default for ProactivePlugin {
@@ -68,6 +70,8 @@ impl ProactivePlugin {
             stopping: Arc::new(AtomicBool::new(false)),
             dispatcher: None,
             model_call: None,
+            state_store: None,
+            state_loader: None,
         }
     }
 
@@ -78,6 +82,17 @@ impl ProactivePlugin {
 
     pub fn with_model_call(mut self, model_call: ModelCall) -> Self {
         self.model_call = Some(model_call);
+        self
+    }
+
+    /// Attach durable persistence for learned trust/sensitivity state.
+    pub fn with_state_persistence(
+        mut self,
+        store: crate::persistence::StateStore,
+        loader: crate::persistence::StateLoader,
+    ) -> Self {
+        self.state_store = Some(store);
+        self.state_loader = Some(loader);
         self
     }
 
@@ -168,6 +183,13 @@ impl PhoenixPlugin for ProactivePlugin {
         }
         if let Some(model_call) = &self.model_call {
             engine.attach_model_call(Some(Arc::clone(model_call))).await;
+        }
+        // Restore learned state (trust/sensitivity) before any tick uses it.
+        if let (Some(store), Some(loader)) = (&self.state_store, &self.state_loader) {
+            engine
+                .set_state_persistence(Some(Arc::clone(store)), Some(Arc::clone(loader)))
+                .await;
+            engine.load_learned_state().await;
         }
 
         context

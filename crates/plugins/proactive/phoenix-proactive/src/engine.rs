@@ -158,6 +158,9 @@ pub struct ProactiveEngine {
     recent_signatures: RwLock<Vec<(String, DateTime<Utc>)>>,
     last_delivered_at: RwLock<Option<DateTime<Utc>>>,
     daily_counters: RwLock<(String, u32)>,
+    /// Autonomous actions dispatched today (date, count), bounded by
+    /// config.autonomous_daily_cap so a runaway tick loop cannot overspend.
+    autonomous_actions_today: RwLock<(String, u32)>,
     brief_buffer: RwLock<Vec<(String, String, String)>>,
     declined_titles: RwLock<Vec<String>>,
     last_brief_date: RwLock<Option<String>>,
@@ -168,6 +171,10 @@ pub struct ProactiveEngine {
     dispatcher: RwLock<Option<Arc<dyn CardDispatcher>>>,
     event_sink: RwLock<Option<EventSink>>,
     workspace_id: RwLock<String>,
+    // Durable learned state (trust + sensitivity). Injected by the host so
+    // months of feedback survive process restarts.
+    state_store: RwLock<Option<crate::persistence::StateStore>>,
+    state_loader: RwLock<Option<crate::persistence::StateLoader>>,
 }
 
 impl ProactiveEngine {
@@ -213,6 +220,7 @@ impl ProactiveEngine {
             recent_signatures: RwLock::new(Vec::new()),
             last_delivered_at: RwLock::new(None),
             daily_counters: RwLock::new((chrono::Local::now().date_naive().to_string(), 0)),
+            autonomous_actions_today: RwLock::new((chrono::Local::now().date_naive().to_string(), 0)),
             brief_buffer: RwLock::new(Vec::new()),
             declined_titles: RwLock::new(Vec::new()),
             last_brief_date: RwLock::new(None),
@@ -222,6 +230,8 @@ impl ProactiveEngine {
             dispatcher: RwLock::new(None),
             event_sink: RwLock::new(None),
             workspace_id: RwLock::new("local".to_string()),
+            state_store: RwLock::new(None),
+            state_loader: RwLock::new(None),
         }
     }
 
@@ -263,6 +273,53 @@ impl ProactiveEngine {
 
     pub async fn set_dispatcher(&self, dispatcher: Option<Arc<dyn CardDispatcher>>) {
         *self.dispatcher.write().await = dispatcher;
+    }
+
+    /// Attach durable state persistence (called by the host at activation).
+    pub async fn set_state_persistence(
+        &self,
+        store: Option<crate::persistence::StateStore>,
+        loader: Option<crate::persistence::StateLoader>,
+    ) {
+        *self.state_store.write().await = store;
+        *self.state_loader.write().await = loader;
+    }
+
+    /// Restore learned state (trust + sensitivity) from durable storage.
+    pub async fn load_learned_state(&self) {
+        let loader = { self.state_loader.read().await.clone() };
+        let Some(loader) = loader else { return };
+        match loader(crate::persistence::LEARNED_STATE_KEY).await {
+            Ok(Some(value)) => match serde_json::from_value::<crate::persistence::LearnedState>(value) {
+                Ok(snapshot) => {
+                    *self.trust.write().await = snapshot.trust;
+                    *self.sensitivity.write().await = snapshot.sensitivity;
+                    tracing::info!(version = snapshot.version, "proactive learned state restored");
+                }
+                Err(error) => tracing::warn!(%error, "proactive learned state snapshot invalid; starting fresh"),
+            },
+            Ok(None) => tracing::debug!("no persisted proactive learned state yet"),
+            Err(error) => tracing::warn!(%error, "could not load proactive learned state"),
+        }
+    }
+
+    /// Persist the current learned state. Called after feedback changes it.
+    pub async fn save_learned_state(&self) {
+        let store = { self.state_store.read().await.clone() };
+        let Some(store) = store else { return };
+        let snapshot = crate::persistence::LearnedState {
+            trust: self.trust.read().await.clone(),
+            sensitivity: self.sensitivity.read().await.clone(),
+            version: 1,
+        };
+        match serde_json::to_value(snapshot) {
+            Ok(value) => {
+                if let Err(error) = store(crate::persistence::LEARNED_STATE_KEY, value).await {
+                    tracing::warn!(%error, "could not persist proactive learned state");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not serialize proactive learned state"),
+        }
     }
 
     pub async fn set_event_sink(&self, sink: Option<EventSink>) {
@@ -382,6 +439,8 @@ impl ProactiveEngine {
                 declined.remove(0);
             }
         }
+        // Persist the newly learned trust/sensitivity so it survives restarts.
+        self.save_learned_state().await;
     }
 
     async fn declined_guard(&self) -> tokio::sync::RwLockWriteGuard<'_, Vec<String>> {
@@ -510,6 +569,15 @@ impl ProactiveEngine {
                 &triggers_guard,
                 &trust_guard,
             );
+            // The kill switch must actually halt autonomous action. Previously
+            // it was set/read but never consulted here, so an operator who
+            // engaged it still had cards auto-dispatched. Demote Act → Ask.
+            if self.kill_switch_engaged() && judgment.verdict == Verdict::Act {
+                judgment.verdict = Verdict::Ask;
+                judgment
+                    .rationale
+                    .push_str(" (act demoted to ask: kill switch engaged)");
+            }
             if judgment.verdict == Verdict::Ignore {
                 continue;
             }
@@ -550,7 +618,26 @@ impl ProactiveEngine {
         let mut dispatch_failures_this_tick = 0u64;
         let mut shadow_this_tick = 0u64;
         let dispatcher = self.dispatcher.read().await.clone();
+        let today = chrono::Local::now().date_naive().to_string();
+        {
+            let mut actions = self.autonomous_actions_today.write().await;
+            if actions.0 != today {
+                *actions = (today.clone(), 0);
+            }
+        }
         for (candidate, scored) in &output.emitted {
+            // Enforce the autonomous daily cap: once reached, keep the card in
+            // the inbox but stop dispatching new autonomous actions today.
+            {
+                let actions = self.autonomous_actions_today.read().await;
+                if actions.1 >= cfg.autonomous_daily_cap {
+                    tracing::info!(
+                        cap = cfg.autonomous_daily_cap,
+                        "autonomous daily action cap reached; card kept in inbox only"
+                    );
+                    continue;
+                }
+            }
             let shadow = matches!(cfg.autonomous_mode, AutonomousMode::Observe)
                 && candidate.signal.strength == Strength::Inferred;
             let mut card = self.card_from_candidate(
@@ -576,6 +663,8 @@ impl ProactiveEngine {
                 match dispatcher.dispatch(&card, &ctx).await {
                     Ok(()) => {
                         dispatched_this_tick += 1;
+                        let mut actions = self.autonomous_actions_today.write().await;
+                        actions.1 = actions.1.saturating_add(1);
                     }
                     Err(error) => {
                         tracing::warn!(
