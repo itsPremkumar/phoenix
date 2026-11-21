@@ -678,9 +678,12 @@ pub struct Extras {
 
 #[derive(Clone)]
 pub struct PluginApiRoutes {
-    plugin_id: String,
-    namespace: String,
-    router: Router,
+    // Public so host call sites can build middleware layers around `router`
+    // and nest by `namespace`. Accessor methods below remain for callers that
+    // prefer them; Rust allows a field and a method with the same name.
+    pub plugin_id: String,
+    pub namespace: String,
+    pub router: Router,
 }
 
 impl PluginApiRoutes {

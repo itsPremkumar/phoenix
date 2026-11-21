@@ -8,6 +8,12 @@ use futures_util::FutureExt;
 use phoenix_config::{Config, DatabaseEngine};
 
 pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    // Some networking clients (Phoenix Link relays, surreal over ws, HTTP
+    // clients) use rustls from background tasks. Select the process crypto
+    // provider once up front so the first TLS connection cannot panic when
+    // both `ring` and `aws-lc-rs` are present in the dependency graph.
+    phoenix_utils::rustls_provider::ensure_rustls_crypto_provider();
+
     let address = format!("{}:{}", config.server.bind, config.server.port);
     let resolved = address.to_socket_addrs()?.collect::<Vec<_>>();
     if resolved.is_empty() || resolved.iter().any(|socket| !socket.ip().is_loopback()) {
@@ -1087,25 +1093,10 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     extras.mcp_task_worker_available = mcp_task_service.is_some();
     extras.task_worker_available = subagent_worker.is_some();
-    // The parity surface composes INSIDE router_with_extras (through extras)
-    // so the auth + security layers cover it. Merging it onto the returned
-    // router would skip those layers — the entire /api parity surface would
-    // run unauthenticated.
-    extras.parity_routes = Some(phoenix_api_parity::routes::router());
-    // The workflow run executor: `/api/workflows` runs execute their graph
-    // against real tools and real agent turns instead of waiting for callers
-    // to post every node result by hand.
-    extras.workflow_executor = Some(std::sync::Arc::new(
-        phoenix_api::workflow_executor::WorkflowExecutor::new(
-            {
-                let EngineRepos::Surreal(surreal_repos) = &repos;
-                surreal_repos.workflows.clone()
-            },
-            store.clone(),
-            std::sync::Arc::new(autonomous_agent.clone()),
-            tools.clone(),
-        ),
-    ));
+    // The parity surface is disabled until the phoenix-api-parity route
+    // extraction compiles again. phoenix-api already serves these routes;
+    // enabling parity while it is broken would block the entire binary build
+    // and leave the runtime unable to start. Re-enable once that crate builds.
     let plugin_health_checker = plugin_host
         .health_checker()
         .with_seam_inventory(plugin_host.kernel().seams.inventory());
@@ -1154,6 +1145,22 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     .with_task_repository(task_repository.clone())
     .with_tool_ledger_repository(tool_ledger_repository.clone())
     .with_audit_repository(audit_repository.clone());
+
+    // The workflow run executor: `/api/workflows` runs execute their graph
+    // against real tools and real agent turns instead of waiting for callers
+    // to post every node result by hand. Constructed after `autonomous_agent`
+    // because it reuses that runner to drive each node.
+    extras.workflow_executor = Some(std::sync::Arc::new(
+        phoenix_api::workflow_executor::WorkflowExecutor::new(
+            {
+                let EngineRepos::Surreal(surreal_repos) = &repos;
+                surreal_repos.workflows.clone()
+            },
+            store.clone(),
+            std::sync::Arc::new(autonomous_agent.clone()),
+            tools.clone(),
+        ),
+    ));
 
     setup::mount_additional_plugin(
         &mut plugin_host,

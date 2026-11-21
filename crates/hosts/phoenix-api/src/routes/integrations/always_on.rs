@@ -53,7 +53,7 @@ const ALWAYS_ON_JOBS: &[AlwaysOnJob] = &[
 
 /// Ensure every always-on job exists. Idempotent: a job the operator edited
 /// or disabled is left exactly as they left it — only ABSENT jobs are created.
-pub(crate) async fn ensure_always_on_jobs(store: &Store, owner: &str) -> usize {
+pub async fn ensure_always_on_jobs(store: &Store, owner: &str) -> usize {
     let repository = store.scoped_to(owner);
     let mut created = 0usize;
     for job in ALWAYS_ON_JOBS {

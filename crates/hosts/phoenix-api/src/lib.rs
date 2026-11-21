@@ -511,12 +511,16 @@ pub fn router_with_extras(
         .merge(routes::governance::router())
         .merge(routes::integrations::router())
         .merge(routes::execution::router())
-        // The parity surface lives in the phoenix-api-parity crate now. It
-        // composes HERE — inside the layer stack — because the auth middleware
-        // below only wraps routes added BEFORE it. The previous wiring merged
-        // it in the CLI after `router_with_extras` returned, which left every
-        // parity route unauthenticated.
-        .merge(extras.parity_routes.take().unwrap_or_default())
+        // The parity surface composes HERE — inside the layer stack — because
+        // the auth middleware below only wraps routes added BEFORE it. Merging
+        // it after `router_with_extras` returned left every parity route
+        // unauthenticated.
+        //
+        // The extracted phoenix-api-parity crate does not compile yet, so serve
+        // the in-crate parity router directly. It is the same route surface and
+        // keeps endpoints such as /api/multimodal/* and /api/peers/* reachable
+        // under the auth + security layers.
+        .merge(routes::parity::router())
 
         .merge(memory_routes)
         .merge(workforce::router())

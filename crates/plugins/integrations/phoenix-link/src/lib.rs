@@ -358,7 +358,10 @@ macro_rules! link_tool {
         }
         #[async_trait]
         impl PhoenixTool for $name {
-            fn plugin_id(&self) -> &str { Self::ID }
+            // The tool id (`phoenix.link.send`) is not the owning plugin id.
+            // The manifest validator checks that a tool's owner matches the
+            // plugin that registered it, so report the plugin id here.
+            fn plugin_id(&self) -> &str { PhoenixLinkPlugin::ID }
             fn spec(&self) -> ToolSpec { $spec() }
             async fn execute(&self, arguments: &Value) -> ToolOutput {
                 match $body(self.client.as_ref(), arguments).await {
@@ -394,6 +397,11 @@ link_tool!(PhoenixLinkBoardTool, "phoenix.link.board", board_spec, do_board);
 
 /// Build all three tools sharing one client.
 pub fn build_tools(client: PhoenixLinkConfig) -> Vec<Arc<dyn PhoenixTool>> {
+    // nostr-sdk opens TLS connections to relays from a background task. rustls
+    // needs a process-level provider selected before that first connection;
+    // otherwise the worker thread panics when both `ring` and `aws-lc-rs` are
+    // compiled in. The shared helper is idempotent.
+    phoenix_utils::rustls_provider::ensure_rustls_crypto_provider();
     let client = Arc::new(PhoenixLinkClient::new(client));
     vec![
         Arc::new(PhoenixLinkSendTool::new(client.clone())),

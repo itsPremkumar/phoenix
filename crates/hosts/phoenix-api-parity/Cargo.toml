@@ -21,3 +21,19 @@ phoenix-storage-surrealdb.workspace = true
 phoenix-core.workspace = true
 phoenix-security.workspace = true
 phoenix-config.workspace = true
+# Dependencies used by the extracted parity routes. Without these the crate
+# fails to compile after the route split from phoenix-api.
+phoenix-channels.workspace = true
+phoenix-memory.workspace = true
+phoenix-models.workspace = true
+phoenix-scheduler.workspace = true
+phoenix-tools.workspace = true
+base64.workspace = true
+sha2.workspace = true
+reqwest.workspace = true
+url.workspace = true
+tokio-util.workspace = true
+tokio-tungstenite.workspace = true
+aes-gcm.workspace = true
+subtle.workspace = true
+mdns-sd.workspace = true

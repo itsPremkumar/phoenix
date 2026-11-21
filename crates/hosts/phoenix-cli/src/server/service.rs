@@ -191,9 +191,9 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     if no_restart {
         service.restart_policy = RestartPolicy::Never;
     }
-    let mut supervisor_config = supervisor_config(&config, program)?;
+    let mut supervisor_config = supervisor_config(&config, program).await?;
     supervisor_config.service = service;
-    let mut supervisor = Supervisor::new(supervisor_config.await)?;
+    let mut supervisor = Supervisor::new(supervisor_config)?;
     let shutdown = CancellationToken::new();
     let token = shutdown.clone();
     tokio::spawn(async move {

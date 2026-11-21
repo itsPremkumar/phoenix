@@ -39,7 +39,6 @@ phoenix-agent.workspace = true
 
 phoenix-acp.workspace = true
 phoenix-api.workspace = true
-phoenix-api-parity.workspace = true
 phoenix-apply-patch.workspace = true
 
 

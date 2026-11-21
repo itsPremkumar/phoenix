@@ -5,12 +5,16 @@ exclude = [
     "crates/experimental/phoenix-brain-agent",
     "crates/compat",
     "tests/fixtures/extract_cfg_tests",
+    # phoenix-api-parity is an in-progress duplicate of the phoenix-api route
+    # surface. It does not compile yet and is not wired into the CLI, so keep
+    # it out of the workspace build until its refactor is completed. The live
+    # routes are served by phoenix-api.
+    "crates/hosts/phoenix-api-parity",
 ]
 default-members = [
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-api",
-        "crates/hosts/phoenix-api-kernel",
-        "crates/hosts/phoenix-api-parity",
+    "crates/hosts/phoenix-api-kernel",
 ]
 members = [
     "crates/kernel/phoenix-core",
