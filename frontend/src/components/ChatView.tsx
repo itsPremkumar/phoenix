@@ -887,11 +887,17 @@ export default function ChatView({
   useEffect(() => {
     if (initialView) return;
     const params = new URLSearchParams(window.location.search);
-    // A deep-link target owns the initial section: `?project=`, `?company=` and
-    // `?room=` are resolved by `applyUrlTargets` below, which also writes the
-    // matching `?view=`. Seeding here first would rewrite the URL to the bare
-    // section and destroy the target before the resolver could read it.
-    if (params.get("project") || params.get("company") || params.get("room")) {
+    // A deep-link target owns the initial section: `?project=`, `?company=`,
+    // `?room=` and `?assignee=` are resolved by `applyUrlTargets` below, which
+    // also writes the matching `?view=`. Seeding here first would rewrite the
+    // URL to the bare section and destroy the target before the resolver
+    // could read it.
+    if (
+      params.get("project") ||
+      params.get("company") ||
+      params.get("room") ||
+      params.get("assignee")
+    ) {
       return;
     }
     applyView(
@@ -974,6 +980,21 @@ export default function ChatView({
     setView("kanban", { project: projectId });
   };
   /**
+   * One-shot request to open the board ALREADY filtered to one bot's cards —
+   * a bot page's "open their board" lands on THEIR lane, not every project
+   * at once. Same nonce/acknowledge contract as `projectBoardRequest`.
+   */
+  const [boardAssigneeRequest, setBoardAssigneeRequest] = useState<{
+    bot: string;
+    nonce: number;
+  } | null>(null);
+  const boardAssigneeNonceRef = useRef(0);
+  const openBoardAssignee = (bot: string) => {
+    boardAssigneeNonceRef.current += 1;
+    setBoardAssigneeRequest({ bot, nonce: boardAssigneeNonceRef.current });
+    setView("kanban", { assignee: bot });
+  };
+  /**
    * One-shot request to open ONE message room in the Messages view.
    *
    * A project's room is named by the crew service, not by the client, so the
@@ -1031,6 +1052,17 @@ export default function ChatView({
     const projectId = params.get("project");
     const companyId = params.get("company");
     const room = params.get("room");
+    const assignee = params.get("assignee");
+    const view = params.get("view");
+    if (view === "kanban") {
+      // The board owns these params: a project filters the board, an assignee
+      // filters to one bot's cards. Opening project DETAILS here would hijack
+      // a board URL (a reload on `?view=kanban&project=X` used to land on the
+      // project inspector with the board filter lost).
+      if (projectId) openProjectBoard(projectId);
+      else if (assignee) openBoardAssignee(assignee);
+      return;
+    }
     if (projectId) openProjectDetails(projectId);
     else if (companyId) openCompany(companyId, isCompanyPanel(params.get("panel")) ? params.get("panel") as CompanyPanel : undefined);
     else if (room) openRoomDetail(room);
@@ -3950,6 +3982,8 @@ export default function ChatView({
                   onOpenProjectDetails={openProjectDetails}
                   openProjectRequest={projectBoardRequest}
                   onOpenProjectRequestHandled={() => setProjectBoardRequest(null)}
+                  openAssigneeRequest={boardAssigneeRequest}
+                  onOpenAssigneeRequestHandled={() => setBoardAssigneeRequest(null)}
                 />
               </Suspense>
             ) : view === "company" ? (

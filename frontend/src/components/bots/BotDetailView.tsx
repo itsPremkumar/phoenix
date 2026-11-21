@@ -38,7 +38,7 @@ import {
 } from "@/lib/bot-detail";
 import { elapsedWords, type FleetHealthSummary } from "@/lib/bot-working-status";
 import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
-import { projectViewUrl, companyViewUrl, workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
+import { projectViewUrl, companyViewUrl, roomViewUrl, boardAssigneeUrl, workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import { BotModelConfigPanel } from "./BotModelConfigPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
@@ -643,7 +643,15 @@ export function BotDetailView({ name }: { name: string }) {
                     {rooms.map((room: BotGroupRoom) => (
                       <li key={room.room_id || room.name} className="rounded-lg border border-border/60 p-2 text-xs">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium">{room.name}</span>
+                          {/* The room name is the deep link: the Messages view owns
+                              the conversation, so a click lands on THIS room. */}
+                          <Link
+                            href={roomViewUrl(room.name)}
+                            className="font-medium text-primary hover:underline"
+                            title={`Open the ${room.name} room`}
+                          >
+                            {room.name}
+                          </Link>
                           <VerbatimBadge value={room.mode || null} empty="mode not reported" />
                           <VerbatimBadge value={room.lifecycle || null} empty="lifecycle not reported" />
                         </div>
@@ -758,7 +766,20 @@ export function BotDetailView({ name }: { name: string }) {
                 ? { state: "error", reason: kanban.reason }
                 : { state: "loading" }
           }
-          action={<ViewLink view="kanban">Open Board</ViewLink>}
+          action={
+            <span className="inline-flex items-center gap-1.5">
+              {/* The assignee deep link: the board opens already filtered to
+                  THIS bot's cards, not the whole shared board. */}
+              <Link
+                href={boardAssigneeUrl(name)}
+                className="shrink-0 rounded-md border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                title={`Open the board filtered to ${name}'s cards`}
+              >
+                Open Their Board
+              </Link>
+              <ViewLink view="kanban">Open Board</ViewLink>
+            </span>
+          }
         >
           {(tasks) => {
             const mine = kanbanTasksFor(tasks, name);

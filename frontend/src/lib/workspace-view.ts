@@ -130,7 +130,7 @@ export const WORKSPACE_VIEW_PARAMS: Readonly<
   Partial<Record<WorkspaceView, readonly string[]>>
 > = {
   projects: ["project"],
-  kanban: ["project"],
+  kanban: ["project", "assignee"],
   company: ["company", "panel"],
   messages: ["room"],
 };
@@ -175,6 +175,11 @@ export function projectViewUrl(projectId: string): string {
 
 export function boardViewUrl(projectId: string): string {
   return workspaceViewUrlFor("kanban", "/", { project: projectId });
+}
+
+/** The board already filtered to ONE bot's cards (a bot page's "open board"). */
+export function boardAssigneeUrl(bot: string): string {
+  return workspaceViewUrlFor("kanban", "/", { assignee: bot });
 }
 
 export function roomViewUrl(room: string): string {

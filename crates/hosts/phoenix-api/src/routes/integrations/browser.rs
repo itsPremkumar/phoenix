@@ -54,7 +54,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-pub(crate) fn require_permission(
+pub fn require_permission(
     state: &AppState,
     principal: &Principal,
     resource: Resource,

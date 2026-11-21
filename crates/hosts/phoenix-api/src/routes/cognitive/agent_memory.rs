@@ -826,7 +826,7 @@ async fn consolidate(
     }
 }
 
-pub(crate) fn consolidation_service(
+pub fn consolidation_service(
     state: &AppState,
 ) -> Result<phoenix_memory::ConsolidationService, Response> {
     let service = memory_plugin_service(

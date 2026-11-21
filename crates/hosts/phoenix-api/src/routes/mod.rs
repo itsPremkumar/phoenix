@@ -1,6 +1,7 @@
 pub mod cognitive;
 pub mod collaboration;
 pub mod core;
+pub mod parity;
 pub mod company;
 pub mod evolution;
 pub mod execution;
@@ -61,7 +62,7 @@ macro_rules! require_ledger {
         };
     };
 }
-pub use require_ledger;
+pub(crate) use require_ledger;
 
 /// Error response shape used by route handlers: `{"error": message}`.
 /// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`

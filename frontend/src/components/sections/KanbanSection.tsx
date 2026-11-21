@@ -126,6 +126,14 @@ export function KanbanSection(props: {
   openProjectRequest?: { projectId: string; nonce: number } | null;
   /** Acknowledge the request above, so it cannot re-fire on the next mount. */
   onOpenProjectRequestHandled?: () => void;
+  /**
+   * One-shot request from another surface (a bot profile's "open their board",
+   * a board URL with `?assignee=`) to open the board ALREADY filtered to one
+   * bot's cards.
+   */
+  openAssigneeRequest?: { bot: string; nonce: number } | null;
+  /** Acknowledge the request above, so it cannot re-fire on the next mount. */
+  onOpenAssigneeRequestHandled?: () => void;
 }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [projects, setProjects] = useState<BoardProject[]>([]);
@@ -318,6 +326,14 @@ export function KanbanSection(props: {
     props.onOpenProjectRequestHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.openProjectRequest]);
+
+  useEffect(() => {
+    const request = props.openAssigneeRequest;
+    if (!request) return;
+    setBotFilter(request.bot);
+    props.onOpenAssigneeRequestHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.openAssigneeRequest]);
 
   const botName = (name: string | null) =>
     !name

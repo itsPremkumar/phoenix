@@ -41,7 +41,7 @@ const LEARN_MARKETING_WORDS: &[&str] = &[
 
 const MOA_MAX_ADVISORS: usize = 5;
 
-pub(crate) fn alpha_system_catalog() -> CommandCatalog {
+pub fn alpha_system_catalog() -> CommandCatalog {
     let system = |name: &str, description: &str, aliases: &[&str]| Command {
         name: name.to_string(),
         description: description.to_string(),

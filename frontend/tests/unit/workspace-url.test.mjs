@@ -78,11 +78,12 @@ test("every view with parameters is a real workspace view", () => {
 });
 
 test("the parameter allow-list is the one the deep-link resolver reads", () => {
-  // `ChatView` resolves `?project=`, `?company=`/`?panel=` and `?room=`; each of
-  // those keys has to be allowed on the view that renders it or the link the
-  // resolver just handled would be stripped on the next navigation.
+  // `ChatView` resolves `?project=`, `?assignee=`, `?company=`/`?panel=` and
+  // `?room=`; each of those keys has to be allowed on the view that renders it
+  // or the link the resolver just handled would be stripped on the next
+  // navigation.
   assert.deepEqual([...view.workspaceViewParamsFor("projects")], ["project"]);
-  assert.deepEqual([...view.workspaceViewParamsFor("kanban")], ["project"]);
+  assert.deepEqual([...view.workspaceViewParamsFor("kanban")], ["project", "assignee"]);
   assert.deepEqual([...view.workspaceViewParamsFor("company")], ["company", "panel"]);
   assert.deepEqual([...view.workspaceViewParamsFor("messages")], ["room"]);
   assert.deepEqual([...view.workspaceViewParamsFor("bots")], []);
@@ -91,6 +92,7 @@ test("the parameter allow-list is the one the deep-link resolver reads", () => {
 test("the shared target builders spell the keys the resolver reads", () => {
   assert.equal(view.projectViewUrl("proj-1"), "/?view=projects&project=proj-1");
   assert.equal(view.boardViewUrl("proj-1"), "/?view=kanban&project=proj-1");
+  assert.equal(view.boardAssigneeUrl("data-lead"), "/?view=kanban&assignee=data-lead");
   assert.equal(view.roomViewUrl("room-1"), "/?view=messages&room=room-1");
   assert.equal(view.companyViewUrl("co-1"), "/?view=company&company=co-1");
   assert.equal(
