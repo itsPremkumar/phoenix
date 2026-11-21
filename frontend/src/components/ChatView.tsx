@@ -3961,6 +3961,7 @@ export default function ChatView({
                   openRoomRequest={roomOpenRequest}
                   onOpenRoomRequestHandled={() => setRoomOpenRequest(null)}
                   onOpenProjectDetails={openProjectDetails}
+                  onOpenExternal={() => handleViewChange("external-alpha")}
                 />
               </Suspense>
             ) : view === "peers" ? (

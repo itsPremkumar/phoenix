@@ -55,6 +55,7 @@ import {
   type TranscriptTurnDetail,
   type TurnTrace,
 } from "@/lib/external-alpha";
+import { PhoenixLinkPanel } from "./PhoenixLinkPanel";
 import { errMsg } from "@/lib/http";
 import { clockTime, hasTime } from "@/lib/time";
 
@@ -543,6 +544,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     >
       {notice && <Notice message={notice} />}
       {error && <ErrorBox message={`External Phoenix: ${error}`} onRetry={() => void refresh()} />}
+
+      {/* Phoenix Link is the single home for external agent messaging. Other
+          surfaces only link here; this panel owns identity, contacts and send. */}
+      <PhoenixLinkPanel />
 
       {/* "Off" is not "empty". The plane defaults disabled. */}
       {enabled === false && (

@@ -427,6 +427,8 @@ export function MessagesSection(props: {
    * task rather than a dead end.
    */
   onOpenProjectDetails?: (projectId: string) => void;
+  /** Navigate to the dedicated External Phoenix view (Phoenix Link home). */
+  onOpenExternal?: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
@@ -2525,9 +2527,9 @@ export function MessagesSection(props: {
                 to unlock them. Groups work anytime.
               </p>
             )}
-            {/* Phoenix Link — talk to agents on other installs. Contacts are
-                derived from the message ledger: a contact exists because a
-                stored message to or from it exists, never fabricated. */}
+            {/* External messaging lives in one place: External Phoenix.
+                This surface only links there — identity, contacts and send
+                are owned by the dedicated Phoenix Link panel. */}
             <div
               className="mt-2 rounded-xl border border-border/50 bg-muted/20 p-2 space-y-1.5"
               data-external-panel
@@ -2537,90 +2539,13 @@ export function MessagesSection(props: {
                   <RadioTower className="size-3.5" aria-hidden="true" />
                   External · Phoenix Link
                 </span>
-                {linkIdentity ? (
-                  <span
-                    className="text-[10px] text-muted-foreground truncate max-w-[45%]"
-                    title={linkIdentity.handle}
-                    data-external-identity
-                  >
-                    {linkIdentity.handle}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={initLinkIdentity}
-                    disabled={linkInitBusy}
-                    className="text-[10px] px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 transition-colors dur-fast"
-                    title="Generate an identity key for this install"
-                  >
-                    {linkInitBusy ? "Creating…" : "Create identity"}
-                  </button>
-                )}
-              </div>
-              {linkError && (
-                <p
-                  className="text-[11px] text-amber-600 dark:text-amber-400"
-                  data-external-error
-                >
-                  {linkError}
-                </p>
-              )}
-              {linkInitNote && (
-                <p
-                  className="text-[11px] text-muted-foreground"
-                  data-external-init-note
-                >
-                  {linkInitNote}
-                </p>
-              )}
-              {linkContactsError && (
-                <p
-                  className="text-[11px] text-muted-foreground"
-                  data-external-contacts-error
-                >
-                  {linkContactsError}
-                </p>
-              )}
-              {linkContacts.length > 0 && (
-                <div className="flex flex-wrap gap-1" data-external-contacts>
-                  {linkContacts.slice(0, 8).map((c) => (
-                    <button
-                      key={c.key}
-                      type="button"
-                      onClick={() => openLink(c.key)}
-                      title={`${c.messages} message${c.messages === 1 ? "" : "s"} with this agent — click to open`}
-                      className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors dur-fast ${
-                        c.unread > 0
-                          ? "bg-primary/10 border-primary/40 text-foreground hover:bg-primary/20"
-                          : "bg-muted/60 border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted"
-                      }`}
-                    >
-                      {c.key.length > 14 ? `${c.key.slice(0, 14)}…` : c.key}
-                      {c.unread > 0 ? ` ·${c.unread}` : ""}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="flex gap-1.5">
-                <input
-                  value={newRemote}
-                  onChange={(e) => setNewRemote(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") startExternal();
-                  }}
-                  placeholder="npub, hex key, or handle#id…"
-                  aria-label="Remote agent address"
-                  className={inputCls}
-                />
                 <button
                   type="button"
-                  onClick={startExternal}
-                  disabled={!newRemote.trim()}
-                  className="size-9 shrink-0 rounded-xl bg-muted/60 border border-border/70 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 transition-colors dur-fast"
-                  title="Open a conversation with this remote agent"
-                  aria-label="Open external chat"
+                  onClick={() => props.onOpenExternal?.()}
+                  className="text-[10px] px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors dur-fast"
+                  title="Open the External Phoenix view"
                 >
-                  <RadioTower className="size-4" aria-hidden="true" />
+                  Open External Phoenix →
                 </button>
               </div>
               <p className="text-[10px] text-muted-foreground" data-external-trust-note>
