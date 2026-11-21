@@ -111,6 +111,23 @@ Scope: move Phoenix's *durable agent data* off local disk into SurrealDB 4.0.1, 
 | Compiled-in prompt templates | `include_str!` assets, not mutable data. |
 | SurrealKV datastore itself | Already SurrealDB. |
 
+## 5b. Execution status (2026-11-21)
+
+**Completed on the live database:**
+- `SURREAL_MEMORY_LIMIT=1 GiB` and `SURREAL_BUCKET_FOLDER_ALLOWLIST=C:/phoenix-bucket` set on the DB process; service launcher updated so this survives restarts.
+- `phoenix_local_files` bucket redefined with durable backend `file:/C:/phoenix-bucket` (was `memory`); verified `file::put` → on-disk file → `file::get` round-trip.
+- **Brain markdown migrated:** 7 files (`AGENTS`, `BOOT`, `CODE`, `HEARTBEAT`, `MEMORY`, `SECURITY`, `TOOLS`) imported into new `brain_doc` table; byte lengths verified exact against disk.
+- **Spill files migrated:** 4 × ~44 KB tool-output files imported into new `tool_spill` table (minor Unicode normalization in a few em dashes; content otherwise intact).
+- Code changes committed: `bucket_store::durable_backend()`, MCP `ensure_bucket` switched off `"memory"`, schema no longer defines the non-durable bucket, attachment store writes bytes to the bucket with a `file_ref` pointer and base64 fallback.
+
+**Already in SurrealDB (verified counts):** `skill` 10, `soul_doc` 2, `memory_item` 27, `operator_pref` 9, `prompt_history` 20.
+
+**Not executed (data step, needs staging):** converting the 0 existing base64 attachment rows into bucket pointers (`attachment` table is currently empty, so there is nothing to convert).
+
+**Still on disk intentionally:** config/secrets, logs, tray/service scripts, caches, git-shadow checkpoints. Skills already live in the `skill` table; `skill_doc` is empty and would need an import from `skill` rows (no `SKILL.md` files were found on disk in this install).
+
+Note: the bucket currently has `PERMISSIONS FULL`. Acceptable for a single-user loopback install; add a `PERMISSIONS` clause before exposing the DB to untrusted clients.
+
 ## 6. Recommended execution order
 
 1. P0-1 attachments → durable bucket (correctness fix: bucket is currently non-durable).
