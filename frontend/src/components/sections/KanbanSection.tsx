@@ -35,6 +35,11 @@ import { EntityLink } from "@/components/common/EntityLink";
 import { listCompanies, CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
 import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
+import {
+  companyForProject,
+  projectsForCompany,
+  projectFitsCompany,
+} from "@/lib/kanban-scope";
 import { botRosterLabel, collidingBotLabels } from "@/types/bots";
 import {
   handleKanbanCardKeyDown,
@@ -84,6 +89,8 @@ export interface BoardBot {
 export interface BoardProject {
   id: string;
   name: string;
+  /** Owning company from the project record; null means a standalone project. */
+  companyId?: string | null;
 }
 
 const PRIORITY_TONE: Record<Priority, "gray" | "blue" | "amber" | undefined> = {
@@ -138,6 +145,8 @@ export function KanbanSection(props: {
   const [search, setSearch] = useState("");
   const [botFilter, setBotFilter] = useState("all");
   const [projectFilter, setProjectFilter] = useState("all");
+  /** Company filter. `"all"` shows everything, `""` means "no company". */
+  const [companyFilter, setCompanyFilter] = useState("all");
   const [boardScope, setBoardScope] = useState("default");
   /** Column WIP limits for the active board, when the operator set any. */
   const [wip, setWip] = useState<Record<string, number>>({});
@@ -177,7 +186,15 @@ export function KanbanSection(props: {
       const local = await hydrateKanbanCards();
       listProjects()
         .then((p) => {
-          setProjects(p);
+          // Keep only what the board needs, but carry the company link so
+          // the scope dropdowns can enforce "project implies company".
+          setProjects(
+            p.map((project) => ({
+              id: project.id,
+              name: project.name,
+              companyId: project.company_id ?? null,
+            })),
+          );
           setProjectsError(null);
         })
         .catch((e) => {
@@ -295,12 +312,20 @@ export function KanbanSection(props: {
     c.projectName ||
     projects.find((p) => p.id === c.projectId)?.name ||
     (c.projectId ? "Project" : "No project");
+  /** Stored company wins; older board-derived mirrors are the fallback. */
+  const cardCompany = (c: Card) => c.companyId ?? c.serverCompanyId ?? null;
+  const companyName = (id: string | null | undefined) =>
+    id
+      ? companies.find((company) => company.company_id === id)?.name || `company ${id}`
+      : "No company";
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return cards.filter((c) => {
       if (botFilter !== "all" && (c.agent || "") !== botFilter) return false;
       if (projectFilter !== "all" && (c.projectId || "") !== projectFilter)
+        return false;
+      if (companyFilter !== "all" && (cardCompany(c) || "") !== companyFilter)
         return false;
       if (priorityFilter !== "all" && c.priority !== priorityFilter)
         return false;
@@ -311,7 +336,7 @@ export function KanbanSection(props: {
         return false;
       return true;
     });
-  }, [cards, search, botFilter, projectFilter, priorityFilter]);
+  }, [cards, search, botFilter, projectFilter, companyFilter, priorityFilter, companies]);
 
   const stats = useMemo(() => boardStats(filtered), [filtered]);
 
@@ -480,6 +505,9 @@ export function KanbanSection(props: {
           status: next.status,
           assignee: next.agent,
           priority: next.priority,
+          project_id: next.projectId,
+          project_name: next.projectName || null,
+          company_id: cardCompany(next),
         });
         next = { ...next, id: `srv-${created.id}`, serverId: created.id };
       } catch (e) {
@@ -494,6 +522,9 @@ export function KanbanSection(props: {
           assignee: next.agent,
           priority: next.priority,
           estimate_hours: next.estimateHours,
+          project_id: next.projectId,
+          project_name: next.projectName || null,
+          company_id: cardCompany(next),
         });
       } catch (e) {
         setError(`Could not update card on server: ${errMsg(e)}`);
@@ -726,6 +757,31 @@ export function KanbanSection(props: {
             {props.bots.map((b) => (
               <option key={b.name} value={b.name} title={b.name}>
                 {botRosterLabel(b, botLabelCollisions)}
+              </option>
+            ))}
+          </select>
+          <select
+            value={companyFilter}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCompanyFilter(next);
+              // A project from another company cannot be shown together with
+              // a company filter — drop the incompatible project filter.
+              if (next !== "all" && projectFilter !== "all") {
+                const project = projects.find((p) => p.id === projectFilter);
+                if ((project?.companyId ?? null) !== (next || null)) {
+                  setProjectFilter("all");
+                }
+              }
+            }}
+            className={`${inputCls} !w-auto`}
+            aria-label="Filter by company"
+          >
+            <option value="all">All companies</option>
+            <option value="">No company</option>
+            {companies.map((company) => (
+              <option key={company.company_id} value={company.company_id}>
+                {company.name}
               </option>
             ))}
           </select>
@@ -1024,6 +1080,22 @@ export function KanbanSection(props: {
                         </span>
                       )}
                     </div>
+                    {cardCompany(c) && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          // The card itself opens the editor; this filters.
+                          event.stopPropagation();
+                          setCompanyFilter(cardCompany(c) || "all");
+                        }}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onKeyUp={(event) => event.stopPropagation()}
+                        className="block text-[10px] text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
+                        title="Filter this board by company"
+                      >
+                        🏢 {companyName(cardCompany(c))}
+                      </button>
+                    )}
                     {(c.projectId || c.projectName) && (
                       /*
                         The card's project label is inert text today: the board
@@ -1282,31 +1354,103 @@ export function KanbanSection(props: {
                   className={inputCls}
                 />
               </Field>
-              <Field label="Project">
-                <select
-                  value={editing?.projectId ?? ""}
-                  onChange={(e) => {
-                    const p = projects.find((x) => x.id === e.target.value);
-                    setEditing((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            projectId: e.target.value || null,
-                            projectName: p ? p.name : "",
-                          }
-                        : prev,
-                    );
-                  }}
-                  className={inputCls}
-                >
-                  <option value="">No project</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              {(() => {
+                // Company is derived from the project. The project dropdown
+                // only offers projects that fit the currently selected company,
+                // so the two controls can never disagree.
+                const scopeCompany =
+                  editing?.companyId ?? editing?.serverCompanyId ?? null;
+                const available = projectsForCompany(scopeCompany, projects);
+                const current = projects.find((p) => p.id === editing?.projectId);
+                const options =
+                  current && !available.some((p) => p.id === current.id)
+                    ? [current, ...available]
+                    : available;
+                const impliedCompany = companyForProject(
+                  editing?.projectId ?? null,
+                  projects,
+                );
+                return (
+                  <>
+                    <Field label="Company">
+                      <select
+                        value={scopeCompany ?? ""}
+                        onChange={(e) => {
+                          const next = e.target.value || null;
+                          setEditing((prev) => {
+                            if (!prev) return prev;
+                            const project = projects.find((p) => p.id === prev.projectId);
+                            const fits = projectFitsCompany(
+                              project?.companyId ?? null,
+                              next,
+                            );
+                            return {
+                              ...prev,
+                              companyId: next,
+                              // A project from another company cannot stay.
+                              projectId: fits ? prev.projectId : null,
+                              projectName: fits ? prev.projectName : "",
+                            };
+                          });
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">No company (standalone)</option>
+                        {companies.map((company) => (
+                          <option key={company.company_id} value={company.company_id}>
+                            {company.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field
+                      label={
+                        scopeCompany
+                          ? `Project in ${companyName(scopeCompany)}`
+                          : "Project (standalone only)"
+                      }
+                    >
+                      <select
+                        value={editing?.projectId ?? ""}
+                        onChange={(e) => {
+                          const p = projects.find((x) => x.id === e.target.value);
+                          setEditing((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  projectId: e.target.value || null,
+                                  projectName: p ? p.name : "",
+                                  // Selecting a project auto-selects its company;
+                                  // a standalone project clears the company.
+                                  companyId: companyForProject(
+                                    e.target.value || null,
+                                    projects,
+                                  ),
+                                }
+                              : prev,
+                          );
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">No project</option>
+                        {options.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                            {p.companyId ? ` — ${companyName(p.companyId)}` : " — standalone"}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {impliedCompany
+                          ? `Company auto-filled from the project: ${companyName(impliedCompany)}.`
+                          : scopeCompany
+                            ? "Company-level task — no specific project."
+                            : "Standalone task — no company selected."}
+                      </p>
+                    </Field>
+                  </>
+                );
+              })()}
             </div>
             {editing?.serverId && (
               <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">

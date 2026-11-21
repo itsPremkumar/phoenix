@@ -95,7 +95,12 @@ export interface KanbanTask {
   priority: string | null;
   /** Server `result` text, or null when the server sent none. */
   result: string | null;
-  companyId?: string;
+  /** Owning company id stored on the card, or null for a personal/standalone card. */
+  companyId?: string | null;
+  /** Owning project id stored on the card, or null. */
+  projectId?: string | null;
+  /** Denormalized project name stored on the card, or null. */
+  projectName?: string | null;
   /** The effort the card is expected to take, in hours. */
   estimateHours: number | null;
   /** Total logged work, in seconds. */
@@ -141,7 +146,24 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     updatedAt: parseStamp(updatedRaw),
     priority: typeof raw.priority === "string" && raw.priority !== "" ? raw.priority : null,
     result: typeof raw.result === "string" && raw.result !== "" ? raw.result : null,
-    companyId: boardId?.startsWith("company:") ? boardId.slice("company:".length) : undefined,
+    companyId: (() => {
+      const stored = typeof raw.company_id === "string" && raw.company_id.trim()
+        ? raw.company_id.trim()
+        : null;
+      // Board scope is a fallback for older cards that predate the stored
+      // field; the card's own value wins when present.
+      return stored ?? (boardId?.startsWith("company:")
+        ? boardId.slice("company:".length)
+        : null);
+    })(),
+    projectId:
+      typeof raw.project_id === "string" && raw.project_id.trim()
+        ? raw.project_id.trim()
+        : null,
+    projectName:
+      typeof raw.project_name === "string" && raw.project_name.trim()
+        ? raw.project_name.trim()
+        : null,
     estimateHours:
       typeof raw.estimate_hours === "number" && Number.isFinite(raw.estimate_hours)
         ? raw.estimate_hours
@@ -252,9 +274,23 @@ function legacyTaskRows(data: unknown): KanbanTask[] {
   }));
 }
 
+export interface CardScopePatch {
+  /** Project id, or null to clear the project link. */
+  project_id?: string | null;
+  project_name?: string | null;
+  /** Company id, or null to clear the company link. */
+  company_id?: string | null;
+}
+
 export async function createPluginCard(
   boardId: string,
-  card: { title: string; description?: string; status?: string; assignee?: string | null; priority?: string | null },
+  card: {
+    title: string;
+    description?: string;
+    status?: string;
+    assignee?: string | null;
+    priority?: string | null;
+  } & CardScopePatch,
 ): Promise<KanbanTask> {
   const data = await send<Record<string, unknown>>(`${KANBAN_PLUGIN_BASE}/cards`, "POST", {
     title: card.title,
@@ -263,6 +299,9 @@ export async function createPluginCard(
     assignee: card.assignee ?? null,
     priority: card.priority ?? "medium",
     board_id: boardId || "default",
+    project_id: card.project_id ?? null,
+    project_name: card.project_name ?? null,
+    company_id: card.company_id ?? null,
   });
   return pluginCardToTask((data.card as Record<string, unknown>) ?? data, boardId);
 }
@@ -276,7 +315,7 @@ export async function updatePluginCard(
     priority?: string | null;
     estimate_hours?: number | null;
     evidence?: string;
-  },
+  } & CardScopePatch,
 ): Promise<void> {
   await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "PATCH", patch);
 }

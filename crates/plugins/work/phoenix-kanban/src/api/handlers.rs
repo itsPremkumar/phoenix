@@ -24,6 +24,10 @@ pub struct ListCardsQuery {
     pub status: Option<String>,
     pub assignee: Option<String>,
     pub limit: Option<usize>,
+    /// Filter by stored company id. An empty value means "no company".
+    pub company_id: Option<String>,
+    /// Filter by stored project id. An empty value means "no project".
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +39,12 @@ pub struct CreateCardRequest {
     pub assignee: Option<String>,
     pub priority: Option<String>,
     pub board_id: Option<String>,
+    /// Project id for the card's scope. The company is derived from it by the
+    /// service, so a conflicting `company_id` here is ignored.
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    /// Company id for a company-level task (no project) or a personal task.
+    pub company_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,7 +152,21 @@ pub async fn list_cards(
         .list_cards(board_id, status_filter, assignee_filter)
         .await
     {
-        Ok(cards) => {
+        Ok(mut cards) => {
+            if let Some(company) = query.company_id.as_deref() {
+                if company.is_empty() {
+                    cards.retain(|card| card.company_id.is_none());
+                } else {
+                    cards.retain(|card| card.company_id.as_deref() == Some(company));
+                }
+            }
+            if let Some(project) = query.project_id.as_deref() {
+                if project.is_empty() {
+                    cards.retain(|card| card.project_id.is_none());
+                } else {
+                    cards.retain(|card| card.project_id.as_deref() == Some(project));
+                }
+            }
             let now = chrono::Utc::now();
             let cards: Vec<Value> = cards
                 .iter()
@@ -205,13 +229,16 @@ pub async fn create_card(
 
     match state
         .service
-        .create_card(
+        .create_card_scoped(
             board_id,
             &payload.title,
             payload.description,
             status,
             payload.assignee,
             priority,
+            payload.project_id,
+            payload.project_name,
+            payload.company_id,
             "operator",
         )
         .await

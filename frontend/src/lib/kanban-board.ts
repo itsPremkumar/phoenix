@@ -51,6 +51,8 @@ export interface Card {
   /** Project id (server) or null = no project. */
   projectId: string | null;
   projectName: string;
+  /** Owning company id stored on the card, or null = no company. */
+  companyId: string | null;
   dependencies: string[];
   files: string[];
   /**
@@ -100,6 +102,7 @@ export function emptyCard(): Card {
     agent: null,
     projectId: null,
     projectName: "",
+    companyId: null,
     files: [],
     // Absent, not 0. A new card has had no progress reported; saying "0%"
     // would be a measurement nobody took. The editor's slider shows 0 as its
@@ -257,6 +260,9 @@ function serverToCard(t: ServerTask): Card {
     timeSpentSeconds: t.timeSpentSeconds ?? 0,
     openSessionFor: t.openSessionFor ?? null,
     dependencies: Array.isArray(t.dependencies) ? t.dependencies : [],
+    projectId: t.projectId ?? null,
+    projectName: t.projectName ?? "",
+    companyId: t.companyId ?? null,
     serverId: t.id,
     serverCompanyId: t.companyId ?? null,
   };
@@ -307,6 +313,12 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         // A local assignee the user chose wins; otherwise adopt the server's.
         agent: existing.agent ?? (t.assignee || null),
         serverCompanyId: t.companyId ?? existing.serverCompanyId ?? null,
+        // Scope is stored on the card. A server value (including an explicit
+        // null meaning "cleared") wins; older mirrors fall back to local state.
+        companyId: t.companyId !== undefined ? t.companyId : (existing.companyId ?? null),
+        projectId: t.projectId !== undefined ? t.projectId : (existing.projectId ?? null),
+        projectName:
+          t.projectName !== undefined ? (t.projectName ?? "") : existing.projectName,
         // The server owns a card's logged time, timer, estimate, and
         // dependencies the same way it owns the stage.
         timeSpentSeconds: t.timeSpentSeconds ?? existing.timeSpentSeconds,

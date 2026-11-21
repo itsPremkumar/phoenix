@@ -2,6 +2,8 @@ use chrono::Utc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::domain::{
@@ -17,6 +19,10 @@ pub struct CardPatch {
     pub priority: Option<CardPriority>,
     pub assignee: Option<Option<String>>,
     pub project_name: Option<String>,
+    /// Scope fields use three-state semantics: `None` = leave unchanged,
+    /// `Some(None)` = clear the link, `Some(Some(id))` = set it.
+    pub project_id: Option<Option<String>>,
+    pub company_id: Option<Option<String>>,
     pub progress: Option<Option<f64>>,
     pub deadline: Option<String>,
     pub evidence: Option<String>,
@@ -25,10 +31,21 @@ pub struct CardPatch {
 
 pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
+/// Resolves a project id to its owning company.
+///
+/// `None` means the project is unknown to the store; `Some(None)` means it is
+/// a standalone project (no company); `Some(Some(id))` means it belongs to a
+/// company. The service uses this to derive a card's company from its project
+/// so the relationship cannot drift between UI and API clients.
+pub type ProjectCompanyResolver = Arc<
+    dyn Fn(&str) -> Pin<Box<dyn Future<Output = Option<Option<String>>> + Send>> + Send + Sync,
+>;
+
 pub struct KanbanService {
     repository: Arc<dyn KanbanRepository>,
     broadcaster: Option<EventBroadcaster>,
     events_tx: tokio::sync::broadcast::Sender<BoardEvent>,
+    project_company_resolver: Option<ProjectCompanyResolver>,
 }
 
 impl KanbanService {
@@ -40,6 +57,34 @@ impl KanbanService {
             repository,
             broadcaster: None,
             events_tx,
+            project_company_resolver: None,
+        }
+    }
+
+    /// Inject the project -> company lookup used to keep card scope consistent.
+    pub fn with_project_company_resolver(mut self, resolver: ProjectCompanyResolver) -> Self {
+        self.project_company_resolver = Some(resolver);
+        self
+    }
+
+    /// Derive a company from a project, falling back to the caller's explicit
+    /// value when there is no project, no resolver, or the project is unknown.
+    async fn derived_company(&self, project_id: Option<&str>, fallback: Option<String>) -> Option<String> {
+        let Some(project_id) = project_id.filter(|id| !id.trim().is_empty()) else {
+            return fallback;
+        };
+        let Some(resolver) = &self.project_company_resolver else {
+            return fallback;
+        };
+        match resolver(project_id).await {
+            Some(company) => company,
+            None => {
+                tracing::warn!(
+                    project_id = %project_id,
+                    "unknown project while resolving Kanban card company; keeping supplied company"
+                );
+                fallback
+            }
         }
     }
 
@@ -93,6 +138,38 @@ impl KanbanService {
         priority: Option<CardPriority>,
         actor: &str,
     ) -> Result<KanbanCard> {
+        self.create_card_scoped(
+            board_id,
+            title,
+            description,
+            status,
+            assignee,
+            priority,
+            None,
+            None,
+            None,
+            actor,
+        )
+        .await
+    }
+
+    /// Create a card with an explicit scope. The company is derived from the
+    /// project when one is supplied, so an API client cannot store a card whose
+    /// project and company disagree.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_card_scoped(
+        &self,
+        board_id: &str,
+        title: &str,
+        description: Option<String>,
+        status: Option<CardStatus>,
+        assignee: Option<String>,
+        priority: Option<CardPriority>,
+        project_id: Option<String>,
+        project_name: Option<String>,
+        company_id: Option<String>,
+        actor: &str,
+    ) -> Result<KanbanCard> {
         let card_id = format!("card-{}", uuid::Uuid::new_v4());
         let st = status.unwrap_or(CardStatus::Backlog);
         let mut card = KanbanCard::new(&card_id, title, st);
@@ -101,6 +178,11 @@ impl KanbanService {
         if let Some(p) = priority {
             card.priority = p;
         }
+        card.project_id = project_id.clone().filter(|id| !id.trim().is_empty());
+        card.project_name = project_name;
+        card.company_id = self
+            .derived_company(card.project_id.as_deref(), company_id)
+            .await;
 
         self.repository.save_card(board_id, &card).await?;
 
@@ -203,6 +285,7 @@ impl KanbanService {
     ) -> Result<KanbanCard> {
         let mut card = self.get_card(card_id).await?;
         let old_status = card.status.as_str().to_string();
+        let old_scope = (card.project_id.clone(), card.company_id.clone());
 
         if let Some(title) = patch.title {
             card.title = title;
@@ -222,6 +305,61 @@ impl KanbanService {
         if let Some(project_name) = patch.project_name {
             card.project_name = Some(project_name);
         }
+
+        // Scope: the project is the source of truth for the company. The
+        // three-state patch fields distinguish "leave alone", "clear", and
+        // "set", so an empty string is never mistaken for a missing value.
+        let project_patch = patch.project_id.clone();
+        let company_patch = patch.company_id.clone();
+        let project_was_patched = project_patch.is_some();
+        let company_was_patched = company_patch.is_some();
+
+        if let Some(project_id) = project_patch {
+            card.project_id = project_id.filter(|id| !id.trim().is_empty());
+            if card.project_id.is_none() {
+                card.project_name = None;
+            }
+        }
+
+        if project_was_patched {
+            // Derive the company from the project, overriding any conflicting
+            // client value. The client value is only a fallback for an unknown
+            // project (or when no resolver is installed).
+            let fallback = company_patch.clone().and_then(|value| value);
+            card.company_id = self
+                .derived_company(card.project_id.as_deref(), fallback)
+                .await;
+        } else if let Some(company_id) = company_patch {
+            card.company_id = company_id.clone();
+            // Keep the current project only if it still fits the new company.
+            // Clearing the company keeps standalone projects only.
+            if let Some(project_id) = card.project_id.clone() {
+                let project_company = self.derived_company(Some(&project_id), None).await;
+                let compatible = match company_id.as_deref() {
+                    Some(company) => project_company.as_deref() == Some(company),
+                    None => project_company.is_none(),
+                };
+                if !compatible {
+                    card.project_id = None;
+                    card.project_name = None;
+                }
+            }
+        }
+
+        if project_was_patched || company_was_patched {
+            let label = |value: &Option<String>| value.clone().unwrap_or_else(|| "none".into());
+            card.history.push(crate::domain::HistoryEntry {
+                at: Utc::now(),
+                text: format!(
+                    "Scope: project {} / company {} -> project {} / company {}",
+                    label(&old_scope.0),
+                    label(&old_scope.1),
+                    label(&card.project_id),
+                    label(&card.company_id),
+                ),
+            });
+        }
+
         if let Some(progress) = patch.progress {
             card.progress = progress;
         }
@@ -570,6 +708,263 @@ impl KanbanService {
         if let Err(error) = self.repository.record_metrics_snapshot(board_id, &snapshot).await {
             tracing::warn!(%error, board = board_id, "kanban metrics snapshot failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use crate::domain::KanbanBoard;
+    use async_trait::async_trait;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct FakeRepo {
+        cards: Mutex<HashMap<String, KanbanCard>>,
+        events: Mutex<Vec<BoardEvent>>,
+    }
+
+    #[async_trait]
+    impl KanbanRepository for FakeRepo {
+        async fn get_board(&self, board_id: &str) -> Result<KanbanBoard> {
+            let mut board = KanbanBoard::new(board_id, board_id);
+            board.cards = self.cards.lock().unwrap().values().cloned().collect();
+            Ok(board)
+        }
+        async fn list_cards(
+            &self,
+            _board_id: &str,
+            _status: Option<&str>,
+            _assignee: Option<&str>,
+        ) -> Result<Vec<KanbanCard>> {
+            Ok(self.cards.lock().unwrap().values().cloned().collect())
+        }
+        async fn get_card(&self, card_id: &str) -> Result<Option<KanbanCard>> {
+            Ok(self.cards.lock().unwrap().get(card_id).cloned())
+        }
+        async fn save_card(&self, _board_id: &str, card: &KanbanCard) -> Result<()> {
+            self.cards
+                .lock()
+                .unwrap()
+                .insert(card.id.clone(), card.clone());
+            Ok(())
+        }
+        async fn delete_card(&self, card_id: &str) -> Result<()> {
+            self.cards.lock().unwrap().remove(card_id);
+            Ok(())
+        }
+        async fn log_event(&self, event: &BoardEvent) -> Result<()> {
+            self.events.lock().unwrap().push(event.clone());
+            Ok(())
+        }
+        async fn list_events(&self, _limit: usize) -> Result<Vec<BoardEvent>> {
+            Ok(self.events.lock().unwrap().clone())
+        }
+    }
+
+    /// Simulated `project_id -> company_id` lookup. A missing key means an
+    /// unknown project, mirroring the real repository's `Ok(None)`.
+    fn resolver(projects: &[(&str, Option<&str>)]) -> ProjectCompanyResolver {
+        let owned: HashMap<String, Option<String>> = projects
+            .iter()
+            .map(|(project, company)| (project.to_string(), company.map(str::to_string)))
+            .collect();
+        Arc::new(move |id: &str| {
+            let owned = owned.clone();
+            let id = id.to_string();
+            Box::pin(async move { owned.get(&id).cloned() })
+        })
+    }
+
+    fn service(projects: &[(&str, Option<&str>)]) -> (KanbanService, Arc<FakeRepo>) {
+        let repo = Arc::new(FakeRepo::default());
+        let service =
+            KanbanService::new(repo.clone()).with_project_company_resolver(resolver(projects));
+        (service, repo)
+    }
+
+    #[tokio::test]
+    async fn creating_with_company_project_auto_selects_company() {
+        let (service, _) = service(&[("p1", Some("c1"))]);
+        let card = service
+            .create_card_scoped(
+                "default",
+                "Task",
+                None,
+                None,
+                None,
+                None,
+                Some("p1".into()),
+                Some("Project 1".into()),
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(card.project_id.as_deref(), Some("p1"));
+        assert_eq!(card.company_id.as_deref(), Some("c1"));
+    }
+
+    #[tokio::test]
+    async fn creating_with_standalone_project_leaves_company_empty() {
+        let (service, _) = service(&[("p2", None)]);
+        let card = service
+            .create_card_scoped(
+                "default",
+                "Task",
+                None,
+                None,
+                None,
+                None,
+                Some("p2".into()),
+                None,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(card.project_id.as_deref(), Some("p2"));
+        assert_eq!(card.company_id, None);
+    }
+
+    #[tokio::test]
+    async fn selecting_project_overrides_a_conflicting_client_company() {
+        let (service, _) = service(&[("p1", Some("c1"))]);
+        let created = service
+            .create_card("default", "Task", None, None, None, None, "operator")
+            .await
+            .unwrap();
+        let updated = service
+            .update_card(
+                "default",
+                &created.id,
+                CardPatch {
+                    project_id: Some(Some("p1".into())),
+                    company_id: Some(Some("wrong-company".into())),
+                    ..CardPatch::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.project_id.as_deref(), Some("p1"));
+        assert_eq!(updated.company_id.as_deref(), Some("c1"), "project wins");
+    }
+
+    #[tokio::test]
+    async fn clearing_project_also_clears_company() {
+        let (service, _) = service(&[("p1", Some("c1"))]);
+        let created = service
+            .create_card_scoped(
+                "default",
+                "Task",
+                None,
+                None,
+                None,
+                None,
+                Some("p1".into()),
+                Some("Project 1".into()),
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let updated = service
+            .update_card(
+                "default",
+                &created.id,
+                CardPatch {
+                    project_id: Some(None),
+                    ..CardPatch::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.project_id, None);
+        assert_eq!(updated.project_name, None);
+        assert_eq!(updated.company_id, None);
+    }
+
+    #[tokio::test]
+    async fn changing_company_clears_an_incompatible_project() {
+        let (service, _) = service(&[("p1", Some("c1"))]);
+        let created = service
+            .create_card_scoped(
+                "default",
+                "Task",
+                None,
+                None,
+                None,
+                None,
+                Some("p1".into()),
+                None,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let updated = service
+            .update_card(
+                "default",
+                &created.id,
+                CardPatch {
+                    company_id: Some(Some("c2".into())),
+                    ..CardPatch::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.company_id.as_deref(), Some("c2"));
+        assert_eq!(updated.project_id, None, "p1 belongs to c1, not c2");
+    }
+
+    #[tokio::test]
+    async fn clearing_company_keeps_a_standalone_project() {
+        let (service, _) = service(&[("p2", None)]);
+        let created = service
+            .create_card_scoped(
+                "default",
+                "Task",
+                None,
+                None,
+                None,
+                None,
+                Some("p2".into()),
+                None,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let updated = service
+            .update_card(
+                "default",
+                &created.id,
+                CardPatch {
+                    company_id: Some(None),
+                    ..CardPatch::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.company_id, None);
+        assert_eq!(updated.project_id.as_deref(), Some("p2"));
+    }
+
+    #[test]
+    fn patch_scope_fields_are_three_state() {
+        let patch: CardPatch =
+            serde_json::from_str(r#"{"project_id":null,"company_id":"c1"}"#).unwrap();
+        assert_eq!(patch.project_id, Some(None));
+        assert_eq!(patch.company_id, Some(Some("c1".into())));
+
+        let patch: CardPatch = serde_json::from_str(r#"{"title":"T"}"#).unwrap();
+        assert_eq!(patch.project_id, None);
+        assert_eq!(patch.company_id, None);
     }
 }
 

@@ -259,8 +259,31 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_messages::MessagesService::new(messages_repo).with_mention_handler(mention_handler),
     );
     let kanban_repo = Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
+    // Resolve a card's company from its project so the UI and the API agree on
+    // the same rule: a project under a company forces that company, a
+    // standalone project clears it. Without this, direct API clients could
+    // store a project/company pair that contradicts the project record.
+    let kanban_project_company_resolver: phoenix_kanban::ProjectCompanyResolver = {
+        let projects = store.repositories().projects.clone();
+        Arc::new(move |project_id: &str| {
+            let projects = projects.clone();
+            let project_id = project_id.to_string();
+            Box::pin(async move {
+                match projects.get_project(&project_id).await {
+                    Ok(Some(row)) => Some(row.company_id),
+                    Ok(None) => None,
+                    Err(error) => {
+                        tracing::warn!(%error, project_id = %project_id, "could not resolve project company for Kanban card");
+                        None
+                    }
+                }
+            })
+        })
+    };
     let kanban_service = Arc::new(
-        phoenix_kanban::KanbanService::new(kanban_repo).with_broadcaster(broadcaster.clone()),
+        phoenix_kanban::KanbanService::new(kanban_repo)
+            .with_broadcaster(broadcaster.clone())
+            .with_project_company_resolver(kanban_project_company_resolver),
     );
     let projects_repo = Arc::new(phoenix_projects::SurrealProjectStore::new(store.clone()));
     let projects_service = Arc::new(
