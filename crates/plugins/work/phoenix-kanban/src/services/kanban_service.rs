@@ -11,6 +11,27 @@ use crate::domain::{
 };
 use crate::storage::KanbanRepository;
 
+/// Deserialize a three-state scope field from JSON.
+///
+/// Serde maps an explicit `null` on `Option<Option<T>>` to the outer `None`,
+/// which would make "clear the link" indistinguishable from "leave unchanged".
+/// Reading the raw value first keeps all three states distinct: absent -> None
+/// (handled by `#[serde(default)]`), null -> Some(None), string -> Some(Some(s)).
+fn deserialize_three_state<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => Ok(Some(None)),
+        serde_json::Value::String(value) => Ok(Some(Some(value))),
+        other => Err(serde::de::Error::custom(format!(
+            "expected a string or null, got {other}"
+        ))),
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardPatch {
     pub title: Option<String>,
@@ -23,7 +44,9 @@ pub struct CardPatch {
     pub comment: Option<String>,
     /// Scope fields use three-state semantics: `None` = leave unchanged,
     /// `Some(None)` = clear the link, `Some(Some(id))` = set it.
+    #[serde(default, deserialize_with = "deserialize_three_state")]
     pub project_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_three_state")]
     pub company_id: Option<Option<String>>,
     pub progress: Option<Option<f64>>,
     pub deadline: Option<String>,
