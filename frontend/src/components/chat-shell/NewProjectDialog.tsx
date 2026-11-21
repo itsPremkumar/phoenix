@@ -5,6 +5,7 @@ import { Building2, Loader2 } from "lucide-react";
 import { createProject, type Project } from "@/lib/projects";
 import { errMsg } from "@/lib/http";
 import { Btn, ErrorBox, Field, inputCls } from "@/components/ui";
+import { FolderPicker } from "@/components/sections/FolderPicker";
 
 /**
  * Create a project under the selected bot.
@@ -30,6 +31,7 @@ export function NewProjectDialog(props: {
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
   const [folder, setFolder] = useState("");
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [companyId, setCompanyId] = useState("");
   const [attachBot, setAttachBot] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -99,13 +101,30 @@ export function NewProjectDialog(props: {
         </Field>
 
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Project folder" hint="Optional local path.">
-            <input
-              value={folder}
-              onChange={(event) => setFolder(event.target.value)}
-              className={inputCls}
-              placeholder="C:\work\my-project"
-            />
+          <Field label="Project folder" hint="Optional. Browse picks a folder inside your workspace roots.">
+            <div className="flex gap-2">
+              <input
+                value={folder}
+                onChange={(event) => setFolder(event.target.value)}
+                className={inputCls}
+                placeholder="C:\work\my-project"
+                aria-label="Project folder"
+              />
+              <Btn variant="ghost" onClick={() => setFolderPickerOpen(true)}>
+                Browse…
+              </Btn>
+            </div>
+            {folderPickerOpen && (
+              <FolderPicker
+                open
+                startPath={folder || null}
+                onClose={() => setFolderPickerOpen(false)}
+                onPick={(path) => {
+                  setFolder(path);
+                  setFolderPickerOpen(false);
+                }}
+              />
+            )}
           </Field>
           <Field label="Company ID" hint="Optional company scope.">
             <input
