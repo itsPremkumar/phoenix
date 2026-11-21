@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
 phoenix-storage-surrealdb.workspace = true
 aes-gcm.workspace = true
 phoenix-agent.workspace = true

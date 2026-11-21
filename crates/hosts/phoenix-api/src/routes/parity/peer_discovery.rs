@@ -5,7 +5,6 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 
-pub(crate) const DISCOVERY_PORT: u16 = 8743;
 const MAX_DATAGRAM_BYTES: usize = 65_507;
 const MAX_DISCOVERED_PEERS: usize = 64;
 const DISCOVERY_WINDOW: Duration = Duration::from_secs(3);
@@ -13,58 +12,8 @@ const RESPONDER_BROADCAST_INTERVAL: Duration = Duration::from_secs(8);
 const RESPONDER_PEER_REFRESH: Duration = Duration::from_secs(30);
 const MAX_RESPONDER_TRACKED_PEERS: usize = 512;
 const MAX_PERSISTED_PEERS: usize = 500;
-const MDNS_SERVICE_TYPE: &str = "_alpha._tcp.local.";
 
-#[derive(Default)]
-pub struct PeerDiscoveryRuntime {
-    enabled: AtomicBool,
-    running: AtomicBool,
-    packets_received: AtomicU64,
-    cards_persisted: AtomicU64,
-    last_error: RwLock<Option<String>>,
-    mdns_enabled: AtomicBool,
-    mdns_running: AtomicBool,
-    mdns_cards_persisted: AtomicU64,
-    mdns_last_error: RwLock<Option<String>>,
-}
-
-impl PeerDiscoveryRuntime {
-    pub(crate) fn snapshot(&self) -> Value {
-        json!({
-            "enabled": self.enabled.load(Ordering::Relaxed),
-            "running": self.running.load(Ordering::Relaxed),
-            "packets_received": self.packets_received.load(Ordering::Relaxed),
-            "cards_persisted": self.cards_persisted.load(Ordering::Relaxed),
-            "last_error": self.last_error.read().ok().and_then(|error| error.as_ref().cloned()),
-            "port": DISCOVERY_PORT,
-            "mode": "lifecycle-responder-and-on-demand-broadcast",
-        })
-    }
-
-    fn set_error(&self, error: Option<String>) {
-        if let Ok(mut last_error) = self.last_error.write() {
-            *last_error = error;
-        }
-    }
-
-    pub(crate) fn mdns_snapshot(&self) -> Value {
-        let enabled = self.mdns_enabled.load(Ordering::Relaxed);
-        json!({
-            "available": true,
-            "enabled": enabled,
-            "running": self.mdns_running.load(Ordering::Relaxed),
-            "cards_persisted": self.mdns_cards_persisted.load(Ordering::Relaxed),
-            "service_type": MDNS_SERVICE_TYPE,
-            "last_error": self.mdns_last_error.read().ok().and_then(|error| error.as_ref().cloned()),
-        })
-    }
-
-    fn set_mdns_error(&self, error: Option<String>) {
-        if let Ok(mut last_error) = self.mdns_last_error.write() {
-            *last_error = error;
-        }
-    }
-}
+pub use phoenix_api_kernel::{DISCOVERY_PORT, MDNS_SERVICE_TYPE, PeerDiscoveryRuntime};
 
 pub(crate) fn start_mdns(state: crate::AppState) {
     let runtime = state.peer_discovery_runtime.clone();

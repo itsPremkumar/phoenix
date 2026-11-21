@@ -268,4 +268,4 @@ async fn create_task(
     }
 }
 
-pub(crate) type CardRegistry = Arc<tokio::sync::RwLock<BTreeMap<String, Value>>>;
+pub use phoenix_api_kernel::CardRegistry;

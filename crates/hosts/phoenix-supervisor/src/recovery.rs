@@ -74,7 +74,7 @@ impl RecoveryReport {
 
 #[derive(Clone)]
 pub struct Recovery {
-    pub store: Option<Store>,
+    pub store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
     pub log_dir: std::path::PathBuf,
     pub watched_path: std::path::PathBuf,
     pub min_free_bytes: u64,
@@ -97,7 +97,7 @@ impl std::fmt::Debug for Recovery {
 
 impl Recovery {
     pub fn new(
-        store: Option<Store>,
+        store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
         log_dir: std::path::PathBuf,
         watched_path: std::path::PathBuf,
         min_free_bytes: u64,

@@ -153,4 +153,4 @@ async fn submit_review(
     Json(case).into_response()
 }
 
-pub(crate) type CouncilRegistry = Arc<tokio::sync::RwLock<BTreeMap<String, Value>>>;
+pub use phoenix_api_kernel::CouncilRegistry;

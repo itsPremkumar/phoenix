@@ -8039,6 +8039,7 @@ dependencies = [
  "mdns-sd",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-api-kernel",
  "phoenix-apply-patch",
  "phoenix-bot",
  "phoenix-browser",
@@ -8094,6 +8095,36 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-api-kernel"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "phoenix-agent",
+ "phoenix-bot",
+ "phoenix-channels",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-graph-engine",
+ "phoenix-memory",
+ "phoenix-models",
+ "phoenix-orchestrator",
+ "phoenix-plugins",
+ "phoenix-scheduler",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "phoenix-tools",
+ "phoenix-vitals",
+ "phoenix-voice",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

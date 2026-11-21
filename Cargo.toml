@@ -9,6 +9,7 @@ exclude = [
 default-members = [
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-api",
+        "crates/hosts/phoenix-api-kernel",
         "crates/hosts/phoenix-api-parity",
 ]
 members = [
@@ -57,6 +58,7 @@ members = [
     "crates/plugins/learning/phoenix-research",
     "crates/hosts/phoenix-web",
     "crates/hosts/phoenix-api",
+        "crates/hosts/phoenix-api-kernel",
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-host-composition",
     "crates/plugins/goals/phoenix-goals-core",

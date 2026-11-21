@@ -60,7 +60,7 @@ impl SupervisorOutcome {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SupervisorConfig {
     pub service: ServiceConfig,
     pub program: PathBuf,
@@ -87,7 +87,6 @@ impl SupervisorConfig {
     }
 }
 
-#[derive(Debug)]
 pub struct Supervisor {
     config: SupervisorConfig,
     paths: ServicePaths,
@@ -100,9 +99,22 @@ pub struct Supervisor {
     pub last_health: Option<HealthReport>,
 }
 
+impl std::fmt::Debug for Supervisor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The store handle is intentionally omitted: `Store` is not Debug and
+        // its internals are not interesting in a supervisor trace line.
+        f.debug_struct("Supervisor")
+            .field("program", &self.config.program)
+            .field("journal_note", &self.journal_note)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Supervisor {
     pub fn new(config: SupervisorConfig) -> Result<Self, SupervisorError> {
         let paths = ServicePaths::with_log_dir(config.state_home.clone(), config.log_dir());
+        // Capture the store handle before `config` moves into the struct.
+        let store = config.store.clone();
         let loaded = SupervisorJournal::load(&paths.journal_file);
         let probe = HealthProbe::new(
             &config.health_base_url,
@@ -126,6 +138,7 @@ impl Supervisor {
             journal: loaded.journal,
             probe,
             recovery,
+            store,
             journal_note: loaded.note,
             last_health: None,
         })
