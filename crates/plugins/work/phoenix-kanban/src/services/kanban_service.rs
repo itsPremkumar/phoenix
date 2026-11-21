@@ -19,6 +19,8 @@ pub struct CardPatch {
     pub priority: Option<CardPriority>,
     pub assignee: Option<Option<String>>,
     pub project_name: Option<String>,
+    /// A note appended to the card's history trail (audit + discussion).
+    pub comment: Option<String>,
     /// Scope fields use three-state semantics: `None` = leave unchanged,
     /// `Some(None)` = clear the link, `Some(Some(id))` = set it.
     pub project_id: Option<Option<String>>,
@@ -115,7 +117,34 @@ impl KanbanService {
         status: Option<&str>,
         assignee: Option<&str>,
     ) -> Result<Vec<KanbanCard>> {
-        self.repository.list_cards(board_id, status, assignee).await
+        let cards = self.repository.list_cards(board_id, status, assignee).await?;
+        let mut backfilled = 0usize;
+        let mut out = Vec::with_capacity(cards.len());
+        for mut card in cards {
+            // One-time data repair: cards created before the scope feature can
+            // carry a project but no company. Derive it once and persist it,
+            // so filters and reports see a complete mapping afterwards.
+            if card.company_id.is_none() {
+                if let Some(project_id) = card.project_id.clone() {
+                    if let Some(company) = self.derived_company(Some(&project_id), None).await {
+                        card.company_id = Some(company);
+                        match self.repository.save_card(board_id, &card).await {
+                            Ok(()) => backfilled += 1,
+                            Err(error) => tracing::warn!(
+                                %error,
+                                card_id = %card.id,
+                                "could not backfill Kanban card company"
+                            ),
+                        }
+                    }
+                }
+            }
+            out.push(card);
+        }
+        if backfilled > 0 {
+            tracing::info!(count = backfilled, board = board_id, "backfilled Kanban card companies from projects");
+        }
+        Ok(out)
     }
 
     pub async fn get_card(&self, card_id: &str) -> Result<KanbanCard> {
@@ -357,6 +386,13 @@ impl KanbanService {
                     label(&card.project_id),
                     label(&card.company_id),
                 ),
+            });
+        }
+
+        if let Some(comment) = patch.comment.filter(|text| !text.trim().is_empty()) {
+            card.history.push(crate::domain::HistoryEntry {
+                at: Utc::now(),
+                text: format!("Comment: {}", comment.trim()),
             });
         }
 
@@ -965,6 +1001,39 @@ mod scope_tests {
         let patch: CardPatch = serde_json::from_str(r#"{"title":"T"}"#).unwrap();
         assert_eq!(patch.project_id, None);
         assert_eq!(patch.company_id, None);
+    }
+
+    #[tokio::test]
+    async fn listing_cards_backfills_company_from_project() {
+        let (service, repo) = service(&[("p1", Some("c1"))]);
+        let created = service
+            .create_card("default", "Legacy", None, None, None, None, "operator")
+            .await
+            .unwrap();
+        // Simulate a card stored before the scope feature: project set,
+        // company absent.
+        let mut legacy = created.clone();
+        legacy.project_id = Some("p1".into());
+        legacy.company_id = None;
+        repo.cards
+            .lock()
+            .unwrap()
+            .insert(legacy.id.clone(), legacy);
+
+        let cards = service.list_cards("default", None, None).await.unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].company_id.as_deref(), Some("c1"));
+        assert_eq!(
+            repo.cards
+                .lock()
+                .unwrap()
+                .get(&created.id)
+                .unwrap()
+                .company_id
+                .as_deref(),
+            Some("c1"),
+            "backfill must be persisted, not just returned"
+        );
     }
 }
 

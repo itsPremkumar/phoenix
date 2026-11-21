@@ -168,6 +168,21 @@ for card in all_cards:
 - [ ] **P6** Tests (§9) + `cargo check -p phoenix-cli -j 1` + `npx tsc --noEmit`
 - [ ] **P7** Live UI verification on http://127.0.0.1:8181
 
+## 10b. Additional features delivered in the same iteration
+
+Beyond the scope work above, the following gaps from the audit were closed:
+
+| Feature | Implementation |
+|---|---|
+| **Recurring tasks UI** | The backend already exposed `/recurring`, `/recurring/due`, instantiate and delete — but there was no UI. Added `Recurring` button + panel in `KanbanSection.tsx` (create with interval in hours, list, "Run now", delete) and API helpers in `kanban.ts`. |
+| **Bulk scope edit** | Selection already existed for multi-move only. Added bulk Company/Project selectors + "Apply scope" that PATCHes each selected server card, then refreshes. |
+| **CSV export** | `Export CSV` button exports id, title, status, priority, assignee, company, project, project name, estimate, minutes worked and dependencies. Pure helper in `kanban-export.ts` with unit tests. |
+| **Card duplication** | `Duplicate` button in the edit footer creates a new card from the current title/description/stage/agent/priority/scope. |
+| **Card comments** | New `comment` field on `CardPatch` appends a `Comment: …` entry to the card's server-side history trail; the edit dialog has a comment box shown above the timeline. |
+| **Data backfill** | `list_cards` now derives and persists `company_id` from a card's project when it is missing (one-time repair for pre-feature cards), with a unit test. |
+
+Still deferred (require larger model/UX changes): tags/labels, attachment UI, subtasks/checklists, deadline notifications, archive/sprints.
+
 ## 11. Acceptance criteria
 
 1. Every new/edited card persists both `project_id` and `company_id`.

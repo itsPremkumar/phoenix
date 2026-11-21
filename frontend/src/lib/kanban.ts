@@ -315,6 +315,8 @@ export async function updatePluginCard(
     priority?: string | null;
     estimate_hours?: number | null;
     evidence?: string;
+    /** Appended to the card's server-side history trail. */
+    comment?: string;
   } & CardScopePatch,
 ): Promise<void> {
   await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "PATCH", patch);
@@ -322,6 +324,72 @@ export async function updatePluginCard(
 
 export async function deletePluginCard(cardId: string): Promise<void> {
   await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "DELETE");
+}
+
+/** A recurring card definition returned by the Kanban plugin. */
+export interface RecurringCardDef {
+  id: string;
+  board_id: string;
+  title: string;
+  description?: string | null;
+  status: string;
+  priority?: string | null;
+  assignee?: string | null;
+  trigger: Record<string, unknown>;
+  last_instantiated?: string | null;
+  created_by: string;
+}
+
+export async function listRecurringCards(boardId = "default"): Promise<RecurringCardDef[]> {
+  const data = await get<unknown>(
+    `${KANBAN_PLUGIN_BASE}/recurring?board_id=${encodeURIComponent(boardId)}`,
+  );
+  if (data && typeof data === "object" && Array.isArray((data as { recurring?: unknown }).recurring)) {
+    return (data as { recurring: RecurringCardDef[] }).recurring;
+  }
+  return [];
+}
+
+export async function createRecurringCard(
+  boardId: string,
+  input: {
+    title: string;
+    description?: string;
+    status?: string;
+    priority?: string;
+    assignee?: string | null;
+    everySeconds: number;
+  },
+): Promise<RecurringCardDef> {
+  const data = await send<Record<string, unknown>>(
+    `${KANBAN_PLUGIN_BASE}/recurring?board_id=${encodeURIComponent(boardId)}`,
+    "POST",
+    {
+      board_id: boardId,
+      title: input.title,
+      description: input.description ?? "",
+      status: input.status ?? "backlog",
+      priority: input.priority ?? "medium",
+      assignee: input.assignee ?? null,
+      created_by: "operator",
+      trigger: { schedule_type: "interval", every_seconds: Math.max(60, input.everySeconds) },
+    },
+  );
+  return data as unknown as RecurringCardDef;
+}
+
+export async function deleteRecurringCard(defId: string, boardId = "default"): Promise<void> {
+  await send(
+    `${KANBAN_PLUGIN_BASE}/recurring/${encodeURIComponent(defId)}?board_id=${encodeURIComponent(boardId)}`,
+    "DELETE",
+  );
+}
+
+export async function instantiateRecurringCard(defId: string, boardId = "default"): Promise<void> {
+  await send(
+    `${KANBAN_PLUGIN_BASE}/recurring/${encodeURIComponent(defId)}/instantiate?board_id=${encodeURIComponent(boardId)}`,
+    "POST",
+  );
 }
 
 /**

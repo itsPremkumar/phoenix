@@ -29,8 +29,14 @@ import {
   getBoardWip,
   boardMetricsHistory,
   subscribeBoardEvents,
+  listRecurringCards,
+  createRecurringCard,
+  deleteRecurringCard,
+  instantiateRecurringCard,
   type KanbanMetricsSnapshot,
+  type RecurringCardDef,
 } from "@/lib/kanban";
+import { kanbanCardsToCsv } from "@/lib/kanban-export";
 import { EntityLink } from "@/components/common/EntityLink";
 import { listCompanies, CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
@@ -148,6 +154,13 @@ export function KanbanSection(props: {
   /** Company filter. `"all"` shows everything, `""` means "no company". */
   const [companyFilter, setCompanyFilter] = useState("all");
   const [boardScope, setBoardScope] = useState("default");
+  /** Recurring-card definitions and the "new recurring card" form. */
+  const [recurringOpen, setRecurringOpen] = useState(false);
+  const [recurring, setRecurring] = useState<RecurringCardDef[]>([]);
+  const [recurringDraft, setRecurringDraft] = useState({ title: "", everySeconds: 86400 });
+  /** Bulk scope change fields (applied to the selected cards). */
+  const [bulkCompany, setBulkCompany] = useState("__unchanged__");
+  const [bulkProject, setBulkProject] = useState("__unchanged__");
   /** Column WIP limits for the active board, when the operator set any. */
   const [wip, setWip] = useState<Record<string, number>>({});
   /** Live-stream state: "live" while the SSE channel is open. */
@@ -164,6 +177,8 @@ export function KanbanSection(props: {
   const [logMinutes, setLogMinutes] = useState("30");
   /** The dependency draft in the editor (comma-separated card ids). */
   const [depsDraft, setDepsDraft] = useState("");
+  /** Comment draft appended to the card timeline on save. */
+  const [commentDraft, setCommentDraft] = useState("");
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [editing, setEditing] = useState<Card | null>(null);
@@ -485,6 +500,103 @@ export function KanbanSection(props: {
     interactionRef.current = false;
   };
 
+  const loadRecurring = async () => {
+    try {
+      setRecurring(await listRecurringCards(boardScope));
+    } catch (e) {
+      setError(`Could not load recurring cards: ${errMsg(e)}`);
+    }
+  };
+
+  const applyBulkScope = async () => {
+    const targets = cards.filter((c) => selectedIds.includes(c.id) && c.serverId);
+    if (!targets.length) {
+      setError("Select at least one server card first.");
+      return;
+    }
+    const project =
+      bulkProject === "__unchanged__"
+        ? undefined
+        : bulkProject === ""
+          ? null
+          : bulkProject;
+    const company =
+      bulkCompany === "__unchanged__"
+        ? undefined
+        : bulkCompany === ""
+          ? null
+          : bulkCompany;
+    const failed: string[] = [];
+    for (const card of targets) {
+      try {
+        const patch: { project_id?: string | null; project_name?: string | null; company_id?: string | null } = {};
+        if (project !== undefined) {
+          patch.project_id = project;
+          patch.project_name = project
+            ? (projects.find((p) => p.id === project)?.name ?? "")
+            : null;
+        }
+        if (company !== undefined) patch.company_id = company;
+        await updatePluginCard(card.serverId as string, patch);
+      } catch (e) {
+        failed.push(`${card.title || card.id}: ${errMsg(e)}`);
+      }
+    }
+    setSelectedIds([]);
+    setBulkCompany("__unchanged__");
+    setBulkProject("__unchanged__");
+    setError(
+      failed.length
+        ? `Updated ${targets.length - failed.length} card(s); ${failed.length} failed — ${failed.slice(0, 3).join("; ")}`
+        : null,
+    );
+    await load(boardScope, { refresh: true });
+  };
+
+  const duplicateCard = async (card: Card) => {
+    try {
+      await createPluginCard(boardScope, {
+        title: `${card.title} (copy)`,
+        description: card.description,
+        status: card.status,
+        assignee: card.agent,
+        priority: card.priority,
+        project_id: card.projectId,
+        project_name: card.projectName || null,
+        company_id: cardCompany(card),
+      });
+      setEditing(null);
+      await load(boardScope, { refresh: true });
+    } catch (e) {
+      setError(`Could not duplicate card: ${errMsg(e)}`);
+    }
+  };
+
+  const exportCsv = () => {
+    const csv = kanbanCardsToCsv(
+      cards.map((c) => ({
+        id: c.serverId ?? c.id,
+        title: c.title,
+        status: c.status,
+        priority: c.priority,
+        assignee: c.agent,
+        companyId: cardCompany(c),
+        projectId: c.projectId,
+        projectName: c.projectName,
+        estimateHours: c.estimateHours,
+        timeSpentSeconds: c.timeSpentSeconds,
+        dependencies: c.dependencies,
+      })),
+    );
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `kanban-${boardScope.replace(/[^a-z0-9_-]/gi, "_")}-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const saveEditing = async (card: Card) => {
     const title = card.title.trim();
     if (!title) {
@@ -525,6 +637,7 @@ export function KanbanSection(props: {
           project_id: next.projectId,
           project_name: next.projectName || null,
           company_id: cardCompany(next),
+          comment: commentDraft.trim() || undefined,
         });
       } catch (e) {
         setError(`Could not update card on server: ${errMsg(e)}`);
@@ -534,6 +647,7 @@ export function KanbanSection(props: {
     setCards(
       saveCard(next, existing ? "Task details updated." : "Task created."),
     );
+    setCommentDraft("");
     setError(null);
 
     if (existing?.serverId && existing.status !== next.status) {
@@ -682,6 +796,18 @@ export function KanbanSection(props: {
           </div>
           <Btn variant="ghost" onClick={() => void load()}>
             <RefreshCw className="size-3.5" /> Refresh
+          </Btn>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              setRecurringOpen(true);
+              void loadRecurring();
+            }}
+          >
+            <Layers className="size-3.5" /> Recurring
+          </Btn>
+          <Btn variant="ghost" onClick={exportCsv}>
+            <ListChecks className="size-3.5" /> Export CSV
           </Btn>
           <Btn onClick={() => setEditing(emptyCard())}>
             <Plus className="size-3.5" /> New task
@@ -878,6 +1004,41 @@ export function KanbanSection(props: {
                 </option>
               ))}
             </select>
+          )}
+          {selectedIds.length > 0 && (
+            <>
+              <select
+                className={`${inputCls} !w-auto`}
+                aria-label="Bulk set company"
+                value={bulkCompany}
+                onChange={(e) => setBulkCompany(e.target.value)}
+              >
+                <option value="__unchanged__">Company: unchanged</option>
+                <option value="">Company: none</option>
+                {companies.map((company) => (
+                  <option key={company.company_id} value={company.company_id}>
+                    {company.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className={`${inputCls} !w-auto`}
+                aria-label="Bulk set project"
+                value={bulkProject}
+                onChange={(e) => setBulkProject(e.target.value)}
+              >
+                <option value="__unchanged__">Project: unchanged</option>
+                <option value="">Project: none</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+              <Btn variant="ghost" onClick={() => void applyBulkScope()}>
+                Apply scope
+              </Btn>
+            </>
           )}
           <select
             value={priorityFilter}
@@ -1241,6 +1402,9 @@ export function KanbanSection(props: {
               <Btn variant="ghost" onClick={() => setEditing(null)}>
                 Cancel
               </Btn>
+              <Btn variant="ghost" onClick={() => void duplicateCard(editing)}>
+                <Layers className="size-3.5" /> Duplicate
+              </Btn>
               <span className="flex-1" />
               {!editing.serverCompanyId && (
                 <Btn variant="danger" onClick={() => removeEditing(editing)}>
@@ -1498,6 +1662,19 @@ export function KanbanSection(props: {
               </div>
             )}
 
+            <Field
+              label="Add a comment"
+              hint="Saved to the card timeline when you press Save task."
+            >
+              <textarea
+                className={inputCls}
+                rows={2}
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                placeholder="Leave a note for the team…"
+              />
+            </Field>
+
             {editing && editing.history.length > 0 && (
               <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-1">
                 <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -1673,6 +1850,123 @@ export function KanbanSection(props: {
               {editing.serverId &&
                 " · mirrored from the server board, which owns this card's stage"}
             </p>
+          </div>
+        </Modal>
+      )}
+      {recurringOpen && (
+        <Modal
+          title="Recurring cards"
+          subtitle="Definitions the server turns into fresh cards on their schedule"
+          onClose={() => setRecurringOpen(false)}
+          footer={
+            <div className="flex w-full items-center gap-2">
+              <Btn variant="ghost" onClick={() => setRecurringOpen(false)}>
+                Close
+              </Btn>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <div className="flex items-end gap-2">
+              <Field label="Title">
+                <input
+                  className={inputCls}
+                  value={recurringDraft.title}
+                  onChange={(e) =>
+                    setRecurringDraft((d) => ({ ...d, title: e.target.value }))
+                  }
+                  placeholder="Weekly review"
+                />
+              </Field>
+              <Field label="Every (hours)">
+                <input
+                  className={inputCls}
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={recurringDraft.everySeconds / 3600}
+                  onChange={(e) =>
+                    setRecurringDraft((d) => ({
+                      ...d,
+                      everySeconds:
+                        Math.max(1, Number(e.target.value) || 1) * 3600,
+                    }))
+                  }
+                />
+              </Field>
+              <Btn
+                onClick={() =>
+                  void (async () => {
+                    if (!recurringDraft.title.trim()) {
+                      setError("A recurring card needs a title.");
+                      return;
+                    }
+                    try {
+                      await createRecurringCard(boardScope, {
+                        title: recurringDraft.title.trim(),
+                        everySeconds: recurringDraft.everySeconds,
+                      });
+                      setRecurringDraft({ title: "", everySeconds: 86400 });
+                      await loadRecurring();
+                    } catch (e) {
+                      setError(`Could not create recurring card: ${errMsg(e)}`);
+                    }
+                  })()
+                }
+              >
+                <Plus className="size-3.5" /> Add
+              </Btn>
+            </div>
+            {recurring.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No recurring definitions on this board yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border/60 rounded-xl border border-border/60">
+                {recurring.map((def) => (
+                  <li key={def.id} className="flex items-center gap-2 p-2 text-sm">
+                    <span className="flex-1 truncate">{def.title}</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      every{" "}
+                      {Math.round(
+                        Number(def.trigger["every_seconds"] ?? 0) / 3600,
+                      )}
+                      h
+                    </span>
+                    <Btn
+                      variant="ghost"
+                      onClick={() =>
+                        void (async () => {
+                          try {
+                            await instantiateRecurringCard(def.id, boardScope);
+                            await load(boardScope, { refresh: true });
+                          } catch (e) {
+                            setError(`Could not instantiate: ${errMsg(e)}`);
+                          }
+                        })()
+                      }
+                    >
+                      Run now
+                    </Btn>
+                    <Btn
+                      variant="danger"
+                      onClick={() =>
+                        void (async () => {
+                          try {
+                            await deleteRecurringCard(def.id, boardScope);
+                            await loadRecurring();
+                          } catch (e) {
+                            setError(`Could not delete: ${errMsg(e)}`);
+                          }
+                        })()
+                      }
+                    >
+                      Delete
+                    </Btn>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </Modal>
       )}
