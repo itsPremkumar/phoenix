@@ -2445,6 +2445,14 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS task_swarm_edge ON TABLE task_swarm FIELDS in, out UNIQUE;
+    -- A composite (in, out) index can only be used when `in` is constrained.
+    -- Phoenix also queries by `out` alone (e.g. "which swarms own this task"),
+    -- so those queries need a standalone index on `out`. Verified with EXPLAIN:
+    -- this changes them from TableScan to IndexScan.
+    DEFINE INDEX IF NOT EXISTS task_swarm_out ON TABLE task_swarm FIELDS out;
+    DEFINE INDEX IF NOT EXISTS swarm_owner ON TABLE swarm FIELDS owner_id;
+    DEFINE INDEX IF NOT EXISTS task_dep_out ON TABLE task_dep FIELDS out;
+    DEFINE INDEX IF NOT EXISTS task_dep_in ON TABLE task_dep FIELDS in;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS review_scorecard SCHEMAFULL
