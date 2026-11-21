@@ -4,6 +4,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
+use crate::bucket_store::{durable_backend, SurrealBucketStore};
 use crate::engine::SurrealEngine;
 
 use crate::attachment_store::{
@@ -20,7 +21,10 @@ const SCHEMA_STATEMENTS: &[&str] = &[
     "DEFINE FIELD IF NOT EXISTS ephemeral ON TABLE attachment TYPE bool DEFAULT false;",
     "DEFINE FIELD IF NOT EXISTS file_name ON TABLE attachment TYPE option<string>;",
     "DEFINE FIELD IF NOT EXISTS tags_json ON TABLE attachment TYPE string DEFAULT '{}';",
-    "DEFINE FIELD IF NOT EXISTS data ON TABLE attachment TYPE string;",
+    // Bytes live in a durable file bucket; `data` is kept as a base64 fallback
+    // for old rows and for in-memory/test engines without a bucket.
+    "DEFINE FIELD IF NOT EXISTS data ON TABLE attachment TYPE string DEFAULT '';",
+    "DEFINE FIELD IF NOT EXISTS file_ref ON TABLE attachment TYPE option<string>;",
     "DEFINE FIELD IF NOT EXISTS size_bytes ON TABLE attachment TYPE number;",
     "DEFINE FIELD IF NOT EXISTS created_at ON TABLE attachment TYPE datetime;",
     "DEFINE FIELD IF NOT EXISTS updated_at ON TABLE attachment TYPE datetime;",
@@ -37,7 +41,10 @@ struct AttachmentRecord {
     ephemeral: bool,
     file_name: Option<String>,
     tags_json: String,
+    #[serde(default)]
     data: String,
+    #[serde(default)]
+    file_ref: Option<String>,
     size_bytes: i64,
     created_at: Datetime,
     updated_at: Datetime,
@@ -46,6 +53,7 @@ struct AttachmentRecord {
 #[derive(Clone)]
 pub struct SurrealAttachmentStore {
     engine: SurrealEngine,
+    bucket: Option<SurrealBucketStore>,
 }
 
 impl SurrealAttachmentStore {
@@ -58,7 +66,15 @@ impl SurrealAttachmentStore {
                 )
             })?;
         }
-        Ok(Self { engine })
+        // File buckets need `SURREAL_BUCKET_FOLDER_ALLOWLIST` on the server.
+        // If it is not configured (e.g. in-memory test engines), uploads fall
+        // back to the legacy base64 `data` column instead of failing.
+        let bucket = SurrealBucketStore::new(engine.clone());
+        let bucket = match bucket.ensure_bucket(&durable_backend()).await {
+            Ok(()) => Some(bucket),
+            Err(_) => None,
+        };
+        Ok(Self { engine, bucket })
     }
 
     pub fn engine(&self) -> &SurrealEngine {
@@ -89,6 +105,25 @@ impl AttachmentStore for SurrealAttachmentStore {
             let file_id = format!("file_{}", uuid::Uuid::new_v4());
             let now = Datetime::now();
             let size_bytes = i64::try_from(request.data.len()).unwrap_or(i64::MAX);
+
+            // Write bytes to the durable bucket when one is available. Keep
+            // the base64 column only as a fallback for in-memory engines and
+            // as a rollback path for existing rows.
+            let bucket_key = format!("{}/{}", request.thread_id, file_id);
+            let (file_ref, data) = match &self.bucket {
+                Some(bucket) => match bucket.put_bytes(&bucket_key, &request.data).await {
+                    Ok(pointer) => (Some(pointer), String::new()),
+                    Err(_) => (
+                        None,
+                        base64::engine::general_purpose::STANDARD.encode(&request.data),
+                    ),
+                },
+                None => (
+                    None,
+                    base64::engine::general_purpose::STANDARD.encode(&request.data),
+                ),
+            };
+
             let record = AttachmentRecord {
                 file_id: file_id.clone(),
                 thread_id: request.thread_id,
@@ -100,7 +135,8 @@ impl AttachmentStore for SurrealAttachmentStore {
                         format!("attachment tags could not be serialized: {error}"),
                     )
                 })?,
-                data: base64::engine::general_purpose::STANDARD.encode(&request.data),
+                data,
+                file_ref,
                 size_bytes,
                 created_at: now.clone(),
                 updated_at: now,
@@ -146,10 +182,25 @@ impl AttachmentStore for SurrealAttachmentStore {
             };
 
             let file_url = match request.download_url_ttl {
-                Some(_) => Some(format!(
-                    "data:application/octet-stream;base64,{}",
-                    record.data
-                )),
+                Some(_) => {
+                    // Prefer durable bucket bytes; fall back to the legacy
+                    // base64 column for old rows and in-memory engines.
+                    let encoded = if record.file_ref.is_some() {
+                        let key = format!("{}/{}", record.thread_id, request.file_id);
+                        match &self.bucket {
+                            Some(bucket) => match bucket.get_bytes(&key).await {
+                                Ok(Some(bytes)) => {
+                                    base64::engine::general_purpose::STANDARD.encode(&bytes)
+                                }
+                                _ => record.data,
+                            },
+                            None => record.data,
+                        }
+                    } else {
+                        record.data
+                    };
+                    Some(format!("data:application/octet-stream;base64,{encoded}"))
+                }
                 None => None,
             };
 
