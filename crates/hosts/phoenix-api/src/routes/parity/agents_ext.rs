@@ -676,7 +676,7 @@ async fn delete_definition(
             }
         }
         Ok(_) => {
-            crate::require_ledger!(ledger, &state, &principal);
+            crate::routes::require_ledger!(ledger, &state, &principal);
             match mutate_with_state(&ledger, DEFINITION, &name, Some("deleted"), |body| {
                 body["deleted_at"] = json!(crate::routes::iso_now());
                 Ok(())
@@ -700,7 +700,7 @@ async fn legacy_update(
     name: &str,
     body: &Value,
 ) -> Response {
-    crate::require_ledger!(ledger, state, principal);
+    crate::routes::require_ledger!(ledger, state, principal);
     if let Err(response) = load(&ledger, DEFINITION, name).await {
         return response;
     }

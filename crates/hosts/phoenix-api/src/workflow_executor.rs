@@ -117,7 +117,7 @@ impl WorkflowExecutor {
         }
     }
 
-    fn record_event(&self, run_id: &str, kind: &str, node: Option<&str>, payload: Value) {
+    async fn record_event(&self, run_id: &str, kind: &str, node: Option<&str>, payload: Value) {
         let event = WorkflowRunEventRow {
             id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
             run_id: run_id.to_string(),
@@ -184,7 +184,7 @@ impl WorkflowExecutor {
                     .execute_turn(thread_id, &prompt)
                     .await
                     .map_err(|error| format!("agent node `{node_id}`: the turn failed: {error}"))?;
-                Ok(json!({"ok": true, "thread_id": thread_id.to_string(), "answer": message.content}))
+                Ok(json!({"ok": true, "thread_id": thread_id.to_string(), "answer": phoenix_storage_surrealdb::assistants::parts_text(&message.parts)}))
             }
             // Pure structural nodes: nothing to run, they exist so authors can
             // chain edges through them.
@@ -245,7 +245,7 @@ impl WorkflowExecutor {
                     .update_workflow_run(run_id, Some("cancelled"), None, None, None, None, None, None, Some(Some(&chrono::Utc::now().to_rfc3339())))
                     .await
                     .ok();
-                self.record_event(run_id, "run.cancelled", None, json!({"reason": "executor cancelled"}));
+                self.record_event(run_id, "run.cancelled", None, json!({"reason": "executor cancelled"})).await;
                 return state;
             }
             // The first node with every dependency satisfied and no result yet.
@@ -267,7 +267,7 @@ impl WorkflowExecutor {
                         .update_workflow_run(run_id, Some("completed"), None, None, None, None, None, None, Some(Some(&now)))
                         .await
                         .ok();
-                    self.record_event(run_id, "run.completed", None, json!({"nodes": nodes.len()}));
+                    self.record_event(run_id, "run.completed", None, json!({"nodes": nodes.len()})).await;
                     return state;
                 }
                 // Park on the first unmet node that wants an approval.
@@ -277,7 +277,7 @@ impl WorkflowExecutor {
                     .collect();
                 let awaiting = blocked
                     .iter()
-                    .find(|node_id| nodes.get(*node_id).is_some_and(node_requires_approval));
+                    .find(|node_id| nodes.get(**node_id).is_some_and(node_requires_approval));
                 if let Some(node_id) = awaiting {
                     state = "awaiting_approval".to_string();
                     self.workflows
@@ -289,7 +289,7 @@ impl WorkflowExecutor {
                         "run.awaiting_approval",
                         Some(node_id.as_str()),
                         json!({"note": "the owner must approve this node before the run continues"}),
-                    );
+                    ).await;
                     return state;
                 }
                 // A cycle or an edge from a node that produced no result.
@@ -318,7 +318,7 @@ impl WorkflowExecutor {
                     "run.awaiting_approval",
                     Some(node_id.as_str()),
                     json!({"note": "the owner must approve this node before the run continues"}),
-                );
+                ).await;
                 return state;
             }
 
@@ -331,7 +331,7 @@ impl WorkflowExecutor {
                         .update_workflow_run(run_id, Some("running"), Some(node_id.as_str()), Some(&results.to_string()), None, None, None, None, None)
                         .await
                         .ok();
-                    self.record_event(run_id, "node.completed", Some(node_id.as_str()), json!({"result": result}));
+                    self.record_event(run_id, "node.completed", Some(node_id.as_str()), json!({"result": result})).await;
                 }
                 Err(reason) => {
                     if let Some(map) = results.as_object_mut() {
@@ -382,7 +382,7 @@ impl WorkflowExecutor {
             )
             .await
             .ok();
-        self.record_event(run.id.as_str(), "run.failed", node, json!({"error": reason}));
+        self.record_event(run.id.as_str(), "run.failed", node, json!({"error": reason})).await;
     }
 }
 

@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { assertRustRoutes, coreMount, parityMount } from "../support/rust-route-contract.mjs";
+import { assertRustRoutes, assertParityWired, parityMount } from "../support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
@@ -227,7 +227,8 @@ test("all evolution routes are registered and composed by the Rust API", () => {
     ["POST", "/api/evolution/update-apply"],
     ["POST", "/api/evolution/update-skip"],
     ["POST", "/api/evolution/update-recover"],
-  ], { files: ["routes/parity/evolution_ext.rs", "routes/parity/surfaces.rs"], mounts: [
-    coreMount("routes::parity::router()"), parityMount("evolution_ext::router()"), parityMount("surfaces::router()"),
+  ], { parityFiles: ["routes/evolution_ext.rs", "routes/surfaces.rs"], mounts: [
+    parityMount("evolution_ext::router()"), parityMount("surfaces::router()"),
   ] });
+  assertParityWired();
 });

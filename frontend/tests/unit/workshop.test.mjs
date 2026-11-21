@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { assertRustRoutes, coreMount, parityMount } from "../support/rust-route-contract.mjs";
+import { assertRustRoutes, assertParityWired, coreMount, parityMount } from "../support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
@@ -206,7 +206,8 @@ test("all 8 workshop routes are registered and composed by the Rust API", () => 
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/evaluate"],
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/promote"],
     ["POST", "/api/skills/workshop/evolution/{proposal_id}/rollback"],
-  ], { files: ["routes/evolution/skills.rs", "routes/parity/tail.rs"], mounts: [
-    { file: "routes/evolution/mod.rs", contribution: "skills::router()" }, coreMount("routes::evolution::router()"), coreMount("routes::parity::router()"), parityMount("tail::router()"),
+  ], { files: ["routes/evolution/skills.rs"], parityFiles: ["routes/tail.rs"], mounts: [
+    { file: "routes/evolution/mod.rs", contribution: "skills::router()" }, coreMount("routes::evolution::router()"), parityMount("tail::router()"),
   ] });
+  assertParityWired();
 });

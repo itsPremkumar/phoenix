@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn chain(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mods = match ledger.list(REGISTRY, None, 200).await {
         Ok(mods) => mods,
         Err(error) => return map_error(error),
@@ -92,7 +92,7 @@ async fn chain(State(state): State<AppState>, principal: Principal) -> Response 
 }
 
 async fn ui_cards(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mods = match ledger.list(REGISTRY, None, 200).await {
         Ok(mods) => mods,
         Err(error) => return map_error(error),
@@ -131,7 +131,7 @@ async fn ui_cards(State(state): State<AppState>, principal: Principal) -> Respon
 }
 
 async fn audit_export(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(AUDIT, None, 500).await {
         Ok(rows) => ok(json!({
             "format": "json",
@@ -144,7 +144,7 @@ async fn audit_export(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn state_view(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mods = match ledger.list(REGISTRY, None, 500).await {
         Ok(rows) => rows,
         Err(error) => return map_error(error),
@@ -178,7 +178,7 @@ async fn decide_hold(
     next: &'static str,
     reason: Option<String>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let hold = match load(&ledger, HOLD, &hold_id).await {
         Ok(hold) => hold,
         Err(response) => return response,
@@ -241,7 +241,7 @@ async fn run_command(
     Path(command_name): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let mod_name = match required_str(&body, "mod") {
         Ok(mod_name) => mod_name,
         Err(response) => return response,
@@ -276,7 +276,7 @@ async fn mod_detail(
     principal: Principal,
     Path(mod_name): Path<String>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let record = match ledger.get(REGISTRY, &mod_name).await {
         Ok(Some(record)) => record,
         Ok(None) => return not_found(format!("mod `{mod_name}`")),

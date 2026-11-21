@@ -366,7 +366,7 @@ async fn trigger_task(
     }
 }
 async fn list_blueprints(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(BLUEPRINTS, None, 200).await {
         Ok(blueprints) => {
             let rows: Vec<Value> = blueprints.iter().map(record_json).collect();
@@ -381,7 +381,7 @@ async fn create_blueprint(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let name = match required_str(&body, "name") {
         Ok(name) => name,
         Err(response) => return response,
@@ -427,7 +427,7 @@ async fn launch_blueprint(
     Path(blueprint_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
@@ -719,7 +719,7 @@ async fn list_deliveries(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(DELIVERY, None, 500).await {
         Ok(rows) => {
             let deliveries: Vec<Value> = rows
@@ -741,7 +741,7 @@ async fn claim_delivery(
     Path(job_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let occurrence_id = match required_str(&body, "occurrence_id") {
         Ok(occurrence_id) => occurrence_id,
         Err(response) => return response,
@@ -780,7 +780,7 @@ async fn mark_delivery(
     Path((job_id, occurrence_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let outcome = match required_str(&body, "outcome") {
         Ok(outcome) => outcome,
         Err(response) => return response,
@@ -821,7 +821,7 @@ async fn list_incidents(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(INCIDENT, None, 500).await {
         Ok(rows) => {
             let incidents: Vec<Value> = rows
@@ -843,7 +843,7 @@ async fn resolve_incident(
     Path(incident_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let incident = match load(&ledger, INCIDENT, &incident_id).await {
         Ok(incident) => incident,
         Err(response) => return response,

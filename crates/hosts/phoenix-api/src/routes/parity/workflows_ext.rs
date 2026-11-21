@@ -109,7 +109,7 @@ async fn replan_run(
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = match required_str(&body, "reason") {
         Ok(reason) => reason,
         Err(response) => return response,

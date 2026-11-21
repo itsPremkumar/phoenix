@@ -50,7 +50,7 @@ async fn heartbeat(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let id = new_id("hb");
     let record = json!({
         "agents": body.get("agents").cloned().unwrap_or_else(|| json!([])),
@@ -67,7 +67,7 @@ async fn heartbeat(
 }
 
 async fn observation(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let beats = match ledger.list(HEARTBEAT, None, 200).await {
         Ok(beats) => beats,
         Err(error) => return map_error(error),
@@ -99,7 +99,7 @@ async fn adopt(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let subagent = match required_str(&body, "subagent_id") {
         Ok(subagent) => subagent,
         Err(response) => return response,
@@ -131,7 +131,7 @@ async fn recover(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let target = match required_str(&body, "target") {
         Ok(target) => target,
         Err(response) => return response,
@@ -168,7 +168,7 @@ async fn run_deliberation(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let question = match required_str(&body, "question") {
         Ok(question) => question,
         Err(response) => return response,
@@ -207,7 +207,7 @@ async fn evaluate_deliberation(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let deliberation_id = match required_str(&body, "deliberation_id") {
         Ok(id) => id,
         Err(response) => return response,
@@ -274,7 +274,7 @@ async fn evaluate_deliberation(
 }
 
 async fn predictive_status(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let predictions = match ledger.list(PREDICTION, None, 500).await {
         Ok(predictions) => predictions,
         Err(error) => return map_error(error),
@@ -300,7 +300,7 @@ async fn predictive_status(State(state): State<AppState>, principal: Principal) 
 }
 
 async fn predictive_calibration(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let predictions = match ledger.list(PREDICTION, None, 500).await {
         Ok(predictions) => predictions,
         Err(error) => return map_error(error),
@@ -332,7 +332,7 @@ async fn predictive_calibration(State(state): State<AppState>, principal: Princi
 }
 
 async fn csuite(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(EXECUTIVE, None, 200).await {
         Ok(rows) => {
             let executives: Vec<Value> = rows.iter().map(record_json).collect();
@@ -347,7 +347,7 @@ async fn create_department(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let name = match required_str(&body, "name") {
         Ok(name) => name,
         Err(response) => return response,
@@ -372,7 +372,7 @@ async fn create_department(
 }
 
 async fn enterprise_discovery(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(DISCOVERY, None, 200).await {
         Ok(rows) => {
             let entries: Vec<Value> = rows.iter().map(record_json).collect();

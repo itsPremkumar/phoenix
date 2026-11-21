@@ -400,7 +400,7 @@ async fn free_chat(
             return unprocessable("message role must be system, user, or assistant");
         }
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let gateways = match keyless_providers(&state) {
         Ok(gateways) => gateways,
         Err(response) => return response,
@@ -572,7 +572,7 @@ async fn free_sync(State(state): State<AppState>, principal: Principal) -> Respo
             "provider administration permission is required to sync the free catalog",
         );
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let gateways = match keyless_providers(&state) {
         Ok(gateways) => gateways,
         Err(response) => return response,
@@ -679,7 +679,7 @@ async fn free_router_view(State(state): State<AppState>, principal: Principal) -
     {
         return crate::api_error(StatusCode::FORBIDDEN, "model read permission is required");
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match router_projection(&state, &ledger).await {
         Ok(view) => ok(view),
         Err(response) => response,

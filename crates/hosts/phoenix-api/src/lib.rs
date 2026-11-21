@@ -62,46 +62,11 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::AuthService;
 
+/// Peer-discovery runtime lives in `routes::parity::peer_discovery` — re-exported
+/// here so AppState, bootstrap and every route family share one type.
+pub use routes::parity::peer_discovery::PeerDiscoveryRuntime;
+
 #[derive(Clone)]
-/// Peer-discovery runtime state (mdns + responder counters).
-/// Lives in phoenix-api because it is shared across the AppState lifetime;
-/// the parity plugin's handlers access it through the AppState field.
-pub struct PeerDiscoveryRuntime {
-    enabled: std::sync::atomic::AtomicBool,
-    running: std::sync::atomic::AtomicBool,
-    packets_received: std::sync::atomic::AtomicU64,
-    cards_persisted: std::sync::atomic::AtomicU64,
-    last_error: std::sync::RwLock<Option<String>>,
-    mdns_enabled: std::sync::atomic::AtomicBool,
-    mdns_running: std::sync::atomic::AtomicBool,
-    mdns_cards_persisted: std::sync::atomic::AtomicU64,
-}
-
-impl PeerDiscoveryRuntime {
-    pub fn start_mdns(&self) {
-        self.mdns_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
-        self.mdns_running.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    pub fn start_responder(&self) {
-        self.running.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-impl Default for PeerDiscoveryRuntime {
-    fn default() -> Self {
-        Self {
-            enabled: std::sync::atomic::AtomicBool::new(false),
-            running: std::sync::atomic::AtomicBool::new(false),
-            packets_received: std::sync::atomic::AtomicU64::new(0),
-            cards_persisted: std::sync::atomic::AtomicU64::new(0),
-            last_error: std::sync::RwLock::new(None),
-            mdns_enabled: std::sync::atomic::AtomicBool::new(false),
-            mdns_running: std::sync::atomic::AtomicBool::new(false),
-            mdns_cards_persisted: std::sync::atomic::AtomicU64::new(0),
-        }
-    }
-}
-
 pub struct AppState {
     pub store: Store,
     pub background_job_dispatcher: background_jobs::BackgroundJobDispatcher,
@@ -596,6 +561,8 @@ pub fn router_with_automations(
             plugin_routes: Vec::new(),
             plugin_health_checker: None,
             capability_ledger: None,
+            workflow_executor: None,
+            parity_routes: None,
             durable: None,
             autopilot: None,
             automations: Some(automations),
@@ -674,6 +641,10 @@ pub struct Extras {
     pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
     pub workflow_executor:
         Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
+    /// The parity HTTP surface (phoenix-api-parity). The host wires it here so
+    /// it composes INSIDE the auth/security layer stack in `router_with_extras`
+    /// — never merge it onto the finished router, that skips the layers.
+    pub parity_routes: Option<axum::Router<AppState>>,
     pub memory_service: Option<std::sync::Arc<MemoryService>>,
     pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>>,
     pub conversation_repository:
@@ -1211,6 +1182,12 @@ pub fn router_with_extras(
         .merge(routes::governance::router())
         .merge(routes::integrations::router())
         .merge(routes::execution::router())
+        // The parity surface lives in the phoenix-api-parity crate now. It
+        // composes HERE — inside the layer stack — because the auth middleware
+        // below only wraps routes added BEFORE it. The previous wiring merged
+        // it in the CLI after `router_with_extras` returned, which left every
+        // parity route unauthenticated.
+        .merge(extras.parity_routes.take().unwrap_or_default())
 
         .merge(memory_routes)
         .merge(workforce::router())
@@ -1377,9 +1354,7 @@ pub fn router_with_extras(
         project_repository: extras.project_repository,
         proactive_candidate_repository: extras.proactive_candidate_repository,
         peer_repository: extras.peer_repository,
-        peer_discovery_runtime: std::sync::Arc::new(
-            std::sync::Arc::new(PeerDiscoveryRuntime::default()),
-        ),
+        peer_discovery_runtime: std::sync::Arc::new(PeerDiscoveryRuntime::default()),
         peer_agent_turn_admission: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
         subagent_batch_recovery_notify,
         health_repository: extras.health_repository,
@@ -1406,8 +1381,8 @@ pub fn router_with_extras(
         workflow_executor: extras.workflow_executor.clone(),
     };
     let app = app.with_state(app_state.clone());
-    app_state.peer_discovery_runtime.start_responder();
-    app_state.peer_discovery_runtime.start_mdns();
+    routes::parity::peer_discovery::start_responder(app_state.clone());
+    routes::parity::peer_discovery::start_mdns(app_state.clone());
     routes::subagent_batches::start_recovery(app_state);
     let mut self_authed_routes = self_authed_routes;
     if let Some(durable) = extras.durable {

@@ -108,7 +108,7 @@ async fn bot_handoff(
             "bot task handoff requires an administrator",
         );
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if serde_json::to_vec(&body).map_or(true, |encoded| encoded.len() > 64 * 1024) {
         return bad("the handoff payload must be at most 64 KiB");
     }
@@ -283,7 +283,7 @@ async fn bot_route_task(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let task = match required_str(&body, "task") {
         Ok(task) => task,
         Err(response) => return response,
@@ -315,7 +315,7 @@ async fn bot_route_task(
 }
 
 async fn bots_working(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let handoffs = match ledger.list(HANDOFF, Some("offered"), 500).await {
         Ok(rows) => rows,
         Err(error) => return map_error(error),
@@ -364,7 +364,7 @@ async fn list_jobs(
     if !job_permission(&state, &principal, Action::Read) {
         return job_authorization_error(&principal);
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let limit = params
         .get("limit")
         .and_then(|value| value.parse::<usize>().ok())
@@ -412,7 +412,7 @@ async fn create_job(
     if !job_permission(&state, &principal, Action::Create) {
         return job_authorization_error(&principal);
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let (program, args, command_record) = match body.get("command") {
         Some(Value::String(command)) if command.len() <= 16 * 1024 => {
             match parse_job_command(command) {
@@ -662,7 +662,7 @@ async fn cancel_job(
     if !job_permission(&state, &principal, Action::Cancel) {
         return job_authorization_error(&principal);
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let job = match load(&ledger, BACKGROUND_JOB, &job_id).await {
         Ok(job) => job,
         Err(response) => return response,
@@ -730,7 +730,7 @@ async fn list_missions(
     principal: Principal,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let limit = limit_from(params.get("limit").map(String::as_str));
     match ledger
         .list(MISSION, params.get("state").map(String::as_str), limit)
@@ -749,7 +749,7 @@ async fn create_mission(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let objective = match required_str(&body, "objective") {
         Ok(objective) => objective,
         Err(response) => return response,
@@ -910,7 +910,7 @@ async fn add_mcp_server(
 }
 
 async fn list_mod_commands(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(MOD_COMMAND, None, 200).await {
         Ok(commands) => {
             let rows: Vec<Value> = commands.iter().map(record_json).collect();
@@ -926,7 +926,7 @@ async fn place_mod_hold(
     Path((scope, target)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -956,7 +956,7 @@ async fn place_mod_hold(
 }
 
 async fn evolution_ledger(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(EVOLUTION, None, 200).await {
         Ok(entries) => {
             let rows: Vec<Value> = entries.iter().map(record_json).collect();
@@ -1014,7 +1014,7 @@ async fn goal_contracts(
         };
     }
 
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list("goal_contract_projection", None, 500).await {
         Ok(contracts) => {
             let rows: Vec<Value> = contracts
@@ -1033,7 +1033,7 @@ async fn group_runs(
     Path(name): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let limit = limit_from(params.get("limit").map(String::as_str));
     let all = match ledger.list(GROUP_RUN, None, 500).await {
         Ok(all) => all,
@@ -1053,7 +1053,7 @@ async fn cancel_group_run(
     principal: Principal,
     Path((name, run_id)): Path<(String, String)>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let run = match load(&ledger, GROUP_RUN, &run_id).await {
         Ok(run) => run,
         Err(response) => return response,
@@ -1090,7 +1090,7 @@ async fn intelligence_control_plane(
     State(state): State<AppState>,
     principal: Principal,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let collections = [
         "completion_scope",
         "project_perpetual",
@@ -1120,7 +1120,7 @@ async fn intelligence_control_plane(
 }
 
 async fn list_providers(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let catalog = match state.config.model_catalog() {
         Ok(catalog) => catalog,
         Err(error) => return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, error),
@@ -1488,7 +1488,7 @@ async fn configure_provider(
             "provider administration permission is required",
         );
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let Some(object) = body.as_object() else {
         return bad("provider configuration must be a JSON object");
     };
@@ -1907,7 +1907,7 @@ pub(super) async fn free_probe(
             "provider administration permission is required to probe providers",
         );
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let body = body.map(|Json(value)| value).unwrap_or_else(|| json!({}));
     if body
         .as_object()
@@ -2325,7 +2325,7 @@ fn normalized_loopback_models_url(base_url: &str) -> Result<url::Url, String> {
 }
 
 async fn peer_events(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(PEER_EVENT, None, 200).await {
         Ok(events) => {
             let rows: Vec<Value> = events.iter().map(record_json).collect();
@@ -2336,7 +2336,7 @@ async fn peer_events(State(state): State<AppState>, principal: Principal) -> Res
 }
 
 async fn list_scenarios(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(SCENARIO, None, 200).await {
         Ok(scenarios) => {
             let rows: Vec<Value> = scenarios.iter().map(record_json).collect();
@@ -2347,7 +2347,7 @@ async fn list_scenarios(State(state): State<AppState>, principal: Principal) -> 
 }
 
 async fn list_anomalies(State(state): State<AppState>, principal: Principal) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.list(ANOMALY, None, 200).await {
         Ok(anomalies) => {
             let rows: Vec<Value> = anomalies.iter().map(record_json).collect();
@@ -2363,7 +2363,7 @@ async fn archive_run_artifacts(
     Path((thread_id, run_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let id = format!("{thread_id}:{run_id}");
     let record = json!({
         "thread_id": thread_id,
@@ -2407,7 +2407,7 @@ async fn create_group_run(
     Path(name): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let objective = match required_str(&body, "objective") {
         Ok(objective) => objective,
         Err(response) => return response,
@@ -2449,7 +2449,7 @@ async fn get_group_run(
     principal: Principal,
     Path((name, run_id)): Path<(String, String)>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let run = match load(&ledger, GROUP_RUN, &run_id).await {
         Ok(run) => run,
         Err(response) => return response,
@@ -2471,7 +2471,7 @@ async fn link_group_to_project(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let group = match required_str(&body, "group") {
         Ok(group) => group,
         Err(response) => return response,
@@ -2504,7 +2504,7 @@ async fn merge_group(
     Path(name): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let into = match required_str(&body, "into") {
         Ok(into) => into,
         Err(response) => return response,
@@ -2596,7 +2596,7 @@ async fn get_job(
     if !job_permission(&state, &principal, Action::Read) {
         return job_authorization_error(&principal);
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, BACKGROUND_JOB, &job_id).await {
         Ok(job) => ok(job_result_json(&job)),
         Err(response) => response,
@@ -3086,7 +3086,7 @@ async fn job_logs(
     if !job_permission(&state, &principal, Action::Read) {
         return job_authorization_error(&principal);
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match load(&ledger, BACKGROUND_JOB, &job_id).await {
         Ok(job) => ok(json!({
             "job_id": job_id,
@@ -3104,7 +3104,7 @@ async fn read_archive(
     principal: Principal,
     Path((thread_id, run_id)): Path<(String, String)>,
 ) -> Response {
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let id = format!("{thread_id}:{run_id}");
     match ledger.get(ARTIFACT_ARCHIVE, &id).await {
         Ok(Some(record)) => ok(json!({

@@ -1087,6 +1087,11 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     extras.mcp_task_worker_available = mcp_task_service.is_some();
     extras.task_worker_available = subagent_worker.is_some();
+    // The parity surface composes INSIDE router_with_extras (through extras)
+    // so the auth + security layers cover it. Merging it onto the returned
+    // router would skip those layers — the entire /api parity surface would
+    // run unauthenticated.
+    extras.parity_routes = Some(phoenix_api_parity::routes::router());
     // The workflow run executor: `/api/workflows` runs execute their graph
     // against real tools and real agent turns instead of waiting for callers
     // to post every node result by hand.
@@ -1349,8 +1354,7 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tools,
         plugin_statuses,
         extras,
-    )
-    .merge(phoenix_api_parity::routes::router());
+    );
     tracing::info!("startup checkpoint 7: router built");
     // Phoenix Link: announce the agent's profile so peers can find it by
     // handle without a manual command. One-shot and non-blocking — relay

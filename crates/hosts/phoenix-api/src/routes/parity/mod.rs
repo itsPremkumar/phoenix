@@ -12,21 +12,6 @@ use serde_json::{json, Value};
 
 use crate::{memory_owner_for_principal, AppState};
 
-#[macro_export]
-macro_rules! require_ledger {
-    ($ledger:expr, $state:expr, $principal:expr) => {
-        let ledger = match $state.capability_ledger.as_ref() {
-            Some(l) => l.scoped_to(&crate::memory_owner_for_principal($principal)),
-            None => {
-                return crate::routes::parity::unavailable(
-                    "the durable capability ledger is not configured; select SurrealDB as the primary engine",
-                );
-            }
-        };
-    };
-}
-pub(crate) use require_ledger;
-
 pub(crate) fn owner(principal: &Principal) -> String {
     memory_owner_for_principal(principal)
 }

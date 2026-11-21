@@ -175,7 +175,7 @@ async fn create_contract(
     if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Create) {
         return response;
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = validate_fields(&body, &["objective"]) {
         return response;
     }
@@ -224,7 +224,7 @@ async fn get_contract(
     if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Read) {
         return response;
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     match ledger.get(CONTRACT, &contract_id).await {
         Ok(Some(record)) => ok(alpha_contract_json(&record)),
         Ok(None) => {
@@ -262,7 +262,7 @@ async fn add_plan(
     if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Create) {
         return response;
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = validate_fields(&body, &["content"]) {
         return response;
     }
@@ -337,7 +337,7 @@ async fn approve_plan(
     if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Create) {
         return response;
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let version = match version.parse::<i64>() {
         Ok(version) if version > 0 => version,
         _ => return unprocessable("plan version must be a positive integer"),
@@ -468,7 +468,7 @@ async fn start_attempt(
     if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Create) {
         return response;
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     let contract = match load(&ledger, CONTRACT, &contract_id).await {
         Ok(contract) => contract,
         Err(response) => return response,
@@ -543,7 +543,7 @@ async fn transition_attempt(
     if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Create) {
         return response;
     }
-    crate::require_ledger!(ledger, &state, &principal);
+    crate::routes::require_ledger!(ledger, &state, &principal);
     if let Err(response) = validate_fields(&body, &["status"]) {
         return response;
     }
