@@ -714,7 +714,11 @@ impl SubstrateMemoryServer {
         let substrate = self.state.substrate().await?;
         let bucket =
             storage_backend::bucket_store::SurrealBucketStore::new(substrate.engine().clone());
-        bucket.ensure_bucket("memory").await.map_err(failed)?;
+        // Use the durable file backend, not "memory" — files must survive restarts.
+        bucket
+            .ensure_bucket(&storage_backend::bucket_store::durable_backend())
+            .await
+            .map_err(failed)?;
         let pointer = bucket
             .put_bytes(key, params.content.as_bytes())
             .await

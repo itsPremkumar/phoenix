@@ -6,6 +6,21 @@ use crate::error::{SurrealError, SurrealResult};
 
 pub const DEFAULT_BUCKET: &str = "phoenix_local_files";
 
+/// The environment variable that selects the durable folder backing file
+/// buckets. The SurrealDB server must be started with
+/// `SURREAL_BUCKET_FOLDER_ALLOWLIST` containing this path.
+pub const BUCKET_DIR_ENV: &str = "PHOENIX_BUCKET_DIR";
+
+/// Durable backend URL for Phoenix file buckets.
+///
+/// The old schema used `BACKEND "memory"`, which loses every stored file on
+/// restart. Use a real `file:` backend by default so attachments, artifacts
+/// and spill survive. Callers can override the folder via `PHOENIX_BUCKET_DIR`.
+pub fn durable_backend() -> String {
+    let dir = std::env::var(BUCKET_DIR_ENV).unwrap_or_else(|_| "C:/phoenix-bucket".to_string());
+    format!("file:/{}", dir.trim_end_matches('/'))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct StoredBucketFile {
     pub path: String,

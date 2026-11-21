@@ -3652,7 +3652,10 @@ pub const SURREALDB4_AGENTIC_SCHEMA: &[&str] = &[
         COMPUTED array::len(->decision_grounded_in);
     "#,
     r#"
-    DEFINE BUCKET IF NOT EXISTS phoenix_local_files BACKEND "memory";
+    -- The phoenix_local_files bucket is defined at runtime by
+    -- bucket_store::ensure_bucket() with the durable `file:` backend selected
+    -- by PHOENIX_BUCKET_DIR. It is deliberately not created here with the
+    -- non-durable "memory" backend, which would lose files on restart.
     DEFINE FIELD IF NOT EXISTS file_ref ON TABLE thread_artifact TYPE option<file<phoenix_local_files>>;
     "#,
     r#"
