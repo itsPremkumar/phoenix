@@ -27,6 +27,8 @@ pub mod ownership;
 pub mod workflow_executor;
 
 use axum::extract::FromRequestParts;
+use axum::http::header;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use axum::Router;
@@ -42,7 +44,10 @@ use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::ops::Deref;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::RwLock;
+
+use crate::auth::AuthService;
 
 /// Registries shared with the a2a and council route modules. The aliases
 /// moved here with AppState; route modules re-export them at their old paths.
@@ -461,7 +466,7 @@ impl AppState {
 }
 
 #[derive(Clone)]
-pub struct ScopedAppState(AppState);
+pub struct ScopedAppState(pub AppState);
 
 impl Deref for ScopedAppState {
     type Target = AppState;
