@@ -27,6 +27,7 @@ mod background_jobs;
 mod frontend;
 mod http_security;
 mod workforce;
+pub(crate) mod workflow_executor;
 
 use axum::{
     extract::{FromRequestParts, Path, Query, Request, State},
@@ -198,6 +199,10 @@ pub struct AppState {
     pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     pub(crate) letta: Option<phoenix_memory::letta::LettaService>,
     pub(crate) graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
+    /// Drives `/api/workflows` runs to terminal states by executing the graph
+    /// against real tools and agent turns. `None` = ledger-only behavior.
+    pub(crate) workflow_executor:
+        Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
 }
 
 impl AppState {
@@ -628,6 +633,8 @@ pub struct Extras {
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     pub letta: Option<phoenix_memory::letta::LettaService>,
     pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
+    pub workflow_executor:
+        Option<std::sync::Arc<crate::workflow_executor::WorkflowExecutor>>,
     pub memory_service: Option<std::sync::Arc<MemoryService>>,
     pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>>,
     pub conversation_repository:
@@ -1357,6 +1364,7 @@ pub fn router_with_extras(
         capture: extras.capture,
         letta: extras.letta,
         graph: extras.graph,
+        workflow_executor: extras.workflow_executor.clone(),
     };
     let app = app.with_state(app_state.clone());
     routes::parity::peer_discovery::start_responder(app_state.clone());

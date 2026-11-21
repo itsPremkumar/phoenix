@@ -285,6 +285,7 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         events: Option<&str>,
         drift: Option<&str>,
         error: Option<Option<&str>>,
+        ended_at: Option<Option<&str>>,
     ) -> Result<bool> {
         let Some(mut r) = self.get_workflow_run(id).await? else {
             return Ok(false);
@@ -309,6 +310,9 @@ impl WorkflowRepository for SurrealWorkflowRepository {
         }
         if let Some(v) = error {
             r.error = v.map(str::to_owned)
+        }
+        if let Some(v) = ended_at {
+            r.ended_at = v.map(str::to_owned)
         }
         r.updated_at = Some(chrono::Utc::now().to_rfc3339());
         let wf = r.workflow_id.clone();

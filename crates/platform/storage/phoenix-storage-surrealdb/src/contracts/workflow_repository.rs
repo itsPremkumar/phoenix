@@ -35,6 +35,8 @@ pub trait WorkflowRepository: Send + Sync {
         events: Option<&str>,
         drift: Option<&str>,
         error: Option<Option<&str>>,
+        // Stamp the terminal timestamp; `Some(None)` clears it (e.g. a replay).
+        ended_at: Option<Option<&str>>,
     ) -> Result<bool>;
     /// Bind a run to a project (persists run.project_id).
     async fn bind_run_project(&self, id: &str, project_id: &str) -> Result<bool>;

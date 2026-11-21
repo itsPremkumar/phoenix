@@ -376,6 +376,8 @@ async fn start_run(State(state): State<AppState>, Json(body): Json<Value>) -> Re
     if let Err(error) = state.workflows().insert_workflow_run(&run).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    // A created run with an executor wired starts executing immediately.
+    maybe_advance(&state, &run.id);
     (StatusCode::CREATED, Json(run_json(&run))).into_response()
 }
 
@@ -427,6 +429,7 @@ async fn step_run(
             None,
             None,
             None,
+            None,
         )
         .await;
     match updated {
@@ -444,6 +447,8 @@ async fn step_run(
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
                 .await;
+            // The posted result may unblock downstream nodes.
+            maybe_advance(&state, &run.id);
             Json(json!({"id": run.id, "node": node, "state": "running"})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -456,10 +461,18 @@ async fn resume_run(State(state): State<AppState>, Path(run_id): Path<String>) -
 }
 
 async fn cancel_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
+    // Stop any in-flight node work FIRST, then record the state — otherwise a
+    // node completing between the two writes could resurrect the run.
+    if let Some(executor) = state.workflow_executor.as_ref() {
+        executor.cancel(&run_id);
+    }
     set_run_state(&state, &run_id, "cancelled", "run.cancelled").await
 }
 
 async fn suspend_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
+    if let Some(executor) = state.workflow_executor.as_ref() {
+        executor.cancel(&run_id);
+    }
     set_run_state(&state, &run_id, "suspended", "run.suspended").await
 }
 
@@ -482,7 +495,7 @@ async fn signal_run(
     let signals = serde_json::to_string(&signals).unwrap_or_else(|_| "[]".into());
     let updated = state
         .workflows()
-        .update_workflow_run(&run.id, None, None, None, Some(&signals), None, None, None)
+        .update_workflow_run(&run.id, None, None, None, Some(&signals), None, None, None, None)
         .await;
     match updated {
         Ok(true) => {
@@ -499,6 +512,8 @@ async fn signal_run(
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
                 .await;
+            // A signal may satisfy a wait/signal-gated node.
+            maybe_advance(&state, &run.id);
             Json(json!({"id": run.id, "signals": signals.len()})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -622,6 +637,8 @@ async fn fork_run(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     let _ = body;
+    // A fork is a fresh run of the same graph — it executes like one.
+    maybe_advance(&state, &fork.id);
     (StatusCode::CREATED, Json(run_json(&fork))).into_response()
 }
 
@@ -652,6 +669,7 @@ async fn patch_run(
             None,
             None,
             Some(&results.to_string()),
+            None,
             None,
             None,
             None,
@@ -801,7 +819,49 @@ async fn approve_node(
             created_at: chrono::Utc::now().to_rfc3339(),
         })
         .await;
-    Json(json!({"id": run.id, "node": node_id, "decision": decision})).into_response()
+    // The decision gates the run: an approval unblocks the node, a rejection
+    // fails the run — an approval node that silently ignored "rejected" would
+    // be a gate that only ever opens.
+    let mut results = serde_json::from_str::<Value>(&run.results).unwrap_or_else(|_| json!({}));
+    let approved = matches!(decision, "approved" | "approve" | "accept" | "yes");
+    if let Some(map) = results.as_object_mut() {
+        map.insert(node_id.clone(), json!({"approved": approved, "decision": decision}));
+    }
+    if approved {
+        let _ = state
+            .workflows()
+            .update_workflow_run(
+                &run.id,
+                Some("running"),
+                Some(node_id.as_str()),
+                Some(&results.to_string()),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+        maybe_advance(&state, &run.id);
+    } else {
+        let now = chrono::Utc::now().to_rfc3339();
+        let _ = state
+            .workflows()
+            .update_workflow_run(
+                &run.id,
+                Some("failed"),
+                Some(node_id.as_str()),
+                Some(&results.to_string()),
+                None,
+                None,
+                None,
+                Some(Some(&format!("node `{node_id}` was rejected by the owner ({decision})"))),
+                Some(Some(&now)),
+            )
+            .await;
+    }
+    Json(json!({"id": run.id, "node": node_id, "decision": decision, "approved": approved}))
+        .into_response()
 }
 
 async fn bind_project(
@@ -1266,6 +1326,14 @@ async fn turns(State(state): State<AppState>, Json(body): Json<Value>) -> Respon
     .into_response()
 }
 
+/// Kick the executor for a run that may now be able to advance. A no-op when
+/// no executor is wired (ledger-only mode, e.g. unit-test assemblies).
+fn maybe_advance(state: &AppState, run_id: &str) {
+    if let Some(executor) = state.workflow_executor.as_ref() {
+        crate::workflow_executor::spawn_advance(executor, run_id);
+    }
+}
+
 async fn set_run_state(
     state: &AppState,
     run_id: &str,
@@ -1286,7 +1354,7 @@ async fn set_run_state(
     }
     let updated = state
         .workflows()
-        .update_workflow_run(&run.id, Some(new_state), None, None, None, None, None, None)
+        .update_workflow_run(&run.id, Some(new_state), None, None, None, None, None, None, None)
         .await;
     match updated {
         Ok(true) => {
@@ -1303,6 +1371,11 @@ async fn set_run_state(
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
                 .await;
+            // A run set back to "running" (resume/recover) may now be able to
+            // make progress on its own.
+            if new_state == "running" {
+                maybe_advance(state, &run.id);
+            }
             Json(json!({"id": run.id, "state": new_state})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "run not found"),

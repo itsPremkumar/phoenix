@@ -1051,6 +1051,20 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     extras.mcp_task_worker_available = mcp_task_service.is_some();
     extras.task_worker_available = subagent_worker.is_some();
+    // The workflow run executor: `/api/workflows` runs execute their graph
+    // against real tools and real agent turns instead of waiting for callers
+    // to post every node result by hand.
+    extras.workflow_executor = Some(std::sync::Arc::new(
+        phoenix_api::workflow_executor::WorkflowExecutor::new(
+            {
+                let EngineRepos::Surreal(surreal_repos) = &repos;
+                surreal_repos.workflows.clone()
+            },
+            store.clone(),
+            std::sync::Arc::new(autonomous_agent.clone()),
+            tools.clone(),
+        ),
+    ));
     let plugin_health_checker = plugin_host
         .health_checker()
         .with_seam_inventory(plugin_host.kernel().seams.inventory());

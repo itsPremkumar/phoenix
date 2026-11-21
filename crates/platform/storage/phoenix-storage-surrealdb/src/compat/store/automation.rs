@@ -502,6 +502,7 @@ impl Store {
         events: Option<&str>,
         drift: Option<&str>,
         error: Option<Option<&str>>,
+        ended_at: Option<Option<&str>>,
     ) -> phoenix_core::Result<bool> {
         self.repositories
             .workflows
@@ -514,6 +515,7 @@ impl Store {
                 events,
                 drift,
                 error,
+                ended_at,
             )
             .await
     }
@@ -1010,6 +1012,7 @@ impl crate::WorkflowRepository for Store {
         events: Option<&str>,
         drift: Option<&str>,
         error: Option<Option<&str>>,
+        ended_at: Option<Option<&str>>,
     ) -> phoenix_core::Result<bool> {
         self.repositories
             .workflows
@@ -1022,6 +1025,7 @@ impl crate::WorkflowRepository for Store {
                 events,
                 drift,
                 error,
+                ended_at,
             )
             .await
     }
