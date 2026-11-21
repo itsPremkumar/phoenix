@@ -60,15 +60,15 @@ pub const MDNS_SERVICE_TYPE: &str = "_alpha._tcp.local.";
 
 #[derive(Default)]
 pub struct PeerDiscoveryRuntime {
-    enabled: AtomicBool,
-    running: AtomicBool,
-    packets_received: AtomicU64,
-    cards_persisted: AtomicU64,
-    last_error: RwLock<Option<String>>,
-    mdns_enabled: AtomicBool,
-    mdns_running: AtomicBool,
-    mdns_cards_persisted: AtomicU64,
-    mdns_last_error: RwLock<Option<String>>,
+    pub enabled: AtomicBool,
+    pub running: AtomicBool,
+    pub packets_received: AtomicU64,
+    pub cards_persisted: AtomicU64,
+    pub last_error: RwLock<Option<String>>,
+    pub mdns_enabled: AtomicBool,
+    pub mdns_running: AtomicBool,
+    pub mdns_cards_persisted: AtomicU64,
+    pub mdns_last_error: RwLock<Option<String>>,
 }
 
 impl PeerDiscoveryRuntime {

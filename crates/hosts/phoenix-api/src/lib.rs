@@ -3536,6 +3536,7 @@ async fn claim_worker_task(
     }
     match state
         .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .claim_next_task(worker_id, input.max_concurrency, input.lease_seconds)
         .await
     {
@@ -3573,6 +3574,7 @@ async fn renew_worker_lease(
     }
     match state
         .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .renew_task_lease(task_id, worker_id, input.lease_seconds)
         .await
     {
@@ -3631,6 +3633,7 @@ async fn complete_worker_task(
     }
     match state
         .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .complete_task_claim(
             task_id,
             input.worker_id.trim(),
@@ -3678,6 +3681,7 @@ async fn fail_worker_task(
     }
     match state
         .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .fail_task_claim(task_id, input.worker_id.trim(), &input.error)
         .await
     {
@@ -3716,6 +3720,7 @@ async fn worker_cancellation_status(
     }
     match state
         .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .task_cancellation_requested(task_id, query.worker_id.trim(), query.attempt)
         .await
     {
@@ -3748,6 +3753,7 @@ async fn acknowledge_worker_cancellation(
     }
     match state
         .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .finish_task_cancellation(task_id, query.worker_id.trim(), query.attempt)
         .await
     {
@@ -3764,7 +3770,12 @@ async fn recover_worker_leases(state: ScopedAppState, principal: Principal) -> R
             "authenticated owner identity required",
         );
     }
-    match state.tasks().recover_expired_task_leases().await {
+    match state
+        .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .recover_expired_task_leases()
+        .await
+    {
         Ok(recovered) => Json(json!({"recovered":recovered})).into_response(),
         Err(error) => phoenix_error(error),
     }
