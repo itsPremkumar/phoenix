@@ -177,7 +177,9 @@ fn password_source(password: &str) -> Option<PasswordSource> {
         return Some(PasswordSource::Environment(name.trim().to_string()));
     }
     if let Some(path) = password.strip_prefix("file:") {
-        return Some(PasswordSource::File(path.trim().to_string()));
+        return Some(PasswordSource::File(
+            phoenix_security::expand_env_placeholders(path.trim()).to_string(),
+        ));
     }
     Some(PasswordSource::Literal(password.to_string()))
 }

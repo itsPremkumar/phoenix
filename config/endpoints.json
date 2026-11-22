@@ -1,0 +1,10 @@
+{
+  "host": "127.0.0.1",
+  "phoenix": 8181,
+  "dev_ui": 3000,
+  "surreal": 8000,
+  "ollama": 11434,
+  "lm_studio": 1234,
+  "peer_hints": 8001,
+  "otlp": 4318
+}

@@ -5,11 +5,39 @@ param(
   [string]$Namespace = "phoenix",
   [string]$Database = "phoenix",
   [string]$User = "root",
-  [string]$Cli = "C:\Users\PREM KUMAR\.surrealdb\components\db\4.0.1\surreal-db.exe",
-  [string]$PassFile = "C:\Users\PREM KUMAR\AppData\Roaming\phoenix\store.pass"
+  [string]$Cli = "",
+  [string]$PassFile = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+# Resolve operator-specific locations at runtime rather than baking in one
+# machine's paths. Explicit parameters and environment overrides win.
+if ([string]::IsNullOrWhiteSpace($PassFile)) {
+  if ($env:APPDATA) {
+    $PassFile = Join-Path $env:APPDATA "phoenix\store.pass"
+  } else {
+    $PassFile = Join-Path $HOME ".config\phoenix\store.pass"
+  }
+}
+
+if ([string]::IsNullOrWhiteSpace($Cli)) {
+  if ($env:SURREAL_CLI) {
+    $Cli = $env:SURREAL_CLI
+  } else {
+    $dbRoot = Join-Path $env:USERPROFILE ".surrealdb\components\db"
+    if (Test-Path $dbRoot) {
+      $found = Get-ChildItem -Path $dbRoot -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName "surreal-db.exe" } |
+        Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+      if ($found) { $Cli = $found }
+    }
+    if (-not $Cli) { $Cli = "surreal" }  # fall back to a binary on PATH
+  }
+}
+
 $pass = (Get-Content $PassFile -Raw).Trim()
 $seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 

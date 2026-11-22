@@ -5,6 +5,31 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
+/// Expand `${VAR}` placeholders using environment variables. Unset variables
+/// are left untouched so the caller still reports a clear missing-file error.
+/// Used for `file:` references in configuration, allowing portable paths such
+/// as `file:${APPDATA}/phoenix/store.pass`.
+pub fn expand_env_placeholders(input: &str) -> String {
+    let mut out = input.to_string();
+    let mut cursor = 0usize;
+    while let Some(relative) = out[cursor..].find("${") {
+        let open = cursor + relative;
+        let Some(close_relative) = out[open + 2..].find('}') else {
+            break;
+        };
+        let close = open + 2 + close_relative;
+        let name = &out[open + 2..close];
+        match std::env::var(name) {
+            Ok(value) => {
+                out.replace_range(open..=close, &value);
+                cursor = open + value.len();
+            }
+            Err(_) => cursor = close + 1,
+        }
+    }
+    out
+}
+
 impl Secret {
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
@@ -37,8 +62,9 @@ impl Secret {
             return Self::from_env(name);
         }
         if let Some(path) = reference.strip_prefix("file:") {
-            let value = std::fs::read_to_string(path).map_err(|e| SecretError::File {
-                path: path.to_string(),
+            let path = expand_env_placeholders(path);
+            let value = std::fs::read_to_string(&path).map_err(|e| SecretError::File {
+                path: path.clone(),
                 message: e.to_string(),
             })?;
             return Ok(Self(value.trim().to_string()));
@@ -127,6 +153,21 @@ pub enum SecretError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_paths_expand_environment_placeholders() {
+        let key = "PHOENIX_TEST_EXPAND_VAR";
+        std::env::set_var(key, "C:/tmp/operator");
+        let expanded = expand_env_placeholders("${PHOENIX_TEST_EXPAND_VAR}/phoenix/store.pass");
+        std::env::remove_var(key);
+        assert_eq!(expanded, "C:/tmp/operator/phoenix/store.pass");
+    }
+
+    #[test]
+    fn unset_placeholders_are_left_untouched() {
+        let expanded = expand_env_placeholders("${PHOENIX_UNSET_VAR_XYZ}/store.pass");
+        assert_eq!(expanded, "${PHOENIX_UNSET_VAR_XYZ}/store.pass");
+    }
 
     #[test]
     fn debug_and_display_never_leak() {

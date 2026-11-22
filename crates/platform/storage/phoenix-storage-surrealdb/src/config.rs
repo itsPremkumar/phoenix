@@ -208,7 +208,8 @@ fn resolve_reference(raw: &str) -> Result<String, String> {
         };
     }
     if let Some(path) = reference.strip_prefix("file:") {
-        let value = std::fs::read_to_string(path.trim())
+        let path = phoenix_security::expand_env_placeholders(path.trim());
+        let value = std::fs::read_to_string(&path)
             .map_err(|error| format!("the secret file {path} cannot be read: {error}"))?;
         let value = value.trim();
         if value.is_empty() {
