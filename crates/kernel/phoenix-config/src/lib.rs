@@ -3281,12 +3281,12 @@ fn normalize_providers(
         if !object.contains_key("enabled") {
             object.insert("enabled".into(), JsonValue::Bool(true));
         }
-        if let Some(preset) = preset {
+        if let Some(ref preset) = preset {
             if !object.contains_key("kind") {
                 object.insert("kind".into(), JsonValue::String(preset.kind.into()));
             }
             if !object.contains_key("base_url") && !preset.base_url.is_empty() {
-                object.insert("base_url".into(), JsonValue::String(preset.base_url.into()));
+                object.insert("base_url".into(), JsonValue::String(preset.base_url.clone()));
             }
         }
 
@@ -3314,7 +3314,7 @@ fn normalize_providers(
                     ));
                 }
             }
-        } else if let Some(preset) = preset {
+        } else if let Some(ref preset) = preset {
             if !preset.api_key_env.is_empty() {
                 key_envs.push(preset.api_key_env.to_string());
             }

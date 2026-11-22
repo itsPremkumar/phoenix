@@ -32,7 +32,9 @@ impl StoreServer {
         if !store.enabled {
             return Ok(None);
         }
-        let program = PathBuf::from(store.program.trim());
+        let program = PathBuf::from(phoenix_security::expand_env_placeholders(
+            store.program.trim(),
+        ));
         let path = resolve_path(store.path.trim(), base);
         let mut args = vec![
             "start".to_string(),
@@ -169,19 +171,21 @@ impl StoreServer {
     }
 }
 
+/// Compatibility shim: classifies through the shared canonical reference
+/// parser, preserving the original PasswordSource variants and values.
 fn password_source(password: &str) -> Option<PasswordSource> {
     if password.is_empty() {
         return None;
     }
-    if let Some(name) = password.strip_prefix("env:") {
-        return Some(PasswordSource::Environment(name.trim().to_string()));
+    match phoenix_security::classify_reference(password) {
+        phoenix_security::SecretReference::Environment(name) => {
+            Some(PasswordSource::Environment(name))
+        }
+        phoenix_security::SecretReference::File(path) => Some(PasswordSource::File(path)),
+        phoenix_security::SecretReference::Literal(_) => {
+            Some(PasswordSource::Literal(password.to_string()))
+        }
     }
-    if let Some(path) = password.strip_prefix("file:") {
-        return Some(PasswordSource::File(
-            phoenix_security::expand_env_placeholders(path.trim()).to_string(),
-        ));
-    }
-    Some(PasswordSource::Literal(password.to_string()))
 }
 
 fn resolve_path(path: &str, base: &Path) -> PathBuf {

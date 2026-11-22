@@ -85,3 +85,37 @@ export function count(body: unknown, keys: readonly string[] = ["count", "total"
   const list = rows(rec)
   return list.length
 }
+
+/**
+ * Canonical nullable scalar readers.
+ *
+ * Feature clients historically declared their own `optStr`/`optNum`/etc.
+ * with slightly different null handling. These are the reusable canonical
+ * versions; existing local copies remain untouched as compatibility shims,
+ * and new code should import from here.
+ */
+export function optStr(value: unknown): string | null {
+  return typeof value === "string" ? value : null
+}
+
+export function optNum(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+export function optBool(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null
+}
+
+export function record(value: unknown): Row | null {
+  return asRecord(value)
+}
+
+export function countMap(value: unknown): Record<string, number> {
+  const rec = asRecord(value)
+  if (!rec) return {}
+  const out: Record<string, number> = {}
+  for (const [key, value] of Object.entries(rec)) {
+    if (typeof value === "number" && Number.isFinite(value)) out[key] = value
+  }
+  return out
+}

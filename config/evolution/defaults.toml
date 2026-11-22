@@ -5,9 +5,9 @@
 # settings you want to change into the `[evolution]` section of `phoenix.toml`.
 
 # How many optimisation iterations a run performs.
-iterations = 3
+iterations = 10
 # How many candidates are generated per iteration.
-population_size = 4
+population_size = 5
 # The model that generates candidates and writes the reflections. Empty means
 # "use the evaluation model".
 optimizer_model = ""
@@ -20,7 +20,7 @@ judge_model = ""
 # The largest a skill file may be, in characters.
 max_skill_size = 15000
 # The largest a tool description may be, in characters.
-max_tool_desc_size = 2000
+max_tool_desc_size = 500
 # The largest relative growth a candidate may show against the baseline, as a
 # fraction.
 max_growth = 0.20
@@ -28,24 +28,24 @@ max_growth = 0.20
 # How many examples the evaluation dataset holds.
 eval_dataset_size = 20
 # The fraction of examples used for training.
-train_ratio = 0.6
+train_ratio = 0.5
 # The fraction used for validation.
-val_ratio = 0.2
+val_ratio = 0.25
 # The fraction held out for the final comparison.
-holdout_ratio = 0.2
+holdout_ratio = 0.25
 
 # The minimum improvement a candidate must show.
-min_improvement = 0.01
+min_improvement = 0.0
 # The largest regression the gate tolerates, as a fraction of the baseline.
-max_regression = 0.0
+max_regression = 0.02
 # The number of standard deviations below which a score difference is treated as
 # noise.
-confidence_threshold = 2.0
+confidence_threshold = 0.0
 
 # The wall-clock budget for one iteration, in seconds.
-iteration_timeout_secs = 90
+iteration_timeout_secs = 300
 # The wall-clock budget for one run, in seconds.
-run_timeout_secs = 900
+run_timeout_secs = 3600
 # How many times a failed provider call is retried.
 max_retries = 2
 # How many evolution jobs may run at once.

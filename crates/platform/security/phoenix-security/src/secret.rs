@@ -30,6 +30,59 @@ pub fn expand_env_placeholders(input: &str) -> String {
     out
 }
 
+/// A parsed secret reference — the single canonical representation shared by
+/// every configuration layer. Existing resolvers can classify a string here
+/// and keep their own error wording while delegating the parsing rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretReference {
+    /// A literal value (no reference prefix).
+    Literal(String),
+    /// An environment variable name, from `env:`, `${VAR}` or `$VAR`.
+    Environment(String),
+    /// An already-expanded file path, from `file:` with `${VAR}` substitution.
+    File(String),
+}
+
+/// Classify a reference string without touching the filesystem or environment.
+pub fn classify_reference(reference: &str) -> SecretReference {
+    let reference = reference.trim();
+    if let Some(name) = reference.strip_prefix("env:") {
+        return SecretReference::Environment(name.trim().to_string());
+    }
+    if let Some(name) = reference
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        return SecretReference::Environment(name.trim().to_string());
+    }
+    if let Some(name) = reference.strip_prefix('$') {
+        return SecretReference::Environment(name.trim().to_string());
+    }
+    if let Some(path) = reference.strip_prefix("file:") {
+        return SecretReference::File(expand_env_placeholders(path.trim()));
+    }
+    SecretReference::Literal(reference.to_string())
+}
+
+/// Resolve a reference to its secret value using the canonical rules.
+pub fn resolve_reference(reference: &str) -> Result<String, SecretError> {
+    match classify_reference(reference) {
+        SecretReference::Literal(value) => Ok(value),
+        SecretReference::Environment(name) => Secret::from_env(&name).map(|secret| secret.0),
+        SecretReference::File(path) => {
+            let value = std::fs::read_to_string(&path).map_err(|e| SecretError::File {
+                path: path.clone(),
+                message: e.to_string(),
+            })?;
+            let value = value.trim().to_string();
+            if value.is_empty() {
+                return Err(SecretError::EmptyFile(path));
+            }
+            Ok(value)
+        }
+    }
+}
+
 impl Secret {
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
@@ -49,25 +102,10 @@ impl Secret {
 
     pub fn resolve(reference: &str) -> Result<Self, SecretError> {
         let reference = reference.trim();
-        if let Some(name) = reference.strip_prefix("env:") {
-            return Self::from_env(name);
-        }
-        if let Some(name) = reference
-            .strip_prefix("${")
-            .and_then(|rest| rest.strip_suffix('}'))
-        {
-            return Self::from_env(name);
-        }
-        if let Some(name) = reference.strip_prefix('$') {
-            return Self::from_env(name);
-        }
-        if let Some(path) = reference.strip_prefix("file:") {
-            let path = expand_env_placeholders(path);
-            let value = std::fs::read_to_string(&path).map_err(|e| SecretError::File {
-                path: path.clone(),
-                message: e.to_string(),
-            })?;
-            return Ok(Self(value.trim().to_string()));
+        // Canonical delegation for the common forms. The shim keeps the
+        // `phoenix-auth:` provider-store form handled locally below.
+        if !reference.starts_with("phoenix-auth:") {
+            return Ok(Self(resolve_reference(reference)?));
         }
         if let Some(provider) = reference.strip_prefix("phoenix-auth:") {
             let path = auth_store_path();
@@ -148,11 +186,44 @@ pub enum SecretError {
     MissingEnv(String),
     #[error("cannot read secret file `{path}`: {message}")]
     File { path: String, message: String },
+    #[error("secret file `{0}` is empty")]
+    EmptyFile(String),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_classifier_handles_every_reference_form() {
+        assert_eq!(
+            classify_reference("env:MY_KEY"),
+            SecretReference::Environment("MY_KEY".to_string())
+        );
+        assert_eq!(
+            classify_reference("${MY_KEY}"),
+            SecretReference::Environment("MY_KEY".to_string())
+        );
+        assert_eq!(
+            classify_reference("$MY_KEY"),
+            SecretReference::Environment("MY_KEY".to_string())
+        );
+        assert_eq!(
+            classify_reference("literal-value"),
+            SecretReference::Literal("literal-value".to_string())
+        );
+    }
+
+    #[test]
+    fn canonical_classifier_expands_file_paths() {
+        std::env::set_var("PHOENIX_TEST_FILE_DIR", "/tmp/keys");
+        let classified = classify_reference("file:${PHOENIX_TEST_FILE_DIR}/store.pass");
+        std::env::remove_var("PHOENIX_TEST_FILE_DIR");
+        assert_eq!(
+            classified,
+            SecretReference::File("/tmp/keys/store.pass".to_string())
+        );
+    }
 
     #[test]
     fn file_paths_expand_environment_placeholders() {

@@ -185,39 +185,28 @@ fn non_empty_var(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Compatibility shim: delegates to the shared canonical resolver while
+/// preserving this module's historical error strings for existing callers.
 fn resolve_reference(raw: &str) -> Result<String, String> {
-    let reference = raw.trim();
-    let variable = reference
-        .strip_prefix("env:")
-        .or_else(|| {
-            reference
-                .strip_prefix("${")
-                .and_then(|rest| rest.strip_suffix('}'))
-        })
-        .or_else(|| reference.strip_prefix('$'));
-    if let Some(name) = variable {
-        let name = name.trim();
-        if name.is_empty() {
+    if let phoenix_security::SecretReference::Environment(name) =
+        phoenix_security::classify_reference(raw)
+    {
+        if name.trim().is_empty() {
             return Err("the environment reference names no variable".into());
         }
-        return match std::env::var(name) {
-            Ok(value) if !value.trim().is_empty() => Ok(value),
-            _ => Err(format!(
-                "the environment variable {name} is not set or is empty"
-            )),
-        };
     }
-    if let Some(path) = reference.strip_prefix("file:") {
-        let path = phoenix_security::expand_env_placeholders(path.trim());
-        let value = std::fs::read_to_string(&path)
-            .map_err(|error| format!("the secret file {path} cannot be read: {error}"))?;
-        let value = value.trim();
-        if value.is_empty() {
-            return Err(format!("the secret file {path} is empty"));
+    match phoenix_security::resolve_reference(raw) {
+        Ok(value) => Ok(value),
+        Err(phoenix_security::SecretError::MissingEnv(name)) => Err(format!(
+            "the environment variable {name} is not set or is empty"
+        )),
+        Err(phoenix_security::SecretError::File { path, message }) => Err(format!(
+            "the secret file {path} cannot be read: {message}"
+        )),
+        Err(phoenix_security::SecretError::EmptyFile(path)) => {
+            Err(format!("the secret file {path} is empty"))
         }
-        return Ok(value.to_string());
     }
-    Ok(reference.to_string())
 }
 
 fn default_namespace() -> String {

@@ -26,6 +26,9 @@ pub use path::{JailError, PathJail};
 pub use policy::{PermissionPolicy, PolicyAction, Rule};
 pub use redact::{Redactor, REDACTED};
 pub use scan::{scan_json, scan_text, ScanReport, SecretFinding};
-pub use secret::{auth_store_path, expand_env_placeholders, Secret, SecretError};
+pub use secret::{
+    auth_store_path, classify_reference, expand_env_placeholders, resolve_reference, Secret,
+    SecretError, SecretReference,
+};
 pub use ssrf::{EgressError, EgressPolicy};
 pub use taint::{screen, TaintFinding, TaintReport};

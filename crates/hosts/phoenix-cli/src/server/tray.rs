@@ -63,7 +63,7 @@ fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
 fn server_port() -> u16 {
     phoenix_config::Config::load()
         .map(|config| config.server.port)
-        .unwrap_or_else(phoenix_config::ports::phoenix_port)
+        .unwrap_or_else(|_| phoenix_config::ports::phoenix_port())
 }
 
 pub fn run(options: Options) -> Result<i32> {

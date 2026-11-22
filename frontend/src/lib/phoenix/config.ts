@@ -7,10 +7,10 @@
  * never be injected into or read by the browser bundle.
  */
 
-import { phoenixBaseUrl } from "./endpoints";
+import { phoenixBaseUrl as configuredPhoenixBaseUrl } from "./endpoints";
 
 /** The Phoenix runtime's default listener, from the shared endpoint config. */
-export const DEFAULT_PHOENIX_BASE_URL = phoenixBaseUrl();
+export const DEFAULT_PHOENIX_BASE_URL = configuredPhoenixBaseUrl();
 
 /** Read server-side configuration only; VITE_* must never carry credentials. */
 function readEnv(key: string): string | undefined {
