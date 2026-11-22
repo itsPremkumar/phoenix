@@ -343,70 +343,11 @@ impl SurrealMessagesStore {
         self.store.insert_group_activity(&row).await
     }
 
-    pub async fn ensure_seed_rooms(&self) -> Result<()> {
-        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
-            return Ok(());
-        }
-        self.migrate_once().await?;
-        let groups = self
-            .store
-            .list_groups_for_owner(self.store.owner_id(), 1)
-            .await?;
-        if !groups.is_empty() {
-            return Ok(());
-        }
-        let rooms = [
-            GroupRoom::new("merge-src", vec!["phoenix".into(), "coder".into()]),
-            GroupRoom::new("merge-dst", vec!["phoenix".into(), "reviewer".into()]),
-            GroupRoom::new(
-                "general",
-                vec![
-                    "phoenix".into(),
-                    "coder".into(),
-                    "researcher".into(),
-                    "reviewer".into(),
-                ],
-            ),
-        ];
-        for room in &rooms {
-            self.write_room(room).await?;
-        }
-
-        let mut welcome = ChatMessage::new(
-            "msg-init-1",
-            "phoenix",
-            "Welcome to the #merge-src room. Source workspace branches are ready for inspection.",
-            "discussion",
-        )
-        .in_room("merge-src");
-        welcome.read = Some(true);
-        let mut review = ChatMessage::new(
-            "msg-init-2",
-            "coder",
-            "Reviewing latest patch sets and dependency trees.",
-            "action",
-        )
-        .in_room("merge-src");
-        review.read = Some(true);
-        let mut target = ChatMessage::new(
-            "msg-init-3",
-            "phoenix",
-            "Target merge destination channel initialized. All verified changes land here.",
-            "update",
-        )
-        .in_room("merge-dst");
-        target.read = Some(true);
-        for message in [welcome, review, target] {
-            self.write_message(&message).await?;
-        }
-        Ok(())
-    }
 }
 
 #[async_trait]
 impl MessagesPluginRepository for SurrealMessagesStore {
     async fn list_rooms(&self) -> Result<Vec<GroupRoom>> {
-        self.ensure_seed_rooms().await?;
         let mut groups = self
             .store
             .list_groups_for_owner(self.store.owner_id(), 10_000)
@@ -424,7 +365,6 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     }
 
     async fn get_room(&self, name: &str) -> Result<Option<GroupRoom>> {
-        self.ensure_seed_rooms().await?;
         match self.room_group(name).await? {
             Some(group) => Ok(Some(self.room_from_group(&group).await?)),
             None => Ok(None),

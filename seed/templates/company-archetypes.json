@@ -1,0 +1,6 @@
+[
+  { "archetype": "software_agency", "display_name": "Software Engineering Agency", "description": "Full-stack development shop with frontend, backend, QA, and security specialists." },
+  { "archetype": "research_lab", "display_name": "Autonomous Research Lab", "description": "Deep research, hypothesis synthesis, scientific verification, and citation analysis." },
+  { "archetype": "customer_support", "display_name": "Customer Operations & Support", "description": "Ticket triaging, customer care, escalation loops, and knowledge-base curation." },
+  { "archetype": "content_studio", "display_name": "Creative Content Studio", "description": "Multimodal content generation, technical writing, design, and editorial workflows." }
+]

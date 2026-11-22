@@ -79,79 +79,6 @@ impl SurrealKanbanStore {
         Ok(())
     }
 
-    async fn ensure_seed_cards(&self, board_id: &str) -> Result<()> {
-        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
-            return Ok(());
-        }
-        self.migrate_legacy_cards().await?;
-        if board_id != DEFAULT_BOARD {
-            return Ok(());
-        }
-        if !self.tasks.list_tasks_by_board(board_id, 1).await?.is_empty() {
-            return Ok(());
-        }
-        let mut starters = Vec::new();
-        let mut c1 = KanbanCard::new(
-            "card-sys-init",
-            "Initialize Autonomous Agent Swarm & System Diagnostics",
-            crate::domain::CardStatus::Done,
-        );
-        c1.description = Some(
-            "Ensure all core gateway routes and specialist worker daemons are healthy.".into(),
-        );
-        c1.assignee = Some("phoenix".into());
-        c1.project_name = Some("Phoenix Core".into());
-        starters.push(c1);
-
-        let mut c2 = KanbanCard::new(
-            "card-sys-kanban",
-            "Integrate End-to-End Kanban Plugin & Reactive Sync",
-            crate::domain::CardStatus::InProgress,
-        );
-        c2.description = Some(
-            "Expose unified board APIs, real-time board events, and seamless task movement.".into(),
-        );
-        c2.assignee = Some("coder".into());
-        c2.project_name = Some("Workflow Automation".into());
-        starters.push(c2);
-
-        let mut c3 = KanbanCard::new(
-            "card-sys-review",
-            "Verify Architecture Parity & Multi-Agent Claims",
-            crate::domain::CardStatus::Review,
-        );
-        c3.description = Some(
-            "Conduct rigorous verification across frontend board, tasks, and company catalogs."
-                .into(),
-        );
-        c3.assignee = Some("reviewer".into());
-        c3.project_name = Some("Quality Assurance".into());
-        starters.push(c3);
-
-        let mut c4 = KanbanCard::new(
-            "card-sys-backlog",
-            "Expand Proactive Strategy Engine & Autonomous Loops",
-            crate::domain::CardStatus::Backlog,
-        );
-        c4.description = Some(
-            "Configure self-healing worker heartbeat loops and scheduled background routines."
-                .into(),
-        );
-        c4.assignee = Some("researcher".into());
-        c4.project_name = Some("Intelligence".into());
-        starters.push(c4);
-
-        for card in &starters {
-            self.tasks.insert_task(&Self::row(board_id, card)).await?;
-        }
-        self.log_event(&BoardEvent::new(
-            "board_seeded",
-            "system",
-            format!("Kanban board '{board_id}' initialized with starter cards"),
-        ))
-        .await?;
-        Ok(())
-    }
 
     async fn board_cards(&self, board_id: &str) -> Result<Vec<KanbanCard>> {
         let rows = self.tasks.list_tasks_by_board(board_id, 500).await?;
@@ -290,7 +217,6 @@ impl SurrealKanbanStore {
 #[async_trait]
 impl KanbanRepository for SurrealKanbanStore {
     async fn get_board(&self, board_id: &str) -> Result<KanbanBoard> {
-        self.ensure_seed_cards(board_id).await?;
         let cards = self.board_cards(board_id).await?;
         Ok(KanbanBoard {
             id: board_id.to_string(),
@@ -306,7 +232,6 @@ impl KanbanRepository for SurrealKanbanStore {
         status: Option<&str>,
         assignee: Option<&str>,
     ) -> Result<Vec<KanbanCard>> {
-        self.ensure_seed_cards(board_id).await?;
         let cards = self.board_cards(board_id).await?;
         Ok(cards
             .into_iter()

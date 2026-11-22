@@ -31,35 +31,7 @@ pub struct HireEmployeeRequest {
     pub department_id: String,
 }
 
-pub async fn default_archetypes() -> Response {
-    let archetypes = crate::domain::archetype_catalogue();
-    Json(json!({
-        "archetypes": archetypes,
-        "count": archetypes.len()
-    }))
-    .into_response()
-}
 
-pub async fn default_companies() -> Response {
-    Json(json!({
-        "companies": [
-            {
-                "company_id": "co-phoenix-labs",
-                "name": "Phoenix Autonomous Systems",
-                "slug": "phoenix-autonomous-systems",
-                "archetype": "software_agency",
-                "description": "Autonomous multi-agent enterprise software engineering organization.",
-                "state": "active",
-                "charter": crate::domain::Charter::default(),
-                "created_at": chrono::Utc::now(),
-                "updated_at": chrono::Utc::now()
-            }
-        ],
-        "data": [],
-        "count": 1
-    }))
-    .into_response()
-}
 
 pub async fn get_plugin_info() -> Response {
     Json(json!({

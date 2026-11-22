@@ -74,7 +74,6 @@ pub fn create_router(workspace: Arc<CompanyWorkspace>) -> Router {
     let state = ApiState { workspace };
     Router::new()
         .route("/companies", get(list_companies).post(create_company))
-        .route("/companies/seed", post(seed_companies))
         .route(
             "/companies/{company}",
             get(get_company).put(update_company).delete(delete_company),
@@ -131,13 +130,6 @@ async fn create_company(
     Ok(Json(json!({"company": company})))
 }
 
-async fn seed_companies(State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
-    let created = crate::seed::seed_demo(&state.workspace).await?;
-    Ok(Json(json!({
-        "created": created.len(),
-        "companies": created
-    })))
-}
 
 async fn get_company(
     State(state): State<ApiState>,

@@ -15,7 +15,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/brain/files", get(list_files))
         .route("/api/brain/files/{name}", get(get_file).put(put_file))
-        .route("/api/brain/seed", post(seed))
         .route("/api/brain/backups/{name}", get(list_backups))
         .route(
             "/api/brain/proposals",
@@ -110,7 +109,7 @@ async fn get_file(State(state): State<AppState>, Path(name): Path<String>) -> Re
         }))
         .into_response(),
         Err(error) => {
-            // A bad name is a 400 and I/O/decoding failures are 500 — only a
+            // A bad name is a 400 and I/O/decoding failures are 500 Ã¢â‚¬â€ only a
             // genuinely missing file is 404. Treating everything as 404 hid
             // storage failures as "file not found".
             let status = match error {
@@ -187,22 +186,6 @@ async fn put_file(
     }
 }
 
-async fn seed(State(state): State<AppState>) -> Response {
-    let root = brain_root(&state);
-    match phoenix_memory::brain::seed_templates(&root) {
-        Ok(report) => Json(json!({
-            "root": root.display().to_string(),
-            "created": report.created,
-            "preserved": report.preserved,
-        }))
-        .into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": error.to_string()})),
-        )
-            .into_response(),
-    }
-}
 
 async fn list_backups(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let root = brain_root(&state);

@@ -1,48 +1,49 @@
-# Seed data
+# seed — database-only starter data
 
-Every bundled **sample / seed / demo** payload used to initialise Phoenix lives
-in this folder. Nothing here is business data created by an operator — it is
-the starter content the runtime copies into SurrealDB on a fresh install.
+This folder is the **only** place starter/demo data lives. Application code
+(Rust and TypeScript) contains no seed records and no seed references: no
+`ensure_seed_*` functions, no inline templates, no demo arrays, no seed routes.
 
-All of it is gated by `PHOENIX_DISABLE_DEMO_SEED` (set it to `1` to start with
-empty registries).
+Seeding happens **inside SurrealDB**. The database launcher applies the
+`.surql` files in this folder on startup; the application only reads whatever
+the database contains.
 
-## Layout
+## Files
 
-| Path | What it is | Consumed by |
-|---|---|---|
-| `skills/<name>/SKILL.md` | 16 bundled skills seeded into the skill store | `phoenix-skills/src/bundled.rs`, `phoenix-api/.../unification.rs` |
-| `brain-templates/shim/*.md` | 9 operator profile templates (`SOUL.md`, `USER.md`, `AGENTS.md`, …) | `phoenix-brain-agent/src/shim/config/profile.rs` |
-| `brain-templates/skills/<name>/SKILL.md` | 8 sample skills for the experimental brain agent | `phoenix-brain-agent/src/skills.rs` |
-| `prompt-templates/collaboration/*.md` | `plan.md`, `default.md` collaboration prompts | `phoenix-collaboration-mode-templates`, `unification.rs` |
-| `prompt-templates/context/*.md` | `compaction.md`, `compaction_summary.md` | `phoenix-context-management/src/templates.rs`, `unification.rs` |
-| `mcp-tutorials/*.md` | Tutorial documents for the MCP tutorial server | documentation / tutorial server assets |
-| `frontend-demo/demo-data.ts` | `SAMPLE_AGENTS`, `SAMPLE_BOTS`, `SAMPLE_PROJECTS`, … — only shown behind `?demo=1` or after all live reads fail | `OverviewSection.tsx` |
-| `scripts/seed-completion-demo.ps1` | Operator script that seeds completion demo data | run manually |
+| File | Contents |
+|---|---|
+| `001_skills.surql` | 16 bundled skills (`skill_doc`) |
+| `002_prompt_templates.surql` | 4 starter prompts (`prompt_template`) |
+| `003_souls.surql` | operator soul and user documents (`soul_doc`) |
+| `004_groups.surql` | seed groups and members (`phoenix_group`, `member`) |
+| `005_projects.surql` | 2 seed projects and crew (`phoenix_project`, `phoenix_project_crew`) |
+| `006_kanban_cards.surql` | 4 starter kanban cards (`task`) |
+| `007_company.surql` | starter company (`phoenix_company_document`) |
+| `import.ps1` | applies every `.surql` in filename order to the running DB |
 
-Paths are referenced with `include_str!` / `include_dir!` relative to each
-crate, so **do not move a file without updating its consumer** (the table
-above lists them).
+Every statement is an `UPSERT` with a stable record id, so applying the files
+again is safe and operator edits to other records are preserved.
 
-## Seed logic that is still code
+## Applying the seed
 
-The Rust code that *performs* the seeding remains inside the crates that own
-the repositories; only the data it writes is stored here. When adding a new
-seed payload, put the data in this folder and reference it from the owning
-crate rather than inlining another string literal.
+Run after the database is up:
 
-| Seed routine | Location | Data it writes |
-|---|---|---|
-| `ensure_seed_groups` | `phoenix-api/.../collaboration/groups.rs` | `merge-src` / `merge-dst` groups, members `phoenix`, `coder`, `reviewer`, sample messages |
-| `list_projects` seed branch | `phoenix-api/.../execution/projects.rs` | `proj-core-os`, `proj-kanban-sync` projects and their crew |
-| `seed_phase2_defaults` | `phoenix-api/.../core/unification.rs` | skills + prompt templates from `skills/` and `prompt-templates/` |
-| `seed_templates` / `seed_souls_to_surreal` | `phoenix-memory/.../brain/mod.rs` | 9 brain files with markdown bodies still inline as Rust string constants |
-| `seed_demo` | `phoenix-company-workspace/src/seed.rs` | 3 demo companies, kanban cards, a project, group messages and a council session |
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File seed/import.ps1
+```
 
-## Build-time reference data (kept in crates on purpose)
+The production database launcher calls the same script. To start with empty
+registries, skip the import entirely — there is no application-side seed flag.
 
-These are not seed data — they are compiled reference catalogs consumed by
-the provider layer. They stay where the build system expects them:
+## Reference data still compiled into the binary
 
-- `crates/contracts/phoenix-provider-types/src/canonical/data/canonical_models.json` (+ its checked-in `.zst`)
-- `crates/kernel/phoenix-config/catalog/model_catalog.yaml`
+These are build-time reference catalogs, not starter records, so they stay in
+their crates (`phoenix-provider-types`, `phoenix-config`):
+
+- `canonical_models.json` (+ precompressed `.zst`)
+- `provider_metadata.json`, `canonical_mapping_report.json`
+- `model_catalog.yaml`
+
+Schema DDL (`DEFINE TABLE`, `DEFINE INDEX`, `DEFINE BUCKET`) likewise stays in
+the storage crates: it is migration logic, not data. Credentials and local
+overrides stay in gitignored `phoenix.toml` / `store.pass`.

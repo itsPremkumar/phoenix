@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use phoenix_company_workspace::{
-    blueprint, seed, BotStatus, CompanyWorkspace, InMemoryCompanyRepository, NewCard, NewProject,
+    blueprint, BotStatus, CompanyWorkspace, InMemoryCompanyRepository, NewCard, NewProject,
     ProvisionRequest, WorkspaceError, HUMAN,
 };
 use phoenix_kanban::CardStatus;
@@ -324,22 +324,6 @@ async fn group_sessions_need_every_turn_before_a_decision() {
     assert!(concluded.decision.is_some());
 }
 
-#[tokio::test]
-async fn seeding_creates_three_companies_and_is_idempotent() {
-    let workspace = workspace();
-    let created = seed::seed_demo(&workspace).await.unwrap();
-    assert_eq!(created.len(), 3);
-    let again = seed::seed_demo(&workspace).await.unwrap();
-    assert!(again.is_empty());
-    let companies = workspace.list_companies().await.unwrap();
-    assert_eq!(companies.len(), 3);
-    for company in &companies {
-        assert!(company.bots >= 6, "{} has bots", company.slug);
-        assert!(company.projects >= 3, "{} has projects", company.slug);
-        assert!(company.cards >= 6, "{} has cards", company.slug);
-        assert!(company.rooms >= 5, "{} has rooms", company.slug);
-    }
-}
 
 #[tokio::test]
 async fn workspace_view_composes_every_surface() {

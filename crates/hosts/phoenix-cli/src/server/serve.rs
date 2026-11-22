@@ -50,30 +50,14 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
-    // The always-on bootstrap: ensure the nightly evolution / consolidation /
-    // audit scheduled jobs exist. Idempotent — operator edits are preserved.
-    match phoenix_api::routes::integrations::always_on::ensure_always_on_jobs(
-        &store,
-        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-    )
-    .await
-    {
-        created if created > 0 => {
-            tracing::info!(created, "always-on scheduled jobs provisioned");
-        }
-        _ => {}
-    }
     // `unification` is already an Arc, and wire_surreal_adapters takes an
     // Arc as well; wrapping it again produces Arc<Arc<Repo>> and fails to
     // compile. Clone the existing handle and hand that over.
-    let seeded_defaults = phoenix_api::routes::core::unification::wire_surreal_adapters(
+    phoenix_api::routes::core::unification::wire_surreal_adapters(
         store.repositories().unification.clone(),
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await;
-    if seeded_defaults > 0 {
-        tracing::info!(count = seeded_defaults, "seeded bundled unification defaults into SurrealDB");
-    }
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();

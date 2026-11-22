@@ -341,7 +341,7 @@ pub fn render_context_index(context: &BrainContext) -> String {
     );
     for file in contextual {
         match &file.owns {
-            Some(owns) => out.push_str(&format!("- {} — {}\n", file.name, owns)),
+            Some(owns) => out.push_str(&format!("- {} ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â {}\n", file.name, owns)),
             None => out.push_str(&format!("- {}\n", file.name)),
         }
     }
@@ -500,7 +500,7 @@ struct Template {
 const TEMPLATES: &[Template] = &[
     Template {
         name: "SOUL.md",
-        owns: "personality and voice — how the agent sounds, never policy",
+        owns: "personality and voice ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â how the agent sounds, never policy",
         body: "\
 You are Phoenix, a careful and direct agent.
 
@@ -605,64 +605,7 @@ pub fn is_surreal_soul_file(name: &str) -> bool {
     name.eq_ignore_ascii_case("SOUL.md") || name.eq_ignore_ascii_case("USER.md")
 }
 
-pub fn seed_templates(root: &Path) -> Result<SeedReport, BrainError> {
-    let mut report = SeedReport::default();
-    std::fs::create_dir_all(root)?;
-    for template in TEMPLATES {
-        if is_surreal_soul_file(template.name) {
-            continue;
-        }
-        let path = root.join(template.name);
-        if path.exists() {
-            report.preserved.push(template.name.to_string());
-            continue;
-        }
-        let content = format!(
-            "> **Owns:** {}\n\n{}",
-            template.owns,
-            template.body.trim_start_matches('\n')
-        );
-        std::fs::write(&path, content)?;
-        report.created.push(template.name.to_string());
-    }
-    Ok(report)
-}
 
-pub async fn seed_souls_to_surreal(
-    repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
-    owner_id: &str,
-) -> Result<SeedReport, BrainError> {
-    let mut report = SeedReport::default();
-    for template in TEMPLATES {
-        if !is_surreal_soul_file(template.name) {
-            continue;
-        }
-        let (kind, scope_id) = if template.name.eq_ignore_ascii_case("SOUL.md") {
-            ("agent", "default")
-        } else {
-            ("user", "default")
-        };
-        if repo
-            .get_soul_doc(owner_id, kind, scope_id)
-            .await
-            .map_err(|e| BrainError::InvalidName(e.to_string()))?
-            .is_some()
-        {
-            report.preserved.push(template.name.to_string());
-            continue;
-        }
-        let content = format!(
-            "> **Owns:** {}\n\n{}",
-            template.owns,
-            template.body.trim_start_matches('\n')
-        );
-        repo.upsert_soul_doc(owner_id, kind, scope_id, &content)
-            .await
-            .map_err(|e| BrainError::InvalidName(e.to_string()))?;
-        report.created.push(template.name.to_string());
-    }
-    Ok(report)
-}
 
 pub async fn load_soul_from_surreal(
     repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
@@ -823,38 +766,5 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn seeding_creates_the_templates_and_never_overwrites_an_edited_file() {
-        let root = temp_root();
-        fs::write(root.join("AGENTS.md"), "MY OWN AGENTS\n").unwrap();
 
-        let first = seed_templates(&root).expect("seeded");
-        assert!(first.preserved.contains(&"AGENTS.md".to_string()));
-        assert!(!root.join("SOUL.md").exists());
-        assert!(!root.join("USER.md").exists());
-        assert_eq!(
-            fs::read_to_string(root.join("AGENTS.md")).unwrap(),
-            "MY OWN AGENTS\n"
-        );
-
-        let second = seed_templates(&root).expect("seeded again");
-        assert!(second.created.is_empty());
-        assert_eq!(
-            second.preserved.len(),
-            TEMPLATES.iter().filter(|t| !is_surreal_soul_file(t.name)).count()
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn every_seeded_template_declares_what_it_owns() {
-        for (name, owns, _) in templates() {
-            let content = format!("> **Owns:** {owns}\n");
-            assert_eq!(
-                owns_header(&content).as_deref(),
-                Some(owns),
-                "{name} must declare its ownership"
-            );
-        }
-    }
 }

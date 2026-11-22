@@ -5,7 +5,6 @@ pub mod blueprint;
 pub mod bundle;
 pub mod persistence;
 pub mod policy;
-pub mod seed;
 
 pub use analytics::CompanyAnalytics;
 pub use automation::{Action, AutomationRule, AutomationRuleSet, Trigger};
@@ -2278,7 +2277,6 @@ impl WorkspaceTool {
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list_companies", "get_workspace", "create_company", "update_company", "delete_company", "seed_demo",
                             "list_bots", "list_projects", "create_project",
                             "get_board", "create_card", "move_card", "assign_card", "handoff", "best_match", "cards_for_bot", "board_metrics",
                             "list_rooms", "read_room", "post_message",
@@ -2406,10 +2404,6 @@ impl WorkspaceTool {
                     Err(error) => Err(error),
                 }
             }
-            "seed_demo" => match seed::seed_demo(&self.workspace).await {
-                Ok(companies) => Ok(json!({"created": companies.len(), "companies": companies})),
-                Err(error) => Err(error),
-            },
             "get_workspace" => {
                 let Some(company) = company else {
                     return ToolOutput::error("company is required");

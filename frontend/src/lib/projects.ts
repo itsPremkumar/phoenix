@@ -1,4 +1,5 @@
 import { get, send, pick } from "./http";
+import projectTemplates from "../../../seed/templates/project-templates.json";
 
 export interface Project {
   id: string;
@@ -45,7 +46,7 @@ function toProject(p: Record<string, unknown>): Project {
     // An absent status is an absent status. `pick`'s fallback used to be
     // `"active"`, which made "the Gateway reported nothing" indistinguishable
     // from "the Gateway said active" at every surface that renders this field
-    // — `projectStatusText` said so in its own docstring, and the in-chat
+    // â€” `projectStatusText` said so in its own docstring, and the in-chat
     // panel painted an emerald dot on it. The empty string is the honest
     // absence, and `projectStatusText` renders it as "status not reported".
     status: String(pick(p, ["status"], "")),
@@ -320,7 +321,7 @@ export interface CollaborationSettings {
   standup_interval_turns: number;
 }
 
-/** `CrewView` — members, room, settings, memory, locks, and events in one read. */
+/** `CrewView` â€” members, room, settings, memory, locks, and events in one read. */
 export interface CrewView {
   project_id: string;
   members: CrewMember[];
@@ -391,7 +392,7 @@ function toCrewMember(row: unknown): CrewMember {
 
 /**
  * The room is optional by design. A non-null, non-object `room` is a shape this
- * build cannot read, so it is reported rather than rendered as "no room" —
+ * build cannot read, so it is reported rather than rendered as "no room" â€”
  * those are opposite claims (one says solo, the other says unreadable).
  */
 function toCrewRoom(value: unknown): CrewRoom | null {
@@ -540,7 +541,7 @@ export interface TranscriptMessage {
  * This is a structured object, not a blob of prose: `messages` is the window
  * from `compacted_upto` onward, `summary` is what the earlier overflow was
  * compacted into, and `total` is the room's full message count. A crew that
- * has not talked reports `messages: []` — which is a real "nothing yet", not a
+ * has not talked reports `messages: []` â€” which is a real "nothing yet", not a
  * missing field.
  */
 export interface TranscriptDigest {
@@ -557,13 +558,13 @@ export interface ProjectMemory {
   recent_decisions: Array<Record<string, unknown>>;
   active_locks: string[];
   constitution_hash: string;
-  /** Last group messages, role-tagged — the crew's shared conversation. */
+  /** Last group messages, role-tagged â€” the crew's shared conversation. */
   transcript_digest: TranscriptDigest | null;
   /** Unresolved proposals/votes pulled out of the transcript. */
   open_questions: Array<Record<string, unknown>>;
   /** One line per agent: its most recent contribution. */
   member_briefs: Record<string, string>;
-  /** Unanswered @mentions per agent — the per-agent work queue. */
+  /** Unanswered @mentions per agent â€” the per-agent work queue. */
   pending_mentions: Record<string, Array<Record<string, unknown>>>;
   updated_at: string;
 }
@@ -583,7 +584,7 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
   }
   const record = data as Record<string, unknown>;
   // The route always echoes the project it read, so its absence means this is
-  // not the memory envelope — an unreadable answer, not "nothing shared yet".
+  // not the memory envelope â€” an unreadable answer, not "nothing shared yet".
   if (typeof record.project_id !== "string" || !record.project_id) {
     throw new Error("The server returned a project memory block without a project id.");
   }
@@ -658,7 +659,7 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
  *
  * Roles are intentions, not names. Bots are runtime data in the roster, never
  * configuration, so a template cannot promise that a bot called "reviewer"
- * exists — the picker maps each role onto whatever bots the Gateway reports and
+ * exists â€” the picker maps each role onto whatever bots the Gateway reports and
  * lets the user change the mapping before anything is created.
  */
 export interface ProjectTemplate {
@@ -670,52 +671,7 @@ export interface ProjectTemplate {
   collaboration: CollaborationPatch;
 }
 
-export const PROJECT_TEMPLATES: ProjectTemplate[] = [
-  {
-    id: "blank",
-    name: "Blank project",
-    summary: "A plain workspace. Add agents later.",
-    instructions: "",
-    roles: [],
-    collaboration: {},
-  },
-  {
-    id: "feature",
-    name: "Feature build",
-    summary: "Plan, implement, then review before it ships.",
-    instructions:
-      "Plan the change before writing code. Keep the scope to what was asked, and state any assumption you had to make.",
-    roles: ["architect", "coder", "reviewer"],
-    collaboration: { orchestration_mode: "moderated", require_evidence: true, mention_policy: "strict" },
-  },
-  {
-    id: "bug-hunt",
-    name: "Bug hunt",
-    summary: "Reproduce, isolate the cause, then fix and prove it.",
-    instructions:
-      "Reproduce the failure before theorising about it. Report the exact command or input that triggers it, and confirm the fix with evidence rather than assertion.",
-    roles: ["reproducer", "diagnostician", "fixer"],
-    collaboration: { orchestration_mode: "moderated", lock_policy: "strict", require_evidence: true },
-  },
-  {
-    id: "research",
-    name: "Research",
-    summary: "Gather sources, compare them, and summarise the disagreement.",
-    instructions:
-      "Cite a source for every factual claim. Where sources disagree, say so rather than picking one silently.",
-    roles: ["researcher", "fact-checker", "synthesizer"],
-    collaboration: { orchestration_mode: "quorum", conflict_policy: "vote", require_evidence: true },
-  },
-  {
-    id: "launch",
-    name: "Launch prep",
-    summary: "Draft the copy, check it, and line up the rollout.",
-    instructions:
-      "Say plainly what is ready and what is not. A launch note that overstates readiness is worse than one that lists the gaps.",
-    roles: ["writer", "editor", "release-manager"],
-    collaboration: { orchestration_mode: "parallel", conflict_policy: "moderator", standup_interval_turns: 5 },
-  },
-];
+export const PROJECT_TEMPLATES: ProjectTemplate[] = projectTemplates as ProjectTemplate[];
 
 /** Look a template up by id. An unknown id yields the blank template, never a crash. */
 export function getProjectTemplate(id: string): ProjectTemplate {

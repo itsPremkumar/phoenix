@@ -3,41 +3,26 @@ use phoenix_storage_surrealdb::company_os::{
 };
 use serde_json::{json, Value};
 
-pub(crate) const ARCHETYPE_CATALOGUE: [(&str, &str, &str); 5] = [
-    (
-        "company",
-        "Autonomous AI Company & Startup",
-        "A full enterprise company: executive, product & engineering, security & SRE, and research & growth.",
-    ),
-    (
-        "open_source",
-        "Open Source Maintainer Collective",
-        "Continuous repository maintenance, issue triage, PR review, SemVer releases, and documentation.",
-    ),
-    (
-        "security_soc",
-        "24/7 Security Operations Center & Red/Blue Swarm",
-        "Continuous telemetry monitoring, CVE hunting, automated patch synthesis, and penetration testing.",
-    ),
-    (
-        "research_lab",
-        "Autonomous Scientific & Discovery Lab",
-        "Literature crawling, hypothesis generation, simulation execution, and paper synthesis.",
-    ),
-    (
-        "custom",
-        "Dynamic Custom Collective",
-        "A perpetual organization synthesized from any prompt — a game studio, data pipeline, newsroom, or trading desk.",
-    ),
-];
+pub(crate) type ArchetypeRow = (String, String, String);
 
-pub(crate) const KNOWN_ARCHETYPES: [&str; 5] = [
-    "company",
-    "open_source",
-    "security_soc",
-    "research_lab",
-    "custom",
-];
+pub(crate) fn archetype_catalogue_rows() -> Vec<ArchetypeRow> {
+    let raw: Vec<[String; 3]> = match serde_json::from_str(include_str!(
+        "../../../../../../seed/templates/company-archetypes-core.json"
+    )) {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(%error, "company archetype data is invalid");
+            return Vec::new();
+        }
+    };
+    raw.into_iter()
+        .map(|row| (row[0].clone(), row[1].clone(), row[2].clone()))
+        .collect()
+}
+
+pub(crate) fn known_archetypes() -> Vec<String> {
+    archetype_catalogue_rows().into_iter().map(|row| row.0).collect()
+}
 
 pub(crate) fn slugify_handle(raw: &str) -> String {
     let mut slug = String::new();
@@ -1164,14 +1149,14 @@ pub(crate) fn blueprint_for(
     currency: String,
 ) -> Blueprint {
     let requested = archetype.unwrap_or_default().trim().to_lowercase();
-    let mut resolved = if KNOWN_ARCHETYPES.contains(&requested.as_str()) {
+    let mut resolved = if known_archetypes().iter().any(|value| value == &requested) {
         requested
     } else {
         detect_archetype(&mission).to_string()
     };
 
     let catalogue = |key: &str| -> (String, String, String) {
-        ARCHETYPE_CATALOGUE
+        archetype_catalogue_rows()
             .iter()
             .find(|(archetype, ..)| *archetype == key)
             .map(|(_, display_name, blurb)| {

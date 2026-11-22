@@ -79,94 +79,17 @@ impl SurrealCompanyStore {
             let _ = self.store.kv_set(Self::RELEASES_KEY, &serialized).await;
         }
     }
-
-    pub async fn ensure_seed_companies(&self) -> Result<()> {
-        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
-            return Ok(());
-        }
-        self.hydrate().await?;
-        let mut list = self.companies.write().await;
-        if list.is_empty() {
-            let mut co = CompanySpec::new(
-                "co-phoenix-labs",
-                "Phoenix Autonomous Systems",
-                "software_agency",
-            );
-            co.description =
-                "Autonomous multi-agent enterprise software engineering organization.".into();
-
-            let d1 = Department {
-                id: "dept-eng".into(),
-                name: "Engineering & R&D".into(),
-                description: "Full-stack runtime, plugins, and backend services.".into(),
-                lead_agent: Some("coder".into()),
-            };
-            let d2 = Department {
-                id: "dept-qa".into(),
-                name: "Verification & Safety".into(),
-                description: "Security reviews, code contracts, and runtime tests.".into(),
-                lead_agent: Some("reviewer".into()),
-            };
-            co.departments = vec![d1, d2];
-
-            let r1 = CompanyRole {
-                role_id: "role-lead-dev".into(),
-                title: "Principal Engineer".into(),
-                department: "Engineering & R&D".into(),
-                responsibilities: vec!["Plugin architecture".into(), "API routers".into()],
-                required_capabilities: vec!["code.write".into(), "git.commit".into()],
-            };
-            let r2 = CompanyRole {
-                role_id: "role-qa-lead".into(),
-                title: "Lead Verification Specialist".into(),
-                department: "Verification & Safety".into(),
-                responsibilities: vec![
-                    "Zero-deletion checks".into(),
-                    "Compiler diagnostics".into(),
-                ],
-                required_capabilities: vec!["code.review".into(), "test.execute".into()],
-            };
-            co.roles = vec![r1, r2];
-
-            let emp1 = Employment {
-                employment_id: "emp-coder".into(),
-                bot_name: "coder".into(),
-                role_id: "role-lead-dev".into(),
-                department_id: "dept-eng".into(),
-                employment_type: "agent".into(),
-                status: "active".into(),
-                performance_score: Some(98.5),
-                hired_at: chrono::Utc::now(),
-            };
-            let emp2 = Employment {
-                employment_id: "emp-reviewer".into(),
-                bot_name: "reviewer".into(),
-                role_id: "role-qa-lead".into(),
-                department_id: "dept-qa".into(),
-                employment_type: "agent".into(),
-                status: "active".into(),
-                performance_score: Some(99.0),
-                hired_at: chrono::Utc::now(),
-            };
-            co.employments = vec![emp1, emp2];
-
-            list.push(co);
-        }
-        Ok(())
-    }
 }
 
 #[async_trait]
 impl CompanyPluginRepository for SurrealCompanyStore {
     async fn list_companies(&self) -> Result<Vec<CompanySpec>> {
         self.hydrate().await?;
-        self.ensure_seed_companies().await?;
         let list = self.companies.read().await;
         Ok(list.clone())
     }
 
     async fn get_company(&self, id_or_slug: &str) -> Result<Option<CompanySpec>> {
-        self.ensure_seed_companies().await?;
         let list = self.companies.read().await;
         Ok(list
             .iter()

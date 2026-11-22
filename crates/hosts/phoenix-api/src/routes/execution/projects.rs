@@ -324,58 +324,7 @@ async fn list_projects(State(state): State<AppState>, principal: Principal) -> R
         Ok(mut projects) => {
             // Honour the same runtime opt-out as the storage layer: a fresh
             // database stays empty when the operator disables demo data.
-            if projects.is_empty() && std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_none() {
-                let p1 = ProjectRow {
-                    id: "proj-core-os".into(),
-                    name: "Phoenix Autonomous Operating System".into(),
-                    description: Some("Core runtime orchestration, self-healing daemons, and reactive multi-agent supervision.".into()),
-                    constitution: "{}".into(),
-                    phase: "executing".into(),
-                    state: "active".into(),
-                    owner_id: Some(memory_owner_for_principal(&principal)),
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                    updated_at: None,
-                    archived_at: None,
-                    company_id: None,
-                    folder: None,
-                    presentation: None,
-                };
-                let p2 = ProjectRow {
-                    id: "proj-kanban-sync".into(),
-                    name: "Real-Time Kanban & Collaborative Board".into(),
-                    description: Some("Synchronized multi-bot task board, claim resolution, and verified worker handoffs.".into()),
-                    constitution: "{}".into(),
-                    phase: "planning".into(),
-                    state: "active".into(),
-                    owner_id: Some(memory_owner_for_principal(&principal)),
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                    updated_at: None,
-                    archived_at: None,
-                    company_id: None,
-                    folder: None,
-                    presentation: None,
-                };
-                let _ = repo.create_project(&p1).await;
-                let _ = repo.create_project(&p2).await;
-                let c1 = ProjectCrewRow {
-                    project_id: p1.id.clone(),
-                    agent: "coder".into(),
-                    role: Some("lead".into()),
-                    state: "active".into(),
-                    joined_at: chrono::Utc::now().to_rfc3339(),
-                };
-                let c2 = ProjectCrewRow {
-                    project_id: p2.id.clone(),
-                    agent: "reviewer".into(),
-                    role: Some("lead".into()),
-                    state: "active".into(),
-                    joined_at: chrono::Utc::now().to_rfc3339(),
-                };
-                let _ = put_project_row(&state, &principal, "crew", &c1).await;
-                let _ = put_project_row(&state, &principal, "crew", &c2).await;
-                projects.push(p1);
-                projects.push(p2);
-            }
+
             let payload = projects.iter().map(project_json).collect::<Vec<_>>();
             Json(json!({
                 "data": payload,

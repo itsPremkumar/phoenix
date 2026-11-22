@@ -107,57 +107,6 @@ impl SurrealProjectStore {
         Ok(())
     }
 
-    pub async fn ensure_seed_projects(&self, owner_id: &str) -> Result<()> {
-        // Demo projects are opt-out at runtime. Setting PHOENIX_DISABLE_DEMO_SEED
-        // in .env (loaded by the host at startup) keeps a fresh database empty
-        // instead of inserting the two example projects. This is checked here,
-        // on every call, because this method is invoked by list_projects().
-        if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some() {
-            return Ok(());
-        }
-        self.hydrate().await?;
-        if !self.projects.list_projects(1).await?.is_empty() {
-            return Ok(());
-        }
-        let mut p1 = Project::new(
-            "proj-core-os",
-            "Phoenix Autonomous Operating System",
-            owner_id,
-        );
-        p1.instructions = "Core runtime orchestration, self-healing daemons, and reactive multi-agent supervision.".into();
-        p1.presentation = serde_json::json!({
-            "color": "#6366f1",
-            "icon": "cpu",
-            "pinned": true
-        });
-
-        let mut p2 = Project::new(
-            "proj-kanban-sync",
-            "Real-Time Kanban & Collaborative Board",
-            owner_id,
-        );
-        p2.instructions = "Synchronized multi-bot task board, claim resolution, and verified worker handoffs.".into();
-        p2.presentation = serde_json::json!({
-            "color": "#10b981",
-            "icon": "kanban",
-            "pinned": true
-        });
-
-        self.projects.upsert_project(&Self::row(&p1)).await?;
-        self.projects.upsert_project(&Self::row(&p2)).await?;
-
-        for member in [
-            ProjectMember::new("proj-core-os", "phoenix", "lead"),
-            ProjectMember::new("proj-core-os", "coder", "worker"),
-            ProjectMember::new("proj-kanban-sync", "coder", "lead"),
-            ProjectMember::new("proj-kanban-sync", "reviewer", "reviewer"),
-        ] {
-            self.projects
-                .put_domain_row("crew", Self::member_json(&member))
-                .await?;
-        }
-        Ok(())
-    }
 
     fn row(project: &Project) -> ProjectRow {
         ProjectRow {
@@ -283,7 +232,6 @@ impl SurrealProjectStore {
 #[async_trait]
 impl ProjectPluginRepository for SurrealProjectStore {
     async fn list_projects(&self, owner_id: &str, status: Option<&str>) -> Result<Vec<Project>> {
-        self.ensure_seed_projects(owner_id).await?;
         let rows = self.projects_for(owner_id).list_projects(10_000).await?;
         Ok(rows
             .into_iter()
@@ -299,7 +247,6 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn get_project(&self, owner_id: &str, project_id: &str) -> Result<Option<Project>> {
-        self.ensure_seed_projects(owner_id).await?;
         Ok(self
             .projects_for(owner_id)
             .get_project(project_id)
@@ -315,7 +262,6 @@ impl ProjectPluginRepository for SurrealProjectStore {
     }
 
     async fn delete_project(&self, owner_id: &str, project_id: &str) -> Result<bool> {
-        self.ensure_seed_projects(owner_id).await?;
         self.projects_for(owner_id).remove_project(project_id).await
     }
 

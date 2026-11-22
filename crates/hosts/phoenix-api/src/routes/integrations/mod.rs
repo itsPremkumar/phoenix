@@ -1,5 +1,4 @@
 pub mod a2a;
-pub mod always_on;
 pub mod automations;
 pub mod browser;
 pub mod browser_stream;

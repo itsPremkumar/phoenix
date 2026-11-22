@@ -11,8 +11,6 @@ pub fn create_router() -> Router {
     Router::new()
         .route("/", get(super::handlers::get_plugin_info))
         .route("/health", get(super::handlers::get_plugin_info))
-        .route("/archetypes", get(super::handlers::default_archetypes))
-        .route("/companies", get(super::handlers::default_companies))
 }
 
 pub fn create_company_router(service: Arc<CompanyService>) -> Router {

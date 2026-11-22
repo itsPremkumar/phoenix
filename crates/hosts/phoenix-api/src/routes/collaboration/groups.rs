@@ -325,123 +325,11 @@ pub struct ActivityQuery {
     pub limit: Option<usize>,
 }
 
-async fn ensure_seed_groups(state: &AppState) {
-    if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
-        return;
-    }
-    if let Ok(Some(src)) = state.groups().get_group_by_name("merge-src").await {
-        let members = state
-            .groups()
-            .list_group_members(&src.id)
-            .await
-            .unwrap_or_default();
-        if members.is_empty() {
-            let _ = state
-                .groups()
-                .add_group_member(&src.id, "phoenix", Some("coordinator"))
-                .await;
-            let _ = state
-                .groups()
-                .add_group_member(&src.id, "coder", Some("engineer"))
-                .await;
-            let _ = state
-                .groups()
-                .add_group_member(&src.id, "reviewer", Some("reviewer"))
-                .await;
-        }
-        let msgs = state
-            .groups()
-            .list_group_messages(&src.id, 1)
-            .await
-            .unwrap_or_default();
-        if msgs.is_empty() {
-            let m1 = GroupMessageRow {
-                id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
-                group_id: src.id.clone(),
-                from_bot: "phoenix".into(),
-                to_bot: None,
-                kind: "discussion".into(),
-                content: "Welcome to #merge-src. Multi-agent collaboration channel is active. @coder @reviewer please coordinate.".into(),
-                payload: "{}".into(),
-                correlation_id: None,
-                reply_to: None,
-                status: "read".into(),
-                pinned: false,
-                read_at: None,
-                acked_at: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-            };
-            let m2 = GroupMessageRow {
-                id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
-                group_id: src.id.clone(),
-                from_bot: "coder".into(),
-                to_bot: None,
-                kind: "discussion".into(),
-                content: "Standing by for tasks. Ready to review implementation plans and verify changes.".into(),
-                payload: "{}".into(),
-                correlation_id: None,
-                reply_to: None,
-                status: "read".into(),
-                pinned: false,
-                read_at: None,
-                acked_at: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-            };
-            let _ = state.groups().insert_group_message(&m1).await;
-            let _ = state.groups().insert_group_message(&m2).await;
-        }
-    }
-
-    if let Ok(Some(dst)) = state.groups().get_group_by_name("merge-dst").await {
-        let members = state
-            .groups()
-            .list_group_members(&dst.id)
-            .await
-            .unwrap_or_default();
-        if members.is_empty() {
-            let _ = state
-                .groups()
-                .add_group_member(&dst.id, "phoenix", Some("coordinator"))
-                .await;
-            let _ = state
-                .groups()
-                .add_group_member(&dst.id, "reviewer", Some("reviewer"))
-                .await;
-        }
-        let msgs = state
-            .groups()
-            .list_group_messages(&dst.id, 1)
-            .await
-            .unwrap_or_default();
-        if msgs.is_empty() {
-            let m1 = GroupMessageRow {
-                id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
-                group_id: dst.id.clone(),
-                from_bot: "phoenix".into(),
-                to_bot: None,
-                kind: "discussion".into(),
-                content:
-                    "Target merge destination channel initialized. All verified changes land here."
-                        .into(),
-                payload: "{}".into(),
-                correlation_id: None,
-                reply_to: None,
-                status: "read".into(),
-                pinned: false,
-                read_at: None,
-                acked_at: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-            };
-            let _ = state.groups().insert_group_message(&m1).await;
-        }
-    }
-}
 
 async fn list_groups(
     State(state): State<AppState>,
     Query(query): Query<ListGroupsQuery>,
 ) -> Response {
-    ensure_seed_groups(&state).await;
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
     let parent = match query.parent.as_deref() {
         Some(name) if !name.is_empty() => match state.groups().get_group_by_name(name).await {
@@ -538,7 +426,6 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
 }
 
 async fn get_group(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    ensure_seed_groups(&state).await;
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,
@@ -2909,7 +2796,7 @@ const ROOM_TEMPLATES: &[RoomTemplate] = &[
     RoomTemplate {
         key: "pipeline",
         name: "Delivery pipeline",
-        description: "coder â†’ reviewer â†’ QA handoffs for one project. Card moves mirror here.",
+        description: "coder ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ reviewer ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ QA handoffs for one project. Card moves mirror here.",
         suggested_members: &["coder", "reviewer", "qa"],
         broadcast: false,
     },
@@ -3032,7 +2919,7 @@ async fn escalate_room(
         from_bot: from.clone(),
         to_bot: None,
         kind: "escalation".into(),
-        content: format!("â›” ESCALATION: {subject}"),
+        content: format!("ÃƒÂ¢Ã¢â‚¬ÂºÃ¢â‚¬Â ESCALATION: {subject}"),
         payload: json!({ "subject": subject, "escalated_at": chrono::Utc::now().to_rfc3339() })
             .to_string(),
         correlation_id: None,

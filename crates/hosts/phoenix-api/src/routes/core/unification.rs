@@ -45,7 +45,6 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/workflow/gates/{gate_id}", put(put_workflow_gate))
         .route("/api/lanes/{lane_id}", put(put_lane_state))
-        .route("/api/unification/seed", post(seed_defaults_route))
         .route("/api/unification/audit", get(list_audit_events))
 }
 
@@ -545,175 +544,7 @@ async fn put_lane_state(
     }
 }
 
-pub async fn seed_phase2_defaults(
-    unification: &phoenix_storage_surrealdb::SurrealUnificationRepository,
-    owner: &str,
-) -> usize {
-    if std::env::var_os("PHOENIX_DISABLE_DEMO_SEED").is_some_and(|v| v != "0") {
-        return 0;
-    }
-    let bundled_skills = [
-        (
-            "coding",
-            "Bundled coding skill",
-            include_str!("../../../../../../seed/skills/coding/SKILL.md"),
-        ),
-        (
-            "commit",
-            "Bundled commit skill",
-            include_str!("../../../../../../seed/skills/commit/SKILL.md"),
-        ),
-        (
-            "commitment-digest",
-            "Bundled commitment-digest skill",
-            include_str!(
-                "../../../../../../seed/skills/commitment-digest/SKILL.md"
-            ),
-        ),
-        (
-            "commitment-triage",
-            "Bundled commitment-triage skill",
-            include_str!(
-                "../../../../../../seed/skills/commitment-triage/SKILL.md"
-            ),
-        ),
-        (
-            "decision-capture",
-            "Bundled decision-capture skill",
-            include_str!(
-                "../../../../../../seed/skills/decision-capture/SKILL.md"
-            ),
-        ),
-        (
-            "delegation",
-            "Bundled delegation skill",
-            include_str!("../../../../../../seed/skills/delegation/SKILL.md"),
-        ),
-        (
-            "delegation-tracker",
-            "Bundled delegation-tracker skill",
-            include_str!(
-                "../../../../../../seed/skills/delegation-tracker/SKILL.md"
-            ),
-        ),
-        (
-            "idea-parking",
-            "Bundled idea-parking skill",
-            include_str!(
-                "../../../../../../seed/skills/idea-parking/SKILL.md"
-            ),
-        ),
-        (
-            "office-bootstrap",
-            "Bundled office-bootstrap skill",
-            include_str!(
-                "../../../../../../seed/skills/office-bootstrap/SKILL.md"
-            ),
-        ),
-        (
-            "product-prioritization",
-            "Bundled product-prioritization skill",
-            include_str!(
-                "../../../../../../seed/skills/product-prioritization/SKILL.md"
-            ),
-        ),
-        (
-            "qa-review",
-            "Bundled QA review skill",
-            include_str!("../../../../../../seed/skills/qa-review/SKILL.md"),
-        ),
-        (
-            "review-checklist",
-            "Bundled review-checklist skill",
-            include_str!(
-                "../../../../../../seed/skills/review-checklist/SKILL.md"
-            ),
-        ),
-        (
-            "review-readiness",
-            "Bundled review-readiness skill",
-            include_str!(
-                "../../../../../../seed/skills/review-readiness/SKILL.md"
-            ),
-        ),
-        (
-            "routine-advisor",
-            "Bundled routine-advisor skill",
-            include_str!(
-                "../../../../../../seed/skills/routine-advisor/SKILL.md"
-            ),
-        ),
-        (
-            "security-review",
-            "Bundled security-review skill",
-            include_str!(
-                "../../../../../../seed/skills/security-review/SKILL.md"
-            ),
-        ),
-        (
-            "tech-debt-tracker",
-            "Bundled tech-debt-tracker skill",
-            include_str!(
-                "../../../../../../seed/skills/tech-debt-tracker/SKILL.md"
-            ),
-        ),
-    ];
-    let mut seeded = 0usize;
-    for (slug, desc, body) in bundled_skills {
-        if unification
-            .upsert_skill_doc(owner, slug, slug, desc, body, "bundled", None)
-            .await
-            .is_ok()
-        {
-            seeded += 1;
-        }
-    }
-    let templates = [
-        (
-            "collaboration",
-            "plan",
-            include_str!(
-                "../../../../../../seed/prompt-templates/collaboration/plan.md"
-            ),
-        ),
-        (
-            "collaboration",
-            "default",
-            include_str!(
-                "../../../../../../seed/prompt-templates/collaboration/default.md"
-            ),
-        ),
-        (
-            "context",
-            "compaction",
-            include_str!(
-                "../../../../../../seed/prompt-templates/context/compaction.md"
-            ),
-        ),
-        (
-            "context",
-            "compaction_summary",
-            include_str!(
-                "../../../../../../seed/prompt-templates/context/compaction_summary.md"
-            ),
-        ),
-    ];
-    for (kind, name, body) in templates {
-        if unification
-            .upsert_prompt_template(owner, kind, name, body)
-            .await
-            .is_ok()
-        {
-            seeded += 1;
-        }
-    }
-    seeded
-}
 
-async fn seed_defaults_route(State(state): State<AppState>, principal: Principal) -> Response {
-    let count = seed_phase2_defaults(repo(&state), &owner_of(&principal)).await;
-    Json(json!({ "ok": true, "seeded": count })).into_response()
-}
 
 #[derive(Debug)]
 pub struct SurrealPluginStateStore {
@@ -950,7 +781,7 @@ impl phoenix_models::model_catalog::cache::ModelCatalogCacheBackend
 pub async fn wire_surreal_adapters(
     unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
     owner_id: &str,
-) -> usize {
+) {
     let handle = tokio::runtime::Handle::current();
     phoenix_plugins::registry::set_default_plugin_state_store(std::sync::Arc::new(
         SurrealPluginStateStore::new(unification.clone(), owner_id, handle.clone()),
@@ -964,5 +795,4 @@ pub async fn wire_surreal_adapters(
     phoenix_models::model_catalog::cache::set_model_catalog_cache_backend(std::sync::Arc::new(
         SurrealModelCatalogCacheBackend::new(unification.clone(), owner_id, handle),
     ));
-    seed_phase2_defaults(&unification, owner_id).await
 }

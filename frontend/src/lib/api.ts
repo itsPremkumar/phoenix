@@ -1,4 +1,5 @@
 import { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, AutonomousDetection, TodoItem } from "@/types/chat";
+import builtinFreeModels from "../../../seed/catalogs/free-models.json";
 
 /** Mirrors `sse-reducer.TODO_STATUSES` and the backend projection. */
 const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
@@ -184,7 +185,7 @@ export async function fetchThreads(limit?: number): Promise<Thread[]> {
 }
 
 export interface CreateThreadOptions {
-  /** Specialist bot owning this conversation — stored on the server thread. */
+  /** Specialist bot owning this conversation â€” stored on the server thread. */
   botName?: string | null;
   projectId?: string | null;
 }
@@ -375,7 +376,7 @@ function messageFromRow(message: any, index: number, toolResults?: Map<string, T
             status: "failed" as const,
           })),
         ],
-        // `null` when the Gateway stamped no time — never "now". Painting the
+        // `null` when the Gateway stamped no time â€” never "now". Painting the
         // page-load instant onto an unstamped history row makes a fabricated
         // time indistinguishable from a measured one (see lib/time.ts).
         createdAt: message.created_at || inner.created_at || null,
@@ -428,7 +429,7 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
     const status = typeof raw.status === "string" && TODO_STATUSES.has(raw.status) ? raw.status as TodoItem["status"] : "pending";
     items.push({
       id: typeof raw.id === "string" && raw.id ? raw.id : `todo-${items.length}`,
-      content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}…` : trimmed,
+      content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}â€¦` : trimmed,
       status,
       index: items.length,
     });
@@ -440,7 +441,7 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
  * Collapse feed rows that resolve to the same message id.
  *
  * The render list keys messages by `msg.id`, so two rows carrying the same id
- * — a re-journaled turn, or a legacy row whose message id equals the run id —
+ * â€” a re-journaled turn, or a legacy row whose message id equals the run id â€”
  * crash the chat view with a React duplicate-key error. The local archive merge
  * (`mergeMessages`) already treats same-id rows as one message; the direct
  * server-history path applies the same rule so both paths agree. First
@@ -552,98 +553,7 @@ export async function fetchThreadHistory(threadId: string): Promise<ChatMessage[
   return result.ok ? result.value : [];
 }
 
-export const BUILTIN_FREE_MODELS: AIModel[] = [
-  {
-    id: "alpha-free",
-    name: "✨ Phoenix Free Auto-Router (No API Key)",
-    provider: "Free Router",
-    description: "Automatic failover across all verified free keyless providers (OVHcloud, Pollinations, LLM7, Vireonix, Cehpoint)",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:ovhcloud:Meta-Llama-3_3-70B-Instruct",
-    name: "LLaMA 3.3 70B (OVHcloud Free)",
-    provider: "ovhcloud",
-    description: "Meta LLaMA 3.3 70B on OVHcloud European AI Endpoints — 100% Free, No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:ovhcloud:Qwen3-Coder-30B-A3B-Instruct",
-    name: "Qwen3 Coder 30B (OVHcloud Free)",
-    provider: "ovhcloud",
-    description: "Qwen3 Coder 30B MoE on OVHcloud — 100% Free, No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:ovhcloud:Mistral-7B-Instruct-v0.3",
-    name: "Mistral 7B v0.3 (OVHcloud Free)",
-    provider: "ovhcloud",
-    description: "Fast Mistral 7B Instruct on OVHcloud — 100% Free, No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:pollinations:openai-fast",
-    name: "OpenAI Fast (Pollinations Free)",
-    provider: "pollinations",
-    description: "Ultra-low latency public AI router via Pollinations — No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:pollinations:openai",
-    name: "OpenAI Standard (Pollinations Free)",
-    provider: "pollinations",
-    description: "Standard OpenAI generation via Pollinations — No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:llm7:codestral-latest",
-    name: "Codestral Latest (LLM7 Free)",
-    provider: "llm7",
-    description: "Mistral Codestral coding model via LLM7 — No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:llm7:mistral-Nemo-Instruct-2407",
-    name: "Mistral Nemo 12B (LLM7 Free)",
-    provider: "llm7",
-    description: "Mistral Nemo 128k context model via LLM7 — No Key Needed",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:vireonix:auto",
-    name: "Vireonix Auto (Free Router)",
-    provider: "vireonix",
-    description: "Vireonix public keyless AI gateway",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-  {
-    id: "free:cehpoint:cehpoint-ai",
-    name: "Cehpoint AI (Free Endpoint)",
-    provider: "cehpoint",
-    description: "Cehpoint public keyless model endpoint",
-    is_free: true,
-    free_status: "no_key_free",
-    quota_type: "keyless_free",
-  },
-];
+export const BUILTIN_FREE_MODELS: AIModel[] = builtinFreeModels as AIModel[];
 
 export interface ProviderModelItem {
   id: string;
@@ -672,13 +582,13 @@ export interface LLMProviderCatalogItem {
  *
  * The ladder and labels travel with the models on purpose. A client that
  * hardcodes its own copy of the rung order/labels drifts the moment a provider
- * adds a level, and the drift is invisible — the picker just shows a name the
+ * adds a level, and the drift is invisible â€” the picker just shows a name the
  * server has never heard of. An absent field means an older Gateway, so the
  * caller's fallback vocabulary applies; it is never invented as an empty list.
  */
 export interface ModelCatalog {
   models: AIModel[];
-  /** Canonical effort rungs, weakest → strongest. */
+  /** Canonical effort rungs, weakest â†’ strongest. */
   reasoningEffortLevels: string[];
   /** Display label per rung, keyed by the names above. */
   reasoningEffortLabels: Record<string, string>;
@@ -865,7 +775,7 @@ export async function searchCommands(q: string): Promise<SlashCommandInfo[]> {
       .filter((row): row is SlashCommandInfo => row !== null);
   } catch (err) {
     // Same contract as fetchCommands: a failed search must not render as
-    // "no command matches" — that is how a broken search looks like a real
+    // "no command matches" â€” that is how a broken search looks like a real
     // "there is no such command".
     throw err instanceof Error ? err : new ApiClientError("response");
   }
