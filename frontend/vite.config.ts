@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, type PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/frontend-artifact.mjs";
 import { inspectRepository } from "../scripts/production-inventory.mjs";
 import { branding } from "./src/lib/branding";
@@ -17,7 +18,10 @@ export default defineConfig(({ command, mode }) => {
   const dist = process.env.PHOENIX_FRONTEND_VERIFY_DIST;
   const outDir = dist ? requireFreshVerificationDirectory(root, dist) : "dist";
   const fingerprint = dist && command === "build" ? inspectRepository(root).verification_input_fingerprint : null;
-  const target = process.env.PHOENIX_API_URL || "http://127.0.0.1:8181";
+  const endpoints = JSON.parse(
+    readFileSync(path.resolve(root, "config/endpoints.json"), "utf8"),
+  ) as { host: string; phoenix: number; dev_ui: number };
+  const target = process.env.PHOENIX_API_URL || `http://${endpoints.host}:${endpoints.phoenix}`;
   const plugins: PluginOption[] = [react(), {
     name: "phoenix-document-branding",
     transformIndexHtml(html) { return documentBranding(html, branding); },
@@ -33,12 +37,15 @@ export default defineConfig(({ command, mode }) => {
   });
   return {
   plugins,
+  define: {
+    __PHOENIX_ENDPOINTS__: JSON.stringify(endpoints),
+  },
   resolve: {
     alias: { "@": path.resolve(frontend, "src") },
   },
   server: {
-    host: "127.0.0.1",
-    port: 3000,
+    host: endpoints.host,
+    port: endpoints.dev_ui,
     strictPort: false,
     proxy: {
       "/api": {

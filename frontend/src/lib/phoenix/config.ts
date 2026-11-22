@@ -7,8 +7,10 @@
  * never be injected into or read by the browser bundle.
  */
 
-/** The Phoenix runtime's default listener, from `phoenix.toml.example`. */
-export const DEFAULT_PHOENIX_BASE_URL = "http://127.0.0.1:8181";
+import { phoenixBaseUrl } from "./endpoints";
+
+/** The Phoenix runtime's default listener, from the shared endpoint config. */
+export const DEFAULT_PHOENIX_BASE_URL = phoenixBaseUrl();
 
 /** Read server-side configuration only; VITE_* must never carry credentials. */
 function readEnv(key: string): string | undefined {

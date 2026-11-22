@@ -24,8 +24,6 @@ pub(crate) fn stop_marker() -> PathBuf {
     tray_dir().join("tray.stop")
 }
 
-const DEFAULT_UI_URL: &str = "http://127.0.0.1:3000";
-
 fn frontend_url() -> Result<String> {
     if let Ok(value) = std::env::var("PHOENIX_FRONTEND_URL") {
         let url =
@@ -36,12 +34,12 @@ fn frontend_url() -> Result<String> {
         return Ok(url.to_string());
     }
     if std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], 3000)),
+        &std::net::SocketAddr::from(([127, 0, 0, 1], phoenix_config::ports::dev_ui_port())),
         std::time::Duration::from_millis(200),
     )
     .is_ok()
     {
-        return Ok(DEFAULT_UI_URL.to_string());
+        return Ok(phoenix_config::ports::dev_ui_url());
     }
     Ok(format!("http://127.0.0.1:{}", server_port()))
 }
@@ -65,7 +63,7 @@ fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
 fn server_port() -> u16 {
     phoenix_config::Config::load()
         .map(|config| config.server.port)
-        .unwrap_or(8181)
+        .unwrap_or_else(phoenix_config::ports::phoenix_port)
 }
 
 pub fn run(options: Options) -> Result<i32> {
@@ -441,7 +439,7 @@ fn ensure_frontend(url: &str) -> Result<()> {
     if !matches!(address.host_str(), Some("127.0.0.1" | "localhost")) {
         return Ok(());
     }
-    let port = address.port_or_known_default().unwrap_or(3000);
+    let port = address.port_or_known_default().unwrap_or_else(phoenix_config::ports::dev_ui_port);
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         std::time::Duration::from_secs(1),

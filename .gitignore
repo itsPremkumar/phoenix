@@ -38,6 +38,7 @@ keys.toml
 phoenix.surrealdb/
 phoenix.surrealdb.v3_backup/
 backups/
+.endpoints.env
 *.pem
 *.key
 *.p12

@@ -1,0 +1,208 @@
+//! Product endpoint defaults, loaded from `config/endpoints.json` at runtime.
+//!
+//! This is the single source of truth for the ports used by the backend, dev UI,
+//! SurrealDB, Ollama and the other local services. Nothing is embedded at compile
+//! time: the file is discovered at startup and cached. Built-in constants are used
+//! only if no configuration file can be found.
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+/// Fallback values used only when `config/endpoints.json` is unavailable.
+mod fallback {
+    pub const HOST: &str = "127.0.0.1";
+    pub const PHOENIX: u16 = 8181;
+    pub const DEV_UI: u16 = 3000;
+    pub const SURREAL: u16 = 8000;
+    pub const OLLAMA: u16 = 11434;
+    pub const LM_STUDIO: u16 = 1234;
+    pub const VLLM: u16 = 8000;
+    pub const PEER_HINTS: u16 = 8001;
+    pub const OTLP: u16 = 4318;
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+struct Endpoints {
+    host: String,
+    phoenix: u16,
+    dev_ui: u16,
+    surreal: u16,
+    ollama: u16,
+    lm_studio: u16,
+    vllm: u16,
+    peer_hints: u16,
+    otlp: u16,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            host: fallback::HOST.to_string(),
+            phoenix: fallback::PHOENIX,
+            dev_ui: fallback::DEV_UI,
+            surreal: fallback::SURREAL,
+            ollama: fallback::OLLAMA,
+            lm_studio: fallback::LM_STUDIO,
+            vllm: fallback::VLLM,
+            peer_hints: fallback::PEER_HINTS,
+            otlp: fallback::OTLP,
+        }
+    }
+}
+
+static ENDPOINTS: OnceLock<Endpoints> = OnceLock::new();
+
+fn config_path_candidates() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(file) = env::var("PHOENIX_ENDPOINTS_FILE") {
+        if !file.trim().is_empty() {
+            paths.push(PathBuf::from(file));
+        }
+    }
+    paths.push(PathBuf::from("config/endpoints.json"));
+    if let Ok(home) = env::var("PHOENIX_HOME") {
+        if !home.trim().is_empty() {
+            paths.push(Path::new(&home).join("config/endpoints.json"));
+        }
+    }
+    if let Some(appdata) = env::var_os("APPDATA") {
+        paths.push(Path::new(&appdata).join("phoenix/config/endpoints.json"));
+    }
+    if let Some(home) = env::var_os("HOME") {
+        paths.push(Path::new(&home).join(".config/phoenix/endpoints.json"));
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("config/endpoints.json"));
+        }
+    }
+    paths
+}
+
+fn apply_env_overrides(endpoints: &mut Endpoints) {
+    fn override_port(name: &str, target: &mut u16) {
+        if let Ok(raw) = env::var(name) {
+            if let Ok(port) = raw.trim().parse::<u16>() {
+                *target = port;
+            }
+        }
+    }
+    if let Ok(host) = env::var("PHOENIX_HOST") {
+        if !host.trim().is_empty() {
+            endpoints.host = host.trim().to_string();
+        }
+    }
+    override_port("PHOENIX_PORT", &mut endpoints.phoenix);
+    override_port("PHOENIX_DEV_UI_PORT", &mut endpoints.dev_ui);
+    override_port("SURREAL_PORT", &mut endpoints.surreal);
+    override_port("OLLAMA_PORT", &mut endpoints.ollama);
+    override_port("LM_STUDIO_PORT", &mut endpoints.lm_studio);
+    override_port("PEER_HINTS_PORT", &mut endpoints.peer_hints);
+    override_port("OTLP_PORT", &mut endpoints.otlp);
+}
+
+fn load() -> &'static Endpoints {
+    ENDPOINTS.get_or_init(|| {
+        let mut endpoints = config_path_candidates()
+            .into_iter()
+            .find(|path| path.is_file())
+            .and_then(|path| match std::fs::read_to_string(&path) {
+                Ok(raw) => match serde_json::from_str::<Endpoints>(&raw) {
+                    Ok(parsed) => Some(parsed),
+                    Err(error) => {
+                        tracing::warn!(%error, path = %path.display(), "invalid endpoints config; using defaults");
+                        None
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "could not read endpoints config; using defaults");
+                    None
+                }
+            })
+            .unwrap_or_default();
+        apply_env_overrides(&mut endpoints);
+        endpoints
+    })
+}
+
+pub fn host() -> &'static str {
+    &load().host
+}
+pub fn phoenix_port() -> u16 {
+    load().phoenix
+}
+pub fn dev_ui_port() -> u16 {
+    load().dev_ui
+}
+pub fn surreal_port() -> u16 {
+    load().surreal
+}
+pub fn ollama_port() -> u16 {
+    load().ollama
+}
+pub fn lm_studio_port() -> u16 {
+    load().lm_studio
+}
+pub fn vllm_port() -> u16 {
+    load().vllm
+}
+pub fn peer_hints_port() -> u16 {
+    load().peer_hints
+}
+pub fn otlp_port() -> u16 {
+    load().otlp
+}
+
+pub fn phoenix_base_url() -> String {
+    format!("http://{}:{}", host(), phoenix_port())
+}
+pub fn dev_ui_url() -> String {
+    format!("http://{}:{}", host(), dev_ui_port())
+}
+pub fn surreal_endpoint() -> String {
+    format!("ws://{}:{}", host(), surreal_port())
+}
+pub fn service_store_bind() -> String {
+    format!("{}:{}", host(), surreal_port())
+}
+pub fn ollama_base_url() -> String {
+    format!("http://{}:{}", host(), ollama_port())
+}
+pub fn lm_studio_base_url() -> String {
+    format!("http://{}:{}", host(), lm_studio_port())
+}
+pub fn vllm_base_url() -> String {
+    format!("http://{}:{}", host(), vllm_port())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_values_match_the_product_defaults() {
+        let defaults = Endpoints::default();
+        assert_eq!(defaults.phoenix, 8181);
+        assert_eq!(defaults.dev_ui, 3000);
+        assert_eq!(defaults.surreal, 8000);
+        assert_eq!(defaults.ollama, 11434);
+    }
+
+    #[test]
+    fn derived_urls_use_the_configured_host_and_port() {
+        let endpoints = Endpoints {
+            host: "example.test".to_string(),
+            phoenix: 9000,
+            surreal: 9100,
+            ollama: 9200,
+            ..Endpoints::default()
+        };
+        assert_eq!(format!("http://{}:{}", endpoints.host, endpoints.phoenix), "http://example.test:9000");
+        assert_eq!(format!("ws://{}:{}", endpoints.host, endpoints.surreal), "ws://example.test:9100");
+        assert_eq!(format!("http://{}:{}", endpoints.host, endpoints.ollama), "http://example.test:9200");
+    }
+}

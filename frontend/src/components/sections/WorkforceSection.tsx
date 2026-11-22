@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { EmptyState, ErrorBox, Btn, Badge, Field, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { ollamaOriginUrl } from "@/lib/phoenix/endpoints";
 import { absoluteStamp, relTime } from "@/lib/time";
 import { listProjects } from "@/lib/projects";
 import {
@@ -465,7 +466,7 @@ function OversightTab() {
 function InsightsTab() {
   const digest = useAsync(() => fetchConsoleInsights(7), []);
   const advice = useAsync(() => fetchOpsAdvice(1), []);
-  const health = useAsync(() => localEndpointHealth("http://127.0.0.1:11434"), []);
+  const health = useAsync(() => localEndpointHealth(ollamaOriginUrl()), []);
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Panel title="Week digest" hint="Runs, models, activity, top skills.">

@@ -1,5 +1,7 @@
 "use client";
 
+import { endpoints, lmStudioBaseUrl, ollamaBaseUrl, vllmBaseUrl } from "@/lib/phoenix/endpoints";
+
 import React, { useEffect, useState } from "react";
 import {
   Settings,
@@ -137,7 +139,7 @@ export function SettingsSection({
   // Custom model state
   const [customModelId, setCustomModelId] = useState("");
   const [customDisplayName, setCustomDisplayName] = useState("");
-  const [customBaseUrl, setCustomBaseUrl] = useState("http://127.0.0.1:11434/v1");
+  const [customBaseUrl, setCustomBaseUrl] = useState(ollamaBaseUrl());
   const [customApiKey, setCustomApiKey] = useState("");
   const [savingCustom, setSavingCustom] = useState(false);
 
@@ -947,31 +949,31 @@ export function SettingsSection({
               <button
                 type="button"
                 onClick={() => {
-                  setCustomBaseUrl("http://127.0.0.1:11434/v1");
+                  setCustomBaseUrl(ollamaBaseUrl());
                   setCustomModelId("llama3.2");
                   setCustomDisplayName("Ollama LLaMA 3.2");
                   setCustomApiKey("ollama");
                 }}
                 className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-[11px]"
               >
-                🦙 Ollama (11434)
+                🦙 Ollama ({endpoints.ollama})
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setCustomBaseUrl("http://localhost:1234/v1");
+                  setCustomBaseUrl(lmStudioBaseUrl());
                   setCustomModelId("local-model");
                   setCustomDisplayName("LM Studio Local");
                   setCustomApiKey("lm-studio");
                 }}
                 className="px-2 py-0.5 rounded-md border border-border bg-muted/40 hover:bg-muted text-[11px]"
               >
-                🧪 LM Studio (1234)
+                🧪 LM Studio ({endpoints.lm_studio})
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setCustomBaseUrl("http://localhost:8000/v1");
+                  setCustomBaseUrl(vllmBaseUrl());
                   setCustomModelId("deepseek-r1");
                   setCustomDisplayName("vLLM DeepSeek R1");
                 }}
@@ -1014,7 +1016,7 @@ export function SettingsSection({
                   type="text"
                   value={customBaseUrl}
                   onChange={(e) => setCustomBaseUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:11434/v1"
+                  placeholder={ollamaBaseUrl()}
                   className="w-full text-xs bg-muted/50 border border-border/70 rounded-lg px-2.5 py-1.5 text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary"
                 />
               </div>
@@ -1043,7 +1045,7 @@ export function SettingsSection({
                       provider: "custom",
                       model_id: customModelId.trim(),
                       display_name: customDisplayName.trim() || customModelId.trim(),
-                      base_url: customBaseUrl.trim() || "http://127.0.0.1:11434/v1",
+                      base_url: customBaseUrl.trim() || ollamaBaseUrl(),
                       api_key: customApiKey.trim() || "ollama",
                     });
                     const targetId = customModelId.trim();

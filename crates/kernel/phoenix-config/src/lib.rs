@@ -10,6 +10,7 @@ use phoenix_mcp::McpServerConfig;
 use phoenix_plugin_sdk::{PluginActivation, PluginComposition};
 use phoenix_security::Secret;
 
+pub mod ports;
 pub mod profile;
 
 pub use profile::{
@@ -819,7 +820,7 @@ pub struct StoreServiceConfig {
 }
 
 fn default_service_store_bind() -> String {
-    "127.0.0.1:8000".to_string()
+    crate::ports::service_store_bind()
 }
 
 fn default_service_store_startup_seconds() -> u64 {
@@ -3060,10 +3061,10 @@ fn nested_object<'a>(
         .ok_or_else(|| llm_error(path, key, format!("`{key}` must be a mapping")))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ProviderPreset {
     kind: &'static str,
-    base_url: &'static str,
+    base_url: String,
     api_key_env: &'static str,
 }
 
@@ -3071,77 +3072,77 @@ fn provider_preset(name: &str) -> Option<ProviderPreset> {
     let preset = match name {
         "openrouter" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://openrouter.ai/api",
+            base_url: "https://openrouter.ai/api".to_string(),
             api_key_env: "OPENROUTER_API_KEY",
         },
         "openai" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.openai.com",
+            base_url: "https://api.openai.com".to_string(),
             api_key_env: "OPENAI_API_KEY",
         },
         "anthropic" => ProviderPreset {
             kind: "anthropic",
-            base_url: "https://api.anthropic.com",
+            base_url: "https://api.anthropic.com".to_string(),
             api_key_env: "ANTHROPIC_API_KEY",
         },
         "gemini" | "google" => ProviderPreset {
             kind: "gemini",
-            base_url: "https://generativelanguage.googleapis.com",
+            base_url: "https://generativelanguage.googleapis.com".to_string(),
             api_key_env: "GEMINI_API_KEY",
         },
         "ollama" => ProviderPreset {
             kind: "ollama",
-            base_url: "http://127.0.0.1:11434",
+            base_url: crate::ports::ollama_base_url(),
             api_key_env: "",
         },
         "lmstudio" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "http://127.0.0.1:1234",
+            base_url: crate::ports::lm_studio_base_url(),
             api_key_env: "",
         },
         "groq" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.groq.com/openai",
+            base_url: "https://api.groq.com/openai".to_string(),
             api_key_env: "GROQ_API_KEY",
         },
         "deepseek" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.deepseek.com",
+            base_url: "https://api.deepseek.com".to_string(),
             api_key_env: "DEEPSEEK_API_KEY",
         },
         "mistral" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.mistral.ai",
+            base_url: "https://api.mistral.ai".to_string(),
             api_key_env: "MISTRAL_API_KEY",
         },
         "together" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.together.xyz",
+            base_url: "https://api.together.xyz".to_string(),
             api_key_env: "TOGETHER_API_KEY",
         },
         "fireworks" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.fireworks.ai/inference",
+            base_url: "https://api.fireworks.ai/inference".to_string(),
             api_key_env: "FIREWORKS_API_KEY",
         },
         "xai" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.x.ai",
+            base_url: "https://api.x.ai".to_string(),
             api_key_env: "XAI_API_KEY",
         },
         "cerebras" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.cerebras.ai",
+            base_url: "https://api.cerebras.ai".to_string(),
             api_key_env: "CEREBRAS_API_KEY",
         },
         "perplexity" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "https://api.perplexity.ai",
+            base_url: "https://api.perplexity.ai".to_string(),
             api_key_env: "PERPLEXITY_API_KEY",
         },
         "openai_compatible" | "custom" => ProviderPreset {
             kind: "open_ai_compatible",
-            base_url: "",
+            base_url: "".to_string(),
             api_key_env: "",
         },
         _ => return None,
@@ -4276,10 +4277,10 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     Ok(())
 }
 pub const OLLAMA_ID: &str = "ollama";
-pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
+pub fn ollama_base_url() -> String { crate::ports::ollama_base_url() }
 pub const OLLAMA_DEFAULT_MODEL: &str = "gpt-oss:20b";
 pub const LMSTUDIO_ID: &str = "lmstudio";
-pub const LMSTUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
+pub fn lm_studio_base_url() -> String { crate::ports::lm_studio_base_url() }
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
@@ -4361,13 +4362,13 @@ impl Config {
         let (id, base_url, default_model, kind) = match provider {
             OLLAMA_ID => (
                 OLLAMA_ID,
-                OLLAMA_BASE_URL,
+                ollama_base_url(),
                 OLLAMA_DEFAULT_MODEL,
                 ProviderKind::Ollama,
             ),
             LMSTUDIO_ID => (
                 LMSTUDIO_ID,
-                LMSTUDIO_BASE_URL,
+                lm_studio_base_url(),
                 LMSTUDIO_DEFAULT_MODEL,
                 ProviderKind::OpenAiCompatible,
             ),
@@ -4435,7 +4436,7 @@ fn default_bind() -> String {
     "127.0.0.1".into()
 }
 fn default_port() -> u16 {
-    8181
+    crate::ports::phoenix_port()
 }
 fn default_max_in_flight_runs() -> usize {
     128
@@ -6430,7 +6431,7 @@ mod tests {
         config.providers.push(ProviderConfig {
             id: "test-local".into(),
             kind: ProviderKind::Ollama,
-            base_url: "http://127.0.0.1:11434".into(),
+            base_url: crate::ports::ollama_base_url(),
             ..ProviderConfig::default()
         });
         config

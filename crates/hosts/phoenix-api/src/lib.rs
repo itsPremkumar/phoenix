@@ -1197,7 +1197,7 @@ fn frontend_url() -> String {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
+        .unwrap_or_else(phoenix_config::ports::dev_ui_url)
 }
 
 fn frontend_directory() -> String {

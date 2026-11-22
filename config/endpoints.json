@@ -5,6 +5,7 @@
   "surreal": 8000,
   "ollama": 11434,
   "lm_studio": 1234,
+  "vllm": 8000,
   "peer_hints": 8001,
   "otlp": 4318
 }
