@@ -51,3 +51,23 @@ their crates (`phoenix-provider-types`, `phoenix-config`):
 Schema DDL (`DEFINE TABLE`, `DEFINE INDEX`, `DEFINE BUCKET`) likewise stays in
 the storage crates: it is migration logic, not data. Credentials and local
 overrides stay in gitignored `phoenix.toml` / `store.pass`.
+
+## Files ignored by the compiler (never built into Phoenix)
+
+These files have no `include_str!`, `include_dir!`, `include!`, or frontend
+`import` pointing at them. Cargo produces no crate target from them and they
+are not part of any build; `cargo build`, `cargo check`, and `cargo test` all
+leave them untouched.
+
+- `00*.surql` — applied at runtime by `import.ps1`, never compiled
+- `import.ps1`, `scripts/seed-completion-demo.ps1` — operator scripts
+- `mcp-tutorials/*.md` — documentation only
+- `brain-templates/runtime/*.md` — reference copies, no consumer
+- `brain-templates/shim/*`, `brain-templates/skills/*` — read only by the
+  experimental `phoenix-brain-agent` crate, which is in the workspace `exclude`
+  list and never compiled
+
+The remaining files in this folder (bundled skills, collaboration/context
+templates, blueprints, archetype catalogs, frontend demo data and catalogs)
+are embedded into the binary at compile time and are intentionally not in this
+ignore list.
