@@ -1,5 +1,4 @@
 import { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, AutonomousDetection, TodoItem } from "@/types/chat";
-import builtinFreeModels from "../../../seed/catalogs/free-models.json";
 
 /** Mirrors `sse-reducer.TODO_STATUSES` and the backend projection. */
 const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
@@ -553,7 +552,8 @@ export async function fetchThreadHistory(threadId: string): Promise<ChatMessage[
   return result.ok ? result.value : [];
 }
 
-export const BUILTIN_FREE_MODELS: AIModel[] = builtinFreeModels as AIModel[];
+// Free-model catalog is served by the runtime/DB, never embedded in the bundle.
+export const BUILTIN_FREE_MODELS: AIModel[] = [];
 
 export interface ProviderModelItem {
   id: string;

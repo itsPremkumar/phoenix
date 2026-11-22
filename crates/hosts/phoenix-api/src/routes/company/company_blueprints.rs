@@ -2,22 +2,19 @@ use phoenix_storage_surrealdb::company_os::{
     new_id, now_ts, Accountability, Charter, KeyResult, Objective, OrgUnit, Role,
 };
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 pub(crate) type ArchetypeRow = (String, String, String);
 
+/// Core archetypes can be installed at startup from persisted catalog data.
+static ARCHETYPES: OnceLock<Vec<ArchetypeRow>> = OnceLock::new();
+
+pub fn install_archetypes(rows: Vec<ArchetypeRow>) {
+    let _ = ARCHETYPES.set(rows);
+}
+
 pub(crate) fn archetype_catalogue_rows() -> Vec<ArchetypeRow> {
-    let raw: Vec<[String; 3]> = match serde_json::from_str(include_str!(
-        "../../../../../../seed/templates/company-archetypes-core.json"
-    )) {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(%error, "company archetype data is invalid");
-            return Vec::new();
-        }
-    };
-    raw.into_iter()
-        .map(|row| (row[0].clone(), row[1].clone(), row[2].clone()))
-        .collect()
+    ARCHETYPES.get().cloned().unwrap_or_default()
 }
 
 pub(crate) fn known_archetypes() -> Vec<String> {

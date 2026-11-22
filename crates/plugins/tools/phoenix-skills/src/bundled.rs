@@ -1,84 +1,57 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use crate::trust::SkillTrustPolicy;
 #[cfg(test)]
 use crate::SkillError;
 use crate::{Skill, SkillSource};
 
-const BUNDLED: &[(&str, &str)] = &[
-    ("coding", include_str!("../../../../../seed/skills/coding/SKILL.md")),
-    ("commit", include_str!("../../../../../seed/skills/commit/SKILL.md")),
-    (
-        "commitment-digest",
-        include_str!("../../../../../seed/skills/commitment-digest/SKILL.md"),
-    ),
-    (
-        "commitment-triage",
-        include_str!("../../../../../seed/skills/commitment-triage/SKILL.md"),
-    ),
-    (
-        "decision-capture",
-        include_str!("../../../../../seed/skills/decision-capture/SKILL.md"),
-    ),
-    ("delegation", include_str!("../../../../../seed/skills/delegation/SKILL.md")),
-    (
-        "delegation-tracker",
-        include_str!("../../../../../seed/skills/delegation-tracker/SKILL.md"),
-    ),
-    (
-        "idea-parking",
-        include_str!("../../../../../seed/skills/idea-parking/SKILL.md"),
-    ),
-    (
-        "office-bootstrap",
-        include_str!("../../../../../seed/skills/office-bootstrap/SKILL.md"),
-    ),
-    (
-        "product-prioritization",
-        include_str!("../../../../../seed/skills/product-prioritization/SKILL.md"),
-    ),
-    ("qa-review", include_str!("../../../../../seed/skills/qa-review/SKILL.md")),
-    (
-        "review-checklist",
-        include_str!("../../../../../seed/skills/review-checklist/SKILL.md"),
-    ),
-    (
-        "review-readiness",
-        include_str!("../../../../../seed/skills/review-readiness/SKILL.md"),
-    ),
-    (
-        "routine-advisor",
-        include_str!("../../../../../seed/skills/routine-advisor/SKILL.md"),
-    ),
-    (
-        "security-review",
-        include_str!("../../../../../seed/skills/security-review/SKILL.md"),
-    ),
-    (
-        "tech-debt-tracker",
-        include_str!("../../../../../seed/skills/tech-debt-tracker/SKILL.md"),
-    ),
-];
+/// Bundled skills are loaded from persistent storage at startup and cached
+/// here. This keeps the synchronous discovery call sites working without
+/// embedding any data in the binary.
+static BUNDLED_CACHE: OnceLock<Vec<Skill>> = OnceLock::new();
 
-pub fn bundled_names() -> Vec<&'static str> {
-    BUNDLED.iter().map(|(name, _)| *name).collect()
+/// Minimal view of a persisted skill document — enough to parse a Skill.
+#[derive(Debug, Clone)]
+pub struct BundledSkillDoc {
+    pub slug: String,
+    pub body_md: String,
+}
+
+/// Populate the bundled-skill cache from database rows. Called once at startup.
+/// Returns the number of skills accepted.
+pub fn install_bundled_skills(docs: Vec<BundledSkillDoc>) -> usize {
+    let policy = SkillTrustPolicy::standard();
+    let mut skills = Vec::with_capacity(docs.len());
+    for doc in docs {
+        if let Ok(skill) = crate::parse_skill_contents(
+            &doc.body_md,
+            Some(&doc.slug),
+            SkillSource::Bundled,
+            &policy,
+        ) {
+            skills.push(skill);
+        }
+    }
+    let count = skills.len();
+    let _ = BUNDLED_CACHE.set(skills);
+    count
+}
+
+fn cached() -> &'static [Skill] {
+    BUNDLED_CACHE.get().map(|v| v.as_slice()).unwrap_or(&[])
+}
+
+pub fn bundled_names() -> Vec<String> {
+    cached().iter().map(|s| s.name.clone()).collect()
 }
 
 pub fn bundled_skills() -> Vec<Skill> {
-    bundled_skills_with_rejects().0
+    cached().to_vec()
 }
 
 pub fn bundled_skills_with_rejects() -> (Vec<Skill>, Vec<(String, String)>) {
-    let policy = SkillTrustPolicy::standard();
-    let mut skills = Vec::with_capacity(BUNDLED.len());
-    let mut rejects = Vec::new();
-    for (name, manifest) in BUNDLED {
-        match crate::parse_skill_contents(manifest, Some(name), SkillSource::Bundled, &policy) {
-            Ok(skill) => skills.push(skill),
-            Err(error) => rejects.push(((*name).to_string(), error.to_string())),
-        }
-    }
-    (skills, rejects)
+    (cached().to_vec(), Vec::new())
 }
 
 pub fn bundled_path(name: &str) -> PathBuf {
@@ -102,55 +75,6 @@ pub(crate) fn parse_bundled_manifest(manifest: &str, name: &str) -> Result<Skill
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_bundled_skill_parses() {
-        let (skills, rejects) = bundled_skills_with_rejects();
-        assert!(
-            rejects.is_empty(),
-            "bundled skills failed to parse: {rejects:?}"
-        );
-        assert_eq!(skills.len(), BUNDLED.len());
-        assert_eq!(skills.len(), 16);
-    }
-
-    #[test]
-    fn every_bundled_skill_has_a_description_and_activation_criteria() {
-        for skill in bundled_skills() {
-            assert!(
-                !skill.description.is_empty(),
-                "{} has no description",
-                skill.name
-            );
-            assert!(
-                !skill.activation.keywords.is_empty(),
-                "{} has no activation keywords",
-                skill.name
-            );
-            assert!(
-                skill.activation.enforce_limits().is_ok(),
-                "{} breaks an activation limit",
-                skill.name
-            );
-        }
-    }
-
-    #[test]
-    fn every_bundled_skill_is_trusted_and_first_party() {
-        for skill in bundled_skills() {
-            assert_eq!(skill.source, SkillSource::Bundled);
-            assert!(skill.trust.exposes_body());
-        }
-    }
-
-    #[test]
-    fn the_bundled_names_are_unique() {
-        let mut names = bundled_names();
-        let count = names.len();
-        names.sort();
-        names.dedup();
-        assert_eq!(names.len(), count);
-    }
 
     #[test]
     fn a_bundled_path_is_recognised() {

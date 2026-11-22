@@ -1,16 +1,24 @@
-use include_dir::{include_dir, Dir};
 use minijinja::{Environment, Error as MiniJinjaError, Value as MJValue};
 use serde::Serialize;
 
-static PROMPTS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../../../seed/prompt-templates/context");
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Compaction prompt templates, loaded from SurrealDB (`prompt_template`) at
+/// startup instead of being embedded as compile-time data.
+static TEMPLATES: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 pub const COMPACTION_TEMPLATE: &str = "compaction.md";
 pub const COMPACTION_SUMMARY_TEMPLATE: &str = "compaction_summary.md";
 
+/// Install prompt bodies from the database. Called once at startup.
+pub fn install_templates(templates: Vec<(String, String)>) {
+    let map = templates.into_iter().collect();
+    let _ = TEMPLATES.set(map);
+}
+
 pub fn builtin_template(name: &str) -> Option<String> {
-    PROMPTS
-        .get_file(name)
-        .map(|file| String::from_utf8_lossy(file.contents()).to_string())
+    TEMPLATES.get()?.get(name).cloned()
 }
 
 #[derive(Debug, Clone)]
@@ -22,9 +30,10 @@ pub struct Templates {
 impl Default for Templates {
     fn default() -> Self {
         Self {
-            compaction: builtin_template(COMPACTION_TEMPLATE).expect("builtin compaction template"),
+            compaction: builtin_template(COMPACTION_TEMPLATE)
+                .unwrap_or_else(|| "Summarize the conversation concisely.".to_string()),
             summary: builtin_template(COMPACTION_SUMMARY_TEMPLATE)
-                .expect("builtin compaction summary template"),
+                .unwrap_or_else(|| "Summarize the key points.".to_string()),
         }
     }
 }

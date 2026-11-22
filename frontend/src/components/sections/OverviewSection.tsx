@@ -3,17 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Section, StatCard, Badge, Btn, ErrorBox } from "@/components/ui";
 import { fetchOverview, type OverviewSnapshot, type OverviewDomainId } from "@/lib/overview";
-import {
-  SAMPLE_AGENTS,
-  SAMPLE_BOTS,
-  SAMPLE_CHANNELS,
-  SAMPLE_FACTS,
-  SAMPLE_PROJECTS,
-  SAMPLE_RUNS,
-  SAMPLE_SCHEDULED,
-  SAMPLE_SKILLS,
-  SAMPLE_WORKFLOWS,
-} from "../../../../seed/frontend-demo/demo-data";
+
 import type { WorkspaceView } from "@/components/NavTabs";
 import { errMsg } from "@/lib/http";
 import {
@@ -93,35 +83,12 @@ const CARDS: AtlasCard[] = [
 
 const GROUPS = ["Talk & agents", "Projects & work", "Knowledge", "Platform"];
 
-function demoDomain(id: OverviewDomainId): { count: number; detail: string; preview: string[] } {
-  switch (id) {
-    case "bots":
-      return { count: SAMPLE_BOTS.length, detail: "2/3 active (sample)", preview: SAMPLE_BOTS.map((b) => b.display_name) };
-    case "projects":
-      return { count: SAMPLE_PROJECTS.length, detail: "2 active (sample)", preview: SAMPLE_PROJECTS.map((p) => p.name) };
-    case "workflows":
-      return { count: SAMPLE_WORKFLOWS.length, detail: "1 active, 1 paused (sample)", preview: SAMPLE_WORKFLOWS.map((w) => w.name) };
-    case "skills":
-      return { count: SAMPLE_SKILLS.length, detail: "2/3 enabled (sample)", preview: SAMPLE_SKILLS.map((s) => s.name) };
-    case "memory":
-      return { count: SAMPLE_FACTS.length, detail: `${SAMPLE_FACTS.length} facts (sample)`, preview: SAMPLE_FACTS.map((f) => f.content.slice(0, 48)) };
-    case "scheduled":
-      return { count: SAMPLE_SCHEDULED.length, detail: "1 active, 1 paused (sample)", preview: SAMPLE_SCHEDULED.map((t) => t.title) };
-    case "channels":
-      return { count: SAMPLE_CHANNELS.length, detail: "1/3 connected (sample)", preview: SAMPLE_CHANNELS.map((c) => c.name) };
-    case "agents":
-      return { count: SAMPLE_AGENTS.length, detail: "2 personas (sample)", preview: SAMPLE_AGENTS.map((a) => a.display_name) };
-    case "runs":
-      return { count: SAMPLE_RUNS.length, detail: "2 completed, 1 failed (sample)", preview: SAMPLE_RUNS.map((r) => r.thread_title) };
-  }
-}
 
 export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void }) {
   const [snapshot, setSnapshot] = useState<OverviewSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [demo, setDemo] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -131,12 +98,6 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
       setSnapshot(snap);
       // If everything failed, offer the labeled sample preview automatically —
       // but never silently: the banner names it as sample data.
-      if (snap.domains.every((d) => d.error !== null)) {
-        try {
-          const params = new URLSearchParams(window.location.search);
-          if (params.get("demo") === "1") setDemo(true);
-        } catch {}
-      }
     } catch (e) {
       setLoadError(errMsg(e));
     } finally {
@@ -145,10 +106,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
   };
 
   useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("demo") === "1") setDemo(true);
-    } catch {}
+
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -183,26 +141,16 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
       hint="One organized map of every agent, project, run, memory, skill and system surface. Counts are measured live; a dash means the server did not answer, never zero. Open any card for the full detail."
       actions={
         <>
-          {demo ? <Badge tone="amber">Sample data — backend unavailable</Badge> : snapshot ? <Badge tone={failedNames.length === 0 ? "green" : "amber"}>{failedNames.length === 0 ? "all live" : `${failedNames.length} unanswered`}</Badge> : null}
-          <Btn variant="ghost" onClick={() => setDemo((v) => !v)} title="Toggle clearly-labeled sample data for visual checks">
-            <Eye className="size-3.5" /> {demo ? "Hide sample" : "Preview sample"}
-          </Btn>
+          {snapshot ? <Badge tone={failedNames.length === 0 ? "green" : "amber"}>{failedNames.length === 0 ? "all live" : `${failedNames.length} unanswered`}</Badge> : null}
+
           <Btn variant="ghost" onClick={load} title="Re-read every subsystem">
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
         </>
       }
     >
-      {demo && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs">
-          <span className="font-semibold">Sample data preview.</span>{" "}
-          <span className="text-muted-foreground">
-            Every number below is an illustration for layout checks — not your workspace. Turn it off to see live Gateway state.
-          </span>
-        </div>
-      )}
-      {loadError && <ErrorBox message={loadError} onRetry={load} />}
-      {failedNames.length > 0 && !demo && (
+     {loadError && <ErrorBox message={loadError} onRetry={load} />}
+      {failedNames.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs text-muted-foreground">
           {failedNames.length} subsystem{failedNames.length === 1 ? "" : "s"} did not answer: {failedNames.join(", ")}. Those cards show the
           server&apos;s reason — the rest is live.
@@ -222,13 +170,13 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {[
-              { label: "Bots", v: demo ? demoDomain("bots").count : (byDomain.get("bots")?.count ?? null) },
-              { label: "Projects", v: demo ? demoDomain("projects").count : (byDomain.get("projects")?.count ?? null) },
-              { label: "Workflows", v: demo ? demoDomain("workflows").count : (byDomain.get("workflows")?.count ?? null) },
-              { label: "Skills", v: demo ? demoDomain("skills").count : (byDomain.get("skills")?.count ?? null) },
-              { label: "Agents", v: demo ? demoDomain("agents").count : (byDomain.get("agents")?.count ?? null) },
+              { label: "Bots", v: byDomain.get("bots")?.count ?? null },
+              { label: "Projects", v: byDomain.get("projects")?.count ?? null },
+              { label: "Workflows", v: byDomain.get("workflows")?.count ?? null },
+              { label: "Skills", v: byDomain.get("skills")?.count ?? null },
+              { label: "Agents", v: byDomain.get("agents")?.count ?? null },
             ].map((s) => (
-              <StatCard key={s.label} label={s.label} value={s.v === null ? "—" : s.v.toLocaleString()} sub={s.v === null && !demo ? "not reported" : demo ? "sample" : measured.length > 0 ? "live" : undefined} />
+              <StatCard key={s.label} label={s.label} value={s.v === null ? "—" : s.v.toLocaleString()} sub={s.v === null ? "not reported" : measured.length > 0 ? "live" : undefined} />
             ))}
           </div>
         )}
@@ -275,15 +223,15 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                 {cards.map((card) => {
                   const live = card.domain ? byDomain.get(card.domain) : undefined;
-                  const sample = card.domain && demo ? demoDomain(card.domain) : null;
-                  const count = sample ? sample.count : (live?.count ?? null);
-                  const detail = sample ? sample.detail : (live?.detail ?? null);
-                  const preview = sample ? sample.preview : (live?.preview ?? []);
-                  const error = !demo ? live?.error ?? null : null;
+                  
+                  const count = live?.count ?? null;
+                  const detail = live?.detail ?? null;
+                  const preview = live?.preview ?? [];
+                  const error = live?.error ?? null;
                   // A subsystem switched off in configuration answered; it just
                   // said "off". Rendering that as "Did not answer" would report
                   // a deliberate refusal as a broken read.
-                  const configuredOff = !demo ? live?.configuredOff ?? false : false;
+                  const configuredOff = live?.configuredOff ?? false;
                   return (
                     <article
                       key={card.view}
@@ -295,8 +243,8 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
                           <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="text-[13px] font-semibold leading-tight">{card.title}</h4>
                             {card.domain && (
-                              <Badge tone={error ? (configuredOff ? "gray" : "amber") : count === null ? "gray" : "blue"} title={error ?? detail ?? (demo ? "Sample count" : "Live count")}>
-                                {demo ? `${count} sample` : configuredOff ? "off by config" : count === null ? "— not reported" : `${count} live`}
+                              <Badge tone={error ? (configuredOff ? "gray" : "amber") : count === null ? "gray" : "blue"} title={error ?? detail ?? "Live count"}>
+                                {configuredOff ? "off by config" : count === null ? "â€” not reported" : `${count} live`}
                               </Badge>
                             )}
                           </div>

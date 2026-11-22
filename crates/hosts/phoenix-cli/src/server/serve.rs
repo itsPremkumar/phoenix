@@ -58,6 +58,26 @@ pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
     )
     .await;
+    // Bundled skills are stored as ordinary skill_doc records in SurrealDB and
+    // cached here at startup so the synchronous discovery call sites work.
+    if let Ok(skill_docs) = store
+        .repositories()
+        .unification
+        .list_skill_docs(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE, Some("bundled"), 200)
+        .await
+    {
+        let docs = skill_docs
+            .into_iter()
+            .map(|d| phoenix_skills::bundled::BundledSkillDoc {
+                slug: d.slug,
+                body_md: d.body_md,
+            })
+            .collect();
+        let count = phoenix_skills::bundled::install_bundled_skills(docs);
+        if count > 0 {
+            tracing::info!(count, "loaded bundled skills from SurrealDB");
+        }
+    }
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();

@@ -1,5 +1,4 @@
 import { get, send, pick } from "./http";
-import projectTemplates from "../../../seed/templates/project-templates.json";
 
 export interface Project {
   id: string;
@@ -671,7 +670,8 @@ export interface ProjectTemplate {
   collaboration: CollaborationPatch;
 }
 
-export const PROJECT_TEMPLATES: ProjectTemplate[] = projectTemplates as ProjectTemplate[];
+// Project templates are served by the runtime/DB, never embedded in the bundle.
+export const PROJECT_TEMPLATES: ProjectTemplate[] = [];
 
 /** Look a template up by id. An unknown id yields the blank template, never a crash. */
 export function getProjectTemplate(id: string): ProjectTemplate {

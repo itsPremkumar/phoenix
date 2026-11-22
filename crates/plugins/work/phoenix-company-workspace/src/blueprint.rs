@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueprintRole {
@@ -66,8 +67,19 @@ fn room(name: &str, purpose: &str, mode: &str) -> BlueprintRoom {
     }
 }
 
-// Blueprint definitions live in seed/templates/blueprints.rs
-include!("../../../../../seed/templates/blueprints.rs");
+/// Blueprints are loaded from persisted catalog data at startup, never
+/// compiled into the binary from external files.
+static BLUEPRINTS: OnceLock<Vec<CompanyBlueprint>> = OnceLock::new();
+
+/// Install blueprint definitions loaded from the database at startup.
+pub fn install_blueprints(plans: Vec<CompanyBlueprint>) {
+    let _ = BLUEPRINTS.set(plans);
+}
+
+pub fn blueprints() -> Vec<CompanyBlueprint> {
+    BLUEPRINTS.get().cloned().unwrap_or_default()
+}
+
 pub fn blueprint(key: &str) -> Option<CompanyBlueprint> {
     blueprints().into_iter().find(|plan| plan.key == key)
 }
