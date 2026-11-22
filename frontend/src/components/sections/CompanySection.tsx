@@ -44,6 +44,7 @@ import {
 import { Section, Btn, Badge, EmptyState, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { serverReason } from "@/lib/server-reasons";
 import * as api from "@/lib/company";
+import { listProjects, type Project } from "@/lib/projects";
 import { botDetailUrl } from "@/lib/workspace-view";
 import Link from "@/components/Link";
 import type { CompanySummary, Overview, TickRecord } from "@/lib/company";
@@ -978,13 +979,48 @@ function ProjectsPanel({
   const [pid, setPid] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsNote, setProjectsNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    void listProjects()
+      .then((rows) => {
+        setProjects(rows);
+        setProjectsNote(null);
+      })
+      .catch((error) => setProjectsNote(reasonOf(error)));
+  }, []);
+
+  const linked = new Set(data.company.projects.map((p) => p.project_id));
+  const available = projects.filter((p) => !linked.has(p.id));
 
   return (
     <div className="space-y-3">
       <Notice message="A company links to projects you already own. It never creates a second copy of one." />
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
-        <Field label="Existing project id">
-          <input value={pid} onChange={(e) => setPid(e.target.value)} placeholder="project id from the Projects view" className={inputCls} />
+        <Field
+          label="Existing project"
+          hint={
+            projectsNote
+              ? `Project list unavailable: ${projectsNote}`
+              : available.length === 0
+                ? "All projects are already linked, or there are none to link."
+                : "Pick a project you already own; the company never creates a copy."
+          }
+        >
+          <select
+            value={pid}
+            onChange={(e) => setPid(e.target.value)}
+            className={inputCls}
+            aria-label="Project to link to company"
+          >
+            <option value="">Choose a project…</option>
+            {available.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name} · {project.id}
+              </option>
+            ))}
+          </select>
         </Field>
         <Btn
           onClick={async () => {

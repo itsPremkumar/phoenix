@@ -5,6 +5,7 @@ import { Link2, Pencil, Plus, RefreshCw, Target, Trash2, UserRound, CheckCircle2
 
 import { Badge, Btn, ErrorBox, Field, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { listProjects, type Project } from "@/lib/projects";
 import {
   addGroupGoal,
   addGroupLink,
@@ -105,6 +106,8 @@ export function GroupProfilePanel(props: {
   const [editingLinks, setEditingLinks] = useState(false);
   const [editingGoals, setEditingGoals] = useState(false);
   const [linkingProject, setLinkingProject] = useState(false);
+  const [linkableProjects, setLinkableProjects] = useState<Project[]>([]);
+  const [projectsNote, setProjectsNote] = useState<string | null>(null);
   const [cloneFormOpen, setCloneFormOpen] = useState(false);
 
   const [linkDraft, setLinkDraft] = useState({ label: "", url: "", link_type: "custom" });
@@ -118,6 +121,15 @@ export function GroupProfilePanel(props: {
   const [projectLinkId, setProjectLinkId] = useState("");
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    void listProjects()
+      .then((rows) => {
+        setLinkableProjects(rows);
+        setProjectsNote(null);
+      })
+      .catch((error) => setProjectsNote(errMsg(error)));
+  }, []);
 
   const room = props.roomName;
 
@@ -713,13 +725,20 @@ export function GroupProfilePanel(props: {
           </div>
         ) : linkingProject ? (
           <div className="flex gap-2">
-            <input
+            <select
               value={projectLinkId}
               onChange={(e) => setProjectLinkId(e.target.value)}
-              placeholder="Project id"
-              aria-label="Project id to link"
+              aria-label="Project to link"
               className={inputCls}
-            />
+              title={projectsNote ?? "Choose an existing project to link"}
+            >
+              <option value="">Choose a project…</option>
+              {linkableProjects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name} · {project.id}
+                </option>
+              ))}
+            </select>
             <Btn variant="ghost" onClick={() => void onLinkProject()} disabled={!projectLinkId.trim() || busyKey === "project"}>
               Link
             </Btn>
