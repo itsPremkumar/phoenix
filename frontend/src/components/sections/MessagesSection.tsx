@@ -61,6 +61,7 @@ import {
   roomRoster,
   roomBreadcrumbs,
   createSubgroup,
+  moveGroup,
   listChildren,
   mergeGroups,
   setMemberExcluded,
@@ -71,6 +72,7 @@ import {
   type TreeNode,
 } from "@/lib/comm";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
+import { listCompanies, createGroup as createCompanyGroup, type CompanySummary } from "@/lib/company";
 import { updateGroupProfile } from "@/lib/groups-profile";
 import { botFaceDataUrl } from "@/lib/bot-face";
 import {
@@ -566,6 +568,13 @@ export function MessagesSection(props: {
   }, []);
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [newGroup, setNewGroup] = useState({ name: "", members: "" });
+  /** Company scope for the new group. Empty means an unscoped group. */
+  const [newGroupCompany, setNewGroupCompany] = useState("");
+  /** Existing group this new one should be nested under, if any. */
+  const [newGroupParent, setNewGroupParent] = useState("");
+  /** The real company portfolio; a failed read is shown, never faked as empty. */
+  const [groupCompanies, setGroupCompanies] = useState<CompanySummary[]>([]);
+  const [groupCompaniesNote, setGroupCompaniesNote] = useState<string | null>(null);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [newDm, setNewDm] = useState("");
   const [live, setLive] = useState(false);
@@ -918,6 +927,17 @@ export function MessagesSection(props: {
     void listRoomTemplates()
       .then((rows) => setTemplates(rows))
       .catch(() => setTemplates([]));
+  }, []);
+
+  // Companies for the new-group scope picker. A failed read is disclosed in
+  // the select's hint so an empty list is never mistaken for "no companies".
+  useEffect(() => {
+    void listCompanies()
+      .then((rows) => {
+        setGroupCompanies(rows);
+        setGroupCompaniesNote(null);
+      })
+      .catch((error) => setGroupCompaniesNote(errMsg(error)));
   }, []);
 
   // Durable read receipts: while the room is open and its transcript is
@@ -2042,6 +2062,48 @@ export function MessagesSection(props: {
                 ))}
               </select>
             </Field>
+            <Field
+              label="Company"
+              hint={
+                groupCompaniesNote
+                  ? `Company list unavailable: ${groupCompaniesNote}`
+                  : newGroupCompany
+                    ? "Company groups accept active employees of that company as members."
+                    : "Optional. Leave empty for an unscoped group."
+              }
+            >
+              <select
+                value={newGroupCompany}
+                onChange={(e) => setNewGroupCompany(e.target.value)}
+                className={inputCls}
+                aria-label="Company for new group"
+              >
+                <option value="">No company (unscoped)</option>
+                {groupCompanies.map((company) => (
+                  <option key={company.company_id} value={company.company_id}>
+                    {company.name || company.company_id} · {company.company_id}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Inside group"
+              hint="Optional. Nest this group under an existing one."
+            >
+              <select
+                value={newGroupParent}
+                onChange={(e) => setNewGroupParent(e.target.value)}
+                className={inputCls}
+                aria-label="Parent group for new group"
+              >
+                <option value="">Top level (no parent)</option>
+                {rooms.map((room) => (
+                  <option key={room.name} value={room.name}>
+                    {room.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Group name">
               <input
                 value={newGroup.name}
@@ -2066,31 +2128,52 @@ export function MessagesSection(props: {
               onClick={() => {
                 if (!newGroup.name.trim() || creatingRoom) return;
                 setCreatingRoom(true);
+                const name = newGroup.name.trim();
+                const parent = newGroupParent.trim();
                 const members = newGroup.members
                   .split(",")
                   .map((m) => m.trim())
                   .filter(Boolean);
                 const done = () => {
                   setNewGroup({ name: "", members: "" });
+                  setNewGroupCompany("");
+                  setNewGroupParent("");
+                  setCreateTemplate("none");
                   setShowNewGroup(false);
                   load();
                 };
-                const finish = () => setCreatingRoom(false);
-                if (createTemplate !== "none") {
-                  createRoomFromTemplate({
-                    template: createTemplate,
-                    name: newGroup.name.trim(),
-                    ...(members.length ? { members } : {}),
-                  })
-                    .then(done)
-                    .catch((e) => setError(errMsg(e)))
-                    .finally(finish);
-                } else {
-                  createRoom(newGroup.name.trim(), members)
-                    .then(done)
-                    .catch((e) => setError(errMsg(e)))
-                    .finally(finish);
-                }
+                // Nesting is a separate step so every creation path supports it,
+                // including company-scoped groups and template-provisioned rooms.
+                const nest = async (createdName: string) => {
+                  if (!parent) return;
+                  try {
+                    await moveGroup(createdName, parent);
+                  } catch (e) {
+                    setError(`The group was created but could not be nested: ${errMsg(e)}`);
+                  }
+                };
+                const create = async () => {
+                  if (newGroupCompany) {
+                    const result = await createCompanyGroup(newGroupCompany, { name, members });
+                    const row = result?.result as Record<string, unknown> | undefined;
+                    const created = typeof row?.name === "string" && row.name ? row.name : name;
+                    await nest(created);
+                  } else if (createTemplate !== "none") {
+                    await createRoomFromTemplate({
+                      template: createTemplate,
+                      name,
+                      ...(members.length ? { members } : {}),
+                    });
+                    await nest(name);
+                  } else {
+                    await createRoom(name, members);
+                    await nest(name);
+                  }
+                };
+                create()
+                  .then(done)
+                  .catch((e) => setError(errMsg(e)))
+                  .finally(() => setCreatingRoom(false));
               }}
               disabled={!newGroup.name.trim() || creatingRoom}
             >

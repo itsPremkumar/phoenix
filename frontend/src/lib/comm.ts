@@ -544,10 +544,11 @@ export async function setRoomPolicy(
   await send(`/groups/${encodeURIComponent(name)}/policy`, "PATCH", body);
 }
 
-export async function moveGroup(name: string, parents: string[], authorityParent?: string | null): Promise<void> {
+export async function moveGroup(name: string, parent: string | null): Promise<void> {
+  // The route reads a single `parent` group name. The old `parents` array was
+  // silently ignored, so a move left the group where it was.
   await send(`/groups/${encodeURIComponent(name)}/move`, "POST", {
-    parents,
-    ...(authorityParent ? { authority_parent: authorityParent } : {}),
+    parent: parent && parent.trim() ? parent.trim() : null,
   });
 }
 
