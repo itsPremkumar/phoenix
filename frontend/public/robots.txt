@@ -43,4 +43,4 @@ Allow: /
 Crawl-delay: 10
 
 # Sitemap
-Sitemap: https://alpha.itsPremkumar.com/sitemap.xml
+Sitemap: https://phoenix.itsPremkumar.com/sitemap.xml

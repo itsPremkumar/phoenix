@@ -8,13 +8,13 @@ bind = "127.0.0.1"
 port = 8181
 
 [database]
-url = "C:/Users/PREM KUMAR/Videos/phoenix/phoenix.db"
+url = "phoenix.db"
 engine = "surreal"
 
 [database.surreal]
 namespace = "phoenix"
 database = "phoenix"
-path = "C:/Users/PREM KUMAR/Videos/phoenix/phoenix.surrealdb"
+path = "phoenix.surrealdb"
 
 [security]
 workspace_roots = []

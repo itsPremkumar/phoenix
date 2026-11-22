@@ -43,8 +43,6 @@ type Props = {
   disabled?: boolean;
 };
 
-const STORAGE_KEY = "alpha_swarm_mode";
-
 export function SwarmModeControl({
   enabled,
   mode,

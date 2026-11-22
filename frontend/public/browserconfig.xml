@@ -9,7 +9,7 @@
       <TileColor>#091E42</TileColor>
     </tile>
     <notification>
-      <polling-uri src="https://alpha.itsPremkumar.com/api/notifications/poll"/>
+      <polling-uri src="https://phoenix.itsPremkumar.com/api/notifications/poll"/>
       <frequency>30</frequency>
       <cycle>1</cycle>
     </notification>

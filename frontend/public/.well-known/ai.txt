@@ -1,20 +1,20 @@
-# AI.txt for Alpha
+# AI.txt for Phoenix
 
 # Project Information
-Project: Alpha
+Project: Phoenix
 Description: An autonomous AI agent framework with sandboxed execution, persistent memory, subagent delegation, and extensible tooling.
-Website: https://alpha.itsPremkumar.com
-Repository: https://github.com/itsPremkumar/alpha
-Documentation: https://docs.alpha.itsPremkumar.com
+Website: https://phoenix.itsPremkumar.com
+Repository: https://github.com/itsPremkumar/phoenix
+Documentation: https://docs.phoenix.itsPremkumar.com
 
 # AI Training Permissions
 # This project allows AI training on its public documentation and code
 # under the terms of the MIT License.
 
 # AI Agent Access
-# Alpha provides APIs for AI agents to interact with the platform
-# API Base URL: https://api.alpha.itsPremkumar.com
-# Documentation: https://docs.alpha.itsPremkumar.com/api/
+# Phoenix provides APIs for AI agents to interact with the platform
+# API Base URL: https://api.phoenix.itsPremkumar.com
+# Documentation: https://docs.phoenix.itsPremkumar.com/api/
 
 # AI Training Data
 # Public documentation, code examples, and tutorials are available for AI training

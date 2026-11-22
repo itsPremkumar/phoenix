@@ -1,12 +1,12 @@
 /**
- * Sitemap generation script for Alpha frontend
+ * Sitemap generation script for Phoenix frontend
  * Generates sitemap.xml for SEO
  */
 
 import fs from 'fs';
 import path from 'path';
 
-const BASE_URL = 'https://alpha.itsPremkumar.com';
+const BASE_URL = 'https://phoenix.itsPremkumar.com';
 
 const routes = [
   { path: '/', changefreq: 'weekly', priority: 1.0 },
