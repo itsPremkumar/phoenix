@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Building2, Loader2 } from "lucide-react";
 import { createProject, type Project } from "@/lib/projects";
+import { listCompanies, type CompanySummary } from "@/lib/company";
 import { errMsg } from "@/lib/http";
 import { Btn, ErrorBox, Field, inputCls } from "@/components/ui";
 import { FolderPicker } from "@/components/sections/FolderPicker";
@@ -33,9 +34,35 @@ export function NewProjectDialog(props: {
   const [folder, setFolder] = useState("");
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [companyId, setCompanyId] = useState("");
+  const [companies, setCompanies] = useState<CompanySummary[]>([]);
+  const [companyListState, setCompanyListState] = useState<"loading" | "ok" | "error">("loading");
+  const [companyListError, setCompanyListError] = useState<string | null>(null);
   const [attachBot, setAttachBot] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Read the real company portfolio so the operator picks an existing scope
+  // instead of typing an id that may not exist. A failed read is shown as a
+  // failed read — it never silently becomes "there are no companies".
+  useEffect(() => {
+    let active = true;
+    setCompanyListState("loading");
+    setCompanyListError(null);
+    listCompanies()
+      .then((rows) => {
+        if (!active) return;
+        setCompanies(rows);
+        setCompanyListState("ok");
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setCompanyListError(errMsg(err));
+        setCompanyListState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const trimmed = name.trim();
   // The server requires a non-empty name of at most 128 characters, so a
@@ -126,13 +153,38 @@ export function NewProjectDialog(props: {
               />
             )}
           </Field>
-          <Field label="Company ID" hint="Optional company scope.">
-            <input
+          <Field
+            label="Company"
+            hint={
+              companyListState === "loading"
+                ? "Loading the company list…"
+                : companyListState === "error"
+                  ? `Company list unavailable: ${companyListError ?? "unknown error"}. You can still create a standalone project.`
+                  : companies.length === 0
+                    ? "No companies yet. Leave empty for a standalone project."
+                    : "Optional company scope. Leave empty for a standalone project."
+            }
+          >
+            <select
               value={companyId}
               onChange={(event) => setCompanyId(event.target.value)}
               className={inputCls}
-              placeholder="northwind-robotics"
-            />
+              disabled={companyListState !== "ok"}
+              aria-label="Company"
+            >
+              <option value="">No company (standalone)</option>
+              {companyListState === "ok" &&
+                companies.map((company) => (
+                  <option key={company.company_id} value={company.company_id}>
+                    {company.name || company.company_id} · {company.company_id}
+                  </option>
+                ))}
+              {/* Keep a selection that is no longer in the list visible instead
+                  of silently dropping it from the control. */}
+              {companyId && !companies.some((c) => c.company_id === companyId) && (
+                <option value={companyId}>{companyId} (not in list)</option>
+              )}
+            </select>
           </Field>
         </div>
 

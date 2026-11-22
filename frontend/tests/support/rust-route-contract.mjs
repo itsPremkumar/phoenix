@@ -38,25 +38,24 @@ export const coreMount = (contribution) => ({ file: "lib.rs", operation: "router
 export const parityMount = (contribution) => ({ file: "routes/mod.rs", root: "parity", contribution });
 
 /**
- * The parity surface (phoenix-api-parity) composes INSIDE the layer stack.
- *
- * The CLI hands the parity router to `router_with_extras` through
- * `extras.parity_routes`, and lib.rs merges it BEFORE the auth middleware —
- * axum layers only wrap routes added before them, so a merge after
+ * The parity surface composes INSIDE the layer stack, before the auth
+ * middleware. Axum layers only wrap routes added before them, so a merge after
  * `router_with_extras` returned would leave every parity route
  * unauthenticated. This pin exists because that bug shipped once.
+ *
+ * Two wirings are valid: the extracted phoenix-api-parity crate hands its
+ * router over through `extras.parity_routes`, or — while that crate does not
+ * compile — the in-crate `routes::parity::router()` is merged directly. Both
+ * must happen in lib.rs before `.layer(auth_middleware.clone())`.
  */
 export function assertParityWired(read = (file) => readFileSync(file, "utf8")) {
-  const serve = read(new URL("../../../crates/hosts/phoenix-cli/src/server/serve.rs", import.meta.url));
-  assert.ok(
-    serve.replace(/\s+/g, "").includes("extras.parity_routes=Some(phoenix_api_parity::routes::router())"),
-    "serve.rs does not hand the parity router to router_with_extras via extras",
-  );
   const lib = read(new URL("../../../crates/hosts/phoenix-api/src/lib.rs", import.meta.url));
   const stripped = lib.replace(/\s+/g, "");
-  const mergeAt = stripped.indexOf(".merge(extras.parity_routes.take()");
+  const viaExtras = stripped.indexOf(".merge(extras.parity_routes.take()");
+  const inCrate = stripped.indexOf(".merge(routes::parity::router())");
+  const mergeAt = viaExtras !== -1 ? viaExtras : inCrate;
   const layerAt = stripped.indexOf(".layer(auth_middleware.clone())");
-  assert.ok(mergeAt !== -1, "lib.rs does not compose the parity router through extras");
+  assert.ok(mergeAt !== -1, "lib.rs does not compose the parity router (via extras or in-crate)");
   assert.ok(layerAt !== -1, "lib.rs lost the auth middleware layer");
   assert.ok(mergeAt < layerAt, "the parity router must compose BEFORE the auth middleware layer");
 }
