@@ -23,7 +23,7 @@ pub mod files {
 
     fn embedded_content(rel_path: &str) -> &'static str {
         match rel_path {
-            "plan-json-spec.md" => include_str!("../docs/reference/plans/plan-json-spec.md"),
+            "plan-json-spec.md" => include_str!("../../../../docs/plan-json-spec.md"),
             "coding-plans/python-fast.json" => {
                 include_str!("../docs/reference/plans/coding-plans/python-fast.json")
             }

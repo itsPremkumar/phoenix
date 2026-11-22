@@ -19,6 +19,10 @@ the database contains.
 | `005_projects.surql` | 2 seed projects and crew (`phoenix_project`, `phoenix_project_crew`) |
 | `006_kanban_cards.surql` | 4 starter kanban cards (`task`) |
 | `007_company.surql` | starter company (`phoenix_company_document`) |
+| `templates/blueprints.rs` | company blueprint definitions (loaded by `phoenix-company-workspace`) |
+| `templates/*.json` | archetype and project-template catalogs |
+| `catalogs/free-models.json` | frontend free-model fallback catalog |
+| `frontend-demo/demo-data.ts` | sample entities for the gated Overview preview |
 | `import.ps1` | applies every `.surql` in filename order to the running DB |
 
 Every statement is an `UPSERT` with a stable record id, so applying the files
