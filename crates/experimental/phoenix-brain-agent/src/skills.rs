@@ -4,35 +4,35 @@ use std::sync::OnceLock;
 const BUILTIN_SKILLS: &[(&str, &str)] = &[
     (
         "cost-estimate",
-        include_str!("../docs/reference/templates/skills/cost-estimate/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/cost-estimate/SKILL.md"),
     ),
     (
         "security-audit",
-        include_str!("../docs/reference/templates/skills/security-audit/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/security-audit/SKILL.md"),
     ),
     (
         "repo-audit",
-        include_str!("../docs/reference/templates/skills/repo-audit/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/repo-audit/SKILL.md"),
     ),
     (
         "browser-cdp",
-        include_str!("../docs/reference/templates/skills/browser-cdp/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/browser-cdp/SKILL.md"),
     ),
     (
         "a2a-gateway",
-        include_str!("../docs/reference/templates/skills/a2a-gateway/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/a2a-gateway/SKILL.md"),
     ),
     (
         "dynamic-tools",
-        include_str!("../docs/reference/templates/skills/dynamic-tools/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/dynamic-tools/SKILL.md"),
     ),
     (
         "github",
-        include_str!("../docs/reference/templates/skills/github/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/github/SKILL.md"),
     ),
     (
         "multi-agent",
-        include_str!("../docs/reference/templates/skills/multi-agent/SKILL.md"),
+        include_str!("../../../../seed/brain-templates/skills/multi-agent/SKILL.md"),
     ),
 ];
 

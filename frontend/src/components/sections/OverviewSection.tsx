@@ -13,7 +13,7 @@ import {
   SAMPLE_SCHEDULED,
   SAMPLE_SKILLS,
   SAMPLE_WORKFLOWS,
-} from "@/lib/demo-data";
+} from "../../../../seed/frontend-demo/demo-data";
 import type { WorkspaceView } from "@/components/NavTabs";
 import { errMsg } from "@/lib/http";
 import {

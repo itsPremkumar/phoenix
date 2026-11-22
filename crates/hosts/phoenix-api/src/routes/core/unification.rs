@@ -556,105 +556,105 @@ pub async fn seed_phase2_defaults(
         (
             "coding",
             "Bundled coding skill",
-            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/coding/SKILL.md"),
+            include_str!("../../../../../../seed/skills/coding/SKILL.md"),
         ),
         (
             "commit",
             "Bundled commit skill",
-            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/commit/SKILL.md"),
+            include_str!("../../../../../../seed/skills/commit/SKILL.md"),
         ),
         (
             "commitment-digest",
             "Bundled commitment-digest skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/commitment-digest/SKILL.md"
+                "../../../../../../seed/skills/commitment-digest/SKILL.md"
             ),
         ),
         (
             "commitment-triage",
             "Bundled commitment-triage skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/commitment-triage/SKILL.md"
+                "../../../../../../seed/skills/commitment-triage/SKILL.md"
             ),
         ),
         (
             "decision-capture",
             "Bundled decision-capture skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/decision-capture/SKILL.md"
+                "../../../../../../seed/skills/decision-capture/SKILL.md"
             ),
         ),
         (
             "delegation",
             "Bundled delegation skill",
-            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/delegation/SKILL.md"),
+            include_str!("../../../../../../seed/skills/delegation/SKILL.md"),
         ),
         (
             "delegation-tracker",
             "Bundled delegation-tracker skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/delegation-tracker/SKILL.md"
+                "../../../../../../seed/skills/delegation-tracker/SKILL.md"
             ),
         ),
         (
             "idea-parking",
             "Bundled idea-parking skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/idea-parking/SKILL.md"
+                "../../../../../../seed/skills/idea-parking/SKILL.md"
             ),
         ),
         (
             "office-bootstrap",
             "Bundled office-bootstrap skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/office-bootstrap/SKILL.md"
+                "../../../../../../seed/skills/office-bootstrap/SKILL.md"
             ),
         ),
         (
             "product-prioritization",
             "Bundled product-prioritization skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/product-prioritization/SKILL.md"
+                "../../../../../../seed/skills/product-prioritization/SKILL.md"
             ),
         ),
         (
             "qa-review",
             "Bundled QA review skill",
-            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/qa-review/SKILL.md"),
+            include_str!("../../../../../../seed/skills/qa-review/SKILL.md"),
         ),
         (
             "review-checklist",
             "Bundled review-checklist skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/review-checklist/SKILL.md"
+                "../../../../../../seed/skills/review-checklist/SKILL.md"
             ),
         ),
         (
             "review-readiness",
             "Bundled review-readiness skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/review-readiness/SKILL.md"
+                "../../../../../../seed/skills/review-readiness/SKILL.md"
             ),
         ),
         (
             "routine-advisor",
             "Bundled routine-advisor skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/routine-advisor/SKILL.md"
+                "../../../../../../seed/skills/routine-advisor/SKILL.md"
             ),
         ),
         (
             "security-review",
             "Bundled security-review skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/security-review/SKILL.md"
+                "../../../../../../seed/skills/security-review/SKILL.md"
             ),
         ),
         (
             "tech-debt-tracker",
             "Bundled tech-debt-tracker skill",
             include_str!(
-                "../../../../../plugins/tools/phoenix-skills/bundled/tech-debt-tracker/SKILL.md"
+                "../../../../../../seed/skills/tech-debt-tracker/SKILL.md"
             ),
         ),
     ];
@@ -673,28 +673,28 @@ pub async fn seed_phase2_defaults(
             "collaboration",
             "plan",
             include_str!(
-                "../../../../../platform/utilities/phoenix-collaboration-mode-templates/templates/plan.md"
+                "../../../../../../seed/prompt-templates/collaboration/plan.md"
             ),
         ),
         (
             "collaboration",
             "default",
             include_str!(
-                "../../../../../platform/utilities/phoenix-collaboration-mode-templates/templates/default.md"
+                "../../../../../../seed/prompt-templates/collaboration/default.md"
             ),
         ),
         (
             "context",
             "compaction",
             include_str!(
-                "../../../../../plugins/agents/phoenix-context-management/src/prompts/compaction.md"
+                "../../../../../../seed/prompt-templates/context/compaction.md"
             ),
         ),
         (
             "context",
             "compaction_summary",
             include_str!(
-                "../../../../../plugins/agents/phoenix-context-management/src/prompts/compaction_summary.md"
+                "../../../../../../seed/prompt-templates/context/compaction_summary.md"
             ),
         ),
     ];

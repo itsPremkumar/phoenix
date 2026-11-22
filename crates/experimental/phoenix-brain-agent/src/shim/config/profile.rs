@@ -248,39 +248,39 @@ pub(crate) fn seed_brain_templates(profile_dir: &Path) {
     const TEMPLATES: &[(&str, &str)] = &[
         (
             "SOUL.md",
-            include_str!("../docs/reference/templates/SOUL.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/SOUL.md"),
         ),
         (
             "USER.md",
-            include_str!("../docs/reference/templates/USER.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/USER.md"),
         ),
         (
             "AGENTS.md",
-            include_str!("../docs/reference/templates/AGENTS.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/AGENTS.md"),
         ),
         (
             "TOOLS.md",
-            include_str!("../docs/reference/templates/TOOLS.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/TOOLS.md"),
         ),
         (
             "MEMORY.md",
-            include_str!("../docs/reference/templates/MEMORY.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/MEMORY.md"),
         ),
         (
             "CODE.md",
-            include_str!("../docs/reference/templates/CODE.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/CODE.md"),
         ),
         (
             "SECURITY.md",
-            include_str!("../docs/reference/templates/SECURITY.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/SECURITY.md"),
         ),
         (
             "BOOT.md",
-            include_str!("../docs/reference/templates/BOOT.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/BOOT.md"),
         ),
         (
             "HEARTBEAT.md",
-            include_str!("../docs/reference/templates/HEARTBEAT.md"),
+            include_str!("../../../../../../seed/brain-templates/shim/HEARTBEAT.md"),
         ),
     ];
 
@@ -308,7 +308,7 @@ pub(crate) fn seed_brain_templates(profile_dir: &Path) {
             );
         } else if let Err(e) = fs::write(
             &verify_path,
-            include_str!("../docs/reference/templates/brain_verify.toml"),
+            include_str!("../../../../../../seed/brain-templates/shim/brain_verify.toml"),
         ) {
             tracing::warn!(
                 "seed_brain_templates: failed to seed {}: {e}",
@@ -326,7 +326,7 @@ pub(crate) fn seed_brain_templates(profile_dir: &Path) {
             );
         } else if let Err(e) = fs::write(
             &ralph_path,
-            include_str!("../docs/reference/templates/ralph_loop.toml"),
+            include_str!("../../../../../../seed/brain-templates/shim/ralph_loop.toml"),
         ) {
             tracing::warn!(
                 "seed_brain_templates: failed to seed {}: {e}",
