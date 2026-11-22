@@ -119,6 +119,13 @@ export function CompanySection(props: {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("overview");
   const [directory, setDirectory] = useState<"workspaces" | "company-os">("workspaces");
+  // The two registries are independent: Company OS is the canonical one used
+  // by projects and the New Project picker, while the workspaces plugin keeps
+  // its own alpha directory. If the workspaces registry is empty and the
+  // canonical one has companies, open the populated directory automatically —
+  // but never override a directory the operator chose by hand.
+  const [directoryChosen, setDirectoryChosen] = useState(false);
+  const [workspaceRegistryEmpty, setWorkspaceRegistryEmpty] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   /**
    * Why the last company request was not applied, or null.
@@ -146,6 +153,18 @@ export function CompanySection(props: {
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  // An empty workspaces registry is not an empty company portfolio. When the
+  // canonical registry has rows, fall back to it so the operator sees the real
+  // companies instead of a false "No companies yet" empty state.
+  const onWorkspaceCompaniesLoaded = useCallback((count: number) => {
+    setWorkspaceRegistryEmpty(count === 0);
+  }, []);
+
+  useEffect(() => {
+    if (directoryChosen || !workspaceRegistryEmpty) return;
+    if (companies.length > 0) setDirectory("company-os");
+  }, [companies.length, directoryChosen, workspaceRegistryEmpty]);
 
   /**
    * Select the company another surface asked for, then acknowledge it.
@@ -187,7 +206,7 @@ export function CompanySection(props: {
         title="Companies"
         hint="Company workspaces with bots, projects, kanban boards, group rooms and direct chats."
         actions={
-          <Btn variant="ghost" onClick={() => setDirectory("company-os")}>
+          <Btn variant="ghost" onClick={() => { setDirectoryChosen(true); setDirectory("company-os"); }}>
             Company OS
           </Btn>
         }
@@ -196,6 +215,7 @@ export function CompanySection(props: {
           openCompanyRequest={props.openCompanyRequest}
           onOpenCompanyRequestHandled={props.onOpenCompanyRequestHandled}
           onNavigate={props.onOpenCompanyWorkspace}
+          onCompaniesLoaded={onWorkspaceCompaniesLoaded}
         />
       </Section>
     );
@@ -217,7 +237,7 @@ export function CompanySection(props: {
       hint="Autonomous organizations with their own charter, workforce, projects, board and perpetual loop."
       actions={
         <>
-          <Btn variant="ghost" onClick={() => setDirectory("workspaces")}>
+          <Btn variant="ghost" onClick={() => { setDirectoryChosen(true); setDirectory("workspaces"); }}>
             Company workspaces
           </Btn>
           <Btn variant="ghost" onClick={loadList}>

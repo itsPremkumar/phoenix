@@ -62,11 +62,14 @@ export function CompanyWorkspacePanel({
   openCompanyRequest,
   onOpenCompanyRequestHandled,
   onNavigate,
+  onCompaniesLoaded,
 }: {
   api?: WorkspaceApi;
   openCompanyRequest?: CompanyWorkspaceOpenRequest | null;
   onOpenCompanyRequestHandled?: () => void;
   onNavigate?: (request: CompanyWorkspaceNavigationRequest) => void;
+  /** Reports this registry's own count so the parent can pick a populated directory. */
+  onCompaniesLoaded?: (count: number) => void;
 }) {
   const client = useMemo(() => api ?? createWorkspaceApi(), [api]);
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
@@ -98,6 +101,7 @@ export function CompanyWorkspacePanel({
     try {
       const rows = await client.listCompanies();
       setCompanies(rows);
+      onCompaniesLoaded?.(rows.length);
       setError(null);
       return rows;
     } catch (failure) {
@@ -107,7 +111,7 @@ export function CompanyWorkspacePanel({
       setBusy(false);
       setCompaniesLoaded(true);
     }
-  }, [client]);
+  }, [client, onCompaniesLoaded]);
 
   useEffect(() => {
     void refresh();
