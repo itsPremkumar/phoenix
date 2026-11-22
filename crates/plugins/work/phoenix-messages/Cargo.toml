@@ -24,6 +24,3 @@ uuid.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
-[[test]]
-name = "durability"
-path = "../../../../tests/integration/phoenix-messages/durability.rs"

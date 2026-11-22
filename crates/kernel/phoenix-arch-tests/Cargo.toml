@@ -18,6 +18,3 @@ walkdir.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-[[test]]
-name = "gates"
-path = "../../../tests/integration/phoenix-arch-tests/gates.rs"

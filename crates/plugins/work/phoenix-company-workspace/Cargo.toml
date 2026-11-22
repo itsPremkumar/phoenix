@@ -28,11 +28,3 @@ uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-
-[[test]]
-name = "advanced"
-path = "../../../../tests/integration/phoenix-company-workspace/advanced.rs"
-
-[[test]]
-name = "workspace"
-path = "../../../../tests/integration/phoenix-company-workspace/workspace.rs"

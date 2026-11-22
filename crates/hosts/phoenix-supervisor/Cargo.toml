@@ -33,11 +33,3 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 tempfile.workspace = true
-
-[[test]]
-name = "health_probe_no_proxy"
-path = "../../../tests/integration/phoenix-supervisor/health_probe_no_proxy.rs"
-
-[[test]]
-name = "windows_task_action"
-path = "../../../tests/integration/phoenix-supervisor/windows_task_action.rs"

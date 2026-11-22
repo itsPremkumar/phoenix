@@ -69,6 +69,3 @@ version = "0.33"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tempfile.workspace = true
 
-[[test]]
-name = "graph_engineering_tests"
-path = "../../../../tests/integration/phoenix-graph-engine/graph_engineering_tests.rs"

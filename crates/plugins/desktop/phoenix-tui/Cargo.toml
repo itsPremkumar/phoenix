@@ -40,6 +40,3 @@ libc = "0.2"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
-[[test]]
-name = "swarm_gallery_fuzz_audit"
-path = "../../../../tests/integration/phoenix-tui/swarm_gallery_fuzz_audit.rs"

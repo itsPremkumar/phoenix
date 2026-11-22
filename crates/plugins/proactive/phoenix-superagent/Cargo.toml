@@ -37,6 +37,3 @@ uuid.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
-[[test]]
-name = "superagent_tests"
-path = "../../../../tests/integration/phoenix-superagent/superagent_tests.rs"

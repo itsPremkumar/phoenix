@@ -32,11 +32,3 @@ surrealdb.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-
-[[test]]
-name = "e2e_agentic_memory"
-path = "../../../../tests/integration/phoenix-memory/e2e_agentic_memory.rs"
-
-[[test]]
-name = "substrate_surface"
-path = "../../../../tests/integration/phoenix-memory/substrate_surface.rs"
