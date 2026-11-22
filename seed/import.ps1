@@ -1,7 +1,7 @@
 # Applies every seed .surql file to the running Phoenix SurrealDB.
 # Called by the database launcher; no application code knows about these files.
 param(
-  [string]$Endpoint = "ws://127.0.0.1:8000",
+  [string]$Endpoint = "",
   [string]$Namespace = "phoenix",
   [string]$Database = "phoenix",
   [string]$User = "root",
@@ -10,6 +10,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+$seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$endpointsFile = Join-Path (Split-Path -Parent $seedDir) "config/endpoints.json"
+if ([string]::IsNullOrWhiteSpace($Endpoint) -and (Test-Path $endpointsFile)) {
+  $endpoints = Get-Content $endpointsFile -Raw | ConvertFrom-Json
+  $Endpoint = "ws://$($endpoints.host):$($endpoints.surreal)"
+}
+if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = "ws://127.0.0.1:8000" }
 
 # Resolve operator-specific locations at runtime rather than baking in one
 # machine's paths. Explicit parameters and environment overrides win.
@@ -39,7 +47,6 @@ if ([string]::IsNullOrWhiteSpace($Cli)) {
 }
 
 $pass = (Get-Content $PassFile -Raw).Trim()
-$seedDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Get-ChildItem -Path $seedDir -Filter "*.surql" -File | Sort-Object Name | ForEach-Object {
   Write-Host "Importing $($_.Name)"

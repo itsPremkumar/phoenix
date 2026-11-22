@@ -1,6 +1,6 @@
 # Phase 5 — Endpoint & Port Centralization Plan
 
-> **Status:** Proposed — not started
+> **Status:** Stages 0–2 and 4 implemented; drift guard enforced in CI. Stage 3 native/script surfaces are documented exceptions in `scripts/check-endpoint-drift.ps1` (provider catalogs, tests, excluded experimental crate, generated parity mirrors, native/static build config). The external `com.phoenix.store.cmd` launcher remains a manual step.
 > **Prepared:** 2026-11-22
 > **Scope:** All four product ports (`8181`, `3000`, `8000`, `11434`) and their derived host/base URLs across Rust, TypeScript, Tauri, C#, PowerShell, shell, Docker, and CI.
 > **Companion audit:** `HARDCODE_AUDIT.md` §5a–5d, §10
