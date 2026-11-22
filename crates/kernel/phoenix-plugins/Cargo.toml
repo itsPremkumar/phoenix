@@ -28,3 +28,19 @@ url.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "architecture"
+path = "../../../tests/integration/phoenix-plugins/architecture.rs"
+
+[[test]]
+name = "composition"
+path = "../../../tests/integration/phoenix-plugins/composition.rs"
+
+[[test]]
+name = "kernel"
+path = "../../../tests/integration/phoenix-plugins/kernel.rs"
+
+[[test]]
+name = "lifecycle"
+path = "../../../tests/integration/phoenix-plugins/lifecycle.rs"

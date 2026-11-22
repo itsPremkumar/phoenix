@@ -41,3 +41,63 @@ surrealdb.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "approval_continuation"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/approval_continuation.rs"
+
+[[test]]
+name = "backup_restore"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/backup_restore.rs"
+
+[[test]]
+name = "e2e_tier1_tier2"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/e2e_tier1_tier2.rs"
+
+[[test]]
+name = "execution_parity"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/execution_parity.rs"
+
+[[test]]
+name = "goal_loop_state"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/goal_loop_state.rs"
+
+[[test]]
+name = "group_messages"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/group_messages.rs"
+
+[[test]]
+name = "hybrid_recall"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/hybrid_recall.rs"
+
+[[test]]
+name = "mcp_task_contract"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/mcp_task_contract.rs"
+
+[[test]]
+name = "memory_substrate"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/memory_substrate.rs"
+
+[[test]]
+name = "owner_scope"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/owner_scope.rs"
+
+[[test]]
+name = "remote_sidecar_persistence"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/remote_sidecar_persistence.rs"
+
+[[test]]
+name = "restart_persistence"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/restart_persistence.rs"
+
+[[test]]
+name = "run_model_binding"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/run_model_binding.rs"
+
+[[test]]
+name = "storage_facade"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/storage_facade.rs"
+
+[[test]]
+name = "task_dispatch"
+path = "../../../../tests/integration/phoenix-storage-surrealdb/task_dispatch.rs"

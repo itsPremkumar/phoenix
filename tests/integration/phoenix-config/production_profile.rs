@@ -2,7 +2,7 @@ use phoenix_config::Config;
 
 #[test]
 fn production_reference_profile_requires_identity_and_preserves_local_tool_boundaries() {
-    let source = include_str!("../../../config/phoenix.production.toml");
+    let source = include_str!("../../../deploy/phoenix.production.toml");
     assert!(source.contains("api_key = \"env:PHOENIX_API_KEY\""));
     let fixture = source.replace("env:PHOENIX_API_KEY", "fixture-only-no-real-provider");
     let config: Config =

@@ -86,3 +86,27 @@ required-features = ["rustls-tls"]
 [[example]]
 name = "openai_live"
 required-features = ["live-websocket", "rustls-tls"]
+
+[[test]]
+name = "custom_ca_extra_certs"
+path = "../../../../tests/integration/phoenix-models/custom_ca_extra_certs.rs"
+
+[[test]]
+name = "custom_ca_native_once"
+path = "../../../../tests/integration/phoenix-models/custom_ca_native_once.rs"
+
+[[test]]
+name = "custom_ca_native_roots"
+path = "../../../../tests/integration/phoenix-models/custom_ca_native_roots.rs"
+
+[[test]]
+name = "fetch_layer"
+path = "../../../../tests/integration/phoenix-models/fetch_layer.rs"
+
+[[test]]
+name = "parity"
+path = "../../../../tests/integration/phoenix-models/parity.rs"
+
+[[test]]
+name = "refresh_compat"
+path = "../../../../tests/integration/phoenix-models/refresh_compat.rs"

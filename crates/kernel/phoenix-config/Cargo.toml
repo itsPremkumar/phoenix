@@ -26,3 +26,11 @@ url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "plugin_composition"
+path = "../../../tests/integration/phoenix-config/plugin_composition.rs"
+
+[[test]]
+name = "production_profile"
+path = "../../../tests/integration/phoenix-config/production_profile.rs"
