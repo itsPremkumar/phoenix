@@ -140,8 +140,17 @@ export async function getRoom(name: string): Promise<Room> {
   };
 }
 
-export async function createRoom(name: string, members: string[]): Promise<void> {
-  await send("/groups", "POST", { name, members });
+export async function createRoom(
+  name: string,
+  members: string[],
+  options?: { project_id?: string; description?: string },
+): Promise<void> {
+  await send("/groups", "POST", {
+    name,
+    members,
+    ...(options?.project_id ? { project_id: options.project_id } : {}),
+    ...(options?.description ? { description: options.description } : {}),
+  });
 }
 
 export async function postToRoom(

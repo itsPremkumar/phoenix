@@ -73,6 +73,7 @@ import {
 } from "@/lib/comm";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
 import { listCompanies, createGroup as createCompanyGroup, type CompanySummary } from "@/lib/company";
+import { listProjects, type Project } from "@/lib/projects";
 import { updateGroupProfile } from "@/lib/groups-profile";
 import { botFaceDataUrl } from "@/lib/bot-face";
 import {
@@ -572,9 +573,14 @@ export function MessagesSection(props: {
   const [newGroupCompany, setNewGroupCompany] = useState("");
   /** Existing group this new one should be nested under, if any. */
   const [newGroupParent, setNewGroupParent] = useState("");
+  /** Project scope for the new group. Empty means unscoped. */
+  const [newGroupProject, setNewGroupProject] = useState("");
   /** The real company portfolio; a failed read is shown, never faked as empty. */
   const [groupCompanies, setGroupCompanies] = useState<CompanySummary[]>([]);
   const [groupCompaniesNote, setGroupCompaniesNote] = useState<string | null>(null);
+  /** The real project list for the scope picker. */
+  const [groupProjects, setGroupProjects] = useState<Project[]>([]);
+  const [groupProjectsNote, setGroupProjectsNote] = useState<string | null>(null);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [newDm, setNewDm] = useState("");
   const [live, setLive] = useState(false);
@@ -938,6 +944,15 @@ export function MessagesSection(props: {
         setGroupCompaniesNote(null);
       })
       .catch((error) => setGroupCompaniesNote(errMsg(error)));
+  }, []);
+
+  useEffect(() => {
+    void listProjects()
+      .then((rows) => {
+        setGroupProjects(rows);
+        setGroupProjectsNote(null);
+      })
+      .catch((error) => setGroupProjectsNote(errMsg(error)));
   }, []);
 
   // Durable read receipts: while the room is open and its transcript is
@@ -2067,9 +2082,11 @@ export function MessagesSection(props: {
               hint={
                 groupCompaniesNote
                   ? `Company list unavailable: ${groupCompaniesNote}`
-                  : newGroupCompany
-                    ? "Company groups accept active employees of that company as members."
-                    : "Optional. Leave empty for an unscoped group."
+                  : newGroupProject
+                    ? "A selected project owns the group's scope; the core group store does not attach a company."
+                    : newGroupCompany
+                      ? "Company groups accept active employees of that company as members."
+                      : "Optional. Leave empty for an unscoped group."
               }
             >
               <select
@@ -2082,6 +2099,28 @@ export function MessagesSection(props: {
                 {groupCompanies.map((company) => (
                   <option key={company.company_id} value={company.company_id}>
                     {company.name || company.company_id} · {company.company_id}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Project"
+              hint={
+                groupProjectsNote
+                  ? `Project list unavailable: ${groupProjectsNote}`
+                  : "Optional. A project-scoped group is created in the core group store."
+              }
+            >
+              <select
+                value={newGroupProject}
+                onChange={(e) => setNewGroupProject(e.target.value)}
+                className={inputCls}
+                aria-label="Project for new group"
+              >
+                <option value="">No project (unscoped)</option>
+                {groupProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name} · {project.id}
                   </option>
                 ))}
               </select>
@@ -2137,6 +2176,7 @@ export function MessagesSection(props: {
                 const done = () => {
                   setNewGroup({ name: "", members: "" });
                   setNewGroupCompany("");
+                  setNewGroupProject("");
                   setNewGroupParent("");
                   setCreateTemplate("none");
                   setShowNewGroup(false);
@@ -2153,7 +2193,23 @@ export function MessagesSection(props: {
                   }
                 };
                 const create = async () => {
-                  if (newGroupCompany) {
+                  // A project scope goes to the core group store, which is the
+                  // only create path that accepts project_id. It takes
+                  // precedence over company scope (the company endpoint has
+                  // no project field); the hint says so in the form.
+                  if (newGroupProject) {
+                    if (createTemplate !== "none") {
+                      await createRoomFromTemplate({
+                        template: createTemplate,
+                        name,
+                        ...(members.length ? { members } : {}),
+                        project_id: newGroupProject,
+                      });
+                    } else {
+                      await createRoom(name, members, { project_id: newGroupProject });
+                    }
+                    await nest(name);
+                  } else if (newGroupCompany) {
                     const result = await createCompanyGroup(newGroupCompany, { name, members });
                     const row = result?.result as Record<string, unknown> | undefined;
                     const created = typeof row?.name === "string" && row.name ? row.name : name;
