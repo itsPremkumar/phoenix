@@ -25,6 +25,7 @@ import {
   ProjectThread,
 } from "@/lib/projects";
 import { moveThread } from "@/lib/threads-ext";
+import { listCompanies, type CompanySummary } from "@/lib/company";
 import { Thread } from "@/types/chat";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
@@ -180,6 +181,15 @@ export function ProjectsSection(props: {
   const [projectFiles, setProjectFiles] = useState<Array<{ name: string; kind: string }>>([]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [draftCompanyId, setDraftCompanyId] = useState("");
+  /** Every remaining field the project-create route accepts. */
+  const [draftDescription, setDraftDescription] = useState("");
+  const [draftConstitution, setDraftConstitution] = useState("");
+  const [draftPresentation, setDraftPresentation] = useState("");
+  /** JSON parse errors are named before the request, not after a 422. */
+  const [draftJsonError, setDraftJsonError] = useState<string | null>(null);
+  /** Real companies for the scope picker; a failed read is disclosed. */
+  const [createCompanies, setCreateCompanies] = useState<CompanySummary[]>([]);
+  const [createCompaniesNote, setCreateCompaniesNote] = useState<string | null>(null);
   const [draftBots, setDraftBots] = useState<string[]>([]);
   const [touchedDraft, setTouchedDraft] = useState(false);
   /**
@@ -189,7 +199,7 @@ export function ProjectsSection(props: {
    * needed to make a project. The gear opens it; the summary line beside the
    * gear keeps what is hidden from being invisible.
    */
-  const [createSettingsOpen, setCreateSettingsOpen] = useState(false);
+  const [createSettingsOpen, setCreateSettingsOpen] = useState(true);
   /** Search over the roster inside the create form's staffing picker. */
   const [draftBotQuery, setDraftBotQuery] = useState("");
   /** Search over the roster inside an open project's staffing card. */
@@ -407,6 +417,15 @@ export function ProjectsSection(props: {
   };
 
   useEffect(() => {
+    void listCompanies()
+      .then((rows) => {
+        setCreateCompanies(rows);
+        setCreateCompaniesNote(null);
+      })
+      .catch((error) => setCreateCompaniesNote(errMsg(error)));
+  }, []);
+
+  useEffect(() => {
     void load();
     const onRefresh = () => {
       if (!editing && !creatingProject) void load();
@@ -510,8 +529,26 @@ export function ProjectsSection(props: {
   const createGlobalProject = async () => {
     const projectName = name.trim();
     if (!projectName || creatingProject) return;
-    setCreatingProject(true);
+    // The route accepts constitution and presentation as JSON objects. Refuse
+    // malformed text here, naming the field, instead of sending a 422.
+    const parseJson = (raw: string, field: string): Record<string, unknown> | null => {
+      const text = raw.trim();
+      if (!text) return null;
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("must be a JSON object");
+        }
+        return parsed as Record<string, unknown>;
+      } catch (error) {
+        throw new Error(`${field}: ${error instanceof Error ? error.message : "invalid JSON"}`);
+      }
+    };
     try {
+      setDraftJsonError(null);
+      const constitution = parseJson(draftConstitution, "Constitution");
+      const presentation = parseJson(draftPresentation, "Presentation");
+      setCreatingProject(true);
       // Agents are sent with the project so the crew is provisioned in one
       // transaction; adding them afterwards would create a project with no
       // crew first and then patch it.
@@ -522,6 +559,9 @@ export function ProjectsSection(props: {
       const created = await createProject(projectName, draftInstructions, agents, {
         folder: draftFolder.trim() || null,
         company_id: draftCompanyId.trim() || null,
+        description: draftDescription.trim() || null,
+        constitution,
+        presentation,
       });
 
       // The project and its crew are now real. A template's coordination
@@ -543,6 +583,9 @@ export function ProjectsSection(props: {
       setDraftInstructions("");
       setDraftFolder("");
       setDraftCompanyId("");
+      setDraftDescription("");
+      setDraftConstitution("");
+      setDraftPresentation("");
       setDraftBots([]);
       setTouchedDraft(false);
       setTemplateId("blank");
@@ -554,7 +597,9 @@ export function ProjectsSection(props: {
       );
       await load();
     } catch (err) {
-      setError(errMsg(err));
+      const message = errMsg(err);
+      if (/^(Constitution|Presentation):/.test(message)) setDraftJsonError(message);
+      else setError(message);
     } finally {
       setCreatingProject(false);
     }
@@ -782,16 +827,79 @@ export function ProjectsSection(props: {
                   />
                 )}
               </Field>
-              <Field label="Company ID" hint="Optional company scope this project belongs to.">
-                <input
+              <Field
+                label="Company"
+                hint={
+                  createCompaniesNote
+                    ? `Company list unavailable: ${createCompaniesNote}`
+                    : "Optional company scope. Leave empty for a standalone project."
+                }
+              >
+                <select
                   value={draftCompanyId}
                   onChange={(e) => setDraftCompanyId(e.target.value)}
-                  placeholder="northwind-robotics"
                   className={inputCls}
-                  aria-label="Company ID"
+                  aria-label="Company for new project"
+                >
+                  <option value="">No company (standalone)</option>
+                  {createCompanies.map((company) => (
+                    <option key={company.company_id} value={company.company_id}>
+                      {company.name || company.company_id} · {company.company_id}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <Field
+              label="Description"
+              hint="Optional. When set this becomes the stored description; instructions are used when it is empty."
+            >
+              <textarea
+                value={draftDescription}
+                onChange={(e) => setDraftDescription(e.target.value)}
+                rows={2}
+                placeholder="What this project is about…"
+                className={inputCls}
+                aria-label="Project description"
+              />
+            </Field>
+
+            <div className="grid sm:grid-cols-2 gap-2">
+              <Field
+                label="Constitution (JSON)"
+                hint="Optional JSON object of project-level rules, sent verbatim to the runtime."
+              >
+                <textarea
+                  value={draftConstitution}
+                  onChange={(e) => {
+                    setDraftConstitution(e.target.value);
+                    setDraftJsonError(null);
+                  }}
+                  rows={3}
+                  placeholder={'{"rules": []}'}
+                  className={`${inputCls} font-mono`}
+                  aria-label="Project constitution JSON"
+                />
+              </Field>
+              <Field
+                label="Presentation (JSON)"
+                hint="Optional JSON object describing how the project presents itself."
+              >
+                <textarea
+                  value={draftPresentation}
+                  onChange={(e) => {
+                    setDraftPresentation(e.target.value);
+                    setDraftJsonError(null);
+                  }}
+                  rows={3}
+                  placeholder={'{"theme": "dark"}'}
+                  className={`${inputCls} font-mono`}
+                  aria-label="Project presentation JSON"
                 />
               </Field>
             </div>
+            {draftJsonError && <ErrorBox message={draftJsonError} />}
 
             {props.bots.length > 0 && (
               <Field

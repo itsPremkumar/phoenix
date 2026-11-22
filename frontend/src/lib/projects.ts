@@ -74,15 +74,26 @@ export async function listProjects(): Promise<Project[]> {
   throw new Error("The server returned an unreadable project list.");
 }
 
+export interface CreateProjectOptions {
+  company_id?: string | null;
+  folder?: string | null;
+  description?: string | null;
+  constitution?: Record<string, unknown> | null;
+  presentation?: Record<string, unknown> | null;
+}
+
 export async function createProject(
   name: string,
   instructions = "",
   agents: ProjectAgentInput[] = [],
-  options?: { company_id?: string | null; folder?: string | null },
+  options?: CreateProjectOptions,
 ): Promise<Project> {
   const body: Record<string, unknown> = { name, instructions, agents };
   if (options?.company_id?.trim()) body.company_id = options.company_id.trim();
   if (options?.folder?.trim()) body.folder = options.folder.trim();
+  if (options?.description?.trim()) body.description = options.description.trim();
+  if (options?.constitution) body.constitution = options.constitution;
+  if (options?.presentation) body.presentation = options.presentation;
   const d = await send<Record<string, unknown>>("/projects", "POST", body);
   return toProject(d);
 }
