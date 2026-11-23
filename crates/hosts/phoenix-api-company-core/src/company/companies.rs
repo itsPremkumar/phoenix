@@ -158,7 +158,7 @@ pub(crate) fn legacy_company_json(doc: &CompanyDoc) -> Value {
     })
 }
 
-pub(crate) async fn list_company_docs(
+pub async fn list_company_docs(
     state: &AppState,
     owner: &str,
     limit: usize,

@@ -6,15 +6,15 @@ use url::Url;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_CARD_BYTES: usize = 256 * 1024;
 
-pub(crate) fn configured(config: &PeerGitHubConfig) -> bool {
+pub fn configured(config: &PeerGitHubConfig) -> bool {
     config.repo.as_deref().is_some_and(valid_repository)
 }
 
-pub(crate) fn writable(config: &PeerGitHubConfig) -> bool {
+pub fn writable(config: &PeerGitHubConfig) -> bool {
     configured(config) && config.token.as_ref().is_some_and(|token| !token.is_empty())
 }
 
-pub(crate) async fn list_cards(
+pub async fn list_cards(
     config: &PeerGitHubConfig,
     local_agent_id: Option<&str>,
 ) -> Result<Vec<Value>, String> {
@@ -123,7 +123,7 @@ async fn github_get(
     bounded_json(request.send().await.map_err(safe_transport_error)?, true).await
 }
 
-pub(crate) async fn publish_card(config: &PeerGitHubConfig, card: &Value) -> Result<Value, String> {
+pub async fn publish_card(config: &PeerGitHubConfig, card: &Value) -> Result<Value, String> {
     if !configured(config) {
         return Err(
             "GitHub rendezvous requires peer_network.github.repo in Phoenix configuration".into(),

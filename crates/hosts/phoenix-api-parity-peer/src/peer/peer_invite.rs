@@ -9,7 +9,7 @@ const MAX_INVITE_BYTES: usize = 4096;
 const MAX_INVITE_ATTEMPTS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct InviteClaims {
+pub struct InviteClaims {
     pub agent_id: String,
     pub url: String,
     pub websocket_url: Option<String>,
@@ -19,7 +19,7 @@ pub(super) struct InviteClaims {
     pub pairing_code: Option<String>,
 }
 
-pub(super) fn build(claims: &InviteClaims, include_secret: bool) -> Result<String> {
+pub fn build(claims: &InviteClaims, include_secret: bool) -> Result<String> {
     if include_secret && claims.pairing_code.as_deref().is_none_or(str::is_empty) {
         return Err(PhoenixError::Invalid(
             "a full invite requires a pairing code".into(),
@@ -59,7 +59,7 @@ pub(super) fn build(claims: &InviteClaims, include_secret: bool) -> Result<Strin
     Ok(invite)
 }
 
-pub(super) fn parse(input: &str) -> Result<InviteClaims> {
+pub fn parse(input: &str) -> Result<InviteClaims> {
     let input = input.trim();
     let input = if input.starts_with('<') && input.ends_with('>') && input.len() >= 2 {
         input[1..input.len() - 1].trim()
@@ -209,7 +209,7 @@ fn optional_positive_u64(
         .transpose()
 }
 
-pub(super) async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
+pub async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
     for _ in 0..MAX_INVITE_ATTEMPTS {
         let current = ledger.get(EPOCHS, EPOCH_RECORD).await?;
         let (minted, consumed, version) = epoch_state(current.as_ref())?;
@@ -246,7 +246,7 @@ pub(super) async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
     ))
 }
 
-pub(super) async fn consume_epoch(ledger: &dyn CapabilityLedger, epoch: u64) -> Result<bool> {
+pub async fn consume_epoch(ledger: &dyn CapabilityLedger, epoch: u64) -> Result<bool> {
     if epoch == 0 {
         return Ok(false);
     }
@@ -285,7 +285,7 @@ pub(super) async fn consume_epoch(ledger: &dyn CapabilityLedger, epoch: u64) -> 
     ))
 }
 
-pub(super) async fn epoch_was_consumed(ledger: &dyn CapabilityLedger, epoch: u64) -> Result<bool> {
+pub async fn epoch_was_consumed(ledger: &dyn CapabilityLedger, epoch: u64) -> Result<bool> {
     if epoch == 0 {
         return Ok(false);
     }

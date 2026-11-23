@@ -11,7 +11,7 @@ const GLOBAL_RECORD: &str = "global";
 const MAX_LEDGER_SCAN: usize = 500;
 
 #[derive(Debug, Clone)]
-pub(crate) enum Admission {
+pub enum Admission {
     Allowed,
     Refused {
         reason: String,
@@ -162,7 +162,7 @@ async fn caller_slot(
     Ok((candidate.record_id.clone(), Some(candidate)))
 }
 
-pub(crate) async fn admit(
+pub async fn admit(
     ledger: &Arc<dyn CapabilityLedger>,
     agent_id: &str,
     config: &PeerPairingThrottleConfig,
@@ -238,7 +238,7 @@ pub(crate) async fn admit(
     Ok(Admission::Allowed)
 }
 
-pub(crate) async fn record_failure(
+pub async fn record_failure(
     ledger: &Arc<dyn CapabilityLedger>,
     agent_id: &str,
     config: &PeerPairingThrottleConfig,
@@ -310,7 +310,7 @@ pub(crate) async fn record_failure(
     Ok(())
 }
 
-pub(crate) async fn record_success(
+pub async fn record_success(
     ledger: &Arc<dyn CapabilityLedger>,
     agent_id: &str,
     config: &PeerPairingThrottleConfig,
@@ -353,7 +353,7 @@ pub(crate) async fn record_success(
     Ok(())
 }
 
-pub(crate) async fn status(
+pub async fn status(
     ledger: &Arc<dyn CapabilityLedger>,
     config: &PeerPairingThrottleConfig,
 ) -> Result<Value, String> {

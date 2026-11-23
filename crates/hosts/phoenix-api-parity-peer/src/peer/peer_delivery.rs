@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use url::Url;
 
-pub(crate) const PEER_MEDIA_TYPE: &str = "application/alpha-a2a+json";
-pub(crate) const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
-pub(crate) const INBOUND_PATH: &str = "/api/peer-network/inbound/messages";
+pub const PEER_MEDIA_TYPE: &str = "application/alpha-a2a+json";
+pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
+pub const INBOUND_PATH: &str = "/api/peer-network/inbound/messages";
 
 const MAX_ATTEMPTS: u32 = 3;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -31,7 +31,7 @@ struct PeerEndpoints {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct DeliveryOutcome {
+pub struct DeliveryOutcome {
     pub state: &'static str,
     pub attempts: u32,
     pub latency_ms: u128,
@@ -57,7 +57,7 @@ impl DeliveryOutcome {
         }
     }
 
-    pub(crate) fn receipt_state(&self) -> Option<&'static str> {
+    pub fn receipt_state(&self) -> Option<&'static str> {
         match self.state {
             "delivered" => Some("delivered"),
             "failed" => Some("failed"),
@@ -66,7 +66,7 @@ impl DeliveryOutcome {
     }
 }
 
-pub(crate) fn peer_inbound_url(base: &str) -> Result<String, String> {
+pub fn peer_inbound_url(base: &str) -> Result<String, String> {
     let trimmed = base.trim();
     if trimmed.is_empty() {
         return Err("the peer has no address".into());
@@ -88,7 +88,7 @@ pub(crate) fn peer_inbound_url(base: &str) -> Result<String, String> {
     ))
 }
 
-pub(crate) fn validate_peer_url(parsed: &Url, schemes: &[&str]) -> Result<(), String> {
+pub fn validate_peer_url(parsed: &Url, schemes: &[&str]) -> Result<(), String> {
     if !schemes.iter().any(|scheme| parsed.scheme() == *scheme) {
         return Err(format!(
             "peer address scheme `{}` is not allowed",
@@ -183,7 +183,7 @@ async fn local_agent_id(repository: &Arc<dyn PeerRepository>) -> Result<String, 
         })
 }
 
-pub(crate) fn wire_envelope(record: &Value, sender_id: &str) -> Value {
+pub fn wire_envelope(record: &Value, sender_id: &str) -> Value {
     serde_json::json!({
         "id": record.get("message_id").cloned().unwrap_or(Value::Null),
         "protocol": "alpha-a2a",
@@ -200,7 +200,7 @@ pub(crate) fn wire_envelope(record: &Value, sender_id: &str) -> Value {
     })
 }
 
-pub(crate) async fn deliver_message(
+pub async fn deliver_message(
     repository: Option<&Arc<dyn PeerRepository>>,
     peer_id: &str,
     record: &Value,
@@ -217,7 +217,7 @@ pub(crate) async fn deliver_message(
     deliver_envelope(Some(repository), peer_id, &envelope).await
 }
 
-pub(crate) async fn deliver_envelope(
+pub async fn deliver_envelope(
     repository: Option<&Arc<dyn PeerRepository>>,
     peer_id: &str,
     envelope: &Value,

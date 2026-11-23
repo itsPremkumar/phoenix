@@ -1,5 +1,5 @@
 //! Support helpers copied from peer_discovery for the peer route crate.
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const MAX_PEER_ID_BYTES: usize = 128;
 
@@ -63,7 +63,7 @@ pub fn sanitize_card(raw: &Value, local_id: Option<&str>, source: &str) -> Optio
         return None;
     }
     let agent_id = object.get("agent_id")?.as_str()?.trim();
-    if !super::peer_network::valid_peer_id(agent_id) || local_id == Some(agent_id) {
+    if !valid_peer_id(agent_id) || local_id == Some(agent_id) {
         return None;
     }
     let name = object
