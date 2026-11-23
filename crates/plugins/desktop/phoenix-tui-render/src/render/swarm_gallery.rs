@@ -1,6 +1,6 @@
 use ratatui::prelude::*;
 
-use crate::style::color::rgb;
+use crate::support::color::rgb;
 
 use crate::render::swarm_tiles::{SwarmGalleryConfig, SwarmTile, render_swarm_gallery};
 

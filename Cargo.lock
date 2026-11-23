@@ -10616,6 +10616,7 @@ dependencies = [
  "libc",
  "phoenix-agent-types",
  "phoenix-tui-palette",
+ "phoenix-tui-render",
  "phoenix-tui-transcript",
  "phoenix-tui-usage",
  "phoenix-tui-visual-debug",
@@ -10669,6 +10670,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "phoenix-tui-render"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ratatui",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]

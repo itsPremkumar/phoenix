@@ -19,6 +19,7 @@ phoenix-tui-usage.workspace = true
 phoenix-tui-transcript.workspace = true
 phoenix-tui-visual-debug.workspace = true
 phoenix-tui-palette.workspace = true
+phoenix-tui-render.workspace = true
 # style / render / permissions / usage_overlay / terminal_workspace / ansi_escape / palette
 ratatui = { version = "0.30.2", features = ["crossterm", "layout-cache", "underline-color", "unstable-rendered-line-info"] }
 crossterm = "0.29"

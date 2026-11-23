@@ -1,7 +1,7 @@
 pub mod ansi_escape;
 pub use phoenix_tui_palette::palette;
 pub mod permissions;
-pub mod render;
+pub use phoenix_tui_render::render;
 pub mod session_picker;
 pub mod style;
 pub mod terminal_detection;
