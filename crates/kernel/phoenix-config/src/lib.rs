@@ -7104,7 +7104,7 @@ api_token = "a-long-test-token-value"
     #[test]
     fn shipped_example_config_parses_and_validates() {
         std::env::set_var("OPENAI_API_KEY", "phoenix-test-api-key");
-        let raw = include_str!("../../../phoenix.toml.example");
+        let raw = include_str!("../../../../phoenix.toml.example");
         let config: Config = toml::from_str(raw).unwrap();
         let errors = config.validate();
         assert!(errors.is_empty(), "example config errors: {errors:?}");
