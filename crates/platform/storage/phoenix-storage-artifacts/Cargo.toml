@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-storage-artifacts"
+version.workspace = true
+description = "Artifact verification and git-shadow checkpoint primitives extracted from phoenix-storage-surrealdb"
+edition.workspace = true
+rust-version = "1.82"
+license.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+phoenix-plugin-sdk.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

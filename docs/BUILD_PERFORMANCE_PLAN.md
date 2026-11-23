@@ -1,6 +1,6 @@
 # Phoenix Build Performance & Crate Splitting Plan
 
-> **Status:** Proposed — awaiting approval per phase
+> **Status:** Phase 0 partially implemented — `scripts/build-fast.ps1` added (adaptive jobs, optional sccache, opt-in so existing `-j 1` scripts are untouched). Measured machine: 16 logical cores but only 5.9 GB RAM → helper computes `-j 2`, confirming why the repo defaulted to serial builds. The dev profile is already tuned (`line-tables-only`, `incremental`, `codegen-units = 256`, dependency debug off). Phases 1–6 pending approval.
 > **Prepared:** 2026-11-23
 > **Measured from:** workspace source analysis + `cargo build -p phoenix-cli --bin phoenix -j 1` logs
 

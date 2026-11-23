@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-superagent-core"
+version.workspace = true
+description = "Graph and memory primitives extracted from phoenix-superagent"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true

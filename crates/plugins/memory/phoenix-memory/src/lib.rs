@@ -51,9 +51,9 @@ pub mod summarize;
 #[path = "core/types.rs"]
 pub mod types;
 
-pub mod brain;
+pub use phoenix_memory_brain::brain;
 pub mod cognition_engine;
-pub mod epistemics;
+pub use phoenix_memory_brain::epistemics;
 pub mod letta;
 pub mod lifecycle_jobs;
 pub mod structures;

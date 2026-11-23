@@ -19,6 +19,9 @@ default-members = [
 members = [
     "crates/kernel/phoenix-core",
     "crates/platform/storage/phoenix-storage-surrealdb",
+"crates/platform/storage/phoenix-storage-artifacts",
+"crates/plugins/proactive/phoenix-superagent-core",
+"crates/plugins/memory/phoenix-memory-brain",
     "crates/kernel/phoenix-arch-tests",
     "crates/kernel/phoenix-config",
     "crates/plugins/protocols/phoenix-channels",
@@ -154,6 +157,9 @@ authors = ["Phoenix Contributors"]
 phoenix-code-mode = { path = "crates/plugins/tools/phoenix-code-mode" }
 phoenix-core = { path = "crates/kernel/phoenix-core" }
 phoenix-storage-surrealdb = { path = "crates/platform/storage/phoenix-storage-surrealdb" }
+phoenix-storage-artifacts = { path = "crates/platform/storage/phoenix-storage-artifacts" }
+phoenix-superagent-core = { path = "crates/plugins/proactive/phoenix-superagent-core" }
+phoenix-memory-brain = { path = "crates/plugins/memory/phoenix-memory-brain" }
 phoenix-config = { path = "crates/kernel/phoenix-config" }
 phoenix-channels = { path = "crates/plugins/protocols/phoenix-channels" }
 phoenix-documents = { path = "crates/plugins/tools/phoenix-documents" }

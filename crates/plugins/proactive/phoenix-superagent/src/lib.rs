@@ -1,6 +1,6 @@
 #![allow(unused_imports, dead_code)]
 
-pub mod a2a;
+pub use phoenix_superagent_core::a2a;
 pub mod api;
 pub mod autopilot;
 pub mod autopilot_routes;
@@ -8,20 +8,20 @@ pub mod config;
 pub mod cost_ledger;
 pub mod decision_reuse;
 pub mod delegation;
-pub mod domain;
+pub use phoenix_superagent_core::domain;
 pub mod durable_store;
 pub mod effects;
 pub mod enforce;
 pub mod engine;
 pub mod evolution;
 pub mod gate;
-pub mod graph;
+pub use phoenix_superagent_core::graph;
 pub mod ids;
 pub mod integrations;
 pub mod mandate;
-pub mod memory;
+pub use phoenix_superagent_core::memory;
 pub mod outbox;
-pub mod plugins;
+pub use phoenix_superagent_core::plugins;
 pub mod policy;
 pub mod project_scope;
 pub mod prompts;

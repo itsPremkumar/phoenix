@@ -20,6 +20,7 @@ parking_lot.workspace = true
 phoenix-core.workspace = true
 phoenix-security.workspace = true
 phoenix-plugin-sdk.workspace = true
+phoenix-storage-artifacts.workspace = true
 chrono.workspace = true
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 futures-util.workspace = true

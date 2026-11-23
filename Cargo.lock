@@ -9251,6 +9251,7 @@ dependencies = [
  "chrono",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-memory-brain",
  "phoenix-models",
  "phoenix-plugin-sdk",
  "phoenix-plugins",
@@ -9267,6 +9268,23 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-memory-brain"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]
@@ -9904,6 +9922,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-artifacts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-storage-surrealdb"
 version = "0.1.0"
 dependencies = [
@@ -9920,6 +9949,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-plugin-sdk",
  "phoenix-security",
+ "phoenix-storage-artifacts",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -9967,6 +9997,7 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-storage-surrealdb",
  "phoenix-subagents",
+ "phoenix-superagent-core",
  "phoenix-swarm",
  "phoenix-utils",
  "phoenix-workforce",
@@ -9980,6 +10011,17 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-superagent-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tokio",
  "uuid",
 ]
 

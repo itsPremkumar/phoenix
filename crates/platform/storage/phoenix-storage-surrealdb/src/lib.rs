@@ -1,11 +1,11 @@
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 
-pub mod artifact;
+pub use phoenix_storage_artifacts::artifact;
 pub mod attachment_store;
 pub mod backup;
 pub mod bucket_store;
 pub mod changefeed;
-pub mod checkpoint;
+pub use phoenix_storage_artifacts::checkpoint;
 pub mod company_project_recall;
 pub mod config;
 pub mod connection;

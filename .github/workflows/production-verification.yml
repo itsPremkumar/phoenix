@@ -46,6 +46,14 @@ jobs:
       - name: Frozen frontend dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
+      - name: Check endpoint drift (no hardcoded topology ports)
+        shell: pwsh
+        run: ./scripts/check-endpoint-drift.ps1
+
+      - name: Report parity mirror drift (non-blocking)
+        shell: pwsh
+        run: ./scripts/check-parity-drift.ps1 -ReportOnly
+
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs
       - name: Complete declared workspace check
