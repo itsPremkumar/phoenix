@@ -12,8 +12,7 @@ pub mod connection;
 pub use connection as engine;
 pub mod continuity;
 pub mod error;
-#[path = "schema/execution_schema.rs"]
-mod execution_schema;
+use phoenix_storage_schema::execution_schema;
 pub mod live_hub;
 pub mod memory_substrate;
 pub mod persistence;
