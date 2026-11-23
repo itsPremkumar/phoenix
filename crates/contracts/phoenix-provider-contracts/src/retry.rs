@@ -90,7 +90,7 @@ fn is_permanent_request_failure(message: &str) -> bool {
     PERMANENT_REQUEST_FAILURE_MARKERS
         .iter()
         .any(|marker| message.contains(marker))
-        || crate::formats::anthropic::is_thinking_signature_error(message)
+        || crate::model_helpers::is_thinking_signature_error(message)
 }
 
 pub fn should_retry(error: &ProviderError, config: &RetryConfig) -> bool {

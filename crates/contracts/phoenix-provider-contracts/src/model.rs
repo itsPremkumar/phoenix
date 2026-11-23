@@ -1,4 +1,4 @@
-use crate::formats::openai::{
+use crate::model_helpers::{
     extract_reasoning_effort, is_openai_responses_model, is_xai_reasoning_model,
     supports_xai_reasoning_effort,
 };

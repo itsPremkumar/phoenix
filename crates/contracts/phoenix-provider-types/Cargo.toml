@@ -6,6 +6,8 @@ edition = "2021"
 publish = false
 
 [dependencies]
+phoenix-provider-contracts = { path = "../phoenix-provider-contracts" }
+phoenix-provider-formats = { path = "../phoenix-provider-formats" }
 anyhow = "1"
 async-stream = "0.3"
 async-trait = "0.1"
@@ -39,6 +41,3 @@ tempfile = "3"
 test-case = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tokio-stream = "0.1"
-
-[build-dependencies]
-zstd = "0.14"

@@ -9923,6 +9923,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-provider-contracts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "once_cell",
+ "rand 0.8.8",
+ "regex",
+ "reqwest 0.13.5",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "strum",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
+ "zstd 0.14.3",
+]
+
+[[package]]
+name = "phoenix-provider-formats"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "once_cell",
+ "phoenix-provider-contracts",
+ "regex",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-provider-types"
 version = "0.1.0"
 dependencies = [
@@ -9936,6 +9983,8 @@ dependencies = [
  "getrandom 0.4.3",
  "gloo-timers 0.3.0",
  "once_cell",
+ "phoenix-provider-contracts",
+ "phoenix-provider-formats",
  "rand 0.8.8",
  "regex",
  "reqwest 0.13.5",

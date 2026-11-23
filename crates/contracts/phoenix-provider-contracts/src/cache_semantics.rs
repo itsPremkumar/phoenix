@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::formats::openai::is_openai_responses_model;
+use crate::model_helpers::is_openai_responses_model;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheSemantics {
