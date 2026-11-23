@@ -1,0 +1,50 @@
+[package]
+name = "phoenix-model-providers"
+version.workspace = true
+description = "Provider implementations extracted from phoenix-models"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+rustls-tls = ["reqwest13/rustls", "rmcp/reqwest"]
+live-websocket = ["dep:reqwest-websocket"]
+native-tls = ["reqwest13/native-tls", "rmcp/reqwest-native-tls"]
+local-inference = []
+
+[dependencies]
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-provider-types.workspace = true
+phoenix-utils.workspace = true
+phoenix-observability.workspace = true
+phoenix-storage-surrealdb.workspace = true
+phoenix-agent-ai.workspace = true
+phoenix-agent-types.workspace = true
+phoenix-plugin-sdk.workspace = true
+axum.workspace = true
+anyhow.workspace = true
+async-stream.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures = "0.3"
+hmac.workspace = true
+hex.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+urlencoding = "2"
+url.workspace = true
+uuid.workspace = true
+include_dir = "0.7"
+rmcp = { version = "3", features = ["server", "macros"] }
+reqwest13 = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream", "multipart"] }
+reqwest-websocket = { version = "0.4", optional = true }

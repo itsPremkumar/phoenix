@@ -16,7 +16,7 @@ pub mod metadata;
 pub mod mixture;
 pub mod model_catalog;
 pub mod provider;
-pub mod providers;
+pub use phoenix_model_providers::providers;
 pub mod registry;
 pub mod retry;
 pub mod router;

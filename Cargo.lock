@@ -691,6 +691,22 @@ dependencies = [
 
 [[package]]
 name = "async-tungstenite"
+version = "0.28.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c348fb0b6d132c596eca3dcd941df48fb597aafcb07a738ec41c004b087dc99"
+dependencies = [
+ "atomic-waker",
+ "futures-core",
+ "futures-io",
+ "futures-task",
+ "futures-util",
+ "log",
+ "pin-project-lite",
+ "tungstenite 0.24.0",
+]
+
+[[package]]
+name = "async-tungstenite"
 version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8acc405d38be14342132609f06f02acaf825ddccfe76c4824a69281e0458ebd4"
@@ -9654,6 +9670,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-model-providers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "hex",
+ "hmac 0.12.1",
+ "include_dir",
+ "phoenix-agent-ai",
+ "phoenix-agent-types",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-observability",
+ "phoenix-plugin-sdk",
+ "phoenix-provider-types",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "phoenix-utils",
+ "regex",
+ "reqwest 0.13.5",
+ "reqwest-websocket 0.4.4",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-models"
 version = "0.1.0"
 dependencies = [
@@ -9678,6 +9733,7 @@ dependencies = [
  "phoenix-agent-types",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-model-providers",
  "phoenix-observability",
  "phoenix-plugin-sdk",
  "phoenix-provider-types",
@@ -9689,7 +9745,7 @@ dependencies = [
  "rcgen",
  "reqwest 0.12.28",
  "reqwest 0.13.5",
- "reqwest-websocket",
+ "reqwest-websocket 0.6.0",
  "rmcp",
  "sec1 0.8.1",
  "serde",
@@ -12148,11 +12204,28 @@ dependencies = [
 
 [[package]]
 name = "reqwest-websocket"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f477f800f86d8f5c320e19d8b2b1ef0b1e773ea7c75eec6c7f442e7ec3f06d7e"
+dependencies = [
+ "async-tungstenite 0.28.2",
+ "futures-util",
+ "reqwest 0.12.28",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tungstenite 0.24.0",
+ "web-sys",
+]
+
+[[package]]
+name = "reqwest-websocket"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7705b649c3b66b85c4e9c304a6898b1ae3eecb880c474720ebf925e4a932ae02"
 dependencies = [
- "async-tungstenite",
+ "async-tungstenite 0.32.1",
  "bytes",
  "futures-util",
  "reqwest 0.13.5",
@@ -15733,6 +15806,24 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "tungstenite"
+version = "0.24.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e5b8366ee7a95b16d32197d0b2604b43a0be89dc5fac9f8e96ccafbaedda8a"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.8.8",
+ "sha1 0.10.7",
+ "thiserror 1.0.69",
+ "utf-8",
+]
 
 [[package]]
 name = "tungstenite"

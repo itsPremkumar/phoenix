@@ -17,6 +17,7 @@ native-tls = ["dep:pem", "dep:pkcs8", "dep:sec1", "reqwest13/native-tls", "rmcp/
 local-inference = []
 
 [dependencies]
+phoenix-model-providers = { workspace = true, features = ["rustls-tls"] }
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-plugin-sdk.workspace = true
