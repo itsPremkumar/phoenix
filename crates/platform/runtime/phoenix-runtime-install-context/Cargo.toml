@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-runtime-install-context"
+version.workspace = true
+description = "Install context module extracted from phoenix-runtime"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-utils.workspace = true
+semver = { version = "1", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

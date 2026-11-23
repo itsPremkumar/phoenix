@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-scheduler-cron"
+version.workspace = true
+description = "Cron module extracted from phoenix-scheduler"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
+phoenix-storage-surrealdb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

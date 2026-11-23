@@ -8,6 +8,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+phoenix-utils-absolute-path.workspace = true
 # absolute_path module
 dirs = "6"
 dunce = "1"

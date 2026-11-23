@@ -17,7 +17,7 @@ pub mod evolution;
 pub mod gate;
 pub use phoenix_superagent_core::graph;
 pub mod ids;
-pub mod integrations;
+pub use phoenix_superagent_integrations::integrations;
 pub mod mandate;
 pub use phoenix_superagent_core::memory;
 pub mod outbox;

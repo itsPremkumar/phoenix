@@ -2,7 +2,7 @@ pub mod absolute_path;
 pub mod apply;
 pub mod build_info;
 pub mod home_dir;
-pub mod install_context;
+pub use phoenix_runtime_install_context::install_context;
 pub mod review;
 pub mod roaming;
 pub mod turn_diff;

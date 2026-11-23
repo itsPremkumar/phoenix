@@ -1,0 +1,13 @@
+[package]
+name = "phoenix-superagent-integrations"
+version.workspace = true
+description = "Integrations module extracted from phoenix-superagent"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

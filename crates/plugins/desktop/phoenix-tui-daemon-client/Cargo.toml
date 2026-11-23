@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-tui-daemon-client"
+version.workspace = true
+description = "Daemon client (and its direct transport) extracted from phoenix-agent-terminal-ui"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+phoenix-agent-types.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

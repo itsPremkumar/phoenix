@@ -7,6 +7,9 @@ description = "Terminal UI for Phoenix Agent. Its theme is owned by phoenix-tui;
 
 [dependencies]
 phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
+phoenix-tui-keybindings.workspace = true
+phoenix-tui-code-preview.workspace = true
+phoenix-tui-daemon-client.workspace = true
 phoenix-tui = { workspace = true, features = ["ratatui"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 crossterm = { version = "0.29", features = ["event-stream"] }

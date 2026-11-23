@@ -1,5 +1,5 @@
 pub mod ansi_escape;
-pub mod palette;
+pub use phoenix_tui_palette::palette;
 pub mod permissions;
 pub mod render;
 pub mod session_picker;
@@ -7,6 +7,6 @@ pub mod style;
 pub mod terminal_detection;
 pub mod terminal_tool_display;
 pub mod terminal_workspace;
-pub mod transcript;
-pub mod usage_overlay;
-pub mod visual_debug;
+pub use phoenix_tui_transcript::transcript;
+pub use phoenix_tui_usage::usage_overlay;
+pub use phoenix_tui_visual_debug::visual_debug;

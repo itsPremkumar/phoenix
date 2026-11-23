@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 phoenix-utils.workspace = true
+phoenix-runtime-install-context.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true

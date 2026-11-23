@@ -1,0 +1,13 @@
+[package]
+name = "phoenix-tui-keybindings"
+version.workspace = true
+description = "Keybindings module extracted from phoenix-agent-terminal-ui"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

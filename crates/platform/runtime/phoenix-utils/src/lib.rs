@@ -1,4 +1,4 @@
-pub mod absolute_path;
+pub use phoenix_utils_absolute_path::absolute_path;
 pub mod async_utils;
 pub mod concurrency;
 pub mod critical_path;

@@ -1,0 +1,13 @@
+[package]
+name = "phoenix-tui-code-preview"
+version.workspace = true
+description = "Code preview module extracted from phoenix-agent-terminal-ui"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+fancy-regex = "0.14"
+regex.workspace = true
+serde_json.workspace = true

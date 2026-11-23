@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-tui-visual-debug"
+description = "Visual debug module extracted from phoenix-tui"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[dependencies]
+dirs = "7.0.0"
+ratatui = { version = "0.30.2", features = ["crossterm", "layout-cache", "underline-color", "unstable-rendered-line-info"] }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

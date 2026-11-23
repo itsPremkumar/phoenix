@@ -4,7 +4,7 @@ pub mod costs;
 pub mod guidance;
 pub mod server;
 pub mod servers;
-pub mod tasks;
+pub use phoenix_mcp_tasks::tasks;
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -682,6 +682,34 @@ impl Drop for McpRegistry {
                     .map(|tx| tx.send(()));
             }
         }
+    }
+}
+
+// Bridge the extracted task driver to this crate's MCP registry without
+// introducing a dependency cycle (the new crate must not depend on phoenix-mcp).
+#[async_trait::async_trait]
+impl phoenix_mcp_tasks::tasks::McpTaskRegistry for McpRegistry {
+    async fn call(
+        &self,
+        server_id: &str,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<phoenix_mcp_tasks::tasks::McpTaskCallResult, String> {
+        let response = McpRegistry::call(self, server_id, tool_name, arguments)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(phoenix_mcp_tasks::tasks::McpTaskCallResult {
+            content: response
+                .content
+                .into_iter()
+                .map(|item| phoenix_mcp_tasks::tasks::McpTaskToolContent {
+                    content_type: item.content_type,
+                    text: item.text,
+                })
+                .collect(),
+            is_error: response.is_error,
+            structured_content: response.structured_content,
+        })
     }
 }
 

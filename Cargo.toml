@@ -27,6 +27,13 @@ members = [
 "crates/platform/security/phoenix-sandbox-proxy",
 "crates/plugins/memory/phoenix-codegraph",
 "crates/platform/network/phoenix-outbound-proxy",
+"crates/plugins/desktop/phoenix-tui-keybindings",
+"crates/plugins/desktop/phoenix-tui-code-preview",
+"crates/plugins/desktop/phoenix-tui-daemon-client",
+"crates/platform/runtime/phoenix-runtime-install-context",
+"crates/platform/runtime/phoenix-utils-absolute-path",
+"crates/plugins/scheduling/phoenix-scheduler-cron",
+"crates/plugins/proactive/phoenix-superagent-integrations",
 "crates/plugins/proactive/phoenix-superagent-core",
 "crates/plugins/memory/phoenix-memory-brain",
     "crates/kernel/phoenix-arch-tests",
@@ -55,6 +62,7 @@ members = [
     "crates/kernel/phoenix-plugins",
     "crates/kernel/phoenix-plugin-sdk",
     "crates/plugins/tools/phoenix-mcp",
+    "crates/plugins/tools/phoenix-mcp-tasks",
     "crates/plugins/governance/phoenix-hooks",
     "crates/plugins/tools/phoenix-python",
     "crates/plugins/protocols/phoenix-a2a",
@@ -104,6 +112,10 @@ members = [
     "crates/plugins/protocols/phoenix-acp-macros",
     "crates/platform/runtime/phoenix-utils",
     "crates/plugins/desktop/phoenix-tui",
+    "crates/plugins/desktop/phoenix-tui-usage",
+    "crates/plugins/desktop/phoenix-tui-transcript",
+    "crates/plugins/desktop/phoenix-tui-visual-debug",
+    "crates/plugins/desktop/phoenix-tui-palette",
     "crates/contracts/phoenix-message-types",
     "crates/plugins/agents/phoenix-agent-telemetry",
     "crates/plugins/agents/phoenix-agent-ai",
@@ -172,6 +184,13 @@ phoenix-ticket-worker = { path = "crates/plugins/work/phoenix-ticket-worker" }
 phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy" }
 phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph" }
 phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
+phoenix-tui-keybindings = { path = "crates/plugins/desktop/phoenix-tui-keybindings" }
+phoenix-tui-code-preview = { path = "crates/plugins/desktop/phoenix-tui-code-preview" }
+phoenix-tui-daemon-client = { path = "crates/plugins/desktop/phoenix-tui-daemon-client" }
+phoenix-runtime-install-context = { path = "crates/platform/runtime/phoenix-runtime-install-context" }
+phoenix-utils-absolute-path = { path = "crates/platform/runtime/phoenix-utils-absolute-path" }
+phoenix-scheduler-cron = { path = "crates/plugins/scheduling/phoenix-scheduler-cron" }
+phoenix-superagent-integrations = { path = "crates/plugins/proactive/phoenix-superagent-integrations" }
 phoenix-superagent-core = { path = "crates/plugins/proactive/phoenix-superagent-core" }
 phoenix-memory-brain = { path = "crates/plugins/memory/phoenix-memory-brain" }
 phoenix-config = { path = "crates/kernel/phoenix-config" }
@@ -203,6 +222,7 @@ phoenix-link = { path = "crates/plugins/integrations/phoenix-link" }
 phoenix-session-format = { path = "crates/plugins/memory/phoenix-session-format" }
 phoenix-superagent = { path = "crates/plugins/proactive/phoenix-superagent" }
 phoenix-mcp = { path = "crates/plugins/tools/phoenix-mcp" }
+phoenix-mcp-tasks = { path = "crates/plugins/tools/phoenix-mcp-tasks" }
 phoenix-hooks = { path = "crates/plugins/governance/phoenix-hooks" }
 phoenix-python = { path = "crates/plugins/tools/phoenix-python" }
 phoenix-a2a = { path = "crates/plugins/protocols/phoenix-a2a" }
@@ -242,6 +262,10 @@ phoenix-sdk-types = { path = "crates/contracts/phoenix-sdk-types" }
 phoenix-agent-ai = { path = "crates/plugins/agents/phoenix-agent-ai" }
 phoenix-utils = { path = "crates/platform/runtime/phoenix-utils" }
 phoenix-tui = { path = "crates/plugins/desktop/phoenix-tui" }
+phoenix-tui-usage = { path = "crates/plugins/desktop/phoenix-tui-usage" }
+phoenix-tui-transcript = { path = "crates/plugins/desktop/phoenix-tui-transcript" }
+phoenix-tui-visual-debug = { path = "crates/plugins/desktop/phoenix-tui-visual-debug" }
+phoenix-tui-palette = { path = "crates/plugins/desktop/phoenix-tui-palette" }
 phoenix-governance = { path = "crates/plugins/governance/phoenix-governance" }
 phoenix-workforce = { path = "crates/plugins/delegation/phoenix-workforce" }
 phoenix-bot = { path = "crates/plugins/work/phoenix-bot" }

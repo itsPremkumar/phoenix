@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-tui-palette"
+description = "Palette module extracted from phoenix-tui"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[features]
+default = []
+ratatui = []
+
+[dependencies]
+phoenix-agent-types.workspace = true
+ratatui = { version = "0.30.2", features = ["crossterm", "layout-cache", "underline-color", "unstable-rendered-line-info"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

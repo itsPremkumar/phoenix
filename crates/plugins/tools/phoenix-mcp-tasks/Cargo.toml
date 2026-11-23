@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-mcp-tasks"
+version.workspace = true
+description = "MCP task protocol types and service extracted from phoenix-mcp"
+edition = "2024"
+rust-version = "1.90"
+license.workspace = true
+publish = false
+
+[dependencies]
+uuid.workspace = true
+tracing.workspace = true
+phoenix-storage-surrealdb.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

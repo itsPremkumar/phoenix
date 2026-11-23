@@ -9,7 +9,7 @@ use phoenix_storage_surrealdb::{
 use serde::{Deserialize, Serialize};
 
 pub mod automations;
-pub mod cron;
+pub use phoenix_scheduler_cron::cron;
 pub mod plugin;
 pub mod schedule;
 pub use plugin::SchedulerPlugin;
