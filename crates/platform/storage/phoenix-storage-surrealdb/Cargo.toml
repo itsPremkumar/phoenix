@@ -21,6 +21,8 @@ phoenix-core.workspace = true
 phoenix-security.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-storage-artifacts.workspace = true
+phoenix-storage-schema = { path = "../phoenix-storage-schema" }
+phoenix-storage-records = { path = "../phoenix-storage-records" }
 chrono.workspace = true
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 futures-util.workspace = true

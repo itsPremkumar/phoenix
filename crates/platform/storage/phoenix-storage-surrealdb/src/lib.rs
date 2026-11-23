@@ -18,9 +18,9 @@ pub mod live_hub;
 pub mod memory_substrate;
 pub mod persistence;
 pub mod recall;
-pub mod records;
+pub use phoenix_storage_records::records;
 pub mod runtime;
-pub mod schema;
+pub use phoenix_storage_schema::schema;
 pub mod support;
 pub mod working_memory;
 

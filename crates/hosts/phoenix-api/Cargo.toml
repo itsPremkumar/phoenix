@@ -10,6 +10,10 @@ license.workspace = true
 phoenix-api-kernel = { path = "../phoenix-api-kernel" }
 phoenix-api-governance.workspace = true
 phoenix-api-evolution.workspace = true
+phoenix-api-core = { path = "../phoenix-api-core" }
+phoenix-api-cognitive = { path = "../phoenix-api-cognitive" }
+phoenix-api-collaboration = { path = "../phoenix-api-collaboration" }
+phoenix-api-execution = { path = "../phoenix-api-execution" }
 phoenix-storage-surrealdb.workspace = true
 aes-gcm.workspace = true
 phoenix-agent.workspace = true

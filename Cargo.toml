@@ -22,6 +22,18 @@ members = [
 "crates/platform/storage/phoenix-storage-artifacts",
 "crates/hosts/phoenix-api-governance",
 "crates/hosts/phoenix-api-evolution",
+  "crates/platform/storage/phoenix-storage-schema",
+  "crates/platform/storage/phoenix-storage-records",
+  "crates/plugins/agents/phoenix-ai-types",
+  "crates/plugins/agents/phoenix-ai-utils",
+  "crates/plugins/agents/phoenix-ai-oauth",
+  "crates/plugins/agents/phoenix-ai-providers",
+  "crates/contracts/phoenix-agent-types-platform",
+  "crates/contracts/phoenix-agent-types-incident",
+  "crates/hosts/phoenix-api-core",
+  "crates/hosts/phoenix-api-cognitive",
+  "crates/hosts/phoenix-api-collaboration",
+  "crates/hosts/phoenix-api-execution",
 "crates/plugins/delegation/phoenix-goal-engine",
 "crates/plugins/work/phoenix-ticket-worker",
 "crates/platform/security/phoenix-sandbox-proxy",
@@ -184,6 +196,18 @@ phoenix-ticket-worker = { path = "crates/plugins/work/phoenix-ticket-worker" }
 phoenix-sandbox-proxy = { path = "crates/platform/security/phoenix-sandbox-proxy" }
 phoenix-codegraph = { path = "crates/plugins/memory/phoenix-codegraph" }
 phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-proxy" }
+phoenix-storage-schema = { path = "crates/platform/storage/phoenix-storage-schema" }
+phoenix-storage-records = { path = "crates/platform/storage/phoenix-storage-records" }
+phoenix-ai-types = { path = "crates/plugins/agents/phoenix-ai-types" }
+phoenix-ai-utils = { path = "crates/plugins/agents/phoenix-ai-utils" }
+phoenix-ai-oauth = { path = "crates/plugins/agents/phoenix-ai-oauth" }
+phoenix-ai-providers = { path = "crates/plugins/agents/phoenix-ai-providers" }
+phoenix-agent-types-platform = { path = "crates/contracts/phoenix-agent-types-platform" }
+phoenix-agent-types-incident = { path = "crates/contracts/phoenix-agent-types-incident" }
+phoenix-api-core = { path = "crates/hosts/phoenix-api-core" }
+phoenix-api-cognitive = { path = "crates/hosts/phoenix-api-cognitive" }
+phoenix-api-collaboration = { path = "crates/hosts/phoenix-api-collaboration" }
+phoenix-api-execution = { path = "crates/hosts/phoenix-api-execution" }
 phoenix-tui-keybindings = { path = "crates/plugins/desktop/phoenix-tui-keybindings" }
 phoenix-tui-code-preview = { path = "crates/plugins/desktop/phoenix-tui-code-preview" }
 phoenix-tui-daemon-client = { path = "crates/plugins/desktop/phoenix-tui-daemon-client" }

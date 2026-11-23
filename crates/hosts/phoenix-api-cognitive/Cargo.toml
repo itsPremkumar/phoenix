@@ -1,0 +1,32 @@
+[package]
+name = "phoenix-api-cognitive"
+version.workspace = true
+description = "Cognitive route family extracted from phoenix-api"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-core.workspace = true
+phoenix-graph-engine.workspace = true
+phoenix-memory.workspace = true
+phoenix-models.workspace = true
+phoenix-orchestrator.workspace = true
+phoenix-plugin-sdk.workspace = true
+phoenix-plugins.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-surrealdb.workspace = true
+phoenix-superagent.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+async-stream.workspace = true
+hex.workspace = true
+tracing.workspace = true

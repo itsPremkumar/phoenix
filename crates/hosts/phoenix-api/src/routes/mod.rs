@@ -1,10 +1,10 @@
-pub mod cognitive;
-pub mod collaboration;
-pub mod core;
+pub use phoenix_api_cognitive::cognitive;
+pub use phoenix_api_collaboration::collaboration;
+pub use phoenix_api_core::core;
 pub mod parity;
 pub mod company;
 pub use phoenix_api_evolution::evolution;
-pub mod execution;
+pub use phoenix_api_execution::execution;
 pub use phoenix_api_governance::governance;
 pub mod integrations;
 
@@ -37,32 +37,14 @@ pub use self::integrations::{
     cron, mcp_tasks, multimodal_voice, tool_permissions, voice_session, webhooks,
 };
 
-use crate::AppState;
-
-pub(crate) async fn kv_read(state: &AppState, key: &str) -> phoenix_core::Result<Option<String>> {
-    state.auth.identity().kv_get(key).await
-}
-
-pub(crate) async fn kv_write(state: &AppState, key: &str, value: &str) -> phoenix_core::Result<()> {
-    state.auth.identity().kv_set(key, value).await
-}
-
-pub fn iso_now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
+// Shared route helpers moved to `phoenix-api-kernel`; re-exported here so
+// historical `crate::routes::*` paths keep working.
+pub(crate) use phoenix_api_kernel::{kv_read, kv_write};
+pub use phoenix_api_kernel::iso_now;
 
 // Shared preamble for the many handlers that need the capability ledger.
-// Expands to the exact four lines it replaces; args are passed verbatim so
-// callers with already-borrowed state/principal keep their original form.
-macro_rules! require_ledger {
-    ($bind:ident, $state:expr, $principal:expr) => {
-        let $bind = match ledger_for($state, $principal) {
-            Ok($bind) => $bind,
-            Err(response) => return response,
-        };
-    };
-}
-pub(crate) use require_ledger;
+// The macro moved to `phoenix-api-kernel`; kept here under the historical path.
+pub(crate) use phoenix_api_kernel::require_ledger;
 
 /// Error response shape used by route handlers: `{"error": message}`.
 /// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`

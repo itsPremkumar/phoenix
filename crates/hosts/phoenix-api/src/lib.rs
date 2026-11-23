@@ -44,7 +44,6 @@ use phoenix_agent::runs_surface::message_json;
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, GoalId, PhoenixError, RunId, TaskId, ThreadId};
-use phoenix_security::identity::Principal;
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
@@ -65,7 +64,9 @@ use crate::auth::AuthService;
 /// here so AppState, bootstrap and every route family share one type.
 pub use phoenix_api_kernel::PeerDiscoveryRuntime;
 
-pub use phoenix_api_kernel::{AppState, RequireAuth, ScopedAppState, memory_owner_for_principal};
+pub use phoenix_api_kernel::{
+    AppState, Principal, RequireAuth, ScopedAppState, memory_owner_for_principal,
+};
 
 pub fn router(
     store: Store,
@@ -5857,78 +5858,8 @@ fn thread_json(row: phoenix_storage_surrealdb::ThreadRow) -> Value {
     json!({"id":row.id,"title":row.title,"workspace":row.workspace,"created_at":row.created_at,"updated_at":row.updated_at})
 }
 
-pub(crate) async fn messages_with_tool_receipts(
-    state: &AppState,
-    principal: &Principal,
-    messages: &[MessageRow],
-) -> phoenix_core::Result<Vec<Value>> {
-    use phoenix_storage_surrealdb::{
-        RunRepository, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository,
-    };
-    let owner = memory_owner_for_principal(principal);
-    let runs: std::sync::Arc<dyn RunRepository> = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    let runs = runs.scoped_to(&owner);
-    let ledger: std::sync::Arc<dyn ToolLedgerRepository> = state
-        .tool_ledger_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
-    let ledger = ledger.scoped_to(&owner);
-    let mut receipts =
-        std::collections::HashMap::<String, Option<(String, Vec<ToolInvocationRow>)>>::new();
-    let mut data = Vec::with_capacity(messages.len());
-    for message in messages {
-        let mut value = message_json(message.clone());
-        if message.role == "tool" {
-            value["status"] = json!("unknown");
-            if let (Some(raw_run), Some(call_id), Some(tool)) = (
-                message.run_id.as_deref(),
-                message.tool_call_id.as_deref(),
-                message.name.as_deref(),
-            ) {
-                if let Ok(run_id) = raw_run.parse::<RunId>() {
-                    if !receipts.contains_key(raw_run) {
-                        let run_receipts = match runs.get_run(run_id).await? {
-                            Some(run) => {
-                                Some((run.thread_id, ledger.list_tool_invocations(run_id).await?))
-                            }
-                            None => None,
-                        };
-                        receipts.insert(raw_run.to_string(), run_receipts);
-                    }
-                    if let Some(Some((thread, invocations))) = receipts.get(raw_run) {
-                        if thread == &message.thread_id {
-                            let mut matching = invocations.iter().filter(|receipt| {
-                                receipt.run_id == raw_run
-                                    && receipt.call_id == call_id
-                                    && receipt.tool == tool
-                            });
-                            if let Some(receipt) =
-                                matching.next().filter(|_| matching.next().is_none())
-                            {
-                                value["status"] = json!(receipt.status.as_str());
-                                value["is_error"] = json!(matches!(
-                                    receipt.status,
-                                    ToolInvocationStatus::Failed
-                                        | ToolInvocationStatus::Denied
-                                        | ToolInvocationStatus::Aborted
-                                ));
-                                value["tool_receipt"] = json!({
-                                    "source": "tool_invocation_ledger", "run_id": raw_run,
-                                    "call_id": call_id, "status": receipt.status.as_str(),
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        data.push(value);
-    }
-    Ok(data)
-}
+// Moved to `phoenix-api-kernel`; kept here under the historical path.
+pub(crate) use phoenix_api_kernel::messages_with_tool_receipts;
 
 pub use phoenix_api_kernel::phoenix_error;
 

@@ -1,14 +1,24 @@
 #![allow(clippy::large_enum_variant, clippy::result_large_err)]
 
-pub mod env_api_keys;
-pub mod models;
-pub mod models_generated;
-pub mod oauth;
-pub mod registry;
-pub mod types;
+// Shared type/model vocabulary now lives in `phoenix-ai-types`.
+pub use phoenix_ai_types::cache_pricing;
+pub use phoenix_ai_types::env_api_keys;
+pub use phoenix_ai_types::event_stream;
+pub use phoenix_ai_types::models;
+pub use phoenix_ai_types::models_generated;
+pub use phoenix_ai_types::types;
 
-mod event_stream;
-mod providers;
+// Provider implementations and the registry now live in `phoenix-ai-providers`.
+pub use phoenix_ai_providers::providers;
+
+// OAuth flows now live in `phoenix-ai-oauth`.
+pub use phoenix_ai_oauth::oauth;
+
+// Internal utilities now live in `phoenix-ai-utils`.
+pub use phoenix_ai_utils::utils;
+pub use phoenix_ai_utils::utils_inner;
+
+pub mod registry;
 mod stream;
 
 #[cfg(test)]
@@ -28,15 +38,6 @@ pub use providers::simple_options::{default_request_max_tokens, effective_reques
 pub use registry::{Provider, ProviderRegistry};
 pub use stream::{complete, complete_simple, stream, stream_simple};
 
-pub mod utils {
-    pub use crate::utils_inner::diagnostics;
-    pub use crate::utils_inner::json_parse;
-    pub use crate::utils_inner::overflow;
-    pub use crate::utils_inner::stream_failure;
-    pub use crate::utils_inner::tls;
-}
-mod utils_inner;
-
 pub use utils::json_parse::{
     parse_json_with_repair, parse_partial_json, parse_streaming_json, StreamingJsonAccumulator,
 };
@@ -45,7 +46,6 @@ pub use utils::stream_failure::{
     classify_stream_failure, format_stream_failure_message, stream_failure_from_stop_reason,
     ProviderError, StreamFailureError, StreamFailureInfo, StreamFailureKind,
 };
-mod cache_pricing;
 pub use cache_pricing::{
     get_anthropic_cache_costs, get_anthropic_cache_write_cost,
     has_standard_anthropic_cache_pricing, AnthropicCacheCreationUsage,

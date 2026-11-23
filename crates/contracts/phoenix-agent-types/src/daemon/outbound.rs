@@ -151,11 +151,7 @@ pub struct DaemonPeerTransportTicket {
     pub expires_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SocketIdentity {
-    pub dev: u64,
-    pub ino: u64,
-}
+pub use phoenix_agent_types_platform::platform::identity::SocketIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

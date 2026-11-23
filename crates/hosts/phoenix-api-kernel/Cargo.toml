@@ -25,6 +25,7 @@ phoenix-vitals.workspace = true
 phoenix-voice.workspace = true
 axum.workspace = true
 chrono.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 uuid.workspace = true

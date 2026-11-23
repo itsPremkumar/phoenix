@@ -1,0 +1,30 @@
+[package]
+name = "phoenix-api-core"
+version.workspace = true
+description = "Core route family extracted from phoenix-api"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-core.workspace = true
+phoenix-config.workspace = true
+phoenix-contracts.workspace = true
+phoenix-learning.workspace = true
+phoenix-models.workspace = true
+phoenix-observability.workspace = true
+phoenix-plugins.workspace = true
+phoenix-recipes.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-surrealdb.workspace = true
+phoenix-tools.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower.workspace = true
+uuid.workspace = true
+tracing.workspace = true

@@ -6,6 +6,8 @@ publish = false
 description = "Agent domain and wire types staged for Phoenix"
 
 [dependencies]
+phoenix-agent-types-platform = { path = "../phoenix-agent-types-platform" }
+phoenix-agent-types-incident = { path = "../phoenix-agent-types-incident" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -8,6 +8,10 @@ description = "Provider APIs, model registry, and streaming for Phoenix Agent. T
 [dependencies]
 phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
 phoenix-provider-types = { path = "../../../contracts/phoenix-provider-types" }
+phoenix-ai-types = { path = "../phoenix-ai-types" }
+phoenix-ai-utils = { path = "../phoenix-ai-utils" }
+phoenix-ai-oauth = { path = "../phoenix-ai-oauth" }
+phoenix-ai-providers = { path = "../phoenix-ai-providers" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

@@ -1,0 +1,39 @@
+[package]
+name = "phoenix-ai-providers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Provider implementations extracted from phoenix-agent-ai"
+
+# Standalone workspace root: intentionally not registered in the root Cargo.toml.
+
+[dependencies]
+phoenix-ai-types = { path = "../phoenix-ai-types" }
+phoenix-ai-utils = { path = "../phoenix-ai-utils" }
+phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
+phoenix-provider-types = { path = "../../../contracts/phoenix-provider-types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+futures = "0.3"
+tracing = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "process", "io-util"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "gzip", "http2"] }
+h2 = { version = "0.4", features = ["stream"] }
+bytes = "1"
+regex = "1"
+rand = "0.8"
+base64 = "0.22"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+url = "2"
+http = "1"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "process", "io-util", "test-util"] }
+sha1 = "0.10"
+tempfile = "3"
