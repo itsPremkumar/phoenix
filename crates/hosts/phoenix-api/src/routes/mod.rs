@@ -5,7 +5,7 @@ pub mod parity;
 pub mod company;
 pub mod evolution;
 pub mod execution;
-pub mod governance;
+pub use phoenix_api_governance::governance;
 pub mod integrations;
 
 pub use self::cognitive::{
@@ -67,13 +67,7 @@ pub(crate) use require_ledger;
 /// Error response shape used by route handlers: `{"error": message}`.
 /// Deliberately distinct from `crate::api_error`, which emits `{"detail": ...}`
 /// for the main API — merging the two would change observable JSON.
-pub(crate) fn api_error_json(
-    status: axum::http::StatusCode,
-    message: impl Into<String>,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    (status, axum::Json(serde_json::json!({"error": message.into()}))).into_response()
-}
+pub(crate) use phoenix_api_kernel::api_error_json;
 
 /// Shared read-only permission check used by the enterprise/parity route modules.
 pub fn require_workflows_read(

@@ -8039,6 +8039,7 @@ dependencies = [
  "mdns-sd",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-api-governance",
  "phoenix-api-kernel",
  "phoenix-apply-patch",
  "phoenix-bot",
@@ -8095,6 +8096,25 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-api-governance"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "phoenix-api-kernel",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-orchestrator",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
+ "phoenix-skills",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

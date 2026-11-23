@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-api-governance"
+version.workspace = true
+description = "Governance route family extracted from phoenix-api"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-orchestrator.workspace = true
+phoenix-plugin-sdk.workspace = true
+phoenix-security.workspace = true
+phoenix-skills.workspace = true
+phoenix-storage-surrealdb.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true

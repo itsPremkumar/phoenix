@@ -817,3 +817,9 @@ pub fn phoenix_error(error: PhoenixError) -> Response {
 pub fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({"detail":detail.into()}))).into_response()
 }
+
+/// Error response shape used by route-family handlers: `{"error": message}`.
+/// Distinct from `api_error`, which emits `{"detail": ...}` for the main API.
+pub fn api_error_json(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(json!({"error": message.into()}))).into_response()
+}
