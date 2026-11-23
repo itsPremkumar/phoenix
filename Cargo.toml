@@ -25,6 +25,9 @@ members = [
   "crates/contracts/phoenix-provider-contracts",
   "crates/contracts/phoenix-provider-formats",
   "crates/plugins/models/phoenix-model-providers",
+  "crates/hosts/phoenix-api-company-core",
+  "crates/hosts/phoenix-api-parity-peer",
+  "crates/hosts/phoenix-api-parity-completion",
 "crates/plugins/desktop/phoenix-tui-render",
   "crates/platform/storage/phoenix-storage-schema",
   "crates/platform/storage/phoenix-storage-records",
@@ -211,6 +214,9 @@ phoenix-outbound-proxy = { path = "crates/platform/network/phoenix-outbound-prox
 phoenix-provider-contracts = { path = "crates/contracts/phoenix-provider-contracts" }
 phoenix-provider-formats = { path = "crates/contracts/phoenix-provider-formats" }
 phoenix-model-providers = { path = "crates/plugins/models/phoenix-model-providers" }
+phoenix-api-company-core = { path = "crates/hosts/phoenix-api-company-core" }
+phoenix-api-parity-peer = { path = "crates/hosts/phoenix-api-parity-peer" }
+phoenix-api-parity-completion = { path = "crates/hosts/phoenix-api-parity-completion" }
 phoenix-tui-render = { path = "crates/plugins/desktop/phoenix-tui-render" }
 phoenix-storage-schema = { path = "crates/platform/storage/phoenix-storage-schema" }
 phoenix-storage-records = { path = "crates/platform/storage/phoenix-storage-records" }

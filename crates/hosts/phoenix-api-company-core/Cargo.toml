@@ -1,0 +1,17 @@
+[package]
+name = "phoenix-api-company-core"
+description = "Company core route family extracted from phoenix-api"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-core.workspace = true
+phoenix-storage-surrealdb.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true

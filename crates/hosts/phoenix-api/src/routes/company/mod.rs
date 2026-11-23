@@ -1,7 +1,7 @@
 pub mod apex;
-pub mod companies;
-pub mod company;
-pub mod company_blueprints;
+pub use phoenix_api_company_core::companies;
+pub use phoenix_api_company_core::company;
+pub use phoenix_api_company_core::company_blueprints;
 pub mod enterprise_pipeline;
 pub mod enterprise_releases;
 pub mod war_rooms;

@@ -97,7 +97,7 @@ async fn list_cards_bounded(
         let Ok(raw) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        if let Some(card) = super::peer_discovery::sanitize_card(&raw, local_agent_id, "github") {
+        if let Some(card) = super::peer_discovery_support::sanitize_card(&raw, local_agent_id, "github") {
             cards.push(card);
         }
     }

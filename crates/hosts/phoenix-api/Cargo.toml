@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+phoenix-api-company-core.workspace = true
+phoenix-api-parity-peer.workspace = true
+phoenix-api-parity-completion.workspace = true
 phoenix-api-kernel = { path = "../phoenix-api-kernel" }
 phoenix-api-governance.workspace = true
 phoenix-api-evolution.workspace = true

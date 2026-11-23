@@ -1,0 +1,24 @@
+[package]
+name = "phoenix-api-parity-peer"
+description = "Peer-to-peer parity HTTP routes extracted from phoenix-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+base64.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-surrealdb.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+url.workspace = true

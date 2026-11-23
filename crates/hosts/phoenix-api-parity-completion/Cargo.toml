@@ -1,0 +1,19 @@
+[package]
+name = "phoenix-api-parity-completion"
+description = "Completion parity HTTP route family extracted from phoenix-api"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+axum.workspace = true
+hex.workspace = true
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-surrealdb.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
