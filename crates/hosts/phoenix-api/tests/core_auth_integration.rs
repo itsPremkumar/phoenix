@@ -9,8 +9,6 @@ mod core_auth_integration {
     use axum::Router;
     use serde_json::{json, Value};
     use tower::ServiceExt;
-    use axum::body::{to_bytes, Body};
-    use tower::ServiceExt;
 
     const ORIGIN: &str = "http://127.0.0.1:3033";
     const PASSWORD: &str = "Isolated-Owner-2026!";
