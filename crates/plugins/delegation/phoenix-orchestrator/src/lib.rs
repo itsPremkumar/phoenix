@@ -20,7 +20,7 @@ pub mod control_plane;
 pub mod decisions;
 pub mod enterprise;
 pub mod flow;
-pub mod goal_engine;
+pub use phoenix_goal_engine::goal_engine;
 pub mod graph;
 pub mod guardian;
 pub mod hierarchical_plan;

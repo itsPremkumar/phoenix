@@ -1,0 +1,40 @@
+[package]
+name = "phoenix-codegraph"
+version.workspace = true
+description = "Code graph extraction extracted from phoenix-graph-engine"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+regex.workspace = true
+
+[dependencies.tree-sitter]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-rust]
+version = "0.24"
+default-features = false
+
+[dependencies.tree-sitter-python]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-go]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-javascript]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-typescript]
+version = "0.23"
+default-features = false

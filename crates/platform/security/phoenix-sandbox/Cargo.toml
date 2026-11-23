@@ -14,6 +14,7 @@ path = "./src/bin/phoenix-sandbox-run.rs"
 
 [dependencies]
 phoenix-core = { workspace = true }
+phoenix-sandbox-proxy.workspace = true
 rand = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }

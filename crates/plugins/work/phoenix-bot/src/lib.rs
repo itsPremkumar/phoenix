@@ -7,7 +7,7 @@ pub mod runtime;
 pub mod scope;
 pub mod services;
 pub mod storage;
-pub mod ticket_worker;
+pub use phoenix_ticket_worker::ticket_worker;
 
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};

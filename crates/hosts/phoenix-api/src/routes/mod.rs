@@ -3,7 +3,7 @@ pub mod collaboration;
 pub mod core;
 pub mod parity;
 pub mod company;
-pub mod evolution;
+pub use phoenix_api_evolution::evolution;
 pub mod execution;
 pub use phoenix_api_governance::governance;
 pub mod integrations;

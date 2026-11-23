@@ -8039,6 +8039,7 @@ dependencies = [
  "mdns-sd",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-api-evolution",
  "phoenix-api-governance",
  "phoenix-api-kernel",
  "phoenix-apply-patch",
@@ -8096,6 +8097,30 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-api-evolution"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "phoenix-agent",
+ "phoenix-api-kernel",
+ "phoenix-core",
+ "phoenix-evolution",
+ "phoenix-memory",
+ "phoenix-orchestrator",
+ "phoenix-plugin-sdk",
+ "phoenix-recipes",
+ "phoenix-security",
+ "phoenix-skills",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -8197,6 +8222,7 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-proactive",
  "phoenix-storage-surrealdb",
+ "phoenix-ticket-worker",
  "serde",
  "serde_json",
  "tokio",
@@ -8349,6 +8375,24 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "phoenix-codegraph"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
 ]
 
 [[package]]
@@ -8854,6 +8898,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-goal-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-agent",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-goals-core"
 version = "0.1.0"
 dependencies = [
@@ -8897,6 +8957,7 @@ dependencies = [
  "axum",
  "chrono",
  "parking_lot",
+ "phoenix-codegraph",
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugin-sdk",
@@ -9053,6 +9114,7 @@ dependencies = [
  "native-tls",
  "opentelemetry",
  "opentelemetry_sdk",
+ "phoenix-outbound-proxy",
  "phoenix-utils",
  "reqwest 0.12.28",
  "rustls",
@@ -9478,6 +9540,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-goal-engine",
  "phoenix-models",
  "phoenix-plugin-sdk",
  "phoenix-runtime",
@@ -9504,6 +9567,17 @@ dependencies = [
  "futures",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "phoenix-outbound-proxy"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -9753,6 +9827,7 @@ name = "phoenix-sandbox"
 version = "0.1.0"
 dependencies = [
  "phoenix-core",
+ "phoenix-sandbox-proxy",
  "rand 0.8.8",
  "regex",
  "serde",
@@ -9762,6 +9837,19 @@ dependencies = [
  "tokio",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "phoenix-sandbox-proxy"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "phoenix-security",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -10123,6 +10211,19 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "phoenix-ticket-worker"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-kanban",
+ "phoenix-proactive",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

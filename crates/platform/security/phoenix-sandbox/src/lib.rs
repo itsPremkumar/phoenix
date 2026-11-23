@@ -6,7 +6,7 @@ mod policy;
 mod state;
 mod wrap;
 
-pub mod proxy;
+pub use phoenix_sandbox_proxy::proxy;
 
 #[cfg(windows)]
 pub mod windows;

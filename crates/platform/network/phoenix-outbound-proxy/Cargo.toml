@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-outbound-proxy"
+version.workspace = true
+description = "outbound_proxy extracted from Phoenix"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true

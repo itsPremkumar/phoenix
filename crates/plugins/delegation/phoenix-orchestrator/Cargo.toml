@@ -11,6 +11,7 @@ phoenix-storage-surrealdb.workspace = true
 phoenix-utils.workspace = true
 async-trait.workspace = true
 phoenix-agent.workspace = true
+phoenix-goal-engine.workspace = true
 phoenix-core.workspace = true
 phoenix-scheduler.workspace = true
 phoenix-models.workspace = true
