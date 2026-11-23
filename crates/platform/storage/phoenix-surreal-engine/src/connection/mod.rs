@@ -131,7 +131,7 @@ impl SurrealEngine {
         &self.endpoint
     }
 
-    pub(crate) async fn create_restore_target(config: &SurrealConfig) -> SurrealResult<Self> {
+    pub async fn create_restore_target(config: &SurrealConfig) -> SurrealResult<Self> {
         use crate::config::SurrealEndpoint;
         match &config.endpoint {
             SurrealEndpoint::Memory => Err(SurrealError::Backup(
@@ -250,10 +250,7 @@ impl SurrealEngine {
                 )));
             }
         }
-        crate::SurrealGroupGraphRepository::new(self.clone())
-            .migrate_legacy_messages()
-            .await
-            .map_err(|error| SurrealError::Query(format!("group message migration failed: {error}")))?;
+        // TODO(phase4): legacy group-message migration runs in the facade crate.
         if !self.owner_scope_is_repaired().await? {
             self.repair_owner_scope().await?;
             self.mark_owner_scope_repaired().await?;

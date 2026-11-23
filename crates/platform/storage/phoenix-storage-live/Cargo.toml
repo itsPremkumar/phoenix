@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-storage-live"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-surreal-engine = { workspace = true }
+surrealdb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+futures-util.workspace = true
+tracing.workspace = true

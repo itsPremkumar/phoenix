@@ -1,19 +1,14 @@
 #![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 
 pub use phoenix_storage_artifacts::artifact;
-pub mod attachment_store;
-pub mod backup;
-pub mod bucket_store;
-pub mod changefeed;
+pub use phoenix_storage_attachments::*;
+pub use phoenix_storage_backup::*;
+pub use phoenix_storage_live::*;
+pub use phoenix_surreal_engine::*;
 pub use phoenix_storage_artifacts::checkpoint;
 pub mod company_project_recall;
-pub mod config;
-pub mod connection;
-pub use connection as engine;
 pub mod continuity;
-pub mod error;
 use phoenix_storage_schema::execution_schema;
-pub mod live_hub;
 pub mod memory_substrate;
 pub mod persistence;
 pub mod recall;
@@ -22,10 +17,6 @@ pub mod runtime;
 pub use phoenix_storage_schema::schema;
 pub mod support;
 pub mod working_memory;
-
-pub use config::{SurrealConfig, SurrealEndpoint};
-pub use engine::SurrealEngine;
-pub use error::{SurrealError, SurrealResult};
 pub use repositories::agent_message_repository::SurrealAgentMessageRepository;
 pub use repositories::approval_repository::SurrealApprovalRepository;
 pub use repositories::artifacts::SurrealArtifactRepository;

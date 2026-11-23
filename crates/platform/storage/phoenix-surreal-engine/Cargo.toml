@@ -1,0 +1,18 @@
+[package]
+name = "phoenix-surreal-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+surrealdb.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+phoenix-core.workspace = true
+phoenix-storage-schema = { workspace = true }
+phoenix-security.workspace = true
+url.workspace = true
+tracing.workspace = true

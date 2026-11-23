@@ -10423,6 +10423,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-attachments"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "phoenix-storage-artifacts",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-backup"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-storage-artifacts",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-live"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-storage-records"
 version = "0.1.0"
 dependencies = [
@@ -10455,8 +10502,12 @@ dependencies = [
  "phoenix-plugin-sdk",
  "phoenix-security",
  "phoenix-storage-artifacts",
+ "phoenix-storage-attachments",
+ "phoenix-storage-backup",
+ "phoenix-storage-live",
  "phoenix-storage-records",
  "phoenix-storage-schema",
+ "phoenix-surreal-engine",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -10563,6 +10614,23 @@ dependencies = [
  "tracing",
  "uuid",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "phoenix-surreal-engine"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-schema",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

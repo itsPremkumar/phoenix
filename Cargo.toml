@@ -178,6 +178,10 @@ members = [
     "crates/plugins/memory/phoenix-session-insight",
     "crates/plugins/scheduling/phoenix-jobs",
     "crates/plugins/work/phoenix-company-workspace",
+    "crates/platform/storage/phoenix-surreal-engine",
+    "crates/platform/storage/phoenix-storage-attachments",
+    "crates/platform/storage/phoenix-storage-live",
+    "crates/platform/storage/phoenix-storage-backup",
 ]
 
 [workspace.package]
@@ -193,6 +197,10 @@ phoenix-code-mode = { path = "crates/plugins/tools/phoenix-code-mode" }
 phoenix-core = { path = "crates/kernel/phoenix-core" }
 phoenix-storage-surrealdb = { path = "crates/platform/storage/phoenix-storage-surrealdb" }
 phoenix-storage-artifacts = { path = "crates/platform/storage/phoenix-storage-artifacts" }
+phoenix-surreal-engine = { path = "crates/platform/storage/phoenix-surreal-engine" }
+phoenix-storage-attachments = { path = "crates/platform/storage/phoenix-storage-attachments" }
+phoenix-storage-live = { path = "crates/platform/storage/phoenix-storage-live" }
+phoenix-storage-backup = { path = "crates/platform/storage/phoenix-storage-backup" }
 phoenix-api-governance = { path = "crates/hosts/phoenix-api-governance" }
 phoenix-api-evolution = { path = "crates/hosts/phoenix-api-evolution" }
 phoenix-goal-engine = { path = "crates/plugins/delegation/phoenix-goal-engine" }

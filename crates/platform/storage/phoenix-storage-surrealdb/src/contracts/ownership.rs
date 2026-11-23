@@ -4,7 +4,7 @@ use phoenix_security::identity::UserId;
 
 pub const LEGACY_OWNER: &str = "__legacy__";
 
-pub const LOCAL_OWNER_SCOPE: &str = "local-user";
+pub use phoenix_surreal_engine::LOCAL_OWNER_SCOPE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnedResource {
