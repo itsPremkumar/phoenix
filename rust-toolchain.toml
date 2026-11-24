@@ -1,10 +1,11 @@
 [toolchain]
 # `windows-msvc` with the `rust-lld.exe` linker.
 #
-# The VS Build Tools `VCTools` workload is installed
-# (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`,
-# MSVC 14.44.35207), so the MSVC CRT and compiler import libraries are
-# present and `rust-lld.exe` can link. The linker itself is configured in
+# Install the Visual Studio Build Tools "Desktop development with C++"
+# (VCTools) workload with the standard VS installer / rustup-documented MSVC
+# prerequisites on each operator machine. Do not hardcode an install path or
+# MSVC toolset version here: the CRT and compiler import libraries just need to
+# be discoverable so `rust-lld.exe` can link. The linker itself is configured in
 # `%USERPROFILE%\.cargo\config.toml` under
 # `[target.x86_64-pc-windows-msvc]`.
 #

@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "tauri:dev": "node scripts/generate-tauri-config.mjs && tauri dev --config src-tauri/target/tauri.dev.conf.json",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

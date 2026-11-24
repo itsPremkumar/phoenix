@@ -1,4 +1,7 @@
 use once_cell::sync::Lazy;
+use phoenix_core::redact::{
+    brain_command_sensitive_patterns, brain_sensitive_keys, key_prefix_min_lengths,
+};
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -8,59 +11,12 @@ fn is_redaction_enabled() -> bool {
         .unwrap_or(true)
 }
 
-const SENSITIVE_KEYS: &[&str] = &[
-    "authorization",
-    "api_key",
-    "apikey",
-    "api-key",
-    "x-api-key",
-    "x-auth-token",
-    "x-access-token",
-    "token",
-    "secret",
-    "password",
-    "passwd",
-    "pass",
-    "credential",
-    "credentials",
-    "access_token",
-    "refresh_token",
-    "client_secret",
-    "private_key",
-    "auth",
-    "bearer",
-    "email",
-];
-
-const COMMAND_SENSITIVE_PATTERNS: &[&str] = &[
-    "bearer ",
-    "authorization: ",
-    "x-api-key: ",
-    "x-auth-token: ",
-    "api_key=",
-    "apikey=",
-    "api-key=",
-    "token=",
-    "secret=",
-    "password=",
-    "passwd=",
-    "access_token=",
-    "_pass=",
-    "_password=",
-    "_passwd=",
-    "_secret=",
-    "_token=",
-    "_key=",
-    "_apikey=",
-    "_api_key=",
-    "_credential=",
-    "_credentials=",
-    "_auth=",
-];
+// Sensitive keys, command patterns and the prefix→length table now come from
+// the canonical loader in phoenix-core, backed by config/security-redaction.json.
 
 fn is_sensitive_key(key: &str) -> bool {
     let lower = key.to_lowercase();
-    SENSITIVE_KEYS
+    brain_sensitive_keys()
         .iter()
         .any(|&pat| lower == pat || lower.contains(pat))
 }
@@ -85,7 +41,7 @@ pub(crate) fn redact_command(cmd: &str) -> String {
         }
     }
 
-    for pattern in COMMAND_SENSITIVE_PATTERNS {
+    for pattern in brain_command_sensitive_patterns() {
         let mut search_start = 0;
         while let Some(abs_pos) = find_case_insensitive(&result[search_start..], pattern) {
             let true_pos = search_start + abs_pos;
@@ -261,70 +217,6 @@ fn redact_value(value: &Value, parent_key: Option<&str>) -> Value {
     }
 }
 
-const KEY_PREFIXES: &[(&str, usize)] = &[
-    ("sk-proj-", 20),
-    ("sk-ant-api03-", 20),
-    ("sk-ant-", 20),
-    ("sk-or-v1-", 20),
-    ("sk-cp-", 20),
-    ("sk-", 20),
-    ("gsk_", 15),
-    ("nvapi-", 15),
-    ("AIzaSy", 20),
-    ("ya29.", 20),
-    ("pplx-", 20),
-    ("hf_", 15),
-    ("r8_", 20),
-    ("AKIA", 12),
-    ("ASIA", 12),
-    ("ABIA", 12),
-    ("ACCA", 12),
-    ("DefaultEndpointsProtocol=", 10),
-    ("sk_live_", 15),
-    ("sk_test_", 15),
-    ("pk_live_", 15),
-    ("pk_test_", 15),
-    ("rk_live_", 15),
-    ("rk_test_", 15),
-    ("sq0atp-", 15),
-    ("sq0csp-", 15),
-    ("ghp_", 15),
-    ("gho_", 15),
-    ("ghu_", 15),
-    ("ghs_", 15),
-    ("github_pat_", 15),
-    ("glpat-", 15),
-    ("gloas-", 15),
-    ("npm_", 15),
-    ("pypi-AgEIcHlwaS", 10),
-    ("xoxb-", 15),
-    ("xoxp-", 15),
-    ("xapp-", 15),
-    ("xoxs-", 15),
-    ("SG.", 20),
-    ("xkeysib-", 15),
-    ("shpat_", 15),
-    ("shpca_", 15),
-    ("shppa_", 15),
-    ("shpss_", 15),
-    ("ntn_", 15),
-    ("lin_api_", 15),
-    ("aio_", 15),
-    ("phc_", 15),
-    ("sntrys_", 15),
-    ("dop_v1_", 15),
-    ("tskey-", 15),
-    ("tvly-", 15),
-    ("hvs.", 15),
-    ("vault:v1:", 10),
-    ("AGE-SECRET-KEY-", 10),
-    ("EAA", 30),
-    ("ATTA", 30),
-    ("eyJ", 30),
-    ("whsec_", 15),
-    ("ocp_", 15),
-];
-
 static HEX_TOKEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[0-9a-fA-F]{32,}\b").unwrap());
 
 static MIXED_ALNUM_TOKEN_RE: Lazy<Regex> =
@@ -403,7 +295,7 @@ pub(crate) fn redact_secrets_for_logs(text: &str) -> std::borrow::Cow<'_, str> {
 fn redact_secrets_core(text: &str) -> String {
     let mut result = text.to_string();
 
-    for &(prefix, min_suffix_len) in KEY_PREFIXES {
+    for &(prefix, min_suffix_len) in key_prefix_min_lengths() {
         let mut search_from = 0;
         while let Some(abs_pos) = find_case_insensitive(&result[search_from..], prefix) {
             let true_pos = search_from + abs_pos;

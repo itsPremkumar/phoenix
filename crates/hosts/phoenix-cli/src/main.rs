@@ -76,6 +76,13 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 report(error);
             }
         },
+        Some(cli::Command::Config(args)) => match commands::config::run(args) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                report(error);
+            }
+        },
         Some(cli::Command::Apply(args)) => match apply::run(args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),

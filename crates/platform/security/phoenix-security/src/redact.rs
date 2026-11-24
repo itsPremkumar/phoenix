@@ -1,3 +1,4 @@
+use phoenix_core::redact::security_sensitive_keys;
 use regex::Regex;
 use serde_json::Value;
 
@@ -17,6 +18,9 @@ impl Default for Redactor {
 
 impl Redactor {
     pub fn new() -> Self {
+        // These regexes are the credential-shaped half of the redaction policy;
+        // the plain prefix lists live in config/security-redaction.json and are
+        // loaded through phoenix_core::redact.
         let raw_patterns = [
             r"(?i)\bsk-[a-z0-9_\-]{12,}\b",
             r"(?i)\bsk-ant-[a-z0-9_\-]{12,}\b",
@@ -114,23 +118,9 @@ impl Redactor {
 
 fn is_sensitive_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase().replace(['-', ' '], "_");
-    matches!(
-        k.as_str(),
-        "api_key"
-            | "apikey"
-            | "authorization"
-            | "access_token"
-            | "refresh_token"
-            | "auth_token"
-            | "client_secret"
-            | "password"
-            | "passwd"
-            | "secret"
-            | "secret_key"
-            | "private_key"
-            | "cookie"
-            | "set_cookie"
-    )
+    security_sensitive_keys()
+        .iter()
+        .any(|&name| name == k.as_str())
 }
 
 #[cfg(test)]

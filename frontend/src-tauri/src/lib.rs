@@ -1,6 +1,7 @@
 //! Phoenix desktop shell.
 //!
-//! Loads the Phoenix runtime UI (the axum server on 127.0.0.1:8181). If the
+//! Loads the Phoenix runtime UI (the axum server at the host/port configured in
+//! `config/endpoints.json`, with env overrides). If the
 //! runtime is not running, the shell starts the bundled `phoenix` sidecar
 //! (`phoenix serve`) hidden in the background and waits for readiness before
 //! showing the window. A system tray icon keeps Phoenix reachable: left-click
@@ -24,8 +25,10 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
-const RUNTIME_URL: &str = "http://127.0.0.1:8181";
-const RUNTIME_ADDR: &str = "127.0.0.1:8181";
+// Last-resort fallbacks only: the runtime host/port come from
+// `config/endpoints.json` with PHOENIX_HOST / PHOENIX_PORT overrides.
+const RUNTIME_HOST_FALLBACK: &str = "127.0.0.1";
+const RUNTIME_PORT_FALLBACK: u16 = 8181;
 const FRONTEND_DIR_ENV: &str = "PHOENIX_FRONTEND_DIR";
 const SURREAL_INSTALLER_ENV: &str = "PHOENIX_SURREAL_INSTALLER";
 const BACKEND_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
@@ -37,6 +40,60 @@ const RUN_VALUE: &str = "PhoenixDesktop";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+/// Candidate locations for the shared endpoint config, in priority order.
+fn runtime_endpoint_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(file) = std::env::var("PHOENIX_ENDPOINTS_FILE") {
+        if !file.trim().is_empty() {
+            paths.push(PathBuf::from(file));
+        }
+    }
+    paths.push(PathBuf::from("config/endpoints.json"));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("config/endpoints.json"));
+        }
+    }
+    paths
+}
+
+fn runtime_host() -> String {
+    std::env::var("PHOENIX_HOST")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| RUNTIME_HOST_FALLBACK.to_string())
+}
+
+fn runtime_port() -> u16 {
+    for name in ["PHOENIX_PORT", "PHOENIX_PHOENIX_PORT"] {
+        if let Ok(raw) = std::env::var(name) {
+            if let Ok(port) = raw.trim().parse::<u16>() {
+                return port;
+            }
+        }
+    }
+    for path in runtime_endpoint_paths() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(port) = value.get("phoenix").and_then(|entry| entry.as_u64()) {
+                    if (1..=65535).contains(&port) {
+                        return port as u16;
+                    }
+                }
+            }
+        }
+    }
+    RUNTIME_PORT_FALLBACK
+}
+
+fn runtime_addr() -> String {
+    format!("{}:{}", runtime_host(), runtime_port())
+}
+
+fn runtime_url() -> String {
+    format!("http://{}", runtime_addr())
+}
+
 struct SidecarState(Arc<Mutex<Option<Child>>>);
 
 impl Drop for SidecarState {
@@ -46,20 +103,21 @@ impl Drop for SidecarState {
 }
 
 fn runtime_is_ready() -> bool {
-    let Ok(address) = RUNTIME_ADDR.parse::<SocketAddr>() else {
+    let address_text = runtime_addr();
+    let Ok(address) = address_text.parse::<SocketAddr>() else {
         return false;
     };
     let timeout = Duration::from_millis(500);
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, timeout) else {
         return false;
     };
+    let request = format!(
+        "GET /api/ready HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        address_text
+    );
     if stream.set_read_timeout(Some(timeout)).is_err()
         || stream.set_write_timeout(Some(timeout)).is_err()
-        || stream
-            .write_all(
-                b"GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1:8181\r\nConnection: close\r\n\r\n",
-            )
-            .is_err()
+        || stream.write_all(request.as_bytes()).is_err()
     {
         return false;
     }
@@ -290,7 +348,7 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         let readiness_deadline = std::time::Instant::now() + BACKEND_STARTUP_TIMEOUT;
         while std::time::Instant::now() < readiness_deadline {
             if runtime_is_ready() {
-                log::info!("Phoenix backend is ready at {RUNTIME_URL}");
+                log::info!("Phoenix backend is ready at {}", runtime_url());
                 return true;
             }
             let exited = state.lock().is_ok_and(|mut guard| match guard.as_mut() {
@@ -324,7 +382,7 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
     }
     let ready = runtime_is_ready();
     if !ready {
-        log::error!("Phoenix backend is unavailable at {RUNTIME_URL}");
+        log::error!("Phoenix backend is unavailable at {}", runtime_url());
     }
     ready
 }
@@ -498,7 +556,7 @@ pub fn run() {
             )?;
 
             if !spawn_backend(app.handle(), &sidecar_for_setup) {
-                eprintln!("phoenix desktop: the runtime did not come up on {RUNTIME_URL}");
+                eprintln!("phoenix desktop: the runtime did not come up on {}", runtime_url());
             }
 
             let show = MenuItem::with_id(app, "show", "Open Phoenix", true, None::<&str>)?;
@@ -522,7 +580,7 @@ pub fn run() {
                         .expect("the bundle ships a window icon")
                         .clone(),
                 )
-                .tooltip("Phoenix — Local AI Agent (127.0.0.1:8181)")
+                .tooltip(format!("Phoenix — Local AI Agent ({})", runtime_addr()))
                 .menu(&menu)
                 .menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {

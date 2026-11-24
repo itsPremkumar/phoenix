@@ -739,10 +739,11 @@ shell_allowlist = []
 # real page and reaches the network. The process is reused across browser tool calls and
 # killed when the run ends. It refuses `file:` URLs; only http(s) and self-contained
 # `data:text/html` pages are opened. `browser_program` names the executable explicitly;
-# otherwise a known install location and PATH are searched. `browser_headless = false`
-# needs a desktop session.
+# leave it unset to auto-detect a known install location or the PATH. Set
+# PHOENIX_BROWSER (or CHROME_PATH / EDGE_PATH) in the environment to pin a browser
+# without committing an absolute path. `browser_headless = false` needs a desktop session.
 # browser = true
-# browser_program = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+# browser_program = "<absolute path to the Chrome/Edge executable>"
 # browser_headless = true
 # browser_timeout_ms = 30000
 # Allow the browser to open private and internal addresses (localhost, the RFC1918

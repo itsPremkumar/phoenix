@@ -1,3 +1,4 @@
+use phoenix_core::redact::{scan_secret_field_names, secret_patterns};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -17,33 +18,8 @@ impl SecretFinding {
     }
 }
 
-const PATTERNS: &[(&str, &str)] = &[
-    ("sk-", "an API key"),
-    ("sk_live_", "an API key"),
-    ("pk_live_", "an API key"),
-    ("ghp_", "a GitHub token"),
-    ("gho_", "a GitHub token"),
-    ("github_pat_", "a GitHub token"),
-    ("xoxb-", "a chat token"),
-    ("xoxp-", "a chat token"),
-    ("AKIA", "an AWS access key"),
-    ("AIza", "a Google API key"),
-    ("-----BEGIN ", "a private key"),
-    ("eyJhbGciOi", "a JSON web token"),
-];
-
-const SECRET_FIELD_NAMES: &[&str] = &[
-    "password",
-    "passwd",
-    "secret",
-    "token",
-    "api_key",
-    "apikey",
-    "access_key",
-    "private_key",
-    "credential",
-    "credentials",
-];
+// Secret patterns and field-name hints now come from the canonical loader in
+// phoenix-core, backed by config/security-redaction.json.
 
 pub fn scan_json(value: &serde_json::Value) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
@@ -60,7 +36,7 @@ fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretF
                     path.push('.');
                 }
                 path.push_str(key);
-                if SECRET_FIELD_NAMES
+                if scan_secret_field_names()
                     .iter()
                     .any(|name| key.to_lowercase().replace('-', "_").contains(name))
                 {
@@ -86,7 +62,7 @@ fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretF
             }
         }
         serde_json::Value::String(text) => {
-            for (pattern, kind) in PATTERNS {
+            for (pattern, kind) in secret_patterns() {
                 if text.contains(pattern) {
                     findings.push(SecretFinding {
                         field: path.clone(),
@@ -104,7 +80,7 @@ fn walk(value: &serde_json::Value, path: &mut String, findings: &mut Vec<SecretF
 pub fn scan_text(text: &str, field: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        for (pattern, kind) in PATTERNS {
+        for (pattern, kind) in secret_patterns() {
             if line.contains(pattern) {
                 findings.push(SecretFinding {
                     field: field.to_string(),

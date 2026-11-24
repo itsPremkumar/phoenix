@@ -1,19 +1,10 @@
-const SENSITIVE_KEY_HINTS: &[&str] = &[
-    "api_key",
-    "apikey",
-    "api-key",
-    "secret",
-    "token",
-    "password",
-    "passwd",
-    "authorization",
-    "auth_token",
-    "access_key",
-    "client_secret",
-    "private_key",
-];
+use phoenix_core::redact::{
+    sanitization_bare_opaque_token_prefixes, sanitization_credential_value_prefixes,
+    sanitization_secret_token_prefixes, sanitization_sensitive_key_hints,
+};
 
-const SECRET_TOKEN_PREFIXES: &[&str] = &["sk-", "sk_", "ghp_", "gho_", "xoxb-", "xoxp-", "pk-"];
+// All prefix/hint lists are loaded from the canonical source
+// (config/security-redaction.json) via phoenix-core::redact.
 
 pub const REDACTED: &str = "[redacted]";
 
@@ -275,7 +266,7 @@ fn key_is_sensitive(raw: &str) -> bool {
     });
     !key_norm.is_empty()
         && !names_an_outcome
-        && SENSITIVE_KEY_HINTS
+        && sanitization_sensitive_key_hints()
             .iter()
             .any(|hint| key_matches_sensitive_hint(&key_norm, hint))
 }
@@ -393,27 +384,6 @@ fn strip_value_quotes(value: &str) -> (&str, &str) {
     (value, "")
 }
 
-const CREDENTIAL_VALUE_PREFIXES: &[&str] = &[
-    "sk-ant-",
-    "AKIA",
-    "ASIA",
-    "AIza",
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "glpat-",
-    "xoxa-",
-    "xoxb-",
-    "xoxp-",
-    "xoxr-",
-    "xoxs-",
-    "npm_",
-    "ya29.",
-];
-
 pub fn value_looks_like_credential(value: &str) -> bool {
     let value = value
         .trim()
@@ -422,7 +392,7 @@ pub fn value_looks_like_credential(value: &str) -> bool {
         return false;
     }
     if looks_like_secret_token(value)
-        || CREDENTIAL_VALUE_PREFIXES
+        || sanitization_credential_value_prefixes()
             .iter()
             .any(|prefix| value.len() > prefix.len() + 6 && value.starts_with(prefix))
     {
@@ -555,8 +525,6 @@ fn redact_keyed_assignment(body: &str, policy: RedactionPolicy) -> Option<String
     ))
 }
 
-const BARE_OPAQUE_TOKEN_PREFIXES: &[&str] = &["xai-", "nvapi-", "gsk_", "hf_", "pplx-"];
-
 fn looks_like_secret_token(word: &str) -> bool {
     secret_token_core(word).is_some()
 }
@@ -572,12 +540,12 @@ fn secret_token_core(word: &str) -> Option<&str> {
 }
 
 fn is_bare_secret_token(word: &str) -> bool {
-    SECRET_TOKEN_PREFIXES
+    sanitization_secret_token_prefixes()
         .iter()
         .any(|p| word.len() > p.len() + 6 && word.starts_with(p))
-        || CREDENTIAL_VALUE_PREFIXES
+        || sanitization_credential_value_prefixes()
             .iter()
-            .chain(BARE_OPAQUE_TOKEN_PREFIXES)
+            .chain(sanitization_bare_opaque_token_prefixes())
             .filter(|p| !matches!(**p, "AKIA" | "ASIA"))
             .any(|p| word.strip_prefix(p).is_some_and(is_opaque_token_body))
         || is_aws_access_key_id(word)
@@ -644,10 +612,10 @@ mod bare_token_tests {
     #[test]
     fn every_known_prefix_is_masked_as_a_bare_word() {
         let body = "Z7qX4mNb2Vc9Lk3PwR8t";
-        let mut tokens: Vec<String> = SECRET_TOKEN_PREFIXES
+        let mut tokens: Vec<String> = sanitization_secret_token_prefixes()
             .iter()
-            .chain(CREDENTIAL_VALUE_PREFIXES)
-            .chain(BARE_OPAQUE_TOKEN_PREFIXES)
+            .chain(sanitization_credential_value_prefixes())
+            .chain(sanitization_bare_opaque_token_prefixes())
             .filter(|prefix| !matches!(**prefix, "AKIA" | "ASIA"))
             .map(|prefix| format!("{prefix}{body}"))
             .collect();
@@ -686,7 +654,7 @@ mod bare_token_tests {
 
     #[test]
     fn lowercase_opaque_keys_with_separators_are_still_masked() {
-        for prefix in BARE_OPAQUE_TOKEN_PREFIXES {
+        for prefix in sanitization_bare_opaque_token_prefixes() {
             for separator in ['-', '_', '.'] {
                 let body = ["a1b2c3d4", "e5f6g7h8", "i9j0k1l2"].join(&separator.to_string());
                 let token = format!("{prefix}{body}");

@@ -38,6 +38,7 @@ pub enum Command {
     Crates(CratesArgs),
     Bots(BotsArgs),
     Doctor(DoctorArgs),
+    Config(ConfigArgs),
     Completion(CompletionArgs),
     #[command(hide = true)]
     Execpolicy(ExecpolicyArgs),
@@ -1805,6 +1806,51 @@ pub struct SandboxRunArgs {
 pub struct DoctorArgs {
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    about = "Validate or inspect Phoenix configuration files",
+    long_about = "Validate configuration files or print the effective configuration. \
+Use --profile NAME (or PHOENIX_PROFILE) to select config/profiles/NAME.toml; \
+when that file is missing, built-in defaults are used."
+)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub command: ConfigSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigSubcommand {
+    /// Validate config files and print a per-file PASS/FAIL summary
+    Validate(ConfigValidateArgs),
+    /// Print the effective configuration to stdout (TOML)
+    Dump(ConfigDumpArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigValidateArgs {
+    /// Profile name (PHOENIX_PROFILE); config/profiles/<NAME>.toml is validated when present, otherwise defaults apply
+    #[arg(long, env = "PHOENIX_PROFILE", value_name = "NAME")]
+    pub profile: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigDumpArgs {
+    /// Print the effective (merged) configuration — the default behaviour of `dump`
+    #[arg(long)]
+    pub effective: bool,
+    /// Also write the dump to this path (defaults to .phoenix/effective-config.toml when omitted)
+    #[arg(
+        long,
+        value_name = "PATH",
+        num_args = 0..=1,
+        default_missing_value = ".phoenix/effective-config.toml"
+    )]
+    pub output: Option<PathBuf>,
+    /// Profile name (PHOENIX_PROFILE); config/profiles/<NAME>.toml is shown when present, otherwise defaults apply
+    #[arg(long, env = "PHOENIX_PROFILE", value_name = "NAME")]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Args)]

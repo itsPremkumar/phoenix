@@ -1,19 +1,10 @@
+use phoenix_core::redact::{protected_fragments, protected_names};
 use phoenix_core::RiskLevel;
 use serde::Serialize;
 use serde_json::Value;
 
-const PROTECTED_NAMES: &[&str] = &[
-    ".env",
-    ".env.local",
-    "id_rsa",
-    "id_ed25519",
-    "credentials",
-    "secrets.yaml",
-    "secrets.json",
-    "keystore",
-];
-
-const PROTECTED_FRAGMENTS: &[&str] = &["secret", "password", "token", "private_key", ".pem"];
+// Canonical lists live in config/security-redaction.json and are loaded by
+// phoenix-core::redact; the constants below are no longer duplicated here.
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Consequence {
@@ -65,13 +56,13 @@ pub fn analyze(tool: &str, risk: RiskLevel, arguments: &Value) -> Consequence {
 pub fn is_protected(path: &str) -> bool {
     let lowered = path.to_lowercase().replace('\\', "/");
     let name = lowered.rsplit('/').next().unwrap_or_default();
-    if PROTECTED_NAMES.contains(&name) {
+    if protected_names().contains(&name) {
         return true;
     }
     if lowered.contains("/.git/") || lowered.starts_with(".git/") {
         return true;
     }
-    PROTECTED_FRAGMENTS
+    protected_fragments()
         .iter()
         .any(|fragment| lowered.contains(fragment))
 }

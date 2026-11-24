@@ -101,6 +101,8 @@ qrcode = "0.14"
 wacore-binary = { version = "0.7.0", default-features = false, features = ["serde"] }
 
 # Phoenix tools & analysis
+# Canonical redaction lists (config/security-redaction.json) via phoenix-core.
+phoenix-core = { path = "../../kernel/phoenix-core" }
 phoenix-command-analysis = { path = "../../plugins/tools/phoenix-command-analysis" }
 phoenix-json-repair = { path = "../../plugins/agents/phoenix-json-repair" }
 
