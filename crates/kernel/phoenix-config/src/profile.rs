@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 
 pub const BUILTIN_PROFILES: &str = include_str!("../profiles/providers.toml");
 
+/// Provider profile catalogue text: prefers `config/catalogs/profiles.toml`
+/// (or `PHOENIX_PROFILE_CATALOG_FILE`) and falls back to [`BUILTIN_PROFILES`].
+pub use crate::catalog_loader::provider_profiles_text;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthType {
@@ -125,7 +129,12 @@ impl ProviderProfileRegistry {
 
     pub fn builtin() -> Self {
         let mut registry = Self::new();
-        registry.load_toml(BUILTIN_PROFILES).unwrap_or_default();
+        if registry.load_toml(provider_profiles_text()).is_err() {
+            // A malformed external catalogue must not erase the built-in
+            // profiles, so retry with the packaged blob.
+            registry = Self::new();
+            let _ = registry.load_toml(BUILTIN_PROFILES);
+        }
         registry
     }
 

@@ -10,11 +10,13 @@ use phoenix_mcp::McpServerConfig;
 use phoenix_plugin_sdk::{PluginActivation, PluginComposition};
 use phoenix_security::Secret;
 
+pub mod catalog_loader;
 pub mod defaults;
 pub mod ports;
 pub mod profile;
 pub mod validate;
 
+pub use catalog_loader::{model_catalog_text, provider_profiles_text};
 pub use profile::{
     apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
     ProviderProfileRegistry, BUILTIN_PROFILES,
@@ -4297,8 +4299,8 @@ impl Config {
 
     pub fn model_catalog(&self) -> Result<Vec<ModelCatalogProvider>, String> {
         let entries = if self.model_catalog.is_empty() {
-            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(BUILTIN_MODEL_CATALOG).map_err(
-                |error| format!("the bundled model provider catalog is invalid: {error}"),
+            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(model_catalog_text()).map_err(
+                |error| format!("the model provider catalog is invalid: {error}"),
             )?
         } else {
             self.model_catalog.clone()
