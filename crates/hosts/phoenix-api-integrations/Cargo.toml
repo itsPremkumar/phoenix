@@ -1,0 +1,48 @@
+[package]
+name = "phoenix-api-integrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-api-shared-helpers = { path = "../phoenix-api-shared-helpers" }
+phoenix-api-collaboration = { path = "../phoenix-api-collaboration" }
+phoenix-api-cognitive = { path = "../phoenix-api-cognitive" }
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-config.workspace = true
+phoenix-storage-surrealdb = { workspace = true }
+phoenix-agent.workspace = true
+phoenix-memory.workspace = true
+phoenix-models.workspace = true
+phoenix-tools.workspace = true
+phoenix-channels.workspace = true
+phoenix-link.workspace = true
+phoenix-apply-patch.workspace = true
+phoenix-a2a.workspace = true
+phoenix-browser.workspace = true
+phoenix-voice.workspace = true
+phoenix-mcp.workspace = true
+base64.workspace = true
+hmac.workspace = true
+phoenix-scheduler.workspace = true
+phoenix-skills.workspace = true
+axum.workspace = true
+async-trait.workspace = true
+async-stream.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+tower-http.workspace = true
+url.workspace = true

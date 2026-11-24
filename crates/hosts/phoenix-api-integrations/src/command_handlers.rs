@@ -248,7 +248,7 @@ pub fn alpha_system_catalog() -> CommandCatalog {
     catalog
 }
 
-pub(crate) fn has_handler(command: &Command) -> bool {
+pub fn has_handler(command: &Command) -> bool {
     if super::command_handlers_fleet::has_fleet_handler(command) {
         return true;
     }
@@ -382,21 +382,21 @@ fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, Stri
     }
 }
 
-pub(crate) fn canonical_name(name: &str, arguments: &str) -> String {
+pub fn canonical_name(name: &str, arguments: &str) -> String {
     let family = name.trim().to_ascii_lowercase();
     family_remapping(&family, arguments)
         .map(|(canonical, _)| canonical.to_string())
         .unwrap_or_else(|| name.trim().to_ascii_lowercase())
 }
 
-pub(crate) fn remapped_arguments(name: &str, arguments: &str) -> String {
+pub fn remapped_arguments(name: &str, arguments: &str) -> String {
     let family = name.trim().to_ascii_lowercase();
     family_remapping(&family, arguments)
         .map(|(_, rest)| rest)
         .unwrap_or_else(|| arguments.to_string())
 }
 
-pub(crate) async fn execute(
+pub async fn execute(
     state: &AppState,
     principal: &Principal,
     command: &Command,

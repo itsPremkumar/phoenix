@@ -15,14 +15,14 @@ use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow};
 use sha2::Digest;
 use std::sync::Arc;
 
-pub(crate) struct McpTaskAgentNotifier {
+pub struct McpTaskAgentNotifier {
     agent: phoenix_agent::AgentRunner,
     conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
     runs: Arc<dyn phoenix_storage_surrealdb::RunRepository>,
 }
 
 impl McpTaskAgentNotifier {
-    pub(crate) fn new(
+    pub fn new(
         agent: phoenix_agent::AgentRunner,
         conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
         runs: Arc<dyn phoenix_storage_surrealdb::RunRepository>,

@@ -1,19 +1,19 @@
-pub mod a2a;
-pub mod automations;
-pub mod browser;
-pub mod browser_stream;
-pub mod captures;
+pub use phoenix_api_integrations::a2a;
+pub use phoenix_api_integrations::automations;
+pub use phoenix_api_integrations::browser;
 pub mod channels;
-pub mod command_handlers;
-pub mod command_handlers_fleet;
-pub mod commands;
-pub mod cron;
-pub mod mcp_tasks;
-pub mod phoenix_link;
+pub use phoenix_api_integrations::browser_stream;
+pub use phoenix_api_integrations::captures;
+pub use phoenix_api_integrations::command_handlers;
+pub use phoenix_api_integrations::command_handlers_fleet;
+pub use phoenix_api_integrations::commands;
+pub use phoenix_api_integrations::cron;
+pub use phoenix_api_integrations::mcp_tasks;
 pub mod multimodal_voice;
-pub mod tool_permissions;
+pub use phoenix_api_integrations::phoenix_link;
+pub use phoenix_api_integrations::tool_permissions;
 pub mod voice_session;
-pub mod webhooks;
+pub use phoenix_api_integrations::webhooks;
 
 use crate::AppState;
 use axum::Router;
@@ -35,3 +35,4 @@ pub fn router() -> Router<AppState> {
         .merge(tool_permissions::router())
         .merge(phoenix_link::router())
 }
+

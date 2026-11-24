@@ -15,6 +15,7 @@ phoenix-api-shared-helpers = { path = "../phoenix-api-shared-helpers" }
 phoenix-api-company-enterprise = { path = "../phoenix-api-company-enterprise" }
 phoenix-api-parity-ext = { path = "../phoenix-api-parity-ext" }
 phoenix-api-parity-peer-ext = { path = "../phoenix-api-parity-peer-ext" }
+phoenix-api-integrations = { path = "../phoenix-api-integrations" }
 phoenix-api-governance.workspace = true
 phoenix-api-evolution.workspace = true
 phoenix-api-core = { path = "../phoenix-api-core" }
@@ -106,6 +107,7 @@ phoenix-durable-api.workspace = true
 surrealdb.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
 
 
 

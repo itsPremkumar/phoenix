@@ -63,6 +63,7 @@ use crate::auth::AuthService;
 /// Peer-discovery runtime lives in `routes::parity::peer_discovery` — re-exported
 /// here so AppState, bootstrap and every route family share one type.
 pub use phoenix_api_kernel::PeerDiscoveryRuntime;
+pub use phoenix_api_shared_helpers::{approval_json, parse_goal_task_ids, resolve_owner};
 
 pub use phoenix_api_kernel::{
     AppState, Principal, RequireAuth, ScopedAppState, memory_owner_for_principal,
@@ -2647,13 +2648,7 @@ async fn resume_interrupted_run(
     }
 }
 
-fn approval_json(row: ApprovalRow) -> Value {
-    json!({"id":row.id,"run_id":row.run_id,"thread_id":row.thread_id,"tool":row.tool,
-        "call_id":row.call_id,"argument_digest":row.argument_digest,"risk":row.risk,
-        "reason":row.reason,"state":row.state,"decision_scope":row.decision_scope,
-        "created_at":row.created_at,
-        "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
-}
+
 
 async fn list_pending_approvals(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = routes::browser::require_permission(
@@ -3147,18 +3142,7 @@ async fn owned_ids(
     }
 }
 
-async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<String> {
-    if principal.can_own_resources() {
-        return Some(principal.id.to_string());
-    }
-    match state.auth.identity().list_users().await {
-        Ok(users) if users.len() == 1 => Some(users[0].id.to_string()),
-        Ok(users) if users.is_empty() && !state.auth.is_enabled() => {
-            Some(memory_owner_for_principal(principal))
-        }
-        _ => None,
-    }
-}
+
 
 async fn list_goals(State(state): State<AppState>, principal: Principal) -> Response {
     if let Some(repository) = &state.task_repository {
@@ -4838,13 +4822,7 @@ async fn resolve_goal_task(
     }
 }
 
-fn parse_goal_task_ids(raw_goal_id: &str, raw_task_id: &str) -> Result<(GoalId, TaskId), Response> {
-    let goal_id = GoalId::from_str(raw_goal_id)
-        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid goal id"))?;
-    let task_id = TaskId::from_str(raw_task_id)
-        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid task id"))?;
-    Ok((goal_id, task_id))
-}
+
 
 pub(crate) fn goal_json(goal: GoalRow) -> Value {
     json!({"id":goal.id,"title":goal.title,"description":goal.description,"state":goal.state,"plan":goal.plan,"created_at":goal.created_at,"updated_at":goal.updated_at,"completed_at":goal.completed_at,"budget":goal.budget,"result":goal.result})
@@ -9524,3 +9502,4 @@ mod tests {
         assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }
 }
+

@@ -69,7 +69,7 @@ pub fn require_permission(
         .map_err(|error| crate::phoenix_error(error))
 }
 
-pub(crate) fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
+pub fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
     crate::http_security::origin_allowed(&state.config.server, &parts.headers, true)
 }
 

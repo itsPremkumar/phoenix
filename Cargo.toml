@@ -19,6 +19,7 @@ default-members = [
 "crates/hosts/phoenix-api-company-enterprise",
 "crates/hosts/phoenix-api-parity-ext",
 "crates/hosts/phoenix-api-parity-peer-ext",
+"crates/hosts/phoenix-api-integrations",
 ]
 members = [
     "crates/kernel/phoenix-core",
@@ -548,6 +549,7 @@ panic = "abort"
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
+
 
 
 
