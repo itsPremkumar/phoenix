@@ -1,0 +1,196 @@
+# Generated default values for phoenix-config.
+# Keys are read by crate::defaults::*; values mirror the original Rust literals.
+# Editing a value here changes the corresponding serde default at runtime.
+[defaults]
+
+# usize
+evolution_iterations = 10
+
+# usize
+evolution_population = 5
+
+# usize
+evolution_max_skill_size = 15000
+
+# usize
+evolution_max_tool_desc_size = 500
+
+# f64
+evolution_max_growth = 0.2
+
+# usize
+evolution_dataset_size = 20
+
+# f64
+evolution_train_ratio = 0.5
+
+# f64
+evolution_val_ratio = 0.25
+
+# f64
+evolution_holdout_ratio = 0.25
+
+# f64
+evolution_max_regression = 0.02
+
+# u64
+evolution_iteration_timeout = 300
+
+# u64
+evolution_run_timeout = 3600
+
+# u32
+evolution_max_retries = 2
+
+# usize
+evolution_max_concurrent = 1
+
+# bool
+syntax_guard = true
+
+# String
+plan_lint = "warn"
+
+# u64
+curator_interval_hours = 24
+
+# u64
+curator_stale_days = 90
+
+# u64
+curator_archive_days = 180
+
+# usize
+curator_backup_keep = 2
+
+# u64
+nudge_interval = 10
+
+# u64
+review_max_turns = 8
+
+# usize
+scheduler_max_parallel_jobs = 2
+
+# i64
+scheduler_catch_up_grace_seconds = 120
+
+# i64
+scheduler_inactivity_timeout_seconds = 600
+
+# u64
+scheduler_tick_seconds = 30
+
+# i64
+session_ttl_hours = 24
+
+# String
+session_cookie = "phoenix_session"
+
+# String
+cross_session_inbound = "accept"
+
+# String
+web_search_mode = "standard"
+
+# usize
+web_crawl_max_pages = 10
+
+# String
+capture_dir = ".phoenix/captures"
+
+# String
+autonomy_mode = "supervised"
+
+# u64
+autonomy_tick_seconds = 15
+
+# usize
+autonomy_max_goals = 8
+
+# usize
+autonomy_max_bots = 8
+
+# u32
+autonomy_max_replans = 3
+
+# usize
+autonomy_max_repair_tasks = 8
+
+# u32
+autonomy_stalled_ticks = 8
+
+# u32
+delegation_max_iterations = 250
+
+# usize
+delegation_max_summary_chars = 24000
+
+# usize
+delegation_max_children = 10
+
+# usize
+batch_max_result_chars = 100000
+
+# usize
+batch_max_attempts = 3
+
+# usize
+batch_result_preview_chars = 2000
+
+# u8
+delegation_max_spawn_depth = 1
+
+# usize
+delegation_oneshot_children = 2
+
+# u64
+verification_timeout_ms = 120000
+
+# usize
+context_file_max_chars = 16384
+
+# usize
+context_files_total_max_chars = 49152
+
+# u64
+context_file_read_timeout_ms = 5000
+
+# bool
+interrupt_message = true
+
+# u8
+delegation_depth = 2
+
+# String
+collaboration_mode = "single"
+
+# usize
+compaction_threshold = 120
+
+# usize
+compaction_keep_recent = 40
+
+# usize
+micro_compaction_threshold = 20
+
+# usize
+micro_compaction_keep_recent = 4
+
+# usize
+micro_compaction_min_bytes = 1024
+
+# usize
+context_archive_window_span = 40
+
+# usize
+context_archive_max_windows = 64
+
+# usize
+context_archive_lineage_windows = 20
+
+# usize
+context_archive_max_window_bytes = 4194304
+
+# String
+web_search_backend = "duckduckgo"

@@ -1,0 +1,73 @@
+# Generated default values for phoenix-config.
+# Keys are read by crate::defaults::*; values mirror the original Rust literals.
+# Editing a value here changes the corresponding serde default at runtime.
+[defaults]
+
+# usize
+peer_agent_turn_limit = 4
+
+# u32
+peer_pair_attempts = 5
+
+# u64
+peer_pair_window = 300
+
+# u32
+peer_pair_failures = 3
+
+# u64
+peer_pair_lockout = 5
+
+# u64
+peer_pair_max_lockout = 900
+
+# u32
+peer_pair_global_attempts = 30
+
+# u64
+peer_pair_global_window = 60
+
+# u32
+peer_pair_breaker_failures = 10
+
+# u64
+peer_pair_breaker_cooldown = 60
+
+# usize
+peer_pair_tracked_keys = 256
+
+# String
+peer_github_branch = "main"
+
+# String
+peer_github_directory = ".alpha-network/peers"
+
+# u64
+peer_github_timeout = 8
+
+# String
+peer_name = "Phoenix"
+
+# String
+code_mode_mode = "off"
+
+# u64
+code_mode_timeout_ms = 120000
+
+# usize
+code_mode_max_output_bytes = 1048576
+
+# usize
+code_mode_max_code_bytes = 131072
+
+# usize
+code_mode_worker_slots = 4
+
+# PathBuf
+commands_path = "commands.toml"
+
+# u64
+agent_request_timeout_seconds = 120
+
+# u64
+code_timeout_ms = 30000

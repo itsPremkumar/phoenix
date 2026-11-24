@@ -10,6 +10,7 @@ use phoenix_mcp::McpServerConfig;
 use phoenix_plugin_sdk::{PluginActivation, PluginComposition};
 use phoenix_security::Secret;
 
+pub mod defaults;
 pub mod ports;
 pub mod profile;
 pub mod validate;
@@ -211,7 +212,7 @@ impl Default for PeerNetworkConfig {
 }
 
 fn default_peer_agent_turn_limit() -> usize {
-    4
+    crate::defaults::configured("defaults.peer_agent_turn_limit", 4)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -317,34 +318,34 @@ impl PeerPairingThrottleConfig {
 }
 
 fn default_peer_pair_attempts() -> u32 {
-    5
+    crate::defaults::configured("defaults.peer_pair_attempts", 5)
 }
 fn default_peer_pair_window() -> u64 {
-    300
+    crate::defaults::configured("defaults.peer_pair_window", 300)
 }
 fn default_peer_pair_failures() -> u32 {
-    3
+    crate::defaults::configured("defaults.peer_pair_failures", 3)
 }
 fn default_peer_pair_lockout() -> u64 {
-    5
+    crate::defaults::configured("defaults.peer_pair_lockout", 5)
 }
 fn default_peer_pair_max_lockout() -> u64 {
-    900
+    crate::defaults::configured("defaults.peer_pair_max_lockout", 900)
 }
 fn default_peer_pair_global_attempts() -> u32 {
-    30
+    crate::defaults::configured("defaults.peer_pair_global_attempts", 30)
 }
 fn default_peer_pair_global_window() -> u64 {
-    60
+    crate::defaults::configured("defaults.peer_pair_global_window", 60)
 }
 fn default_peer_pair_breaker_failures() -> u32 {
-    10
+    crate::defaults::configured("defaults.peer_pair_breaker_failures", 10)
 }
 fn default_peer_pair_breaker_cooldown() -> u64 {
-    60
+    crate::defaults::configured("defaults.peer_pair_breaker_cooldown", 60)
 }
 fn default_peer_pair_tracked_keys() -> usize {
-    256
+    crate::defaults::configured("defaults.peer_pair_tracked_keys", 256)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -427,15 +428,15 @@ impl PeerGitHubConfig {
 }
 
 fn default_peer_github_branch() -> String {
-    "main".into()
+    crate::defaults::configured("defaults.peer_github_branch", "main".into())
 }
 
 fn default_peer_github_directory() -> String {
-    ".alpha-network/peers".into()
+    crate::defaults::configured("defaults.peer_github_directory", ".alpha-network/peers".into())
 }
 
 fn default_peer_github_timeout() -> u64 {
-    8
+    crate::defaults::configured("defaults.peer_github_timeout", 8)
 }
 
 pub fn valid_peer_github_branch(branch: &str) -> bool {
@@ -479,7 +480,7 @@ impl Default for LlmSettings {
 }
 
 fn default_llm_file() -> String {
-    "llm.yaml".into()
+    crate::defaults::configured("defaults.llm_file", "llm.yaml".into())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -597,7 +598,7 @@ impl Default for CredentialSettings {
 }
 
 fn default_credential_cooldown_seconds() -> u64 {
-    60
+    crate::defaults::configured("defaults.credential_cooldown_seconds", 60)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -676,7 +677,7 @@ pub struct AutomationsSettings {
 }
 
 fn default_automations_tick_seconds() -> u64 {
-    5
+    crate::defaults::configured("defaults.automations_tick_seconds", 5)
 }
 
 impl Default for AutomationsSettings {
@@ -826,75 +827,75 @@ fn default_service_store_bind() -> String {
 }
 
 fn default_service_store_startup_seconds() -> u64 {
-    30
+    crate::defaults::configured("defaults.service_store_startup_seconds", 30)
 }
 
 fn default_service_store_check_interval_seconds() -> u64 {
-    15
+    crate::defaults::configured("defaults.service_store_check_interval_seconds", 15)
 }
 
 fn default_service_max_restarts() -> u32 {
-    10
+    crate::defaults::configured("defaults.service_max_restarts", 10)
 }
 
 fn default_service_restart_window_seconds() -> u64 {
-    300
+    crate::defaults::configured("defaults.service_restart_window_seconds", 300)
 }
 
 fn default_service_backoff_base_ms() -> u64 {
-    1_000
+    crate::defaults::configured("defaults.service_backoff_base_ms", 1_000)
 }
 
 fn default_service_backoff_max_ms() -> u64 {
-    60_000
+    crate::defaults::configured("defaults.service_backoff_max_ms", 60_000)
 }
 
 fn default_service_backoff_multiplier() -> f64 {
-    2.0
+    crate::defaults::configured("defaults.service_backoff_multiplier", 2.0)
 }
 
 fn default_service_backoff_jitter() -> f64 {
-    0.5
+    crate::defaults::configured("defaults.service_backoff_jitter", 0.5)
 }
 
 fn default_service_health_interval_seconds() -> u64 {
-    15
+    crate::defaults::configured("defaults.service_health_interval_seconds", 15)
 }
 
 fn default_service_health_timeout_seconds() -> u64 {
-    5
+    crate::defaults::configured("defaults.service_health_timeout_seconds", 5)
 }
 
 fn default_service_health_failure_threshold() -> u32 {
-    3
+    crate::defaults::configured("defaults.service_health_failure_threshold", 3)
 }
 
 fn default_service_startup_grace_seconds() -> u64 {
-    30
+    crate::defaults::configured("defaults.service_startup_grace_seconds", 30)
 }
 
 fn default_service_shutdown_grace_seconds() -> u64 {
-    30
+    crate::defaults::configured("defaults.service_shutdown_grace_seconds", 30)
 }
 
 fn default_service_min_free_disk_mb() -> u64 {
-    512
+    crate::defaults::configured("defaults.service_min_free_disk_mb", 512)
 }
 
 fn default_service_log_max_bytes() -> u64 {
-    64 * 1024 * 1024
+    crate::defaults::configured("defaults.service_log_max_bytes", 64 * 1024 * 1024)
 }
 
 fn default_service_log_max_files() -> u32 {
-    10
+    crate::defaults::configured("defaults.service_log_max_files", 10)
 }
 
 fn default_service_recovery_interval_seconds() -> u64 {
-    300
+    crate::defaults::configured("defaults.service_recovery_interval_seconds", 300)
 }
 
 fn default_service_vacuum_interval_seconds() -> u64 {
-    3_600
+    crate::defaults::configured("defaults.service_vacuum_interval_seconds", 3_600)
 }
 
 impl Default for ServiceConfig {
@@ -1124,46 +1125,46 @@ pub struct EvolutionSettings {
 }
 
 fn default_evolution_iterations() -> usize {
-    10
+    crate::defaults::configured("defaults.evolution_iterations", 10)
 }
 fn default_evolution_population() -> usize {
-    5
+    crate::defaults::configured("defaults.evolution_population", 5)
 }
 fn default_evolution_max_skill_size() -> usize {
-    15_000
+    crate::defaults::configured("defaults.evolution_max_skill_size", 15_000)
 }
 fn default_evolution_max_tool_desc_size() -> usize {
-    500
+    crate::defaults::configured("defaults.evolution_max_tool_desc_size", 500)
 }
 fn default_evolution_max_growth() -> f64 {
-    0.2
+    crate::defaults::configured("defaults.evolution_max_growth", 0.2)
 }
 fn default_evolution_dataset_size() -> usize {
-    20
+    crate::defaults::configured("defaults.evolution_dataset_size", 20)
 }
 fn default_evolution_train_ratio() -> f64 {
-    0.5
+    crate::defaults::configured("defaults.evolution_train_ratio", 0.5)
 }
 fn default_evolution_val_ratio() -> f64 {
-    0.25
+    crate::defaults::configured("defaults.evolution_val_ratio", 0.25)
 }
 fn default_evolution_holdout_ratio() -> f64 {
-    0.25
+    crate::defaults::configured("defaults.evolution_holdout_ratio", 0.25)
 }
 fn default_evolution_max_regression() -> f64 {
-    0.02
+    crate::defaults::configured("defaults.evolution_max_regression", 0.02)
 }
 fn default_evolution_iteration_timeout() -> u64 {
-    300
+    crate::defaults::configured("defaults.evolution_iteration_timeout", 300)
 }
 fn default_evolution_run_timeout() -> u64 {
-    3_600
+    crate::defaults::configured("defaults.evolution_run_timeout", 3_600)
 }
 fn default_evolution_max_retries() -> u32 {
-    2
+    crate::defaults::configured("defaults.evolution_max_retries", 2)
 }
 fn default_evolution_max_concurrent() -> usize {
-    1
+    crate::defaults::configured("defaults.evolution_max_concurrent", 1)
 }
 
 impl Default for EvolutionSettings {
@@ -1228,58 +1229,58 @@ pub struct HarnessSettings {
 }
 
 fn default_harness_k() -> usize {
-    1
+    crate::defaults::configured("defaults.harness_k", 1)
 }
 fn default_harness_modes() -> Vec<String> {
-    vec!["agg".to_string()]
+    crate::defaults::configured("defaults.harness_modes", vec!["agg".to_string()])
 }
 fn default_harness_split() -> String {
-    "all".to_string()
+    crate::defaults::configured("defaults.harness_split", "all".to_string())
 }
 fn default_harness_runs_dir() -> String {
-    "runs/harness".to_string()
+    crate::defaults::configured("defaults.harness_runs_dir", "runs/harness".to_string())
 }
 fn default_harness_library_dir() -> String {
-    "runs/harness/library".to_string()
+    crate::defaults::configured("defaults.harness_library_dir", "runs/harness/library".to_string())
 }
 fn default_harness_base_harness_dir() -> String {
-    "harness/base".to_string()
+    crate::defaults::configured("defaults.harness_base_harness_dir", "harness/base".to_string())
 }
 fn default_harness_tasks_file() -> String {
-    "harness/tasks.json".to_string()
+    crate::defaults::configured("defaults.harness_tasks_file", "harness/tasks.json".to_string())
 }
 fn default_harness_substrate() -> String {
-    "phoenix".to_string()
+    crate::defaults::configured("defaults.harness_substrate", "phoenix".to_string())
 }
 fn default_harness_channel() -> String {
-    "phoenix".to_string()
+    crate::defaults::configured("defaults.harness_channel", "phoenix".to_string())
 }
 fn default_harness_opencode_dir() -> String {
-    "vendor/opencode".to_string()
+    crate::defaults::configured("defaults.harness_opencode_dir", "vendor/opencode".to_string())
 }
 fn default_harness_bun_path() -> String {
-    "bun".to_string()
+    crate::defaults::configured("defaults.harness_bun_path", "bun".to_string())
 }
 fn default_harness_claude_path() -> String {
-    "claude".to_string()
+    crate::defaults::configured("defaults.harness_claude_path", "claude".to_string())
 }
 fn default_harness_codex_path() -> String {
-    "codex".to_string()
+    crate::defaults::configured("defaults.harness_codex_path", "codex".to_string())
 }
 fn default_harness_codex_home() -> String {
-    ".codex".to_string()
+    crate::defaults::configured("defaults.harness_codex_home", ".codex".to_string())
 }
 fn default_harness_max_steps() -> usize {
-    24
+    crate::defaults::configured("defaults.harness_max_steps", 24)
 }
 fn default_harness_session_timeout() -> u64 {
-    3_600
+    crate::defaults::configured("defaults.harness_session_timeout", 3_600)
 }
 fn default_harness_rollout_timeout() -> u64 {
-    3_600
+    crate::defaults::configured("defaults.harness_rollout_timeout", 3_600)
 }
 fn default_harness_always_on_max() -> usize {
-    24_000
+    crate::defaults::configured("defaults.harness_always_on_max", 24_000)
 }
 
 impl Default for HarnessSettings {
@@ -1414,67 +1415,67 @@ impl Default for AuthConfig {
 }
 
 fn default_syntax_guard() -> bool {
-    true
+    crate::defaults::configured("defaults.syntax_guard", true)
 }
 
 fn default_plan_lint() -> String {
-    "warn".to_string()
+    crate::defaults::configured("defaults.plan_lint", "warn".to_string())
 }
 
 fn default_curator_interval_hours() -> u64 {
-    24
+    crate::defaults::configured("defaults.curator_interval_hours", 24)
 }
 
 fn default_curator_stale_days() -> u64 {
-    90
+    crate::defaults::configured("defaults.curator_stale_days", 90)
 }
 
 fn default_curator_archive_days() -> u64 {
-    180
+    crate::defaults::configured("defaults.curator_archive_days", 180)
 }
 
 fn default_curator_backup_keep() -> usize {
-    2
+    crate::defaults::configured("defaults.curator_backup_keep", 2)
 }
 
 fn default_nudge_interval() -> u64 {
-    10
+    crate::defaults::configured("defaults.nudge_interval", 10)
 }
 
 fn default_review_max_turns() -> u64 {
-    8
+    crate::defaults::configured("defaults.review_max_turns", 8)
 }
 fn default_scheduler_max_parallel_jobs() -> usize {
-    2
+    crate::defaults::configured("defaults.scheduler_max_parallel_jobs", 2)
 }
 fn default_scheduler_catch_up_grace_seconds() -> i64 {
-    120
+    crate::defaults::configured("defaults.scheduler_catch_up_grace_seconds", 120)
 }
 fn default_scheduler_inactivity_timeout_seconds() -> i64 {
-    600
+    crate::defaults::configured("defaults.scheduler_inactivity_timeout_seconds", 600)
 }
 fn default_scheduler_tick_seconds() -> u64 {
-    30
+    crate::defaults::configured("defaults.scheduler_tick_seconds", 30)
 }
 
 fn default_session_ttl_hours() -> i64 {
-    24
+    crate::defaults::configured("defaults.session_ttl_hours", 24)
 }
 
 fn default_session_cookie() -> String {
-    "phoenix_session".to_string()
+    crate::defaults::configured("defaults.session_cookie", "phoenix_session".to_string())
 }
 
 fn default_owner_role() -> String {
-    "owner".to_string()
+    crate::defaults::configured("defaults.owner_role", "owner".to_string())
 }
 
 fn default_sandbox_network_access() -> bool {
-    true
+    crate::defaults::configured("defaults.sandbox_network_access", true)
 }
 
 fn default_true() -> bool {
-    true
+    crate::defaults::configured("defaults.true", true)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2673,7 +2674,7 @@ pub struct ServerConfig {
 }
 
 fn default_peer_name() -> String {
-    "Phoenix".to_owned()
+    crate::defaults::configured("defaults.peer_name", "Phoenix".to_owned())
 }
 
 fn known_top_level_keys() -> Vec<String> {
@@ -4435,13 +4436,13 @@ impl Config {
 }
 
 fn default_bind() -> String {
-    "127.0.0.1".into()
+    crate::defaults::configured("defaults.bind", "127.0.0.1".into())
 }
 fn default_port() -> u16 {
     crate::ports::phoenix_port()
 }
 fn default_max_in_flight_runs() -> usize {
-    128
+    crate::defaults::configured("defaults.max_in_flight_runs", 128)
 }
 
 impl Default for ServerConfig {
@@ -4484,7 +4485,7 @@ impl Default for DatabaseEngine {
 pub use phoenix_storage_surrealdb::config::DatabaseSettings as SurrealDatabaseConfig;
 
 fn default_database_url() -> String {
-    "phoenix.db".into()
+    crate::defaults::configured("defaults.database_url", "phoenix.db".into())
 }
 
 impl Default for DatabaseConfig {
@@ -5035,23 +5036,23 @@ impl Default for CodeModeSettings {
 }
 
 fn default_code_mode_mode() -> String {
-    "off".to_string()
+    crate::defaults::configured("defaults.code_mode_mode", "off".to_string())
 }
 
 fn default_code_mode_timeout_ms() -> u64 {
-    120_000
+    crate::defaults::configured("defaults.code_mode_timeout_ms", 120_000)
 }
 
 fn default_code_mode_max_output_bytes() -> usize {
-    1024 * 1024
+    crate::defaults::configured("defaults.code_mode_max_output_bytes", 1024 * 1024)
 }
 
 fn default_code_mode_max_code_bytes() -> usize {
-    128 * 1024
+    crate::defaults::configured("defaults.code_mode_max_code_bytes", 128 * 1024)
 }
 
 fn default_code_mode_worker_slots() -> usize {
-    4
+    crate::defaults::configured("defaults.code_mode_worker_slots", 4)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5258,7 +5259,7 @@ impl Default for LettaConfig {
 }
 
 fn default_letta_memory_layout() -> String {
-    "root_marker".to_string()
+    crate::defaults::configured("defaults.letta_memory_layout", "root_marker".to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5286,15 +5287,15 @@ impl Default for LettaConstraintsConfig {
 }
 
 fn default_letta_max_depth() -> usize {
-    2
+    crate::defaults::configured("defaults.letta_max_depth", 2)
 }
 
 fn default_letta_max_file_characters() -> usize {
-    20_000
+    crate::defaults::configured("defaults.letta_max_file_characters", 20_000)
 }
 
 fn default_letta_max_core_characters() -> usize {
-    65_536
+    crate::defaults::configured("defaults.letta_max_core_characters", 65_536)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5328,15 +5329,15 @@ impl Default for LettaDreamingConfig {
 }
 
 fn default_letta_dream_trigger() -> String {
-    "steps".to_string()
+    crate::defaults::configured("defaults.letta_dream_trigger", "steps".to_string())
 }
 
 fn default_letta_dream_interval() -> u32 {
-    20
+    crate::defaults::configured("defaults.letta_dream_interval", 20)
 }
 
 fn default_letta_max_proposals() -> usize {
-    16
+    crate::defaults::configured("defaults.letta_max_proposals", 16)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5364,15 +5365,15 @@ impl Default for LettaSubagentConfig {
 }
 
 fn default_letta_max_concurrent_subagents() -> usize {
-    4
+    crate::defaults::configured("defaults.letta_max_concurrent_subagents", 4)
 }
 
 fn default_letta_max_subagent_steps() -> u32 {
-    64
+    crate::defaults::configured("defaults.letta_max_subagent_steps", 64)
 }
 
 fn default_letta_max_subagent_depth() -> u8 {
-    2
+    crate::defaults::configured("defaults.letta_max_subagent_depth", 2)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5397,11 +5398,11 @@ impl Default for LettaSearchConfig {
 }
 
 fn default_letta_search_limit() -> usize {
-    20
+    crate::defaults::configured("defaults.letta_search_limit", 20)
 }
 
 fn default_letta_search_mode() -> String {
-    "hybrid".to_string()
+    crate::defaults::configured("defaults.letta_search_mode", "hybrid".to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5678,15 +5679,15 @@ pub struct MessagingConfig {
 }
 
 fn default_cross_session_inbound() -> String {
-    "accept".to_string()
+    crate::defaults::configured("defaults.cross_session_inbound", "accept".to_string())
 }
 
 fn default_web_search_mode() -> String {
-    "standard".to_string()
+    crate::defaults::configured("defaults.web_search_mode", "standard".to_string())
 }
 
 fn default_web_crawl_max_pages() -> usize {
-    10
+    crate::defaults::configured("defaults.web_crawl_max_pages", 10)
 }
 
 impl Default for MessagingConfig {
@@ -5835,7 +5836,7 @@ pub struct ObservabilityConfig {
 }
 
 fn default_capture_dir() -> String {
-    ".phoenix/captures".into()
+    crate::defaults::configured("defaults.capture_dir", ".phoenix/captures".into())
 }
 
 impl Default for ObservabilityConfig {
@@ -5964,31 +5965,31 @@ impl Default for AutonomyConfig {
 }
 
 fn default_autonomy_mode() -> String {
-    "supervised".to_string()
+    crate::defaults::configured("defaults.autonomy_mode", "supervised".to_string())
 }
 
 fn default_autonomy_tick_seconds() -> u64 {
-    15
+    crate::defaults::configured("defaults.autonomy_tick_seconds", 15)
 }
 
 fn default_autonomy_max_goals() -> usize {
-    8
+    crate::defaults::configured("defaults.autonomy_max_goals", 8)
 }
 
 fn default_autonomy_max_bots() -> usize {
-    8
+    crate::defaults::configured("defaults.autonomy_max_bots", 8)
 }
 
 fn default_autonomy_max_replans() -> u32 {
-    3
+    crate::defaults::configured("defaults.autonomy_max_replans", 3)
 }
 
 fn default_autonomy_max_repair_tasks() -> usize {
-    8
+    crate::defaults::configured("defaults.autonomy_max_repair_tasks", 8)
 }
 
 fn default_autonomy_stalled_ticks() -> u32 {
-    8
+    crate::defaults::configured("defaults.autonomy_stalled_ticks", 8)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6085,31 +6086,31 @@ pub fn is_valid_delegation_backend_name(name: &str) -> bool {
 }
 
 fn default_delegation_max_iterations() -> u32 {
-    250
+    crate::defaults::configured("defaults.delegation_max_iterations", 250)
 }
 fn default_delegation_max_summary_chars() -> usize {
-    24_000
+    crate::defaults::configured("defaults.delegation_max_summary_chars", 24_000)
 }
 fn default_delegation_max_children() -> usize {
-    10
+    crate::defaults::configured("defaults.delegation_max_children", 10)
 }
 
 fn default_batch_max_result_chars() -> usize {
-    100_000
+    crate::defaults::configured("defaults.batch_max_result_chars", 100_000)
 }
 
 fn default_batch_max_attempts() -> usize {
-    3
+    crate::defaults::configured("defaults.batch_max_attempts", 3)
 }
 
 fn default_batch_result_preview_chars() -> usize {
-    2_000
+    crate::defaults::configured("defaults.batch_result_preview_chars", 2_000)
 }
 fn default_delegation_max_spawn_depth() -> u8 {
-    1
+    crate::defaults::configured("defaults.delegation_max_spawn_depth", 1)
 }
 fn default_delegation_oneshot_children() -> usize {
-    2
+    crate::defaults::configured("defaults.delegation_oneshot_children", 2)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6149,38 +6150,38 @@ impl Default for OrchestratorConfig {
 }
 
 fn default_verification_timeout_ms() -> u64 {
-    120_000
+    crate::defaults::configured("defaults.verification_timeout_ms", 120_000)
 }
 
 fn default_timeout_ms() -> u64 {
-    120_000
+    crate::defaults::configured("defaults.timeout_ms", 120_000)
 }
 fn default_max_retries() -> u32 {
-    2
+    crate::defaults::configured("defaults.max_retries", 2)
 }
 fn default_tool_timeout_ms() -> u64 {
-    60_000
+    crate::defaults::configured("defaults.tool_timeout_ms", 60_000)
 }
 fn default_max_output_bytes() -> usize {
-    256 * 1024
+    crate::defaults::configured("defaults.max_output_bytes", 256 * 1024)
 }
 fn default_tool_search_mode() -> String {
-    "off".to_string()
+    crate::defaults::configured("defaults.tool_search_mode", "off".to_string())
 }
 fn default_commands_path() -> PathBuf {
-    PathBuf::from("commands.toml")
+    crate::defaults::configured("defaults.commands_path", PathBuf::from("commands.toml"))
 }
 fn default_brain_root() -> PathBuf {
-    PathBuf::from("brain")
+    crate::defaults::configured("defaults.brain_root", PathBuf::from("brain"))
 }
 fn default_brain_core_files() -> Vec<String> {
-    ["SOUL.md", "USER.md", "AGENTS.md"]
+    crate::defaults::configured("defaults.brain_core_files", ["SOUL.md", "USER.md", "AGENTS.md"]
         .into_iter()
         .map(str::to_string)
-        .collect()
+        .collect())
 }
 fn default_brain_contextual_files() -> Vec<String> {
-    [
+    crate::defaults::configured("defaults.brain_contextual_files", [
         "CODE.md",
         "TOOLS.md",
         "SECURITY.md",
@@ -6190,220 +6191,220 @@ fn default_brain_contextual_files() -> Vec<String> {
     ]
     .into_iter()
     .map(str::to_string)
-    .collect()
+    .collect())
 }
 fn default_brain_preamble() -> String {
-    "default".into()
+    crate::defaults::configured("defaults.brain_preamble", "default".into())
 }
 fn default_brain_max_bytes() -> usize {
-    256 * 1024
+    crate::defaults::configured("defaults.brain_max_bytes", 256 * 1024)
 }
 fn default_tool_search_threshold() -> usize {
-    24
+    crate::defaults::configured("defaults.tool_search_threshold", 24)
 }
 fn default_context_file_max_chars() -> usize {
-    16 * 1024
+    crate::defaults::configured("defaults.context_file_max_chars", 16 * 1024)
 }
 fn default_context_files_total_max_chars() -> usize {
-    48 * 1024
+    crate::defaults::configured("defaults.context_files_total_max_chars", 48 * 1024)
 }
 fn default_context_file_read_timeout_ms() -> u64 {
-    5_000
+    crate::defaults::configured("defaults.context_file_read_timeout_ms", 5_000)
 }
 fn default_max_steps() -> u64 {
-    60
+    crate::defaults::configured("defaults.max_steps", 60)
 }
 fn default_agent_request_timeout_seconds() -> u64 {
-    120
+    crate::defaults::configured("defaults.agent_request_timeout_seconds", 120)
 }
 fn default_max_consecutive_tool_errors() -> u64 {
-    3
+    crate::defaults::configured("defaults.max_consecutive_tool_errors", 3)
 }
 fn default_retry_base_delay_ms() -> u64 {
-    250
+    crate::defaults::configured("defaults.retry_base_delay_ms", 250)
 }
 fn default_retry_max_delay_ms() -> u64 {
-    30_000
+    crate::defaults::configured("defaults.retry_max_delay_ms", 30_000)
 }
 fn default_cache_ttl_secs() -> u32 {
-    300
+    crate::defaults::configured("defaults.cache_ttl_secs", 300)
 }
 fn default_interrupt_message() -> bool {
-    true
+    crate::defaults::configured("defaults.interrupt_message", true)
 }
 fn default_retention_days() -> u64 {
-    90
+    crate::defaults::configured("defaults.retention_days", 90)
 }
 fn default_memory_retrieval_enabled() -> bool {
-    true
+    crate::defaults::configured("defaults.memory_retrieval_enabled", true)
 }
 fn default_memory_retrieval_limit() -> usize {
-    4
+    crate::defaults::configured("defaults.memory_retrieval_limit", 4)
 }
 fn default_memory_context_budget_bytes() -> usize {
-    4096
+    crate::defaults::configured("defaults.memory_context_budget_bytes", 4096)
 }
 fn default_memory_parametric_budget_bytes() -> usize {
-    1024
+    crate::defaults::configured("defaults.memory_parametric_budget_bytes", 1024)
 }
 fn default_memory_preference_budget_bytes() -> usize {
-    512
+    crate::defaults::configured("defaults.memory_preference_budget_bytes", 512)
 }
 fn default_memory_consolidation_interval_hours() -> u64 {
-    24
+    crate::defaults::configured("defaults.memory_consolidation_interval_hours", 24)
 }
 fn default_memory_maintenance_owners() -> Vec<String> {
-    vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()]
+    crate::defaults::configured("defaults.memory_maintenance_owners", vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()])
 }
 fn default_memory_embedding_timeout_ms() -> u64 {
-    30_000
+    crate::defaults::configured("defaults.memory_embedding_timeout_ms", 30_000)
 }
 fn default_cognition_w_recency() -> f64 {
-    0.2
+    crate::defaults::configured("defaults.cognition_w_recency", 0.2)
 }
 fn default_cognition_w_importance() -> f64 {
-    0.3
+    crate::defaults::configured("defaults.cognition_w_importance", 0.3)
 }
 fn default_cognition_w_relevance() -> f64 {
-    0.5
+    crate::defaults::configured("defaults.cognition_w_relevance", 0.5)
 }
 fn default_cognition_half_life_days() -> f64 {
-    7.0
+    crate::defaults::configured("defaults.cognition_half_life_days", 7.0)
 }
 fn default_cognition_stability_days() -> f64 {
-    7.0
+    crate::defaults::configured("defaults.cognition_stability_days", 7.0)
 }
 fn default_cognition_bandit_c() -> f64 {
-    1.2
+    crate::defaults::configured("defaults.cognition_bandit_c", 1.2)
 }
 fn default_cognition_affect_bias() -> f64 {
-    0.15
+    crate::defaults::configured("defaults.cognition_affect_bias", 0.15)
 }
 fn default_cognition_sensory_capacity() -> usize {
-    256
+    crate::defaults::configured("defaults.cognition_sensory_capacity", 256)
 }
 fn default_cognition_sensory_top_k() -> usize {
-    6
+    crate::defaults::configured("defaults.cognition_sensory_top_k", 6)
 }
 fn default_cognition_working_budget_bytes() -> usize {
-    12_288
+    crate::defaults::configured("defaults.cognition_working_budget_bytes", 12_288)
 }
 fn default_cognition_reflection_threshold() -> f64 {
-    0.65
+    crate::defaults::configured("defaults.cognition_reflection_threshold", 0.65)
 }
 fn default_cognition_reflection_min_episodes() -> usize {
-    5
+    crate::defaults::configured("defaults.cognition_reflection_min_episodes", 5)
 }
 fn default_cognition_skill_promote() -> usize {
-    3
+    crate::defaults::configured("defaults.cognition_skill_promote", 3)
 }
 fn default_cognition_skill_retire() -> usize {
-    2
+    crate::defaults::configured("defaults.cognition_skill_retire", 2)
 }
 fn default_cognition_hierarchy_window() -> u64 {
-    24
+    crate::defaults::configured("defaults.cognition_hierarchy_window", 24)
 }
 fn default_log_level() -> String {
-    "info".into()
+    crate::defaults::configured("defaults.log_level", "info".into())
 }
 fn default_log_format() -> String {
-    "text".into()
+    crate::defaults::configured("defaults.log_format", "text".into())
 }
 fn default_metrics_interval_sec() -> u64 {
-    60
+    crate::defaults::configured("defaults.metrics_interval_sec", 60)
 }
 fn default_python_enabled() -> bool {
-    true
+    crate::defaults::configured("defaults.python_enabled", true)
 }
 fn default_python_port() -> u16 {
-    0
+    crate::defaults::configured("defaults.python_port", 0)
 }
 fn default_python_startup_timeout_ms() -> u64 {
-    30_000
+    crate::defaults::configured("defaults.python_startup_timeout_ms", 30_000)
 }
 fn default_python_max_output_bytes() -> usize {
-    512 * 1024
+    crate::defaults::configured("defaults.python_max_output_bytes", 512 * 1024)
 }
 fn default_concurrency() -> usize {
-    4
+    crate::defaults::configured("defaults.concurrency", 4)
 }
 fn default_heartbeat_seconds() -> u64 {
-    30
+    crate::defaults::configured("defaults.heartbeat_seconds", 30)
 }
 fn default_delegation_depth() -> u8 {
-    2
+    crate::defaults::configured("defaults.delegation_depth", 2)
 }
 
 fn default_collaboration_mode() -> String {
-    "single".into()
+    crate::defaults::configured("defaults.collaboration_mode", "single".into())
 }
 
 fn default_compaction_threshold() -> usize {
-    120
+    crate::defaults::configured("defaults.compaction_threshold", 120)
 }
 
 fn default_compaction_keep_recent() -> usize {
-    40
+    crate::defaults::configured("defaults.compaction_keep_recent", 40)
 }
 
 fn default_micro_compaction_threshold() -> usize {
-    20
+    crate::defaults::configured("defaults.micro_compaction_threshold", 20)
 }
 
 fn default_micro_compaction_keep_recent() -> usize {
-    4
+    crate::defaults::configured("defaults.micro_compaction_keep_recent", 4)
 }
 
 fn default_micro_compaction_min_bytes() -> usize {
-    1_024
+    crate::defaults::configured("defaults.micro_compaction_min_bytes", 1_024)
 }
 
 fn default_context_archive_window_span() -> usize {
-    40
+    crate::defaults::configured("defaults.context_archive_window_span", 40)
 }
 
 fn default_context_archive_max_windows() -> usize {
-    64
+    crate::defaults::configured("defaults.context_archive_max_windows", 64)
 }
 
 fn default_context_archive_lineage_windows() -> usize {
-    20
+    crate::defaults::configured("defaults.context_archive_lineage_windows", 20)
 }
 
 fn default_context_archive_max_window_bytes() -> usize {
-    4 * 1024 * 1024
+    crate::defaults::configured("defaults.context_archive_max_window_bytes", 4 * 1024 * 1024)
 }
 
 fn default_code_timeout_ms() -> u64 {
-    30_000
+    crate::defaults::configured("defaults.code_timeout_ms", 30_000)
 }
 
 fn default_browser_headless() -> bool {
-    true
+    crate::defaults::configured("defaults.browser_headless", true)
 }
 
 fn default_browser_timeout_ms() -> u64 {
-    30_000
+    crate::defaults::configured("defaults.browser_timeout_ms", 30_000)
 }
 
 fn default_tts_model() -> String {
-    "tts-1".into()
+    crate::defaults::configured("defaults.tts_model", "tts-1".into())
 }
 
 fn default_tts_voice() -> String {
-    "alloy".into()
+    crate::defaults::configured("defaults.tts_voice", "alloy".into())
 }
 
 fn default_stt_model() -> String {
-    "whisper-1".into()
+    crate::defaults::configured("defaults.stt_model", "whisper-1".into())
 }
 
 fn default_web_search_backend() -> String {
-    "duckduckgo".into()
+    crate::defaults::configured("defaults.web_search_backend", "duckduckgo".into())
 }
 
 fn default_tui_theme() -> String {
-    "default".into()
+    crate::defaults::configured("defaults.tui_theme", "default".into())
 }
 
 #[derive(Debug, thiserror::Error)]

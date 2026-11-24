@@ -1,0 +1,163 @@
+# Generated default values for phoenix-config.
+# Keys are read by crate::defaults::*; values mirror the original Rust literals.
+# Editing a value here changes the corresponding serde default at runtime.
+[defaults]
+
+# String
+llm_file = "llm.yaml"
+
+# u64
+credential_cooldown_seconds = 60
+
+# u64
+automations_tick_seconds = 5
+
+# u64
+service_store_startup_seconds = 30
+
+# u64
+service_store_check_interval_seconds = 15
+
+# u32
+service_max_restarts = 10
+
+# u64
+service_restart_window_seconds = 300
+
+# u64
+service_backoff_base_ms = 1000
+
+# u64
+service_backoff_max_ms = 60000
+
+# f64
+service_backoff_multiplier = 2.0
+
+# f64
+service_backoff_jitter = 0.5
+
+# u64
+service_health_interval_seconds = 15
+
+# u64
+service_health_timeout_seconds = 5
+
+# u32
+service_health_failure_threshold = 3
+
+# u64
+service_startup_grace_seconds = 30
+
+# u64
+service_shutdown_grace_seconds = 30
+
+# u64
+service_min_free_disk_mb = 512
+
+# u64
+service_log_max_bytes = 67108864
+
+# u32
+service_log_max_files = 10
+
+# u64
+service_recovery_interval_seconds = 300
+
+# u64
+service_vacuum_interval_seconds = 3600
+
+# String
+owner_role = "owner"
+
+# bool
+sandbox_network_access = true
+
+# bool
+true = true
+
+# String
+bind = "127.0.0.1"
+
+# usize
+max_in_flight_runs = 128
+
+# String
+database_url = "phoenix.db"
+
+# u64
+timeout_ms = 120000
+
+# u32
+max_retries = 2
+
+# u64
+tool_timeout_ms = 60000
+
+# usize
+max_output_bytes = 262144
+
+# String
+tool_search_mode = "off"
+
+# usize
+tool_search_threshold = 24
+
+# u64
+max_steps = 60
+
+# u64
+max_consecutive_tool_errors = 3
+
+# u64
+retry_base_delay_ms = 250
+
+# u64
+retry_max_delay_ms = 30000
+
+# u32
+cache_ttl_secs = 300
+
+# String
+log_level = "info"
+
+# String
+log_format = "text"
+
+# u64
+metrics_interval_sec = 60
+
+# bool
+python_enabled = true
+
+# u16
+python_port = 0
+
+# u64
+python_startup_timeout_ms = 30000
+
+# usize
+python_max_output_bytes = 524288
+
+# usize
+concurrency = 4
+
+# u64
+heartbeat_seconds = 30
+
+# bool
+browser_headless = true
+
+# u64
+browser_timeout_ms = 30000
+
+# String
+tts_model = "tts-1"
+
+# String
+tts_voice = "alloy"
+
+# String
+stt_model = "whisper-1"
+
+# String
+tui_theme = "default"

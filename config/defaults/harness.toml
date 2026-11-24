@@ -1,0 +1,58 @@
+# Generated default values for phoenix-config.
+# Keys are read by crate::defaults::*; values mirror the original Rust literals.
+# Editing a value here changes the corresponding serde default at runtime.
+[defaults]
+
+# usize
+harness_k = 1
+
+# Vec<String>
+harness_modes = ["agg"]
+
+# String
+harness_split = "all"
+
+# String
+harness_runs_dir = "runs/harness"
+
+# String
+harness_library_dir = "runs/harness/library"
+
+# String
+harness_base_harness_dir = "harness/base"
+
+# String
+harness_tasks_file = "harness/tasks.json"
+
+# String
+harness_substrate = "phoenix"
+
+# String
+harness_channel = "phoenix"
+
+# String
+harness_opencode_dir = "vendor/opencode"
+
+# String
+harness_bun_path = "bun"
+
+# String
+harness_claude_path = "claude"
+
+# String
+harness_codex_path = "codex"
+
+# String
+harness_codex_home = ".codex"
+
+# usize
+harness_max_steps = 24
+
+# u64
+harness_session_timeout = 3600
+
+# u64
+harness_rollout_timeout = 3600
+
+# usize
+harness_always_on_max = 24000

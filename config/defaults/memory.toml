@@ -1,0 +1,138 @@
+# Generated default values for phoenix-config.
+# Keys are read by crate::defaults::*; values mirror the original Rust literals.
+# Editing a value here changes the corresponding serde default at runtime.
+[defaults]
+
+# String
+letta_memory_layout = "root_marker"
+
+# usize
+letta_max_depth = 2
+
+# usize
+letta_max_file_characters = 20000
+
+# usize
+letta_max_core_characters = 65536
+
+# String
+letta_dream_trigger = "steps"
+
+# u32
+letta_dream_interval = 20
+
+# usize
+letta_max_proposals = 16
+
+# usize
+letta_max_concurrent_subagents = 4
+
+# u32
+letta_max_subagent_steps = 64
+
+# u8
+letta_max_subagent_depth = 2
+
+# usize
+letta_search_limit = 20
+
+# String
+letta_search_mode = "hybrid"
+
+# PathBuf
+brain_root = "brain"
+
+# Vec<String>
+brain_core_files = [
+    "SOUL.md",
+    "USER.md",
+    "AGENTS.md"
+]
+
+# Vec<String>
+brain_contextual_files = [
+    "CODE.md",
+    "TOOLS.md",
+    "SECURITY.md",
+    "MEMORY.md",
+    "BOOT.md",
+    "HEARTBEAT.md"
+]
+
+# String
+brain_preamble = "default"
+
+# usize
+brain_max_bytes = 262144
+
+# u64
+retention_days = 90
+
+# bool
+memory_retrieval_enabled = true
+
+# usize
+memory_retrieval_limit = 4
+
+# usize
+memory_context_budget_bytes = 4096
+
+# usize
+memory_parametric_budget_bytes = 1024
+
+# usize
+memory_preference_budget_bytes = 512
+
+# u64
+memory_consolidation_interval_hours = 24
+
+# Vec<String>
+memory_maintenance_owners = ["local-user"]
+
+# u64
+memory_embedding_timeout_ms = 30000
+
+# f64
+cognition_w_recency = 0.2
+
+# f64
+cognition_w_importance = 0.3
+
+# f64
+cognition_w_relevance = 0.5
+
+# f64
+cognition_half_life_days = 7.0
+
+# f64
+cognition_stability_days = 7.0
+
+# f64
+cognition_bandit_c = 1.2
+
+# f64
+cognition_affect_bias = 0.15
+
+# usize
+cognition_sensory_capacity = 256
+
+# usize
+cognition_sensory_top_k = 6
+
+# usize
+cognition_working_budget_bytes = 12288
+
+# f64
+cognition_reflection_threshold = 0.65
+
+# usize
+cognition_reflection_min_episodes = 5
+
+# usize
+cognition_skill_promote = 3
+
+# usize
+cognition_skill_retire = 2
+
+# u64
+cognition_hierarchy_window = 24
