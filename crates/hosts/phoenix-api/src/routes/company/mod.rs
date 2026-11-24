@@ -1,4 +1,4 @@
-pub mod apex;
+pub use phoenix_api_company_apex::apex;
 pub use phoenix_api_company_core::companies;
 pub use phoenix_api_company_core::company;
 pub use phoenix_api_company_core::company_blueprints;

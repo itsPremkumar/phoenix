@@ -8170,6 +8170,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-api-cognitive",
  "phoenix-api-collaboration",
+ "phoenix-api-company-apex",
  "phoenix-api-company-core",
  "phoenix-api-company-enterprise",
  "phoenix-api-company-workforce",
@@ -8295,6 +8296,31 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-stream",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-api-company-apex"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures-util",
+ "hex",
+ "phoenix-api-core",
+ "phoenix-api-kernel",
+ "phoenix-api-shared-helpers",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-orchestrator",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
  "tracing",
  "uuid",
 ]
