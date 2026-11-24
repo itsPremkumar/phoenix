@@ -48,3 +48,9 @@ include_dir = "0.7"
 rmcp = { version = "3", features = ["server", "macros"] }
 reqwest13 = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream", "multipart"] }
 reqwest-websocket = { version = "0.4", optional = true }
+
+[dev-dependencies]
+test-case = "3"
+env-lock = "1"
+wiremock = "0.6"
+flate2 = "1.1.9"
