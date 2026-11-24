@@ -21,7 +21,7 @@ use crate::{api_error, phoenix_error, AppState, ScopedAppState};
 
 const ACTOR: &str = "operator";
 
-pub(crate) fn router() -> Router<AppState> {
+pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots", get(list_bots).post(create_bot))
         .route("/api/bots/forge", post(create_bot))
@@ -602,7 +602,7 @@ fn event_json(row: &WorkforceEventRow) -> Value {
     phoenix_bot::event_json(row)
 }
 
-pub(crate) fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
+pub fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
     let payload: Value = serde_json::from_str(&event.payload).unwrap_or(Value::Null);
     let task_id = payload.get("task_id").cloned().unwrap_or(Value::Null);
     let worker = payload
@@ -630,7 +630,7 @@ pub(crate) fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
     })
 }
 
-pub(crate) async fn alpha_swarm_metrics(
+pub async fn alpha_swarm_metrics(
     state: &AppState,
     principal: &Principal,
     row: &phoenix_storage_surrealdb::SwarmRow,
@@ -750,7 +750,7 @@ async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> 
     }
 }
 
-pub(crate) async fn swarm_or_404(
+pub async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
     principal: &Principal,
@@ -762,7 +762,7 @@ pub(crate) async fn swarm_or_404(
     }
 }
 
-pub(crate) fn swarm_repository(
+pub fn swarm_repository(
     state: &AppState,
     principal: &Principal,
 ) -> std::sync::Arc<dyn SwarmRepository> {

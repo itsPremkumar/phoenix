@@ -25,7 +25,7 @@ mod approval_tests;
 pub use phoenix_api_kernel::background_jobs;
 mod frontend;
 pub use phoenix_api_kernel::http_security;
-mod workforce;
+pub use phoenix_api_company_workforce::workforce;
 pub use phoenix_api_kernel::workflow_executor;
 
 use axum::{

@@ -6,7 +6,7 @@ pub use phoenix_api_company_enterprise::enterprise_pipeline;
 pub use phoenix_api_company_enterprise::enterprise_releases;
 pub use phoenix_api_company_enterprise::war_rooms;
 pub mod workforce;
-pub mod workforce_restart_recovery;
+pub use phoenix_api_company_workforce::workforce_restart_recovery;
 
 use crate::AppState;
 use async_trait::async_trait;

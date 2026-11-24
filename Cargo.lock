@@ -8172,6 +8172,7 @@ dependencies = [
  "phoenix-api-collaboration",
  "phoenix-api-company-core",
  "phoenix-api-company-enterprise",
+ "phoenix-api-company-workforce",
  "phoenix-api-core",
  "phoenix-api-evolution",
  "phoenix-api-execution",
@@ -8335,6 +8336,42 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-api-company-workforce"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures-util",
+ "hex",
+ "phoenix-agent",
+ "phoenix-api-collaboration",
+ "phoenix-api-company-core",
+ "phoenix-api-kernel",
+ "phoenix-api-parity-ext",
+ "phoenix-api-shared-helpers",
+ "phoenix-bot",
+ "phoenix-channels",
+ "phoenix-company",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-memory",
+ "phoenix-models",
+ "phoenix-orchestrator",
+ "phoenix-sandbox",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "phoenix-workforce",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "uuid",
@@ -8540,8 +8577,10 @@ dependencies = [
 name = "phoenix-api-parity-ext"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.10.3",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "futures-util",
  "hex",

@@ -20,6 +20,7 @@ default-members = [
 "crates/hosts/phoenix-api-parity-ext",
 "crates/hosts/phoenix-api-parity-peer-ext",
 "crates/hosts/phoenix-api-integrations",
+"crates/hosts/phoenix-api-company-workforce",
 ]
 members = [
     "crates/kernel/phoenix-core",
