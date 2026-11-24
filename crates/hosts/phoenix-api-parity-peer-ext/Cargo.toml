@@ -1,0 +1,33 @@
+[package]
+name = "phoenix-api-parity-peer-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-api-kernel = { path = "../phoenix-api-kernel" }
+phoenix-api-shared-helpers = { path = "../phoenix-api-shared-helpers" }
+phoenix-api-parity-peer = { path = "../phoenix-api-parity-peer" }
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-config.workspace = true
+phoenix-storage-surrealdb = { workspace = true }
+phoenix-agent.workspace = true
+phoenix-memory.workspace = true
+axum.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+mdns-sd.workspace = true
+reqwest.workspace = true
+subtle.workspace = true
+url.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+futures-util.workspace = true
+

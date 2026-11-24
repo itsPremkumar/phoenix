@@ -22,10 +22,10 @@ pub use phoenix_api_parity_ext::mods_ext;
 pub mod office;
 pub mod ops_tail;
 pub use phoenix_api_parity_peer::peer_delivery;
-pub mod peer_discovery;
+pub use phoenix_api_parity_peer_ext::peer_discovery;
 pub use phoenix_api_parity_peer::peer_github;
 pub use phoenix_api_parity_peer::peer_invite;
-pub mod peer_network;
+pub use phoenix_api_parity_peer_ext::peer_network;
 pub use phoenix_api_parity_peer::peer_pairing_throttle;
 pub mod projects;
 pub mod scheduled;
@@ -63,5 +63,6 @@ pub fn router() -> Router<AppState> {
         .merge(workflows_ext::router())
         .merge(tail::router())
 }
+
 
 

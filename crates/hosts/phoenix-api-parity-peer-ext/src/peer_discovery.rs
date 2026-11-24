@@ -15,7 +15,7 @@ const MAX_PERSISTED_PEERS: usize = 500;
 
 pub use phoenix_api_kernel::{DISCOVERY_PORT, MDNS_SERVICE_TYPE, PeerDiscoveryRuntime};
 
-pub(crate) fn start_mdns(state: crate::AppState) {
+pub fn start_mdns(state: crate::AppState) {
     let runtime = state.peer_discovery_runtime.clone();
     let enabled = state.config.peer_network.enabled
         && state.config.peer_network.mdns_enabled
@@ -322,7 +322,7 @@ fn card_from_mdns_service(
     sanitize_card(&raw, local_id, "mdns")
 }
 
-pub(crate) fn start_responder(state: crate::AppState) {
+pub fn start_responder(state: crate::AppState) {
     let runtime = state.peer_discovery_runtime.clone();
     let enabled = state.config.peer_network.enabled
         && state.config.database.engine == phoenix_config::DatabaseEngine::Surreal
