@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 use crate::shim::config::types::io::atomic_write;
 use crate::shim::config::{Config, opencrabs_home};
 
-pub const CONFIG_EXAMPLE: &str = include_str!("../../config.toml.example");
-pub const KEYS_EXAMPLE: &str = include_str!("../../keys.toml.example");
+pub const CONFIG_EXAMPLE: &str =
+    include_str!("../../../../../../config/examples/config.toml.example");
+pub const KEYS_EXAMPLE: &str =
+    include_str!("../../../../../../config/examples/keys.toml.example");
 
 pub fn config_path() -> PathBuf {
     Config::system_config_path().unwrap_or_else(|| opencrabs_home().join("config.toml"))

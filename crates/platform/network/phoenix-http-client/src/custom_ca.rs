@@ -482,7 +482,7 @@ mod tests {
     use super::SSL_CERT_FILE_ENV;
     use super::maybe_build_rustls_client_config_with_env;
 
-    const TEST_CERT: &str = include_str!("../tests/fixtures/test-ca.pem");
+    const TEST_CERT: &str = include_str!("../../../../../tests/fixtures/test-ca.pem");
 
     struct MapEnv {
         values: HashMap<String, String>,

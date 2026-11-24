@@ -219,8 +219,8 @@ fn ascii_safe(text: &str) -> String {
     out
 }
 
-const DEJAVU_REGULAR: &[u8] = include_bytes!("fonts/DejaVuSans.ttf");
-const DEJAVU_BOLD: &[u8] = include_bytes!("fonts/DejaVuSans-Bold.ttf");
+const DEJAVU_REGULAR: &[u8] = include_bytes!("../../../../../../assets/fonts/DejaVuSans.ttf");
+const DEJAVU_BOLD: &[u8] = include_bytes!("../../../../../../assets/fonts/DejaVuSans-Bold.ttf");
 
 #[derive(Clone)]
 struct Faces {

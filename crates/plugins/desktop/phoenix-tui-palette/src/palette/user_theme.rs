@@ -8,7 +8,8 @@ use serde::Deserialize;
 use super::ids::{USER_THEME_PREFIX, normalize_theme_setting, normalize_user_theme_selector};
 use super::{ThemeId, UiTheme, parse_hex_rgb_color};
 
-pub const USER_THEME_SCHEMA: &str = include_str!("../assets/user-theme.schema.json");
+pub const USER_THEME_SCHEMA: &str =
+    include_str!("../../../../../../config/schemas/user-theme.schema.json");
 const MAX_USER_THEME_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]

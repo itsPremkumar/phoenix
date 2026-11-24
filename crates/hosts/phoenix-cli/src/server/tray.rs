@@ -4,8 +4,8 @@ use std::process::{Command, Stdio};
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "PhoenixTray";
-const SCRIPT: &str = include_str!("../../assets/tray.ps1");
-const ICON: &[u8] = include_bytes!("../../assets/phoenix.ico");
+const SCRIPT: &str = include_str!("../../../../../scripts/tray.ps1");
+const ICON: &[u8] = include_bytes!("../../../../../assets/icons/phoenix.ico");
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {

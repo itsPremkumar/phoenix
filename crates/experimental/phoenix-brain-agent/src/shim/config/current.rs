@@ -16,7 +16,9 @@ fn cell() -> &'static RwLock<Arc<Config>> {
 }
 
 fn embedded_default() -> Config {
-    toml::from_str(include_str!("../../config.toml.example"))
+    toml::from_str(include_str!(
+        "../../../../../../config/examples/config.toml.example"
+    ))
         .expect("embedded config.toml.example must parse")
 }
 

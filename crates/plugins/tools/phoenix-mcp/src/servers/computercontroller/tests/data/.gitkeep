@@ -1,0 +1,3 @@
+# Keeps this output directory present in fresh checkouts.
+# Fixture inputs were moved to tests/fixtures/; generated test outputs still
+# land here via fs::write, which does not create parent directories.

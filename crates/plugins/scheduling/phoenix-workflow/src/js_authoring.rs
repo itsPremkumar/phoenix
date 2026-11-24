@@ -622,7 +622,7 @@ workflow({
 
     #[test]
     fn stopship_acceptance_fixture_is_read_only_and_gate_complete() {
-        let source = include_str!("../testdata/stopship.workflow.js");
+        let source = include_str!("../../../../../tests/fixtures/stopship.workflow.js");
         let workflow = compile_javascript_workflow("stopship.workflow.js", source)
             .expect("compile stopship acceptance fixture");
 
@@ -858,7 +858,7 @@ workflow({
 
     #[test]
     fn javascript_example_compiles_to_validated_ir() {
-        let source = include_str!("../testdata/issue_audit.workflow.js");
+        let source = include_str!("../../../../../tests/fixtures/issue_audit.workflow.js");
         let workflow =
             compile_javascript_workflow("issue_audit.workflow.js", source).expect("compile");
 

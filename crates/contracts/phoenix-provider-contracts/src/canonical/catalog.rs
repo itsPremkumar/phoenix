@@ -6,7 +6,8 @@ use crate::base::{ConfigKey, ProviderMetadata};
 
 use super::CanonicalModelRegistry;
 
-const PROVIDER_METADATA_JSON: &str = include_str!("data/provider_metadata.json");
+const PROVIDER_METADATA_JSON: &str =
+    include_str!("../../../../../config/catalogs/canonical/provider_metadata.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProviderMetadataEntry {

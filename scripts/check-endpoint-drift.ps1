@@ -51,7 +51,7 @@ $allow = @(
   '^crates/kernel/phoenix-config/src/profile\.rs$',
   '^crates/contracts/phoenix-provider-types/',
   # LM Studio's catalog API URL is published product data, not Phoenix topology.
-  '^crates/contracts/phoenix-provider-contracts/src/canonical/data/provider_metadata\.json$',
+  '^config/catalogs/canonical/provider_metadata\.json$',
   # Provider catalog defaults/descriptions/placeholders are product data, not topology.
   '^config/catalogs/providers/lmstudio\.json$',
   '^config/catalogs/providers/omlx\.json$',
@@ -103,7 +103,7 @@ $allow = @(
   '^setup\.ps1$', '^setup\.sh$', '^install\.ps1$', '^install\.sh$', '^install-surrealdb\.ps1$',
   '^seed/import\.ps1$',
   '^crates/platform/durable/phoenix-durable-plugin/src/plugin\.rs$',
-  '^crates/hosts/phoenix-cli/assets/tray\.ps1$',
+  '^scripts/tray\.ps1$',
   '^crates/platform/storage/phoenix-storage-surrealdb/src/connection/mod\.rs$',
   '^crates/plugins/tools/phoenix-voice/src/lib\.rs$'
 )

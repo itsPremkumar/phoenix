@@ -5737,21 +5737,21 @@ mod tests {
 
     fn locale_json_source(locale: Locale) -> &'static str {
         match locale {
-            Locale::En => include_str!("../locales/en.json"),
-            Locale::Ja => include_str!("../locales/ja.json"),
-            Locale::ZhHans => include_str!("../locales/zh-Hans.json"),
-            Locale::ZhHant => include_str!("../locales/zh-Hant.json"),
-            Locale::PtBr => include_str!("../locales/pt-BR.json"),
-            Locale::Es419 => include_str!("../locales/es-419.json"),
-            Locale::Vi => include_str!("../locales/vi.json"),
-            Locale::Ko => include_str!("../locales/ko.json"),
-            Locale::Ca => include_str!("../locales/ca.json"),
-            Locale::De => include_str!("../locales/de.json"),
-            Locale::Fr => include_str!("../locales/fr.json"),
-            Locale::Id => include_str!("../locales/id.json"),
-            Locale::Hi => include_str!("../locales/hi.json"),
-            Locale::Ru => include_str!("../locales/ru.json"),
-            Locale::Uk => include_str!("../locales/uk.json"),
+            Locale::En => include_str!("../../../../../config/locales/en.json"),
+            Locale::Ja => include_str!("../../../../../config/locales/ja.json"),
+            Locale::ZhHans => include_str!("../../../../../config/locales/zh-Hans.json"),
+            Locale::ZhHant => include_str!("../../../../../config/locales/zh-Hant.json"),
+            Locale::PtBr => include_str!("../../../../../config/locales/pt-BR.json"),
+            Locale::Es419 => include_str!("../../../../../config/locales/es-419.json"),
+            Locale::Vi => include_str!("../../../../../config/locales/vi.json"),
+            Locale::Ko => include_str!("../../../../../config/locales/ko.json"),
+            Locale::Ca => include_str!("../../../../../config/locales/ca.json"),
+            Locale::De => include_str!("../../../../../config/locales/de.json"),
+            Locale::Fr => include_str!("../../../../../config/locales/fr.json"),
+            Locale::Id => include_str!("../../../../../config/locales/id.json"),
+            Locale::Hi => include_str!("../../../../../config/locales/hi.json"),
+            Locale::Ru => include_str!("../../../../../config/locales/ru.json"),
+            Locale::Uk => include_str!("../../../../../config/locales/uk.json"),
         }
     }
 

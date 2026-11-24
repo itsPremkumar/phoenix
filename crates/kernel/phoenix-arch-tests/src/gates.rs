@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const STORAGE_PROVIDER: &str = "phoenix-storage-surrealdb";
 
 pub fn baselines_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("baselines")
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../config/arch-baselines")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

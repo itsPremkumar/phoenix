@@ -1,8 +1,8 @@
 pub const BUILTIN_THEME_NAMES: [&str; 3] = ["prime", "dark", "light"];
 
-pub const PRIME_THEME_JSON: &str = include_str!("../themes/prime.json");
-pub const DARK_THEME_JSON: &str = include_str!("../themes/dark.json");
-pub const LIGHT_THEME_JSON: &str = include_str!("../themes/light.json");
+pub const PRIME_THEME_JSON: &str = include_str!("../../../../config/catalogs/themes/prime.json");
+pub const DARK_THEME_JSON: &str = include_str!("../../../../config/catalogs/themes/dark.json");
+pub const LIGHT_THEME_JSON: &str = include_str!("../../../../config/catalogs/themes/light.json");
 
 #[must_use]
 pub fn builtin_theme_json(name: &str) -> Option<&'static str> {

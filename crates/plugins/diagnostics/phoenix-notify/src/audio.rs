@@ -24,7 +24,8 @@ pub fn emit_terminal(cue: &SoundCue, out: &mut dyn Write) -> AudioOutcome {
     }
 }
 
-pub const WHALE_WAV: &[u8] = include_bytes!("../assets/audio/codewhale-whale-call.wav");
+pub const WHALE_WAV: &[u8] =
+    include_bytes!("../../../../../assets/audio/codewhale-whale-call.wav");
 
 pub fn trusted_system_executable(name: &str) -> io::Result<PathBuf> {
     trusted_player_in(name, &trusted_player_dirs())

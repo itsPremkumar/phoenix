@@ -475,7 +475,7 @@ mod tests {
     #[tokio::test]
     async fn test_docx_text_extraction() {
         let test_docx_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src/servers/computercontroller/tests/data/sample.docx");
+            .join("../../../../tests/fixtures/sample.docx");
 
         println!("Testing text extraction from: {}", test_docx_path.display());
 
@@ -681,7 +681,7 @@ mod tests {
     #[tokio::test]
     async fn test_docx_invalid_operation() {
         let test_docx_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src/servers/computercontroller/tests/data/sample.docx");
+            .join("../../../../tests/fixtures/sample.docx");
 
         let result = docx_tool(
             test_docx_path.to_str().unwrap(),

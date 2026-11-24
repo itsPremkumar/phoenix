@@ -614,21 +614,21 @@ impl AutoVisualiserRouter {
     fn get_template_html(&self, uri: &str) -> Result<String, ErrorData> {
         match uri {
             "ui://autovisualiser/chart" => {
-                const TEMPLATE: &str = include_str!("templates/chart_template.html");
-                const CHART_MIN: &str = include_str!("templates/assets/chart.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/chart_template.html");
+                const CHART_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{CHART_MIN}}", CHART_MIN)
                     .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/sankey" => {
-                const TEMPLATE: &str = include_str!("templates/sankey_template.html");
-                const D3_MIN: &str = include_str!("templates/assets/d3.min.js");
-                const D3_SANKEY: &str = include_str!("templates/assets/d3.sankey.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/sankey_template.html");
+                const D3_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
+                const D3_SANKEY: &str = include_str!("../../../../../../../assets/visualiser/assets/d3.sankey.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{D3_MIN}}", D3_MIN)
                     .replace("{{D3_SANKY}}", D3_SANKEY)
@@ -636,53 +636,53 @@ impl AutoVisualiserRouter {
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/radar" => {
-                const TEMPLATE: &str = include_str!("templates/radar_template.html");
-                const CHART_MIN: &str = include_str!("templates/assets/chart.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/radar_template.html");
+                const CHART_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{CHART_MIN}}", CHART_MIN)
                     .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/donut" => {
-                const TEMPLATE: &str = include_str!("templates/donut_template.html");
-                const CHART_MIN: &str = include_str!("templates/assets/chart.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/donut_template.html");
+                const CHART_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/chart.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{CHART_MIN}}", CHART_MIN)
                     .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/treemap" => {
-                const TEMPLATE: &str = include_str!("templates/treemap_template.html");
-                const D3_MIN: &str = include_str!("templates/assets/d3.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/treemap_template.html");
+                const D3_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{D3_MIN}}", D3_MIN)
                     .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/chord" => {
-                const TEMPLATE: &str = include_str!("templates/chord_template.html");
-                const D3_MIN: &str = include_str!("templates/assets/d3.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/chord_template.html");
+                const D3_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/d3.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{D3_MIN}}", D3_MIN)
                     .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/map" => {
-                const TEMPLATE: &str = include_str!("templates/map_template.html");
-                const LEAFLET_JS: &str = include_str!("templates/assets/leaflet.min.js");
-                const LEAFLET_CSS: &str = include_str!("templates/assets/leaflet.min.css");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/map_template.html");
+                const LEAFLET_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/leaflet.min.js");
+                const LEAFLET_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/leaflet.min.css");
                 const MARKERCLUSTER_JS: &str =
-                    include_str!("templates/assets/leaflet.markercluster.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                    include_str!("../../../../../../../assets/visualiser/assets/leaflet.markercluster.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{LEAFLET_JS}}", LEAFLET_JS)
                     .replace("{{LEAFLET_CSS}}", LEAFLET_CSS)
@@ -691,10 +691,10 @@ impl AutoVisualiserRouter {
                     .replace("{{MCP_APP_BRIDGE}}", BRIDGE_JS))
             }
             "ui://autovisualiser/mermaid" => {
-                const TEMPLATE: &str = include_str!("templates/mermaid_template.html");
-                const MERMAID_MIN: &str = include_str!("templates/assets/mermaid.min.js");
-                const BASE_CSS: &str = include_str!("templates/assets/mcp-app-base.css");
-                const BRIDGE_JS: &str = include_str!("templates/assets/mcp-app-bridge.js");
+                const TEMPLATE: &str = include_str!("../../../../../../../assets/visualiser/mermaid_template.html");
+                const MERMAID_MIN: &str = include_str!("../../../../../../../assets/visualiser/assets/mermaid.min.js");
+                const BASE_CSS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-base.css");
+                const BRIDGE_JS: &str = include_str!("../../../../../../../assets/visualiser/assets/mcp-app-bridge.js");
                 Ok(TEMPLATE
                     .replace("{{MERMAID_MIN}}", MERMAID_MIN)
                     .replace("{{MCP_APP_BASE_CSS}}", BASE_CSS)

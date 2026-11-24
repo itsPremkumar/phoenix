@@ -34,8 +34,10 @@ fn concurrent_loads_share_roots_but_completed_loads_are_never_reused() {
         let updated = loader.load(|| {
             let mut roots = RootCertStore::empty();
             roots.add_parsable_certificates(
-                CertificateDer::pem_slice_iter(include_bytes!("../tests/fixtures/test-ca.pem"))
-                    .map(Result::unwrap),
+                CertificateDer::pem_slice_iter(include_bytes!(
+                    "../../../../../tests/fixtures/test-ca.pem"
+                ))
+                .map(Result::unwrap),
             );
             roots
         });

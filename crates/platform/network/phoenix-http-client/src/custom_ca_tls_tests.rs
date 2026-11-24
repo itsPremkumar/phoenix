@@ -52,7 +52,11 @@ fn custom_intermediate_trust_preserves_hostname_validation() {
         "{error:?}"
     );
 
-    std::fs::write(&bundle.path, include_str!("../tests/fixtures/test-ca.pem")).unwrap();
+    std::fs::write(
+        &bundle.path,
+        include_str!("../../../../../tests/fixtures/test-ca.pem"),
+    )
+    .unwrap();
     let replaced = build_rustls_client_config(Some(&bundle)).unwrap();
     assert!(matches!(
         handshake(replaced, server.clone(), "localhost"),

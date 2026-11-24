@@ -12,7 +12,8 @@ fn main() {
 }
 
 fn generate_localization(manifest_dir: &Path) {
-    let locales = manifest_dir.join("locales");
+    // Locales live in the repo-root config tree, not inside this crate.
+    let locales = manifest_dir.join("../../../../config/locales");
     println!("cargo:rerun-if-changed={}", locales.display());
     let translations = rust_i18n_support::try_load_locales(
         locales.to_str().expect("UTF-8 locale path"),
