@@ -49,7 +49,14 @@ $allow = @(
   '^crates/kernel/phoenix-config/profiles/',
   '^crates/kernel/phoenix-config/src/profile\.rs$',
   '^crates/contracts/phoenix-provider-types/',
+  # LM Studio's catalog API URL is published product data, not Phoenix topology.
+  '^crates/contracts/phoenix-provider-contracts/src/canonical/data/provider_metadata\.json$',
+  # Provider catalog defaults/descriptions/placeholders are product data, not topology.
+  '^config/catalogs/providers/lmstudio\.json$',
+  '^config/catalogs/providers/omlx\.json$',
   '^crates/plugins/agents/phoenix-agent-ai/src/providers/bedrock/',
+  # Bedrock test uses an arbitrary explicit endpoint, not a Phoenix port.
+  '^crates/plugins/agents/phoenix-ai-providers/src/providers/bedrock/mod\.rs$',
   '^llm\.example\.yaml$',
   '^seed/scripts/',
 
@@ -68,6 +75,16 @@ $allow = @(
   '^crates/hosts/phoenix-cli/src/ops/onboard\.rs$',
   '^crates/hosts/phoenix-cli/src/server/store\.rs$',
   '^crates/plugins/scheduling/phoenix-workflow/src/fleet_preflight\.rs$',
+  # Peer URL assertions belong to another workstream's active migration; do not touch here.
+  '^crates/hosts/phoenix-api-parity-peer/src/peer/peer_delivery\.rs$',
+
+  # Surreal engine: it sits below phoenix-config (which depends on
+  # phoenix-storage-surrealdb -> this crate), so it cannot call the shared
+  # resolver without a dependency cycle. config.rs keeps a documented
+  # last-resort fallback plus its expected-value test fixtures; the TOML
+  # snippet in connection/mod.rs is an illustrative user hint, not a default.
+  '^crates/platform/storage/phoenix-surreal-engine/src/config\.rs$',
+  '^crates/platform/storage/phoenix-surreal-engine/src/connection/mod\.rs$',
 
   # Excluded-from-build and generated mirror code.
   '^crates/experimental/',

@@ -133,9 +133,18 @@ pub enum SurrealEndpoint {
 
 impl Default for SurrealEndpoint {
     // Server-first: a fresh install connects to the supervised shared store
-    // (ws://127.0.0.1:8000, the sidecar `surreal.exe`) instead of opening a
-    // local SurrealKV file directly. Direct file access stays available via
-    // an explicit `database.surreal.path` and remains the sidecar's own mode.
+    // (the sidecar `surreal.exe`) instead of opening a local SurrealKV file
+    // directly. Direct file access stays available via an explicit
+    // `database.surreal.path` and remains the sidecar's own mode.
+    //
+    // Last-resort default only: callers supply the configured endpoint from
+    // `config/endpoints.json` (via `phoenix_config::ports::surreal_endpoint`)
+    // or `PHOENIX_SURREAL_ENDPOINT` before reaching this layer. This crate sits
+    // below `phoenix-config` in the graph (`phoenix-config` depends on
+    // `phoenix-storage-surrealdb`, which depends on this crate), so it cannot
+    // call into that resolver without a dependency cycle. The fallback literal
+    // below is therefore mirrored in `scripts/check-endpoint-drift.ps1`'s
+    // documented allow-list; it is not a second source of truth.
     fn default() -> Self {
         Self::Remote {
             url: "ws://127.0.0.1:8000".to_string(),
@@ -303,6 +312,11 @@ impl SurrealConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Endpoint literals in this module are expected-value fixtures: asserting
+    // the documented fallback with the same resolver under test would be
+    // tautological. They are covered by the config.rs allow-list entry in
+    // scripts/check-endpoint-drift.ps1 for that reason.
 
     #[test]
     fn default_phoenix_settings_resolve_to_the_shared_server_store() {
