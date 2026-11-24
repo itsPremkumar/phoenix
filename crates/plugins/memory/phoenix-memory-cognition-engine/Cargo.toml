@@ -1,0 +1,26 @@
+[package]
+name = "phoenix-memory-cognition-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-memory-types = { workspace = true }
+phoenix-core.workspace = true
+phoenix-config.workspace = true
+phoenix-models.workspace = true
+phoenix-storage-surrealdb = { workspace = true }
+phoenix-plugin-sdk.workspace = true
+phoenix-security.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+surrealdb.workspace = true

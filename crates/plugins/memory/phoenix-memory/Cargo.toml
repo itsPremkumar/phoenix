@@ -9,6 +9,13 @@ license.workspace = true
 [dependencies]
 phoenix-storage-surrealdb.workspace = true
 phoenix-memory-brain.workspace = true
+phoenix-memory-types = { workspace = true }
+phoenix-memory-cognition-engine = { workspace = true }
+phoenix-memory-letta = { workspace = true }
+phoenix-memory-service = { workspace = true }
+phoenix-memory-retrieval = { workspace = true }
+phoenix-memory-cognition = { workspace = true }
+phoenix-memory-support = { workspace = true }
 phoenix-utils.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
@@ -33,3 +40,7 @@ surrealdb.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+
+
+

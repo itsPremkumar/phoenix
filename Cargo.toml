@@ -63,6 +63,13 @@ members = [
 "crates/plugins/proactive/phoenix-superagent-integrations",
 "crates/plugins/proactive/phoenix-superagent-core",
 "crates/plugins/memory/phoenix-memory-brain",
+"crates/plugins/memory/phoenix-memory-types",
+"crates/plugins/memory/phoenix-memory-cognition-engine",
+"crates/plugins/memory/phoenix-memory-letta",
+"crates/plugins/memory/phoenix-memory-service",
+"crates/plugins/memory/phoenix-memory-retrieval",
+"crates/plugins/memory/phoenix-memory-cognition",
+"crates/plugins/memory/phoenix-memory-support",
     "crates/kernel/phoenix-arch-tests",
     "crates/kernel/phoenix-config",
     "crates/plugins/protocols/phoenix-channels",
@@ -273,6 +280,13 @@ phoenix-scheduler-cron = { path = "crates/plugins/scheduling/phoenix-scheduler-c
 phoenix-superagent-integrations = { path = "crates/plugins/proactive/phoenix-superagent-integrations" }
 phoenix-superagent-core = { path = "crates/plugins/proactive/phoenix-superagent-core" }
 phoenix-memory-brain = { path = "crates/plugins/memory/phoenix-memory-brain" }
+phoenix-memory-types = { path = "crates/plugins/memory/phoenix-memory-types" }
+phoenix-memory-cognition-engine = { path = "crates/plugins/memory/phoenix-memory-cognition-engine" }
+phoenix-memory-letta = { path = "crates/plugins/memory/phoenix-memory-letta" }
+phoenix-memory-service = { path = "crates/plugins/memory/phoenix-memory-service" }
+phoenix-memory-retrieval = { path = "crates/plugins/memory/phoenix-memory-retrieval" }
+phoenix-memory-cognition = { path = "crates/plugins/memory/phoenix-memory-cognition" }
+phoenix-memory-support = { path = "crates/plugins/memory/phoenix-memory-support" }
 phoenix-config = { path = "crates/kernel/phoenix-config" }
 phoenix-channels = { path = "crates/plugins/protocols/phoenix-channels" }
 phoenix-documents = { path = "crates/plugins/tools/phoenix-documents" }
@@ -552,6 +566,10 @@ panic = "abort"
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
+
+
+
+
 
 
 

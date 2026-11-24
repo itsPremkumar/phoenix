@@ -7,56 +7,36 @@ pub use phoenix_storage_surrealdb as storage_backend;
 use phoenix_storage_surrealdb::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
-#[path = "operations/backup.rs"]
-pub mod backup;
-#[path = "retrieval/benchmark.rs"]
-pub mod benchmark;
-#[path = "cognition/consensus.rs"]
-pub mod consensus;
-#[path = "cognition/consequence.rs"]
-pub mod consequence;
-#[path = "lifecycle/consolidation.rs"]
-pub mod consolidation;
-#[path = "context/context.rs"]
-pub mod context;
-#[path = "lifecycle/decay.rs"]
-pub mod decay;
-#[path = "cognition/epistemic.rs"]
-pub mod epistemic;
-#[path = "cognition/failure.rs"]
-pub mod failure;
-#[path = "cognition/grounding.rs"]
-pub mod grounding;
-#[path = "operations/health.rs"]
-pub mod health;
-pub mod memory_tools;
-#[path = "plugins/plugin.rs"]
-pub mod plugin;
-#[path = "core/policy.rs"]
-pub mod policy;
-#[path = "cognition/preferences.rs"]
-pub mod preferences;
-#[path = "retrieval/retrieval.rs"]
-pub mod retrieval;
-#[path = "retrieval/agentic_router.rs"]
-pub mod agentic_router;
+pub use phoenix_memory_support::operations::backup;
+pub use phoenix_memory_retrieval::retrieval::benchmark;
+pub use phoenix_memory_cognition::cognition::consensus;
+pub use phoenix_memory_cognition::cognition::consequence;
+pub use phoenix_memory_service::consolidation;
+pub use phoenix_memory_service::context;
+pub use phoenix_memory_service::decay;
+pub use phoenix_memory_cognition::cognition::epistemic;
+pub use phoenix_memory_cognition::cognition::failure;
+pub use phoenix_memory_service::grounding;
+pub use phoenix_memory_support::operations::health;
+pub use phoenix_memory_retrieval::memory_tools;
+pub use phoenix_memory_support::plugins::plugin;
+pub use phoenix_memory_types::policy;
+pub use phoenix_memory_cognition::cognition::preferences;
+pub use phoenix_memory_retrieval::retrieval;
+pub use phoenix_memory_service::agentic_router;
 pub mod router;
-#[path = "lifecycle/sentinel.rs"]
-pub mod sentinel;
-#[path = "core/service.rs"]
-pub mod service;
-pub mod strategies;
-#[path = "cognition/summarize.rs"]
-pub mod summarize;
-#[path = "core/types.rs"]
-pub mod types;
+pub use phoenix_memory_cognition::lifecycle::sentinel;
+pub use phoenix_memory_service::service;
+pub use phoenix_memory_retrieval::strategies;
+pub use phoenix_memory_cognition::cognition::summarize;
+pub use phoenix_memory_types::types;
 
 pub use phoenix_memory_brain::brain;
-pub mod cognition_engine;
+pub use phoenix_memory_cognition_engine::cognition_engine;
 pub use phoenix_memory_brain::epistemics;
-pub mod letta;
-pub mod lifecycle_jobs;
-pub mod structures;
+pub use phoenix_memory_letta::letta;
+pub use phoenix_memory_service::lifecycle_jobs;
+pub use phoenix_memory_support::structures;
 
 pub use backup::{
     export, export_substrate_bundle, import, import_substrate_bundle, parse_backup, MemoryBackup,
@@ -110,26 +90,8 @@ pub use service::{
 pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;
 
-#[derive(Debug, thiserror::Error)]
-pub enum MemoryError {
-    #[error("storage error: {0}")]
-    Storage(String),
-    #[error("invalid scope: {0}")]
-    InvalidScope(String),
-}
+pub use phoenix_memory_service::{MemoryError, content_hash};
 
-impl From<phoenix_core::PhoenixError> for MemoryError {
-    fn from(e: phoenix_core::PhoenixError) -> Self {
-        MemoryError::Storage(e.to_string())
-    }
-}
-
-pub fn content_hash(content: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    format!("{:x}", hasher.finalize())
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MemoryConfig {
@@ -372,3 +334,10 @@ mod agent_memory_tests {
         assert!(hits.is_empty());
     }
 }
+
+
+
+
+
+
+
