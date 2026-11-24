@@ -2,22 +2,19 @@
 
 import React, { useState } from "react";
 import {
-  AlertTriangle,
   Bot,
-  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
-  CircleDashed,
-  CircleSlash,
-  HelpCircle,
-  OctagonAlert,
   Send,
   ShieldAlert,
   Sparkles,
   Terminal,
-  XCircle,
 } from "lucide-react";
+import {
+  TOOL_STATUS_ICONS as STATUS_ICONS,
+  TOOL_STATUS_VIEWS as VIEWS,
+} from "@/lib/ui-catalog";
 import type { ToolCall, ToolCallStatus } from "@/types/chat";
 
 /**
@@ -52,61 +49,6 @@ export type ToolStatusView = {
   /** Heading for the tool-output block, or null when there is nothing to show. */
   outputHeading: string | null;
 };
-
-const VIEWS: Record<ToolStatusState, Omit<ToolStatusView, "state" | "isSuccess" | "isFailure">> = {
-  success: {
-    label: "completed",
-    title: "The run reported this tool call as completed.",
-    className: "text-emerald-500",
-    outputHeading: "Result",
-  },
-  error: {
-    label: "error",
-    title: "The run reported an error for this tool call.",
-    className: "text-red-500",
-    outputHeading: "Error output",
-  },
-  failed: {
-    label: "failed",
-    title: "The run reported this tool call as failed.",
-    className: "text-red-500",
-    outputHeading: "Error output",
-  },
-  partial: {
-    label: "partial",
-    title: "The run reported only partial results for this tool call.",
-    className: "text-amber-500",
-    outputHeading: "Partial result",
-  },
-  running: {
-    label: "running",
-    title: "This tool call is still in flight.",
-    className: "text-sky-500",
-    outputHeading: "Output so far",
-  },
-  unknown: {
-    label: "unknown",
-    title: "A result arrived for this tool call but reported an unknown outcome.",
-    className: "text-muted-foreground",
-    outputHeading: "Unverified output",
-  },
-  "not-reported": {
-    label: "no result reported",
-    title: "No result has been reported for this tool call.",
-    className: "text-muted-foreground",
-    outputHeading: null,
-  },
-};
-
-const STATUS_ICONS = {
-  success: CheckCircle2,
-  error: OctagonAlert,
-  failed: XCircle,
-  partial: AlertTriangle,
-  running: CircleDashed,
-  unknown: HelpCircle,
-  "not-reported": CircleSlash,
-} as const;
 
 /**
  * Map a reported `ToolCall.status` onto what the pill actually shows.

@@ -52,11 +52,11 @@ import {
   fetchApexMode,
   liveRung,
   setApexMode,
-  type ApexChipTone,
   type ApexMode,
   type ApexProfile,
 } from "@/lib/apex";
 import { errMsg } from "@/lib/http";
+import { APEX_DOT_TONE as DOT_TONE, APEX_STATE_TONE as STATE_TONE } from "@/lib/ui-catalog";
 import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
 
 /** `w-72`. Pinned so the width and the geometry cap agree, as `PANEL_WIDTH` is. */
@@ -64,22 +64,6 @@ const PANEL_WIDTH = 288;
 
 /** `document.body` does not exist during server rendering. */
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-
-const DOT_TONE: Record<ApexChipTone, string> = {
-  loading: "bg-muted-foreground/60 animate-pulse",
-  unknown: "bg-amber-500",
-  off: "bg-neutral-400",
-  on: "bg-emerald-500",
-  degraded: "bg-amber-500",
-};
-
-const STATE_TONE: Record<ApexChipTone, string> = {
-  loading: "text-muted-foreground",
-  unknown: "text-amber-600",
-  off: "text-muted-foreground",
-  on: "text-emerald-600",
-  degraded: "text-amber-600",
-};
 
 export function ApexModePicker() {
   const [mode, setMode] = useState<ApexMode | null>(null);

@@ -13,6 +13,7 @@
  */
 
 import type { ToolCall } from "../types/chat";
+import type { Tone } from "./ui-catalog";
 
 /** The shape of a tool call, for the cards that render it. */
 export type ToolKind =
@@ -35,17 +36,7 @@ export type ToolKind =
 export interface ToolKindMeta {
   label: string;
   /** Tailwind tone for the kind's accent (icon + header chip). */
-  tone:
-    | "sky"
-    | "emerald"
-    | "violet"
-    | "amber"
-    | "orange"
-    | "cyan"
-    | "blue"
-    | "fuchsia"
-    | "rose"
-    | "muted";
+  tone: Tone;
 }
 
 const TERMINAL_NAMES = [
