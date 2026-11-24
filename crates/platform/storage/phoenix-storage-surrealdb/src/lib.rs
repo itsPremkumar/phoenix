@@ -6,17 +6,17 @@ pub use phoenix_storage_backup::*;
 pub use phoenix_storage_live::*;
 pub use phoenix_surreal_engine::*;
 pub use phoenix_storage_artifacts::checkpoint;
-pub mod company_project_recall;
+pub use phoenix_storage_company_repos::company_project_recall;
 pub mod continuity;
 use phoenix_storage_schema::execution_schema;
 pub use phoenix_storage_contracts::memory_substrate;
 pub mod persistence;
-pub mod recall;
+pub use phoenix_storage_memory_records::recall;
 pub use phoenix_storage_records::records;
 pub mod runtime;
 pub use phoenix_storage_schema::schema;
 pub mod support;
-pub mod working_memory;
+pub use phoenix_storage_memory_records::working_memory;
 pub use repositories::agent_message_repository::SurrealAgentMessageRepository;
 pub use repositories::approval_repository::SurrealApprovalRepository;
 pub use repositories::artifacts::SurrealArtifactRepository;
@@ -114,7 +114,7 @@ pub mod contracts {
         ExportedToolCall, ThreadExport,
     };
 }
-pub mod delegation_repository;
+pub use phoenix_storage_swarm_repos::delegation_repository;
 pub use delegation_repository::SurrealDelegationRepository;
 pub mod repositories;
 pub use contracts::*;

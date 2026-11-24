@@ -10522,6 +10522,7 @@ dependencies = [
  "phoenix-security",
  "phoenix-storage-contracts",
  "phoenix-storage-core-repos",
+ "phoenix-storage-live",
  "phoenix-storage-records",
  "phoenix-storage-schema",
  "phoenix-surreal-engine",
@@ -10652,6 +10653,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-memory-records"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "chrono-tz",
+ "hex",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-live",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-records"
 version = "0.1.0"
 dependencies = [
@@ -10693,8 +10719,11 @@ dependencies = [
  "phoenix-storage-governance-repos",
  "phoenix-storage-live",
  "phoenix-storage-memory-graph",
+ "phoenix-storage-memory-records",
  "phoenix-storage-records",
  "phoenix-storage-schema",
+ "phoenix-storage-swarm-repos",
+ "phoenix-storage-work-repos",
  "phoenix-surreal-engine",
  "serde",
  "serde_json",
@@ -10705,6 +10734,55 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-swarm-repos"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "hex",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-storage-work-repos"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "chrono-tz",
+ "hex",
+ "phoenix-core",
+ "phoenix-security",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tokio",
  "uuid",
 ]
 

@@ -1,6 +1,9 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use phoenix_storage_schema::migrations::{self, MigrationKind, OwnerConfig};
+use serde::Deserialize;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
 use surrealdb::types::SurrealValue;
@@ -32,6 +35,147 @@ where
     match item {
         Some(item) => surrealdb::types::Value::from_t(item),
         None => surrealdb::types::Value::None,
+    }
+}
+
+/// Set to `1` (or `true`) to keep the pre-migration-runner schema bootstrap
+/// for one release. The default is the versioned migration runner.
+const LEGACY_SCHEMA_INIT_ENV: &str = "PHOENIX_LEGACY_SCHEMA_INIT";
+
+/// Optional override for the location of `owner.json`.
+const OWNER_FILE_ENV: &str = "PHOENIX_OWNER_FILE";
+
+/// Bootstrap table for the migration runner itself. It is intentionally
+/// defined here rather than in `config/migrations/`: it must exist before any
+/// migration can be applied. All product DDL still comes from the files.
+const SCHEMA_VERSION_DDL: &[&str] = &[
+    "DEFINE TABLE IF NOT EXISTS schema_version SCHEMAFULL;",
+    "DEFINE FIELD IF NOT EXISTS version ON TABLE schema_version TYPE int;",
+    "DEFINE FIELD IF NOT EXISTS name ON TABLE schema_version TYPE string;",
+    "DEFINE FIELD IF NOT EXISTS checksum ON TABLE schema_version TYPE string;",
+    "DEFINE FIELD IF NOT EXISTS applied_at ON TABLE schema_version TYPE string;",
+];
+
+#[derive(Debug, surrealdb::types::SurrealValue)]
+struct SchemaVersionRecord {
+    version: i64,
+    name: String,
+    checksum: String,
+}
+
+#[derive(Debug, surrealdb::types::SurrealValue)]
+struct SchemaVersionRow {
+    version: i64,
+    name: String,
+    checksum: String,
+    applied_at: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct OwnerFile {
+    #[serde(default)]
+    local_owner_scope: Option<String>,
+    #[serde(default)]
+    legacy_owner: Option<String>,
+}
+
+fn legacy_schema_init_enabled() -> bool {
+    std::env::var(LEGACY_SCHEMA_INIT_ENV)
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+fn owner_config_candidates() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(file) = std::env::var(OWNER_FILE_ENV) {
+        if !file.trim().is_empty() {
+            paths.push(PathBuf::from(file));
+        }
+    }
+    // Walk ancestors so the file is found whether the process was started
+    // from the repository root or from a subdirectory.
+    let mut directory = std::env::current_dir().ok();
+    while let Some(current) = directory {
+        paths.push(current.join("config").join("owner.json"));
+        directory = current.parent().map(Path::to_path_buf);
+    }
+    if let Ok(home) = std::env::var("PHOENIX_HOME") {
+        if !home.trim().is_empty() {
+            paths.push(Path::new(&home).join("config").join("owner.json"));
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        paths.push(Path::new(&appdata).join("phoenix/config/owner.json"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        paths.push(Path::new(&home).join(".config/phoenix/owner.json"));
+    }
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(directory) = executable.parent() {
+            paths.push(directory.join("config").join("owner.json"));
+        }
+    }
+    paths
+}
+
+/// Read `config/owner.json` for the owner values used by the migrations.
+/// Invalid or missing configuration falls back to the historical literals so
+/// startup never breaks because of a bad config file.
+fn load_owner_values() -> (String, String) {
+    let mut local = migrations::DEFAULT_LOCAL_OWNER.to_string();
+    let mut legacy = migrations::DEFAULT_LEGACY_OWNER.to_string();
+
+    for path in owner_config_candidates() {
+        let Ok(contents) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(file) = serde_json::from_str::<OwnerFile>(&contents) else {
+            tracing::warn!(path = %path.display(), "could not parse owner.json; using defaults");
+            continue;
+        };
+        if let Some(value) = file.local_owner_scope {
+            if !value.trim().is_empty() {
+                local = value.trim().to_string();
+            }
+        }
+        if let Some(value) = file.legacy_owner {
+            if !value.trim().is_empty() {
+                legacy = value.trim().to_string();
+            }
+        }
+        break;
+    }
+
+    // Layered override: environment beats the config file.
+    if let Ok(value) = std::env::var("PHOENIX_LOCAL_OWNER_SCOPE") {
+        if !value.trim().is_empty() {
+            local = value.trim().to_string();
+        }
+    }
+    if let Ok(value) = std::env::var("PHOENIX_LEGACY_OWNER") {
+        if !value.trim().is_empty() {
+            legacy = value.trim().to_string();
+        }
+    }
+
+    let candidate = OwnerConfig {
+        local_owner_scope: &local,
+        legacy_owner: &legacy,
+    };
+    if let Err(error) = candidate.validate() {
+        tracing::warn!(error = %error, "invalid owner configuration; using built-in defaults");
+        return (
+            migrations::DEFAULT_LOCAL_OWNER.to_string(),
+            migrations::DEFAULT_LEGACY_OWNER.to_string(),
+        );
+    }
+    (local, legacy)
+}
+
+fn epoch_millis_string() -> String {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_millis().to_string(),
+        Err(_) => "0".to_string(),
     }
 }
 
@@ -211,53 +355,154 @@ impl SurrealEngine {
 
     pub async fn apply_schema(&self) -> SurrealResult<()> {
         self.migrate_memory_fact_schemafull().await?;
-        for statement in schema::all_statements() {
-            // SurrealDB uses optimistic concurrency: defining schema while
-            // another connection touches the same metadata yields a transient
-            // "Write conflict ... can be retried" error. Retry a few times
-            // with a short backoff instead of crashing startup.
-            let mut last_error = String::new();
-            let mut applied = false;
-            for attempt in 0..6 {
-                let result = self
-                    .db
-                    .query(statement)
-                    .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|r| r.check().map_err(|error| error.to_string()));
-                match result {
-                    Ok(_) => {
-                        applied = true;
-                        break;
-                    }
-                    Err(error) => {
-                        last_error = error;
-                        let lower = last_error.to_ascii_lowercase();
-                        let retryable = lower.contains("write conflict")
-                            || lower.contains("transaction conflict")
-                            || lower.contains("can be retried");
-                        if !retryable {
-                            break;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1)))
-                            .await;
-                    }
-                }
-            }
-            if !applied {
-                return Err(SurrealError::Query(format!(
-                    "schema statement failed: {last_error}\n{statement}"
-                )));
-            }
+
+        if legacy_schema_init_enabled() {
+            tracing::warn!(
+                "{LEGACY_SCHEMA_INIT_ENV} is set; using the legacy schema bootstrap (no migration tracking)"
+            );
+            self.apply_legacy_schema().await?;
+        } else {
+            self.apply_versioned_migrations().await?;
         }
+
         // TODO(phase4): legacy group-message migration runs in the facade crate.
         if !self.owner_scope_is_repaired().await? {
             self.repair_owner_scope().await?;
             self.mark_owner_scope_repaired().await?;
         }
         self.repair_memory_defaults().await?;
-        if matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. }) {
+        if legacy_schema_init_enabled()
+            && matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. })
+        {
+            // The migration runner applies the server-permissions file itself;
+            // the legacy path keeps the old unconditional re-application.
             self.apply_server_permissions().await?;
+        }
+        Ok(())
+    }
+
+    /// Legacy bootstrap: re-apply every DDL literal on every boot. Kept behind
+    /// `PHOENIX_LEGACY_SCHEMA_INIT=1` for one release.
+    async fn apply_legacy_schema(&self) -> SurrealResult<()> {
+        for statement in schema::all_statements() {
+            self.execute_schema_statement(statement).await?;
+        }
+        Ok(())
+    }
+
+    /// Execute one DDL statement, retrying SurrealDB's transient metadata
+    /// write conflicts. The retry policy is unchanged from the legacy path.
+    async fn execute_schema_statement(&self, statement: &str) -> SurrealResult<()> {
+        let mut last_error = String::new();
+        for attempt in 0..6 {
+            let result = self
+                .db
+                .query(statement)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|response| response.check().map_err(|error| error.to_string()));
+            match result {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    last_error = error;
+                    let lower = last_error.to_ascii_lowercase();
+                    let retryable = lower.contains("write conflict")
+                        || lower.contains("transaction conflict")
+                        || lower.contains("can be retried");
+                    if !retryable {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50 * (attempt + 1))).await;
+                }
+            }
+        }
+        Err(SurrealError::Query(format!(
+            "schema statement failed: {last_error}\n{statement}"
+        )))
+    }
+
+    /// Apply pending embedded migrations exactly once and record their
+    /// versions/checksums. Never drops tables or rewrites records; every DDL
+    /// group in the migration files is idempotent (`IF NOT EXISTS` /
+    /// `OVERWRITE` definitions only).
+    async fn apply_versioned_migrations(&self) -> SurrealResult<()> {
+        for statement in SCHEMA_VERSION_DDL {
+            self.execute_schema_statement(statement).await?;
+        }
+
+        let rows: Vec<SchemaVersionRecord> = self
+            .query("SELECT version, name, checksum FROM schema_version ORDER BY version;")
+            .await?;
+        let mut applied = Vec::with_capacity(rows.len());
+        for row in rows {
+            let version = u32::try_from(row.version).map_err(|_| {
+                SurrealError::Query(format!(
+                    "invalid schema_version row {}: version {} is out of range",
+                    row.name, row.version
+                ))
+            })?;
+            applied.push(migrations::AppliedMigration {
+                version,
+                name: row.name,
+                checksum: row.checksum,
+            });
+        }
+
+        let (local_owner, legacy_owner) = load_owner_values();
+        let owners = OwnerConfig {
+            local_owner_scope: &local_owner,
+            legacy_owner: &legacy_owner,
+        };
+        let all = migrations::migrations(owners);
+
+        // Verify against *all* embedded files, including the server-scoped
+        // one, so a recorded version is never reported as unknown.
+        if let Err(drift) = migrations::verify_applied_migrations(&applied, &all) {
+            return Err(SurrealError::Query(format!(
+                "schema migration drift detected: {drift}. Phoenix refuses to start: \
+                 migration files are append-only. Restore the original file from version \
+                 control or migrate this database from a backup before starting again."
+            )));
+        }
+
+        let remote = matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. });
+        let applicable: Vec<migrations::Migration> = all
+            .into_iter()
+            .filter(|migration| {
+                migration.kind != MigrationKind::ServerPermissions || remote
+            })
+            .collect();
+        let pending = migrations::pending_migrations(&applied, &applicable);
+
+        for migration in pending {
+            tracing::info!(
+                version = migration.version,
+                name = migration.name,
+                "applying schema migration"
+            );
+            for statement in &migration.statements {
+                self.execute_schema_statement(statement).await?;
+            }
+            // Record only after every group succeeded. A crash mid-migration
+            // leaves the version unrecorded; re-applying the idempotent DDL on
+            // the next boot is safe.
+            let row = SchemaVersionRow {
+                version: i64::from(migration.version),
+                name: migration.name.to_string(),
+                checksum: migration.checksum.clone(),
+                applied_at: epoch_millis_string(),
+            };
+            let _: Option<SchemaVersionRow> = self
+                .db
+                .upsert(record_id("schema_version", migration.version.to_string()))
+                .content(row)
+                .await
+                .map_err(|error| {
+                    SurrealError::Query(format!(
+                        "cannot record schema migration {}: {error}",
+                        migration.name
+                    ))
+                })?;
         }
         Ok(())
     }

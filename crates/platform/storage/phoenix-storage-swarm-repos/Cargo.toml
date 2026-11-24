@@ -1,0 +1,28 @@
+[package]
+name = "phoenix-storage-swarm-repos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-storage-contracts = { workspace = true }
+phoenix-storage-core-repos = { workspace = true }
+phoenix-surreal-engine = { workspace = true }
+phoenix-storage-records = { workspace = true }
+phoenix-storage-schema = { workspace = true }
+aes-gcm.workspace = true
+base64.workspace = true
+parking_lot.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+surrealdb.workspace = true
+uuid.workspace = true
+tokio.workspace = true

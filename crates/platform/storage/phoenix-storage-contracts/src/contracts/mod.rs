@@ -30,6 +30,7 @@ pub mod acceptance;
 pub mod company_os;
 pub mod context_windows;
 pub mod conversation_repository;
+pub mod cron_repository;
 pub use crate::records::core_records;
 pub use crate::records::cron;
 pub mod cross_session;
@@ -143,6 +144,7 @@ pub use self::core_records::{
     TaskRow, ThreadRow, UsageRecord, UsageTotals,
 };
 pub use self::cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
+pub use self::cron_repository::CronRepository;
 pub use self::cross_session::{
     CrossSessionRepository, MessageStatus, PeerResolution, SessionInputReceipt, SessionMessageRow,
     SessionPeerRow,

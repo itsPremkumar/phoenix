@@ -13,6 +13,7 @@ phoenix-storage-core-repos = { workspace = true }
 phoenix-surreal-engine = { workspace = true }
 phoenix-storage-records = { workspace = true }
 phoenix-storage-schema = { workspace = true }
+phoenix-storage-live = { workspace = true }
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true
@@ -21,4 +22,5 @@ sha2.workspace = true
 surrealdb.workspace = true
 uuid.workspace = true
 tokio.workspace = true
+
 
