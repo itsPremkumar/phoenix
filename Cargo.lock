@@ -10622,6 +10622,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-storage-facade"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "futures-util",
+ "hex",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
+ "phoenix-storage-artifacts",
+ "phoenix-storage-attachments",
+ "phoenix-storage-backup",
+ "phoenix-storage-company-repos",
+ "phoenix-storage-continuity",
+ "phoenix-storage-contracts",
+ "phoenix-storage-core-repos",
+ "phoenix-storage-evolution-repos",
+ "phoenix-storage-governance-repos",
+ "phoenix-storage-live",
+ "phoenix-storage-memory-graph",
+ "phoenix-storage-memory-records",
+ "phoenix-storage-misc-repos",
+ "phoenix-storage-persistence",
+ "phoenix-storage-records",
+ "phoenix-storage-schema",
+ "phoenix-storage-swarm-repos",
+ "phoenix-storage-work-repos",
+ "phoenix-surreal-engine",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-storage-governance-repos"
 version = "0.1.0"
 dependencies = [
@@ -10788,6 +10836,7 @@ dependencies = [
  "phoenix-storage-contracts",
  "phoenix-storage-core-repos",
  "phoenix-storage-evolution-repos",
+ "phoenix-storage-facade",
  "phoenix-storage-governance-repos",
  "phoenix-storage-live",
  "phoenix-storage-memory-graph",

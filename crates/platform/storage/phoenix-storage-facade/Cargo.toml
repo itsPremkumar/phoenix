@@ -1,0 +1,53 @@
+[package]
+name = "phoenix-storage-facade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-security.workspace = true
+phoenix-plugin-sdk.workspace = true
+phoenix-surreal-engine = { workspace = true }
+phoenix-storage-records = { workspace = true }
+phoenix-storage-schema = { workspace = true }
+phoenix-storage-contracts = { workspace = true }
+phoenix-storage-core-repos = { workspace = true }
+phoenix-storage-memory-graph = { workspace = true }
+phoenix-storage-company-repos = { workspace = true }
+phoenix-storage-evolution-repos = { workspace = true }
+phoenix-storage-governance-repos = { workspace = true }
+phoenix-storage-swarm-repos = { workspace = true }
+phoenix-storage-work-repos = { workspace = true }
+phoenix-storage-memory-records = { workspace = true }
+phoenix-storage-misc-repos = { workspace = true }
+phoenix-storage-continuity = { workspace = true }
+phoenix-storage-persistence = { workspace = true }
+phoenix-storage-artifacts = { workspace = true }
+phoenix-storage-attachments = { workspace = true }
+phoenix-storage-live = { workspace = true }
+phoenix-storage-backup = { workspace = true }
+anyhow.workspace = true
+aes-gcm.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+parking_lot.workspace = true
+chrono.workspace = true
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+futures-util.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+url.workspace = true
+surrealdb.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

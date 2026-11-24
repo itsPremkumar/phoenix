@@ -13,9 +13,9 @@ pub use phoenix_storage_contracts::memory_substrate;
 pub use phoenix_storage_persistence::persistence;
 pub use phoenix_storage_memory_records::recall;
 pub use phoenix_storage_records::records;
-pub mod runtime;
+pub use phoenix_storage_facade::runtime;
 pub use phoenix_storage_schema::schema;
-pub mod support;
+pub use phoenix_storage_facade::support;
 pub use phoenix_storage_memory_records::working_memory;
 pub use repositories::agent_message_repository::SurrealAgentMessageRepository;
 pub use repositories::approval_repository::SurrealApprovalRepository;
@@ -96,7 +96,7 @@ pub use runtime::SurrealRepositories;
 
 pub const ENGINE_VERSION: &str = "4.0.0";
 
-pub mod compat;
+pub use phoenix_storage_facade::compat;
 pub mod contracts_cron_repository;
 
 pub mod contracts {
