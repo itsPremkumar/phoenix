@@ -8180,6 +8180,7 @@ dependencies = [
  "phoenix-api-parity-completion",
  "phoenix-api-parity-ext",
  "phoenix-api-parity-peer",
+ "phoenix-api-parity-peer-ext",
  "phoenix-api-shared-helpers",
  "phoenix-apply-patch",
  "phoenix-bot",
@@ -8535,6 +8536,36 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
+]
+
+[[package]]
+name = "phoenix-api-parity-peer-ext"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures-util",
+ "hex",
+ "mdns-sd",
+ "phoenix-agent",
+ "phoenix-api-kernel",
+ "phoenix-api-parity-peer",
+ "phoenix-api-shared-helpers",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-memory",
+ "phoenix-security",
+ "phoenix-storage-surrealdb",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -9494,6 +9525,8 @@ dependencies = [
  "opentelemetry_sdk",
  "phoenix-outbound-proxy",
  "phoenix-utils",
+ "pretty_assertions",
+ "rcgen",
  "reqwest 0.12.28",
  "rustls",
  "rustls-native-certs",
